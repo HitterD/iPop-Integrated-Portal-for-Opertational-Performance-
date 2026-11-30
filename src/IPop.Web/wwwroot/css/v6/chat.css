@@ -335,13 +335,13 @@
 /* 11px/7px from the corner keeps the ticks inside the 16px curve (corner point is ~10px from its centre). */
 .chat-area .msg .bmeta.text { position: absolute; right: 11px; bottom: 7px; }
 .chat-area .msg .bmeta.block { display: flex; justify-content: flex-end; margin-top: 5px; }
-.chat-area .msg .bubble.media-only:has(> .bmeta.block) { display: flex; flex-direction: column; }
+.chat-area .msg .bubble.media-only.bmeta-block { display: flex; flex-direction: column; }
 .chat-area .msg .bubble.media-only .bmeta.block { color: var(--ink-3); padding: 0 4px; }
 .chat-area .msg .bmeta.media, .chat-area .msg .bmeta.float { position: absolute; right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 10px; }
 .chat-area .msg .bmeta.media { background: rgba(0,0,0,.6); color: #fff !important; }
 .chat-area .msg .bmeta.float { position: static; align-self: flex-end; margin-top: 2px; background: var(--surface-2); color: var(--ink-3) !important; }
-.chat-area .msg .bubble.jumbo-emoji:has(> .bmeta.float), .chat-area .msg .bubble.sticker-only:has(> .bmeta.float) { display: flex; flex-direction: column; align-items: flex-start; }
-.chat-area .msg.sent .bubble.jumbo-emoji:has(> .bmeta.float), .chat-area .msg.sent .bubble.sticker-only:has(> .bmeta.float) { align-items: flex-end; }
+.chat-area .msg .bubble.jumbo-emoji.bmeta-float, .chat-area .msg .bubble.sticker-only.bmeta-float { display: flex; flex-direction: column; align-items: flex-start; }
+.chat-area .msg.sent .bubble.jumbo-emoji.bmeta-float, .chat-area .msg.sent .bubble.sticker-only.bmeta-float { align-items: flex-end; }
 /* Read on surfaces without the green (float pill, media cards, deleted): theme-specific blue. */
 .chat-area .msg .bmeta.float .msg-status.read, .chat-area .msg .bubble.media-only .bmeta.block .msg-status.read,
 .chat-area .msg.sent .bubble.deleted .bmeta .msg-status.read { color: #0060DF !important; }
@@ -851,7 +851,8 @@ mark.mi-hl { background: #ffe58f; color: inherit; border-radius: 3px; padding: 0
 
 /* Chat: the whole open conversation is the drop target — a big, centred card over the messages. */
 .conv-pane.mi-drop-zone > .mi-drop-ov { inset: 10px; border-radius: 18px; border-width: 2.5px; z-index: 60;
-  background: color-mix(in srgb, var(--accent-soft) 92%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  background: color-mix(in srgb, var(--accent-soft) 92%, transparent); }
+.conv-pane.mi-drop-zone.mi-drag-over > .mi-drop-ov { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .conv-pane.mi-drop-zone > .mi-drop-ov > div { display: grid; justify-items: center; gap: 6px; padding: 28px 36px; border-radius: 20px;
   background: color-mix(in srgb, var(--surface) 70%, transparent); }
 .conv-pane.mi-drop-zone > .mi-drop-ov .mi-drop-ic { width: 76px; height: 76px; border-radius: 24px; margin: 0 0 8px;

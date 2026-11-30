@@ -100,14 +100,15 @@
   .chat-area .msg { -webkit-touch-callout: none; }
   .chat-area .messages > .msg > .msg-hover-actions.v6-msg-tools,
   .chat-area .msg:hover > .v6-msg-tools, .chat-area .msg:focus-within > .v6-msg-tools {
-    display: flex; opacity: 0; visibility: hidden; pointer-events: none;
+    display: none;
     top: auto; bottom: calc(100% + 2px); transform: none;
   }
   .chat-area .msg.recv > .v6-msg-tools { left: 0 !important; right: auto !important; }
   .chat-area .msg.sent > .v6-msg-tools { right: 0 !important; left: auto !important; }
   .chat-area .messages > .msg.m-tools > .v6-msg-tools,
   .chat-area .messages > .msg > .v6-msg-tools.keep {
-    opacity: 1; visibility: visible; pointer-events: auto; transform: none; z-index: 30;
+    display: flex; opacity: 1; visibility: visible; pointer-events: auto; transform: none; z-index: 30;
+    backdrop-filter: blur(12px);
   }
   .chat-area .messages > .msg.m-tools { z-index: 5; }
   .chat-area .v6-msg-tools .act-btn { width: 40px; height: 40px; border-radius: 9px; }
