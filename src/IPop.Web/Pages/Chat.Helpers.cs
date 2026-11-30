@@ -212,9 +212,13 @@ public partial class Chat
         while (ChatSvc.ActiveMessages.All(m => m.Id != messageId) && ChatSvc.HasOlderMessages && guard++ < 20)
             await ChatSvc.LoadOlderMessagesAsync();
 
-        if (ChatSvc.ActiveMessages.All(m => m.Id != messageId)) return false;
+        var idx = -1;
+        for (var i = 0; i < ChatSvc.ActiveMessages.Count; i++)
+            if (ChatSvc.ActiveMessages[i].Id == messageId) { idx = i; break; }
+        if (idx < 0) return false;
         searchOpen = false;
         pinnedPanelOpen = false;
+        msgList?.EnsureIndexRendered(idx);
         StateHasChanged();
         await Task.Yield();
         await JS.InvokeVoidAsync("ipop.scrollToMessage", messagesRef, messageId);

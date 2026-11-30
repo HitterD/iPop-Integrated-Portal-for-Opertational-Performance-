@@ -1,0 +1,136 @@
+@using IPop.Application.Chat
+@using IPop.Web.Services
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (RoomError == ChatLoadError.Unavailable)
+{
+    <div class="load-older" role="alert">Couldn't refresh messages.
+        <button type="button" @onclick="OnRetryRoom">Try again</button>
+    </div>
+}
+@if (IsLoadingMessages && Messages.Count == 0 && RoomError == ChatLoadError.None)
+{
+    <div class="msg-skel" role="status" aria-label="Loading messages">
+        <span class="sk in" style="width:46%"></span><span class="sk in" style="width:62%"></span>
+        <span class="sk out" style="width:38%"></span><span class="sk in" style="width:54%"></span>
+        <span class="sk out" style="width:58%"></span><span class="sk out" style="width:30%"></span>
+    </div>
+}
+else if (HasOlderMessages)
+{
+    <div class="load-older">
+        @if (OlderError != ChatLoadError.None && !LoadingOlder)
+        {
+            <span role="alert">Couldn't load older messages.</span>
+            <button type="button" @onclick="OnRetryOlder">Try again</button>
+        }
+        else if (LoadingOlder)
+        {
+            <span class="load-older-spin" role="status" aria-label="Loading older messages"></span>
+        }
+        else
+        {
+            <button type="button" @onclick="OnLoadOlder"><i data-lucide="chevron-up"></i> Load older messages</button>
+        }
+    </div>
+}
+else if (Room is not null && RoomError == ChatLoadError.None)
+{
+    <div class="conv-start-card">
+        <div class="conv-start-avatar" style="background:@RoomColor">
+            @if (Room.AvatarUrl is not null) { <img class="room-photo" src="@RoomPhotoUrl" alt="" style="width:100%;height:100%;border-radius:inherit" /> } else { @RoomInitials }
+        </div>
+        <h3 class="conv-start-title">@RoomName</h3>
+        <p class="conv-start-sub">
+            @(Room.Type == "dm"
+                ? $"This is the beginning of your direct message history with {RoomName}."
+                : $"Welcome to the beginning of the #{Room.Name} group conversation.")
+        </p>
+        @if (Room.Type == "dm")
+        {
+            var otherDm = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
+            if (otherDm is not null)
+            {
+                <div class="conv-start-actions">
+                    <button type="button" class="conv-start-btn" @onclick="() => OnOpenProfile.InvokeAsync(otherDm.Nik)">
+                        <i data-lucide="user"></i> View Profile
+                    </button>
+                </div>
+            }
+        }
+    </div>
+}
+
+@if (TopSpacerPx > 0)
+{
+    <div class="cw-spacer cw-top" style="height:@(TopSpacerPx)px;flex:none" aria-hidden="true"></div>
+}
+
+@{
+    var slice = ActiveSlice;
+    var roomType = Room?.Type ?? "dm";
+}
+@for (var i = slice.Start; i < slice.End; i++)
+{
+    var msg = Messages[i];
+    var prev = i > 0 ? Messages[i - 1] : null;
+    var next = i + 1 < Messages.Count ? Messages[i + 1] : null;
+    var msgDate = msg.CreatedAt.ToLocalTime().Date;
+    var startsNewDay = prev is null || prev.CreatedAt.ToLocalTime().Date != msgDate;
+    var isGrouped = ChatFormatters.ContinuesRun(prev, msg, UnreadDividerMsgId);
+    var continuesNext = next is not null && ChatFormatters.ContinuesRun(msg, next, UnreadDividerMsgId);
+
+    <ChatMessageRow @key="msg.Id"
+                    Message="msg"
+                    CurrentUserNik="@CurrentUserNik"
+                    RoomType="@roomType"
+                    IsGrouped="isGrouped"
+                    ContinuesNext="continuesNext"
+                    StartsNewDay="startsNewDay"
+                    DayLabel="@(startsNewDay ? FormatDateSep(msg.CreatedAt) : null)"
+                    StartsUnread="@(UnreadDividerMsgId == msg.Id)"
+                    IsFresh="@IsFresh(msg.Id)"
+                    IsPinned="@IsPinned(msg.Id)"
+                    CanPin="@CanPin(msg.Id)"
+                    IsPending="@IsPending(msg.Id)"
+                    IsFailed="@IsFailed(msg.Id)"
+                    FailureText="@SendFailureText(msg.Id)"
+                    IsPhone="IsPhone"
+                    IsMTools="@(MToolsMsgId == msg.Id)"
+                    IsKeepTools="@(ReactPickerMsgId == msg.Id)"
+                    IsToolsActive="@(_activeToolsMsgId == msg.Id)"
+                    IsEditing="@(EditingMsgId == msg.Id)"
+                    IsThreadOpen="@(ExpandedThreadId == msg.Id)"
+                    A11yLabel="@A11yLabel(msg)"
+                    ReactEmojis="ReactEmojis"
+                    EditContent="@(EditingMsgId == msg.Id && EditTemplate is not null ? EditTemplate(msg) : null)"
+                    OnActivateTools="ActivateTools"
+                    OnToggleMobileTools="OnToggleMobileTools"
+                    OnCtx="OnCtx"
+                    OnCtxFromButton="OnCtxFromButton"
+                    OnToggleReactPicker="OnToggleReactPicker"
+                    OnQuickReact="OnQuickReact"
+                    OnStartReply="OnStartReply"
+                    OnPin="OnPin"
+                    OnOpenProfile="OnOpenProfile"
+                    OnOpenThread="OnOpenThread"
+                    OnOpenForward="OnOpenForward"
+                    OnOpenReply="OnOpenReply"
+                    OnOpenAttachment="OnOpenAttachment"
+                    OnRetryFailed="OnRetryFailed"
+                    OnRestoreFailed="OnRestoreFailed" />
+}
+
+@if (BottomSpacerPx > 0)
+{
+    <div class="cw-spacer cw-bottom" style="height:@(BottomSpacerPx)px;flex:none" aria-hidden="true"></div>
+}
+
+@if (!string.IsNullOrEmpty(TypingLabel))
+{
+    <div class="typing-indicator">
+        <span class="dots"><span></span><span></span><span></span></span>
+        @TypingLabel
+    </div>
+}

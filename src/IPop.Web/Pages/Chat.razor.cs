@@ -19,6 +19,7 @@ public partial class Chat
     [CascadingParameter] public MainLayout Layout { get; set; } = default!;
 
     private ElementReference messagesRef;
+    private IPop.Web.Components.Chat.ChatMessageList? msgList;
     private ElementReference composerRef;
     private ElementReference composerWrapRef;
     private ElementReference qsInputRef;
@@ -818,6 +819,8 @@ public partial class Chat
         }
         await BindPhoneLongPressAsync();
         await BindPhoneSwipeAsync();
+        if (paneReady && msgList is not null && messagesRef.Id is not null)
+            await msgList.SyncElementAsync(messagesRef);
         await BindDatePillAsync();
         if (paneReady && messagesRef.Id is { } listId && listId != scrollWatchBoundId)
         {
