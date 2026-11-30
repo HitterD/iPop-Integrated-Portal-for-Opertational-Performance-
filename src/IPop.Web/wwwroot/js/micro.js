@@ -438,8 +438,18 @@ window.ipopMicro = (() => {
   }
   function schedule() { if (!queued) { queued = true; requestAnimationFrame(tick); } }
 
+  function isChatScrollNoise(mutations) {
+    if (!mutations || !mutations.length) return false;
+    for (const m of mutations) {
+      const t = m.target && (m.target.nodeType === 1 ? m.target : m.target.parentElement);
+      if (!t || !t.closest) return false;
+      if (!t.closest('.chat-area .messages, .chat-area .date-float, .chat-area .jump-latest')) return false;
+    }
+    return true;
+  }
+
   function start() {
-    const mo = new MutationObserver(schedule);
+    const mo = new MutationObserver(muts => { if (!isChatScrollNoise(muts)) schedule(); });
     mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-selected', 'aria-checked'], characterData: true });
     addEventListener('resize', schedule);
     document.addEventListener('pointerdown', onNavPress, true);
