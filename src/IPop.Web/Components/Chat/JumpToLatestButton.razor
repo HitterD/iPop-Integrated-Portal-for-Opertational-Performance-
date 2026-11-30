@@ -4,7 +4,7 @@
 <button type="button" class="jump-latest @(NewCount > 0 ? "has-new" : Away ? "" : "jl-off")"
         title="Jump to latest" aria-label="@(NewCount > 0 ? null : "Jump to latest")"
         aria-hidden="@(Visible ? null : "true")" tabindex="@(Visible ? null : "-1")" @onclick="OnJump">
-    <i data-lucide="arrow-down"></i>@(NewCount > 0 ? (NewCount == 1 ? "1 new message" : $"{NewCount} new messages") : null)
+    <svg class="lucide lucide-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>@(NewCount > 0 ? (NewCount == 1 ? "1 new message" : $"{NewCount} new messages") : null)
 </button>
 
 @code {

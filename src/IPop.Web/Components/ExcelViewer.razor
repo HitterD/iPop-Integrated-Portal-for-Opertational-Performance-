@@ -1,5 +1,6 @@
 @using Radzen.Blazor
 @using Radzen.Documents.Spreadsheet
+@inject IJSRuntime JS
 
 <div class="excel-viewer">
     <div class="excel-viewer-head">
@@ -65,5 +66,12 @@
             // whole page down — chat attachments are arbitrary user uploads.
             loadError = "This spreadsheet could not be opened. Download it to view in Excel.";
         }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await JS.InvokeVoidAsync("ipop.ensureRadzenCss"); }
+        catch (JSException) { }
     }
 }

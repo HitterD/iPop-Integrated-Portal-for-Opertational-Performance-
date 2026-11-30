@@ -31,7 +31,7 @@
                 }
             </div>
         }
-        <div class="bubble @BubbleModifierClass @(MentionsMe ? "mention-me" : "") @(Message.IsDeleted ? "deleted" : "")">
+        <div class="bubble @BubbleModifierClass bmeta-@MetaMode @(_hasLoadedPreview ? "lp-loaded" : "") @(MentionsMe ? "mention-me" : "") @(Message.IsDeleted ? "deleted" : "")">
             @if (Message.Type == "emergency") { <i data-lucide="alert-triangle"></i> }
             @if (Message.Type == "system") { <i data-lucide="@SystemIcon" class="sys-icon"></i> }
             @if (IsForwarded)
@@ -71,7 +71,7 @@
             {
                 @if (StickerLimits.CustomId(Message.Type, Message.Content) is { } stickerId)
                 {
-                    <div class="sticker-msg custom"><img class="sticker-img" src="@ChatSvc.StickerImageUrl(stickerId)" alt="Sticker" loading="lazy" draggable="false" /></div>
+                    <div class="sticker-msg custom"><img class="sticker-img" src="@ChatSvc.StickerImageUrl(stickerId)" alt="Sticker" loading="lazy" decoding="async" draggable="false" /></div>
                 }
                 else if (FluentStickers.Find(StickerLimits.FluentSlug(Message.Type, Message.Content)) is { } fluent)
                 {
@@ -127,7 +127,7 @@
                 @if (PreviewUrl is { } previewUrl)
                 {
                     @* One bubble: preview on top, the message (with its link) underneath. *@
-                    <LinkPreviewCard @key="previewUrl" Url="@previewUrl" InBubble="true" />
+                    <LinkPreviewCard @key="previewUrl" Url="@previewUrl" InBubble="true" OnLoaded="OnPreviewLoaded" />
                 }
                 @if (!string.IsNullOrWhiteSpace(Message.Content) && !IsAttachmentPlaceholder(Message))
                 {
@@ -320,7 +320,7 @@
             var plainAll = !Message.MentionsAll && !isPending && Message.Type is "text" or null;
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
             var text = Message.Content.StartsWith("[forwarded]") ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
-            var dir = new SimpleDir(room);
+            var dir = CachedDir(room);
             var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room));
             if (plainAll) html = html.Replace(MentionAllChip, "<span class=\"mention plain\">@all</span>", StringComparison.Ordinal);
             (_htmlFor, _htmlRoom, _htmlPlainAll, _html) = (Message.Content, room, plainAll, ChatFormatters.FormatMarkdown(html));
@@ -351,6 +351,10 @@
     private Dictionary<string, int> _reactionMoves = new();
     private string? _lastStatus;
     private bool _tickPop;
+    private bool _hasLoadedPreview;
+    private string? _loadedPreviewUrl;
+
+    private void OnPreviewLoaded() => _hasLoadedPreview = true;
 
     private string StatusClass
     {
@@ -363,7 +367,12 @@
 
     protected override void OnParametersSet()
     {
-        var counts = Reactions.ToDictionary(r => r.Emoji, r => r.Count);
+        if (_loadedPreviewUrl != PreviewUrl)
+        {
+            _loadedPreviewUrl = PreviewUrl;
+            _hasLoadedPreview = false;
+        }
+        var counts = Reactions.Count == 0 ? null : Reactions.ToDictionary(r => r.Emoji, r => r.Count);
         var status = isSent ? StatusClass : null;
         if (_motionFor != Message.Id)
         {
@@ -376,13 +385,16 @@
         else
         {
             if (ReferenceEquals(_drawnReactions, Message.Reactions)) _reactionMoves = new();
-            else if (_lastReactionCounts is not null)
+            else if (_lastReactionCounts is not null || counts is not null)
             {
                 var moves = new Dictionary<string, int>();
-                foreach (var (emoji, count) in counts)
+                if (counts is not null)
                 {
-                    var before = _lastReactionCounts.TryGetValue(emoji, out var b) ? b : 0;
-                    if (count != before) moves[emoji] = count > before ? 1 : -1;
+                    foreach (var (emoji, count) in counts)
+                    {
+                        var before = _lastReactionCounts is not null && _lastReactionCounts.TryGetValue(emoji, out var b) ? b : 0;
+                        if (count != before) moves[emoji] = count > before ? 1 : -1;
+                    }
                 }
                 _reactionMoves = moves;
             }
@@ -397,11 +409,11 @@
     /// The chat page re-renders on every hub event (typing, presence, other rooms); a bubble
     /// only needs to when something it draws changed. MessageDto is an immutable record that
     /// ChatState swaps on edit/delete/reaction/receipt, so a reference check covers the message.
-    private (MessageDto, bool, bool, bool, bool, bool, ChatRoomDto?, string)? _drawn;
+    private (MessageDto, bool, bool, bool, bool, bool, bool, ChatRoomDto?, string)? _drawn;
 
     protected override bool ShouldRender()
     {
-        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, ChatSvc.ActiveRoom, AvatarPhotos.Style(Message.SenderNik));
+        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, ChatSvc.ActiveRoom, AvatarPhotos.Style(Message.SenderNik));
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;
@@ -440,6 +452,15 @@
         => room?.MentionDirectory is { Count: > 0 } dir && Message.Content.Replace("@[", "").Contains('@')
             ? dir.Select(d => (d.Nik, d.Name)).ToList()
             : null;
+
+    private static ChatRoomDto? _cachedDirRoom;
+    private static SimpleDir? _cachedDir;
+    private static SimpleDir CachedDir(ChatRoomDto? room)
+    {
+        if (ReferenceEquals(room, _cachedDirRoom) && _cachedDir is not null) return _cachedDir;
+        _cachedDirRoom = room;
+        return _cachedDir = new SimpleDir(room);
+    }
 
     private sealed class SimpleDir : IMentionDirectory
     {
