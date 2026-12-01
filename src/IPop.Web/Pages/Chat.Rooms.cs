@@ -361,7 +361,12 @@ public partial class Chat
         StateHasChanged();
         try
         {
-            try { anchorFromBottom = (await JS.InvokeAsync<ScrollInfo>("ipop.scrollInfo", messagesRef)).FromBottom; } catch { }
+            try
+            {
+                var captured = await JS.InvokeAsync<bool>("ipop.chatWindow.captureAnchor", messagesRef);
+                if (!captured) anchorFromBottom = (await JS.InvokeAsync<ScrollInfo>("ipop.scrollInfo", messagesRef)).FromBottom;
+            }
+            catch { }
             anchorBaseCount = ChatSvc.ActiveMessages.Count;
             await ChatSvc.RetryOlderMessagesAsync();
             if (ChatSvc.ActiveMessages.Count <= anchorBaseCount) anchorFromBottom = null;
@@ -372,7 +377,12 @@ public partial class Chat
     private async Task LoadOlderCore()
     {
         var roomId = ChatSvc.ActiveRoomId;
-        try { anchorFromBottom = (await JS.InvokeAsync<ScrollInfo>("ipop.scrollInfo", messagesRef)).FromBottom; } catch { }
+        try
+        {
+            var captured = await JS.InvokeAsync<bool>("ipop.chatWindow.captureAnchor", messagesRef);
+            if (!captured) anchorFromBottom = (await JS.InvokeAsync<ScrollInfo>("ipop.scrollInfo", messagesRef)).FromBottom;
+        }
+        catch { }
         // Armed BEFORE the load: ChatState renders the prepended rows itself, and the
         // anchor has to apply on that very render, not one frame later.
         anchorBaseCount = ChatSvc.ActiveMessages.Count;

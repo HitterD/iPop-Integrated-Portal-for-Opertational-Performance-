@@ -147,9 +147,9 @@
 [data-theme="dark"] .chat-area .msg .lp-in-bubble .lp-thumb.lp-hero { background: rgba(255, 255, 255, .06); }
 /* Until the preview loads, the slot is empty and the bubble falls back to its text size. */
 /* No max-width in % here either: the row would size to the full URL and push the bubble mid-row. */
-.chat-area .msg .bubble.has-link-preview:has(.lp-slot:empty) { width: auto; max-width: 420px; padding: 10px 14px; }
-.chat-area .msg .bubble.has-link-preview:has(.lp-slot:empty) .message-text { padding: 0; }
-.chat-area .msg .bubble.has-link-preview:has(.lp-slot:empty) .bmeta.text { right: 11px; bottom: 7px; }
+.chat-area .msg .bubble.has-link-preview:not(.lp-loaded) { width: auto; max-width: 420px; padding: 10px 14px; }
+.chat-area .msg .bubble.has-link-preview:not(.lp-loaded) .message-text { padding: 0; }
+.chat-area .msg .bubble.has-link-preview:not(.lp-loaded) .bmeta.text { right: 11px; bottom: 7px; }
 
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .chat-area .sticky-pinned-bar.glass { padding: 6px 8px 6px 12px; min-height: 50px; }

@@ -281,6 +281,7 @@ public partial class Chat
     {
         try
         {
+            if (msgList is not null && msgList.EnsureTailRendered()) await Task.Yield();
             await JS.InvokeAsync<bool>("ipop.scrollBottom", messagesRef, false);
         }
         catch { /* Element might not exist yet */ }

@@ -545,203 +545,69 @@
 
                     @* ---- Messages ---- *@
                     <div class="date-float" aria-hidden="true" @ref="datePillRef"></div>
+                    <div class="date-float-veil" aria-hidden="true"></div>
                     <div class="messages" @ref="messagesRef">
-                        @if (ChatSvc.RoomError == ChatLoadError.Unavailable)
-                        {
-                            <div class="load-older" role="alert">Couldn't refresh messages.
-                                <button type="button" @onclick="ChatSvc.RetryActiveRoomAsync">Try again</button>
-                            </div>
-                        }
-                        @if (ChatSvc.IsLoadingMessages && ChatSvc.ActiveMessages.Count == 0 && ChatSvc.RoomError == ChatLoadError.None)
-                        {
-                            <div class="msg-skel" role="status" aria-label="Loading messages">
-                                <span class="sk in" style="width:46%"></span><span class="sk in" style="width:62%"></span>
-                                <span class="sk out" style="width:38%"></span><span class="sk in" style="width:54%"></span>
-                                <span class="sk out" style="width:58%"></span><span class="sk out" style="width:30%"></span>
-                            </div>
-                        }
-                        else if (ChatSvc.HasOlderMessages)
-                        {
-                            <div class="load-older">
-                                @if (ChatSvc.OlderError != ChatLoadError.None && !loadingOlder)
-                                {
-                                    <span role="alert">Couldn't load older messages.</span>
-                                    <button type="button" @onclick="RetryOlder">Try again</button>
-                                }
-                                else if (loadingOlder)
-                                {
-                                    <span class="load-older-spin" role="status" aria-label="Loading older messages"></span>
-                                }
-                                else
-                                {
-                                    <button type="button" @onclick="LoadOlder"><i data-lucide="chevron-up"></i> Load older messages</button>
-                                }
-                            </div>
-                        }
-                        else if (ChatSvc.ActiveRoom is not null && ChatSvc.RoomError == ChatLoadError.None)
-                        {
-                            <div class="conv-start-card">
-                                <div class="conv-start-avatar" style="background:@GetActiveRoomColor()">
-                                    @if (ChatSvc.ActiveRoom.AvatarUrl is not null) { <img class="room-photo" src="@PhotoUrl(ChatSvc.ActiveRoom.AvatarUrl)" alt="" style="width:100%;height:100%;border-radius:inherit" /> } else { @GetActiveRoomInitials() }
+                        <ChatMessageList @ref="msgList"
+                                         ListElement="messagesRef"
+                                         RoomId="ChatSvc.ActiveRoomId"
+                                         Room="ChatSvc.ActiveRoom"
+                                         Messages="ChatSvc.ActiveMessages"
+                                         CurrentUserNik="@GetCurrentUserNik()"
+                                         RoomError="ChatSvc.RoomError"
+                                         OlderError="ChatSvc.OlderError"
+                                         IsLoadingMessages="ChatSvc.IsLoadingMessages"
+                                         HasOlderMessages="ChatSvc.HasOlderMessages"
+                                         LoadingOlder="loadingOlder"
+                                         RoomColor="@GetActiveRoomColor()"
+                                         RoomPhotoUrl="@(ChatSvc.ActiveRoom?.AvatarUrl is { } av ? PhotoUrl(av) : null)"
+                                         RoomInitials="@GetActiveRoomInitials()"
+                                         RoomName="@GetActiveRoomName()"
+                                         TypingLabel="@(ChatSvc.TypingUsers.Any() ? FormatTypingLabel() : null)"
+                                         UnreadDividerMsgId="unreadDividerMsgId"
+                                         MToolsMsgId="mToolsMsgId"
+                                         ReactPickerMsgId="reactPickerMsgId"
+                                         EditingMsgId="editingMsgId"
+                                         ExpandedThreadId="expandedThreadId"
+                                         IsPhone="Phone.IsPhone"
+                                         ReactEmojis="ReactEmoji"
+                                         FormatDateSep="FormatDateSep"
+                                         IsFresh="ChatSvc.IsFresh"
+                                         IsPinned="IsMsgPinned"
+                                         CanPin="CanTogglePin"
+                                         IsPending="ChatSvc.IsPending"
+                                         IsFailed="ChatSvc.IsFailed"
+                                         SendFailureText="ChatSvc.SendFailureText"
+                                         A11yLabel="A11yRowLabel"
+                                         OnRetryRoom="ChatSvc.RetryActiveRoomAsync"
+                                         OnRetryOlder="RetryOlder"
+                                         OnLoadOlder="LoadOlder"
+                                         OnToggleMobileTools="ToggleMobileTools"
+                                         OnCtx="t => ShowCtx(t.Item1, t.Item2)"
+                                         OnCtxFromButton="t => { A11yPointerCtx(); ShowCtxFromButton(t.Item1, t.Item2); }"
+                                         OnToggleReactPicker="id => { reactPickerMsgId = reactPickerMsgId == id ? null : id; }"
+                                         OnQuickReact="t => { reactPickerMsgId = null; return QuickReact(t.Item1, t.Item2); }"
+                                         OnStartReply="StartReply"
+                                         OnPin="PinMessage"
+                                         OnOpenProfile="OpenUserProfile"
+                                         OnOpenThread="ToggleThread"
+                                         OnOpenForward="OpenForwardOrigin"
+                                         OnOpenReply="OpenReplyOrigin"
+                                         OnOpenAttachment="t => OpenAttachment(t.Item1, t.Item2)"
+                                         OnRetryFailed="id => ChatSvc.RetryAsync(id)"
+                                         OnRestoreFailed="RestoreFailedMessage">
+                            <EditTemplate Context="_">
+                                @* stopPropagation: taps and right-clicks inside the editor must not toggle the
+                                   message tools or swallow the textarea's native context menu. *@
+                                <div class="bubble-wrap edit-wrap" @onclick:stopPropagation @oncontextmenu:stopPropagation>
+                                    <textarea @ref="editRef" class="input-wrap edit-textarea" aria-label="Edit message"
+                                              @bind="editText" @bind:event="oninput" @onkeydown="OnEditKeyDown"></textarea>
+                                    <div class="edit-actions">
+                                        <button class="comp-btn" @onclick="SaveEdit">Save</button>
+                                        <button class="comp-btn" @onclick="CancelEdit">Cancel</button>
+                                    </div>
                                 </div>
-                                <h3 class="conv-start-title">@GetActiveRoomName()</h3>
-                                <p class="conv-start-sub">
-                                    @(ChatSvc.ActiveRoom.Type == "dm"
-                                        ? $"This is the beginning of your direct message history with {GetActiveRoomName()}."
-                                        : $"Welcome to the beginning of the #{ChatSvc.ActiveRoom.Name} group conversation.")
-                                </p>
-                                @if (ChatSvc.ActiveRoom.Type == "dm")
-                                {
-                                    var otherDm = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-                                    if (otherDm is not null)
-                                    {
-                                        <div class="conv-start-actions">
-                                            <button type="button" class="conv-start-btn" @onclick="() => OpenUserProfile(otherDm.Nik)">
-                                                <i data-lucide="user"></i> View Profile
-                                            </button>
-                                        </div>
-                                    }
-                                }
-                            </div>
-                        }
-                        @{
-                            DateTime? lastDate = null;
-                            MessageDto? prevMsg = null;
-                            var msgIndex = -1;
-                        }
-                        @foreach (var msg in ChatSvc.ActiveMessages)
-                        {
-                            var msgDate = msg.CreatedAt.ToLocalTime().Date;
-                            var startsNewDay = lastDate is null || lastDate != msgDate;
-                            if (startsNewDay)
-                            {
-                                <div class="date-sep">@FormatDateSep(msg.CreatedAt)</div>
-                                lastDate = msgDate;
-                            }
-
-                            var startsUnread = unreadDividerMsgId == msg.Id;
-                            if (startsUnread)
-                            {
-                                <div class="unread-sep"><span class="unread-tag">New messages</span></div>
-                            }
-
-                            var isSent = msg.SenderNik == GetCurrentUserNik();
-                            var isPending = ChatSvc.IsPending(msg.Id);
-                            var isFailed = ChatSvc.IsFailed(msg.Id);
-                            var msgClass = msg.Type switch
-                            {
-                                "system" => "msg system",
-                                "emergency" => "msg emergency",
-                                _ => isSent ? "msg sent" : "msg recv"
-                            };
-                            if (isPending) msgClass += " pending";
-                            if (isFailed) msgClass += " failed";
-
-                            // Runs: first/mid/last/single shape the sender-side corners; the last one wears the tail.
-                            msgIndex++;
-                            var isGrouped = ChatFormatters.ContinuesRun(prevMsg, msg, unreadDividerMsgId);
-                            var nextMsg = msgIndex + 1 < ChatSvc.ActiveMessages.Count ? ChatSvc.ActiveMessages[msgIndex + 1] : null;
-                            var continuesNext = nextMsg is not null && ChatFormatters.ContinuesRun(msg, nextMsg, unreadDividerMsgId);
-                            if (isGrouped) msgClass += " grouped";
-                            if (msg.Type is not ("system" or "emergency")) msgClass += " " + ChatFormatters.RunClass(isGrouped, continuesNext);
-                            prevMsg = msg;
-                            var currentMsg = msg;
-
-                            <div @key="msg.Id" data-msg-id="@msg.Id" data-lp="@(Phone.IsPhone ? msg.Id.ToString() : null)" tabindex="-1" aria-label="@A11yRowLabel(currentMsg)" class="@msgClass @(ChatSvc.IsFresh(msg.Id) ? "fresh" : "") @(mToolsMsgId == msg.Id ? "m-tools" : "") @(editingMsgId == msg.Id ? "editing" : "")" @onclick="() => ToggleMobileTools(currentMsg.Id)" @oncontextmenu="(e) => { A11yPointerCtx(); ShowCtx(currentMsg.Id, e); }" @oncontextmenu:preventDefault>
-                                @if (msg.Type != "system" && msg.Type != "emergency" && editingMsgId != msg.Id)
-                                {
-                                    var pinnedMsg = IsMsgPinned(currentMsg.Id);
-                                    <div class="msg-hover-actions v6-msg-tools @(reactPickerMsgId == msg.Id ? "keep" : "")">
-                                        <button type="button" class="act-btn" title="React" aria-label="React" @onclick="() => reactPickerMsgId = reactPickerMsgId == currentMsg.Id ? null : currentMsg.Id" @onclick:stopPropagation>
-                                            <i data-lucide="smile-plus"></i>
-                                        </button>
-                                        <button type="button" class="act-btn" title="Reply" aria-label="Reply" @onclick="() => StartReply(currentMsg.Id)" @onclick:stopPropagation>
-                                            <i data-lucide="reply"></i>
-                                        </button>
-                                        @if (CanTogglePin(currentMsg.Id))
-                                        {
-                                            <button type="button" class="act-btn @(pinnedMsg ? "pinned" : "")" title="@(pinnedMsg ? "Unpin message" : "Pin message")" aria-label="@(pinnedMsg ? "Unpin message" : "Pin message")" @onclick="() => PinMessage(currentMsg.Id)" @onclick:stopPropagation>
-                                                <i data-lucide="pin"></i>
-                                            </button>
-                                        }
-                                        <button type="button" class="act-btn" title="More" aria-label="More options" @onclick="(e) => ShowCtxFromButton(currentMsg.Id, e)" @onclick:stopPropagation>
-                                            <i data-lucide="ellipsis"></i>
-                                        </button>
-                                        @if (reactPickerMsgId == msg.Id)
-                                        {
-                                            <div class="v6-react-pop" @onclick:stopPropagation>
-                                                @foreach (var em in ReactEmoji)
-                                                {
-                                                    var emo = em;
-                                                    <button type="button" @onclick="() => { reactPickerMsgId = null; return QuickReact(currentMsg.Id, emo); }">@emo</button>
-                                                }
-                                            </div>
-                                        }
-                                    </div>
-                                }
-
-                                @if (editingMsgId == msg.Id)
-                                {
-                                    @* stopPropagation: taps and right-clicks inside the editor must not toggle the
-                                       message tools or swallow the textarea's native context menu. *@
-                                    <div class="bubble-wrap edit-wrap" @onclick:stopPropagation @oncontextmenu:stopPropagation>
-                                        <textarea @ref="editRef" class="input-wrap edit-textarea" aria-label="Edit message"
-                                                  @bind="editText" @bind:event="oninput" @onkeydown="OnEditKeyDown"></textarea>
-                                        <div class="edit-actions">
-                                            <button class="comp-btn" @onclick="SaveEdit">Save</button>
-                                            <button class="comp-btn" @onclick="CancelEdit">Cancel</button>
-                                        </div>
-                                    </div>
-                                }
-                                else
-                                {
-                                    <MessageBubble Message="currentMsg" Bare="true"
-                                                   IsPinned="@IsMsgPinned(currentMsg.Id)"
-                                                   IsGroup="@(ChatSvc.ActiveRoom?.Type == "group" && currentMsg.Type != "system" && !currentMsg.IsDeleted)"
-                                                   OnCtx="t => ShowCtx(t.Item1, t.Item2)"
-                                                   OnProfile="OpenUserProfile"
-                                                   OnReact="t => QuickReact(t.Item1, t.Item2)"
-                                                   OnThread="ToggleThread"
-                                                   OnForwardOpen="OpenForwardOrigin"
-                                                   OnReplyOpen="OpenReplyOrigin"
-                                                   OnAttachmentOpen="a => OpenAttachment(a, currentMsg.Attachments)" />
-
-                                    @if (isSent && !isPending && !isFailed && !currentMsg.IsDeleted
-                                         && msg.Type != "system" && ChatSvc.ActiveRoom?.Type == "group")
-                                    {
-                                        <SeenIndicator @key="msg.Id" Message="currentMsg"
-                                                       CurrentUserNik="@GetCurrentUserNik()"
-                                                       RoomType="@(ChatSvc.ActiveRoom?.Type ?? "group")" />
-                                    }
-
-                                    @if (isFailed)
-                                    {
-                                        <div class="msg-retry" role="alert">
-                                            <span>@(ChatSvc.SendFailureText(currentMsg.Id) ?? "Not sent")</span>
-                                            <button type="button" @onclick="() => ChatSvc.RetryAsync(currentMsg.Id)" @onclick:stopPropagation>
-                                                <i data-lucide="rotate-ccw"></i> Retry
-                                            </button>
-                                            <button type="button" @onclick="() => RestoreFailedMessage(currentMsg.Id)" @onclick:stopPropagation>
-                                                <i data-lucide="pencil"></i> Edit
-                                            </button>
-                                        </div>
-                                    }
-                                }
-
-                                @if (expandedThreadId == msg.Id)
-                                {
-                                    <ThreadPanel ParentId="msg.Id" />
-                                }
-                            </div>
-                        }
-
-                        @if (ChatSvc.TypingUsers.Any())
-                        {
-                            <div class="typing-indicator">
-                                <span class="dots"><span></span><span></span><span></span></span>
-                                @FormatTypingLabel()
-                            </div>
-                        }
+                            </EditTemplate>
+                        </ChatMessageList>
                     </div>
 
                     <JumpToLatestButton @ref="jumpButton" Away="showJumpToLatest" NewCount="newBelowCount" OnJump="JumpToLatest" />

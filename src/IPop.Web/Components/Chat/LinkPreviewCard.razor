@@ -43,12 +43,13 @@
     /// Inside a message bubble, above its text: large image on top, domain + title under it.
     [Parameter] public bool InBubble { get; set; }
     [Parameter] public EventCallback<string> OnRemove { get; set; }
+    [Parameter] public EventCallback OnLoaded { get; set; }
 
     private ElementReference _el;
     private DotNetObjectReference<LinkPreviewCard>? _self;
     private LinkPreviewDto? _preview;
     private string? _for;          // URL the current state belongs to
-    private bool _watching, _iconsDue, _settleDue, _disposed;
+    private bool _watching, _iconsDue, _settleDue, _notifiedLoaded, _disposed;
 
     private RenderFragment Body(InternalLinkDto? ip, string title, string? sub, string? site, string? img) => __builder =>
     {
@@ -73,6 +74,7 @@
         if (_for == Url) return;
         _for = Url;
         _preview = null;
+        _notifiedLoaded = false;
         _watching = false;
         // Already known (re-render, scrolled back, composer → sent bubble): draw it at once.
         if (Previews.TryGetCached(Url, out var cached)) { _preview = cached; _iconsDue = cached is not null; }
@@ -92,6 +94,11 @@
             }
             if (_iconsDue) { _iconsDue = false; await JS.InvokeVoidAsync("ipop.icons"); }
             if (_settleDue) { _settleDue = false; await JS.InvokeVoidAsync("ipopLinks.settle", _el); }
+            if (_preview is not null && !_notifiedLoaded)
+            {
+                _notifiedLoaded = true;
+                if (OnLoaded.HasDelegate) await OnLoaded.InvokeAsync();
+            }
         }
         catch (JSDisconnectedException) { }
         catch (JSException) { }

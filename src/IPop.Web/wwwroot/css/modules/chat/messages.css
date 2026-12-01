@@ -355,7 +355,7 @@
   line-height: 1.45;
   word-break: break-word;
   position: relative;
-  transition: all var(--dur-fast) var(--ease-smooth);
+  transition: background-color var(--dur-fast) var(--ease-smooth), box-shadow var(--dur-fast) var(--ease-smooth);
   max-width: 100%;
 }
 
@@ -445,7 +445,7 @@
   top: -16px;
   left: 8px;
   z-index: 25;
-  display: flex;
+  display: none;
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--line-soft);
@@ -453,14 +453,6 @@
   padding: 4px 6px;
   box-shadow: var(--shadow-lg);
   gap: 2px;
-  backdrop-filter: blur(12px);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(4px) scale(0.95);
-  transform-origin: bottom left;
-  transition: opacity var(--dur-fast) var(--ease-smooth),
-              transform var(--dur-fast) var(--ease-spring),
-              visibility 0s linear var(--dur-fast);
 }
 
 .msg.sent .msg-hover-actions {
@@ -471,10 +463,8 @@
 
 .msg:hover .msg-hover-actions,
 .msg:focus-within .msg-hover-actions {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0) scale(1);
-  transition-delay: 0s;
+  display: flex;
+  backdrop-filter: blur(12px);
 }
 
 /* Quick reactions */

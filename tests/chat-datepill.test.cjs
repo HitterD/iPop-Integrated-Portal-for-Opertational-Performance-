@@ -44,3 +44,39 @@ test('bind touches only the pill: label as data attribute, no class on the list 
   timers.pop()();
   assert.ok(!pill.classList.contains('on'));
 });
+
+test('caches separator offsets across scroll frames until invalidated or mutated', () => {
+  const classes = () => { const s = new Set(); return { add: c => s.add(c), remove: c => s.delete(c), contains: c => s.has(c) }; };
+  let qsaCalls = 0, onScroll = null, moCb = null;
+  const seps = [{ offsetTop: 100, textContent: 'Mon' }, { offsetTop: 600, textContent: 'Today' }];
+  const list = {
+    scrollTop: 0, offsetTop: 40, dataset: { startDay: 'Sun' },
+    querySelectorAll: () => { qsaCalls++; return seps; },
+    addEventListener: (t, f) => { if (t === 'scroll') onScroll = f; },
+  };
+  const pill = { classList: classes(), dataset: {}, style: {} };
+  const raf = [];
+  class FakeMO { constructor(cb) { moCb = cb; } observe() {} }
+  const win = { document: {}, MutationObserver: FakeMO, requestAnimationFrame: f => { raf.push(f); return 1; } };
+  const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'src', 'IPop.Web', 'wwwroot', 'js', 'chat-datepill.js'), 'utf8');
+  new Function('window', 'module', 'setTimeout', 'clearTimeout', src.replace(/typeof window !== 'undefined' \? window : null/, 'window'))(
+    win, undefined, () => 1, () => {});
+  win.ipop.chatDatePill.bind(list, pill);
+
+  // Above first rendered separator inside a windowed list: uses dataset.startDay fallback.
+  list.scrollTop = 40; onScroll(); raf.shift()();
+  assert.equal(pill.dataset.label, 'Sun');
+  assert.equal(qsaCalls, 1);
+
+  // Subsequent scroll frames reuse the cached separators without hitting querySelectorAll/offsetTop.
+  list.scrollTop = 200; onScroll(); raf.shift()();
+  assert.equal(pill.dataset.label, 'Mon');
+  list.scrollTop = 650; onScroll(); raf.shift()();
+  assert.equal(pill.dataset.label, 'Today');
+  assert.equal(qsaCalls, 1);
+
+  // DOM mutation invalidates cache cleanly.
+  moCb();
+  list.scrollTop = 700; onScroll(); raf.shift()();
+  assert.equal(qsaCalls, 2);
+});

@@ -311,7 +311,9 @@
   top: calc(100% + 10px) !important;
   z-index: 1050 !important;
   filter: none !important;
+  visibility: hidden;
 }
+.topbar-right .notif-pop.on { visibility: visible; }
 
 .topbar-right .apple-notif-pop-card {
   width: 100% !important;

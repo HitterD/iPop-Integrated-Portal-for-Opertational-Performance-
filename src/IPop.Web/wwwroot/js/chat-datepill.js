@@ -22,24 +22,58 @@
   const HIDE_MS = 1200;
   const ipop = root.ipop = root.ipop || {};
   ipop.chatDatePill = {
+    /** Mark cached separator positions stale (e.g. after windowing or image layout changes). */
+    invalidate(list) {
+      if (list && list._dpCache) list._dpCache.dirty = true;
+    },
     /** Bind once per messages element; `pill` is the empty .date-float the page renders. */
     bind(list, pill) {
       if (!list || !pill || list._dp) return;
       list._dp = true;
+      const cache = list._dpCache = { dirty: true, seps: [], top: 0 };
+      const markDirty = () => { cache.dirty = true; };
+      const hasMO = typeof root.MutationObserver === 'function';
+      if (hasMO) {
+        const mo = new root.MutationObserver(markDirty);
+        mo.observe(list, { childList: true });
+      }
+      if (typeof root.ResizeObserver === 'function') {
+        let lastW = list.clientWidth || 0;
+        const ro = new root.ResizeObserver(() => {
+          const w = list.clientWidth || 0;
+          if (w !== lastW) { lastW = w; markDirty(); }
+        });
+        ro.observe(list);
+      }
       let timer = null, frame = 0, lastTop = list.scrollTop;
       const hide = () => { if (pill.classList.contains('on')) pill.classList.remove('on'); };
+      const rebuild = () => {
+        cache.dirty = false;
+        const listTop = list.offsetTop || 0;
+        cache.top = listTop + 8;
+        const veil = pill.nextElementSibling;
+        if (veil && veil.classList && veil.classList.contains('date-float-veil')) {
+          const vy = listTop + 'px';
+          if (veil.style.top !== vy) veil.style.top = vy;
+        }
+        cache.seps = [...list.querySelectorAll(':scope > .date-sep')].map(el => ({
+          y: el.offsetTop,
+          label: el.textContent.trim(),
+        }));
+      };
       const update = () => {
         frame = 0;
         const top = list.scrollTop;
         const moved = Math.abs(top - lastTop) > 2;
         lastTop = top;
         if (!moved) return;
-        const seps = [...list.querySelectorAll(':scope > .date-sep')].map(el => ({ y: el.offsetTop, label: el.textContent.trim() }));
-        const label = currentLabel(seps, top + 8);
+        // Fallback to rebuilding if no MutationObserver exists (e.g. minimal DOM mocks in unit tests).
+        if (cache.dirty || !hasMO) rebuild();
+        const label = currentLabel(cache.seps, top + 8) || (list.dataset && list.dataset.startDay) || null;
         // At the very top the real separator is visible: no floating copy needed.
         if (!label || top < 24) { hide(); return; }
         if (pill.dataset.label !== label) pill.dataset.label = label;
-        const y = (list.offsetTop + 8) + 'px';
+        const y = cache.top + 'px';
         if (pill.style.top !== y) pill.style.top = y;
         if (!pill.classList.contains('on')) pill.classList.add('on');
         clearTimeout(timer);

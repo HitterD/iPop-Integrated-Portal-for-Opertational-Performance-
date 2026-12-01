@@ -88,14 +88,15 @@ window.ipop = {
   },
   /// Selects the text of the focused input (a fresh "New task" title is typed over).
   selectFocused() { const el = document.activeElement; if (el && typeof el.select === "function") el.select(); },
-  icons() {
+  icons(root) {
     // Render every <i data-lucide> icon into its own element, then swap the SVG
     // content into the ORIGINAL <i>. The <i> node itself is never touched by the
     // icon library, so Blazor's renderer can still remove/update it later.
     if (!window.lucide) return;
+    const scope = root && typeof root.querySelectorAll === "function" ? root : document;
     const toPascal = s => s.replace(/^([A-Z])|[\s-_]+(\w)/g, (_, a, b) => b ? b.toUpperCase() : a.toLowerCase()).replace(/^./, m => m.toUpperCase());
     const iconMap = window.lucide.icons || window.lucide;
-    document.querySelectorAll("i[data-lucide]").forEach(i => {
+    scope.querySelectorAll("i[data-lucide]").forEach(i => {
       const icon = i.getAttribute("data-lucide");
       if (!icon || i.__lucideDone === icon) return;
       const pascal = toPascal(icon);
@@ -847,12 +848,13 @@ window.ipop = {
     if (soft && !el._ipopPin && el._ipopNear === false) return false;
     el.scrollTop = el.scrollHeight;
     if (el._ipopPin) el._ipopPin();
+    const tail = () => Array.from(el.querySelectorAll("[data-msg-id], img, video")).slice(-24);
     const pin = () => { el.scrollTop = el.scrollHeight; };
     const ro = new ResizeObserver(pin);
     ro.observe(el);
-    el.querySelectorAll("[data-msg-id], img, video").forEach((n) => ro.observe(n));
-    const mo = new MutationObserver(() => { el.querySelectorAll("[data-msg-id], img, video").forEach((n) => ro.observe(n)); pin(); });
-    mo.observe(el, { childList: true, subtree: true });
+    tail().forEach((n) => ro.observe(n));
+    const mo = new MutationObserver(() => { tail().forEach((n) => ro.observe(n)); pin(); });
+    mo.observe(el, { childList: true });
     const imgs = [...el.querySelectorAll("img")].filter((i) => !i.complete);
     imgs.forEach((i) => i.addEventListener("load", pin, { once: true }));
     const stop = () => {
@@ -1736,6 +1738,7 @@ window.ipop = {
     if (!container) return false;
     const el = container.querySelector('[data-msg-id="' + messageId + '"]');
     if (!el) return false;
+    if (container._cw) container._cw.suppressUntil = Date.now() + 1200;
     clearTimeout(el._hlTimer);
     el.classList.remove("highlighted");
     el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1746,6 +1749,7 @@ window.ipop = {
       still = top === last ? still + 1 : 0;
       last = top;
       if (still < 3) { requestAnimationFrame(settle); return; }   // ~3 frames without movement
+      if (container._cw) container._cw.suppressUntil = 0;
       void el.offsetWidth;   // restart the animation if it was already running
       el.classList.add("highlighted");
       el._hlTimer = setTimeout(() => el.classList.remove("highlighted"), 2400);
@@ -1791,8 +1795,10 @@ window.ipop = {
       const away = gap > (threshold || 400);
       const near = gap < 150;
       el._ipopNear = near;
-      // Near the top: ask for older history (once per approach, re-armed on leaving).
-      const top = el.scrollTop < 300 && el.scrollHeight > el.clientHeight + 10;
+      // Near the top of loaded history: ask for older messages (once per approach, re-armed on leaving).
+      // Only trigger when windowStart === 0 so paging upward through in-memory messages doesn't fetch early.
+      const atMemStart = !(Number(el.dataset.winStart || 0) > 0);
+      const top = atMemStart && el.scrollTop < 300 && el.scrollHeight > el.clientHeight + 10;
       if (top && !nearTop) dotNet.invokeMethodAsync("OnNearTop");
       nearTop = top;
       const state = (away ? 2 : 0) + (near ? 1 : 0);
@@ -2631,6 +2637,20 @@ ipop.openFromOutside = url => {
   if (window.ipopSession?.isLocked()) { ipopSession.forwardOpen(url); return; }
   if (window.ipopSession?.openHere) { ipopSession.openHere(url); return; }
   try { Blazor.navigateTo(url); } catch { location.href = url; }
+};
+
+// Radzen's 750 KB stylesheet carries 449 :has() rules and [class*=" rz-"] *; load it only when
+// ExcelViewer opens so chat and other pages never pay its selector-matching cost.
+ipop.ensureRadzenCss = () => {
+  const href = "_content/Radzen.Blazor/css/default.css";
+  if (document.querySelector(`link[href^="${href}"]`)) return;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  const anchor = document.querySelector('link[href*="css/components/shared-controls.css"]')
+    || document.querySelector('link[href*="third-party-overrides.css"]');
+  if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(link, anchor);
+  else document.head.appendChild(link);
 };
 
 // A toast click in sw.js asks an open iPop window to go to the toast's page. The worker cannot tell

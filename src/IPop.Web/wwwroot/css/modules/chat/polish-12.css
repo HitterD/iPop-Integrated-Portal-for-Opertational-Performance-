@@ -1,62 +1,106 @@
 /* BIGIS 12 chat polish (approved mockup ipop-chat-v1, mock/proposal.css). Loaded after the chat,
    v6 and mobile layers so equal-specificity rules win by order. One section per owner decision. */
 
-/* ---------- 1. Background: same doodles, much fainter; pills on text that sits on the wallpaper ---------- */
+/* ---------- 1. Background: pre-rendered faint doodles on non-scrolling parent so scroll doesn't repaint ---------- */
 .chat-area .messages {
-  background-image: linear-gradient(rgba(244, 246, 242, .84), rgba(244, 246, 242, .84)), url('../../../images/chat/coffee-light.svg');
-  background-size: auto, 1120px 1190px;
+  background: transparent;
+  contain: layout style;
 }
-[data-theme="dark"] .chat-area .messages {
-  background-image: linear-gradient(rgba(22, 35, 27, .86), rgba(22, 35, 27, .86)), url('../../../images/chat/coffee-dark.svg');
+.chat-area .conv-chat-flow {
+  background-color: #f4f6f2;
+  background-image: url('../../../images/chat/coffee-light-faint.webp');
+  background-repeat: repeat;
+  background-size: 1120px 1190px;
+}
+[data-theme="dark"] .chat-area .conv-chat-flow {
+  background-color: #16231b;
+  background-image: url('../../../images/chat/coffee-dark-faint.webp');
 }
 @media (max-width: 700px) {
-  .chat-area .messages { background-size: auto, 1008px 1071px; }
+  .chat-area .conv-chat-flow { background-size: 1008px 1071px; }
 }
 @media (forced-colors: active) {
-  .chat-area .messages { background-image: none; }
+  .chat-area .conv-chat-flow { background-image: none; background-color: Canvas; }
 }
 
 .chat-area .msg .seen-by .seen-label {
   font-size: 11px; font-weight: 550; color: var(--ink-2); margin-left: 4px; padding: 2px 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .chat-area .msg .seen-by.seen-all .seen-label { color: var(--accent); }
 .chat-area .msg .sender { display: inline-flex; align-self: flex-start; }
 .chat-area .msg .sender .sender-name {
   padding: 1px 8px; border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 /* In-list day separators: a calm pill, in the flow (they do not stick, so they never cover a bubble). */
 .chat-area .messages .date-sep {
   padding: 3px 12px; border: 0; color: var(--ink-2);
   background: color-mix(in srgb, var(--surface) 86%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 1px 3px rgba(0, 0, 0, .06);
 }
+/* Isolate message row layout/style without content-visibility unlock layout thrashing;
+   ChatWindowRange bounds DOM size (~200 rows). */
+.chat-area .messages > .msg {
+  flex-shrink: 0;
+  contain: layout style;
+}
+.chat-area .messages > .msg:hover { z-index: auto; }
+.chat-area .messages > .msg:hover .bubble { filter: none; }
+.chat-area .messages > .msg.keep-tools,
+.chat-area .messages > .msg.m-tools { z-index: 10; }
+.chat-area .messages > .msg .bubble,
+.chat-area .messages > .msg .bubble::after,
+.chat-area .messages > .msg .att-image,
+.chat-area .messages > .msg .att-image .att-image-veil,
+.chat-area .messages > .msg button,
+.chat-area .messages > .msg a,
+.chat-area .messages > .msg [role="button"] { transition: none; }
+.chat-area .messages > .msg:hover .bubble::after { opacity: 0; }
+.chat-area .messages > .msg .att-image .att-image-veil {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: rgba(23, 22, 20, 0.72);
+}
+.chat-area .messages > .msg:hover .msg-hover-actions,
+.chat-area .messages > .msg:focus-within .msg-hover-actions {
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+.chat-area .messages > .msg.keep-tools > .v6-msg-tools,
+.chat-area .messages > .msg > .v6-msg-tools.keep { display: flex; }
 
 /* Floating date while scrolling (owner revision): a small pill in a 40px gap at the top of the
-   list. While it shows, the list fades out under that gap, so the pill never sits on a bubble;
-   it hides 1.2 s after scrolling stops (chat-datepill.js). The label is an attribute and the mask
-   follows the pill (sibling selector): restyling an ancestor of a long list costs ~150 ms a time. */
+   list. While it shows, a static 44px veil fades out the top edge of the viewport without masking
+   or restyling the scrolling .messages container itself. */
 .chat-area .conv-chat-flow > .date-float {
   position: absolute; top: 8px; left: 50%; z-index: 6; transform: translate(-50%, -6px);
   padding: 3px 12px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--ink-2);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  contain: layout style; will-change: transform, opacity;
   box-shadow: 0 2px 8px rgba(0, 0, 0, .10); pointer-events: none;
   opacity: 0; transition: opacity .18s var(--ease-smooth, ease), transform .18s var(--ease-smooth, ease);
 }
 .chat-area .conv-chat-flow > .date-float::after { content: attr(data-label); }
 .chat-area .conv-chat-flow > .date-float.on { opacity: 1; transform: translate(-50%, 0); }
-.chat-area .conv-chat-flow > .date-float.on + .messages {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 30px, #000 44px);
-  mask-image: linear-gradient(to bottom, transparent 0, transparent 30px, #000 44px);
+.chat-area .conv-chat-flow > .date-float-veil {
+  position: absolute; top: 0; left: 0; right: 0; height: 44px; z-index: 5; pointer-events: none;
+  contain: strict; will-change: opacity;
+  background: linear-gradient(to bottom, #f4f6f2 0, #f4f6f2 28px, rgba(244, 246, 242, 0) 44px);
+  opacity: 0; transition: opacity .18s var(--ease-smooth, ease);
 }
+[data-theme="dark"] .chat-area .conv-chat-flow > .date-float-veil {
+  background: linear-gradient(to bottom, #16231b 0, #16231b 28px, rgba(22, 35, 27, 0) 44px);
+}
+.chat-area .conv-chat-flow > .date-float.on + .date-float-veil { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .chat-area .conv-chat-flow > .date-float { transition: none; }
+  .chat-area .conv-chat-flow > .date-float,
+  .chat-area .conv-chat-flow > .date-float-veil { transition: none; }
 }
 /* Jump to latest stays rendered (see Chat.razor) and is switched off here. */
+.chat-area .jump-latest { animation: none; }
 .chat-area .jump-latest.jl-off { display: none; }
 
 /* ---------- 2. @all: budget hint in the mention popup, limit / off states, inline notice, admin switch ---------- */

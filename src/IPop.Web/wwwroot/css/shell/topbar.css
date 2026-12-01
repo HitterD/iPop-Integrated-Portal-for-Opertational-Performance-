@@ -240,16 +240,19 @@
   width: 380px;
   max-width: calc(100vw - 32px);
   opacity: 0;
+  visibility: hidden;
   transform: translateY(-10px) scale(0.97);
   pointer-events: none;
-  transition: opacity 0.2s var(--ease), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.2s var(--ease), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.2s;
   filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.18));
 }
 
 .notif-pop.on {
   opacity: 1;
+  visibility: visible;
   transform: translateY(0) scale(1);
   pointer-events: auto;
+  transition: opacity 0.2s var(--ease), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s;
 }
 
 /* Presence toggle (Apple style pill) */
