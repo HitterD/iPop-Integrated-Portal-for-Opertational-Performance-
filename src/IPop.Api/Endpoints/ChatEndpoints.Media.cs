@@ -15,8 +15,8 @@ public static partial class ChatEndpoints
 {
     public const string UploadRateLimitPolicy = "chat-upload";
     public const int MaxImageMegapixels = 40;
-    private const long MaxAttachmentRequestBytes = 5 * 50L * 1024 * 1024 + 1024 * 1024;
-    private const long MaxPosterBytes = 2L * 1024 * 1024;
+    internal const long MaxPosterBytes = 2L * 1024 * 1024;
+    internal const long MaxAttachmentRequestBytes = 5 * 50L * 1024 * 1024 + 5 * MaxPosterBytes + 2L * 1024 * 1024;
     private const string FallbackMime = "application/octet-stream";
 
     internal enum ThumbResult { Ok, TooManyPixels, Failed }

@@ -45,8 +45,8 @@
             }
         </button>
         <input type="range" class="lb-scrubber" min="0" max="@maxDuration" step="0.05" @oninput="OnScrub" />
-        <span class="lb-vc-time">0:00 / @InitialDurationLabel</span>
-        <button type="button" class="lb-speed-btn" title="Kecepatan putar" @onclick="CycleSpeed">@($"{playbackRate:0.##}x")</button>
+        <span class="lb-vc-time"><span class="lb-vc-cur">@CurrentTimeLabel</span> / <span class="lb-vc-dur">@InitialDurationLabel</span></span>
+        <button type="button" class="lb-speed-btn" title="Kecepatan putar" @onclick="CycleSpeed">@($"{playbackRate.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x")</button>
         <button type="button" class="lb-vc-btn" title="@(isMuted ? "Suara" : "Bisu")" aria-label="Toggle mute" @onclick="ToggleMute">
             @if (isMuted)
             {
@@ -77,8 +77,10 @@
     private bool isMuted;
     private double playbackRate = 1.0;
     private double durationSec;
+    private double currentTimeSec;
 
     private string maxDuration => durationSec > 0 ? durationSec.ToString(System.Globalization.CultureInfo.InvariantCulture) : "100";
+    private string CurrentTimeLabel => ChatAttachments.FormatDuration(currentTimeSec) is { Length: > 0 } s ? s : "0:00";
     private string InitialDurationLabel => ChatAttachments.FormatDuration(durationSec > 0 ? durationSec : InitialDurationSeconds) is { Length: > 0 } s ? s : "0:00";
 
     protected override void OnParametersSet()
@@ -86,6 +88,7 @@
         if (boundForUrl != StreamUrl)
         {
             durationSec = InitialDurationSeconds ?? 0;
+            currentTimeSec = 0;
             playbackRate = 1.0;
             isMuted = false;
             isPlaying = false;
@@ -101,12 +104,13 @@
     }
 
     [JSInvokable]
-    public void OnPlayerState(bool playing, bool muted, double rate, double duration)
+    public void OnPlayerState(bool playing, bool muted, double rate, double duration, double currentTime = 0)
     {
         isPlaying = playing;
         isMuted = muted;
         playbackRate = rate > 0 ? rate : 1.0;
         if (duration > 0) durationSec = duration;
+        if (double.IsFinite(currentTime) && currentTime >= 0) currentTimeSec = currentTime;
         StateHasChanged();
     }
 

@@ -760,13 +760,13 @@
                             <IPop.Web.Components.Chat.LinkPreviewCard @key="composerPreview" Url="@composerPreview" Composer="true" OnRemove="RemoveComposerPreview" />
                         }
                         <div class="composer v6-composer">
-                            <InputFile @ref="fileInput" OnChange="OnFileSelected" class="hidden-input" accept="*/*" multiple />
+                            <InputFile @ref="fileInput" OnChange="e => OnFileSelectedFrom(e, fileInput?.Element)" class="hidden-input" accept="*/*" multiple />
                             <InputFile @ref="groupPhotoInput" OnChange="OnGroupPhotoSelected" class="hidden-input" accept="image/png,image/jpeg,image/webp,image/gif" />
                             @if (Phone.IsPhone)
                             {
                                 @* CH2 Gallery / Camera: same upload path, narrower pickers. *@
-                                <InputFile @ref="phoneGalleryInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*,video/*" multiple />
-                                <InputFile @ref="phoneCameraInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*" capture="environment" />
+                                <InputFile @ref="phoneGalleryInput" OnChange="e => OnFileSelectedFrom(e, phoneGalleryInput?.Element)" class="hidden-input" accept="image/*,video/*" multiple />
+                                <InputFile @ref="phoneCameraInput" OnChange="e => OnFileSelectedFrom(e, phoneCameraInput?.Element)" class="hidden-input" accept="image/*" capture="environment" />
                             }
                             @if (isRecordingVoice)
                             {
@@ -840,7 +840,9 @@
                         <CaptionInput>
                             <textarea @ref="overlayCaptionRef" rows="1" placeholder="Tambah keterangan (caption)..."
                                       aria-label="Caption media" value="@messageText"
-                                      @oninput="OnOverlayCaptionInput" @onkeydown="OnOverlayCaptionKeyDown"></textarea>
+                                      data-mention-open="@(MentionListVisible ? "1" : "0")"
+                                      aria-autocomplete="list" aria-expanded="@(MentionListVisible ? "true" : "false")"
+                                      @oninput="OnOverlayCaptionInput"></textarea>
                         </CaptionInput>
                     </IPop.Web.Components.Chat.ComposerMediaOverlay>
                 </div>

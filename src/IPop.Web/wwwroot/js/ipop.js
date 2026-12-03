@@ -1003,6 +1003,11 @@ window.ipop = {
       return e.clipboardData && e.clipboardData.files ? Array.from(e.clipboardData.files) : [];
     };
     const onPaste = async e => {
+      if (e.defaultPrevented) return;
+      const inZone = wrap.contains(e.target) || !!(e.target && e.target.closest && e.target.closest(".comp-overlay"));
+      const overlayOpen = zone !== wrap && !!zone.querySelector(".comp-overlay");
+      const inOtherInput = e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable]") && !inZone;
+      if ((!inZone && !overlayOpen) || inOtherInput) return;
       const files = filesFromClipboard(e);
       if (!files.length) return;
       e.preventDefault();
@@ -1028,7 +1033,7 @@ window.ipop = {
       if (!zone.contains(e.relatedTarget)) wrap.classList.remove("drag-over");
     };
     window.ipopMicro && ipopMicro.registerDrop(zone, "Drop to send", "Images, PDF, Office files — they attach to your message");
-    wrap.addEventListener("paste", onPaste);
+    document.addEventListener("paste", onPaste);
     zone.addEventListener("drop", onDrop);
     zone.addEventListener("dragover", onDragOver);
     zone.addEventListener("dragleave", onDragLeave);
@@ -1042,7 +1047,7 @@ window.ipop = {
     if (!wrap || !wrap._ipopPaste) return;
     const zone = wrap._ipopZone || wrap;
     window.ipopMicro && ipopMicro.unregisterDrop(zone);
-    wrap.removeEventListener("paste", wrap._ipopPaste);
+    document.removeEventListener("paste", wrap._ipopPaste);
     zone.removeEventListener("drop", wrap._ipopDrop);
     zone.removeEventListener("dragover", wrap._ipopDragOver);
     zone.removeEventListener("dragleave", wrap._ipopDragLeave);

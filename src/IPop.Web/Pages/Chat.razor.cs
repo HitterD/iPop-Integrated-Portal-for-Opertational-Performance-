@@ -790,6 +790,7 @@ public partial class Chat
             }
             catch { }
         }
+        await BindOverlayCaptionAsync(paneReady);
         if (ctxNeedsPlacement && ctxMsgId is not null)
         {
             ctxNeedsPlacement = false;
@@ -970,6 +971,7 @@ public partial class Chat
         Layout.EscapePressed -= OnEscapePressed;
         try { _ = JS.InvokeVoidAsync("ipop.chatUnbindPaste", composerWrapRef); } catch { }
         try { _ = JS.InvokeVoidAsync("ipop.chatUnbindComposer", composerRef); } catch { }
+        UnbindOverlayCaption();
         try { _ = JS.InvokeVoidAsync("ipop.unbindScrollWatch", messagesRef); } catch { }
         // ipop-22: unbind chip delegation
         try { _ = JS.InvokeVoidAsync("ipop.unbindMentionChips", messagesRef); } catch { }

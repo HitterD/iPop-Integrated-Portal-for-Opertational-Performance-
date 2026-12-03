@@ -167,7 +167,7 @@ public partial class Chat
     /// every keystroke and surface Blazor's unhandled-error bar.
     private async Task GrowComposer()
     {
-        try { await JS.InvokeVoidAsync("ipop.autoGrow", composerRef); } catch { }
+        try { await JS.InvokeVoidAsync("ipop.autoGrow", EffectiveComposerRef); } catch { }
     }
 
     /// Leaving the composer should clear the remote typing indicator right away instead of
@@ -589,7 +589,7 @@ public partial class Chat
         StateHasChanged();
         await Task.Yield(); // let the textarea receive the new value before placing the caret
         try { await JS.InvokeVoidAsync("ipop.setCaret", EffectiveComposerRef, caret, caret); } catch { }
-        if (!composerOverlayOpen) await GrowComposer();
+        await GrowComposer();
     }
 
     private Task SelectMention(IPop.Application.Chat.MemberDto member)

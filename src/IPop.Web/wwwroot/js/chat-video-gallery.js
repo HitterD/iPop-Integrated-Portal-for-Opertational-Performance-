@@ -219,13 +219,23 @@
         scrub.style.setProperty("--vp-pct", pct.toFixed(2) + "%");
       }
       const tm = hostEl.querySelector(".lb-vc-time");
-      if (tm) tm.textContent = `${formatDuration(cur)} / ${formatDuration(dur)}`;
+      if (tm) {
+        const curEl = tm.querySelector(".lb-vc-cur");
+        if (curEl) {
+          curEl.textContent = formatDuration(cur);
+          const durEl = tm.querySelector(".lb-vc-dur");
+          if (durEl && dur > 0) durEl.textContent = formatDuration(dur);
+        } else {
+          tm.textContent = `${formatDuration(cur)} / ${formatDuration(dur)}`;
+        }
+      }
     };
 
     const notify = () => {
       if (!dotNetRef) return;
       const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
-      dotNetRef.invokeMethodAsync("OnPlayerState", !videoEl.paused && !videoEl.ended, Boolean(videoEl.muted), Number(videoEl.playbackRate || 1), dur).catch(() => { });
+      const cur = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
+      dotNetRef.invokeMethodAsync("OnPlayerState", !videoEl.paused && !videoEl.ended, Boolean(videoEl.muted), Number(videoEl.playbackRate || 1), dur, cur).catch(() => { });
     };
 
     const onPlay = () => { resetIdle(); notify(); };
@@ -239,6 +249,7 @@
     videoEl.addEventListener("play", onPlay);
     videoEl.addEventListener("pause", onPause);
     videoEl.addEventListener("ended", onPause);
+    videoEl.addEventListener("seeked", notify);
     videoEl.addEventListener("volumechange", notify);
     videoEl.addEventListener("ratechange", notify);
     hostEl.addEventListener("mousemove", onMove);
@@ -253,6 +264,7 @@
       videoEl.removeEventListener("play", onPlay);
       videoEl.removeEventListener("pause", onPause);
       videoEl.removeEventListener("ended", onPause);
+      videoEl.removeEventListener("seeked", notify);
       videoEl.removeEventListener("volumechange", notify);
       videoEl.removeEventListener("ratechange", notify);
       hostEl.removeEventListener("mousemove", onMove);

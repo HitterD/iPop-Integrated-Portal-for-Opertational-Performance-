@@ -211,4 +211,31 @@ public class ChatVideoGalleryTests
         Assert.NotNull(overlay.Find(".co-send-btn"));
         Assert.NotNull(overlay.Find(".co-mention-hint"));
     }
+
+    [Fact]
+    public void MaxAttachmentRequestBytes_AllowsFive50MbFilesPlusPostersAndMultipartOverhead()
+    {
+        var minRequired = 5 * 50L * 1024 * 1024 + 5 * ChatEndpoints.MaxPosterBytes + 1024 * 1024;
+        Assert.True(ChatEndpoints.MaxAttachmentRequestBytes >= minRequired);
+    }
+
+    [Fact]
+    public async Task LightboxVideoPlayer_OnPlayerState_PreservesCurrentTimeLabel()
+    {
+        using var ctx = CreateUiContext();
+        var cut = ctx.Render<LightboxVideoPlayer>(p => p
+            .Add(x => x.StreamUrl, "/api/chat/attachments/1/download")
+            .Add(x => x.InitialDurationSeconds, 18));
+
+        Assert.Equal("0:00", cut.Find(".lb-vc-cur").TextContent);
+        Assert.Equal("0:18", cut.Find(".lb-vc-dur").TextContent);
+
+        await cut.InvokeAsync(() => cut.Instance.OnPlayerState(true, false, 1.0, 18, 7.4));
+        Assert.Equal("0:07", cut.Find(".lb-vc-cur").TextContent);
+
+        // Toggling mute/speed while paused must not reset the displayed current time to 0:00.
+        await cut.InvokeAsync(() => cut.Instance.OnPlayerState(false, true, 1.5, 18, 7.4));
+        Assert.Equal("0:07", cut.Find(".lb-vc-cur").TextContent);
+        Assert.Equal("1.5x", cut.Find(".lb-speed-btn").TextContent);
+    }
 }

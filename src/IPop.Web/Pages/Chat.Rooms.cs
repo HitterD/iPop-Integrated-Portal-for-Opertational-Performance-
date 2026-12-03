@@ -244,6 +244,7 @@ public partial class Chat
         failedUpload = null;
         composerPasteBoundId = null;
         composerKeyBoundId = null;
+        overlayCaptionKeyBoundId = null;
         mobileRoomsOpen = false;
         CloseAttachment();
         showJumpToLatest = false;

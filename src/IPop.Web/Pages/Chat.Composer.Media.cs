@@ -15,6 +15,7 @@ public partial class Chat
     private bool composerOverlayOpen;
     private int overlaySelectedIndex;
     private ElementReference overlayCaptionRef;
+    private string? overlayCaptionKeyBoundId;
     private ElementReference? lastUploadInputEl;
 
     private ElementReference EffectiveComposerRef =>
@@ -57,12 +58,12 @@ public partial class Chat
             await JS.InvokeVoidAsync("ipop.clickFileInput", input);
     }
 
-    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    private async Task OnFileSelectedFrom(InputFileChangeEventArgs e, ElementReference? sourceInput)
     {
         if (ChatSvc.ActiveRoomId is null) return;
         if (uploading) { uploadError = "Wait for the current upload to finish."; return; }
         failedUpload = null;
-        lastUploadInputEl = fileInput?.Element;
+        lastUploadInputEl = sourceInput ?? fileInput?.Element;
         await UploadFilesAsync(e.GetMultipleFiles(e.FileCount), lastUploadInputEl);
     }
 
@@ -140,8 +141,9 @@ public partial class Chat
                 if (uploaded is { Count: > 0 })
                 {
                     var orderedMeta = plan.Accepted.Select(idx => metaByOrigIdx.GetValueOrDefault(idx)).ToList();
-                    await AddPendingWithThumbs(uploaded, roomId, composerId, orderedMeta);
-                    metaByOrigIdx.Clear(); // ownership transferred to pendingAttachments
+                    var added = await AddPendingWithThumbs(uploaded, roomId, composerId, orderedMeta);
+                    for (var k = 0; k < added && k < plan.Accepted.Count; k++)
+                        metaByOrigIdx.Remove(plan.Accepted[k]); // ownership transferred to pendingAttachments
                 }
                 else uploadError = "No files were uploaded. Select the files and try again.";
             }
@@ -164,10 +166,11 @@ public partial class Chat
         {
             foreach (var leftover in metaByOrigIdx.Values)
             {
-                if (!string.IsNullOrEmpty(leftover.PosterUrl)) _ = JS.InvokeVoidAsync("ipop.revokeBlob", leftover.PosterUrl);
-                if (!string.IsNullOrEmpty(leftover.LocalPreviewUrl) && leftover.LocalPreviewUrl != leftover.PosterUrl)
-                    _ = JS.InvokeVoidAsync("ipop.revokeBlob", leftover.LocalPreviewUrl);
+                TryRevokeBlob(leftover.PosterUrl);
+                if (leftover.LocalPreviewUrl != leftover.PosterUrl)
+                    TryRevokeBlob(leftover.LocalPreviewUrl);
             }
+            metaByOrigIdx.Clear();
             if (failed && ChatSvc.ActiveRoomId == roomId && !_disposed)
                 failedUpload = plan.Accepted.Select(i => selected[i]).ToList();
             if (composerUploadCts == cts)
@@ -181,15 +184,16 @@ public partial class Chat
         }
     }
 
-    private async Task AddPendingWithThumbs(
+    private async Task<int> AddPendingWithThumbs(
         IReadOnlyList<AttachmentDto> uploaded,
         Guid roomId,
         string? composerId,
         IReadOnlyList<ExtractedFileMeta?>? extracted = null)
     {
+        var added = 0;
         for (var i = 0; i < uploaded.Count; i++)
         {
-            if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed) return;
+            if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed) return added;
             var a = uploaded[i];
             var meta = extracted is not null && i < extracted.Count ? extracted[i] : null;
             var isVideo = ChatAttachments.Kind(a) == AttachmentKind.Video;
@@ -208,14 +212,15 @@ public partial class Chat
 
             if (ChatSvc.ActiveRoomId != roomId || composerWrapRef.Id != composerId || _disposed)
             {
-                if (preview is not null) _ = JS.InvokeVoidAsync("ipop.revokeBlob", preview);
-                if (localVid is not null && localVid != preview) _ = JS.InvokeVoidAsync("ipop.revokeBlob", localVid);
-                return;
+                TryRevokeBlob(preview);
+                if (localVid != preview) TryRevokeBlob(localVid);
+                return added;
             }
 
             pendingAttachments.Add(new PendingAttachmentItem(
                 a.Id, a.FileName, a.FileSize, a.MimeType, preview,
                 localVid, a.Width ?? meta?.Width, a.Height ?? meta?.Height, a.DurationSeconds ?? meta?.DurationSeconds));
+            added++;
         }
 
         if (pendingAttachments.Any(p => ChatAttachments.IsVisualMedia(p.AsDto())))
@@ -224,6 +229,7 @@ public partial class Chat
             composerOverlayOpen = true;
         }
         focusComposerPending = true;
+        return added;
     }
 
     private void OpenOverlayAt(int index)
@@ -255,29 +261,49 @@ public partial class Chat
             overlaySelectedIndex = Math.Max(0, pendingAttachments.Count - 1);
     }
 
+    private void TryRevokeBlob(string? url)
+    {
+        if (string.IsNullOrEmpty(url)) return;
+        try { _ = JS.InvokeVoidAsync("ipop.revokeBlob", url); } catch { }
+    }
+
     private void RevokePendingBlobs(PendingAttachmentItem p)
     {
-        if (!string.IsNullOrEmpty(p.PreviewUrl))
-            _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.PreviewUrl);
-        if (!string.IsNullOrEmpty(p.LocalVideoUrl) && p.LocalVideoUrl != p.PreviewUrl)
-            _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.LocalVideoUrl);
+        TryRevokeBlob(p.PreviewUrl);
+        if (p.LocalVideoUrl != p.PreviewUrl)
+            TryRevokeBlob(p.LocalVideoUrl);
+    }
+
+    private async Task BindOverlayCaptionAsync(bool paneReady)
+    {
+        if (!paneReady || !composerOverlayOpen)
+        {
+            overlayCaptionKeyBoundId = null;
+            return;
+        }
+        if (overlayCaptionRef.Id is { } capId && capId != overlayCaptionKeyBoundId)
+        {
+            try
+            {
+                selfRef ??= DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("ipop.chatBindComposer", overlayCaptionRef, selfRef);
+                overlayCaptionKeyBoundId = capId;
+                await JS.InvokeVoidAsync("ipop.autoGrow", overlayCaptionRef);
+            }
+            catch { }
+        }
+    }
+
+    private void UnbindOverlayCaption()
+    {
+        overlayCaptionKeyBoundId = null;
+        try { _ = JS.InvokeVoidAsync("ipop.chatUnbindComposer", overlayCaptionRef); } catch { }
     }
 
     private async Task OnOverlayCaptionInput(ChangeEventArgs e)
     {
         messageText = e.Value?.ToString() ?? "";
         await OnComposerInput();
-    }
-
-    private async Task OnOverlayCaptionKeyDown(KeyboardEventArgs e)
-    {
-        if (e.Key is "ArrowDown" or "ArrowUp" or "Tab" && MentionListVisible)
-        {
-            await OnJsMentionKey(e.Key);
-            return;
-        }
-        if (e.Key == "Enter" && !e.ShiftKey)
-            await OnJsEnter();
     }
 
     [JSInvokable]
