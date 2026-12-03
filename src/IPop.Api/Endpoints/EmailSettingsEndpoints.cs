@@ -111,6 +111,8 @@ public static class EmailSettingsEndpoints
 
     internal static string Friendly(Exception ex) => ex switch
     {
+        IPop.Infrastructure.Email.NotHandedOverException { InnerException: { } inner } => Friendly(inner),
+        IPop.Infrastructure.Email.AmbiguousSendException => "The connection broke after the message was sent. It may have been delivered; check the mailbox before sending again.",
         MailKit.Security.AuthenticationException => "The mail server rejected the user name or password.",
         MailKit.Net.Smtp.SmtpCommandException { StatusCode: (MailKit.Net.Smtp.SmtpStatusCode)535 } => "The mail server rejected the user name or password.",
         MailKit.Security.SslHandshakeException => "Secure connection failed. Check the port and security option, or the server certificate.",

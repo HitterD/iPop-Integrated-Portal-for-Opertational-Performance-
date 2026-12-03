@@ -14,6 +14,8 @@ public sealed class DbEmailQueue(IPopDbContext db) : IEmailQueue
     public async Task EnqueueAsync(EmailMessage msg, CancellationToken ct = default, EmailDelivery? delivery = null)
     {
         var now = DateTime.UtcNow;
+        // The older link is replaced only if the new one is stored: both writes commit together or not at all.
+        await using var tx = delivery?.SupersedeKey is null || db.Database.CurrentTransaction is not null ? null : await db.Database.BeginTransactionAsync(ct);
         if (delivery?.SupersedeKey is { } key)
             await db.EmailOutbox.Where(m => m.SupersedeKey == key && m.SentAt == null && m.FailureKind == null && m.SendStartedAt == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(m => m.FailureKind, EmailOutboxMessage.FailureSuperseded)
@@ -26,6 +28,7 @@ public sealed class DbEmailQueue(IPopDbContext db) : IEmailQueue
             ExpiresAt = delivery?.ExpiresAt, SupersedeKey = delivery?.SupersedeKey,
         });
         await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
     }
 }
 
@@ -60,6 +63,24 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
                 .SetProperty(m => m.ClaimedUntil, (DateTime?)null), ct);
     }
 
+    private async Task Finish(Guid id, DateTime sendLease, string? kind, string reason, int attempts, DateTime now)
+    {
+        var temporary = kind is null;
+        var next = now + Backoff(attempts);
+        await db.EmailOutbox.Where(x => x.Id == id && x.SentAt == null && x.FailureKind == null && x.ClaimedUntil == sendLease)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastError, reason).SetProperty(x => x.FailureKind, kind)
+                .SetProperty(x => x.NextAttemptAt, x => temporary ? next : x.NextAttemptAt)
+                .SetProperty(x => x.Attempts, x => temporary ? x.Attempts : EmailOutboxMessage.MaxAttempts)
+                .SetProperty(x => x.SendStartedAt, x => temporary ? (DateTime?)null : x.SendStartedAt)
+                .SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+    }
+
+    /// Provably nothing was handed over: free the row for the next worker (attempts as before; a reason may be recorded).
+    private Task GiveBack(Guid id, DateTime sendLease, int attempts, string? reason = null) =>
+        db.EmailOutbox.Where(x => x.Id == id && x.SentAt == null && x.FailureKind == null && x.ClaimedUntil == sendLease)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendStartedAt, (DateTime?)null).SetProperty(x => x.Attempts, attempts)
+                .SetProperty(x => x.LastError, x => reason ?? x.LastError).SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+
     /// Takes up to max due rows, oldest first. Each claim is one conditional UPDATE; the lease is the owner token.
     public async Task<List<EmailOutboxMessage>> ClaimDueAsync(DateTime now, int max, CancellationToken ct = default)
     {
@@ -89,40 +110,55 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
         {
             foreach (var m in due)
             {
-                // Stop between mails, never between "sent" and "recorded as sent".
+                // Stop before each new handoff; after acceptance, persist without the shutdown token.
                 if (ct.IsCancellationRequested) break;
                 if (pacer is not null) await pacer.WaitTurnAsync(ct);
-                // In-flight marker, only if this worker still owns the claim lease. Lost the row => skip it. The lease is
-                // renewed from the moment the send really starts (a pacer wait may have used up the claim lease), and one
-                // send is capped at half of it, so recovery can never mark a send ambiguous while it is still running.
+                if (ct.IsCancellationRequested) break;
+                // Only the claim owner can start. Renew the lease after waiting for the pacer, and cap the send at half of it.
                 var attempts = m.Attempts + 1;
                 var sendStart = DateTime.UtcNow;
                 var sendLease = Ms(sendStart.AddSeconds(_o.LeaseSeconds));
-                var started = await db.EmailOutbox.Where(x => x.Id == m.Id && x.SendStartedAt == null && x.ClaimedUntil == lease && x.FailureKind == null && x.SentAt == null)
+                // A reset link that expired while this row waited (pacer, earlier rows) is not sent: expiry is re-read at the
+                // real send time, and the in-flight write refuses an expired row.
+                var started = await db.EmailOutbox.Where(x => x.Id == m.Id && x.SendStartedAt == null && x.ClaimedUntil == lease && x.FailureKind == null && x.SentAt == null
+                        && (x.ExpiresAt == null || x.ExpiresAt > sendStart))
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendStartedAt, sendStart).SetProperty(x => x.Attempts, attempts)
                         .SetProperty(x => x.ClaimedUntil, sendLease), CancellationToken.None);
                 pending.Remove(m.Id);
-                if (started != 1) continue;
+                if (started != 1)
+                {
+                    // Refused because the link expired while waiting: say so now (the claim lease is released with it).
+                    await db.EmailOutbox.Where(x => x.Id == m.Id && x.SentAt == null && x.FailureKind == null && x.SendStartedAt == null && x.ExpiresAt != null && x.ExpiresAt <= sendStart)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureKind, EmailOutboxMessage.FailureExpired).SetProperty(x => x.LastError, "expired")
+                            .SetProperty(x => x.Attempts, EmailOutboxMessage.MaxAttempts).SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+                    continue;
+                }
                 handled++;
+                string[] to;
+                try { to = JsonSerializer.Deserialize<string[]>(m.ToJson) ?? []; }
+                catch (JsonException) { to = []; }
+                if (to.Length == 0 || to.Any(a => string.IsNullOrWhiteSpace(a) || !MimeKit.MailboxAddress.TryParse(a, out _)))
+                {
+                    // Nothing can be addressed: final, and the server is never contacted.
+                    await Finish(m.Id, sendLease, EmailOutboxMessage.FailurePermanent, "bad-recipient", attempts, now);
+                    continue;
+                }
                 try
                 {
-                    var to = JsonSerializer.Deserialize<string[]>(m.ToJson) ?? [];
                     using var cap = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     cap.CancelAfter(TimeSpan.FromSeconds(_o.LeaseSeconds / 2.0));
-                    await sender.SendAsync(new EmailMessage(to, m.Subject, m.HtmlBody, m.TextBody), cap.Token);
-                    await db.EmailOutbox.Where(x => x.Id == m.Id && x.SentAt == null).ExecuteUpdateAsync(s => s
-                        .SetProperty(x => x.SentAt, now).SetProperty(x => x.LastError, (string?)null)
-                        .SetProperty(x => x.FailureKind, (string?)null).SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+                    await sender.SendAsync(new EmailMessage(to, m.Subject, m.HtmlBody, m.TextBody) { ExpiresAt = m.ExpiresAt }, cap.Token);
                 }
                 catch (Exception ex) when (ct.IsCancellationRequested && ex is OperationCanceledException or NotHandedOverException { InnerException: OperationCanceledException })
                 {
-                    // Shut down mid-send. Provably before the hand-over (no body sent): give the row back for the next worker.
-                    // Otherwise it stays in-flight on purpose; when the lease ends recovery marks it ambiguous.
-                    if (ex is NotHandedOverException)
-                        await db.EmailOutbox.Where(x => x.Id == m.Id && x.SentAt == null && x.FailureKind == null && x.ClaimedUntil == sendLease)
-                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendStartedAt, (DateTime?)null).SetProperty(x => x.Attempts, m.Attempts)
-                                .SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+                    // Only a proven pre-handoff cancellation can release this in-flight row for a retry.
+                    if (ex is NotHandedOverException) await GiveBack(m.Id, sendLease, m.Attempts);
                     break;
+                }
+                catch (EmailExpiredBeforeSendException)
+                {
+                    await Finish(m.Id, sendLease, EmailOutboxMessage.FailureExpired, "expired", attempts, now);
+                    continue;
                 }
                 catch (Exception ex)
                 {
@@ -134,17 +170,42 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
                         SmtpOutcome.Ambiguous => EmailOutboxMessage.FailureAmbiguous,
                         _ => null,
                     };
-                    var temporary = outcome == SmtpOutcome.Temporary;
-                    var next = now + Backoff(attempts);
-                    await db.EmailOutbox.Where(x => x.Id == m.Id && x.SentAt == null && x.FailureKind == null && x.ClaimedUntil == sendLease)
-                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastError, reason).SetProperty(x => x.FailureKind, kind)
-                            .SetProperty(x => x.NextAttemptAt, x => temporary ? next : x.NextAttemptAt)
-                            .SetProperty(x => x.Attempts, x => temporary ? x.Attempts : EmailOutboxMessage.MaxAttempts)
-                            .SetProperty(x => x.SendStartedAt, x => temporary ? (DateTime?)null : x.SendStartedAt)
-                            .SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
-                    // Status only: never the address, the body or the server's text.
+                    try
+                    {
+                        if (ex is NotConfiguredException) await GiveBack(m.Id, sendLease, m.Attempts, reason);
+                        else await Finish(m.Id, sendLease, kind, reason, attempts, now);
+                    }
+                    catch (Exception dbEx)
+                    {
+                        log.LogError("Email {Id} outcome persistence not confirmed ({Error})", m.Id, dbEx.GetType().Name);
+                        handled = 0;
+                        break;
+                    }
                     log.LogWarning("Email {Id} attempt {Attempt} {Outcome} ({Reason})", m.Id, attempts, outcome, reason);
-                    if (temporary) failure ??= ex;
+                    if (outcome == SmtpOutcome.Temporary) failure ??= ex;
+                    if (SmtpFailure.IsServerWide(ex))
+                    {
+                        handled = 0; // idle before another batch; other rows keep their attempt budgets
+                        break;
+                    }
+                    continue;
+                }
+
+                // SMTP accepted the mail. The database write must never be interpreted as a transport failure.
+                // If its result is unknown, do not clear the in-flight marker or schedule a retry; recovery fences it.
+                try
+                {
+                    var sentAt = DateTime.UtcNow;
+                    var recorded = await Unsent().Where(x => x.Id == m.Id && x.SendStartedAt != null && x.ClaimedUntil == sendLease)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.SentAt, sentAt).SetProperty(x => x.LastError, (string?)null)
+                            .SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
+                    if (recorded == 0) log.LogWarning("Email {Id} accepted but no longer owns its in-flight row", m.Id);
+                }
+                catch (Exception ex)
+                {
+                    log.LogError("Email {Id} accepted; sent persistence not confirmed ({Error})", m.Id, ex.GetType().Name);
+                    handled = 0;
+                    break;
                 }
             }
         }

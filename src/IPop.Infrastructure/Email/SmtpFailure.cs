@@ -15,6 +15,9 @@ public sealed class NotHandedOverException(Exception inner) : Exception("SMTP at
 /// SMTP is not configured: nothing was sent, and the mail must stay queued until an admin sets a server.
 public sealed class NotConfiguredException : Exception;
 
+/// The outbox deadline passed before SMTP handoff began.
+internal sealed class EmailExpiredBeforeSendException : Exception;
+
 public static class SmtpFailure
 {
     /// 4xx and connect/auth/config problems wait and retry (an admin can fix a password or a host); other 5xx are final.
@@ -25,6 +28,11 @@ public static class SmtpFailure
         SmtpCommandException { StatusCode: var s } when (int)s >= 500 => SmtpOutcome.Permanent,
         _ => SmtpOutcome.Temporary,
     };
+
+    /// A problem of the server or the login rather than of one mail: trying the next row would fail the same way, so the
+    /// batch stops (and an unconfigured server uses up no attempts).
+    public static bool IsServerWide(Exception ex) => ex is NotConfiguredException or MailKit.Security.AuthenticationException
+        or NotHandedOverException || ex is SmtpCommandException { StatusCode: var s } && (int)s is 530 or 534 or 535 or 538;
 
     /// Short safe reason for LastError and logs: the status code only, never an address, a body or the server text.
     public static string Reason(Exception ex) => ex switch

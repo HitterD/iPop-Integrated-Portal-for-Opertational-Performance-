@@ -14,13 +14,19 @@ namespace IPop.Tests;
 /// message may have been accepted must never end as a retryable failure; one that is provably BEFORE it may retry.
 public class EmailOutboxHandoffTests
 {
-    private enum Mode { HoldAfterData, NoGreeting, AcceptAfterData }
+    internal enum Mode { HoldAfterData, NoGreeting, AcceptAfterData, GatedGreeting }
 
-    private sealed class FakeSmtp : IDisposable
+    internal sealed class FakeSmtp : IDisposable
     {
         private readonly TcpListener _l = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
         private readonly Mode _mode;
+        private readonly TaskCompletionSource _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _data = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _greeting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void ReleaseGreeting() => _greeting.TrySetResult();
+        public Task Connected => _connected.Task;
+        public Task ReceivedData => _data.Task;
         public int DataReceived;
         public int Port => ((IPEndPoint)_l.LocalEndpoint).Port;
 
@@ -35,11 +41,13 @@ public class EmailOutboxHandoffTests
         private async Task Serve(TcpClient c)
         {
             using var _ = c;
+            _connected.TrySetResult();
             var s = c.GetStream(); var buf = new byte[4096]; var seen = new StringBuilder(); var inData = false;
             async Task Say(string t) => await s.WriteAsync(Encoding.ASCII.GetBytes(t + "\r\n"), _stop.Token);
             try
             {
                 if (_mode == Mode.NoGreeting) { await Task.Delay(Timeout.Infinite, _stop.Token); return; }
+                if (_mode == Mode.GatedGreeting) await _greeting.Task.WaitAsync(_stop.Token);
                 await Say("220 fake");
                 while (!_stop.IsCancellationRequested)
                 {
@@ -52,6 +60,7 @@ public class EmailOutboxHandoffTests
                         {
                             var end = all.IndexOf("\r\n.\r\n", StringComparison.Ordinal); if (end < 0) break;
                             seen.Remove(0, end + 5); inData = false; Interlocked.Increment(ref DataReceived);
+                            _data.TrySetResult();
                             if (_mode == Mode.HoldAfterData) { await Task.Delay(Timeout.Infinite, _stop.Token); return; }
                             await Say("250 queued"); continue;
                         }
@@ -73,7 +82,7 @@ public class EmailOutboxHandoffTests
     private static (EmailOutboxProcessor P, TestDb T) Build(FakeSmtp smtp, int leaseSeconds)
     {
         var t = new TestDb();
-        var opts = new SmtpOptions { Host = "127.0.0.1", Port = smtp.Port, UseStartTls = false, ImplicitTls = false };
+        var opts = new SmtpOptions { Host = "127.0.0.1", Port = smtp.Port, From = "sender@example.invalid", UseStartTls = false, ImplicitTls = false };
         var sender = new SmtpEmailSender(new SmtpSettingsStore(t.Db, opts, new EphemeralDataProtectionProvider()), NullLogger<SmtpEmailSender>.Instance);
         return (new EmailOutboxProcessor(t.Db, sender, NullLogger<EmailOutboxProcessor>.Instance, null, new EmailOutboxOptions { LeaseSeconds = leaseSeconds }), t);
     }
@@ -130,7 +139,7 @@ public class EmailOutboxHandoffTests
         var id = await Enqueue(t);
         using var stop = new CancellationTokenSource();
         var run = p.ProcessDueAsync(DateTime.UtcNow.AddSeconds(5), stop.Token);
-        for (var i = 0; i < 100 && smtp.DataReceived == 0; i++) await Task.Delay(50);
+        await smtp.ReceivedData.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(1, smtp.DataReceived);
 
         stop.Cancel();
@@ -156,7 +165,7 @@ public class EmailOutboxHandoffTests
         var id = await Enqueue(t);
         using var stop = new CancellationTokenSource();
         var run = p.ProcessDueAsync(DateTime.UtcNow.AddSeconds(5), stop.Token);
-        await Task.Delay(800);
+        await smtp.Connected.WaitAsync(TimeSpan.FromSeconds(10));
         stop.Cancel();
         await run;
         var row = await t.Verify().EmailOutbox.SingleAsync(m => m.Id == id);

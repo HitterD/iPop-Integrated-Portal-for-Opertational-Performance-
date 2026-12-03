@@ -8,9 +8,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
     /// SMTP outbox recovery, stage 1. Adds nullable bookkeeping columns to "EmailOutbox": the worker lease and in-flight
     /// marker (atomic claim, crash recovery), a final FailureKind (permanent, ambiguous, expired, superseded), ExpiresAt and
     /// SupersedeKey (password-reset links). Additive and idempotent: existing rows keep working (all NULL = "pending").
-    /// Rollback: run Down (drops the index and the five columns). Rows already marked with a FailureKind lose that mark,
-    /// so after a rollback an operator must review rows with SentAt NULL before the old worker is started, because the
-    /// old worker would retry permanent and ambiguous mails.
+    /// Rollback: Down fences in-flight, final and time-limited rows (Attempts = 8) before dropping the columns.
+    /// This is only a second line of defence; it cannot stop a running consumer. For the required shutdown and
+    /// finalization steps see docs/deploy/k3s/08-smtp-outbox.md.
     /// </summary>
     public partial class SmtpOutboxRecovery : Migration
     {
@@ -31,6 +31,14 @@ namespace IPop.Infrastructure.Persistence.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("""
+                UPDATE "EmailOutbox"
+                   SET "LastError" = CASE
+                           WHEN "FailureKind" IS NOT NULL THEN "LastError"
+                           WHEN "SendStartedAt" IS NOT NULL THEN 'rollback-inflight'
+                           ELSE 'rollback-expiring-mail' END,
+                       "Attempts" = 8
+                 WHERE "SentAt" IS NULL AND "Attempts" < 8
+                   AND ("FailureKind" IS NOT NULL OR "SendStartedAt" IS NOT NULL OR "ExpiresAt" IS NOT NULL);
                 DROP INDEX IF EXISTS "IX_EmailOutbox_SupersedeKey";
                 ALTER TABLE "EmailOutbox" DROP COLUMN IF EXISTS "ClaimedUntil";
                 ALTER TABLE "EmailOutbox" DROP COLUMN IF EXISTS "ExpiresAt";

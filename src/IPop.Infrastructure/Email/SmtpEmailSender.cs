@@ -45,6 +45,9 @@ public sealed class SmtpEmailSender(SmtpSettingsStore store, ILogger<SmtpEmailSe
         {
             throw new NotHandedOverException(ex);
         }
+        if (msg.ExpiresAt is { } expiresAt && expiresAt <= DateTime.UtcNow)
+            throw new EmailExpiredBeforeSendException();
+
         // From here the message may reach the server. A reply (SmtpCommandException) is a clear answer; anything else
         // (reset, timeout) leaves it unknown, so the outbox must not send it again by itself.
         try { await client.SendAsync(mime, ct); }

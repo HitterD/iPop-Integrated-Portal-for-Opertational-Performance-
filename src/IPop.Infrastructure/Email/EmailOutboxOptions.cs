@@ -2,13 +2,13 @@ using Microsoft.Extensions.Configuration;
 
 namespace IPop.Infrastructure.Email;
 
-/// "Email:Outbox" config. Defaults are conservative for a real mail server (about 120 mails a minute, one worker loop);
+/// "Email:Outbox" config. Defaults are conservative for a real mail server (80 mails a minute, the rate the old fixed batch gave, one worker loop);
 /// a lab with a fake sink raises them. Validated at startup so a typo fails loudly instead of hammering a mail server.
 public sealed class EmailOutboxOptions
 {
     public int BatchSize { get; set; } = 20;
     public int Concurrency { get; set; } = 1;
-    public int MaxPerMinute { get; set; } = 120;
+    public int MaxPerMinute { get; set; } = 80;
     public int IdleSeconds { get; set; } = 15;
     /// Must outlive one send (SmtpEmailSender times out at 20 s), else a slow send looks like a crash.
     public int LeaseSeconds { get; set; } = 120;
