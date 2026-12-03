@@ -17,10 +17,17 @@ public sealed class DbEmailQueue(IPopDbContext db) : IEmailQueue
         // The older link is replaced only if the new one is stored: both writes commit together or not at all.
         await using var tx = delivery?.SupersedeKey is null || db.Database.CurrentTransaction is not null ? null : await db.Database.BeginTransactionAsync(ct);
         if (delivery?.SupersedeKey is { } key)
-            await db.EmailOutbox.Where(m => m.SupersedeKey == key && m.SentAt == null && m.FailureKind == null && m.SendStartedAt == null)
-                .ExecuteUpdateAsync(s => s.SetProperty(m => m.FailureKind, EmailOutboxMessage.FailureSuperseded)
-                    .SetProperty(m => m.LastError, "superseded").SetProperty(m => m.Attempts, EmailOutboxMessage.MaxAttempts)
-                    .SetProperty(m => m.ClaimedUntil, (DateTime?)null), ct);
+        {
+            // Leave in-flight lease/outcome intact, but close the retry window if SMTP later rejects the old mail.
+            // One conditional update covers both states, even when the worker changes state while enqueue waits.
+            await db.EmailOutbox.Where(m => m.SupersedeKey == key && m.SentAt == null && m.FailureKind == null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(m => m.FailureKind, m => m.SendStartedAt == null ? EmailOutboxMessage.FailureSuperseded : m.FailureKind)
+                    .SetProperty(m => m.LastError, m => m.SendStartedAt == null ? "superseded" : m.LastError)
+                    .SetProperty(m => m.Attempts, m => m.SendStartedAt == null ? EmailOutboxMessage.MaxAttempts : m.Attempts)
+                    .SetProperty(m => m.ClaimedUntil, m => m.SendStartedAt == null ? null : m.ClaimedUntil)
+                    .SetProperty(m => m.ExpiresAt, m => m.SendStartedAt != null && (m.ExpiresAt == null || m.ExpiresAt > now) ? now : m.ExpiresAt), ct);
+        }
         db.EmailOutbox.Add(new EmailOutboxMessage
         {
             Id = Guid.NewGuid(), ToJson = JsonSerializer.Serialize(msg.To), Subject = msg.Subject,
@@ -85,17 +92,19 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
     public async Task<List<EmailOutboxMessage>> ClaimDueAsync(DateTime now, int max, CancellationToken ct = default)
     {
         var lease = Ms(now.AddSeconds(_o.LeaseSeconds));
-        var ids = await Unsent().Where(m => m.Attempts < EmailOutboxMessage.MaxAttempts && m.NextAttemptAt <= now
-                && m.SendStartedAt == null && (m.ClaimedUntil == null || m.ClaimedUntil <= now))
-            .OrderBy(m => m.CreatedAt).Select(m => m.Id).Take(max).ToListAsync(ct);
+        var eligible = Unsent().Where(m => m.Attempts < EmailOutboxMessage.MaxAttempts && m.NextAttemptAt <= now
+            && m.SendStartedAt == null && (m.ClaimedUntil == null || m.ClaimedUntil <= now));
+        var ids = await eligible.OrderBy(m => m.CreatedAt).Select(m => m.Id).Take(max).ToListAsync(ct);
         var won = new List<Guid>();
         foreach (var id in ids)
         {
-            var n = await Unsent().Where(m => m.Id == id && m.SendStartedAt == null && (m.ClaimedUntil == null || m.ClaimedUntil <= now))
+            var n = await eligible.Where(m => m.Id == id)
                 .ExecuteUpdateAsync(s => s.SetProperty(m => m.ClaimedUntil, lease), ct);
             if (n == 1) won.Add(id);
         }
-        return won.Count == 0 ? [] : await db.EmailOutbox.AsNoTracking().Where(m => won.Contains(m.Id)).OrderBy(m => m.CreatedAt).ToListAsync(ct);
+        return won.Count == 0 ? [] : await Unsent().AsNoTracking()
+            .Where(m => won.Contains(m.Id) && m.ClaimedUntil == lease && m.SendStartedAt == null)
+            .OrderBy(m => m.CreatedAt).ToListAsync(ct);
     }
 
     public async Task<int> ProcessDueAsync(DateTime now, CancellationToken ct = default)
@@ -120,19 +129,20 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
                 var sendLease = Ms(sendStart.AddSeconds(_o.LeaseSeconds));
                 // A reset link that expired while this row waited (pacer, earlier rows) is not sent: expiry is re-read at the
                 // real send time, and the in-flight write refuses an expired row.
-                var started = await db.EmailOutbox.Where(x => x.Id == m.Id && x.SendStartedAt == null && x.ClaimedUntil == lease && x.FailureKind == null && x.SentAt == null
-                        && (x.ExpiresAt == null || x.ExpiresAt > sendStart))
+                var claimed = Unsent().Where(x => x.Id == m.Id && x.SendStartedAt == null && x.ClaimedUntil == lease);
+                var started = await claimed.Where(x => x.Attempts == m.Attempts && x.Attempts < EmailOutboxMessage.MaxAttempts
+                        && x.NextAttemptAt <= now && (x.ExpiresAt == null || x.ExpiresAt > sendStart))
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.SendStartedAt, sendStart).SetProperty(x => x.Attempts, attempts)
                         .SetProperty(x => x.ClaimedUntil, sendLease), CancellationToken.None);
-                pending.Remove(m.Id);
                 if (started != 1)
                 {
-                    // Refused because the link expired while waiting: say so now (the claim lease is released with it).
-                    await db.EmailOutbox.Where(x => x.Id == m.Id && x.SentAt == null && x.FailureKind == null && x.SendStartedAt == null && x.ExpiresAt != null && x.ExpiresAt <= sendStart)
+                    // Finalize only an expired row we still own. The finally block releases other unused claims.
+                    await claimed.Where(x => x.ExpiresAt != null && x.ExpiresAt <= sendStart)
                         .ExecuteUpdateAsync(s => s.SetProperty(x => x.FailureKind, EmailOutboxMessage.FailureExpired).SetProperty(x => x.LastError, "expired")
                             .SetProperty(x => x.Attempts, EmailOutboxMessage.MaxAttempts).SetProperty(x => x.ClaimedUntil, (DateTime?)null), CancellationToken.None);
                     continue;
                 }
+                pending.Remove(m.Id);
                 handled++;
                 string[] to;
                 try { to = JsonSerializer.Deserialize<string[]>(m.ToJson) ?? []; }

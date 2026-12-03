@@ -11,7 +11,10 @@ reset password; email lain tidak lewat outbox.
   (5xx selain masalah login, atau penerima tidak terbaca; tidak diulang), **ambigu** (koneksi putus atau habis waktu
   setelah isi email dikirim, atau hasil tidak bisa dicatat setelah server menerima; **tidak** diulang otomatis),
   **kedaluwarsa** dan **digantikan** (tautan reset yang lama; tidak dikirim). Batas waktu diperiksa sesudah antrean/pacer
-  dan lagi setelah koneksi/login SMTP, sebelum mulai handoff; email yang sudah memasuki handoff tidak bisa ditarik kembali.
+  dan lagi setelah koneksi/login SMTP, sebelum mulai handoff; email yang sudah masuk tahap pengiriman tidak bisa ditarik
+  kembali. Permintaan untuk akun yang sama diproses berurutan. Token, audit, dan email disimpan bersama; jika enqueue
+  gagal, tautan yang sebelumnya masih berlaku tetap berlaku. Email lama yang sedang dikirim tidak dicoba lagi jika
+  SMTP kemudian menolak sementara.
 - Masalah login atau server (SMTP belum diisi, 530/534/535/538, tidak terjangkau) menghentikan putaran itu dan membuat
   loop menunggu `IdleSeconds`; baris lain tidak memakai jatah percobaan pada putaran itu. Jika SMTP belum diisi,
   tidak ada jatah percobaan yang dipakai. Masalah autentikasi yang lama tetap dapat menghabiskan jatah secara bertahap.

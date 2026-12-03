@@ -25,6 +25,14 @@ public sealed class PasswordResetService(IPopDbContext db, IPasswordHasher hashe
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == id || u.Email.ToLower() == lower, ct);
         if (user is null || !user.IsActive || string.IsNullOrWhiteSpace(user.Email)) return;
 
+        // Use the same transaction for quota, token, audit and enqueue. The queue shares this scoped DbContext.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (db.Database.IsNpgsql())
+        {
+            // Serialize issuance by account, independent of whether it was requested by NIK or email.
+            var lockKey = $"ipop-password-reset:{user.Id}";
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))", ct);
+        }
         var now = DateTime.UtcNow;
         var recent = await db.PasswordResetTokens.CountAsync(t => t.UserId == user.Id && t.CreatedAt > now.AddHours(-1), ct);
         if (recent >= MaxPerHour) return;
@@ -57,6 +65,7 @@ public sealed class PasswordResetService(IPopDbContext db, IPasswordHasher hashe
             "<p>This link works once and expires in 30 minutes. If you didn't ask for this, ignore this email — your password stays the same.</p>",
             $"Hi {user.Name},\n\nReset your IPop password: {link}\n\nThis link works once and expires in 30 minutes. If you didn't ask for this, ignore this email."),
             ct, new EmailDelivery(ExpiresAt: now.Add(Lifetime), SupersedeKey: $"pwreset:{user.Id}"));
+        await tx.CommitAsync(ct);
     }
 
     public async Task<(AuthError? Err, int Status)> ResetAsync(ResetPasswordRequest req, string? ip, CancellationToken ct)
