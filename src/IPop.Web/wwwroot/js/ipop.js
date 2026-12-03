@@ -1002,20 +1002,31 @@ window.ipop = {
       }
       return e.clipboardData && e.clipboardData.files ? Array.from(e.clipboardData.files) : [];
     };
+    // Files dropped anywhere on the open conversation (messages + composer) attach to the
+    // composer, so the target is the whole pane rather than the thin composer strip.
+    const zone = wrap.closest(".conv-pane") || wrap;
     const onPaste = async e => {
       if (e.defaultPrevented) return;
-      const inZone = wrap.contains(e.target) || !!(e.target && e.target.closest && e.target.closest(".comp-overlay"));
-      const overlayOpen = zone !== wrap && !!zone.querySelector(".comp-overlay");
-      const inOtherInput = e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable]") && !inZone;
-      if ((!inZone && !overlayOpen) || inOtherInput) return;
+      if (zone !== wrap && e.target && e.target.closest) {
+        const inZone = wrap.contains(e.target) || !!e.target.closest(".comp-overlay");
+        const overlayOpen = !!zone.querySelector(".comp-overlay");
+        const inOtherInput = !!e.target.closest("input, textarea, [contenteditable]") && !inZone;
+        if ((!inZone && !overlayOpen) || inOtherInput) return;
+      }
       const files = filesFromClipboard(e);
       if (!files.length) return;
       e.preventDefault();
       deliver(files);
     };
-    // Files dropped anywhere on the open conversation (messages + composer) attach to the
-    // composer, so the target is the whole pane rather than the thin composer strip.
-    const zone = wrap.closest(".conv-pane") || wrap;
+    const onDocPaste = async e => {
+      if (e.defaultPrevented || !zone.isConnected || zone.contains(e.target)) return;
+      if (!zone.querySelector(".comp-overlay")) return;
+      if (e.target && e.target.closest && e.target.closest("input, textarea, [contenteditable]")) return;
+      const files = filesFromClipboard(e);
+      if (!files.length) return;
+      e.preventDefault();
+      deliver(files);
+    };
     const onDrop = async e => {
       const files = e.dataTransfer && e.dataTransfer.files;
       if (!files || files.length === 0) return;
@@ -1033,7 +1044,11 @@ window.ipop = {
       if (!zone.contains(e.relatedTarget)) wrap.classList.remove("drag-over");
     };
     window.ipopMicro && ipopMicro.registerDrop(zone, "Drop to send", "Images, PDF, Office files — they attach to your message");
-    document.addEventListener("paste", onPaste);
+    zone.addEventListener("paste", onPaste);
+    if (zone !== wrap && typeof document !== "undefined") {
+      document.addEventListener("paste", onDocPaste);
+      wrap._ipopDocPaste = onDocPaste;
+    }
     zone.addEventListener("drop", onDrop);
     zone.addEventListener("dragover", onDragOver);
     zone.addEventListener("dragleave", onDragLeave);
@@ -1047,7 +1062,11 @@ window.ipop = {
     if (!wrap || !wrap._ipopPaste) return;
     const zone = wrap._ipopZone || wrap;
     window.ipopMicro && ipopMicro.unregisterDrop(zone);
-    document.removeEventListener("paste", wrap._ipopPaste);
+    zone.removeEventListener("paste", wrap._ipopPaste);
+    if (wrap._ipopDocPaste && typeof document !== "undefined") {
+      document.removeEventListener("paste", wrap._ipopDocPaste);
+      delete wrap._ipopDocPaste;
+    }
     zone.removeEventListener("drop", wrap._ipopDrop);
     zone.removeEventListener("dragover", wrap._ipopDragOver);
     zone.removeEventListener("dragleave", wrap._ipopDragLeave);
