@@ -662,12 +662,18 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<double?>("DurationSeconds")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<long>("FileSize")
                         .HasColumnType("bigint");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("integer");
 
                     b.Property<Guid?>("MessageId")
                         .HasColumnType("uuid");
@@ -686,6 +692,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("ThumbnailPath")
                         .HasColumnType("text");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

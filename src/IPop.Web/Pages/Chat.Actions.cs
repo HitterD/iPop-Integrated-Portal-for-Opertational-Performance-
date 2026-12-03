@@ -376,34 +376,11 @@ public partial class Chat
         searchResults = result?.Items.ToList() ?? [];
     }
 
-    // ---- Attachment viewer ----
-
-    private void OpenAttachment(IPop.Application.Chat.AttachmentDto att, IReadOnlyList<IPop.Application.Chat.AttachmentDto> siblings)
-    {
-        viewerSiblings = siblings;
-        if (viewerAttachment is null && IPop.Web.Services.ChatAttachments.IsImage(att)) MicroArmZoom();
-        viewerAttachment = att;
-    }
-
-    private void CloseAttachment()
-    {
-        viewerAttachment = null;
-        viewerSiblings = null;
-    }
-
     /// Messages sent with files only carry the "(attachment)" placeholder as content —
     /// the attachment tiles say everything, so the placeholder is hidden.
     private static bool IsAttachmentPlaceholder(IPop.Application.Chat.MessageDto m) =>
         m.Attachments.Count > 0 &&
         (string.IsNullOrWhiteSpace(m.Content) || m.Content.Trim() == "(attachment)");
-
-    /// Multiple images in one message tile into a grid; mixed or single sets stack.
-    private static string AttGalleryClass(IPop.Application.Chat.MessageDto m)
-    {
-        var images = m.Attachments.Count(ChatAttachments.IsImage);
-        if (images < 2 || images != m.Attachments.Count) return "stack";
-        return images == 2 ? "grid-2" : "grid-3";
-    }
 
     // ---- Emergency Broadcast (Task 18.1) ----
 

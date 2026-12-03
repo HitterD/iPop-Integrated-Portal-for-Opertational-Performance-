@@ -1,0 +1,149 @@
+@using IPop.Application
+@using IPop.Application.Chat
+@using IPop.Web.Models
+@using IPop.Web.Services
+
+<header class="av-bar">
+    @if (MediaContext is { } ctx)
+    {
+        <div class="lb-sender">
+            <div class="lb-av" style="@AvatarPhotos.Style(ctx.SenderNik)">@AvatarPhotos.Initials(ctx.SenderName)</div>
+            <div class="lb-meta">
+                <div class="lb-name">@PersonName.Display(ctx.SenderName)</div>
+                <div class="lb-time">@FormatWhen(ctx.MessageCreatedAt)@(TotalCount > 1 ? $" · {Index + 1} dari {TotalCount}" : "")</div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <span class="av-ic" style="color:@ChatAttachments.Accent(Attachment)">
+            <i data-lucide="@ChatAttachments.Icon(Attachment)"></i>
+        </span>
+        <span class="av-title">
+            <span class="nm" title="@Attachment.FileName">@Attachment.FileName</span>
+            <span class="sub">
+                <span class="badge">@ChatAttachments.TypeLabel(Attachment)</span>
+                @ChatAttachments.FormatSize(Attachment.FileSize)
+                @if (TotalCount > 1)
+                {
+                    <span class="pos">· @(Index + 1) of @TotalCount</span>
+                }
+            </span>
+        </span>
+    }
+
+    <div class="av-acts">
+        @if (MediaContext is { } mc)
+        {
+            @if (OnJumpToMessage.HasDelegate)
+            {
+                <button type="button" title="Lompat ke pesan" aria-label="Lompat ke pesan" @onclick="() => OnJumpToMessage.InvokeAsync(mc.MessageId)">
+                    <i data-lucide="message-square-reply"></i>
+                </button>
+            }
+            @if (OnReply.HasDelegate)
+            {
+                <button type="button" title="Balas (Reply)" aria-label="Balas" @onclick="() => OnReply.InvokeAsync(mc.MessageId)">
+                    <i data-lucide="reply"></i>
+                </button>
+            }
+            @if (OnReact.HasDelegate)
+            {
+                <button type="button" class="@(reactOpen ? "active" : "")" title="Beri reaksi (React)" aria-label="React" @onclick="() => reactOpen = !reactOpen" @onclick:stopPropagation>
+                    <i data-lucide="smile"></i>
+                </button>
+            }
+            @if (OnForward.HasDelegate)
+            {
+                <button type="button" class="lb-hide-m" title="Teruskan (Forward)" aria-label="Forward" @onclick="() => OnForward.InvokeAsync(mc.MessageId)">
+                    <i data-lucide="forward"></i>
+                </button>
+            }
+            @if (OnTogglePin.HasDelegate && CanTogglePin)
+            {
+                <button type="button" class="lb-hide-m @(IsPinned ? "active" : "")" title="@(IsPinned ? "Lepas sematan (Unpin)" : "Sematkan (Pin)")" aria-label="Pin" @onclick="() => OnTogglePin.InvokeAsync(mc.MessageId)">
+                    <i data-lucide="pin"></i>
+                </button>
+            }
+        }
+
+        @if (Kind == AttachmentKind.Image)
+        {
+            <span class="lb-zoom-grp">
+                <button type="button" title="Zoom out (−)" aria-label="Zoom out" @onclick="() => OnZoom.InvokeAsync(-1)"><i data-lucide="zoom-out"></i></button>
+                <button type="button" class="av-zoomlbl" title="Reset zoom (0)" @onclick="() => OnZoomReset.InvokeAsync()">@($"{Zoom * 100:0}%")</button>
+                <button type="button" title="Zoom in (+)" aria-label="Zoom in" @onclick="() => OnZoom.InvokeAsync(1)"><i data-lucide="zoom-in"></i></button>
+            </span>
+        }
+        @if (Kind == AttachmentKind.Pdf)
+        {
+            <button type="button" title="Print" aria-label="Print" @onclick="() => OnPrint.InvokeAsync()"><i data-lucide="printer"></i></button>
+        }
+        @if (BlobUrl is not null && Kind is AttachmentKind.Pdf or AttachmentKind.Image)
+        {
+            <button type="button" title="Open in new tab" aria-label="Open in new tab" @onclick="() => OnOpenTab.InvokeAsync()"><i data-lucide="external-link"></i></button>
+        }
+        <button type="button" title="Unduh (Download)" aria-label="Download" @onclick="() => OnDownload.InvokeAsync()"><i data-lucide="download"></i></button>
+        <span class="lb-sep"></span>
+        <button type="button" class="av-close" title="Tutup (Esc)" aria-label="Close" @onclick="() => OnClose.InvokeAsync()"><i data-lucide="x"></i></button>
+
+        @if (reactOpen && MediaContext is { } rctx)
+        {
+            <div class="lb-react-pop" @onclick:stopPropagation>
+                @foreach (var emoji in ReactEmojis)
+                {
+                    var em = emoji;
+                    <button type="button" @onclick="() => PickReaction(rctx.MessageId, em)">@em</button>
+                }
+            </div>
+        }
+    </div>
+</header>
+
+@code {
+    private static readonly string[] ReactEmojis = ["👍", "❤️", "😂", "😮", "🙏", "✅"];
+
+    [Parameter, EditorRequired] public AttachmentDto Attachment { get; set; } = default!;
+    [Parameter] public RoomMediaItemDto? MediaContext { get; set; }
+    [Parameter] public AttachmentKind Kind { get; set; }
+    [Parameter] public string? BlobUrl { get; set; }
+    [Parameter] public int Index { get; set; }
+    [Parameter] public int TotalCount { get; set; }
+    [Parameter] public double Zoom { get; set; } = 1;
+    [Parameter] public bool IsPinned { get; set; }
+    [Parameter] public bool CanTogglePin { get; set; }
+
+    [Parameter] public EventCallback<int> OnZoom { get; set; }
+    [Parameter] public EventCallback OnZoomReset { get; set; }
+    [Parameter] public EventCallback OnPrint { get; set; }
+    [Parameter] public EventCallback OnOpenTab { get; set; }
+    [Parameter] public EventCallback OnDownload { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<Guid> OnJumpToMessage { get; set; }
+    [Parameter] public EventCallback<Guid> OnReply { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string Emoji)> OnReact { get; set; }
+    [Parameter] public EventCallback<Guid> OnForward { get; set; }
+    [Parameter] public EventCallback<Guid> OnTogglePin { get; set; }
+
+    private bool reactOpen;
+
+    protected override void OnParametersSet()
+    {
+        if (MediaContext is null) reactOpen = false;
+    }
+
+    private async Task PickReaction(Guid messageId, string emoji)
+    {
+        reactOpen = false;
+        await OnReact.InvokeAsync((messageId, emoji));
+    }
+
+    private static string FormatWhen(DateTime utc)
+    {
+        var local = utc.ToLocalTime();
+        var today = DateTime.Now.Date;
+        if (local.Date == today) return $"Hari ini {local:HH:mm}";
+        if (local.Date == today.AddDays(-1)) return $"Kemarin {local:HH:mm}";
+        return local.ToString("dd MMM yyyy HH:mm");
+    }
+}

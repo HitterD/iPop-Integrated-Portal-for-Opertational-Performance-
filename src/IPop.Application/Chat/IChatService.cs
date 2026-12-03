@@ -22,6 +22,8 @@ public interface IChatService
     Task<PagedResult<MessageDto>> GetMessagesBeforeAsync(Guid roomId, Guid userId, DateTime before, int pageSize, CancellationToken ct, int beforeSkip = 0);
     /// All attachments shared in a room that are visible to the caller (respects membership, ClearedAt, and non-deleted messages).
     Task<IReadOnlyList<AttachmentDto>> GetRoomAttachmentsAsync(Guid roomId, Guid userId, CancellationToken ct, int take = 200);
+    /// Visual media (image/* and video/*) in a room with message + sender context for gallery lightbox & filmstrip.
+    Task<IReadOnlyList<RoomMediaItemDto>> GetRoomMediaAsync(Guid roomId, Guid userId, CancellationToken ct, int take = 300);
 
     // Threads
     Task<MessageResultDto> SendThreadReplyAsync(Guid senderId, Guid parentMessageId, SendMessageRequest req, CancellationToken ct);

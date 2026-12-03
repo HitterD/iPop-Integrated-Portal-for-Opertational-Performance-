@@ -745,43 +745,11 @@
                             </div>
                         }
 
-                        @if (pendingAttachments.Count > 0)
-                        {
-                            <div class="pending-strip">
-                                @foreach (var att in pendingAttachments)
-                                {
-                                    var a = att;
-                                    var dto = a.AsDto();
-                                    <div @key="a.Id" class="pending-item @(a.PreviewUrl is not null ? "has-thumb" : "")" title="@a.FileName">
-                                        @if (a.PreviewUrl is not null)
-                                        {
-                                            <img class="mi-revealed" src="@a.PreviewUrl" alt="@a.FileName" />
-                                        }
-                                        else
-                                        {
-                                            <span class="ic attachment-icon" style="--attachment-accent:@ChatAttachments.Accent(dto)">
-                                                <i data-lucide="@ChatAttachments.Icon(dto)"></i>
-                                            </span>
-                                            <span class="txt">
-                                                <span class="nm">@a.FileName</span>
-                                                <span class="sz">@ChatAttachments.TypeLabel(dto) · @ChatAttachments.FormatSize(a.FileSize)</span>
-                                            </span>
-                                        }
-                                        <button type="button" class="rm" title="Remove" aria-label="Remove attachment" @onclick="() => RemovePending(a.Id)" @onclick:stopPropagation>
-                                            <i data-lucide="x"></i>
-                                        </button>
-                                    </div>
-                                }
-                            </div>
-                        }
-
-                        @if (uploading)
-                        {
-                            <div class="pending-strip" role="status" aria-live="polite">
-                                <div class="pending-item uploading"><span class="att-skeleton"></span></div>
-                                <span>Uploading @uploadingFiles file(s)…</span>
-                            </div>
-                        }
+                        <IPop.Web.Components.Chat.ComposerPendingStrip Items="pendingAttachments"
+                                                                        Uploading="uploading"
+                                                                        UploadingCount="uploadingFiles"
+                                                                        OnRemove="RemovePending"
+                                                                        OnOpenOverlayAt="OpenOverlayAt" />
 
                         @if (ComposerWireText().Length >= 3500)
                         {
@@ -792,13 +760,13 @@
                             <IPop.Web.Components.Chat.LinkPreviewCard @key="composerPreview" Url="@composerPreview" Composer="true" OnRemove="RemoveComposerPreview" />
                         }
                         <div class="composer v6-composer">
-                            <InputFile @ref="fileInput" OnChange="OnFileSelected" class="hidden-input" accept="*/*" multiple />
+                            <InputFile @ref="fileInput" OnChange="e => OnFileSelectedFrom(e, fileInput?.Element)" class="hidden-input" accept="*/*" multiple />
                             <InputFile @ref="groupPhotoInput" OnChange="OnGroupPhotoSelected" class="hidden-input" accept="image/png,image/jpeg,image/webp,image/gif" />
                             @if (Phone.IsPhone)
                             {
                                 @* CH2 Gallery / Camera: same upload path, narrower pickers. *@
-                                <InputFile @ref="phoneGalleryInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*,video/*" multiple />
-                                <InputFile @ref="phoneCameraInput" OnChange="OnFileSelected" class="hidden-input" accept="image/*" capture="environment" />
+                                <InputFile @ref="phoneGalleryInput" OnChange="e => OnFileSelectedFrom(e, phoneGalleryInput?.Element)" class="hidden-input" accept="image/*,video/*" multiple />
+                                <InputFile @ref="phoneCameraInput" OnChange="e => OnFileSelectedFrom(e, phoneCameraInput?.Element)" class="hidden-input" accept="image/*" capture="environment" />
                             }
                             @if (isRecordingVoice)
                             {
@@ -854,6 +822,29 @@
                             }
                         </div>
                     </div>
+                    <IPop.Web.Components.Chat.ComposerMediaOverlay IsOpen="composerOverlayOpen"
+                        Items="pendingAttachments" SelectedIndex="overlaySelectedIndex" Uploading="uploading"
+                        IsGroup="@(ChatSvc.ActiveRoom?.Type == "group")"
+                        OnClose="CloseComposerOverlay" OnDiscardAll="DiscardAllPending"
+                        OnSelectIndex="idx => overlaySelectedIndex = idx" OnRemoveItem="RemovePending"
+                        OnAddMore="TriggerFileUpload" OnOpenMention="OpenMention" OnSend="SendMessage">
+                        <MentionHost>
+                            @if (composerOverlayOpen && mentionPopupOpen && activeMention is not null)
+                            {
+                                <MentionPopup @ref="mentionPopupRef" IsOpen="mentionPopupOpen" Query="@mentionFilter"
+                                    Candidates="@mentionSuggestions" CurrentUserNik="@GetCurrentUserNik()"
+                                    ShowAll="mentionShowAll" AllCount="MentionAllCount" AllOff="MentionAllOff"
+                                    AllQuota="mentionAllQuota" OnPick="HandleMentionPick" />
+                            }
+                        </MentionHost>
+                        <CaptionInput>
+                            <textarea @ref="overlayCaptionRef" rows="1" placeholder="Tambah keterangan (caption)..."
+                                      aria-label="Caption media" value="@messageText"
+                                      data-mention-open="@(MentionListVisible ? "1" : "0")"
+                                      aria-autocomplete="list" aria-expanded="@(MentionListVisible ? "true" : "false")"
+                                      @oninput="OnOverlayCaptionInput"></textarea>
+                        </CaptionInput>
+                    </IPop.Web.Components.Chat.ComposerMediaOverlay>
                 </div>
 
                 @* ---- Single-Column Apple Detail Panel ---- *@
@@ -1008,14 +999,14 @@
                                                 .ToList();
                                             var filteredAtts = mediaSubTab switch
                                             {
-                                                "photos" => allAtts.Where(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video).ToList(),
-                                                "docs" => allAtts.Where(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video).ToList(),
+                                                "photos" => allAtts.Where(ChatAttachments.IsVisualMedia).ToList(),
+                                                "docs" => allAtts.Where(a => !ChatAttachments.IsVisualMedia(a)).ToList(),
                                                 _ => allAtts
                                             };
                                         }
-                                        @if (mediaSubTab == "photos" || (mediaSubTab == "all" && filteredAtts.Any(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video)))
+                                        @if (mediaSubTab == "photos" || (mediaSubTab == "all" && filteredAtts.Any(ChatAttachments.IsVisualMedia)))
                                         {
-                                            var visualAtts = (mediaSubTab == "photos" ? filteredAtts : filteredAtts.Where(a => ChatAttachments.IsImage(a) || ChatAttachments.Kind(a) == AttachmentKind.Video)).ToList();
+                                            var visualAtts = (mediaSubTab == "photos" ? filteredAtts : filteredAtts.Where(ChatAttachments.IsVisualMedia)).ToList();
                                             @if (visualAtts.Any())
                                             {
                                                 <div class="media-grid-3">
@@ -1023,15 +1014,15 @@
                                                     {
                                                         var a = att;
                                                         <div class="media-thumb-box" @onclick="() => OpenAttachment(a, visualAtts)">
-                                                            <ChatAttachment Attachment="a" OnOpen="attDto => OpenAttachment(attDto, visualAtts)" />
+                                                            <ChatAttachment Attachment="a" Variant="drawer" OnOpen="attDto => OpenAttachment(attDto, visualAtts)" />
                                                         </div>
                                                     }
                                                 </div>
                                             }
                                         }
-                                        @if (mediaSubTab == "docs" || (mediaSubTab == "all" && filteredAtts.Any(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video)))
+                                        @if (mediaSubTab == "docs" || (mediaSubTab == "all" && filteredAtts.Any(a => !ChatAttachments.IsVisualMedia(a))))
                                         {
-                                            var docAtts = (mediaSubTab == "docs" ? filteredAtts : filteredAtts.Where(a => !ChatAttachments.IsImage(a) && ChatAttachments.Kind(a) != AttachmentKind.Video)).ToList();
+                                            var docAtts = (mediaSubTab == "docs" ? filteredAtts : filteredAtts.Where(a => !ChatAttachments.IsVisualMedia(a))).ToList();
                                             @if (docAtts.Any())
                                             {
                                                 <div class="doc-list-col">
@@ -1260,7 +1251,7 @@
                                         <!-- Files & Media Section -->
                                         @{
                                             var recentMedia = AllRoomAttachments
-                                                
+                                                .Where(ChatAttachments.IsVisualMedia)
                                                 .DistinctBy(a => a.Id)
                                                 .Take(6)
                                                 .ToList();
@@ -1278,7 +1269,7 @@
                                                         {
                                                             var a = att;
                                                             <div class="media-thumb-box" @onclick="() => OpenAttachment(a, recentMedia)">
-                                                                <ChatAttachment Attachment="a" OnOpen="attDto => OpenAttachment(attDto, recentMedia)" />
+                                                                <ChatAttachment Attachment="a" Variant="drawer" OnOpen="attDto => OpenAttachment(attDto, recentMedia)" />
                                                             </div>
                                                         }
                                                     </div>
@@ -1655,9 +1646,11 @@
 </div>
 
 @* ---- Attachment viewer ---- *@
-<AttachmentViewer Attachment="viewerAttachment" Siblings="viewerSiblings"
-                  OnNavigate="a => viewerAttachment = a"
-                  OnClose="CloseAttachment" />
+<AttachmentViewer Attachment="viewerAttachment" Siblings="viewerSiblings" MediaItems="viewerMediaItems"
+                  OnNavigate="a => viewerAttachment = a" OnClose="CloseAttachment"
+                  OnJumpToMessage="ViewerJumpToMessage" OnReply="ViewerReply" OnReact="ViewerReact"
+                  OnForward="ViewerForward" OnTogglePin="ViewerTogglePin"
+                  IsMessagePinned="IsMsgPinned" CanTogglePin="CanTogglePin" />
 
 @* ---- Ctrl+K Quick Switcher ---- *@
 @if (qsOpen)

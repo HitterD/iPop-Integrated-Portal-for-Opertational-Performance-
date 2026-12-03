@@ -1,0 +1,41 @@
+@using IPop.Application.Chat
+
+@{
+    var count = Items.Count;
+    var visibleCount = Math.Min(count, 4);
+    var extra = count > 4 ? count - 4 : 0;
+    var gridCls = visibleCount switch
+    {
+        1 => "g-1",
+        2 => "g-2",
+        3 => "g-3",
+        _ => "g-4"
+    };
+}
+
+<div class="att-grid @gridCls">
+    @for (var i = 0; i < visibleCount; i++)
+    {
+        var item = Items[i];
+        var isLastWithMore = extra > 0 && i == 3;
+        var singleCls = visibleCount == 1 ? SingleTileClass(item) : "";
+        <ChatAttachment @key="item.Id"
+                        Attachment="item"
+                        Variant="grid"
+                        ExtraCount="@(isLastWithMore ? extra : 0)"
+                        TileClass="@singleCls"
+                        OnOpen="OnOpen" />
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AttachmentDto> Items { get; set; } = [];
+    [Parameter] public EventCallback<AttachmentDto> OnOpen { get; set; }
+
+    private static string SingleTileClass(AttachmentDto item)
+    {
+        if (item.Width is > 0 && item.Height is > 0)
+            return item.Height > item.Width ? "portrait" : "landscape";
+        return "landscape";
+    }
+}
