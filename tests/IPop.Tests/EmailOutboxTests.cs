@@ -59,7 +59,7 @@ public class EmailOutboxTests
         await p.ProcessDueAsync(now);
         var row = await t.Verify().EmailOutbox.SingleAsync();
         Assert.Equal(1, row.Attempts);
-        Assert.Equal("smtp down", row.LastError);
+        Assert.Equal("smtp-error", row.LastError);   // status only: the exception text can carry addresses
         Assert.True(row.NextAttemptAt > now);
 
         Assert.Equal(0, await p.ProcessDueAsync(now));   // backoff: not due yet

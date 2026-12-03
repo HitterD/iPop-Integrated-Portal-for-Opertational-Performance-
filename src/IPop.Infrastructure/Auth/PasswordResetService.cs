@@ -56,7 +56,7 @@ public sealed class PasswordResetService(IPopDbContext db, IPasswordHasher hashe
             $"<p><a href=\"{WebUtility.HtmlEncode(link)}\">Choose a new password</a></p>" +
             "<p>This link works once and expires in 30 minutes. If you didn't ask for this, ignore this email — your password stays the same.</p>",
             $"Hi {user.Name},\n\nReset your IPop password: {link}\n\nThis link works once and expires in 30 minutes. If you didn't ask for this, ignore this email."),
-            ct);
+            ct, new EmailDelivery(ExpiresAt: now.Add(Lifetime), SupersedeKey: $"pwreset:{user.Id}"));
     }
 
     public async Task<(AuthError? Err, int Status)> ResetAsync(ResetPasswordRequest req, string? ip, CancellationToken ct)

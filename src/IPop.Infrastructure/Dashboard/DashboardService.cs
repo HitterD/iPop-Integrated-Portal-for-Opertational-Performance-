@@ -1,3 +1,4 @@
+using IPop.Core.Entities;
 using IPop.Application.Calls;
 using IPop.Application.Calendar;
 using IPop.Application.Rbac;
@@ -324,7 +325,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
     private async Task<DashboardSystemSnapshot> SystemStatusAsync(CancellationToken ct)
     {
         if (shared?.TryGetSystem(DateTime.UtcNow, out var cached) == true) return cached;
-        var outboxFailing = await db.EmailOutbox.AsNoTracking().CountAsync(o => o.SentAt == null && o.LastError != null, ct);
+        var outboxFailing = await db.EmailOutbox.AsNoTracking().CountAsync(o => o.SentAt == null && o.LastError != null
+            && o.FailureKind != EmailOutboxMessage.FailureExpired && o.FailureKind != EmailOutboxMessage.FailureSuperseded, ct);
         var lastRun = await db.HrisSyncRuns.AsNoTracking().OrderByDescending(r => r.StartedAt)
             .Select(r => new { r.StartedAt, r.Succeeded }).FirstOrDefaultAsync(ct);
         var snapshot = new DashboardSystemSnapshot(outboxFailing, lastRun?.StartedAt, lastRun?.Succeeded ?? false);

@@ -148,6 +148,10 @@ builder.Services.AddScoped<SmtpSettingsStore>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<EmailFailureAlerts>();
 builder.Services.AddScoped<IEmailQueue, DbEmailQueue>();
+// Email:Outbox (validated at startup): batch, concurrency, mails/minute. Conservative defaults; see EmailOutboxOptions.
+var emailOutbox = EmailOutboxOptions.Bind(builder.Configuration);
+builder.Services.AddSingleton(emailOutbox);
+builder.Services.AddSingleton(new EmailSendPacer(emailOutbox.MaxPerMinute));
 builder.Services.AddScoped<EmailOutboxProcessor>();
 if (outboundWorkers) builder.Services.AddHostedService<EmailOutboxWorker>();
 // Requests over 1 s land in logs/slow-requests.log (see SlowRequestLog).

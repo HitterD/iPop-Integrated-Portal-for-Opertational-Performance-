@@ -15,9 +15,9 @@ public sealed class SmtpEmailSender(SmtpSettingsStore store, ILogger<SmtpEmailSe
         var (opt, _) = await store.EffectiveAsync(ct);
         if (!opt.IsConfigured)
         {
-            log.LogInformation("Email (not sent, SMTP not configured) to {To}: {Subject}",
-                string.Join(", ", msg.To), msg.Subject);
-            return;
+            // Never report success without a server: the outbox keeps the mail until an admin configures SMTP.
+            log.LogWarning("Email not sent: SMTP is not configured");
+            throw new NotConfiguredException();
         }
         await SendWithAsync(opt, msg, ct);
     }
@@ -34,10 +34,22 @@ public sealed class SmtpEmailSender(SmtpSettingsStore store, ILogger<SmtpEmailSe
         if (opt.AllowSelfSignedCert) client.ServerCertificateValidationCallback = (_, _, _, _) => true;
         var security = opt.UsesImplicitTls ? SecureSocketOptions.SslOnConnect
             : opt.UseStartTls ? SecureSocketOptions.StartTls : SecureSocketOptions.Auto;
-        await client.ConnectAsync(opt.Host!, opt.Port, security, ct);
-        if (!string.IsNullOrEmpty(opt.User))
-            await client.AuthenticateAsync(opt.User, opt.Password ?? "", ct);
-        await client.SendAsync(mime, ct);
-        await client.DisconnectAsync(true, ct);
+        // Connect and sign-in happen before the body is handed over: a timeout or cancel here cannot have delivered anything.
+        try
+        {
+            await client.ConnectAsync(opt.Host!, opt.Port, security, ct);
+            if (!string.IsNullOrEmpty(opt.User))
+                await client.AuthenticateAsync(opt.User, opt.Password ?? "", ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or System.IO.IOException or System.Net.Sockets.SocketException)
+        {
+            throw new NotHandedOverException(ex);
+        }
+        // From here the message may reach the server. A reply (SmtpCommandException) is a clear answer; anything else
+        // (reset, timeout) leaves it unknown, so the outbox must not send it again by itself.
+        try { await client.SendAsync(mime, ct); }
+        catch (SmtpCommandException) { throw; }
+        catch (Exception ex) { throw new AmbiguousSendException(ex); }
+        try { await client.DisconnectAsync(true, ct); } catch (Exception) { /* accepted already; a failed QUIT changes nothing */ }
     }
 }
