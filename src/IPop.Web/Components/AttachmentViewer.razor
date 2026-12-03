@@ -1,64 +1,50 @@
 @using IPop.Application.Chat
+@using IPop.Web.Components.Chat
 @using IPop.Web.Services
 @inject ChatAttachments Att
 @inject MediaStream Media
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-@* Full-screen attachment viewer: images (zoom / pan / download), PDF, Word, Excel,
-   text, audio and video. Rendered only while an attachment is selected. *@
 @if (Attachment is not null)
 {
     var att = Attachment;
     var kind = KindOf(att);
+    var activeCtx = MediaItems?.FirstOrDefault(m => m.Attachment.Id == att.Id);
+    var isGallery = activeCtx is not null || kind is AttachmentKind.Image or AttachmentKind.Video;
+    var stripItems = FilmstripItems;
 
-    <div class="att-viewer" role="dialog" aria-modal="true" aria-label="@att.FileName">
+    <div class="att-viewer @(isGallery ? "wa-gallery" : "")" role="dialog" aria-modal="true" aria-label="@att.FileName">
         <div class="av-backdrop" @onclick="RequestClose"></div>
 
-        <header class="av-bar">
-            <span class="av-ic" style="color:@ChatAttachments.Accent(att)">
-                <i data-lucide="@ChatAttachments.Icon(att)"></i>
-            </span>
-            <span class="av-title">
-                <span class="nm" title="@att.FileName">@att.FileName</span>
-                <span class="sub">
-                    <span class="badge">@ChatAttachments.TypeLabel(att)</span>
-                    @ChatAttachments.FormatSize(att.FileSize)
-                    @if (HasSiblings)
-                    {
-                        <span class="pos">· @(Index + 1) of @Siblings!.Count</span>
-                    }
-                </span>
-            </span>
+        <LightboxHeader Attachment="att"
+                        MediaContext="activeCtx"
+                        Kind="kind"
+                        BlobUrl="@blobUrl"
+                        Index="@Index"
+                        TotalCount="@(Siblings?.Count ?? 1)"
+                        Zoom="@zoom"
+                        IsPinned="@(activeCtx is not null && (IsMessagePinned?.Invoke(activeCtx.MessageId) ?? false))"
+                        CanTogglePin="@(activeCtx is not null && (CanTogglePin?.Invoke(activeCtx.MessageId) ?? false))"
+                        OnZoom="Zoom"
+                        OnZoomReset="ZoomReset"
+                        OnPrint="Print"
+                        OnOpenTab="OpenTab"
+                        OnDownload="Download"
+                        OnClose="RequestClose"
+                        OnJumpToMessage="OnJumpToMessage"
+                        OnReply="OnReply"
+                        OnReact="OnReact"
+                        OnForward="OnForward"
+                        OnTogglePin="OnTogglePin" />
 
-            <div class="av-acts">
-                @if (kind == AttachmentKind.Image)
-                {
-                    <button type="button" title="Zoom out (−)" @onclick="() => Zoom(-1)"><i data-lucide="zoom-out"></i></button>
-                    <button type="button" class="av-zoomlbl" title="Reset zoom (0)" @onclick="ZoomReset">@($"{zoom * 100:0}%")</button>
-                    <button type="button" title="Zoom in (+)" @onclick="() => Zoom(1)"><i data-lucide="zoom-in"></i></button>
-                }
-                @if (kind == AttachmentKind.Pdf)
-                {
-                    <button type="button" title="Print" @onclick="Print"><i data-lucide="printer"></i></button>
-                }
-                @* Not for video/audio: their URL is a stream ticket, which must not end up in history or another tab. *@
-                @if (blobUrl is not null && kind is AttachmentKind.Pdf or AttachmentKind.Image)
-                {
-                    <button type="button" title="Open in new tab" @onclick="OpenTab"><i data-lucide="external-link"></i></button>
-                }
-                <button type="button" title="Download" @onclick="Download"><i data-lucide="download"></i></button>
-                <button type="button" class="av-close" title="Close (Esc)" @onclick="RequestClose"><i data-lucide="x"></i></button>
-            </div>
-        </header>
+        <div @ref="stageRef" class="av-stage @(kind is AttachmentKind.Image or AttachmentKind.Video ? "image" : "doc")">
+            @if (HasSiblings)
+            {
+                <button type="button" class="av-nav prev" title="Previous (←)" aria-label="Previous" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
+                <button type="button" class="av-nav next" title="Next (→)" aria-label="Next" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
+            }
 
-        @if (HasSiblings)
-        {
-            <button type="button" class="av-nav prev" title="Previous (←)" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
-            <button type="button" class="av-nav next" title="Next (→)" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
-        }
-
-        <div class="av-stage @(kind == AttachmentKind.Image ? "image" : "doc")">
             @if (loading)
             {
                 <div class="av-status"><span class="av-spinner"></span><span>@(kind is AttachmentKind.Video or AttachmentKind.Audio ? "Preparing" : "Loading") @att.FileName…</span></div>
@@ -85,7 +71,11 @@
                         break;
 
                     case AttachmentKind.Video:
-                        <video class="av-video" src="@blobUrl" controls autoplay playsinline @onerror="OnMediaError"></video>
+                        <LightboxVideoPlayer @key="att.Id"
+                                             StreamUrl="@(blobUrl ?? "")"
+                                             PosterUrl="@posterUrl"
+                                             InitialDurationSeconds="@att.DurationSeconds"
+                                             OnError="OnMediaError" />
                         break;
 
                     case AttachmentKind.Audio:
@@ -97,9 +87,7 @@
                         break;
 
                     case AttachmentKind.Sheet:
-                        <div class="av-sheet">
-                            <ExcelViewer @key="att.Id" FileName="@att.FileName" Bytes="@fileBytes" />
-                        </div>
+                        <div class="av-sheet"><ExcelViewer @key="att.Id" FileName="@att.FileName" Bytes="@fileBytes" /></div>
                         break;
 
                     case AttachmentKind.LegacySheet:
@@ -116,9 +104,7 @@
 
                     default:
                         <div class="av-status">
-                            <span class="av-bigic" style="color:@ChatAttachments.Accent(att)">
-                                <i data-lucide="@ChatAttachments.Icon(att)"></i>
-                            </span>
+                            <span class="av-bigic" style="color:@ChatAttachments.Accent(att)"><i data-lucide="@ChatAttachments.Icon(att)"></i></span>
                             <span>No in-browser preview for @ChatAttachments.TypeLabel(att) files.</span>
                             <button type="button" class="av-dl" @onclick="Download"><i data-lucide="download"></i> Download @att.FileName</button>
                         </div>
@@ -126,36 +112,40 @@
                 }
             }
         </div>
+
+        @if (stripItems.Count > 1)
+        {
+            <LightboxFilmstrip Items="stripItems" ActiveId="@att.Id" OnSelect="NavigateTo" />
+        }
     </div>
 }
 
 @code {
-    /// The attachment to display. Null closes the viewer.
     [Parameter] public AttachmentDto? Attachment { get; set; }
-
-    /// Attachments from the same message, enabling ← / → navigation.
     [Parameter] public IReadOnlyList<AttachmentDto>? Siblings { get; set; }
-
+    [Parameter] public IReadOnlyList<RoomMediaItemDto>? MediaItems { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
-
-    /// Raised when the user navigates to a sibling so the parent can keep its own selection in sync.
     [Parameter] public EventCallback<AttachmentDto> OnNavigate { get; set; }
-
-    /// Optional: a server-made PDF of a file the browser cannot draw (Word .doc/.rtf/.odt, PowerPoint .pptx). When it returns an
-    /// attachment id (already registered with the shared store), the file is shown as that PDF; Download still saves the original.
-    /// Null (Chat, Projects) keeps the "No in-browser preview" card.
     [Parameter] public Func<AttachmentDto, Guid?>? ConvertedPdf { get; set; }
+    [Parameter] public EventCallback<Guid> OnJumpToMessage { get; set; }
+    [Parameter] public EventCallback<Guid> OnReply { get; set; }
+    [Parameter] public EventCallback<(Guid MessageId, string Emoji)> OnReact { get; set; }
+    [Parameter] public EventCallback<Guid> OnForward { get; set; }
+    [Parameter] public EventCallback<Guid> OnTogglePin { get; set; }
+    [Parameter] public Func<Guid, bool>? IsMessagePinned { get; set; }
+    [Parameter] public Func<Guid, bool>? CanTogglePin { get; set; }
 
     private Guid? ConvertedPdfOf(AttachmentDto att) =>
         ConvertedPdf is not null && ChatAttachments.Kind(att) is AttachmentKind.LegacyDoc or AttachmentKind.Slides ? ConvertedPdf(att) : null;
 
-    /// What the viewer draws: a file with a converted PDF is drawn as a PDF.
     private AttachmentKind KindOf(AttachmentDto att) => ConvertedPdfOf(att) is not null ? AttachmentKind.Pdf : ChatAttachments.Kind(att);
 
     private ElementReference imageRef;
+    private ElementReference stageRef;
     private DotNetObjectReference<AttachmentViewer>? selfRef;
 
     private string? blobUrl;
+    private string? posterUrl;
     private byte[]? fileBytes;
     private string? textContent;
     private bool loading;
@@ -164,11 +154,19 @@
 
     private Guid? loadedId;
     private bool keysBound;
+    private bool swipeBound;
     private bool zoomBound;
     private Guid? renderedHostFor;
 
     private bool HasSiblings => Siblings is { Count: > 1 };
     private int Index => Attachment is null || Siblings is null ? 0 : Math.Max(0, Siblings.ToList().FindIndex(a => a.Id == Attachment.Id));
+
+    private IReadOnlyList<AttachmentDto> FilmstripItems =>
+        Attachment is null || KindOf(Attachment) is not (AttachmentKind.Image or AttachmentKind.Video)
+            ? []
+            : MediaItems is { Count: > 1 }
+                ? MediaItems.Select(m => m.Attachment).ToList()
+                : (Siblings?.Where(ChatAttachments.IsVisualMedia).ToList() ?? []);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -182,6 +180,7 @@
         await ReleaseZoomAsync();
         loadedId = Attachment.Id;
         blobUrl = null;
+        posterUrl = null;
         fileBytes = null;
         textContent = null;
         error = null;
@@ -204,12 +203,7 @@
             switch (kind)
             {
                 case AttachmentKind.Sheet:
-                    // RadzenSpreadsheet parses the raw bytes, no object URL needed.
                     var bytes = await Att.GetBytesAsync(id);
-                    // ipop-42: guard each WRITE, not just the tail — arrow-key navigation
-                    // starts a new LoadAsync while this is in flight, and a late write of
-                    // fileBytes/textContent/blobUrl/error overwrites the NEW attachment's
-                    // state (the old tail-only guard just declined to clear `loading`).
                     if (loadedId != id) return;
                     fileBytes = bytes;
                     if (fileBytes is null) error = "This file could not be loaded.";
@@ -224,8 +218,8 @@
 
                 case AttachmentKind.Video:
                 case AttachmentKind.Audio:
-                    // Streamed (Range requests): plays while it loads instead of after a full download.
-                    // A NAS file is copied to the server first: wait ("Preparing…") instead of letting the player fail.
+                    if (kind == AttachmentKind.Video && !string.IsNullOrEmpty(att.ThumbnailUrl))
+                        posterUrl = Att.UrlFor(id, thumb: true) ?? await Att.GetAsync(id, thumb: true);
                     var stream = await Media.ChatAsync(id, Att.IsShared(id));
                     var reason = stream is null ? Media.LastError ?? "server" : await Media.WhenReadyAsync(stream, () => loadedId == id);
                     if (loadedId != id) return;
@@ -234,8 +228,6 @@
                     break;
 
                 case AttachmentKind.Pdf:
-                    // Named URL: the PDF viewer, its tab and "Save" show the real file name, not a blob id
-                    // (a converted Office file opens as "<name>.pdf").
                     var named = await Media.ViewChatAsync(bytesId, Att.IsShared(bytesId)) ?? await Att.GetAsync(bytesId, thumb: false);
                     if (loadedId != id) return;
                     blobUrl = named;
@@ -252,8 +244,6 @@
         }
         catch
         {
-            // ipop-42: a slow FAILED load for the old attachment must not paint its
-            // error over the new one.
             if (loadedId != id) return;
             error = "This file could not be loaded.";
         }
@@ -265,26 +255,25 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Capture the attachment: the parent can null it (close) while any of the
-        // awaits below is in flight, so re-check after each one instead of
-        // dereferencing the live parameter.
         var att = Attachment;
         if (att is null) return;
         await JS.InvokeVoidAsync("ipop.icons");
         if (Attachment?.Id != att.Id) return;
 
+        selfRef ??= DotNetObjectReference.Create(this);
         if (!keysBound)
         {
-            selfRef ??= DotNetObjectReference.Create(this);
-            // Flag before the await so a teardown racing the bind still unbinds
-            // (JS interop calls run in order), rather than leaking the listener.
             keysBound = true;
             await JS.InvokeVoidAsync("ipop.bindViewerKeys", selfRef);
             if (Attachment?.Id != att.Id) return;
         }
+        if (!swipeBound)
+        {
+            swipeBound = true;
+            try { await JS.InvokeVoidAsync("ipopVideoGallery.bindStageSwipe", stageRef, selfRef); } catch { }
+        }
 
         var kind = KindOf(att);
-
         if (kind == AttachmentKind.Image && blobUrl is not null && !zoomBound)
         {
             zoomBound = true;
@@ -292,10 +281,7 @@
             if (Attachment?.Id != att.Id) return;
         }
 
-        // Document renderers write into a plain host div, so they run once the host
-        // exists in the DOM rather than during the Blazor render pass.
-        if (blobUrl is not null && renderedHostFor != att.Id &&
-            kind is AttachmentKind.Doc or AttachmentKind.LegacySheet)
+        if (blobUrl is not null && renderedHostFor != att.Id && kind is AttachmentKind.Doc or AttachmentKind.LegacySheet)
         {
             renderedHostFor = att.Id;
             var fn = kind == AttachmentKind.Doc ? "ipop.renderDocx" : "ipop.renderXls";
@@ -314,11 +300,8 @@
         }
     }
 
-    // ---- Actions ----
-
     private Task Download() => Attachment is null ? Task.CompletedTask : Att.DownloadAsync(Attachment);
 
-    /// The browser cannot play this container/codec (AVI, WMV, MKV, HEVC…): show the Download fallback.
     private void OnMediaError()
     {
         if (Attachment is null) return;
@@ -329,7 +312,6 @@
     private async Task OpenTab()
     {
         if (blobUrl is null || Attachment is null) return;
-        // Images get a named URL too; a PDF already has one (blobUrl is the named ticket URL).
         var named = KindOf(Attachment) == AttachmentKind.Image ? await Media.ViewChatAsync(Attachment.Id, Att.IsShared(Attachment.Id)) : null;
         await JS.InvokeVoidAsync("ipop.openBlobTab", named ?? blobUrl);
     }
@@ -348,6 +330,8 @@
         zoom = await JS.InvokeAsync<double>("ipop.zoomReset", imageRef);
     }
 
+    private Task NavigateTo(AttachmentDto target) => OnNavigate.InvokeAsync(target);
+
     private async Task Step(int delta)
     {
         if (Siblings is null || Attachment is null || Siblings.Count < 2) return;
@@ -355,10 +339,10 @@
         await OnNavigate.InvokeAsync(Siblings[next]);
     }
 
-    // Only ask the parent to close: it nulls Attachment and OnParametersSetAsync
-    // tears down. Tearing down here first let a render slip in between (keys
-    // rebound, OnAfterRenderAsync resumed against a null Attachment).
     private Task RequestClose() => OnClose.InvokeAsync();
+
+    [JSInvokable]
+    public Task OnSwipeNavigate(int delta) => Attachment is null ? Task.CompletedTask : Step(delta);
 
     [JSInvokable]
     public async Task OnViewerKey(string key)
@@ -375,8 +359,6 @@
         }
     }
 
-    // ---- Teardown ----
-
     private async Task ReleaseZoomAsync()
     {
         if (!zoomBound) return;
@@ -387,18 +369,9 @@
     private async Task TeardownAsync()
     {
         await ReleaseZoomAsync();
-        if (keysBound)
-        {
-            keysBound = false;
-            try { await JS.InvokeVoidAsync("ipop.unbindViewerKeys"); } catch { }
-        }
-        loadedId = null;
-        blobUrl = null;
-        fileBytes = null;
-        textContent = null;
-        error = null;
-        renderedHostFor = null;
-        zoom = 1;
+        if (keysBound) { keysBound = false; try { await JS.InvokeVoidAsync("ipop.unbindViewerKeys"); } catch { } }
+        if (swipeBound) { swipeBound = false; try { await JS.InvokeVoidAsync("ipopVideoGallery.unbindStageSwipe", stageRef); } catch { } }
+        loadedId = null; blobUrl = null; posterUrl = null; fileBytes = null; textContent = null; error = null; renderedHostFor = null; zoom = 1;
     }
 
     public async ValueTask DisposeAsync()

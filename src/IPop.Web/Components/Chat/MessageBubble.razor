@@ -116,8 +116,14 @@
             {
                 @if (Attachments.Count > 0)
                 {
+                    var visualAtts = VisualAttachments;
+                    var otherAtts = OtherAttachments;
                     <div class="msg-attachments">
-                        @foreach (var attachment in Attachments)
+                        @if (visualAtts.Count > 0)
+                        {
+                            <MediaAttachmentGrid Items="visualAtts" OnOpen="OnAttachmentOpen" />
+                        }
+                        @foreach (var attachment in otherAtts)
                         {
                             var currentAttachment = attachment;
                             <ChatAttachment Attachment="currentAttachment" OnOpen="OnAttachmentOpen" />
@@ -190,7 +196,7 @@
     {
         get
         {
-            if (isMediaOnly) return hasOnlyImages ? "media" : "block";
+            if (isMediaOnly) return hasOnlyVisualMedia ? "media" : "block";
             if (JumboCount > 0 || IsImageSticker) return "float";
             if (Message.IsDeleted) return "text";
             if (Message.Type is "sticker" or "event" || NoteCard(Message) is not null || IsPollMessage(Message)) return "block";
@@ -285,18 +291,24 @@
         && (StickerLimits.CustomId(Message.Type, Message.Content) is not null
             || FluentStickers.Find(StickerLimits.FluentSlug(Message.Type, Message.Content)) is not null);
 
-    private bool hasOnlyImages => Attachments.Count > 0 && Attachments.All(ChatAttachments.IsImage);
+    private IReadOnlyList<AttachmentDto> VisualAttachments =>
+        Attachments.Count == 0 ? [] : Attachments.Where(ChatAttachments.IsVisualMedia).ToList();
+
+    private IReadOnlyList<AttachmentDto> OtherAttachments =>
+        Attachments.Count == 0 ? [] : Attachments.Where(a => !ChatAttachments.IsVisualMedia(a)).ToList();
+
+    private bool hasOnlyVisualMedia => Attachments.Count > 0 && Attachments.All(ChatAttachments.IsVisualMedia);
 
     private string BubbleModifierClass
     {
         get
         {
             if (isMediaOnly)
-                return hasOnlyImages ? "media-only media-image-only" : "media-only media-card-only";
+                return hasOnlyVisualMedia ? "media-only media-image-only" : "media-only media-card-only";
             if (JumboCount > 0) return $"jumbo-emoji jumbo-{JumboCount}";
             if (IsImageSticker) return "sticker-only";
             if (Attachments.Count > 0 && !string.IsNullOrWhiteSpace(Message.Content) && !IsAttachmentPlaceholder(Message))
-                return hasOnlyImages ? "has-media-and-text media-captioned" : "has-media-and-text";
+                return VisualAttachments.Count > 0 ? "has-media-and-text media-captioned" : "has-media-and-text";
             return PreviewUrl is not null ? "has-link-preview" : "";
         }
     }

@@ -1,6 +1,16 @@
 namespace IPop.Web.Models;
 
-public record PendingAttachmentItem(Guid Id, string FileName, long FileSize, string MimeType, string? PreviewUrl)
+public record PendingAttachmentItem(
+    Guid Id,
+    string FileName,
+    long FileSize,
+    string MimeType,
+    string? PreviewUrl,
+    string? LocalVideoUrl = null,
+    int? Width = null,
+    int? Height = null,
+    double? DurationSeconds = null)
 {
-    public IPop.Application.Chat.AttachmentDto AsDto() => new(Id, FileName, FileSize, MimeType, null);
+    public IPop.Application.Chat.AttachmentDto AsDto() =>
+        new(Id, FileName, FileSize, MimeType, null, Width, Height, DurationSeconds);
 }

@@ -282,6 +282,11 @@ public class ChatAttachments
             ".mov" => "video/quicktime",
             ".avi" => "video/x-msvideo",
             ".mkv" => "video/x-matroska",
+            ".wmv" => "video/x-ms-wmv",
+            ".flv" => "video/x-flv",
+            ".3gp" => "video/3gpp",
+            ".mpeg" or ".mpg" => "video/mpeg",
+            ".ogv" => "video/ogg",
             ".zip" => "application/zip",
             ".rar" => "application/vnd.rar",
             ".7z" => "application/x-7z-compressed",
@@ -326,6 +331,19 @@ public class ChatAttachments
 
     /// True when the attachment renders as a picture directly in the message bubble.
     public static bool IsImage(AttachmentDto att) => Kind(att) == AttachmentKind.Image;
+
+    /// True when the attachment is visual media (playable/viewable photo or video tile).
+    public static bool IsVisualMedia(AttachmentDto att) => Kind(att) is AttachmentKind.Image or AttachmentKind.Video;
+
+    public static string FormatDuration(double? seconds)
+    {
+        if (seconds is not { } s || !double.IsFinite(s) || s < 0) return "";
+        var total = (int)Math.Floor(s);
+        var h = total / 3600;
+        var m = (total % 3600) / 60;
+        var rem = total % 60;
+        return h > 0 ? $"{h}:{m:D2}:{rem:D2}" : $"{m}:{rem:D2}";
+    }
 
     /// True when the viewer can show the file's contents rather than only offering a download.
     public static bool CanPreview(AttachmentDto att) => Kind(att) is

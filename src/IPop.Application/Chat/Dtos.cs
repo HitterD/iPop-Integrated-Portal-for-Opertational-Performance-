@@ -67,7 +67,17 @@ public record CreateGroupRequest(string Name, IReadOnlyList<Guid> MemberIds);
 public record UpdateGroupIdentityRequest(string Name, string? Description, string? AvatarColor = null);
 
 // Attachment DTOs
-public record AttachmentDto(Guid Id, string FileName, long FileSize, string MimeType, string? ThumbnailUrl);
+public record AttachmentDto(Guid Id, string FileName, long FileSize, string MimeType, string? ThumbnailUrl,
+    int? Width = null, int? Height = null, double? DurationSeconds = null);
+public record RoomMediaItemDto(
+    AttachmentDto Attachment,
+    Guid MessageId,
+    Guid SenderId,
+    string SenderName,
+    string SenderNik,
+    string? SenderAvatarUrl,
+    DateTime MessageCreatedAt,
+    string? Caption);
 
 // Reaction DTOs
 public record ReactionGroupDto(string Emoji, int Count, bool CurrentUserReacted);

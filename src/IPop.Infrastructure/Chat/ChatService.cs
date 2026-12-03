@@ -91,7 +91,10 @@ public sealed partial class ChatService : IChatService
                 a.FileName,
                 a.FileSize,
                 a.MimeType,
-                a.ThumbnailPath != null ? $"/api/chat/attachments/{a.Id}/thumbnail" : null
+                a.ThumbnailPath != null ? $"/api/chat/attachments/{a.Id}/thumbnail" : null,
+                a.Width,
+                a.Height,
+                a.DurationSeconds
             ))
             .ToList() as IReadOnlyList<AttachmentDto> ?? [];
 

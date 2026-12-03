@@ -122,12 +122,6 @@ public partial class Chat
     private bool groupInfoOpen;
     private bool pinnedPanelOpen;
     private List<IPop.Application.Chat.PinnedMessageDto> pinnedMessages = [];
-    private List<IPop.Application.Chat.AttachmentDto> roomAttachments = [];
-    private IReadOnlyList<IPop.Application.Chat.AttachmentDto> AllRoomAttachments =>
-        ChatSvc.ActiveMessages.AsEnumerable().Reverse().SelectMany(m => m.Attachments)
-            .Concat(roomAttachments)
-            .DistinctBy(a => a.Id)
-            .ToList();
     private string mediaSubTab = "all";
     private string memberFilter = "";
 
@@ -187,7 +181,11 @@ public partial class Chat
         pinnedPanelOpen = (view == DetailPanelView.Pinned);
         if (view == DetailPanelView.Pinned) _ = LoadPinnedMessagesAsync();
         if (view == DetailPanelView.Events) _ = LoadRoomEventsAsync();
-        if (view is DetailPanelView.Main or DetailPanelView.Media) _ = LoadRoomAttachmentsAsync();
+        if (view is DetailPanelView.Main or DetailPanelView.Media)
+        {
+            _ = LoadRoomAttachmentsAsync();
+            _ = LoadRoomMediaAsync();
+        }
         if (view == DetailPanelView.Main && ChatSvc.ActiveRoom?.Type == "dm") _ = EnsureDmPersonLoadedAsync();
         StateHasChanged();
     }
@@ -427,19 +425,6 @@ public partial class Chat
         StateHasChanged();
     }
 
-    private async Task LoadRoomAttachmentsAsync()
-    {
-        if (ChatSvc.ActiveRoomId is not { } roomId) return;
-        try
-        {
-            var items = await Auth.GetAsync<List<IPop.Application.Chat.AttachmentDto>>($"/api/chat/rooms/{roomId}/attachments");
-            if (ChatSvc.ActiveRoomId != roomId) return;
-            roomAttachments = items ?? [];
-            StateHasChanged();
-        }
-        catch { }
-    }
-
     private bool IsActiveRoomMuted =>
         ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms).FirstOrDefault(r => r.Id == ChatSvc.ActiveRoomId)?.IsMuted == true;
 
@@ -458,10 +443,6 @@ public partial class Chat
     private bool searchOpen;
     private string searchQuery = "";
     private List<IPop.Application.Chat.MessageDto> searchResults = [];
-
-    // ---- Attachment viewer state ----
-    private IPop.Application.Chat.AttachmentDto? viewerAttachment;
-    private IReadOnlyList<IPop.Application.Chat.AttachmentDto>? viewerSiblings;
 
     // ---- Emoji/Sticker Picker State (Task 16.1) ----
     private bool pickerOpen;
@@ -588,6 +569,7 @@ public partial class Chat
         // 1. Full-screen attachment viewer (its own overlay also listens, but the page may
         //    run first; clearing here keeps the two in sync).
         if (viewerAttachment is not null) { CloseAttachment(); return true; }
+        if (composerOverlayOpen) { CloseComposerOverlay(); return true; }
 
         // 2. Modal dialogs and popovers layered over the page.
         if (emergencyConfirmOpen) { emergencyConfirmOpen = false; return true; }
@@ -994,8 +976,7 @@ public partial class Chat
         try { _ = JS.InvokeVoidAsync("ipop.chatUnbindQuickSwitcher"); } catch { }
         try { _ = JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false); } catch { }
         if (mPanelPushed) try { _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail"); } catch { }
-        foreach (var p in pendingAttachments)
-            if (!string.IsNullOrEmpty(p.PreviewUrl)) _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.PreviewUrl);
+        ClearPendingPreviews();
         selfRef?.Dispose();
         if (_navSubscribed) Nav.LocationChanged -= OnLocationChanged;
         ChatSvc.PinnedChanged -= OnPinnedChanged;
@@ -1045,7 +1026,10 @@ public partial class Chat
         AnnounceIncoming(msg);
         pendingIncoming++;
         if (msg.Attachments.Count > 0 && msg.RoomId == ChatSvc.ActiveRoomId)
+        {
             _ = LoadRoomAttachmentsAsync();
+            _ = LoadRoomMediaAsync();
+        }
         _ = InvokeAsync(StateHasChanged);
     }
 

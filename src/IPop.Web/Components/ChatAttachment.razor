@@ -7,12 +7,12 @@
 
 @{
     var kind = ChatAttachments.Kind(Attachment);
-    var mime = ChatAttachments.Mime(Attachment);
+    var isGridOrDrawer = Variant is "grid" or "drawer";
 }
 
 @if (kind == AttachmentKind.Image)
 {
-    <button type="button" class="att-image @(imageFailed ? "failed" : "")"
+    <button type="button" class="@(isGridOrDrawer ? $"media-tile img-tile {TileClass} {(Variant == "drawer" ? "is-drawer" : "")}" : "att-image") @(imageFailed ? "failed" : "")"
             title="@(imageFailed ? "Could not load image — click to try again" : Attachment.FileName)"
             @onclick="OnImageClick" @onclick:stopPropagation>
         @if (imageFailed)
@@ -30,47 +30,54 @@
         else
         {
             <img src="@blobUrl" alt="@Attachment.FileName" width="300" height="200" loading="lazy" decoding="async" />
-            <span class="att-image-veil">
-                <svg class="lucide lucide-maximize-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
-            </span>
+            @if (!isGridOrDrawer)
+            {
+                <span class="att-image-veil">
+                    <svg class="lucide lucide-maximize-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+                </span>
+            }
+        }
+        @if (ExtraCount > 0)
+        {
+            <span class="more-overlay">+@ExtraCount</span>
         }
     </button>
 }
 else if (kind == AttachmentKind.Video)
 {
-    <div class="att-media" @onclick:stopPropagation>
-        @if (mediaFailed)
+    var durText = ChatAttachments.FormatDuration(Attachment.DurationSeconds);
+    <button type="button" class="media-tile vid-tile @TileClass @(Variant == "drawer" ? "is-drawer" : "")"
+            title="@Attachment.FileName" @onclick="Open" @onclick:stopPropagation>
+        @if (thumbLoading)
         {
-            <div class="att-media-unplayable">
-                <i data-lucide="video-off"></i>
-                <span>@MediaStream.Explain(mediaReason)</span>
-                <button type="button" @onclick="Download"><i data-lucide="download"></i> Download</button>
-            </div>
+            <span class="att-skeleton" aria-label="Loading video preview"></span>
         }
-        else if (preparing)
+        else if (blobUrl is not null)
         {
-            <div class="att-media-unplayable" role="status">
-                <span class="av-spinner"></span>
-                <span>Preparing video…</span>
-            </div>
-        }
-        else if (blobUrl is null)
-        {
-            <span class="att-skeleton" aria-label="Loading video"></span>
+            <img src="@blobUrl" alt="@Attachment.FileName" decoding="async" />
         }
         else
         {
-            @* Streamed with Range requests. preload="none": nothing is fetched (and no NAS copy starts) until Play;
-               after a "preparing" wait the element is told to play straight away. *@
-            <video src="@blobUrl" controls preload="@(mediaRetried ? "auto" : "none")" autoplay="@mediaRetried" playsinline @onerror="OnMediaError"></video>
+            <div class="vid-fallback-card">
+                @if (Variant != "drawer")
+                {
+                    <span class="vid-fallback-pill">@Attachment.FileName</span>
+                }
+            </div>
         }
-        <div class="att-media-bar">
-            <span class="nm" title="@Attachment.FileName">@Attachment.FileName</span>
-            <span class="sz">@ChatAttachments.FormatSize(Attachment.FileSize)</span>
-            <button type="button" title="Open full screen" @onclick="Open"><i data-lucide="maximize-2"></i></button>
-            <button type="button" title="Download" @onclick="Download"><i data-lucide="download"></i></button>
-        </div>
-    </div>
+        <span class="vid-play-circle" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+        </span>
+        <span class="vid-scrim" aria-hidden="true"></span>
+        <span class="vid-dur-badge">
+            <svg viewBox="0 0 24 24"><path d="m22 8-6 4 6 4V8Z" /><rect x="2" y="6" width="14" height="12" rx="2" /></svg>
+            <span>@(string.IsNullOrEmpty(durText) ? "Video" : durText)</span>
+        </span>
+        @if (ExtraCount > 0)
+        {
+            <span class="more-overlay">+@ExtraCount</span>
+        }
+    </button>
 }
 else if (kind == AttachmentKind.Audio)
 {
@@ -102,7 +109,6 @@ else
 {
     @if (Layout == "row")
     {
-        @* Documents, archives and unknown types: horizontal list card (e.g. for drawer) *@
         <div class="att-card row @(ChatAttachments.CanPreview(Attachment) ? "previewable" : "")"
              title="@(ChatAttachments.CanPreview(Attachment) ? "Click to preview" : Attachment.FileName)"
              @onclick="OpenIfPreviewable" @onclick:stopPropagation>
@@ -127,23 +133,18 @@ else
     }
     else
     {
-        @* Documents, archives and unknown types: compact thumbnail card for chat messages *@
         <div class="att-card box @(ChatAttachments.CanPreview(Attachment) ? "previewable" : "")"
              title="@(ChatAttachments.CanPreview(Attachment) ? "Click to preview" : Attachment.FileName)"
              @onclick="OpenIfPreviewable" @onclick:stopPropagation>
             <div class="att-card-preview" style="--att-accent:@ChatAttachments.Accent(Attachment);--att-tint:@Tint(ChatAttachments.Accent(Attachment))">
                 <div class="att-doc-sheet">
                     <span class="att-doc-corner"></span>
-                    <span class="ic">
-                        <i data-lucide="@ChatAttachments.Icon(Attachment)"></i>
-                    </span>
+                    <span class="ic"><i data-lucide="@ChatAttachments.Icon(Attachment)"></i></span>
                     <span class="badge">@ChatAttachments.TypeLabel(Attachment)</span>
                 </div>
                 @if (ChatAttachments.CanPreview(Attachment))
                 {
-                    <span class="att-card-veil">
-                        <i data-lucide="maximize-2"></i>
-                    </span>
+                    <span class="att-card-veil"><i data-lucide="maximize-2"></i></span>
                 }
             </div>
             <div class="meta">
@@ -161,73 +162,85 @@ else
 
 @code {
     [Parameter, EditorRequired] public AttachmentDto Attachment { get; set; } = default!;
-
-    /// Raised when the user asks to open this attachment in the full-screen viewer.
     [Parameter] public EventCallback<AttachmentDto> OnOpen { get; set; }
-
-    /// Layout style: "box" (compact vertical card for chat) or "row" (horizontal list for drawer).
     [Parameter] public string Layout { get; set; } = "box";
+    [Parameter] public string Variant { get; set; } = "bubble";
+    [Parameter] public int ExtraCount { get; set; }
+    [Parameter] public string TileClass { get; set; } = "";
 
     private string? blobUrl;
     private bool imageFailed;
+    private bool thumbLoading;
     private bool mediaFailed;
     private bool preparing;
     private bool mediaRetried;
     private string? mediaReason;
     private bool retrying;
     private Guid loadedFor;
+    private string? loadedThumbUrl;
 
     protected override async Task OnParametersSetAsync()
     {
-        if (loadedFor == Attachment.Id) return;
+        if (loadedFor == Attachment.Id && loadedThumbUrl == Attachment.ThumbnailUrl) return;
         loadedFor = Attachment.Id;
+        loadedThumbUrl = Attachment.ThumbnailUrl;
         imageFailed = false;
+        thumbLoading = false;
         mediaFailed = false;
         preparing = false;
         mediaRetried = false;
         mediaReason = null;
-        // Already fetched (earlier visit to this room, or the drawer): paint it in this
-        // render instead of flashing the skeleton for a round-trip.
+
         var kind = ChatAttachments.Kind(Attachment);
-        blobUrl = kind == AttachmentKind.Image
-            ? Att.UrlFor(Attachment.Id, thumb: true) ?? Att.UrlFor(Attachment.Id, thumb: false)
-            : null;
-        if (blobUrl is not null) return;
+        if (kind is AttachmentKind.Image or AttachmentKind.Video)
+        {
+            blobUrl = Att.UrlFor(Attachment.Id, thumb: true) ?? (kind == AttachmentKind.Image ? Att.UrlFor(Attachment.Id, thumb: false) : null);
+            if (blobUrl is not null) return;
+        }
+        else
+        {
+            blobUrl = null;
+        }
         await LoadAsync();
     }
 
-    /// Images use /thumbnail (which also triggers the server-side backfill for older
-    /// rows); video and audio need the real file to be playable.
     private async Task LoadAsync()
     {
         var kind = ChatAttachments.Kind(Attachment);
         if (kind is not (AttachmentKind.Image or AttachmentKind.Video or AttachmentKind.Audio)) return;
 
         var id = Attachment.Id;
-        // Video/audio stream from the server (no whole-file download before Play); an older API without
-        // /api/media falls back to the full blob.
+        if (kind == AttachmentKind.Video)
+        {
+            if (string.IsNullOrEmpty(Attachment.ThumbnailUrl)) return;
+            thumbLoading = true;
+            var thumb = await Att.GetAsync(id, thumb: true);
+            if (loadedFor != id) return;
+            thumbLoading = false;
+            blobUrl = thumb;
+            iconsDirty = true;
+            StateHasChanged();
+            return;
+        }
+
         var url = kind == AttachmentKind.Image
             ? await Att.GetAsync(id, thumb: true) ?? await Att.GetAsync(id, thumb: false)
             : await Media.ChatAsync(id, Att.IsShared(id));
-        if (url is null && kind != AttachmentKind.Image && loadedFor == id) { mediaFailed = true; mediaReason = Media.LastError; }
+        if (url is null && kind == AttachmentKind.Audio && loadedFor == id) { mediaFailed = true; mediaReason = Media.LastError; }
 
-        // One silent retry absorbs a transient miss (a token that expired mid-flight, a dropped
-        // connection). Anything still failing after this gets the click-to-retry fallback rather
-        // than a silent retry loop against the server.
         if (url is null && kind == AttachmentKind.Image && loadedFor == id)
         {
             Att.Forget(id);
             url = await Att.GetAsync(id, thumb: true) ?? await Att.GetAsync(id, thumb: false);
         }
 
-        if (loadedFor != id) return;   // component was reused for a different attachment
+        if (loadedFor != id) return;
         blobUrl = url;
         if (url is null && kind == AttachmentKind.Image) imageFailed = true;
         iconsDirty = true;
         StateHasChanged();
     }
 
-    /// A failed image tile reloads instead of opening the viewer — there is nothing to open yet.
     private Task OnImageClick() => imageFailed ? RetryAsync() : Open();
 
     private async Task RetryAsync()
@@ -237,10 +250,10 @@ else
         iconsDirty = true;
         StateHasChanged();
 
-        Att.Forget(Attachment.Id);     // drop the cached failure so the fetch actually re-runs
+        Att.Forget(Attachment.Id);
         imageFailed = false;
         blobUrl = null;
-        await LoadAsync();             // loadedFor already equals Attachment.Id, so the result applies
+        await LoadAsync();
 
         retrying = false;
         iconsDirty = true;
@@ -249,9 +262,6 @@ else
 
     private Task Open() => OnOpen.InvokeAsync(Attachment);
 
-    /// The player could not load the stream. A NAS file is still being copied to the server (202), or the ticket is
-    /// stale: wait for it / renew once and try again. Otherwise it is a format the browser can't play (AVI, WMV, MKV,
-    /// HEVC…) or access is gone: say which, and keep Download.
     private async Task OnMediaError()
     {
         var id = Attachment.Id;
@@ -270,7 +280,7 @@ else
         }
         if (loadedFor != id) return;
         preparing = false;
-        if (reason is null && url is not null) blobUrl = url + "&r=1"; // new src so the element loads again
+        if (reason is null && url is not null) blobUrl = url + "&r=1";
         else { mediaFailed = true; mediaReason = reason; }
         iconsDirty = true;
         StateHasChanged();
@@ -281,11 +291,8 @@ else
 
     private Task Download() => Att.DownloadAsync(Attachment);
 
-    /// Low-opacity wash of the accent colour for the icon tile background.
     private static string Tint(string hex) => $"color-mix(in srgb, {hex} 12%, transparent)";
 
-    /// ipop.icons scans the whole document, so only run it when this tile's icons changed
-    /// (first paint, or the failed/retry state swapped them) — not on every parent render.
     private bool iconsDirty;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -295,5 +302,5 @@ else
         try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
     }
 
-    public void Dispose() { /* blob URLs are owned and revoked by ChatAttachments */ }
+    public void Dispose() { }
 }

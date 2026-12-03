@@ -1,0 +1,141 @@
+@using IPop.Application.Chat
+@using IPop.Web.Services
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div @ref="frameRef" class="lb-media-frame">
+    <video @ref="videoRef"
+           class="av-video"
+           src="@StreamUrl"
+           poster="@PosterUrl"
+           autoplay
+           playsinline
+           @onclick="TogglePlay"
+           @onerror="OnMediaError"></video>
+
+    <div class="lb-vid-top">
+        <button type="button" title="Fullscreen" aria-label="Fullscreen" @onclick="ToggleFullscreen" @onclick:stopPropagation>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg>
+        </button>
+        <button type="button" title="Picture-in-Picture" aria-label="Picture-in-Picture" @onclick="TogglePip" @onclick:stopPropagation>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" /></svg>
+        </button>
+    </div>
+
+    <button type="button" class="lb-vid-center-btn @(isPlaying ? "playing" : "")" title="Putar / Jeda" aria-label="Play or pause" @onclick="TogglePlay" @onclick:stopPropagation>
+        @if (isPlaying)
+        {
+            <svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
+        }
+        else
+        {
+            <svg viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+        }
+    </button>
+
+    <div class="lb-vid-controls" @onclick:stopPropagation>
+        <button type="button" class="lb-vc-btn" title="Putar / Jeda" aria-label="Play or pause" @onclick="TogglePlay">
+            @if (isPlaying)
+            {
+                <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
+            }
+            else
+            {
+                <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+            }
+        </button>
+        <input type="range" class="lb-scrubber" min="0" max="@maxDuration" step="0.05" @oninput="OnScrub" />
+        <span class="lb-vc-time">0:00 / @InitialDurationLabel</span>
+        <button type="button" class="lb-speed-btn" title="Kecepatan putar" @onclick="CycleSpeed">@($"{playbackRate:0.##}x")</button>
+        <button type="button" class="lb-vc-btn" title="@(isMuted ? "Suara" : "Bisu")" aria-label="Toggle mute" @onclick="ToggleMute">
+            @if (isMuted)
+            {
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><line x1="23" y1="9" x2="17" y2="15" /><line x1="17" y1="9" x2="23" y2="15" /></svg>
+            }
+            else
+            {
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></svg>
+            }
+        </button>
+    </div>
+</div>
+
+@code {
+    private static readonly double[] Speeds = [1.0, 1.25, 1.5, 2.0];
+
+    [Parameter, EditorRequired] public string StreamUrl { get; set; } = "";
+    [Parameter] public string? PosterUrl { get; set; }
+    [Parameter] public double? InitialDurationSeconds { get; set; }
+    [Parameter] public EventCallback OnError { get; set; }
+
+    private ElementReference frameRef;
+    private ElementReference videoRef;
+    private DotNetObjectReference<LightboxVideoPlayer>? selfRef;
+    private string? boundForUrl;
+
+    private bool isPlaying;
+    private bool isMuted;
+    private double playbackRate = 1.0;
+    private double durationSec;
+
+    private string maxDuration => durationSec > 0 ? durationSec.ToString(System.Globalization.CultureInfo.InvariantCulture) : "100";
+    private string InitialDurationLabel => ChatAttachments.FormatDuration(durationSec > 0 ? durationSec : InitialDurationSeconds) is { Length: > 0 } s ? s : "0:00";
+
+    protected override void OnParametersSet()
+    {
+        if (boundForUrl != StreamUrl)
+        {
+            durationSec = InitialDurationSeconds ?? 0;
+            playbackRate = 1.0;
+            isMuted = false;
+            isPlaying = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (boundForUrl == StreamUrl) return;
+        boundForUrl = StreamUrl;
+        selfRef ??= DotNetObjectReference.Create(this);
+        try { await JS.InvokeVoidAsync("ipopVideoGallery.bindPlayer", videoRef, frameRef, selfRef); } catch { }
+    }
+
+    [JSInvokable]
+    public void OnPlayerState(bool playing, bool muted, double rate, double duration)
+    {
+        isPlaying = playing;
+        isMuted = muted;
+        playbackRate = rate > 0 ? rate : 1.0;
+        if (duration > 0) durationSec = duration;
+        StateHasChanged();
+    }
+
+    private async Task TogglePlay() { try { await JS.InvokeVoidAsync("ipopVideoGallery.togglePlay", videoRef); } catch { } }
+    private async Task ToggleMute() { try { await JS.InvokeVoidAsync("ipopVideoGallery.toggleMute", videoRef); } catch { } }
+    private async Task ToggleFullscreen() { try { await JS.InvokeVoidAsync("ipopVideoGallery.toggleFullscreen", frameRef); } catch { } }
+    private async Task TogglePip() { try { await JS.InvokeAsync<bool>("ipopVideoGallery.togglePip", videoRef); } catch { } }
+
+    private async Task OnScrub(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val))
+        {
+            try { await JS.InvokeVoidAsync("ipopVideoGallery.seekTo", videoRef, val); } catch { }
+        }
+    }
+
+    private async Task CycleSpeed()
+    {
+        var idx = Array.FindIndex(Speeds, s => Math.Abs(s - playbackRate) < 0.05);
+        var next = Speeds[(idx + 1) % Speeds.Length];
+        playbackRate = next;
+        try { await JS.InvokeVoidAsync("ipopVideoGallery.setSpeed", videoRef, next); } catch { }
+    }
+
+    private Task OnMediaError() => OnError.InvokeAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipopVideoGallery.unbindPlayer", videoRef); } catch { }
+        selfRef?.Dispose();
+    }
+}

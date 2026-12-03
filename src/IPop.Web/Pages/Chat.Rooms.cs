@@ -200,8 +200,7 @@ public partial class Chat
     private void ClearPendingPreviews()
     {
         foreach (var p in pendingAttachments)
-            if (!string.IsNullOrEmpty(p.PreviewUrl))
-                _ = JS.InvokeVoidAsync("ipop.revokeBlob", p.PreviewUrl);
+            RevokePendingBlobs(p);
     }
 
     /// Selecting a room only changes the URL. The route parameter is the single source of
@@ -237,6 +236,10 @@ public partial class Chat
         CancelComposerUpload();
         ClearPendingPreviews();
         pendingAttachments = [];
+        composerOverlayOpen = false;
+        overlaySelectedIndex = 0;
+        roomMediaItems = [];
+        roomMediaLoadedFor = null;
         uploadError = null;
         failedUpload = null;
         composerPasteBoundId = null;
