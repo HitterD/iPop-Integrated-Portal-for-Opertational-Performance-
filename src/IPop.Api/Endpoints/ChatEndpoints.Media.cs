@@ -22,7 +22,42 @@ public static partial class ChatEndpoints
 
     internal enum ThumbResult { Ok, TooManyPixels, Failed }
 
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> ThumbGates = new();
+    private sealed class GateEntry
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int RefCount;
+    }
+
+    private static readonly ConcurrentDictionary<Guid, GateEntry> ThumbGates = new();
+
+    private static GateEntry AcquireGate(Guid id)
+    {
+        while (true)
+        {
+            var entry = ThumbGates.GetOrAdd(id, static _ => new GateEntry());
+            lock (entry)
+            {
+                if (entry.RefCount < 0) continue;
+                entry.RefCount++;
+                return entry;
+            }
+        }
+    }
+
+    private static void ReleaseGate(Guid id, GateEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore) entry.Semaphore.Release();
+        lock (entry)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0)
+            {
+                entry.RefCount = -1;
+                ThumbGates.TryRemove(KeyValuePair.Create(id, entry));
+                entry.Semaphore.Dispose();
+            }
+        }
+    }
 
     private static void MapAttachmentEndpoints(RouteGroupBuilder g)
     {
@@ -311,10 +346,13 @@ public static partial class ChatEndpoints
             return Results.Json(new { code = "poster_required", message = "Poster or valid video metadata is required." }, statusCode: 422);
         }
 
-        var gate = ThumbGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
+        var gate = AcquireGate(id);
+        var acquired = false;
         try
         {
+            await gate.Semaphore.WaitAsync(ct);
+            acquired = true;
+
             await db.Entry(attachment).ReloadAsync(ct);
             var needsThumb = string.IsNullOrEmpty(attachment.ThumbnailPath);
             var needsWidth = attachment.Width is null or <= 0;
@@ -329,7 +367,13 @@ public static partial class ChatEndpoints
             {
                 try
                 {
-                    storedThumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, thumbBytes, ct);
+                    // Re-check latest persisted path right before writing storage so concurrent nodes never overwrite.
+                    var existingPath = await db.ChatAttachments.AsNoTracking()
+                        .Where(a => a.Id == id)
+                        .Select(a => a.ThumbnailPath)
+                        .FirstOrDefaultAsync(ct);
+                    if (string.IsNullOrEmpty(existingPath))
+                        storedThumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, thumbBytes, ct);
                 }
                 catch (SynoException ex) when (ex.IsAuthFailure)
                 {
@@ -348,8 +392,7 @@ public static partial class ChatEndpoints
         }
         finally
         {
-            gate.Release();
-            ThumbGates.TryRemove(id, out _);
+            ReleaseGate(id, gate, acquired);
         }
     }
 
@@ -484,18 +527,19 @@ public static partial class ChatEndpoints
     private static async Task<bool> TryBackfillThumbnailAsync(IPopDbContext db, IFileAccessService fileSvc,
         IWebHostEnvironment env, ChatAttachment attachment, CancellationToken ct)
     {
-        var gate = ThumbGates.GetOrAdd(attachment.Id, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
+        var gate = AcquireGate(attachment.Id);
+        var acquired = false;
         try
         {
+            await gate.Semaphore.WaitAsync(ct);
+            acquired = true;
             var made = await db.ChatAttachments.AsNoTracking().Where(a => a.Id == attachment.Id).Select(a => a.ThumbnailPath).FirstOrDefaultAsync(ct);
             if (!string.IsNullOrEmpty(made)) { attachment.ThumbnailPath = made; return true; }
             return await BackfillThumbnailCoreAsync(db, fileSvc, env, attachment, ct);
         }
         finally
         {
-            gate.Release();
-            ThumbGates.TryRemove(attachment.Id, out _);
+            ReleaseGate(attachment.Id, gate, acquired);
         }
     }
 
@@ -518,9 +562,22 @@ public static partial class ChatEndpoints
 
             source.Position = 0;
             if (TryCreateThumbnail(source, 640, out var made, out _, out _) != ThumbResult.Ok || made is null) return false;
-            attachment.ThumbnailPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, made, ct);
-
-            await db.SaveChangesAsync(ct);
+            var thumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, made, ct);
+            var rows = await db.ChatAttachments
+                .Where(a => a.Id == attachment.Id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, thumbPath), ct);
+            if (rows == 0)
+            {
+                var existing = await db.ChatAttachments.AsNoTracking()
+                    .Where(a => a.Id == attachment.Id)
+                    .Select(a => a.ThumbnailPath)
+                    .FirstOrDefaultAsync(ct);
+                attachment.ThumbnailPath = existing ?? thumbPath;
+            }
+            else
+            {
+                attachment.ThumbnailPath = thumbPath;
+            }
             return true;
         }
         catch (OperationCanceledException) { throw; }
@@ -529,9 +586,11 @@ public static partial class ChatEndpoints
         {
             try
             {
-                attachment.ThumbnailPath = attachment.SynologyPath;
-                await db.SaveChangesAsync(ct);
-                return true;
+                await db.ChatAttachments
+                    .Where(a => a.Id == attachment.Id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, attachment.SynologyPath), ct);
+                await db.Entry(attachment).ReloadAsync(ct);
+                return !string.IsNullOrEmpty(attachment.ThumbnailPath);
             }
             catch { return false; }
         }

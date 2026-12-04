@@ -186,6 +186,7 @@ else
     private double? localDurationSeconds;
     private DotNetObjectReference<ChatAttachment>? lazyRef;
     private Guid? lazyObservedFor;
+    private Guid? lazySettledFor;
     private bool disposed;
 
     public sealed class LazyVideoMetaDto
@@ -198,6 +199,8 @@ else
         public long PosterSize { get; set; }
     }
 
+    public sealed record LazyStreamPrepResult(string Status, string? Url);
+
     private sealed record VideoMetadataResponse(Guid Id, string? ThumbnailUrl, int? Width, int? Height, double? DurationSeconds);
 
     protected override async Task OnParametersSetAsync()
@@ -206,11 +209,13 @@ else
         if (loadedFor != Attachment.Id)
         {
             localDurationSeconds = null;
+            lazySettledFor = null;
             if (lazyObservedFor is not null) await UnobserveLazyAsync();
         }
-        else if (!string.IsNullOrEmpty(Attachment.ThumbnailUrl) && lazyObservedFor is not null)
+        else if (!string.IsNullOrEmpty(Attachment.ThumbnailUrl))
         {
-            await UnobserveLazyAsync();
+            lazySettledFor = Attachment.Id;
+            if (lazyObservedFor is not null) await UnobserveLazyAsync();
         }
         loadedFor = Attachment.Id;
         loadedThumbUrl = Attachment.ThumbnailUrl;
@@ -325,6 +330,15 @@ else
 
     private bool iconsDirty;
 
+    private bool ShouldObserveLazyVideo() =>
+        !disposed
+        && ChatAttachments.Kind(Attachment) == AttachmentKind.Video
+        && string.IsNullOrEmpty(Attachment.ThumbnailUrl)
+        && !Att.IsShared(Attachment.Id)
+        && blobUrl is null
+        && lazyObservedFor != Attachment.Id
+        && lazySettledFor != Attachment.Id;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender || iconsDirty)
@@ -332,11 +346,7 @@ else
             iconsDirty = false;
             try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
         }
-        if (!disposed
-            && ChatAttachments.Kind(Attachment) == AttachmentKind.Video
-            && string.IsNullOrEmpty(Attachment.ThumbnailUrl)
-            && !Att.IsShared(Attachment.Id)
-            && lazyObservedFor != Attachment.Id)
+        if (ShouldObserveLazyVideo())
         {
             lazyObservedFor = Attachment.Id;
             lazyRef ??= DotNetObjectReference.Create(this);
@@ -345,14 +355,15 @@ else
     }
 
     [JSInvokable]
-    public async Task<string?> PrepareLazyVideoStreamAsync()
+    public async Task<LazyStreamPrepResult> PrepareLazyVideoStreamAsync()
     {
-        if (disposed || loadedFor != Attachment.Id || !string.IsNullOrEmpty(Attachment.ThumbnailUrl) || Att.IsShared(Attachment.Id))
-            return null;
-
         var id = Attachment.Id;
+        if (disposed || loadedFor != id || !string.IsNullOrEmpty(Attachment.ThumbnailUrl) || Att.IsShared(id))
+            return new LazyStreamPrepResult("aborted", null);
+
         var url = await Media.ChatAsync(id, shared: false);
-        if (url is null || disposed || loadedFor != id) return null;
+        if (disposed || loadedFor != id) return new LazyStreamPrepResult("aborted", null);
+        if (url is null) return new LazyStreamPrepResult("failed", null);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var reason = await Media.WhenReadyAsync(url, () => !disposed && loadedFor == id, cts.Token);
@@ -360,16 +371,25 @@ else
         {
             Media.Forget(url);
             url = await Media.ChatAsync(id, shared: false);
-            if (url is null || disposed || loadedFor != id) return null;
+            if (disposed || loadedFor != id) return new LazyStreamPrepResult("aborted", null);
+            if (url is null) return new LazyStreamPrepResult("failed", null);
             reason = await Media.WhenReadyAsync(url, () => !disposed && loadedFor == id, cts.Token);
         }
-        return reason is null && !disposed && loadedFor == id ? url : null;
+
+        if (disposed || loadedFor != id || reason is "cancelled")
+            return new LazyStreamPrepResult("aborted", null);
+
+        return reason is null
+            ? new LazyStreamPrepResult("ready", url)
+            : new LazyStreamPrepResult("failed", null);
     }
 
     [JSInvokable]
     public Task ApplyCachedLazyVideoMetaAsync(LazyVideoMetaDto meta)
     {
         if (disposed || loadedFor != Attachment.Id) return Task.CompletedTask;
+        lazySettledFor = Attachment.Id;
+        lazyObservedFor = Attachment.Id;
         var cachedUrl = Att.UrlFor(Attachment.Id, thumb: true) ?? meta.PosterUrl;
         if (!string.IsNullOrEmpty(cachedUrl))
         {
@@ -377,7 +397,6 @@ else
             blobUrl = cachedUrl;
         }
         localDurationSeconds ??= meta.DurationSeconds;
-        lazyObservedFor = null;
         StateHasChanged();
         return Task.CompletedTask;
     }
@@ -385,32 +404,29 @@ else
     [JSInvokable]
     public async Task ApplyLazyVideoMetaAsync(LazyVideoMetaDto meta)
     {
-        if (disposed || loadedFor != Attachment.Id)
-        {
-            if (!string.IsNullOrEmpty(meta.PosterUrl))
-                try { await JS.InvokeVoidAsync("ipop.revokeBlob", meta.PosterUrl); } catch { }
-            return;
-        }
+        // lazyQueue owns meta.PosterUrl; never revoke it here even if this component unmounted.
+        if (disposed || loadedFor != Attachment.Id) return;
 
         var id = Attachment.Id;
+        lazySettledFor = id;
+        lazyObservedFor = id;
         if (!string.IsNullOrEmpty(meta.PosterUrl))
         {
             Att.PutCached(id, thumb: true, meta.PosterUrl, "image/jpeg", meta.PosterSize);
             blobUrl = meta.PosterUrl;
         }
         localDurationSeconds = meta.DurationSeconds ?? localDurationSeconds;
-        lazyObservedFor = null;
         StateHasChanged();
 
-        var updated = Attachment with
+        var chatSvc = Services.GetService<ChatState>();
+        var localMeta = Attachment with
         {
-            ThumbnailUrl = Attachment.ThumbnailUrl ?? $"/api/chat/attachments/{id}/thumbnail",
             Width = Attachment.Width ?? meta.Width,
             Height = Attachment.Height ?? meta.Height,
             DurationSeconds = Attachment.DurationSeconds ?? meta.DurationSeconds
         };
-        var chatSvc = Services.GetService<ChatState>();
-        chatSvc?.UpdateAttachmentMetadata(updated);
+        if (localMeta != Attachment)
+            chatSvc?.UpdateAttachmentMetadata(localMeta);
 
         var auth = Services.GetService<AuthState>();
         if (auth is null || string.IsNullOrEmpty(meta.PosterBase64)) return;
@@ -433,12 +449,12 @@ else
                 var server = await resp.Content.ReadFromJsonAsync<VideoMetadataResponse>();
                 if (server is not null)
                 {
-                    var persisted = updated with
+                    var persisted = localMeta with
                     {
-                        ThumbnailUrl = server.ThumbnailUrl ?? updated.ThumbnailUrl,
-                        Width = server.Width ?? updated.Width,
-                        Height = server.Height ?? updated.Height,
-                        DurationSeconds = server.DurationSeconds ?? updated.DurationSeconds
+                        ThumbnailUrl = server.ThumbnailUrl ?? Attachment.ThumbnailUrl ?? $"/api/chat/attachments/{id}/thumbnail",
+                        Width = server.Width ?? localMeta.Width,
+                        Height = server.Height ?? localMeta.Height,
+                        DurationSeconds = server.DurationSeconds ?? localMeta.DurationSeconds
                     };
                     chatSvc?.UpdateAttachmentMetadata(persisted);
                 }

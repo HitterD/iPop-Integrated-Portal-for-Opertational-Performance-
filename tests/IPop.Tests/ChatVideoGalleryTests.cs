@@ -586,4 +586,164 @@ public class ChatVideoGalleryTests
         Assert.Equal(11.2, updated.DurationSeconds);
         Assert.NotNull(notified);
     }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_RejectsMemberWhoLeftRoom()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-left-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("VL1");
+            var u2 = t.AddUser("VL2");
+            var room = t.AddRoom("group", "Team");
+            t.AddMember(room.Id, u1.Id, "admin");
+            var u2Member = t.AddMember(room.Id, u2.Id, "member");
+
+            var attId = Guid.NewGuid();
+            var relDir = $"chat-files/{room.Id:N}";
+            Directory.CreateDirectory(Path.Combine(root, relDir));
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = attId, FileName = "clip.mp4", FileSize = 512, MimeType = "video/mp4",
+                SynologyServer = "local", SynologyPath = $"{relDir}/clip.mp4", CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(room.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+
+            u2Member.LeftAt = DateTime.UtcNow;
+            await t.Db.SaveChangesAsync();
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+            var httpLeft = MakeFormHttpContext(u2.Nik, new() { ["durationSeconds"] = "5" }, MakeJpegBytes(100, 100));
+            var (sLeft, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpLeft, t.Verify(), nas, env, default), httpLeft);
+            Assert.Equal(404, sLeft);
+
+            var httpActive = MakeFormHttpContext(u1.Nik, new() { ["durationSeconds"] = "5" }, MakeJpegBytes(100, 100));
+            var (sActive, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpActive, t.Verify(), nas, env, default), httpActive);
+            Assert.Equal(200, sActive);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_RejectsCrossRoomPendingAttachment()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-xroom-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var uA = t.AddUser("VXA");
+            var uB = t.AddUser("VXB");
+            var uLeft = t.AddUser("VXL");
+            var roomA = t.AddRoom("group", "Room A");
+            var roomB = t.AddRoom("group", "Room B");
+            t.AddMember(roomA.Id, uA.Id);
+            t.AddMember(roomA.Id, uLeft.Id, leftAt: DateTime.UtcNow);
+            t.AddMember(roomB.Id, uB.Id);
+
+            var pendingId = Guid.NewGuid();
+            var relDir = $"chat-files/{roomA.Id:N}";
+            Directory.CreateDirectory(Path.Combine(root, relDir));
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = pendingId, MessageId = null, FileName = "pending.mov", FileSize = 1024, MimeType = "video/quicktime",
+                SynologyServer = "local", SynologyPath = $"{relDir}/pending.mov", CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+
+            var httpOther = MakeFormHttpContext(uB.Nik, new() { ["durationSeconds"] = "4" }, MakeJpegBytes(120, 90));
+            var (sOther, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(pendingId, httpOther, t.Verify(), nas, env, default), httpOther);
+            Assert.Equal(404, sOther);
+
+            var httpLeft = MakeFormHttpContext(uLeft.Nik, new() { ["durationSeconds"] = "4" }, MakeJpegBytes(120, 90));
+            var (sLeft, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(pendingId, httpLeft, t.Verify(), nas, env, default), httpLeft);
+            Assert.Equal(404, sLeft);
+
+            var httpOwner = MakeFormHttpContext(uA.Nik, new() { ["durationSeconds"] = "4" }, MakeJpegBytes(120, 90));
+            var (sOwner, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(pendingId, httpOwner, t.Verify(), nas, env, default), httpOwner);
+            Assert.Equal(200, sOwner);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_ConcurrentRequests_AreSafeAndIdempotent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-race-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("VR1");
+            var u2 = t.AddUser("VR2");
+            var dm = await new ChatService(t.Verify()).CreateDirectRoomAsync(u1.Id, u2.Id, default);
+            var attId = Guid.NewGuid();
+            var relDir = $"chat-files/{dm.Id:N}";
+            Directory.CreateDirectory(Path.Combine(root, relDir));
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = attId, FileName = "race.mp4", FileSize = 2048, MimeType = "video/mp4",
+                SynologyServer = "local", SynologyPath = $"{relDir}/race.mp4", CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+            var httpA = MakeFormHttpContext(u1.Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 10, 200, 10));
+            var httpB = MakeFormHttpContext(u2.Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 200, 10, 10));
+
+            var results = await Task.WhenAll(
+                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpA, t.Verify(), nas, env, default), httpA)),
+                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpB, t.Verify(), nas, env, default), httpB)));
+
+            Assert.Equal(200, results[0].Status);
+            Assert.Equal(200, results[1].Status);
+            Assert.Equal(results[0].Body, results[1].Body);
+            var saved = await t.Verify().ChatAttachments.SingleAsync(a => a.Id == attId);
+            Assert.NotNull(saved.ThumbnailPath);
+            Assert.True(File.Exists(Path.Combine(root, saved.ThumbnailPath!)));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task ChatAttachment_LazyVideoMeta_DoesNotLoopObserve_AndAbortsOnDispose()
+    {
+        using var ctx = CreateUiContext();
+        var vid = new AttachmentDto(Guid.NewGuid(), "legacy.mov", 1024, "video/quicktime", null);
+        var cut = ctx.Render<IPop.Web.Components.ChatAttachment>(p => p.Add(x => x.Attachment, vid));
+
+        Assert.Single(ctx.JSInterop.Invocations, i => i.Identifier == "ipopVideoGallery.observeLazyVideo");
+
+        // ApplyCachedLazyVideoMetaAsync must NOT reset lazyObservedFor and re-trigger observeLazyVideo.
+        await cut.InvokeAsync(() => cut.Instance.ApplyCachedLazyVideoMetaAsync(new IPop.Web.Components.ChatAttachment.LazyVideoMetaDto
+        {
+            Width = 640, Height = 360, DurationSeconds = 4.0, PosterUrl = "blob:cached", PosterSize = 42
+        }));
+        Assert.Single(ctx.JSInterop.Invocations, i => i.Identifier == "ipopVideoGallery.observeLazyVideo");
+
+        // ApplyLazyVideoMetaAsync without auth (POST skipped/failed) must also NOT loop or revoke owned blob.
+        var vid2 = new AttachmentDto(Guid.NewGuid(), "legacy2.mov", 1024, "video/quicktime", null);
+        var cut2 = ctx.Render<IPop.Web.Components.ChatAttachment>(p => p.Add(x => x.Attachment, vid2));
+        await cut2.InvokeAsync(() => cut2.Instance.ApplyLazyVideoMetaAsync(new IPop.Web.Components.ChatAttachment.LazyVideoMetaDto
+        {
+            Width = 720, Height = 1280, DurationSeconds = 7.0, PosterUrl = "blob:fresh", PosterBase64 = "YWJj", PosterSize = 55
+        }));
+        Assert.Equal(2, ctx.JSInterop.Invocations.Count(i => i.Identifier == "ipopVideoGallery.observeLazyVideo"));
+
+        // Disposing component causes PrepareLazyVideoStreamAsync to return "aborted" (never "failed") and never revokes lazyQueue blob.
+        cut2.Instance.Dispose();
+        var prep = await cut2.Instance.PrepareLazyVideoStreamAsync();
+        Assert.Equal("aborted", prep.Status);
+        Assert.Null(prep.Url);
+        Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier == "ipop.revokeBlob");
+    }
 }

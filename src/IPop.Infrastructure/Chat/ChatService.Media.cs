@@ -134,7 +134,7 @@ public sealed partial class ChatService
         return changed;
     }
 
-    /// Persists missing video metadata fields if any changed.
+    /// Persists missing video metadata fields atomically via conditional DB updates (WHERE field IS NULL).
     public static async Task<bool> PersistVideoMetadataAsync(
         IPopDbContext db,
         ChatAttachment attachment,
@@ -144,9 +144,46 @@ public sealed partial class ChatService
         double? durationSeconds,
         CancellationToken ct)
     {
-        if (!ApplyMissingVideoMetadata(attachment, thumbnailPath, width, height, durationSeconds))
+        var validThumb = string.IsNullOrEmpty(attachment.ThumbnailPath) && !string.IsNullOrWhiteSpace(thumbnailPath)
+            ? thumbnailPath : null;
+        var validWidth = attachment.Width is null or <= 0 && width is >= 1 and <= 16384
+            ? width : null;
+        var validHeight = attachment.Height is null or <= 0 && height is >= 1 and <= 16384
+            ? height : null;
+        var validDur = attachment.DurationSeconds is null && durationSeconds is { } dur && double.IsFinite(dur) && dur >= 0 && dur <= 86400
+            ? durationSeconds : null;
+
+        if (validThumb is null && validWidth is null && validHeight is null && validDur is null)
             return false;
-        await db.SaveChangesAsync(ct);
-        return true;
+
+        var rows = 0;
+        var id = attachment.Id;
+        if (validThumb is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, validThumb), ct);
+        }
+        if (validWidth is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.Width == null || a.Width <= 0))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Width, validWidth), ct);
+        }
+        if (validHeight is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.Height == null || a.Height <= 0))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Height, validHeight), ct);
+        }
+        if (validDur is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && a.DurationSeconds == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.DurationSeconds, validDur), ct);
+        }
+
+        await db.Entry(attachment).ReloadAsync(ct);
+        return rows > 0;
     }
 }

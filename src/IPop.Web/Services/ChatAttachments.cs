@@ -66,7 +66,20 @@ public class ChatAttachments
         if (!_cache.Remove(key, out var r)) return;
         _lru.Remove(key);
         _bytes -= r.Size;
-        _ = js.InvokeVoidAsync("ipop.revokeBlob", r.Url);
+        SafeJsVoid("ipop.revokeBlob", r.Url);
+        if (key.StartsWith("t:", StringComparison.Ordinal))
+            SafeJsVoid("ipopVideoGallery.evictLazyVideo", key[2..]);
+    }
+
+    private void SafeJsVoid(string identifier, params object?[] args)
+    {
+        try
+        {
+            var vt = js.InvokeVoidAsync(identifier, args);
+            if (!vt.IsCompletedSuccessfully)
+                _ = vt.AsTask().ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+        catch { }
     }
 
     /// Revokes least-recently-used blobs until the cache fits the budget. An <img> that already
@@ -221,11 +234,12 @@ public class ChatAttachments
     public void ReleaseAll()
     {
         foreach (var r in _cache.Values)
-            _ = js.InvokeVoidAsync("ipop.revokeBlob", r.Url);
+            SafeJsVoid("ipop.revokeBlob", r.Url);
         _cache.Clear();
         _lru.Clear();
         _bytes = 0;
         _inFlight.Clear();
+        SafeJsVoid("ipopVideoGallery.clearLazyCache");
     }
 
     private sealed class BlobResult
