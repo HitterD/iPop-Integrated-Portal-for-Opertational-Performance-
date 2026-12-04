@@ -4,6 +4,7 @@ using IPop.Api.Rbac;
 using IPop.Application.Chat;
 using IPop.Application.Files;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using SixLabors.ImageSharp;
@@ -21,7 +22,42 @@ public static partial class ChatEndpoints
 
     internal enum ThumbResult { Ok, TooManyPixels, Failed }
 
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> ThumbGates = new();
+    private sealed class GateEntry
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int RefCount;
+    }
+
+    private static readonly ConcurrentDictionary<Guid, GateEntry> ThumbGates = new();
+
+    private static GateEntry AcquireGate(Guid id)
+    {
+        while (true)
+        {
+            var entry = ThumbGates.GetOrAdd(id, static _ => new GateEntry());
+            lock (entry)
+            {
+                if (entry.RefCount < 0) continue;
+                entry.RefCount++;
+                return entry;
+            }
+        }
+    }
+
+    private static void ReleaseGate(Guid id, GateEntry entry, bool releaseSemaphore)
+    {
+        if (releaseSemaphore) entry.Semaphore.Release();
+        lock (entry)
+        {
+            entry.RefCount--;
+            if (entry.RefCount == 0)
+            {
+                entry.RefCount = -1;
+                ThumbGates.TryRemove(KeyValuePair.Create(id, entry));
+                entry.Semaphore.Dispose();
+            }
+        }
+    }
 
     private static void MapAttachmentEndpoints(RouteGroupBuilder g)
     {
@@ -244,7 +280,128 @@ public static partial class ChatEndpoints
                 return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502);
             }
         });
+
+        // POST /api/chat/attachments/{id:guid}/video-metadata — idempotent lazy client-side backfill for video poster/duration/dimensions
+        g.MapPost("/attachments/{id:guid}/video-metadata", (Guid id,
+            HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct) =>
+            BackfillVideoMetadataAsync(id, http, db, fileSvc, env, ct))
+          .DisableAntiforgery()
+          .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxPosterBytes + 256 * 1024));
     }
+
+    public sealed record VideoMetadataResponse(Guid Id, string? ThumbnailUrl, int? Width, int? Height, double? DurationSeconds);
+
+    internal static async Task<IResult> BackfillVideoMetadataAsync(
+        Guid id, HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct)
+    {
+        var userId = await GetUserIdAsync(http, db);
+        if (userId is null) return Results.Unauthorized();
+
+        var attachment = await db.ChatAttachments.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (attachment is null || !await CanAccessAttachmentAsync(db, attachment, userId.Value, ct))
+            return Results.Json(new { code = "not_found", message = "Attachment not found." }, statusCode: 404);
+
+        var mime = await EnsureMimeAsync(db, attachment, ct);
+        if (!IsVideoMime(mime))
+            return Results.Json(new { code = "not_video", message = "Attachment is not a video." }, statusCode: 422);
+
+        if (!http.Request.HasFormContentType)
+            return Results.Json(new { code = "invalid_form", message = "Multipart form data is required." }, statusCode: 422);
+
+        http.Features.Set<Microsoft.AspNetCore.Http.Features.IFormFeature>(new Microsoft.AspNetCore.Http.Features.FormFeature(http.Request,
+            new Microsoft.AspNetCore.Http.Features.FormOptions { MultipartBodyLengthLimit = MaxPosterBytes + 256 * 1024 }));
+
+        var form = await http.Request.ReadFormAsync(ct);
+        var poster = form.Files.GetFile("poster") ?? form.Files.FirstOrDefault();
+        var width = ParseBoundedInt(form["width"], 1, 16384);
+        var height = ParseBoundedInt(form["height"], 1, 16384);
+        var durationSeconds = ParseBoundedDouble(form["durationSeconds"], 0, 86400)
+            ?? ParseBoundedDouble(form["duration"], 0, 86400);
+
+        byte[]? thumbBytes = null;
+        if (poster is not null)
+        {
+            if (poster.Length <= 0)
+                return Results.Json(new { code = "invalid_poster", message = "Poster file is empty." }, statusCode: 422);
+            if (poster.Length > MaxPosterBytes)
+                return Results.Json(new { code = "poster_too_large", message = "Poster exceeds the 2 MB limit." }, statusCode: 422);
+
+            await using var posterStream = poster.OpenReadStream();
+            switch (TryCreateThumbnail(posterStream, 640, out thumbBytes, out var pw, out var ph))
+            {
+                case ThumbResult.TooManyPixels:
+                    return Results.Json(new { code = "image_too_large", message = $"Poster exceeds {MaxImageMegapixels} megapixels." }, statusCode: 422);
+                case ThumbResult.Failed:
+                    return Results.Json(new { code = "invalid_poster", message = "Poster is not a valid image." }, statusCode: 422);
+                case ThumbResult.Ok:
+                    width ??= pw;
+                    height ??= ph;
+                    break;
+            }
+        }
+
+        if (thumbBytes is null && string.IsNullOrEmpty(attachment.ThumbnailPath)
+            && width is null && height is null && durationSeconds is null)
+        {
+            return Results.Json(new { code = "poster_required", message = "Poster or valid video metadata is required." }, statusCode: 422);
+        }
+
+        var gate = AcquireGate(id);
+        var acquired = false;
+        try
+        {
+            await gate.Semaphore.WaitAsync(ct);
+            acquired = true;
+
+            await db.Entry(attachment).ReloadAsync(ct);
+            var needsThumb = string.IsNullOrEmpty(attachment.ThumbnailPath);
+            var needsWidth = attachment.Width is null or <= 0;
+            var needsHeight = attachment.Height is null or <= 0;
+            var needsDuration = attachment.DurationSeconds is null;
+
+            if (!needsThumb && !needsWidth && !needsHeight && !needsDuration)
+                return Results.Ok(ToVideoMetadataResponse(attachment));
+
+            string? storedThumbPath = null;
+            if (needsThumb && thumbBytes is not null)
+            {
+                try
+                {
+                    // Re-check latest persisted path right before writing storage so concurrent nodes never overwrite.
+                    var existingPath = await db.ChatAttachments.AsNoTracking()
+                        .Where(a => a.Id == id)
+                        .Select(a => a.ThumbnailPath)
+                        .FirstOrDefaultAsync(ct);
+                    if (string.IsNullOrEmpty(existingPath))
+                        storedThumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, thumbBytes, ct);
+                }
+                catch (SynoException ex) when (ex.IsAuthFailure)
+                {
+                    return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    var logger = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("ChatEndpoints");
+                    logger?.LogWarning(ex, "Failed to persist lazy video poster for attachment {AttachmentId}", id);
+                    return Results.Json(new { code = "storage_unavailable", message = "Could not store video thumbnail." }, statusCode: 503);
+                }
+            }
+
+            await ChatService.PersistVideoMetadataAsync(db, attachment, storedThumbPath, width, height, durationSeconds, ct);
+            return Results.Ok(ToVideoMetadataResponse(attachment));
+        }
+        finally
+        {
+            ReleaseGate(id, gate, acquired);
+        }
+    }
+
+    private static VideoMetadataResponse ToVideoMetadataResponse(ChatAttachment a) => new(
+        a.Id,
+        a.ThumbnailPath != null ? $"/api/chat/attachments/{a.Id}/thumbnail" : null,
+        a.Width,
+        a.Height,
+        a.DurationSeconds);
 
     private static async Task<(string Server, string StoredPath, string? ThumbnailPath, IResult? Error)> StoreAttachmentBytesAsync(
         HttpContext http, IFileAccessService fileSvc, IWebHostEnvironment env, Guid roomId,
@@ -370,18 +527,19 @@ public static partial class ChatEndpoints
     private static async Task<bool> TryBackfillThumbnailAsync(IPopDbContext db, IFileAccessService fileSvc,
         IWebHostEnvironment env, ChatAttachment attachment, CancellationToken ct)
     {
-        var gate = ThumbGates.GetOrAdd(attachment.Id, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
+        var gate = AcquireGate(attachment.Id);
+        var acquired = false;
         try
         {
+            await gate.Semaphore.WaitAsync(ct);
+            acquired = true;
             var made = await db.ChatAttachments.AsNoTracking().Where(a => a.Id == attachment.Id).Select(a => a.ThumbnailPath).FirstOrDefaultAsync(ct);
             if (!string.IsNullOrEmpty(made)) { attachment.ThumbnailPath = made; return true; }
             return await BackfillThumbnailCoreAsync(db, fileSvc, env, attachment, ct);
         }
         finally
         {
-            gate.Release();
-            ThumbGates.TryRemove(attachment.Id, out _);
+            ReleaseGate(attachment.Id, gate, acquired);
         }
     }
 
@@ -404,26 +562,22 @@ public static partial class ChatEndpoints
 
             source.Position = 0;
             if (TryCreateThumbnail(source, 640, out var made, out _, out _) != ThumbResult.Ok || made is null) return false;
-            var storedName = Path.GetFileNameWithoutExtension(attachment.SynologyPath);
-            var thumbName = $"{storedName}.thumb.jpg";
-
-            if (attachment.SynologyServer == "local")
+            var thumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, made, ct);
+            var rows = await db.ChatAttachments
+                .Where(a => a.Id == attachment.Id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, thumbPath), ct);
+            if (rows == 0)
             {
-                var relDir = Path.GetDirectoryName(attachment.SynologyPath)!.Replace('\\', '/');
-                var absDir = Path.Combine(env.ContentRootPath, relDir);
-                Directory.CreateDirectory(absDir);
-                await File.WriteAllBytesAsync(Path.Combine(absDir, thumbName), made, ct);
-                attachment.ThumbnailPath = $"{relDir}/{thumbName}";
+                var existing = await db.ChatAttachments.AsNoTracking()
+                    .Where(a => a.Id == attachment.Id)
+                    .Select(a => a.ThumbnailPath)
+                    .FirstOrDefaultAsync(ct);
+                attachment.ThumbnailPath = existing ?? thumbPath;
             }
             else
             {
-                var remoteDir = Path.GetDirectoryName(attachment.SynologyPath)!.Replace('\\', '/');
-                await using var thumbStream = new MemoryStream(made);
-                await fileSvc.UploadAsServiceAsync(remoteDir, thumbName, thumbStream, ct);
-                attachment.ThumbnailPath = $"{remoteDir}/{thumbName}";
+                attachment.ThumbnailPath = thumbPath;
             }
-
-            await db.SaveChangesAsync(ct);
             return true;
         }
         catch (OperationCanceledException) { throw; }
@@ -432,13 +586,42 @@ public static partial class ChatEndpoints
         {
             try
             {
-                attachment.ThumbnailPath = attachment.SynologyPath;
-                await db.SaveChangesAsync(ct);
-                return true;
+                await db.ChatAttachments
+                    .Where(a => a.Id == attachment.Id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, attachment.SynologyPath), ct);
+                await db.Entry(attachment).ReloadAsync(ct);
+                return !string.IsNullOrEmpty(attachment.ThumbnailPath);
             }
             catch { return false; }
         }
         catch { return false; }
+    }
+
+    private static async Task<string> SaveThumbnailBytesAsync(
+        IFileAccessService fileSvc, IWebHostEnvironment env, ChatAttachment attachment, byte[] thumbBytes, CancellationToken ct)
+    {
+        var storedName = Path.GetFileNameWithoutExtension(attachment.SynologyPath);
+        var thumbName = $"{storedName}.thumb.jpg";
+        var dir = Path.GetDirectoryName(attachment.SynologyPath)?.Replace('\\', '/') ?? "";
+
+        if (attachment.SynologyServer == "local")
+        {
+            var chatFilesRoot = Path.GetFullPath(Path.Combine(env.ContentRootPath, "chat-files"));
+            var absDir = Path.GetFullPath(Path.Combine(env.ContentRootPath, dir));
+            var prefix = chatFilesRoot.EndsWith(Path.DirectorySeparatorChar) ? chatFilesRoot : chatFilesRoot + Path.DirectorySeparatorChar;
+            if (!absDir.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !absDir.Equals(chatFilesRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Invalid local attachment path.");
+            Directory.CreateDirectory(absDir);
+            await File.WriteAllBytesAsync(Path.Combine(absDir, thumbName), thumbBytes, ct);
+            return string.IsNullOrEmpty(dir) ? thumbName : $"{dir}/{thumbName}";
+        }
+
+        if (!fileSvc.HasServiceAccount)
+            throw new SynoException("No Synology service account is configured on the server.", authFailure: true);
+
+        await using var thumbStream = new MemoryStream(thumbBytes);
+        await fileSvc.UploadAsServiceAsync(dir, thumbName, thumbStream, ct);
+        return string.IsNullOrEmpty(dir) ? thumbName : $"{dir}/{thumbName}";
     }
 
     private static readonly Dictionary<string, string> MimeByExtension = new(StringComparer.OrdinalIgnoreCase)

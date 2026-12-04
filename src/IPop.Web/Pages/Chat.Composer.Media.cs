@@ -219,7 +219,7 @@ public partial class Chat
 
             pendingAttachments.Add(new PendingAttachmentItem(
                 a.Id, a.FileName, a.FileSize, a.MimeType, preview,
-                localVid, a.Width ?? meta?.Width, a.Height ?? meta?.Height, a.DurationSeconds ?? meta?.DurationSeconds));
+                localVid, a.Width ?? meta?.Width, a.Height ?? meta?.Height, a.DurationSeconds ?? meta?.DurationSeconds, a.ThumbnailUrl));
             added++;
         }
 

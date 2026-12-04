@@ -1,4 +1,6 @@
 using IPop.Application.Chat;
+using IPop.Core.Entities;
+using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Chat;
@@ -98,5 +100,90 @@ public sealed partial class ChatService
         return (string.IsNullOrEmpty(mime) || mime.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
             && !string.IsNullOrEmpty(ext)
             && VisualMediaExtensions.Contains(ext);
+    }
+
+    /// Fills only null/missing video metadata fields so lazy backfill is strictly idempotent.
+    public static bool ApplyMissingVideoMetadata(
+        ChatAttachment attachment,
+        string? thumbnailPath,
+        int? width,
+        int? height,
+        double? durationSeconds)
+    {
+        var changed = false;
+        if (string.IsNullOrEmpty(attachment.ThumbnailPath) && !string.IsNullOrWhiteSpace(thumbnailPath))
+        {
+            attachment.ThumbnailPath = thumbnailPath;
+            changed = true;
+        }
+        if (attachment.Width is null or <= 0 && width is >= 1 and <= 16384)
+        {
+            attachment.Width = width;
+            changed = true;
+        }
+        if (attachment.Height is null or <= 0 && height is >= 1 and <= 16384)
+        {
+            attachment.Height = height;
+            changed = true;
+        }
+        if (attachment.DurationSeconds is null && durationSeconds is { } dur && double.IsFinite(dur) && dur >= 0 && dur <= 86400)
+        {
+            attachment.DurationSeconds = dur;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// Persists missing video metadata fields atomically via conditional DB updates (WHERE field IS NULL).
+    public static async Task<bool> PersistVideoMetadataAsync(
+        IPopDbContext db,
+        ChatAttachment attachment,
+        string? thumbnailPath,
+        int? width,
+        int? height,
+        double? durationSeconds,
+        CancellationToken ct)
+    {
+        var validThumb = string.IsNullOrEmpty(attachment.ThumbnailPath) && !string.IsNullOrWhiteSpace(thumbnailPath)
+            ? thumbnailPath : null;
+        var validWidth = attachment.Width is null or <= 0 && width is >= 1 and <= 16384
+            ? width : null;
+        var validHeight = attachment.Height is null or <= 0 && height is >= 1 and <= 16384
+            ? height : null;
+        var validDur = attachment.DurationSeconds is null && durationSeconds is { } dur && double.IsFinite(dur) && dur >= 0 && dur <= 86400
+            ? durationSeconds : null;
+
+        if (validThumb is null && validWidth is null && validHeight is null && validDur is null)
+            return false;
+
+        var rows = 0;
+        var id = attachment.Id;
+        if (validThumb is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ThumbnailPath, validThumb), ct);
+        }
+        if (validWidth is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.Width == null || a.Width <= 0))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Width, validWidth), ct);
+        }
+        if (validHeight is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && (a.Height == null || a.Height <= 0))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Height, validHeight), ct);
+        }
+        if (validDur is not null)
+        {
+            rows += await db.ChatAttachments
+                .Where(a => a.Id == id && a.DurationSeconds == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.DurationSeconds, validDur), ct);
+        }
+
+        await db.Entry(attachment).ReloadAsync(ct);
+        return rows > 0;
     }
 }
