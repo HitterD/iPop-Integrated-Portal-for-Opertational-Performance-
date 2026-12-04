@@ -9,8 +9,9 @@ public record PendingAttachmentItem(
     string? LocalVideoUrl = null,
     int? Width = null,
     int? Height = null,
-    double? DurationSeconds = null)
+    double? DurationSeconds = null,
+    string? ThumbnailUrl = null)
 {
     public IPop.Application.Chat.AttachmentDto AsDto() =>
-        new(Id, FileName, FileSize, MimeType, null, Width, Height, DurationSeconds);
+        new(Id, FileName, FileSize, MimeType, ThumbnailUrl, Width, Height, DurationSeconds);
 }

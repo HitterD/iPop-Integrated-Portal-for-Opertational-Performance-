@@ -38,3 +38,65 @@ test('shouldTriggerSwipe respects horizontal threshold, vertical scroll, and zoo
   assert.equal(vg.shouldTriggerSwipe(-80, 70, 1), 0);   // diagonal/vertical scroll
   assert.equal(vg.shouldTriggerSwipe(-120, 0, 1.5), 0); // zoomed image pans instead of swiping
 });
+
+test('clampLazySeekTime seeks to min(0.15, duration * 0.1) and handles edge durations', () => {
+  assert.equal(vg.clampLazySeekTime(0), 0.1);
+  assert.equal(vg.clampLazySeekTime(NaN), 0.1);
+  assert.equal(vg.clampLazySeekTime(0.03), 0);
+  assert.equal(vg.clampLazySeekTime(0.5), 0.05);
+  assert.equal(vg.clampLazySeekTime(1), 0.1);
+  assert.equal(vg.clampLazySeekTime(10), 0.15);
+});
+
+test('classifyKind handles .mov and .mp4 across browser MIME variations', () => {
+  assert.equal(vg.classifyKind('video/quicktime', 'IMG_0936.mov'), 'video');
+  assert.equal(vg.classifyKind('', 'IMG_0936.MOV'), 'video');
+  assert.equal(vg.classifyKind('application/octet-stream', 'IMG_0936.mov'), 'video');
+  assert.equal(vg.classifyKind('video/mp4', 'clip.mp4'), 'video');
+  assert.equal(vg.classifyKind('', 'clip.MP4'), 'video');
+});
+
+test('createLazyVideoQueue runs max 1 job at a time, caches failures, and cancels unstarted jobs', async () => {
+  const q = vg.createLazyVideoQueue({ waitIdle: () => Promise.resolve() });
+  let active = 0;
+  let maxConcurrent = 0;
+  const order = [];
+  let releaseSecond;
+
+  q.enqueue('v1', async () => {
+    active++;
+    maxConcurrent = Math.max(maxConcurrent, active);
+    order.push('v1');
+    await new Promise(r => setTimeout(r, 15));
+    active--;
+  });
+  q.enqueue('v2', async () => {
+    active++;
+    maxConcurrent = Math.max(maxConcurrent, active);
+    order.push('v2');
+    await new Promise(r => { releaseSecond = r; });
+    active--;
+    throw new Error('decode_failed');
+  });
+  q.enqueue('v3', async () => {
+    order.push('v3');
+  });
+
+  // Cancel v3 while v1/v2 are ahead of it in the queue.
+  assert.equal(q.cancel('v3'), true);
+
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(typeof releaseSecond, 'function');
+  releaseSecond();
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(order, ['v1', 'v2']);
+  assert.equal(q.hasFailed('v2'), true);
+  // Failed IDs must not be re-enqueued in the same session.
+  assert.equal(q.enqueue('v2', async () => { order.push('v2-retry'); }), false);
+  // Completed IDs must not be re-enqueued.
+  q.markCompleted('v4', { width: 640, height: 360 });
+  assert.equal(q.enqueue('v4', async () => { order.push('v4'); }), false);
+  assert.deepEqual(q.getCompleted('v4'), { width: 640, height: 360 });
+});

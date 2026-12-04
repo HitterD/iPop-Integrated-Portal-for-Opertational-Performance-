@@ -1,4 +1,6 @@
 using IPop.Application.Chat;
+using IPop.Core.Entities;
+using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Chat;
@@ -98,5 +100,53 @@ public sealed partial class ChatService
         return (string.IsNullOrEmpty(mime) || mime.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
             && !string.IsNullOrEmpty(ext)
             && VisualMediaExtensions.Contains(ext);
+    }
+
+    /// Fills only null/missing video metadata fields so lazy backfill is strictly idempotent.
+    public static bool ApplyMissingVideoMetadata(
+        ChatAttachment attachment,
+        string? thumbnailPath,
+        int? width,
+        int? height,
+        double? durationSeconds)
+    {
+        var changed = false;
+        if (string.IsNullOrEmpty(attachment.ThumbnailPath) && !string.IsNullOrWhiteSpace(thumbnailPath))
+        {
+            attachment.ThumbnailPath = thumbnailPath;
+            changed = true;
+        }
+        if (attachment.Width is null or <= 0 && width is >= 1 and <= 16384)
+        {
+            attachment.Width = width;
+            changed = true;
+        }
+        if (attachment.Height is null or <= 0 && height is >= 1 and <= 16384)
+        {
+            attachment.Height = height;
+            changed = true;
+        }
+        if (attachment.DurationSeconds is null && durationSeconds is { } dur && double.IsFinite(dur) && dur >= 0 && dur <= 86400)
+        {
+            attachment.DurationSeconds = dur;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// Persists missing video metadata fields if any changed.
+    public static async Task<bool> PersistVideoMetadataAsync(
+        IPopDbContext db,
+        ChatAttachment attachment,
+        string? thumbnailPath,
+        int? width,
+        int? height,
+        double? durationSeconds,
+        CancellationToken ct)
+    {
+        if (!ApplyMissingVideoMetadata(attachment, thumbnailPath, width, height, durationSeconds))
+            return false;
+        await db.SaveChangesAsync(ct);
+        return true;
     }
 }

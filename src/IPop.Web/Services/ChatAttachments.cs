@@ -128,6 +128,22 @@ public class ChatAttachments
         return task;
     }
 
+    /// Registers an already-created object URL (e.g. from lazy video poster extraction) in the LRU cache.
+    public void PutCached(Guid id, bool thumb, string blobUrl, string contentType, long size)
+    {
+        if (string.IsNullOrEmpty(blobUrl)) return;
+        var key = Key(id, thumb);
+        if (_cache.TryGetValue(key, out var existing))
+        {
+            if (existing.Url == blobUrl) { Touch(key); return; }
+            Drop(key);
+        }
+        _cache[key] = new BlobRef(blobUrl, contentType, Math.Max(size, 0));
+        _bytes += Math.Max(size, 0);
+        Touch(key);
+        Trim();
+    }
+
     /// Clears the cached failure for an attachment so the next GetAsync refetches it.
     /// Backs the "click to retry" affordance on a broken image.
     public void Forget(Guid id)

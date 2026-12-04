@@ -143,4 +143,38 @@ public partial class ChatState
     private bool IsCurrent(Guid roomId, int gen) => gen == _roomGen && roomId == ActiveRoomId;
 
     private string MessagesUrl(Guid roomId, int page) => $"/api/chat/rooms/{roomId}/messages?page={page}&pageSize=50";
+
+    public event Action<IPop.Application.Chat.AttachmentDto>? AttachmentMetadataUpdated;
+
+    /// Merges newly extracted/backfilled video metadata into active messages (immutably) and notifies listeners.
+    public void UpdateAttachmentMetadata(IPop.Application.Chat.AttachmentDto updated)
+    {
+        var changed = false;
+        for (var i = 0; i < ActiveMessages.Count; i++)
+        {
+            var m = ActiveMessages[i];
+            if (m.Attachments.Count == 0) continue;
+            var idx = -1;
+            for (var j = 0; j < m.Attachments.Count; j++)
+            {
+                if (m.Attachments[j].Id == updated.Id) { idx = j; break; }
+            }
+            if (idx < 0) continue;
+            var cur = m.Attachments[idx];
+            var merged = cur with
+            {
+                ThumbnailUrl = cur.ThumbnailUrl ?? updated.ThumbnailUrl,
+                Width = cur.Width ?? updated.Width,
+                Height = cur.Height ?? updated.Height,
+                DurationSeconds = cur.DurationSeconds ?? updated.DurationSeconds
+            };
+            if (merged == cur) continue;
+            var copy = m.Attachments.ToList();
+            copy[idx] = merged;
+            ActiveMessages[i] = m with { Attachments = copy };
+            changed = true;
+        }
+        AttachmentMetadataUpdated?.Invoke(updated);
+        if (changed) StateChanged?.Invoke();
+    }
 }

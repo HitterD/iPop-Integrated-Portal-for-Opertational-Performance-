@@ -1,6 +1,9 @@
+using System.Security.Claims;
+using System.Text.Json;
 using Bunit;
 using IPop.Api.Endpoints;
 using IPop.Application.Chat;
+using IPop.Application.Files;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Persistence;
@@ -8,11 +11,17 @@ using IPop.Web.Components;
 using IPop.Web.Components.Chat;
 using IPop.Web.Models;
 using IPop.Web.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Primitives;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
 
 namespace IPop.Tests;
@@ -237,5 +246,344 @@ public class ChatVideoGalleryTests
         await cut.InvokeAsync(() => cut.Instance.OnPlayerState(false, true, 1.5, 18, 7.4));
         Assert.Equal("0:07", cut.Find(".lb-vc-cur").TextContent);
         Assert.Equal("1.5x", cut.Find(".lb-speed-btn").TextContent);
+    }
+
+    private sealed class TestEnv(string root) : IWebHostEnvironment
+    {
+        public string WebRootPath { get; set; } = root;
+        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+        public string ApplicationName { get; set; } = "IPop.Tests";
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+        public string ContentRootPath { get; set; } = root;
+        public string EnvironmentName { get; set; } = "Test";
+    }
+
+    private sealed class NoNasFileAccess : IFileAccessService
+    {
+        public Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct) => throw new NotSupportedException();
+        public Task<(bool Ok, string? Error)> SetCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct) => throw new NotSupportedException();
+        public Task<(bool Found, CredentialDto? Credential)> GetCredentialAsync(Guid userId, string server, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<CredentialDto>> ListCredentialsAsync(Guid userId, CancellationToken ct) => throw new NotSupportedException();
+        public Task ClearCredentialAsync(Guid userId, string server, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> ListSharesAsync(Guid userId, string server, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SynoItem>> ListFolderAsync(Guid userId, string server, string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task<Stream> DownloadAsync(Guid userId, string server, string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task RenameAsync(Guid userId, string server, string path, string name, CancellationToken ct) => throw new NotSupportedException();
+        public Task CreateFolderAsync(Guid userId, string server, string folderPath, string name, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteAsync(Guid userId, string server, string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task CopyMoveAsync(Guid userId, string server, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SynoShareLink> CreateSharingLinkAsync(Guid userId, string server, string path, string? password, int? expiresInDays, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SynoShareLink>> ListSharingLinksAsync(Guid userId, string server, string? path, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteSharingLinkAsync(Guid userId, string server, string id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SynoStorageInfo> GetStorageInfoAsync(Guid userId, string server, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<SiteConnectResult>> ConnectAllAsync(Guid userId, string username, string password, CancellationToken ct) => throw new NotSupportedException();
+        public void DropSession(Guid userId, string server) => throw new NotSupportedException();
+        public void DropAllSessions(Guid userId) => throw new NotSupportedException();
+        public bool HasServiceAccount => false;
+        public string? ServiceServer => null;
+        public Task<Stream> DownloadAsServiceAsync(string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private static byte[] MakeJpegBytes(int w, int h, byte r = 40, byte g = 140, byte b = 90)
+    {
+        using var img = new Image<Rgba32>(w, h, new Rgba32(r, g, b));
+        using var ms = new MemoryStream();
+        img.SaveAsJpeg(ms);
+        return ms.ToArray();
+    }
+
+    private static byte[] MakePngBytes(int w, int h)
+    {
+        using var img = new Image<Rgba32>(w, h, new Rgba32(10, 20, 30));
+        using var ms = new MemoryStream();
+        img.SaveAsPng(ms);
+        return ms.ToArray();
+    }
+
+    private static DefaultHttpContext MakeFormHttpContext(string? userNik, Dictionary<string, string>? fields = null, byte[]? posterBytes = null, string posterName = "poster.jpg")
+    {
+        var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Response.Body = new MemoryStream();
+        if (userNik is not null)
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("nik", userNik)], "test"));
+
+        using var multipart = new MultipartFormDataContent("testboundary");
+        if (fields is not null)
+            foreach (var kv in fields)
+                multipart.Add(new StringContent(kv.Value), kv.Key);
+        if (posterBytes is not null)
+        {
+            var part = new ByteArrayContent(posterBytes);
+            part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
+            multipart.Add(part, "poster", posterName);
+        }
+
+        var ms = new MemoryStream();
+        multipart.CopyTo(ms, null, CancellationToken.None);
+        ms.Position = 0;
+        http.Request.Body = ms;
+        http.Request.ContentType = multipart.Headers.ContentType!.ToString();
+        http.Request.ContentLength = ms.Length;
+        return http;
+    }
+
+    private static async Task<(int Status, string Body)> ExecResultAsync(IResult result, HttpContext http)
+    {
+        await result.ExecuteAsync(http);
+        http.Response.Body.Position = 0;
+        using var sr = new StreamReader(http.Response.Body);
+        return (http.Response.StatusCode, await sr.ReadToEndAsync());
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_Idempotent_AndPersistsToLocalStorage()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("V1");
+            var u2 = t.AddUser("V2");
+            var svc = new ChatService(t.Verify());
+            var dm = await svc.CreateDirectRoomAsync(u1.Id, u2.Id, default);
+
+            var attId = Guid.NewGuid();
+            var relDir = $"chat-files/{dm.Id:N}";
+            Directory.CreateDirectory(Path.Combine(root, relDir));
+            var relPath = $"{relDir}/legacy_clip.mov";
+            await File.WriteAllBytesAsync(Path.Combine(root, relPath), [1, 2, 3, 4]);
+
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = attId, FileName = "IMG_0936.mov", FileSize = 4096, MimeType = "video/quicktime",
+                SynologyServer = "local", SynologyPath = relPath, ThumbnailPath = null,
+                Width = null, Height = null, DurationSeconds = null, CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+
+            // First backfill populates poster + dimensions + duration.
+            var http1 = MakeFormHttpContext(u2.Nik, new() { ["width"] = "1280", ["height"] = "720", ["durationSeconds"] = "9.5" }, MakeJpegBytes(320, 180));
+            var res1 = await ChatEndpoints.BackfillVideoMetadataAsync(attId, http1, t.Verify(), nas, env, default);
+            var (status1, body1) = await ExecResultAsync(res1, http1);
+            Assert.Equal(200, status1);
+            using (var doc1 = JsonDocument.Parse(body1))
+            {
+                Assert.Equal($"/api/chat/attachments/{attId}/thumbnail", doc1.RootElement.GetProperty("thumbnailUrl").GetString());
+                Assert.Equal(1280, doc1.RootElement.GetProperty("width").GetInt32());
+                Assert.Equal(720, doc1.RootElement.GetProperty("height").GetInt32());
+                Assert.Equal(9.5, doc1.RootElement.GetProperty("durationSeconds").GetDouble());
+            }
+
+            var saved = await t.Verify().ChatAttachments.SingleAsync(a => a.Id == attId);
+            Assert.Equal($"{relDir}/legacy_clip.thumb.jpg", saved.ThumbnailPath);
+            var thumbFull = Path.Combine(root, saved.ThumbnailPath!);
+            Assert.True(File.Exists(thumbFull));
+            var firstThumbBytes = await File.ReadAllBytesAsync(thumbFull);
+
+            // Second backfill is strictly idempotent: does not overwrite poster or metadata.
+            var http2 = MakeFormHttpContext(u1.Nik, new() { ["width"] = "640", ["height"] = "480", ["durationSeconds"] = "2.0" }, MakeJpegBytes(100, 100, 200, 10, 10));
+            var res2 = await ChatEndpoints.BackfillVideoMetadataAsync(attId, http2, t.Verify(), nas, env, default);
+            var (status2, body2) = await ExecResultAsync(res2, http2);
+            Assert.Equal(200, status2);
+            using (var doc2 = JsonDocument.Parse(body2))
+            {
+                Assert.Equal(1280, doc2.RootElement.GetProperty("width").GetInt32());
+                Assert.Equal(9.5, doc2.RootElement.GetProperty("durationSeconds").GetDouble());
+            }
+            Assert.Equal(firstThumbBytes, await File.ReadAllBytesAsync(thumbFull));
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_FillsOnlyNullFields_WhenThumbnailAlreadyExists()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-partial-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("VP1");
+            var u2 = t.AddUser("VP2");
+            var dm = await new ChatService(t.Verify()).CreateDirectRoomAsync(u1.Id, u2.Id, default);
+            var attId = Guid.NewGuid();
+            var existingThumb = $"chat-files/{dm.Id:N}/existing.thumb.jpg";
+
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = attId, FileName = "clip.mp4", FileSize = 1024, MimeType = "video/mp4",
+                SynologyServer = "local", SynologyPath = $"chat-files/{dm.Id:N}/clip.mp4",
+                ThumbnailPath = existingThumb, Width = 720, Height = null, DurationSeconds = null, CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+
+            var http = MakeFormHttpContext(u1.Nik, new() { ["width"] = "1920", ["height"] = "1280", ["durationSeconds"] = "14.2" }, MakeJpegBytes(320, 240));
+            var res = await ChatEndpoints.BackfillVideoMetadataAsync(attId, http, t.Verify(), new NoNasFileAccess(), new TestEnv(root), default);
+            var (status, _) = await ExecResultAsync(res, http);
+            Assert.Equal(200, status);
+
+            var saved = await t.Verify().ChatAttachments.SingleAsync(a => a.Id == attId);
+            Assert.Equal(existingThumb, saved.ThumbnailPath);
+            Assert.Equal(720, saved.Width);
+            Assert.Equal(1280, saved.Height);
+            Assert.Equal(14.2, saved.DurationSeconds);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_EnforcesMembershipAndDeletedMessageGuards()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-auth-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("VA1");
+            var u2 = t.AddUser("VA2");
+            var outsider = t.AddUser("VA3");
+            var dm = await new ChatService(t.Verify()).CreateDirectRoomAsync(u1.Id, u2.Id, default);
+            var attId = Guid.NewGuid();
+            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            {
+                Id = attId, FileName = "priv.mov", FileSize = 100, MimeType = "video/quicktime",
+                SynologyServer = "local", SynologyPath = $"chat-files/{dm.Id:N}/priv.mov", CreatedAt = DateTime.UtcNow
+            });
+            await t.Db.SaveChangesAsync();
+            var msg = await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+
+            // Unauthenticated -> 401
+            var httpAnon = MakeFormHttpContext(null, new() { ["durationSeconds"] = "5" }, MakeJpegBytes(100, 100));
+            var (sAnon, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpAnon, t.Verify(), nas, env, default), httpAnon);
+            Assert.Equal(401, sAnon);
+
+            // Non-member -> 404
+            var httpOut = MakeFormHttpContext(outsider.Nik, new() { ["durationSeconds"] = "5" }, MakeJpegBytes(100, 100));
+            var (sOut, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpOut, t.Verify(), nas, env, default), httpOut);
+            Assert.Equal(404, sOut);
+
+            // Deleted message -> 404 even for member
+            await new ChatService(t.Verify()).DeleteMessageAsync(u1.Id, msg.Message!.Id, false, default);
+            var httpDel = MakeFormHttpContext(u1.Nik, new() { ["durationSeconds"] = "5" }, MakeJpegBytes(100, 100));
+            var (sDel, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpDel, t.Verify(), nas, env, default), httpDel);
+            Assert.Equal(404, sDel);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task BackfillVideoMetadata_RejectsNonVideoAndInvalidOrOversizedPosters_AndIgnoresOutOfBoundsNumbers()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-vid-val-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            using var t = new TestDb();
+            var u1 = t.AddUser("VV1");
+            var u2 = t.AddUser("VV2");
+            var dm = await new ChatService(t.Verify()).CreateDirectRoomAsync(u1.Id, u2.Id, default);
+            var pdfId = Guid.NewGuid();
+            var vidId = Guid.NewGuid();
+
+            t.Db.ChatAttachments.AddRange(
+                new IPop.Core.Entities.ChatAttachment { Id = pdfId, FileName = "doc.pdf", FileSize = 100, MimeType = "application/pdf", SynologyServer = "local", SynologyPath = $"chat-files/{dm.Id:N}/doc.pdf", CreatedAt = DateTime.UtcNow },
+                new IPop.Core.Entities.ChatAttachment { Id = vidId, FileName = "clip.mp4", FileSize = 100, MimeType = "video/mp4", SynologyServer = "local", SynologyPath = $"chat-files/{dm.Id:N}/clip.mp4", CreatedAt = DateTime.UtcNow }
+            );
+            await t.Db.SaveChangesAsync();
+            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [pdfId, vidId]), default);
+
+            var env = new TestEnv(root);
+            var nas = new NoNasFileAccess();
+
+            // Non-video attachment -> 422
+            var httpPdf = MakeFormHttpContext(u1.Nik, null, MakeJpegBytes(100, 100));
+            var (sPdf, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(pdfId, httpPdf, t.Verify(), nas, env, default), httpPdf);
+            Assert.Equal(422, sPdf);
+
+            // Corrupt poster -> 422
+            var httpBad = MakeFormHttpContext(u1.Nik, null, "not-a-jpeg"u8.ToArray());
+            var (sBad, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(vidId, httpBad, t.Verify(), nas, env, default), httpBad);
+            Assert.Equal(422, sBad);
+
+            // Oversized (> 2MB) poster -> 422
+            var httpBig = MakeFormHttpContext(u1.Nik, null, new byte[ChatEndpoints.MaxPosterBytes + 1]);
+            var (sBig, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(vidId, httpBig, t.Verify(), nas, env, default), httpBig);
+            Assert.Equal(422, sBig);
+
+            // Decompression bomb (> 40 MP) -> 422
+            var httpMp = MakeFormHttpContext(u1.Nik, null, MakePngBytes(7000, 6000));
+            var (sMp, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(vidId, httpMp, t.Verify(), nas, env, default), httpMp);
+            Assert.Equal(422, sMp);
+
+            // Out-of-bounds width/height/duration are ignored cleanly; valid poster still succeeds with poster dims
+            var httpBounds = MakeFormHttpContext(u1.Nik, new() { ["width"] = "99999", ["height"] = "0", ["durationSeconds"] = "999999" }, MakeJpegBytes(240, 160));
+            var (sBounds, _) = await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(vidId, httpBounds, t.Verify(), nas, env, default), httpBounds);
+            Assert.Equal(200, sBounds);
+            var saved = await t.Verify().ChatAttachments.SingleAsync(a => a.Id == vidId);
+            Assert.Equal(240, saved.Width);
+            Assert.Equal(160, saved.Height);
+            Assert.Null(saved.DurationSeconds);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public async Task ForwardMessage_AndChatStateUpdate_PreserveVideoMetadata()
+    {
+        using var t = new TestDb();
+        var u1 = t.AddUser("VF1");
+        var u2 = t.AddUser("VF2");
+        var u3 = t.AddUser("VF3");
+        var svc = new ChatService(t.Verify());
+        var dm1 = await svc.CreateDirectRoomAsync(u1.Id, u2.Id, default);
+        var dm2 = await svc.CreateDirectRoomAsync(u1.Id, u3.Id, default);
+
+        var vidId = Guid.NewGuid();
+        t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+        {
+            Id = vidId, FileName = "fwd.mov", FileSize = 2000, MimeType = "video/quicktime",
+            SynologyServer = "local", SynologyPath = $"chat-files/{dm1.Id:N}/fwd.mov",
+            ThumbnailPath = $"chat-files/{dm1.Id:N}/fwd.thumb.jpg",
+            Width = 720, Height = 1280, DurationSeconds = 6.5, CreatedAt = DateTime.UtcNow
+        });
+        await t.Db.SaveChangesAsync();
+
+        var sent = await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm1.Id, "(attachment)", Guid.NewGuid(), null, null, [vidId]), default);
+        var fwd = await new ChatService(t.Verify()).ForwardMessageAsync(u1.Id, sent.Message!.Id, dm2.Id, Guid.NewGuid(), default);
+        Assert.True(fwd.Success);
+        var fwdAtt = Assert.Single(fwd.Message!.Attachments);
+        Assert.Equal(720, fwdAtt.Width);
+        Assert.Equal(1280, fwdAtt.Height);
+        Assert.Equal(6.5, fwdAtt.DurationSeconds);
+        Assert.NotNull(fwdAtt.ThumbnailUrl);
+
+        using var ctx = CreateUiContext();
+        var chatState = ctx.Services.GetRequiredService<ChatState>();
+        var legacyAtt = new AttachmentDto(Guid.NewGuid(), "old.mov", 500, "video/quicktime", null);
+        chatState.ActiveMessages.Add(new MessageDto(
+            Guid.NewGuid(), dm1.Id, u1.Id, "U1", "VF1", "text", "(attachment)",
+            DateTime.UtcNow, null, false, null, null, null, null, 0, null, [legacyAtt], [], [], false, Guid.NewGuid()));
+
+        AttachmentDto? notified = null;
+        chatState.AttachmentMetadataUpdated += a => notified = a;
+        chatState.UpdateAttachmentMetadata(legacyAtt with { ThumbnailUrl = $"/api/chat/attachments/{legacyAtt.Id}/thumbnail", Width = 640, Height = 360, DurationSeconds = 11.2 });
+
+        var updated = Assert.Single(chatState.ActiveMessages[0].Attachments);
+        Assert.Equal($"/api/chat/attachments/{legacyAtt.Id}/thumbnail", updated.ThumbnailUrl);
+        Assert.Equal(640, updated.Width);
+        Assert.Equal(360, updated.Height);
+        Assert.Equal(11.2, updated.DurationSeconds);
+        Assert.NotNull(notified);
     }
 }

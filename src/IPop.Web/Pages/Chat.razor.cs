@@ -656,6 +656,7 @@ public partial class Chat
     protected override async Task OnInitializedAsync()
     {
         InitializeDraftLifecycle();
+        InitializeMediaGallery();
         Layout.SetHeader("Messages");
         UpdateSubtitle();
         Layout.EscapePressed += OnEscapePressed;
@@ -959,6 +960,7 @@ public partial class Chat
     public void Dispose()
     {
         DisposeDraftLifecycle();
+        DisposeMediaGallery();
         CancelComposerUpload();
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();

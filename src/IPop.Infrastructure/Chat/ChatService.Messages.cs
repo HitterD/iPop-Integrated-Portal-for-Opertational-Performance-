@@ -424,6 +424,9 @@ public sealed partial class ChatService
                     SynologyServer = att.SynologyServer,
                     SynologyPath = att.SynologyPath,
                     ThumbnailPath = att.ThumbnailPath,
+                    Width = att.Width,
+                    Height = att.Height,
+                    DurationSeconds = att.DurationSeconds,
                     CreatedAt = now
                 });
             }
