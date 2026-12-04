@@ -1396,6 +1396,9 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.ToTable("EmailOutbox");
             e.HasIndex(x => new { x.SentAt, x.NextAttemptAt });
+            e.HasIndex(x => x.SupersedeKey);
+            e.Property(x => x.FailureKind).HasMaxLength(20);
+            e.Property(x => x.SupersedeKey).HasMaxLength(80);
         });
         b.Entity<PasswordResetToken>(e =>
         {

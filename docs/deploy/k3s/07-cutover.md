@@ -25,6 +25,11 @@ Jendela waktu: malam/weekend. Perkiraan downtime: ±15–20 menit (DB ±112 MB).
 7. **Pantau** Grafana & email alert 24 jam pertama.
 
 ## Rollback (kapan saja dalam minggu pertama)
+Jika PC lama menjalankan versi sebelum SMTP outbox recovery, **hentikan semua consumer cluster terlebih dahulu**
+dan ikuti [rollback outbox](08-smtp-outbox.md#rollback-kembali-ke-versi-lama). Jika menyalin data cluster ke PC,
+finalisasi outbox pada sumber yang sudah berhenti sebelum membuat dump untuk worker lama, lalu terapkan EF `Down` pada
+salinan yang akan dipakai versi lama. Jangan menyalakan worker lama sebelum skema dan hasil finalisasi diverifikasi.
+
 1. Zoraxy/DNS kembali ke PC lama.
 2. Kalau sudah ada data baru di cluster yang harus ikut: dump dari cluster
    (`kubectl -n ipop create job --from=cronjob/ipop-db-backup rollback-dump`) → restore ke `ipop-postgres` di PC lama.

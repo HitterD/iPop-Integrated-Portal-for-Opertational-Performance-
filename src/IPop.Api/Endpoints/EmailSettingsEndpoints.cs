@@ -70,14 +70,16 @@ public static class EmailSettingsEndpoints
         return app;
     }
 
-    private static async Task<EmailHealthDto> HealthAsync(IPopDbContext db, CancellationToken ct)
+    internal static async Task<EmailHealthDto> HealthAsync(IPopDbContext db, CancellationToken ct)
     {
         var since = DateTime.UtcNow.AddDays(-7);
         var lastSent = await db.EmailOutbox.Where(m => m.SentAt != null).MaxAsync(m => (DateTime?)m.SentAt, ct);
-        var lastFail = await db.EmailOutbox.Where(m => m.SentAt == null && m.LastError != null)
+        var lastFail = await db.EmailOutbox.Where(m => m.SentAt == null && m.LastError != null
+                && m.FailureKind != IPop.Core.Entities.EmailOutboxMessage.FailureExpired && m.FailureKind != IPop.Core.Entities.EmailOutboxMessage.FailureSuperseded)
             .OrderByDescending(m => m.CreatedAt).Select(m => new { m.CreatedAt, m.LastError }).FirstOrDefaultAsync(ct);
         var stuck = await db.EmailOutbox.CountAsync(m => m.SentAt == null
-            && m.Attempts >= IPop.Core.Entities.EmailOutboxMessage.MaxAttempts && m.CreatedAt > since, ct);
+            && m.Attempts >= IPop.Core.Entities.EmailOutboxMessage.MaxAttempts && m.CreatedAt > since
+            && m.FailureKind != IPop.Core.Entities.EmailOutboxMessage.FailureExpired && m.FailureKind != IPop.Core.Entities.EmailOutboxMessage.FailureSuperseded, ct);
         // Only report a failure newer than the last success — otherwise it's already fixed.
         var failed = lastFail is not null && (lastSent is null || lastFail.CreatedAt > lastSent);
         return new EmailHealthDto(lastSent, failed ? lastFail!.CreatedAt : null, failed ? lastFail!.LastError : null, stuck);
@@ -109,6 +111,8 @@ public static class EmailSettingsEndpoints
 
     internal static string Friendly(Exception ex) => ex switch
     {
+        IPop.Infrastructure.Email.NotHandedOverException { InnerException: { } inner } => Friendly(inner),
+        IPop.Infrastructure.Email.AmbiguousSendException => "The connection broke after the message was sent. It may have been delivered; check the mailbox before sending again.",
         MailKit.Security.AuthenticationException => "The mail server rejected the user name or password.",
         MailKit.Net.Smtp.SmtpCommandException { StatusCode: (MailKit.Net.Smtp.SmtpStatusCode)535 } => "The mail server rejected the user name or password.",
         MailKit.Security.SslHandshakeException => "Secure connection failed. Check the port and security option, or the server certificate.",
