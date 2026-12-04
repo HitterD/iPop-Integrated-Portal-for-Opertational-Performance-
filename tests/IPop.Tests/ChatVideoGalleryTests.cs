@@ -680,38 +680,60 @@ public class ChatVideoGalleryTests
         Directory.CreateDirectory(root);
         try
         {
-            using var t = new TestDb();
-            var u1 = t.AddUser("VR1");
-            var u2 = t.AddUser("VR2");
-            var dm = await new ChatService(t.Verify()).CreateDirectRoomAsync(u1.Id, u2.Id, default);
-            var attId = Guid.NewGuid();
-            var relDir = $"chat-files/{dm.Id:N}";
-            Directory.CreateDirectory(Path.Combine(root, relDir));
-            t.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+            var dbPath = Path.Combine(root, "race.db");
+            var connStr = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = dbPath, DefaultTimeout = 10 }.ToString();
+            var opts = new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(connStr).Options;
+
+            Guid attId;
+            string u1Nik = "VR1", u2Nik = "VR2";
+            using (var setup = new IPopDbContext(opts))
             {
-                Id = attId, FileName = "race.mp4", FileSize = 2048, MimeType = "video/mp4",
-                SynologyServer = "local", SynologyPath = $"{relDir}/race.mp4", CreatedAt = DateTime.UtcNow
-            });
-            await t.Db.SaveChangesAsync();
-            await new ChatService(t.Verify()).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+                await setup.Database.EnsureCreatedAsync();
+                await setup.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;");
+                var now = DateTime.UtcNow;
+                var u1 = new User { Id = Guid.NewGuid(), Nik = u1Nik, Name = "User VR1", Email = "vr1@t.co", IsActive = true, CreatedAt = now, UpdatedAt = now };
+                var u2 = new User { Id = Guid.NewGuid(), Nik = u2Nik, Name = "User VR2", Email = "vr2@t.co", IsActive = true, CreatedAt = now, UpdatedAt = now };
+                setup.Users.AddRange(u1, u2);
+                await setup.SaveChangesAsync();
+
+                var dm = await new ChatService(setup).CreateDirectRoomAsync(u1.Id, u2.Id, default);
+                attId = Guid.NewGuid();
+                var relDir = $"chat-files/{dm.Id:N}";
+                Directory.CreateDirectory(Path.Combine(root, relDir));
+                setup.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment
+                {
+                    Id = attId, FileName = "race.mp4", FileSize = 2048, MimeType = "video/mp4",
+                    SynologyServer = "local", SynologyPath = $"{relDir}/race.mp4", CreatedAt = now
+                });
+                await setup.SaveChangesAsync();
+                await new ChatService(setup).SendMessageAsync(u1.Id, new SendMessageRequest(dm.Id, "(attachment)", Guid.NewGuid(), null, null, [attId]), default);
+            }
 
             var env = new TestEnv(root);
             var nas = new NoNasFileAccess();
-            var httpA = MakeFormHttpContext(u1.Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 10, 200, 10));
-            var httpB = MakeFormHttpContext(u2.Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 200, 10, 10));
+            var httpA = MakeFormHttpContext(u1Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 10, 200, 10));
+            var httpB = MakeFormHttpContext(u2Nik, new() { ["width"] = "640", ["height"] = "360", ["durationSeconds"] = "8.5" }, MakeJpegBytes(320, 180, 200, 10, 10));
 
+            using var dbA = new IPopDbContext(opts);
+            using var dbB = new IPopDbContext(opts);
             var results = await Task.WhenAll(
-                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpA, t.Verify(), nas, env, default), httpA)),
-                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpB, t.Verify(), nas, env, default), httpB)));
+                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpA, dbA, nas, env, default), httpA)),
+                Task.Run(async () => await ExecResultAsync(await ChatEndpoints.BackfillVideoMetadataAsync(attId, httpB, dbB, nas, env, default), httpB)));
 
             Assert.Equal(200, results[0].Status);
             Assert.Equal(200, results[1].Status);
             Assert.Equal(results[0].Body, results[1].Body);
-            var saved = await t.Verify().ChatAttachments.SingleAsync(a => a.Id == attId);
+
+            using var verify = new IPopDbContext(opts);
+            var saved = await verify.ChatAttachments.SingleAsync(a => a.Id == attId);
             Assert.NotNull(saved.ThumbnailPath);
             Assert.True(File.Exists(Path.Combine(root, saved.ThumbnailPath!)));
         }
-        finally { try { Directory.Delete(root, true); } catch { } }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 
     [Fact]
