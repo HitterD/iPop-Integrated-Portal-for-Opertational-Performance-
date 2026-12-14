@@ -31,6 +31,7 @@ public class PhoneSettingsTests
         ctx.Services.AddSingleton(state); ctx.Services.AddSingleton(new OverlayStack());
         ctx.Services.AddSingleton(new ToastService()); ctx.Services.AddSingleton(new NotificationSettingsState()); ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton(new TabPrefsState(auth));
+        ctx.Services.AddSingleton(new ChristmasPrefsState(auth, ctx.JSInterop.JSRuntime));
         return ctx;
     }
     [Fact]

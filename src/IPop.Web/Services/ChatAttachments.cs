@@ -242,7 +242,7 @@ public class ChatAttachments
         SafeJsVoid("ipopVideoGallery.clearLazyCache");
     }
 
-    private sealed class BlobResult
+    public sealed class BlobResult
     {
         public string? Url { get; set; }
         public string? Type { get; set; }

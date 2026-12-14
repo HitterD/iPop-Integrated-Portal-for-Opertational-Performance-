@@ -812,6 +812,7 @@ public partial class Chat
             try
             {
                 await JS.InvokeVoidAsync("ipop.bindScrollWatch", messagesRef, selfRef, 400);
+                await JS.InvokeVoidAsync("ipopSeasonal.refresh");
                 scrollWatchBoundId = listId;
             }
             catch { /* older cached ipop.js — the jump button just stays hidden */ }

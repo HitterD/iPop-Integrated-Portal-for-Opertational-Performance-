@@ -42,6 +42,7 @@ builder.Services.AddScoped(sp => new IPop.Web.Services.DraftStore(sp.GetRequired
 builder.Services.AddScoped<IPop.Web.Services.OverlayStack>();
 builder.Services.AddScoped<IPop.Web.Services.PhoneState>();
 builder.Services.AddScoped<IPop.Web.Services.TabPrefsState>();
+builder.Services.AddScoped<IPop.Web.Services.ChristmasPrefsState>();
 builder.Services.AddScoped<IPop.Web.Services.NotifCardState>();
 builder.Services.AddScoped<IPop.Web.Services.ConfirmService>();
 builder.Services.AddScoped<IPop.Web.Services.CommandPaletteState>();

@@ -69,10 +69,21 @@
 
         @if (Kind == AttachmentKind.Image)
         {
+            var pct = Math.Round(Zoom * 100);
+            var dimTip = NaturalWidth > 0 && NaturalHeight > 0 ? $" {NaturalWidth} × {NaturalHeight} px" : "";
             <span class="lb-zoom-grp">
                 <button type="button" title="Zoom out (−)" aria-label="Zoom out" @onclick="() => OnZoom.InvokeAsync(-1)"><i data-lucide="zoom-out"></i></button>
-                <button type="button" class="av-zoomlbl" title="Reset zoom (0)" @onclick="() => OnZoomReset.InvokeAsync()">@($"{Zoom * 100:0}%")</button>
+                <button type="button" class="av-zoomlbl" title="@($"{pct:0}% dari ukuran asli{dimTip}. Klik: pas layar (0)")" @onclick="() => OnZoomReset.InvokeAsync()">
+                    @($"{pct:0}%")
+                    @if (!IsZoomed) { <small>pas layar</small> }
+                </button>
                 <button type="button" title="Zoom in (+)" aria-label="Zoom in" @onclick="() => OnZoom.InvokeAsync(1)"><i data-lucide="zoom-in"></i></button>
+                <button type="button" class="lb-actual @(IsActualSize ? "active" : "")"
+                        title="@(IsActualSize ? "Kembali pas layar (0)" : "Ukuran asli 1:1 (1)")"
+                        aria-label="@(IsActualSize ? "Pas layar" : "Ukuran asli")"
+                        @onclick="() => OnZoomActual.InvokeAsync()">
+                    <i data-lucide="scan"></i><span>@(IsActualSize ? "Pas layar" : "Ukuran asli")</span>
+                </button>
             </span>
         }
         @if (Kind == AttachmentKind.Pdf)
@@ -110,11 +121,16 @@
     [Parameter] public int Index { get; set; }
     [Parameter] public int TotalCount { get; set; }
     [Parameter] public double Zoom { get; set; } = 1;
+    [Parameter] public bool IsZoomed { get; set; }
+    [Parameter] public bool IsActualSize { get; set; }
+    [Parameter] public int NaturalWidth { get; set; }
+    [Parameter] public int NaturalHeight { get; set; }
     [Parameter] public bool IsPinned { get; set; }
     [Parameter] public bool CanTogglePin { get; set; }
 
     [Parameter] public EventCallback<int> OnZoom { get; set; }
     [Parameter] public EventCallback OnZoomReset { get; set; }
+    [Parameter] public EventCallback OnZoomActual { get; set; }
     [Parameter] public EventCallback OnPrint { get; set; }
     [Parameter] public EventCallback OnOpenTab { get; set; }
     [Parameter] public EventCallback OnDownload { get; set; }

@@ -17,6 +17,7 @@
 @inject IPop.Web.Services.MailComposerHost ComposerHost
 @inject PhoneState Phone
 @inject TabPrefsState TabPrefs
+@inject ChristmasPrefsState XmasPrefs
 @inject NotifCardState NotifCard
 
 <div class="nav-progress @(navProgress ? "on" : "")" aria-hidden="true"></div>
@@ -48,6 +49,10 @@
                                 <span class="nav-count">@(Badges[key] > 99 ? "99+" : Badges[key].ToString())</span>
                             }
                         </NavLink>
+                    }
+                    @if (group.Key == "res")
+                    {
+                        <span aria-hidden="true" class="fir" data-xmas-tree="sidebar"></span>
                     }
                 </div>
             }
@@ -480,7 +485,11 @@
     /// rather than leaving them on a shell whose every request 401s behind a red error bar.
     /// forceLoad: the whole component tree holds state tied to the old session, and a clean
     /// document is both simpler and safer than unwinding it page by page.
-    private void OnSessionEnded() => _ = InvokeAsync(() => Nav.NavigateTo("/login", forceLoad: true));
+    private void OnSessionEnded()
+    {
+        XmasPrefs.ResetOnSignOut();
+        _ = InvokeAsync(() => Nav.NavigateTo("/login", forceLoad: true));
+    }
 
     // ── Reads that never answered (AuthState.RequestFailed, after ResilientHandler's retries) ──
     private bool loadFailed;
@@ -680,6 +689,7 @@
         await Push.SignOutAsync();
         Badges.Stop(); Badges.Clear();
         Timer.Stop();
+        XmasPrefs.ResetOnSignOut();
         await Auth.SignOutAsync();
         // forceLoad, like OnSessionEnded: every service, hub and cache in this tab belongs to the
         // account that just left. A fresh document is the only way the next one starts clean.
@@ -760,6 +770,7 @@
             Quietly(async () => { await CallSvc.ConnectAsync(); await AnswerFromToastAsync(); }),
             Quietly(Push.StartAsync),
             Quietly(TabPrefs.LoadAsync),
+            Quietly(XmasPrefs.LoadAsync),
             Quietly(NotifCard.LoadAsync),
             Quietly(LoadHrisStatusAsync));
     }
@@ -872,6 +883,7 @@
             StateHasChanged();
         }
         await JS.InvokeVoidAsync("ipop.icons");
+        try { await JS.InvokeVoidAsync("ipopSeasonal.refresh"); } catch { }
     }
 
     public void Dispose()

@@ -45,6 +45,7 @@ else
     @* 1 · Hero *@
     <div class="dw-hero">
         <div>
+            <div class="xm-banner"><i data-lucide="sparkles"></i>Season's greetings</div>
             <div class="dw-date">@DateTime.Now.ToString("dddd, d MMMM")</div>
             <h2>@Greeting, @(Auth.Me?.Roles.Contains("Admin") == true ? "Administrator" : data?.FirstName ?? (IPop.Application.PersonName.Display(Auth.Me?.Name) is { Length: > 0 } me ? me : "there"))</h2>
             @if (data is not null) { <p>@((MarkupString)Summary())</p> }

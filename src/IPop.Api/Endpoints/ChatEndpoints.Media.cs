@@ -16,6 +16,8 @@ public static partial class ChatEndpoints
 {
     public const string UploadRateLimitPolicy = "chat-upload";
     public const int MaxImageMegapixels = 40;
+    internal const int ImageThumbMaxEdge = 960;
+    internal const int VideoPosterMaxEdge = 1280;
     internal const long MaxPosterBytes = 2L * 1024 * 1024;
     internal const long MaxAttachmentRequestBytes = 5 * 50L * 1024 * 1024 + 5 * MaxPosterBytes + 2L * 1024 * 1024;
     private const string FallbackMime = "application/octet-stream";
@@ -137,7 +139,7 @@ public static partial class ChatEndpoints
                 {
                     thumbName = $"{Path.GetFileNameWithoutExtension(uniqueName)}.thumb.jpg";
                     await using var probe = file.OpenReadStream();
-                    switch (TryCreateThumbnail(probe, 640, out thumbBytes, out var imgW, out var imgH))
+                    switch (TryCreateThumbnail(probe, ImageThumbMaxEdge, out thumbBytes, out var imgW, out var imgH))
                     {
                         case ThumbResult.TooManyPixels:
                             return Results.Json(new { code = "image_too_large",
@@ -158,7 +160,7 @@ public static partial class ChatEndpoints
                     if (poster is { Length: > 0 and <= MaxPosterBytes })
                     {
                         await using var posterStream = poster.OpenReadStream();
-                        if (TryCreateThumbnail(posterStream, 640, out thumbBytes, out var pw, out var ph) == ThumbResult.Ok && thumbBytes is not null)
+                        if (TryCreateThumbnail(posterStream, VideoPosterMaxEdge, out thumbBytes, out var pw, out var ph) == ThumbResult.Ok && thumbBytes is not null)
                         {
                             thumbName = $"{Path.GetFileNameWithoutExtension(uniqueName)}.thumb.jpg";
                             width ??= pw;
@@ -752,7 +754,7 @@ public static partial class ChatEndpoints
             if (image.Width > maxEdge || image.Height > maxEdge)
                 image.Mutate(x => x.Resize(new ResizeOptions { Mode = ResizeMode.Max, Size = new Size(maxEdge, maxEdge) }));
             using var ms = new MemoryStream();
-            image.SaveAsJpeg(ms);
+            image.SaveAsJpeg(ms, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = 85 });
             thumb = ms.ToArray();
             return ThumbResult.Ok;
         }

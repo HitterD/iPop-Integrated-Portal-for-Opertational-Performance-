@@ -749,3 +749,56 @@
   .co-stage { padding: 12px; }
   .co-bottom { padding: 8px 10px calc(10px + var(--m-safe-b, 0px)); }
 }
+
+/* ---------- 7. Sharp image zoom, 1:1 toggle & dimension pill (BIGIS 50) ---------- */
+.att-viewer.wa-gallery .av-acts .av-zoomlbl {
+  line-height: 1.1; min-width: 56px; font-variant-numeric: tabular-nums;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.lb-zoom-grp .av-zoomlbl small {
+  display: block; font-size: 9.5px; font-weight: 500; color: #8696a0; line-height: 1; margin-top: 1px;
+}
+.att-viewer.wa-gallery .av-acts button.lb-actual {
+  width: auto; min-width: 0; padding: 0 11px 0 9px; gap: 6px; border-radius: 999px;
+  display: inline-flex; align-items: center; font: 600 12px/1 Inter, system-ui, sans-serif;
+  color: #e9edef; background: rgba(255, 255, 255, .06); white-space: nowrap;
+}
+.att-viewer.wa-gallery .av-acts button.lb-actual .lucide { width: 15px; height: 15px; }
+.att-viewer.wa-gallery .av-acts button.lb-actual.active { color: #45c486; background: rgba(69, 196, 134, .16); }
+
+/* Zoom changes layout width/height (never transform / will-change), so Chrome re-rasterises sharp. */
+.att-viewer .av-stage.pan {
+  overflow: auto; align-items: flex-start; justify-content: flex-start; cursor: grab;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent;
+}
+.att-viewer .av-stage .av-image.sized { max-width: none; max-height: none; }
+.att-viewer .av-stage.pan .av-image {
+  max-width: none; max-height: none; margin: auto; flex: none; touch-action: pan-x pan-y;
+}
+.att-viewer .av-px {
+  position: relative; z-index: 3; align-self: center; flex: none; margin: 2px 0 6px;
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
+  background: rgba(11, 20, 26, .78); color: #d1d7db;
+  font: 500 11.5px/1.2 Inter, system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+}
+.att-viewer .av-px b { color: #fff; font-weight: 650; font-variant-numeric: tabular-nums; }
+.att-viewer .av-px .sep { width: 3px; height: 3px; border-radius: 50%; background: #8696a0; }
+
+@media (max-height: 700px) {
+  .att-viewer.wa-gallery .av-stage { padding: 8px 12px; }
+  .att-viewer .av-px { margin: 2px 0 4px; padding: 4px 10px; font-size: 11px; }
+  .lb-filmstrip { height: 64px; padding: 6px 16px 8px; }
+  .lb-strip-item { width: 44px; height: 44px; }
+}
+@media (max-width: 900px) {
+  .att-viewer.wa-gallery .lb-sender { display: none; }
+  .att-viewer.wa-gallery .av-bar .av-acts { flex: 1; justify-content: flex-end; }
+  .att-viewer .av-px { font-size: 10.5px; gap: 5px; padding: 4px 10px; }
+  .att-viewer .av-px span:last-child { display: none; }
+}
+@media (max-width: 520px) {
+  .att-viewer.wa-gallery .av-acts button.lb-actual { padding: 0 9px; gap: 4px; font-size: 11px; }
+  .att-viewer.wa-gallery .av-acts > button[title="Open in new tab"],
+  .att-viewer.wa-gallery .av-acts > button[title="Lompat ke pesan"],
+  .att-viewer.wa-gallery .av-acts > button[title="Beri reaksi (React)"] { display: none; }
+}

@@ -1743,6 +1743,7 @@ window.ipop = {
       else if (e.key === "+" || e.key === "=") name = "ZoomIn";
       else if (e.key === "-" || e.key === "_") name = "ZoomOut";
       else if (e.key === "0") name = "ZoomReset";
+      else if (e.key === "1") name = "ZoomActual";
       if (!name) return;
       e.preventDefault();
       dotNet.invokeMethodAsync("OnViewerKey", name);
