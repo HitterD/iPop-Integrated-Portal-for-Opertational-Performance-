@@ -329,7 +329,7 @@ public static partial class ChatEndpoints
                 return Results.Json(new { code = "poster_too_large", message = "Poster exceeds the 2 MB limit." }, statusCode: 422);
 
             await using var posterStream = poster.OpenReadStream();
-            switch (TryCreateThumbnail(posterStream, 640, out thumbBytes, out var pw, out var ph))
+            switch (TryCreateThumbnail(posterStream, VideoPosterMaxEdge, out thumbBytes, out var pw, out var ph))
             {
                 case ThumbResult.TooManyPixels:
                     return Results.Json(new { code = "image_too_large", message = $"Poster exceeds {MaxImageMegapixels} megapixels." }, statusCode: 422);
@@ -526,7 +526,7 @@ public static partial class ChatEndpoints
         return resolved;
     }
 
-    private static async Task<bool> TryBackfillThumbnailAsync(IPopDbContext db, IFileAccessService fileSvc,
+    internal static async Task<bool> TryBackfillThumbnailAsync(IPopDbContext db, IFileAccessService fileSvc,
         IWebHostEnvironment env, ChatAttachment attachment, CancellationToken ct)
     {
         var gate = AcquireGate(attachment.Id);
@@ -563,7 +563,8 @@ public static partial class ChatEndpoints
             }
 
             source.Position = 0;
-            if (TryCreateThumbnail(source, 640, out var made, out _, out _) != ThumbResult.Ok || made is null) return false;
+            var maxEdge = IsVideoMime(await EnsureMimeAsync(db, attachment, ct)) ? VideoPosterMaxEdge : ImageThumbMaxEdge;
+            if (TryCreateThumbnail(source, maxEdge, out var made, out _, out _) != ThumbResult.Ok || made is null) return false;
             var thumbPath = await SaveThumbnailBytesAsync(fileSvc, env, attachment, made, ct);
             var rows = await db.ChatAttachments
                 .Where(a => a.Id == attachment.Id && (a.ThumbnailPath == null || a.ThumbnailPath == ""))

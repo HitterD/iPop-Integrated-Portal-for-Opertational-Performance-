@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
 
-  const STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5, 2, 3, 4];
+  const STEPS = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5, 2, 3, 4];
   const MAX_SCALE = 4;
   const EPS = 0.001;
 
@@ -13,7 +13,8 @@
   }
 
   function clampScale(scale, fit) {
-    const min = Math.min(MAX_SCALE, Math.max(0.05, fit || 0.05));
+    const hasFit = typeof fit === 'number' && Number.isFinite(fit) && fit > 0;
+    const min = Math.min(MAX_SCALE, hasFit ? Math.max(0.001, fit) : 0.05);
     return Math.max(min, Math.min(MAX_SCALE, scale));
   }
 
@@ -31,16 +32,17 @@
 
   function formatZoomState(scale, fit, nw, nh) {
     const s = clampScale(scale, fit);
-    const isZoomed = s > fit + EPS;
+    const hasFit = typeof fit === 'number' && Number.isFinite(fit) && fit > 0;
+    const isZoomed = hasFit ? s > fit + EPS : false;
     const isActual = Math.abs(s - 1) < EPS;
     return {
       scale: s,
       fit,
       naturalWidth: nw || 0,
       naturalHeight: nh || 0,
-      width: nw > 0 ? Math.round(nw * s) : 0,
-      height: nh > 0 ? Math.round(nh * s) : 0,
-      pct: Math.round(s * 100),
+      width: nw > 0 ? Math.max(1, Math.round(nw * s)) : 0,
+      height: nh > 0 ? Math.max(1, Math.round(nh * s)) : 0,
+      pct: Math.max(1, Math.round(s * 100)),
       isFit: !isZoomed,
       isActual,
       isZoomed,

@@ -29,9 +29,10 @@ public class PhoneSettingsTests
         var auth = new AuthState(http, ctx.JSInterop.JSRuntime); ctx.Services.AddSingleton(auth);
         var state = new PhoneState(ctx.JSInterop.JSRuntime); if (phone is { } p) state.OnPhoneChanged(p);
         ctx.Services.AddSingleton(state); ctx.Services.AddSingleton(new OverlayStack());
-        ctx.Services.AddSingleton(new ToastService()); ctx.Services.AddSingleton(new NotificationSettingsState()); ctx.Services.AddSingleton(new ConfirmService());
+        var toasts = new ToastService();
+        ctx.Services.AddSingleton(toasts); ctx.Services.AddSingleton(new NotificationSettingsState()); ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton(new TabPrefsState(auth));
-        ctx.Services.AddSingleton(new ChristmasPrefsState(auth, ctx.JSInterop.JSRuntime));
+        ctx.Services.AddSingleton(new ChristmasPrefsState(auth, ctx.JSInterop.JSRuntime, toasts));
         return ctx;
     }
     [Fact]

@@ -84,7 +84,7 @@
     let timerId = 0;
     let started = false;
     let io = null;
-    const observed = new WeakSet();
+    let observed = new WeakSet();
 
     function syncTrees(active) {
       const hosts = doc.querySelectorAll ? doc.querySelectorAll('[data-xmas-tree]') : [];
@@ -108,9 +108,12 @@
           io.observe(host);
         }
       }
-      if (!active && io) {
-        io.disconnect();
-        io = null;
+      if (!active) {
+        if (io) {
+          io.disconnect();
+          io = null;
+        }
+        observed = new WeakSet();
       }
     }
 

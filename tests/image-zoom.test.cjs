@@ -45,3 +45,27 @@ test('swipe navigation stays disabled when zoomed image is at 1:1 above fit', ()
   assert.equal(vg.shouldTriggerSwipe(-120, 0, 1, false), 1);
   assert.equal(vg.shouldTriggerSwipe(-120, 0, 1, true), 0);
 });
+
+test('very tall screenshot (1080x20000 in 360x600 stage) fits below 5% without clamping to zoom', () => {
+  const fit = iz.computeFitScale(360, 600, 1080, 20000);
+  assert.ok(Math.abs(fit - 0.03) < 1e-6, `expected 0.03 fit, got ${fit}`);
+  assert.equal(iz.clampScale(fit, fit), fit);
+
+  const fitState = iz.formatZoomState(fit, fit, 1080, 20000);
+  assert.equal(fitState.isFit, true);
+  assert.equal(fitState.isZoomed, false);
+  assert.equal(fitState.isActual, false);
+  assert.equal(fitState.pct, 3);
+  assert.ok(fitState.width <= 360 && fitState.height <= 600, `got ${fitState.width}x${fitState.height}`);
+
+  const stepUp = iz.nextZoomStep(fit, fit);
+  assert.ok(stepUp > fit);
+  assert.equal(iz.prevZoomStep(stepUp, fit), fit);
+
+  // Ultra-tall ratio (fit = 0.004) stays non-zoomed and non-zero percentage
+  const ultraFit = iz.computeFitScale(300, 400, 1000, 100000);
+  const ultraState = iz.formatZoomState(ultraFit, ultraFit, 1000, 100000);
+  assert.equal(ultraState.isFit, true);
+  assert.equal(ultraState.isZoomed, false);
+  assert.ok(ultraState.pct >= 1);
+});

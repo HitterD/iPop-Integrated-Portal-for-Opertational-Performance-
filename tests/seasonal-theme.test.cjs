@@ -93,3 +93,60 @@ test('controller toggles theme-xmas across open-tab boundary transitions and vis
   ctrl.sync();
   assert.equal(classes.has('theme-xmas'), false);
 });
+
+test('tree IntersectionObserver is re-attached when theme turns off and back on', () => {
+  const classes = new Set();
+  const hostClasses = new Set();
+  const host = {
+    innerHTML: '',
+    firstElementChild: null,
+    getAttribute: () => 'sidebar',
+    classList: {
+      toggle: (cls, force) => (force ? hostClasses.add(cls) : hostClasses.delete(cls)),
+      remove: cls => hostClasses.delete(cls),
+      contains: cls => hostClasses.has(cls),
+    },
+  };
+  let activeObserver = null;
+  let observeCalls = 0;
+  let disconnectCalls = 0;
+  class MockIO {
+    constructor(cb) { this.cb = cb; this.targets = new Set(); activeObserver = this; }
+    observe(el) { observeCalls++; this.targets.add(el); }
+    disconnect() { disconnectCalls++; this.targets.clear(); }
+  }
+  const fakeDoc = {
+    hidden: false,
+    documentElement: {
+      classList: { toggle: (c, f) => (f ? classes.add(c) : classes.delete(c)), contains: c => classes.has(c) },
+      dataset: { theme: 'light' },
+    },
+    querySelectorAll: () => [host],
+    querySelector: () => null,
+    addEventListener: () => {},
+  };
+  const ctrl = seasonal.createController({
+    document: fakeDoc,
+    window: { addEventListener: () => {}, matchMedia: () => ({ matches: false }), IntersectionObserver: MockIO },
+    now: () => Date.UTC(2026, 11, 14, 12, 0, 0),
+    setTimeoutFn: () => 1,
+    clearTimeoutFn: () => {},
+  });
+
+  ctrl.start();
+  assert.equal(observeCalls, 1);
+  activeObserver.cb([{ target: host, isIntersecting: false }]);
+  assert.equal(hostClasses.has('out-of-view'), true);
+
+  // Turn theme OFF -> clears tree & disconnects observer
+  ctrl.setOptOut(true);
+  assert.equal(disconnectCalls, 1);
+  assert.equal(hostClasses.has('out-of-view'), false);
+
+  // Turn theme back ON -> host MUST be re-observed so offscreen still pauses glow
+  ctrl.setOptOut(false);
+  assert.equal(observeCalls, 2);
+  assert.ok(activeObserver.targets.has(host));
+  activeObserver.cb([{ target: host, isIntersecting: false }]);
+  assert.equal(hostClasses.has('out-of-view'), true);
+});
