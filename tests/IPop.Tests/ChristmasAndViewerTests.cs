@@ -435,10 +435,12 @@ public class ChristmasAndViewerTests
 
         var t1 = prefs.SetEnabledAsync(false);
         await firstPutStarted.Task;
-        Assert.True(await prefs.SetEnabledAsync(true));
+        var t2 = prefs.SetEnabledAsync(true);
+        Assert.True(prefs.Enabled);
 
         firstPutGate.SetResult(new(HttpStatusCode.InternalServerError));
         Assert.False(await t1);
+        Assert.True(await t2);
         Assert.True(prefs.Enabled);
         Assert.Empty(toasts.Active);
     }
