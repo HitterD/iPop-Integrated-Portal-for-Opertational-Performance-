@@ -24,10 +24,15 @@
                         Index="@Index"
                         TotalCount="@(Siblings?.Count ?? 1)"
                         Zoom="@zoom"
+                        IsZoomed="@isZoomed"
+                        IsActualSize="@isActualSize"
+                        NaturalWidth="@naturalWidth"
+                        NaturalHeight="@naturalHeight"
                         IsPinned="@(activeCtx is not null && (IsMessagePinned?.Invoke(activeCtx.MessageId) ?? false))"
                         CanTogglePin="@(activeCtx is not null && (CanTogglePin?.Invoke(activeCtx.MessageId) ?? false))"
                         OnZoom="Zoom"
                         OnZoomReset="ZoomReset"
+                        OnZoomActual="ZoomActual"
                         OnPrint="Print"
                         OnOpenTab="OpenTab"
                         OnDownload="Download"
@@ -62,8 +67,7 @@
                 switch (kind)
                 {
                     case AttachmentKind.Image:
-                        <img @ref="imageRef" class="av-image" src="@blobUrl" alt="@att.FileName" />
-                        <div class="av-hint">Scroll or double-click to zoom · drag to pan</div>
+                        <img @ref="imageRef" class="av-image" src="@blobUrl" alt="@att.FileName" draggable="false" />
                         break;
 
                     case AttachmentKind.Pdf:
@@ -113,6 +117,24 @@
             }
         </div>
 
+        @if (kind == AttachmentKind.Image && !loading && error is null)
+        {
+            var pct = (int)Math.Round(zoom * 100);
+            var hint = isActualSize
+                ? "ukuran asli · seret untuk geser"
+                : isZoomed
+                    ? "seret untuk geser"
+                    : "pas layar · klik Ukuran asli untuk 1:1";
+            <div class="av-px">
+                @if (naturalWidth > 0 && naturalHeight > 0)
+                {
+                    <span>@naturalWidth × @naturalHeight px</span><span class="sep"></span>
+                }
+                <b>@pct%</b>
+                <span>@hint</span>
+            </div>
+        }
+
         @if (stripItems.Count > 1)
         {
             <LightboxFilmstrip Items="stripItems" ActiveId="@att.Id" OnSelect="NavigateTo" />
@@ -151,6 +173,10 @@
     private bool loading;
     private string? error;
     private double zoom = 1;
+    private bool isZoomed;
+    private bool isActualSize;
+    private int naturalWidth;
+    private int naturalHeight;
 
     private Guid? loadedId;
     private bool keysBound;
@@ -185,6 +211,10 @@
         textContent = null;
         error = null;
         zoom = 1;
+        isZoomed = false;
+        isActualSize = false;
+        naturalWidth = Attachment.Width ?? 0;
+        naturalHeight = Attachment.Height ?? 0;
         renderedHostFor = null;
         loading = true;
         StateHasChanged();
@@ -277,8 +307,9 @@
         if (kind == AttachmentKind.Image && blobUrl is not null && !zoomBound)
         {
             zoomBound = true;
-            await JS.InvokeVoidAsync("ipop.zoomBind", imageRef);
+            var st = await JS.InvokeAsync<ImageZoomState?>("ipopImageZoom.bind", imageRef, stageRef, selfRef);
             if (Attachment?.Id != att.Id) return;
+            if (st is not null) { ApplyZoomState(st); StateHasChanged(); }
         }
 
         if (blobUrl is not null && renderedHostFor != att.Id && kind is AttachmentKind.Doc or AttachmentKind.LegacySheet)
@@ -321,13 +352,38 @@
     private async Task Zoom(int step)
     {
         if (!zoomBound) return;
-        zoom = await JS.InvokeAsync<double>("ipop.zoomStep", imageRef, step);
+        var st = await JS.InvokeAsync<ImageZoomState?>("ipopImageZoom.step", imageRef, step);
+        if (st is not null) ApplyZoomState(st);
     }
 
     private async Task ZoomReset()
     {
         if (!zoomBound) return;
-        zoom = await JS.InvokeAsync<double>("ipop.zoomReset", imageRef);
+        var st = await JS.InvokeAsync<ImageZoomState?>("ipopImageZoom.fit", imageRef);
+        if (st is not null) ApplyZoomState(st);
+    }
+
+    private async Task ZoomActual()
+    {
+        if (!zoomBound) return;
+        var st = await JS.InvokeAsync<ImageZoomState?>("ipopImageZoom.toggleActual", imageRef);
+        if (st is not null) ApplyZoomState(st);
+    }
+
+    [JSInvokable]
+    public void OnImageZoomState(ImageZoomState st)
+    {
+        ApplyZoomState(st);
+        StateHasChanged();
+    }
+
+    private void ApplyZoomState(ImageZoomState st)
+    {
+        zoom = st.Scale;
+        isZoomed = st.IsZoomed;
+        isActualSize = st.IsActual;
+        if (st.NaturalWidth > 0) naturalWidth = st.NaturalWidth;
+        if (st.NaturalHeight > 0) naturalHeight = st.NaturalHeight;
     }
 
     private Task NavigateTo(AttachmentDto target) => OnNavigate.InvokeAsync(target);
@@ -356,6 +412,7 @@
             case "ZoomIn": await Zoom(1); break;
             case "ZoomOut": await Zoom(-1); break;
             case "ZoomReset": await ZoomReset(); break;
+            case "ZoomActual": await ZoomActual(); break;
         }
     }
 
@@ -363,7 +420,7 @@
     {
         if (!zoomBound) return;
         zoomBound = false;
-        try { await JS.InvokeVoidAsync("ipop.zoomUnbind", imageRef); } catch { }
+        try { await JS.InvokeVoidAsync("ipopImageZoom.unbind", imageRef); } catch { }
     }
 
     private async Task TeardownAsync()
@@ -371,8 +428,11 @@
         await ReleaseZoomAsync();
         if (keysBound) { keysBound = false; try { await JS.InvokeVoidAsync("ipop.unbindViewerKeys"); } catch { } }
         if (swipeBound) { swipeBound = false; try { await JS.InvokeVoidAsync("ipopVideoGallery.unbindStageSwipe", stageRef); } catch { } }
-        loadedId = null; blobUrl = null; posterUrl = null; fileBytes = null; textContent = null; error = null; renderedHostFor = null; zoom = 1;
+        loadedId = null; blobUrl = null; posterUrl = null; fileBytes = null; textContent = null; error = null; renderedHostFor = null;
+        zoom = 1; isZoomed = false; isActualSize = false; naturalWidth = 0; naturalHeight = 0;
     }
+
+    public sealed record ImageZoomState(double Scale, double Fit, int NaturalWidth, int NaturalHeight, int Width, int Height, int Pct, bool IsFit, bool IsActual, bool IsZoomed);
 
     public async ValueTask DisposeAsync()
     {

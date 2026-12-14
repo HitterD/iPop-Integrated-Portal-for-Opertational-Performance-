@@ -40,8 +40,8 @@
     return duration > 0.05 ? Math.min(0.15, duration * 0.1) : 0;
   }
 
-  function shouldTriggerSwipe(dx, dy, zoomScale) {
-    if ((zoomScale || 1) > 1.05) return 0;
+  function shouldTriggerSwipe(dx, dy, zoomScale, isZoomed) {
+    if (isZoomed || (zoomScale || 1) > 1.05) return 0;
     if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.4) return 0;
     return dx < 0 ? 1 : -1;
   }
@@ -117,7 +117,7 @@
         capturing = true;
         clearTimeout(seekTimer);
         try {
-          const maxEdge = 640;
+          const maxEdge = 1280;
           const scale = Math.min(1, maxEdge / Math.max(width, height));
           const cw = Math.max(1, Math.round(width * scale));
           const ch = Math.max(1, Math.round(height * scale));
@@ -133,7 +133,7 @@
               const pUrl = URL.createObjectURL(blob);
               finish(b64, pUrl, false, blob.size);
             } catch { finish(null, null, false, 0); }
-          }, "image/jpeg", 0.82);
+          }, "image/jpeg", 0.85);
           return true;
         } catch {
           finish(null, null, true, 0);
@@ -339,7 +339,8 @@
       tracking = false;
       const img = stageEl.querySelector("img.av-image");
       const scale = img && img._zoom ? img._zoom.scale : 1;
-      const dir = shouldTriggerSwipe(e.clientX - sx, e.clientY - sy, scale);
+      const isZoomed = Boolean((img && img._zoom && img._zoom.isZoomed) || stageEl.classList.contains("pan"));
+      const dir = shouldTriggerSwipe(e.clientX - sx, e.clientY - sy, scale, isZoomed);
       if (dir !== 0) dotNetRef.invokeMethodAsync("OnSwipeNavigate", dir).catch(() => { });
     };
     stageEl.addEventListener("pointerdown", onDown, { passive: true });

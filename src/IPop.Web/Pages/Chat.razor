@@ -413,6 +413,7 @@
                     var isActPinned = activeRoomList?.IsPinned ?? false;
                 }
                 @* Search · Call · Info. Calendar, meeting, pins, files, members and settings live in Info. *@
+                <span aria-hidden="true" class="fir" data-xmas-tree="mobile"></span>
                 <div class="header-actions">
                     <button type="button" class="header-icon-btn m-opt @(searchOpen ? "on" : "")" title="Search in chat" aria-label="Search in chat" @onclick="() => searchOpen = !searchOpen">
                         <i data-lucide="search"></i>
@@ -546,6 +547,7 @@
                     @* ---- Messages ---- *@
                     <div class="date-float" aria-hidden="true" @ref="datePillRef"></div>
                     <div class="date-float-veil" aria-hidden="true"></div>
+                    <canvas class="xm-snow" aria-hidden="true"></canvas>
                     <div class="messages" @ref="messagesRef">
                         <ChatMessageList @ref="msgList"
                                          ListElement="messagesRef"

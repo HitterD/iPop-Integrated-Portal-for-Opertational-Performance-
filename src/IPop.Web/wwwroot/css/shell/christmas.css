@@ -1,0 +1,256 @@
+/* BIGIS 50: Christmas v3 theme (active 1-31 December WIB unless user opts out in Settings). */
+
+html.theme-xmas {
+  --xm-gold: #c9a45c;
+  --xm-gold-2: #e3c98f;
+  --xm-gold-line: rgba(201, 164, 92, .38);
+  --xm-wine: #7f1d2d;
+  --xm-wine-2: #9b2c3c;
+  --xm-pine: #0e2a1f;
+  --frame: #0f2a20;
+  --frame-2: #173a2c;
+  --frame-3: #1d4636;
+  --frame-label: #d6c18f;
+  --frame-line: rgba(201, 164, 92, .20);
+}
+html.theme-xmas[data-theme="dark"] {
+  --xm-gold: #b8975a;
+  --xm-gold-2: #d3b77c;
+  --xm-gold-line: rgba(184, 151, 90, .30);
+  --xm-wine: #8a2a38;
+  --frame: #091a13;
+  --frame-2: #12291f;
+  --frame-3: #183528;
+  --frame-label: #c4ad7d;
+  --frame-line: rgba(184, 151, 90, .16);
+}
+
+/* ---------- Tree & snow base (hidden unless html.theme-xmas) ---------- */
+.fir, .xm-snow, .xm-greet, .xm-banner { display: none; }
+.fir, .xm-snow { pointer-events: none; user-select: none; }
+.fir { color: #edcc91; overflow: hidden; contain: strict; }
+.fir svg { display: block; width: 100%; height: 100%; }
+.fir .mini-fir { display: none; }
+.fir .glow { animation: xm-cascade 9s ease-in-out var(--phase, 0s) infinite; }
+@keyframes xm-cascade {
+  0%, 40%, 100% { opacity: .39; }
+  18% { opacity: 1; }
+}
+html:not(.theme-xmas) .fir .glow,
+.xm-paused .fir .glow,
+.fir.out-of-view .glow { animation: none; animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .fir .glow { animation: none; opacity: .85; }
+}
+
+/* ---------- Desktop shell, sidebar tree & topbar ---------- */
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+  html.theme-xmas .shell .sidebar { container: menu / size; }
+  html.theme-xmas .shell .sidebar::after { content: none; }
+  html.theme-xmas .shell .sidebar .nav-glide { background: var(--panel); }
+  html.theme-xmas .sidebar-foot .me-card { border-color: var(--xm-gold-line); }
+  html.theme-xmas .v6-topbar .tb-spacer::before {
+    background: url("../../images/christmas/north.svg") center / min(220px, 100%) auto no-repeat;
+    opacity: .95;
+  }
+  html.theme-xmas .sidebar .nav-scroll {
+    padding-bottom: 6px;
+    --nav-row: clamp(33px, calc((100cqh - 245px) / 13), 42px);
+    --nav-gap: 6px;
+    --rail-gap: 6px;
+  }
+  html.theme-xmas .shell .sidebar .nav-g-res { position: relative; flex: 1 0 auto; }
+  html.theme-xmas .shell:not(.collapsed) .nav-g-res .nav-item { margin-right: 119px; }
+  html.theme-xmas .nav-g-res .nav-label { width: max-content; }
+  html.theme-xmas .nav-g-res .fir {
+    position: absolute; display: block; right: 6px; top: 5px;
+    width: 112px; height: min(calc(100% - 5px), 138px);
+  }
+  /* Tall non-admin sidebar: tree spans full width beneath Files & Calendar. */
+  @container menu (min-height: 805px) {
+    html.theme-xmas .shell:not(.collapsed) .sidebar:not(:has(.nav-g-admin)) .nav-scroll {
+      --nav-row: clamp(34px, calc((100cqh - 390px) / 13), 42px);
+      --nav-gap: clamp(6px, calc((100cqh - 890px) / 8), 14px);
+    }
+    html.theme-xmas .shell:not(.collapsed) .sidebar:not(:has(.nav-g-admin)) .nav-g-res .nav-item { margin-right: 14px; }
+    html.theme-xmas .shell:not(.collapsed) .sidebar:not(:has(.nav-g-admin)) .nav-g-res .fir {
+      inset: auto 14px 0 0; width: auto;
+      height: min(calc(100% - 2 * var(--nav-row) - var(--nav-gap) - 30px), 214px);
+      background: url("../../images/christmas/banks.svg") center bottom / 100% 24% no-repeat;
+    }
+  }
+  @container menu (min-height: 890px) {
+    html.theme-xmas .shell:not(.collapsed) .sidebar:has(.nav-g-admin) .nav-scroll {
+      --nav-row: clamp(34px, calc((100cqh - 435px) / 14), 42px);
+      --nav-gap: clamp(6px, calc((100cqh - 940px) / 8), 14px);
+    }
+    html.theme-xmas .shell:not(.collapsed) .sidebar:has(.nav-g-admin) .nav-g-res .nav-item { margin-right: 14px; }
+    html.theme-xmas .shell:not(.collapsed) .sidebar:has(.nav-g-admin) .nav-g-res .fir {
+      inset: auto 14px 0 0; width: auto;
+      height: min(calc(100% - 2 * var(--nav-row) - var(--nav-gap) - 30px), 214px);
+      background: url("../../images/christmas/banks.svg") center bottom / 100% 24% no-repeat;
+    }
+  }
+  html.theme-xmas .shell.collapsed .sidebar .nav-scroll { --nav-row: clamp(33px, calc((100cqh - 280px) / 13), 42px); }
+  html.theme-xmas .shell.collapsed .nav-g-res .fir {
+    inset: auto 12px 0 0; width: auto; height: min(calc(100% - 2 * var(--nav-row) - 15px), 63px);
+  }
+  html.theme-xmas .shell.collapsed .fir .full-fir { display: none; }
+  html.theme-xmas .shell.collapsed .fir .mini-fir { display: block; }
+  @container menu (max-height: 680px) {
+    html.theme-xmas .shell.collapsed .nav-g-res .fir { display: none; }
+  }
+  html.theme-xmas .shell .nav-wrap.can-down .nav-more { bottom: 14px; }
+  html.theme-xmas .shell .nav-wrap.can-down .nav-g-res .fir { visibility: hidden; }
+  @container menu (max-height: 669px) {
+    html.theme-xmas .shell .sidebar .nav-scroll { padding-bottom: 36px; }
+  }
+}
+
+/* ---------- Mobile chat header mini tree ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  html.theme-xmas .chat-area .conv-header { gap: 5px; padding-inline: 4px; }
+  html.theme-xmas .conv-header .fir { display: block; flex: none; width: 35px; height: 43px; }
+  html.theme-xmas .conv-header .mini-fir { display: block; }
+  html.theme-xmas:not([data-theme="dark"]) .conv-header .fir { color: #a97527; }
+  html.theme-xmas .chat-area .conv-header .header-name { font-size: 14px; }
+  html.theme-xmas .conv-header .header-avatar-btn { margin-right: 4px; }
+  html.theme-xmas .chat-area .conv-chat-flow { background-size: 560px 560px; }
+  html.theme-xmas .chat-area .messages { padding-bottom: 22px; }
+}
+@media (max-width: 370px) {
+  html.theme-xmas .chat-area .conv-header .header-icon-btn { width: 39px; }
+  html.theme-xmas .conv-header .fir { width: 29px; height: 37px; }
+}
+@media (max-width: 345px) {
+  html.theme-xmas .chat-area .conv-header { gap: 3px; }
+  html.theme-xmas .chat-area .conv-header .header-icon-btn { width: 36px; }
+  html.theme-xmas .conv-header .fir { width: 24px; height: 32px; }
+}
+
+/* ---------- Chat surface, bubbles, composer & isolated snow ---------- */
+html.theme-xmas .chat-area .conv-chat-flow {
+  isolation: isolate;
+  background-color: #f6f4ee;
+  background-image: url("../../images/christmas/christmas-light.svg");
+  background-size: 640px 640px;
+}
+html.theme-xmas[data-theme="dark"] .chat-area .conv-chat-flow {
+  background-color: #142019;
+  background-image: url("../../images/christmas/christmas-dark.svg");
+}
+html.theme-xmas .chat-area .conv-chat-flow > .date-float-veil {
+  background: linear-gradient(to bottom, #f6f4ee 0, #f6f4ee 28px, rgba(246, 244, 238, 0) 44px);
+}
+html.theme-xmas[data-theme="dark"] .chat-area .conv-chat-flow > .date-float-veil {
+  background: linear-gradient(to bottom, #142019 0, #142019 28px, rgba(20, 32, 25, 0) 44px);
+}
+html.theme-xmas .chat-area .messages,
+html.theme-xmas[data-theme="dark"] .chat-area .messages { background: transparent; }
+html.theme-xmas .xm-snow {
+  display: block; position: absolute; inset: 0 auto auto 0; z-index: -1;
+  width: 100%; contain: strict; transform: translateZ(0);
+}
+html.theme-xmas .chat-area .messages .date-sep,
+html.theme-xmas .chat-area .msg .sender .sender-name,
+html.theme-xmas .chat-area .msg .seen-by .seen-label {
+  background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html.theme-xmas .chat-area .conv-header { box-shadow: inset 0 -1px 0 var(--xm-gold-line); }
+html.theme-xmas .chat-area .conv-header .header-avatar-btn,
+html.theme-xmas .chat-area .room-av.group-av {
+  position: relative; overflow: visible;
+  box-shadow: 0 0 0 1px var(--surface), 0 0 0 2.5px var(--xm-gold);
+}
+html.theme-xmas .chat-area .v6-input:not(:focus-within) { border-color: var(--xm-gold-line); }
+html.theme-xmas .chat-area .composer-wrap { border-color: var(--xm-gold-line); }
+html.theme-xmas .chat-area .v6-plus { background: var(--xm-wine); color: #fff6d9; }
+html.theme-xmas .chat-area .msg.sent .bubble.bmeta-text:not(.media-only):not(.deleted):not(.sticker-only) { background: #186249; }
+html.theme-xmas .chat-area .msg .role-badge.admin { color: #136140; background-color: #d8ede2; }
+html.theme-xmas[data-theme="dark"] .chat-area .msg .role-badge.admin { color: #bcead0; background-color: #1e4330; }
+html.theme-xmas .chat-area .msg.sent .bubble .bmeta.media .msg-status.read { color: #9fddff !important; }
+html.theme-xmas .chat-area .msg.sent .bubble.bmeta-text .bmeta { color: #ecf8ee; }
+html.theme-xmas .chat-area .msg.sent .bubble.bmeta-text .msg-status.read { color: #9fddff !important; }
+html.theme-xmas .chat-area .msg.recv .bubble.bmeta-text { background: var(--surface); }
+html.theme-xmas .chat-area .msg.recv .bubble .bmeta { color: var(--ink-2); }
+html.theme-xmas .chat-area .conv-header .status-txt,
+html.theme-xmas .chat-area .room-time,
+html.theme-xmas .chat-area .room-preview { color: var(--ink-2); }
+html.theme-xmas .chat-area .room-search-box input::placeholder,
+html.theme-xmas .chat-area .v6-input textarea::placeholder { color: var(--ink-2); }
+
+/* ---------- Login ---------- */
+html.theme-xmas .slides::after {
+  background:
+    url("../../images/christmas/snow.svg") 0 0 / 360px 360px repeat,
+    linear-gradient(180deg, rgba(14, 42, 31, .62), rgba(9, 28, 20, .86));
+}
+html.theme-xmas[data-theme="dark"] .slides::after {
+  background:
+    url("../../images/christmas/snow.svg") 0 0 / 360px 360px repeat,
+    linear-gradient(180deg, rgba(6, 18, 13, .72), rgba(6, 18, 13, .9));
+}
+html.theme-xmas .auth-wrap .auth-card { border-color: var(--xm-gold-line); overflow: visible; }
+html.theme-xmas .auth-wrap .auth-card::before {
+  content: ""; position: absolute; left: 18px; right: 18px; top: -26px; height: 64px; z-index: 3; pointer-events: none;
+  background: url("../../images/christmas/north.svg") center / 178px 45px no-repeat;
+}
+html.theme-xmas .xm-greet {
+  display: flex; align-items: center; justify-content: center; gap: 10px; margin: -12px 0 20px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: #8a6a2c;
+}
+html.theme-xmas[data-theme="dark"] .xm-greet { color: var(--xm-gold-2); }
+html.theme-xmas .xm-greet::before, html.theme-xmas .xm-greet::after {
+  content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--xm-gold-line));
+}
+html.theme-xmas .xm-greet::after { background: linear-gradient(270deg, transparent, var(--xm-gold-line)); }
+html.theme-xmas .auth-wrap .auth-card form > .btn { background: var(--xm-pine); color: #fff; }
+html.theme-xmas[data-theme="dark"] .auth-wrap .auth-card form > .btn { background: #1d4a37; color: #fff; }
+html.theme-xmas .auth-wrap .auth-card form > .btn:hover { background: #173a2c; }
+
+/* ---------- Dashboard ---------- */
+html.theme-xmas .dw-hero {
+  position: relative; overflow: hidden; isolation: isolate;
+  padding: 26px 28px 24px; border-radius: 22px;
+  background:
+    radial-gradient(60% 120% at 100% 100%, rgba(127, 29, 45, .32), transparent 70%),
+    linear-gradient(120deg, #143a2b 0%, #0f2c20 55%, #0c2419 100%);
+  box-shadow: inset 0 0 0 1px var(--xm-gold-line), 0 18px 40px -24px rgba(14, 42, 31, .7);
+}
+html.theme-xmas[data-theme="dark"] .dw-hero {
+  background:
+    radial-gradient(60% 120% at 100% 100%, rgba(138, 42, 56, .26), transparent 70%),
+    linear-gradient(120deg, #11301f 0%, #0a1d15 100%);
+}
+html.theme-xmas .dw-hero::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    url("../../images/christmas/north.svg") 90% 0 / 178px 45px no-repeat,
+    url("../../images/christmas/snow.svg") 0 0 / 360px 360px repeat;
+  opacity: .9;
+  -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.35) 0, rgba(0,0,0,.35) 40%, #000 75%);
+          mask-image: linear-gradient(90deg, rgba(0,0,0,.35) 0, rgba(0,0,0,.35) 40%, #000 75%);
+}
+html.theme-xmas .dw-hero .dw-date { color: var(--xm-gold-2); }
+html.theme-xmas .dw-hero h2 { color: #fff; }
+html.theme-xmas .dw-hero p, html.theme-xmas .dw-hero p b { color: #d8e6de; }
+html.theme-xmas .dw-hero p b { color: #fff; }
+html.theme-xmas .xm-banner {
+  display: inline-flex; align-items: center; gap: 8px; margin-bottom: 6px;
+  font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--xm-gold-2);
+}
+html.theme-xmas .xm-banner .lucide { width: 15px; height: 15px; }
+html.theme-xmas .dw-hero .dw-qa a { background: rgba(255, 255, 255, .96); color: #1c1917; }
+html.theme-xmas[data-theme="dark"] .dw-hero .dw-qa a { background: rgba(255, 255, 255, .1); color: #f1f5f2; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); }
+
+/* Settings tile icon + phone switch subtext */
+.acct-ic.xmas { background: linear-gradient(145deg, #a33a49, #7f1d2d); }
+.m-settings-switch small { display: block; font-size: 12px; color: var(--ink-3); font-weight: 400; margin-top: 2px; }
+
+@media (forced-colors: active) {
+  html.theme-xmas .fir,
+  html.theme-xmas .xm-snow,
+  html.theme-xmas .auth-wrap .auth-card::before,
+  html.theme-xmas .dw-hero::before { display: none; }
+  html.theme-xmas .chat-area .conv-chat-flow { background-image: none; }
+}

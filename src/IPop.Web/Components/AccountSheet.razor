@@ -5,6 +5,7 @@
 @inject OverlayStack Overlays
 @inject NavigationManager Nav
 @inject PhoneState Phone
+@inject ChristmasPrefsState XmasPrefs
 
 @* Account sheet (macOS System Settings style): photo + read-only HR details + email, and a
    pushed "Change password" pane. Opened from the sidebar account menu. *@
@@ -202,8 +203,16 @@
                                 <button type="button" class="apple-switch @(spellcheck ? "on" : "")" role="switch" aria-checked="@(spellcheck ? "true" : "false")"
                                         aria-label="Spell check" @onclick="ToggleSpellcheck"><span class="apple-switch-knob"></span></button>
                             </div>
+                            <div class="acct-row">
+                                <span class="acct-ic xmas"><i data-lucide="sparkles"></i></span>
+                                <span class="acct-k">Christmas theme</span>
+                                <span class="acct-v">1–31 December</span>
+                                <button type="button" class="apple-switch @(XmasPrefs.Enabled ? "on" : "")" role="switch" aria-checked="@(XmasPrefs.Enabled ? "true" : "false")"
+                                        aria-label="Christmas theme" @onclick="ToggleXmas"><span class="apple-switch-knob"></span></button>
+                            </div>
                         </div>
                         <p class="acct-note">Underlines misspelled words while you type. Saved on this device only.</p>
+                        <p class="acct-note">See a golden tree and snow behind your messages from 1 to 31 December. Turn this off to remove all Christmas decorations. With reduced motion, the tree and snow stay still.</p>
 
                         <h3 class="acct-h">App</h3>
                         <div class="acct-group">
@@ -293,10 +302,12 @@
         if (IsOpen && !wasOpen)
         {
             wasOpen = true;
+            XmasPrefs.Changed += OnXmasChanged;
             if (!Phone.IsPhone) reg = Overlays.Push(Close);
             pane = Start;
             ResetForms();
             me = await Auth.LoadMeAsync();
+            await XmasPrefs.LoadAsync();
             email = me?.Email ?? "";
             try { spellcheck = await JS.InvokeAsync<bool>("ipop.spellcheck"); } catch { }
             try { installState = await JS.InvokeAsync<string>("ipop.installState"); } catch { }
@@ -308,7 +319,7 @@
                     try { notifierBytes = await JS.InvokeAsync<long>("ipop.phone.size", NotifierSetup); } catch { }
             }
         }
-        else if (!IsOpen) { wasOpen = false; reg?.Dispose(); reg = null; }
+        else if (!IsOpen) { wasOpen = false; XmasPrefs.Changed -= OnXmasChanged; reg?.Dispose(); reg = null; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -342,6 +353,9 @@
         spellcheck = !spellcheck;
         try { await JS.InvokeAsync<bool>("ipop.spellcheck", spellcheck); } catch { }
     }
+
+    private Task ToggleXmas() => XmasPrefs.SetEnabledAsync(!XmasPrefs.Enabled);
+    private void OnXmasChanged() => _ = InvokeAsync(StateHasChanged);
 
     private void Show(Pane p) { pane = p; pwError = null; currentPw = newPw = confirmPw = ""; }
 
@@ -467,7 +481,7 @@
         catch { return fallback; }
     }
 
-    public void Dispose() => reg?.Dispose();
+    public void Dispose() { XmasPrefs.Changed -= OnXmasChanged; reg?.Dispose(); }
 
     private record CropResult(string? Base64, string? Type, string? Preview, string? Error, string? LargeBase64 = null, string? LargeType = null);
     private record ApiError(string? Code, string? Message);

@@ -5,6 +5,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject NotificationSettingsState Notifications
+@inject ChristmasPrefsState XmasPrefs
 
 @if (Phone.IsPhone)
 {
@@ -22,6 +23,7 @@
             <ListRow Title="Calendar sharing" OnClick="() => sharing = true" Chevron="true" />
             <ListRow Title="Edit tabs" Subtitle="4 pinned" OnClick="() => tabs = true" Chevron="true" />
             <div class="m-settings-switch"><span>Spell check</span><button type="button" role="switch" aria-label="Spell check" aria-checked="@(spell ? "true" : "false")" @onclick="ToggleSpell">@(spell ? "On" : "Off")</button></div>
+            <div class="m-settings-switch"><span>Christmas theme<small>1–31 December</small></span><button type="button" role="switch" aria-label="Christmas theme" aria-checked="@(XmasPrefs.Enabled ? "true" : "false")" @onclick="ToggleXmas">@(XmasPrefs.Enabled ? "On" : "Off")</button></div>
             <div class="m-settings-switch"><span>Vibration</span><button type="button" role="switch" aria-label="Vibration" aria-checked="@(haptics ? "true" : "false")" @onclick="ToggleHaptics">@(haptics ? "On" : "Off")</button></div>
         </ListSection>
         <ListSection Header="App">
@@ -44,7 +46,7 @@
     private bool tabs, mail, sharing, devices, help, spell, haptics = true;
     private string theme = "light", density = MailListDensity.Compact;
     [CascadingParameter] public IPop.Web.Layout.MainLayout? Layout { get; set; }
-    protected override void OnInitialized() { Phone.Changed += Changed; Layout?.SetHeader("Settings"); }
+    protected override void OnInitialized() { Phone.Changed += Changed; XmasPrefs.Changed += Changed; Layout?.SetHeader("Settings"); }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!Phone.IsInitialized) await Phone.StartAsync();
@@ -52,6 +54,7 @@
         if (firstRender)
         {
             await Auth.LoadMeAsync();
+            await XmasPrefs.LoadAsync();
             density = MailListDensity.Parse(await Auth.GetUserSettingAsync(MailListDensity.Key));
             try { theme = await JS.InvokeAsync<string>("ipop.themePreference") ?? "light"; spell = await JS.InvokeAsync<bool>("ipop.spellcheck"); } catch { }
             try { haptics = await JS.InvokeAsync<bool>("ipop.motion.hapticsEnabled"); } catch { }
@@ -63,8 +66,9 @@
     private void Back() => Nav.NavigateTo("/dashboard");
     private async Task SetTheme(string value) { await JS.InvokeVoidAsync("ipop.setTheme", value); theme = value; }
     private async Task ToggleSpell() { spell = !spell; await JS.InvokeAsync<bool>("ipop.spellcheck", spell); }
+    private Task ToggleXmas() => XmasPrefs.SetEnabledAsync(!XmasPrefs.Enabled);
     private async Task ToggleHaptics() { haptics = !haptics; try { await JS.InvokeVoidAsync("ipop.motion.setHaptics", haptics); } catch { } }
     private async Task SetDensity(string value) { await Auth.SetUserSettingAsync(MailListDensity.Key, value); density = value; }
-    private async Task SignOut() { await Auth.SignOutAsync(); Nav.NavigateTo("/login", forceLoad: true); }
-    public void Dispose() => Phone.Changed -= Changed;
+    private async Task SignOut() { XmasPrefs.ResetOnSignOut(); await Auth.SignOutAsync(); Nav.NavigateTo("/login", forceLoad: true); }
+    public void Dispose() { Phone.Changed -= Changed; XmasPrefs.Changed -= Changed; }
 }

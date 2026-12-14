@@ -14,10 +14,11 @@ namespace IPop.Api.Endpoints;
 ///   notifier    — iPop Notifier desktop settings (IPop.Application.Notifier.NotifierSettings, normalised on save)
 ///   wb-pens     — whiteboard "My pens": up to 12 { name, type, color, size }
 ///   wb-tpl-recent — whiteboard templates used last (up to 6 keys)
+///   xmas        — "on" | "off" (per-user opt-out for the 1–31 December WIB Christmas theme)
 public static class UiPrefsEndpoints
 {
     public const int MaxJsonBytes = 2048;
-    private static readonly string[] Keys = ["tabs", "notif-card", "dash-order", "notifier", "wb-pens", "wb-tpl-recent", "remote"];
+    private static readonly string[] Keys = ["tabs", "notif-card", "dash-order", "notifier", "wb-pens", "wb-tpl-recent", "remote", "xmas"];
 
     public static IEndpointRouteBuilder MapUiPrefs(this IEndpointRouteBuilder app)
     {
@@ -67,6 +68,7 @@ public static class UiPrefsEndpoints
             "wb-pens" => IsPenList(value),
             "wb-tpl-recent" => ReadStrings(json) is { Count: <= 6 } recent && recent.All(s => s.Length is > 0 and <= 64),
             "remote" => value.ValueKind == JsonValueKind.Object,
+            "xmas" => value.ValueKind == JsonValueKind.String && value.GetString() is "on" or "off",
             _ => false,
         };
         if (!ok) return 400;
