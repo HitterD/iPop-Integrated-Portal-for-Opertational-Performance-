@@ -4,6 +4,7 @@ using IPop.Api.Rbac;
 using IPop.Application.Documents;
 using IPop.Application.Files;
 using IPop.Infrastructure.Documents;
+using IPop.Infrastructure.Files;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.DataProtection;
