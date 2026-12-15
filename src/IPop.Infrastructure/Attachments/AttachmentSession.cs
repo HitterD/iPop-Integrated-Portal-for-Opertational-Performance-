@@ -28,7 +28,7 @@ public sealed class AttachmentSession(SynologySessionCache? cache = null, ILogge
             if (_failed is { } f && f.Until > _time.GetUtcNow())
                 throw new SynoException(f.Failure.Message(), failure: f.Failure);
             if (string.IsNullOrEmpty(opt.Username))
-                throw new SynoException("Attachments service account is not configured", authFailure: true);
+                throw new SynoException("Attachments service account is not configured", failure: NasFailure.NoCredential);
             try
             {
                 _sid = await new SynologyAuth(gw, _cache, _log)

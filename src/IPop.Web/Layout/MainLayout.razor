@@ -497,9 +497,7 @@
 
     private void OnRequestFailed(string url) => _ = InvokeAsync(() =>
     {
-        // Files explains a NAS that did not answer per site, so the shell banner stays out of it (BIGIS #55).
-        if (FileSiteText.IsNasRequest(url)) return;
-        if (loadFailed) return;
+        if (loadFailed || FileSiteText.IsNasRequest(url)) return;   // Files explains NAS failures per site (BIGIS #55)
         loadFailed = true;
         StateHasChanged();
     });

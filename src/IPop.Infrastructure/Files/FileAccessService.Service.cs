@@ -48,7 +48,7 @@ public partial class FileAccessService
     private async Task<T> WithServiceSid<T>(Func<string, string, CancellationToken, Task<T>> action, CancellationToken ct)
     {
         var server = ServiceServer
-            ?? throw new SynoException("No Synology service account configured", authFailure: true);
+            ?? throw new SynoException("No Synology service account configured", failure: NasFailure.NoCredential);
 
         var sid = await GetServiceSidAsync(server, ct);
         try { return await SynologyAuth.GuardAsync(server, () => action(server, sid, ct), ct); }
@@ -79,7 +79,7 @@ public partial class FileAccessService
             var user = ServiceUser;
             var pass = ServicePass;
             if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass))
-                throw new SynoException("Synology service account is not configured", authFailure: true);
+                throw new SynoException("Synology service account is not configured", failure: NasFailure.NoCredential);
 
             try
             {

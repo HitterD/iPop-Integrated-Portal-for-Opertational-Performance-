@@ -18,7 +18,8 @@ public sealed class ResilientHandler : DelegatingHandler
     /// NAS reads (/api/files…) get one long attempt instead of 15 s × 3 (BIGIS #55 B7): a slow plant link
     /// (KRW) legitimately needs sign-in + share list beyond 15 s, and the API does not stop its NAS call
     /// when the browser gives up, so each retry only piled more work on the slow NAS. 90 s stays under
-    /// HttpClient's 100 s default; the API itself answers a dead NAS with a structured 502 well before.
+    /// HttpClient's 100 s default and above the API's own NAS limits (sign-in 20 s, other calls 80 s), so the
+    /// API answers a stalled NAS with a structured 502 before the browser gives up.
     public static readonly TimeSpan NasReadTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan[] Backoff = [TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1200)];
 

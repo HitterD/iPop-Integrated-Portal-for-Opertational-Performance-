@@ -67,7 +67,7 @@ public class NasStatusTests
         h.Gw.OnAuth = (server, _, _, _) => server == "krw" ? throw new TaskCanceledException("timeout") : Task.FromResult("sid");
 
         Assert.Equal(SiteStates.Slow, (await h.Svc().CheckSiteAsync(userId, "krw", default)).State);
-        for (var i = 0; i < NasLoginBrake.FailureThreshold; i++) h.Cache.Brake.RecordFailure("spj", NasFailure.BadCredentials);
+        for (var i = 0; i < NasLoginBrake.DistinctActorThreshold; i++) h.Cache.Brake.RecordFailure("spj", NasFailure.BadCredentials, "user" + i, interactive: false);
         Assert.Equal(SiteStates.Held, await State(h, userId, "spj"));
     }
 

@@ -49,6 +49,34 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
         return f is not null && f.Until > _time.GetUtcNow();
     }
 
+    // ── Per-user stored-login negative cache (BIGIS #55 review) ──
+    /// <summary>
+    /// A stored login refused for a reason that does not invalidate the row (expired password, code asked,
+    /// other DSM error) is not retried on every request: the next requests answer from here until it expires,
+    /// the user signs in again, or the credential is cleared.
+    /// </summary>
+    public static readonly TimeSpan StoredFailureFor = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan StoredOtherFailureFor = TimeSpan.FromMinutes(2);
+    private readonly ConcurrentDictionary<(Guid, string), (DateTimeOffset Until, NasFailure Failure)> _storedFailures = new();
+
+    public void RecordStoredFailure(Guid userId, string server, NasFailure failure)
+    {
+        if (failure is not (NasFailure.PasswordExpired or NasFailure.OtpRequired or NasFailure.Other)) return;
+        var span = failure == NasFailure.Other ? StoredOtherFailureFor : StoredFailureFor;
+        _storedFailures[(userId, server)] = (_time.GetUtcNow() + span, failure);
+    }
+
+    public bool TryGetStoredFailure(Guid userId, string server, out NasFailure failure)
+    {
+        failure = NasFailure.None;
+        if (!_storedFailures.TryGetValue((userId, server), out var f)) return false;
+        if (f.Until <= _time.GetUtcNow()) { _storedFailures.TryRemove((userId, server), out _); return false; }
+        failure = f.Failure;
+        return true;
+    }
+
+    public void ClearStoredFailure(Guid userId, string server) => _storedFailures.TryRemove((userId, server), out _);
+
     private readonly ConcurrentDictionary<(Guid, string), string> _sids = new();
     private readonly ConcurrentDictionary<(Guid, string), SemaphoreSlim> _locks = new();
 

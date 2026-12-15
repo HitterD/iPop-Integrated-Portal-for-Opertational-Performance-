@@ -80,11 +80,11 @@ public class NasBrakeTests
     {
         var clock = new ManualClock();
         var brake = new NasLoginBrake(clock);
-        brake.RecordFailure("krw", NasFailure.BadCredentials);
-        brake.RecordFailure("krw", NasFailure.BadCredentials);
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "a", interactive: false);
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "b", interactive: false);
         clock.Advance(NasLoginBrake.Window + TimeSpan.FromSeconds(1));
-        brake.RecordFailure("krw", NasFailure.BadCredentials);
-        for (var i = 0; i < 10; i++) brake.RecordFailure("krw", NasFailure.Unreachable);
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "c", interactive: false);
+        for (var i = 0; i < 10; i++) brake.RecordFailure("krw", NasFailure.Unreachable, "u" + i, interactive: false);
 
         Assert.False(brake.IsHeld("krw", out _, out _));
         Assert.Equal(1, brake.RecentFailures("krw"));

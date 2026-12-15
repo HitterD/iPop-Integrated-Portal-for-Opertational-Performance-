@@ -154,8 +154,8 @@ public partial class TicketNew
             Toasts.Show("Your unsent ticket draft was kept. The details are on your clipboard.", ToastKind.Info);
             return;
         }
+        // A pre-fill only: nothing is saved as a draft until the user edits the form.
         s = new Draft { Title = PrefillTitle!.Trim(), Description = (PrefillDescription ?? "").Trim() };
-        SaveNow();
     }
 
     private async Task PrefillFromAsync(Guid id)

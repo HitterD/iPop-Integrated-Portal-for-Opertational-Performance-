@@ -39,6 +39,29 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
         };
     }
 
+    /// <summary>
+    /// The status to keep after a check: the API's answer, or "slow" (Not answering) when the check failed, timed
+    /// out or still says unchecked, so the page never stays on "Checking…".
+    /// </summary>
+    public static SiteStatusDto AfterCheck(string server, SiteStatusDto? answer) =>
+        answer is null || answer.State == SiteStates.Unchecked
+            ? new SiteStatusDto(server, SiteStates.Slow, answer?.Username, NasFailures.Message("unreachable"), DateTime.UtcNow)
+            : answer;
+
+    /// <summary>The view key for a connect-all result code (the dialog's own attempt, not the stored status).</summary>
+    public static string KeyForCode(string? code) => code switch
+    {
+        "ok" => "ok",
+        "bad_credentials" or "account_disabled" => "wrong",
+        "otp_required" => "otp",
+        "ip_blocked" => "blocked",
+        "held" => "held",
+        "password_expired" => "expired",
+        "unreachable" => "timeout",
+        "missing_fields" or "no_credential" => "none",
+        _ => "error",
+    };
+
     public static NasSiteView For(string key, string site, string? username) => key switch
     {
         "ok" => new(key, "on", "circle-check", "Signed in", username is { Length: > 0 } u ? "as " + u : "", "", "", null, null),

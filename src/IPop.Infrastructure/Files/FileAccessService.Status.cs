@@ -25,8 +25,16 @@ public partial class FileAccessService
     public async Task<SiteStatus> CheckSiteAsync(Guid userId, string server, CancellationToken ct)
     {
         server = NormalizeServer(server);
-        try { await GetSidAsync(userId, server, ct); }
-        catch (SynoException ex) when (ex.Failure != NasFailure.None) { /* recorded as the outcome */ }
+        try
+        {
+            // With a live session, one light real call proves it still works and replaces a stale outcome
+            // (e.g. "blocked" from before ICT unblocked iPop). Without one, sign in with the stored credential.
+            if (_sessions.TryGet(userId, server, out _))
+                await WithSid(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
+            else
+                await GetSidAsync(userId, server, ct);
+        }
+        catch (SynoException) { /* recorded as the outcome */ }
         var r = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         return NasSiteStatus.Compute(server, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
     }

@@ -31,10 +31,13 @@ public enum NasFailure
 
 public static class NasFailures
 {
-    /// <summary>Maps a SYNO.API.Auth login error code. A null code (no envelope) counts as a wrong password.</summary>
+    /// <summary>
+    /// Maps a SYNO.API.Auth login error code. A missing code (no error envelope) is <see cref="NasFailure.Other"/>:
+    /// iPop can't tell it was the password, so it must not invalidate the stored credential.
+    /// </summary>
     public static NasFailure FromAuthCode(int? code) => code switch
     {
-        null or 400 => NasFailure.BadCredentials,
+        400 => NasFailure.BadCredentials,
         401 or 402 => NasFailure.AccountDisabled,
         403 or 404 or 406 => NasFailure.OtpRequired,
         407 => NasFailure.IpBlocked,

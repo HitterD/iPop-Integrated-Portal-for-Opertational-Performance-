@@ -87,6 +87,7 @@ public partial class FileAccessService(
     private async Task StoreAsync(Guid userId, string server, string username, string password, string sid, CancellationToken ct)
     {
         _sessions.Set(userId, server, sid);
+        _sessions.ClearStoredFailure(userId, server);
         var row = await db.SynologyCredentials.FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         if (row is null)
         {
@@ -124,6 +125,7 @@ public partial class FileAccessService(
         var row = await db.SynologyCredentials.FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         if (row is not null) db.SynologyCredentials.Remove(row);
         _sessions.Remove(userId, server);
+        _sessions.ClearStoredFailure(userId, server);
         await db.SaveChangesAsync(ct);
     }
 
@@ -263,6 +265,9 @@ public partial class FileAccessService(
         try
         {
             if (_sessions.TryGet(userId, server, out var raced)) return raced;
+            // One refused stored login is not replayed on every request (BIGIS #55 review).
+            if (_sessions.TryGetStoredFailure(userId, server, out var known))
+                throw new SynoException(known.Message(), failure: known);
             return await LoginAsync(userId, server, ct);
         }
         finally { gate.Release(); }
@@ -284,6 +289,11 @@ public partial class FileAccessService(
             var sid = await Auth.LoginAsync(server, row.Username, password, userId, SynologyAuth.Kind.Stored, ct);
             _sessions.Set(userId, server, sid);
             return sid;
+        }
+        catch (SynoException ex) when (!ex.Failure.InvalidatesCredential())
+        {
+            _sessions.RecordStoredFailure(userId, server, ex.Failure);
+            throw;
         }
         catch (SynoException ex) when (ex.Failure.InvalidatesCredential())
         {

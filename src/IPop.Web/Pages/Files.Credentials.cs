@@ -55,7 +55,12 @@ public partial class Files
             lastConnect = results.ToDictionary(r => r.Server);
             await LoadSiteCredentials();
             var signedIn = results.Where(r => r.Status == "connected").Select(r => SiteLabel(r.Server)).ToList();
-            var broken = Servers.Where(s => SiteView(s.Id).IsProblem).Select(s => (SiteLabel(s.Id), SiteView(s.Id))).ToList();
+            // Sites this attempt failed on say why from the attempt itself (a typo doesn't change their stored
+            // status); untried sites keep their own state.
+            var broken = Servers.Select(s => (s.Id, View: lastConnect.TryGetValue(s.Id, out var r) && r.Status != "connected"
+                    ? NasSiteView.For(NasSiteView.KeyForCode(r.Code), SiteLabel(s.Id), null)
+                    : SiteView(s.Id)))
+                .Where(x => x.View.IsProblem).Select(x => (SiteLabel(x.Id), x.View)).ToList();
             credResult = NasSiteView.Result(signedIn, broken, Servers.Length, credUser.Trim());
             if (signedIn.Count == 0) return;
             credPass = ""; credFormMode = false;

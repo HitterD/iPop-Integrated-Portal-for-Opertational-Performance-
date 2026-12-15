@@ -60,6 +60,8 @@ public class PhoneTicketsTests
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".tk-mod")));
         Assert.Equal("Files: SPJ NAS - Blocked by this NAS", cut.Find("#tk-title").GetAttribute("value"));
         Assert.Contains("NAS: 192.168.2.16", cut.Find("#tk-desc").GetAttribute("value"));   // desktop binds value=
+        // Only a pre-fill: no draft is saved until the user edits the form.
+        Assert.Null(ctx.Services.GetRequiredService<PageCache>().Peek<IPop.Web.Pages.TicketNew.Draft>("tickets.draft"));
     }
     [Fact]
     public void Desktop_form_keeps_original_root_without_phone_sheet()

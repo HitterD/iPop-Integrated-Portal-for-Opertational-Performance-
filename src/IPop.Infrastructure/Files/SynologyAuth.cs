@@ -15,12 +15,14 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
 
     public async Task<string> LoginAsync(string server, string username, string password, Guid? userId, Kind kind, CancellationToken ct)
     {
-        // The brake answers for a paused NAS without touching it (BIGIS #55 C).
-        ThrowIfHeld(server, userId);
+        // The brake answers for a paused NAS without touching it (BIGIS #55 C). The service account has its
+        // own brake key, so user failures never stop chat attachments.
+        var key = NasLoginBrake.KeyFor(server, kind == Kind.Service);
+        ThrowIfHeld(key, server, userId);
         if (kind == Kind.Stored)
         {
             await sessions.LoginJitterAsync(ct);
-            ThrowIfHeld(server, userId);   // another user's failure may have tripped it meanwhile
+            ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile
         }
 
         try
@@ -35,8 +37,11 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             var failure = ex.Failure == NasFailure.None ? NasFailure.Other : ex.Failure;
             log.LogWarning("NAS sign-in refused: server {Server}, DSM code {DsmCode}, cause {Failure}, user {UserId}, kind {Kind}",
                 server, ex.Code, failure, userId, kind);
-            if (userId is { } u) sessions.RecordOutcome(u, server, failure);
-            sessions.Brake.RecordFailure(server, failure);
+            // A typo in the sign-in dialog says nothing about the stored password or the live session, so it
+            // does not change the site's status; server-wide facts (blocked) still do.
+            if (userId is { } u && (kind != Kind.Interactive || failure == NasFailure.IpBlocked))
+                sessions.RecordOutcome(u, server, failure);
+            sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service", kind == Kind.Interactive);
             throw new SynoException(failure.Message(), ex.Code, failure: failure);
         }
         catch (Exception ex) when (IsTransport(ex, ct))
@@ -59,9 +64,9 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server); }
     }
 
-    private void ThrowIfHeld(string server, Guid? userId)
+    private void ThrowIfHeld(string key, string server, Guid? userId)
     {
-        if (!sessions.Brake.IsHeld(server, out var reason, out _)) return;
+        if (!sessions.Brake.IsHeld(key, out var reason, out _)) return;
         if (userId is { } u) sessions.RecordOutcome(u, server, reason);
         throw new SynoException(reason.Message(), failure: reason);
     }

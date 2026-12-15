@@ -47,14 +47,18 @@ public partial class Files
     {
         if (!siteChecking.Add(id)) return;
         await InvokeAsync(StateHasChanged);
+        SiteStatusDto? st = null;
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Post, $"/api/files/status/check?server={id}", null);
-            if (res.IsSuccessStatusCode && await res.Content.ReadFromJsonAsync<SiteStatusDto>() is { } st) siteStates[id] = st;
+            if (res.IsSuccessStatusCode) st = await res.Content.ReadFromJsonAsync<SiteStatusDto>();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException) { /* stays unknown */ }
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException or System.Text.Json.JsonException) { }
         finally
         {
+            // A check that failed, timed out or came back still unchecked is "Not answering", never an endless
+            // "Checking…" (BIGIS #55 review).
+            siteStates[id] = NasSiteView.AfterCheck(id, st);
             siteChecking.Remove(id);
             UpdateSiteSubtitle();
             await InvokeAsync(StateHasChanged);

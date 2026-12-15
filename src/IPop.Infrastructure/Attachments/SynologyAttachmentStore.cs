@@ -197,7 +197,7 @@ public sealed class SynologyAttachmentStore(
             }
         }
         else if (opt.LocalRoot is null)
-            throw new SynoException("Attachments service account is not configured", authFailure: true);
+            throw new SynoException("Attachments service account is not configured", failure: NasFailure.NoCredential);
         else
             log?.LogWarning("No Synology service account configured (Synology:ServiceAccount:*); {Area} attachment stored on local disk.", area);
 

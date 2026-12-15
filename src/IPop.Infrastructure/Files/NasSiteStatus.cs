@@ -17,6 +17,8 @@ public static class NasSiteStatus
         if (cache.Brake.IsHeld(server, out var reason, out _)) return Make(server, reason, username, null);
 
         var known = cache.TryGetOutcome(userId, server, out var outcome, out var at);
+        // "Blocked"/"paused" last only as long as the brake hold: once it ends, they are no longer true.
+        if (known && outcome is NasFailure.IpBlocked or NasFailure.Held) known = false;
         if (known && outcome != NasFailure.None) return Make(server, outcome, username, at);
         if (cache.IsUnreachable(server, DateTime.UtcNow)) return Make(server, NasFailure.Unreachable, username, null);
         if (known || cache.TryGet(userId, server, out _)) return Make(server, NasFailure.None, username, known ? at : null);
