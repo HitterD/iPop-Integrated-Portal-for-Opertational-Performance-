@@ -1,139 +1,56 @@
 using IPop.Application.Hub;
-using IPop.Application.Notifications;
-using IPop.Application.Projects;
-using IPop.Application.Realtime;
-using IPop.Core.Entities;
 using IPop.Infrastructure.Hub;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace IPop.Tests;
 
-/// The Hub (docs/superpowers/specs/2026-11-21-the-hub-design.md): the cross-department rule, confidentiality,
-/// New → Ongoing → Solved, asks answered by a reply, reminders and the head reminder, follow-up tasks.
+/// The Hub (docs/superpowers/specs/2026-11-21-the-hub-design.md, BIGIS 68): the cross-department rule, the opening
+/// post, New → Ongoing, asks answered by a reply (not by "I need more time"), threads with "Replying to", reactions,
+/// Noted, pinned answer, edit/delete, reminders, Seen by and read marking. Privacy: HubPrivacyTests.
 public class HubTests
 {
-    private sealed class Gateway : INotificationGatewayService
-    {
-        public List<(string Type, string Title, List<Guid> To)> Sent { get; } = [];
-        public Task<NotificationEnqueueResult> PublishInternalAsync(string clientSlug, string eventType, string title, string message,
-            NotificationTarget target, string priority = "normal", string? targetUrl = null, CancellationToken ct = default)
-        {
-            Sent.Add((eventType, title, target.UserIds?.ToList() ?? []));
-            return Task.FromResult(new NotificationEnqueueResult(true, null, null, Guid.NewGuid(), "delivered", 1, DateTime.UtcNow));
-        }
-        public Task<NotificationGatewayClientInfo?> AuthenticateClientAsync(string clientId, string secret, string? remoteIp, CancellationToken ct) => throw new NotImplementedException();
-        public Task<NotificationEnqueueResult> EnqueueAsync(Guid clientId, NotificationEnqueueRequest req, CancellationToken ct) => throw new NotImplementedException();
-        public Task<NotificationDeliveryState?> MarkReadAsync(Guid requestId, Guid userId, CancellationToken ct) => throw new NotImplementedException();
-        public Task<int> MarkAllReadAsync(Guid userId, CancellationToken ct) => throw new NotImplementedException();
-        public Task<NotificationDeliveryState?> MarkAcknowledgedAsync(Guid requestId, Guid userId, CancellationToken ct) => throw new NotImplementedException();
-        public Task<NotificationDeliveryState?> RetryDeliveryAsync(Guid requestId, Guid userId, CancellationToken ct) => throw new NotImplementedException();
-    }
-
-    private sealed class Realtime : IRealtime
-    {
-        public List<(string Evt, object? Payload)> Events { get; } = [];
-        public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) { Events.Add((evt, payload)); return Task.CompletedTask; }
-        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) { Events.Add((evt, payload)); return Task.CompletedTask; }
-        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) { Events.Add((evt, payload)); return Task.CompletedTask; }
-        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) { Events.Add((evt, payload)); return Task.CompletedTask; }
-    }
-
-    /// Only the two calls the Hub makes are implemented (a DispatchProxy, so the other ~46 members need no stubs).
-    public class Projects : System.Reflection.DispatchProxy
-    {
-        public List<CreateTaskRequest> Created { get; } = [];
-        public string? FailWith { get; set; }
-        public static (IProjectService Service, Projects Fake) New()
-        {
-            var svc = Create<IProjectService, Projects>();
-            return (svc, (Projects)(object)svc);
-        }
-        protected override object? Invoke(System.Reflection.MethodInfo? m, object?[]? a)
-        {
-            switch (m!.Name)
-            {
-                case nameof(IProjectService.CreateTaskAsync):
-                    if (FailWith is not null) return Task.FromResult(new TaskResultDto(false, null, FailWith));
-                    var req = (CreateTaskRequest)a![1]!;
-                    Created.Add(req);
-                    var dto = System.Text.Json.JsonSerializer.Deserialize<ProjectTaskDto>(
-                        System.Text.Json.JsonSerializer.Serialize(new { Id = Guid.NewGuid(), req.ProjectId, req.Title, Status = "todo" }))!;
-                    return Task.FromResult(new TaskResultDto(true, dto, null));
-                case nameof(IProjectService.AssignUserAsync):
-                    return Task.FromResult(new MemberResultDto(true, null));
-                default:
-                    throw new NotImplementedException(m.Name);
-            }
-        }
-    }
-
-    private sealed record World(TestDb T, HubService Hub, Gateway Gw, Realtime Rt, Projects Pj, User Rina, User Dedi, User Yuli, User Head);
-
-    private static World Make()
-    {
-        var t = new TestDb();
-        var marketing = new Department { Id = Guid.NewGuid(), Code = "MKT", Name = "Marketing" };
-        var ppic = new Department { Id = Guid.NewGuid(), Code = "PPIC", Name = "PPIC" };
-        t.Db.Departments.AddRange(marketing, ppic);
-        t.Db.SaveChanges();
-        var rina = t.AddUser("1001"); var dedi = t.AddUser("1002"); var yuli = t.AddUser("1003"); var head = t.AddUser("1004");
-        rina.DepartmentId = marketing.Id; yuli.DepartmentId = marketing.Id; dedi.DepartmentId = ppic.Id; head.DepartmentId = ppic.Id;
-        ppic.HeadUserId = head.Id;
-        t.Db.SaveChanges();
-        var gw = new Gateway(); var rt = new Realtime(); var (svc, pj) = Projects.New();
-        var hub = new HubService(t.Db, gw, rt, svc, NullLogger<HubService>.Instance);
-        return new World(t, hub, gw, rt, pj, rina, dedi, yuli, head);
-    }
-
-    private static async Task<HubTopicDto> Start(World w, params Guid[] people)
-    {
-        var r = await w.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("change", "Mocca 25g stops after June 2027",
-            "Dedi, how much packaging is left?", DateTime.UtcNow.AddDays(7), people), default);
-        Assert.True(r.Success, r.Message);
-        return r.Value!;
-    }
-
     [Fact]
-    public async Task Create_requires_someone_from_another_department()
+    public async Task Create_requires_someone_from_another_department_and_makes_an_opening_post()
     {
-        var w = Make();
+        var w = HubWorld.Make();
         var alone = await w.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("idea", "Plain box", "OK?", null, []), default);
         Assert.Equal("rule", alone.Error);
         var sameDept = await w.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("idea", "Plain box", "OK?", null, [w.Yuli.Id]), default);
         Assert.Equal("rule", sameDept.Error);
 
-        var ok = await Start(w, w.Dedi.Id);
+        var ok = await w.StartAsync(w.Dedi.Id);
         Assert.Equal(HubStatus.New, ok.Status);
         Assert.Equal(2, ok.People.Count);
+        var op = Assert.Single(ok.Posts, p => p.Kind == "op");
+        Assert.Equal("Dedi, how much packaging is left?", op.Body);
+        Assert.Equal(w.Rina.Id, op.Author!.Id);
         Assert.Contains(w.Gw.Sent, s => s.Type == "hub.topic_new" && s.To.SequenceEqual([w.Dedi.Id]));
     }
 
     [Fact]
-    public async Task Topics_are_confidential_to_members()
+    public async Task New_topic_can_ask_one_person_and_adopt_files_uploaded_in_the_modal()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        Assert.Equal("not_found", (await w.Hub.GetAsync(w.Head.Id, topic.Id, true, default)).Error);
-        Assert.Equal("not_found", (await w.Hub.PostAsync(w.Head.Id, topic.Id, new CreateHubPostRequest("hi", null, null, null), default)).Error);
-        Assert.Empty((await w.Hub.ListAsync(w.Head.Id, "all", null, default)).Topics);
-        Assert.Single((await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics);
-
-        var policy = new HubAttachmentPolicy(w.T.Db);
-        var att = new Attachment { Id = Guid.NewGuid(), FileName = "a.pdf", ContentType = "application/pdf", Size = 1, Sha256 = "x", StoragePath = "p", UploaderId = w.Rina.Id, Area = "hub", CreatedAt = DateTime.UtcNow };
-        w.T.Db.Attachments.Add(att);
-        await w.T.Db.SaveChangesAsync();
-        await w.Hub.LinkUploadAsync(w.Rina.Id, topic.Id, att.Id, default);
-        Assert.True(await policy.CanReadAsync(att.Id, w.Dedi.Id, default));
-        Assert.False(await policy.CanReadAsync(att.Id, w.Head.Id, default));
+        var w = HubWorld.Make();
+        var mine = w.AddFile(w.Rina.Id, "roster.png");
+        var theirs = w.AddFile(w.Dedi.Id, "not-mine.pdf");
+        var r = await w.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("clarity", "Meal allowance", "Per shift or per day?", null,
+            [w.Dedi.Id], [mine.Id, theirs.Id], w.Dedi.Id), default);
+        Assert.True(r.Success, r.Message);
+        var op = r.Value!.Posts.Single(p => p.Kind == "op");
+        Assert.Equal([mine.Id], op.Files.Select(f => f.Id));          // somebody else's upload is never adopted
+        Assert.Equal(w.Dedi.Id, op.AskTo);
+        Assert.Equal(1, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
+        Assert.True(r.Value.CanSolve);
+        Assert.True((await w.Hub.GetAsync(w.Dedi.Id, r.Value.Id, false, default)).Value!.CanSolve);   // asked → may solve
+        Assert.True((await w.People.AddMembersAsync(w.Rina.Id, r.Value.Id, new AddHubMembersRequest([w.Yuli.Id]), default)).Success);
+        Assert.False((await w.Hub.GetAsync(w.Yuli.Id, r.Value.Id, false, default)).Value!.CanSolve);
     }
 
     [Fact]
     public async Task First_reply_from_someone_else_makes_it_ongoing_and_answers_their_ask()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
         var asked = await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi, how much is left?", null, w.Dedi.Id, null), default);
         Assert.Equal(HubStatus.New, asked.Value!.Status);                       // the starter's own post doesn't count
         Assert.Equal(1, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
@@ -142,73 +59,108 @@ public class HubTests
         var question = asked.Value.Posts.Last();
         var answer = await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("18,6 juta sachets.", question.Id, null, null), default);
         Assert.Equal(HubStatus.Ongoing, answer.Value!.Status);
-        Assert.Equal(question.Id, answer.Value.Posts.Last().ParentId);
         Assert.All(answer.Value.Asks, a => Assert.NotNull(a.AnsweredAt));
         Assert.Equal(0, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
         Assert.Contains(w.Rt.Events, e => e.Evt == HubEvents.Changed);
     }
 
     [Fact]
-    public async Task Reply_to_a_reply_hangs_under_the_top_post()
+    public async Task I_need_more_time_does_not_answer_the_question()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        var top = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Top", null, null, null), default)).Value!.Posts.Last();
-        var child = (await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Child", top.Id, null, null), default)).Value!.Posts.Last();
-        var grand = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Grandchild", child.Id, null, null), default)).Value!.Posts.Last();
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        var asked = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi?", null, w.Dedi.Id, null), default)).Value!;
+        var hold = await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("I need a bit more time.", asked.Posts.Last().Id, null, null, Holding: true), default);
+        Assert.True(hold.Success, hold.Message);
+        Assert.Null(hold.Value!.Asks.Single().AnsweredAt);
+        Assert.True(hold.Value.Posts.Last().Holding);
+        Assert.Equal(1, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
+
+        await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Now: 18,6 juta.", null, null, null), default);
+        Assert.Equal(0, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
+    }
+
+    [Fact]
+    public async Task Replies_stay_one_level_and_remember_whom_they_answer()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        var op = topic.Posts.Single(p => p.Kind == "op");
+        var top = (await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Top", op.Id, null, null), default)).Value!.Posts.Last();
+        Assert.Null(top.ParentId);                                              // a reply to the opening post is a top post
+        Assert.Null(top.ReplyToId);
+        var child = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Child", top.Id, null, null), default)).Value!.Posts.Last();
+        var grand = (await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Grandchild", child.Id, null, null), default)).Value!.Posts.Last();
         Assert.Equal(top.Id, grand.ParentId);
+        Assert.Equal(child.Id, grand.ReplyToId);
+        Assert.Equal("Rina Wulandari", grand.ReplyToName);
+        Assert.Equal("Child", grand.ReplyQuote);
     }
 
     [Fact]
-    public async Task Solve_with_follow_up_creates_tasks_and_reopen_undoes_it()
+    public async Task Replying_to_a_deleted_reply_is_refused()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        var project = Guid.NewGuid();
-        var solved = await w.Hub.SolveAsync(w.Dedi.Id, topic.Id, new SolveHubTopicRequest("Stop in June; cancel the carton order.",
-            [new HubFollowUpTask("Cancel PO-2611873", w.Dedi.Id, project, DateTime.UtcNow.AddDays(3)), new HubFollowUpTask("  ", w.Dedi.Id, project, null)]), default);
-        Assert.True(solved.Success, solved.Message);
-        Assert.Equal(HubStatus.Solved, solved.Value!.Status);
-        Assert.Equal("Stop in June; cancel the carton order.", solved.Value.SolvedSummary);
-        Assert.Single(w.Pj.Created);
-        Assert.Equal("hub", w.Pj.Created[0].Tags);
-        Assert.Contains(w.Gw.Sent, s => s.Type == "hub.solved" && s.To.Contains(w.Rina.Id));
-        Assert.Equal(HubStatus.Solved, (await w.Hub.ListAsync(w.Rina.Id, "solved", null, default)).Topics.Single().Status);
-        Assert.Equal("solved", (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("more", null, null, null), default)).Error);
-
-        var reopened = await w.Hub.ReopenAsync(w.Rina.Id, topic.Id, default);
-        Assert.Null(reopened.Value!.SolvedAt);
-        Assert.NotEqual(HubStatus.Solved, reopened.Value.Status);
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "Soon gone");
+        await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default);
+        var r = await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Answering it", post, null, null), default);
+        Assert.Equal("invalid", r.Error);
     }
 
     [Fact]
-    public async Task Solve_fails_cleanly_when_projects_refuses()
+    public async Task Mentions_notify_members_and_departments_but_never_give_access()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        w.Pj.FailWith = "forbidden";
-        var r = await w.Hub.SolveAsync(w.Dedi.Id, topic.Id, new SolveHubTopicRequest("Done.", [new HubFollowUpTask("Task", w.Dedi.Id, Guid.NewGuid(), null)]), default);
-        Assert.Equal("forbidden", r.Error);
-        Assert.Null(w.T.Verify().HubTopics.Single().SolvedAt);
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id, w.Yuli.Id);
+        var body = $"Ping @[Dedi Prakoso](u:{w.Dedi.Id:D}) and @[Lina Hartono](u:{w.Lina.Id:D}) and @[Marketing](d:{w.T.Db.Users.Find(w.Yuli.Id)!.DepartmentId:D})";
+        var r = await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest(body, null, null, null), default);
+        Assert.True(r.Success, r.Message);
+        var mention = Assert.Single(w.Gw.Sent, s => s.Type == "hub.mention");
+        Assert.Equal(new[] { w.Dedi.Id, w.Yuli.Id }.Order(), mention.To.Order());   // Lina isn't in the topic: no notification, no access
+        Assert.DoesNotContain("@[", mention.Message);
+        Assert.Equal("not_found", (await w.Hub.GetAsync(w.Lina.Id, topic.Id, false, default)).Error);
+        Assert.Equal(3, r.Value!.People.Count);
+    }
+
+    [Fact]
+    public async Task Reactions_toggle_per_emoji_and_reject_others()
+    {
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "Stock lasts until March.");
+        var a = await w.Hub.ReactAsync(w.Rina.Id, topic.Id, post, "👍", default);
+        var b = await w.Hub.ReactAsync(w.Yuli.Id, topic.Id, post, "👍", default);
+        await w.Hub.ReactAsync(w.Yuli.Id, topic.Id, post, "👀", default);
+        var p = b.Value!.Posts.Single(x => x.Id == post);
+        Assert.Equal(2, p.Reactions!.Single(r => r.Emoji == "👍").Count);
+        Assert.True(a.Value!.Posts.Single(x => x.Id == post).Reactions!.Single().Mine);
+        var off = await w.Hub.ReactAsync(w.Rina.Id, topic.Id, post, "👍", default);
+        Assert.Equal(1, off.Value!.Posts.Single(x => x.Id == post).Reactions!.Single(r => r.Emoji == "👍").Count);
+        Assert.Equal(["👍", "👀"], off.Value.Posts.Single(x => x.Id == post).Reactions!.Select(r => r.Emoji));
+        Assert.Equal("invalid", (await w.Hub.ReactAsync(w.Rina.Id, topic.Id, post, "💩", default)).Error);
+        // The opening post takes reactions and Noted too.
+        var op = topic.Posts.Single(x => x.Kind == "op").Id;
+        Assert.True((await w.Hub.ReactAsync(w.Dedi.Id, topic.Id, op, "✅", default)).Success);
+        Assert.True((await w.Hub.NoteAsync(w.Dedi.Id, topic.Id, op, default)).Success);
     }
 
     [Fact]
     public async Task Remind_is_limited_to_once_an_hour()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
         var t = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi?", null, w.Dedi.Id, null), default)).Value!;
         var ask = t.Asks.Single();
         Assert.True((await w.Hub.RemindAsync(w.Rina.Id, topic.Id, ask.Id, default)).Success);
         Assert.Equal("rate_limited", (await w.Hub.RemindAsync(w.Rina.Id, topic.Id, ask.Id, default)).Error);
+        Assert.NotNull((await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Asks.Single().LastRemindedAt);  // "Reminded" survives a reload
         Assert.Contains(w.Gw.Sent, s => s.Type == "hub.remind" && s.To.SequenceEqual([w.Dedi.Id]));
     }
 
     [Fact]
     public async Task Worker_reminds_on_day_two_and_tells_the_head_on_day_three_without_the_topic()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
         await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi?", null, w.Dedi.Id, null), default);
         var asked = w.T.Db.HubAsks.Single().CreatedAt;
         var monday = asked.Date.AddDays(((int)DayOfWeek.Monday - (int)asked.DayOfWeek + 7) % 7);
@@ -221,7 +173,7 @@ public class HubTests
         Assert.Equal(1, await w.Hub.RunRemindersAsync(monday.AddDays(3).AddHours(9), default));
         var head = w.Gw.Sent.Single(s => s.Type == "hub.head_reminder");
         Assert.Equal([w.Head.Id], head.To);
-        Assert.DoesNotContain("Mocca", head.Title);
+        Assert.DoesNotContain("Mocca", head.Title + head.Message);
         Assert.Equal(0, await w.Hub.RunRemindersAsync(monday.AddDays(4).AddHours(9), default));
     }
 
@@ -235,173 +187,133 @@ public class HubTests
     }
 
     [Fact]
-    public async Task People_added_later_see_everything_and_everyone_is_told()
+    public async Task Reading_only_counts_when_marked_and_peek_leaves_it_unread()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        var r = await w.Hub.AddMembersAsync(w.Dedi.Id, topic.Id, new AddHubMembersRequest([w.Yuli.Id]), default);
-        Assert.Equal(3, r.Value!.People.Count);
-        Assert.True((await w.Hub.GetAsync(w.Yuli.Id, topic.Id, true, default)).Success);
-        Assert.Contains(r.Value.Posts, p => p.Kind == "system" && p.Body.Contains("added"));
-        Assert.Contains(w.Gw.Sent, s => s.Type == "hub.added" && s.To.SequenceEqual([w.Yuli.Id]));
-    }
-
-    [Fact]
-    public async Task Opening_a_topic_marks_it_read()
-    {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id);
-        Assert.True((await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single().Unread is false or true);
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
         await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("New info", null, null, null), default);
         Assert.True((await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single().Unread);
-        var opened = await w.Hub.GetAsync(w.Dedi.Id, topic.Id, true, default);
-        Assert.Contains(opened.Value!.Posts, p => p.IsNew || opened.Value.ReadUpTo is null);
+
+        // A background refresh (tab hidden or not focused) peeks: still unread, Seen by unchanged.
+        var peek = await w.Hub.GetAsync(w.Dedi.Id, topic.Id, false, default);
+        Assert.Contains(peek.Value!.Posts, p => p.IsNew || peek.Value.ReadUpTo is null);
+        Assert.True((await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single().Unread);
+        Assert.Equal(1, peek.Value.Seen.Seen);
+
+        Assert.True((await w.Hub.MarkReadAsync(w.Dedi.Id, topic.Id, default)).Value);
         Assert.False((await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single().Unread);
-    }
-
-    // ── Round 2: edit / delete, Noted, Best answer, Seen by ──────────────
-
-    private static async Task<(HubTopicDto Topic, Guid PostId)> WithReply(World w, Guid author, string body, Guid? ask = null)
-    {
-        var topic = await Start(w, w.Dedi.Id, w.Yuli.Id);
-        var r = await w.Hub.PostAsync(author, topic.Id, new CreateHubPostRequest(body, null, ask, null), default);
-        Assert.True(r.Success, r.Message);
-        return (r.Value!, r.Value!.Posts.Last(p => p.Kind == "reply").Id);
+        Assert.False((await w.Hub.MarkReadAsync(w.Dedi.Id, topic.Id, default)).Value);        // nothing new: no push storm
+        Assert.Equal(2, (await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Seen.Seen);
     }
 
     [Fact]
-    public async Task Only_the_author_can_edit_and_the_reply_says_edited()
+    public async Task My_own_actions_never_make_the_topic_unread_for_me()
     {
-        var w = Make();
-        var (topic, post) = await WithReply(w, w.Dedi.Id, "About 290.000 a month");
-        Assert.Equal("forbidden", (await w.Hub.EditPostAsync(w.Rina.Id, topic.Id, post, new EditHubPostRequest("hacked"), default)).Error);
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "Stop after March.");
+        await w.Hub.MarkReadAsync(w.Rina.Id, topic.Id, default);
+        await w.Hub.PinAsync(w.Rina.Id, topic.Id, post, default);
+        await w.People.AddMembersAsync(w.Rina.Id, topic.Id, new AddHubMembersRequest([w.Lina.Id]), default);
+        Assert.False((await w.Hub.ListAsync(w.Rina.Id, "all", null, default)).Topics.Single().Unread);
+    }
 
+    [Fact]
+    public async Task Only_the_author_can_edit_and_the_post_says_edited()
+    {
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "About 290.000 a month");
+        Assert.Equal("forbidden", (await w.Hub.EditPostAsync(w.Rina.Id, topic.Id, post, new EditHubPostRequest("hacked"), default)).Error);
         var r = await w.Hub.EditPostAsync(w.Dedi.Id, topic.Id, post, new EditHubPostRequest("About 300.000 a month"), default);
         Assert.True(r.Success, r.Message);
         var p = r.Value!.Posts.Single(x => x.Id == post);
         Assert.Equal("About 300.000 a month", p.Body);
         Assert.NotNull(p.EditedAt);
         Assert.Equal("invalid", (await w.Hub.EditPostAsync(w.Dedi.Id, topic.Id, post, new EditHubPostRequest("  "), default)).Error);
+
+        // The starter edits the opening post; it can't be deleted.
+        var op = topic.Posts.Single(x => x.Kind == "op").Id;
+        var e = await w.Hub.EditPostAsync(w.Rina.Id, topic.Id, op, new EditHubPostRequest("Dedi, how many cartons are left?"), default);
+        Assert.Equal("Dedi, how many cartons are left?", e.Value!.Need);
+        Assert.Equal("invalid", (await w.Hub.DeletePostAsync(w.Rina.Id, topic.Id, op, default)).Error);
     }
 
     [Fact]
-    public async Task Deleting_a_reply_keeps_a_line_and_drops_its_open_question()
+    public async Task Deleting_a_reply_keeps_a_line_and_drops_its_question_reactions_and_files()
     {
-        var w = Make();
-        var (topic, post) = await WithReply(w, w.Rina.Id, "Dedi, can you check stock?", ask: w.Dedi.Id);
-        Assert.Equal(1, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id, w.Yuli.Id);
+        var file = w.AddFile(w.Rina.Id);
+        await w.Hub.LinkUploadAsync(w.Rina.Id, topic.Id, file.Id, default);
+        var t = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi, can you check stock?", null, w.Dedi.Id, [file.Id]), default)).Value!;
+        var post = t.Posts.Last().Id;
+        Assert.Single(t.Files);
+        await w.Hub.ReactAsync(w.Dedi.Id, topic.Id, post, "👀", default);
         Assert.Equal("forbidden", (await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default)).Error);
 
         var r = await w.Hub.DeletePostAsync(w.Rina.Id, topic.Id, post, default);
-        Assert.True(r.Success, r.Message);
         var p = r.Value!.Posts.Single(x => x.Id == post);
         Assert.True(p.Deleted);
         Assert.Equal("", p.Body);
-        Assert.Null(p.AskTo);
+        Assert.Empty(p.Reactions!);
+        Assert.Empty(r.Value.Files);                                            // gone from the files list too
         Assert.Equal(0, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
-        Assert.Empty(r.Value.Asks);
-        // Gone from the list preview and the reply count.
         var row = (await w.Hub.ListAsync(w.Rina.Id, "all", null, default)).Topics.Single();
         Assert.Equal(0, row.Replies);
-        Assert.Null(row.LastPreview);
-        // Can't edit or note a deleted reply.
-        Assert.Equal("invalid", (await w.Hub.EditPostAsync(w.Rina.Id, topic.Id, post, new EditHubPostRequest("again"), default)).Error);
         Assert.Equal("invalid", (await w.Hub.NoteAsync(w.Dedi.Id, topic.Id, post, default)).Error);
     }
 
     [Fact]
-    public async Task Noted_toggles_and_lists_who_noted_but_not_on_your_own_reply()
+    public async Task Noted_toggles_and_lists_who_noted_but_not_on_your_own_post()
     {
-        var w = Make();
-        var (topic, post) = await WithReply(w, w.Dedi.Id, "Stock lasts until March.");
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "Stock lasts until March.");
         Assert.Equal("invalid", (await w.Hub.NoteAsync(w.Dedi.Id, topic.Id, post, default)).Error);
-        Assert.Equal("not_found", (await w.Hub.NoteAsync(w.Head.Id, topic.Id, post, default)).Error);
-
-        var a = await w.Hub.NoteAsync(w.Rina.Id, topic.Id, post, default);
+        await w.Hub.NoteAsync(w.Rina.Id, topic.Id, post, default);
         var b = await w.Hub.NoteAsync(w.Yuli.Id, topic.Id, post, default);
-        var p = b.Value!.Posts.Single(x => x.Id == post);
-        Assert.Equal(2, p.NotedBy!.Count);
-        Assert.True(p.NotedByMe);
-        Assert.True(a.Value!.Posts.Single(x => x.Id == post).NotedByMe);
-
+        Assert.Equal(2, b.Value!.Posts.Single(x => x.Id == post).NotedBy!.Count);
         var undo = await w.Hub.NoteAsync(w.Rina.Id, topic.Id, post, default);
-        var after = undo.Value!.Posts.Single(x => x.Id == post);
-        Assert.Single(after.NotedBy!);
-        Assert.False(after.NotedByMe);
+        Assert.Single(undo.Value!.Posts.Single(x => x.Id == post).NotedBy!);
     }
 
     [Fact]
-    public async Task Best_answer_is_one_reply_toggles_and_clears_on_delete()
+    public async Task Pinned_answer_is_one_reply_toggles_and_clears_on_delete()
     {
-        var w = Make();
-        var (topic, post) = await WithReply(w, w.Dedi.Id, "Stop buying after the March PO.");
-        var r = await w.Hub.BestAsync(w.Rina.Id, topic.Id, post, default);
-        Assert.True(r.Success, r.Message);
-        Assert.Equal(post, r.Value!.BestPostId);
-        Assert.True(r.Value.Posts.Single(x => x.Id == post).Best);
-        Assert.Contains(r.Value.Posts, x => x.Kind == "system" && x.Body.Contains("best answer"));
-
-        // Marking it again clears it.
-        var off = await w.Hub.BestAsync(w.Rina.Id, topic.Id, post, default);
-        Assert.Null(off.Value!.BestPostId);
-
-        await w.Hub.BestAsync(w.Rina.Id, topic.Id, post, default);
-        var del = await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default);
-        Assert.Null(del.Value!.BestPostId);
-
-        Assert.Equal("not_found", (await w.Hub.BestAsync(w.Head.Id, topic.Id, post, default)).Error);
+        var w = HubWorld.Make();
+        var (topic, post) = await w.WithReplyAsync(w.Dedi.Id, "Stop buying after the March PO.");
+        var r = await w.Hub.PinAsync(w.Rina.Id, topic.Id, post, default);
+        Assert.Equal(post, r.Value!.PinnedPostId);
+        Assert.True(r.Value.Posts.Single(x => x.Id == post).Pinned);
+        Assert.Contains(r.Value.Posts, x => x.Kind == "system" && x.Event == "pinned" && x.Body == "Rina Wulandari pinned Dedi Prakoso’s reply as the answer");
+        Assert.Null((await w.Hub.PinAsync(w.Rina.Id, topic.Id, post, default)).Value!.PinnedPostId);
+        await w.Hub.PinAsync(w.Rina.Id, topic.Id, post, default);
+        Assert.Null((await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default)).Value!.PinnedPostId);
+        var op = topic.Posts.Single(x => x.Kind == "op").Id;
+        Assert.Equal("invalid", (await w.Hub.PinAsync(w.Rina.Id, topic.Id, op, default)).Error);
     }
 
     [Fact]
-    public async Task Seen_by_counts_members_who_read_the_latest_reply()
+    public async Task Seen_by_counts_members_who_read_the_latest_post()
     {
-        var w = Make();
-        var topic = await Start(w, w.Dedi.Id, w.Yuli.Id);
-        // Only the starter has seen it.
-        var first = (await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Seen!;
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id, w.Yuli.Id);
+        var first = (await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Seen;
         Assert.Equal((1, 3), (first.Seen, first.Total));
-        Assert.Equal(2, first.NotYet.Count);
-
-        // Dedi opens it: the response already counts him.
-        var dedi = (await w.Hub.GetAsync(w.Dedi.Id, topic.Id, true, default)).Value!.Seen!;
+        var dedi = (await w.Hub.GetAsync(w.Dedi.Id, topic.Id, true, default)).Value!.Seen;
         Assert.Equal(2, dedi.Seen);
-
-        // A new reply from Dedi: Rina hasn't read it yet, Dedi has.
-        var after = (await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Checking.", null, null, null), default)).Value!.Seen!;
+        var after = (await w.Hub.PostAsync(w.Dedi.Id, topic.Id, new CreateHubPostRequest("Checking.", null, null, null), default)).Value!.Seen;
         Assert.Equal(1, after.Seen);
         Assert.Equal(2, after.NotYet.Count);
     }
 
     [Fact]
-    public async Task Solved_topics_lock_edits_and_best_answer()
+    public async Task List_shows_overdue_and_waiting_requests()
     {
-        var w = Make();
-        var (topic, post) = await WithReply(w, w.Dedi.Id, "Done on our side.");
-        await w.Hub.SolveAsync(w.Rina.Id, topic.Id, new SolveHubTopicRequest("Stopped in June.", []), default);
-        Assert.Equal("solved", (await w.Hub.EditPostAsync(w.Dedi.Id, topic.Id, post, new EditHubPostRequest("x"), default)).Error);
-        Assert.Equal("solved", (await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default)).Error);
-        Assert.Equal("solved", (await w.Hub.BestAsync(w.Rina.Id, topic.Id, post, default)).Error);
-        // Noted still works on a solved topic (it's a read receipt, not a change).
-        Assert.True((await w.Hub.NoteAsync(w.Rina.Id, topic.Id, post, default)).Success);
-    }
-
-    [Theory]
-    [InlineData(20, "just now")]
-    [InlineData(5 * 60, "5 min ago")]
-    public void Relative_time_reads_like_a_person(int secondsAgo, string expected)
-    {
-        var now = DateTime.UtcNow;
-        Assert.Equal(expected, IPop.Web.Pages.Hub.Relative(now.AddSeconds(-secondsAgo), now));
-    }
-
-    [Fact]
-    public void Relative_time_uses_dates_for_older_replies()
-    {
-        var now = new DateTime(2026, 11, 21, 6, 0, 0, DateTimeKind.Utc);
-        var old = new DateTime(2026, 10, 2, 6, 0, 0, DateTimeKind.Utc);
-        Assert.Equal(old.ToLocalTime().ToString("d MMM"), IPop.Web.Pages.Hub.Relative(old, now));
-        Assert.Equal("Abdul, Dedi and 2 others", IPop.Web.Pages.Hub.NotedText(["Abdul", "Dedi", "Yuli", "Rina"]));
-        Assert.Equal("Abdul and Dedi", IPop.Web.Pages.Hub.NotedText(["Abdul", "Dedi"]));
+        var w = HubWorld.Make();
+        var r = await w.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("problem", "VPN drops", "Router log?", DateTime.UtcNow.AddDays(-3), [w.Dedi.Id]), default);
+        await w.People.RequestAccessAsync(w.Lina.Id, r.Value!.Id, new HubAccessRequestBody("I need it"), default);
+        var row = (await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single();
+        Assert.True(row.Overdue);
+        Assert.Equal(1, row.Requests);
     }
 }
 

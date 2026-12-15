@@ -110,8 +110,14 @@ public sealed class SynologyAttachmentStore(
         if (!AttachmentAreas.All.Contains(area))
             throw new ArgumentException($"Unknown attachment area '{area}'", nameof(area));
 
-        // Remote help "My media" holds short videos (200 MB each, see RemoteEndpoints); everything else keeps MaxBytes.
-        var limit = area == AttachmentAreas.Remote ? Math.Max(opt.MaxBytes, RemoteMediaMaxBytes) : opt.MaxBytes;
+        // Remote help "My media" holds short videos (200 MB each, see RemoteEndpoints); The Hub takes 100 MB per file
+        // (BIGIS 68, the same limit the browser shows); everything else keeps MaxBytes.
+        var limit = area switch
+        {
+            AttachmentAreas.Remote => Math.Max(opt.MaxBytes, RemoteMediaMaxBytes),
+            AttachmentAreas.Hub => Math.Max(opt.MaxBytes, IPop.Application.Hub.HubEvents.MaxFileBytes),
+            _ => opt.MaxBytes,
+        };
         var buffer = await ReadLimitedAsync(content, limit, ct);
         if (buffer.Length == 0) throw new AttachmentRejectedException("empty", "File is empty.");
         var ext = SafeExtension(fileName);
