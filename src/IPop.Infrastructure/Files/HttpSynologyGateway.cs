@@ -45,8 +45,12 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
 
     public async Task<string> AuthAsync(string server, string username, string password, CancellationToken ct)
     {
-        var url = $"{BaseFor(server)}/webapi/auth.cgi?api=SYNO.API.Auth&version=3&method=login&account={Uri.EscapeDataString(username)}&passwd={Uri.EscapeDataString(password)}&session=FileStation&format=sid";
-        using var res = await GetShortAsync(url, ct);
+        // POST form body (B8): the password never sits in a URL, so it cannot reach HttpClient's request
+        // log or the NAS access log.
+        using var form = SynologyAuthForm.Login(username, password);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(ShortTimeout);
+        using var res = await http.PostAsync($"{BaseFor(server)}/webapi/auth.cgi", form, cts.Token);
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: ct);
         if (body is null) throw new SynoException("Empty auth response");
