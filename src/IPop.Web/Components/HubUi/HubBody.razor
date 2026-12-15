@@ -1,0 +1,35 @@
+@inherits ComponentBase
+@* Post text: a leading quote ("> …" lines, then "— Name") as a quote block, then the text with @mentions — people
+   in accent colour, departments with a people icon. Line breaks are kept by CSS. *@
+@{
+    var (quote, by, rest) = Split(Text ?? "");
+}
+@if (quote is not null)
+{
+    <span class="hb-quote">@(quote)@if (by is not null) {<span class="hb-qby">@by</span>}</span>
+}
+@foreach (var seg in HubMentions.Parse(rest))
+{
+    switch (seg)
+    {
+        case HubSegment.Person p: <span class="hb-mention" title="@p.Name">@("@" + p.Name)</span>; break;
+        case HubSegment.Department d: <span class="hb-mention dept" title="Everyone in @d.Name">@d.Name</span>; break;
+        case HubSegment.Text t: @t.Value; break;
+    }
+}
+
+@code {
+    [Parameter] public string? Text { get; set; }
+
+    private static (string? Quote, string? By, string Text) Split(string text)
+    {
+        if (!text.StartsWith("> ")) return (null, null, text);
+        var lines = text.Split('\n');
+        var q = new List<string>();
+        var i = 0;
+        for (; i < lines.Length && lines[i].StartsWith("> "); i++) q.Add(lines[i][2..]);
+        string? by = i < lines.Length && lines[i].StartsWith("— ") ? lines[i++][2..] : null;
+        while (i < lines.Length && lines[i].Trim().Length == 0) i++;
+        return (string.Join("\n", q), by, string.Join("\n", lines.Skip(i)));
+    }
+}

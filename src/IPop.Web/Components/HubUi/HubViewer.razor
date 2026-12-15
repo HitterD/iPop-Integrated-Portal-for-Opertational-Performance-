@@ -1,0 +1,109 @@
+@* The attachment viewer: pictures with zoom, videos streamed, PDFs in the browser's viewer; previous / next and a
+   filmstrip; Download and Open in new tab; the post it belongs to on the right. Esc closes, arrows page (hub.js). *@
+@inject MediaStream Media
+@{
+    var v = S.Viewer!;
+    var f = v.Current;
+    var kind = HubText.KindOf(f);
+    var post = v.Post;
+}
+<div class="hb-viewer" role="dialog" aria-modal="true" aria-label="@f.FileName">
+    <div class="hb-vstage">
+        <div class="hb-vtop">
+            <button type="button" class="hb-vb" data-tip="Close (Esc)" aria-label="Close" @onclick="Close"><i data-lucide="x"></i></button>
+            <span class="hb-vnm" title="@f.FileName">@f.FileName</span>
+            @if (v.Files.Count > 1) { <span class="hb-vct">@(v.Index + 1) of @v.Files.Count</span> }
+            @if (kind == "image")
+            {
+                <span class="hb-zoom"><button type="button" class="hb-vb sm" aria-label="Zoom out" disabled="@(zoom <= 50)" @onclick="() => zoom = Math.Max(50, zoom - 25)"><i data-lucide="zoom-out"></i></button>
+                    <span>@zoom%</span><button type="button" class="hb-vb sm" aria-label="Zoom in" disabled="@(zoom >= 300)" @onclick="() => zoom = Math.Min(300, zoom + 25)"><i data-lucide="zoom-in"></i></button></span>
+            }
+            <button type="button" class="hb-vb" data-tip="Download" aria-label="Download" @onclick="() => S.DownloadAsync(f)"><i data-lucide="download"></i></button>
+            <button type="button" class="hb-vb" data-tip="Open in new tab" aria-label="Open in new tab" @onclick="OpenTabAsync"><i data-lucide="external-link"></i></button>
+        </div>
+        <div class="hb-vimg @(zoom > 100 ? "zoomed" : "")">
+            @if (kind == "image")
+            {
+                <img data-ipop-att="@f.Id" alt="@f.FileName" style="@(zoom == 100 ? null : $"width:{zoom}%;max-width:none;max-height:none")" @onclick="() => zoom = zoom == 100 ? 200 : 100" />
+            }
+            else if (url is null) { <div class="hb-vmsg">@(failed ? "Preview unavailable. Use Download instead." : kind == "video" ? "Preparing video…" : "Loading preview…")</div> }
+            else if (kind == "video") { <video src="@url" controls autoplay playsinline></video> }
+            else { <iframe src="@url" title="@f.FileName"></iframe> }
+            @if (v.Files.Count > 1)
+            {
+                <button type="button" class="hb-nav-a l" aria-label="Previous" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>
+                <button type="button" class="hb-nav-a r" aria-label="Next" @onclick="() => Step(1)"><i data-lucide="chevron-right"></i></button>
+            }
+        </div>
+        @if (v.Files.Count > 1)
+        {
+            <div class="hb-film">
+                @for (var i = 0; i < v.Files.Count; i++)
+                {
+                    var j = i; var ff = v.Files[i];
+                    <button type="button" class="@(j == v.Index ? "on" : "")" aria-label="@ff.FileName" @onclick="() => Go(j)">
+                        @if (HubText.KindOf(ff) == "image") {<img data-ipop-att="@ff.Id" alt="" />} else {<i data-lucide="@(HubText.KindOf(ff) == "video" ? "film" : "file-text")"></i>}</button>
+                }
+            </div>
+        }
+    </div>
+    @if (post is not null)
+    {
+        var kids = S.Topic?.Posts.Where(p => p.ParentId == post.Id && !p.Deleted).ToList() ?? [];
+        <aside class="hb-vside">
+            <div class="hb-vhead"><PersonAvatar Name="@(post.Author?.Name)" Photo="@(post.Author?.PhotoUrl)" Size="36" Decorative="true" />
+                <div><b>@(post.Author?.Name)</b><div class="hb-sub">@post.Author?.Department · @HubText.Relative(post.CreatedAt, DateTime.UtcNow)</div></div></div>
+            <div class="hb-body"><HubBody Text="@post.Body" /></div>
+            @if (post.Reactions is { Count: > 0 } rs) { <div class="hb-reacts">@foreach (var r in rs) {<span class="hb-rc"><span class="e">@r.Emoji</span>@r.Count</span>}</div> }
+            <div class="hb-vthread">@HubText.Plural(kids.Count, "reply", "replies") in this thread</div>
+            @foreach (var k in kids)
+            {
+                <div class="hb-vkid"><PersonAvatar Name="@(k.Author?.Name)" Photo="@(k.Author?.PhotoUrl)" Size="28" Decorative="true" />
+                    <div><b>@HubText.First(k.Author?.Name)</b> <span class="hb-muted">· @HubText.Relative(k.CreatedAt, DateTime.UtcNow)</span><div><HubBody Text="@k.Body" /></div></div></div>
+            }
+        </aside>
+    }
+</div>
+
+@code {
+    private int zoom = 100;
+    private string? url;
+    private bool failed;
+    private Guid? shown;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var f = S.Viewer?.Current;
+        if (f is null || shown == f.Id) return;
+        shown = f.Id; url = null; failed = false; zoom = 100;
+        var kind = HubText.KindOf(f);
+        if (kind == "image") return;
+        var found = kind == "video" ? await Media.ChatAsync(f.Id, shared: true) : await Media.ViewChatAsync(f.Id, shared: true);
+        if (shown != f.Id) return;
+        url = found; failed = found is null;
+        StateHasChanged();
+    }
+
+    private async Task Step(int d)
+    {
+        var v = S.Viewer!;
+        S.Viewer = v with { Index = (v.Index + d + v.Files.Count) % v.Files.Count };
+        await LoadAsync();
+        S.Notify();
+    }
+
+    private async Task Go(int i) { S.Viewer = S.Viewer! with { Index = i }; await LoadAsync(); S.Notify(); }
+
+    private void Close() { S.Viewer = null; S.Notify(); }
+
+    private async Task OpenTabAsync()
+    {
+        var f = S.Viewer!.Current;
+        var kind = HubText.KindOf(f);
+        if (kind is "image") { try { await S.JS.InvokeVoidAsync("ipopHub.open", S.ApiBase, S.Auth.AccessToken, f.Id.ToString(), f.FileName, true); } catch (JSException) { } return; }
+        var u = url ?? await Media.ViewChatAsync(f.Id, shared: true);
+        if (u is not null) await S.JS.InvokeVoidAsync("window.open", u, "_blank");
+    }
+}

@@ -1,0 +1,75 @@
+@* Attachments on a post, X style: pictures in a grid (1 big, 2–4 as a mosaic, "+N" after four), videos as a
+   thumbnail with play and length, PDFs and documents as cards with page 1, the full name and the size.
+   Everything opens in the Hub viewer; other files download. *@
+@inject MediaStream Media
+@if (Files.Count > 0)
+{
+    var imgs = Files.Where(f => HubText.KindOf(f) == "image").ToList();
+    var vids = Files.Where(f => HubText.KindOf(f) == "video").ToList();
+    var docs = Files.Where(f => HubText.KindOf(f) is not ("image" or "video")).ToList();
+    @if (imgs.Count > 0)
+    {
+        var shown = imgs.Take(4).ToList();
+        <div class="hb-grid n@(shown.Count)">
+            @for (var i = 0; i < shown.Count; i++)
+            {
+                var f = shown[i];
+                var extra = i == 3 && imgs.Count > 4 ? imgs.Count - 4 : 0;
+                <button type="button" class="hb-im" title="@f.FileName" aria-label="Open @f.FileName" @onclick="() => Open(f)">
+                    <img data-ipop-att="@f.Id" alt="@f.FileName" loading="lazy" />
+                    @if (extra > 0) { <span class="hb-plus">+@extra</span> }
+                </button>
+            }
+        </div>
+    }
+    @foreach (var v in vids)
+    {
+        <button type="button" class="hb-video" title="@v.FileName" aria-label="Play @v.FileName" @onclick="() => Open(v)">
+            @if (streams.TryGetValue(v.Id, out var url) && url is not null) { <video class="hb-vthumb" src="@($"{url}#t=0.5")" preload="metadata" muted playsinline></video> }
+            <span class="hb-play"><i data-lucide="play"></i></span><span class="hb-dur" hidden></span><span class="hb-vn">@v.FileName</span>
+        </button>
+    }
+    @if (docs.Count > 0)
+    {
+        <div class="hb-files">
+            @foreach (var f in docs)
+            {
+                var kind = HubText.KindOf(f);
+                <div class="hb-fcard" title="@f.FileName" role="button" tabindex="0" @onclick="() => Open(f)" @onkeydown='e => { if (e.Key is "Enter" or " ") Open(f); }'>
+                    <span class="hb-th @kind">
+                        @if (kind == "pdf" && views.TryGetValue(f.Id, out var pdf) && pdf is not null)
+                        {
+                            <iframe src="@($"{pdf}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=Fit")" title="First page of @f.FileName" tabindex="-1" loading="lazy" aria-hidden="true"></iframe>
+                        }
+                        else { <i data-lucide="@(kind switch { "sheet" => "sheet", "slide" => "presentation", "doc" => "file-text", _ => "file" })"></i> }
+                        <span class="hb-ext" style="background:@HubText.ExtColor(kind)">@HubText.Ext(f.FileName)</span>
+                    </span>
+                    <div class="hb-min"><div class="hb-nm">@f.FileName</div><div class="hb-sz">@HubText.Size(f.Size) · @HubText.Ext(f.FileName)@(f.Uploader.Length > 0 ? $" · {f.Uploader}" : "")</div></div>
+                    <button type="button" class="hb-iconbtn" data-tip="Download" aria-label="Download @f.FileName" @onclick="() => S.DownloadAsync(f)" @onclick:stopPropagation="true"><i data-lucide="download"></i></button>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<HubFileDto> Files { get; set; } = [];
+    [Parameter] public HubPostDto? Post { get; set; }
+    private readonly Dictionary<Guid, string?> streams = [], views = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Short-lived ticket URLs: the video streams with Range requests (only its start loads for the thumbnail),
+        // the PDF opens in the browser's viewer for page 1. Both are checked against the Hub file policy.
+        foreach (var f in Files.Where(f => !streams.ContainsKey(f.Id) && HubText.KindOf(f) == "video"))
+            streams[f.Id] = await Media.ChatAsync(f.Id, shared: true);
+        foreach (var f in Files.Where(f => !views.ContainsKey(f.Id) && HubText.KindOf(f) == "pdf"))
+            views[f.Id] = await Media.ViewChatAsync(f.Id, shared: true);
+    }
+
+    private void Open(HubFileDto f)
+    {
+        if (HubText.KindOf(f) is "image" or "video" or "pdf") S.OpenViewer(Files.Where(x => HubText.KindOf(x) is "image" or "video" or "pdf").ToList(), f, Post);
+        else _ = S.DownloadAsync(f);
+    }
+}

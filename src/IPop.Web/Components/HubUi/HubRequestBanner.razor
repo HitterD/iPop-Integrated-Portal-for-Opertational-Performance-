@@ -1,0 +1,30 @@
+@* Someone outside the topic asked to join from a shared link. Any member can let them in or decline. *@
+<div class="hb-reqb fadein">
+    <PersonAvatar Name="@Request.Person.Name" Photo="@Request.Person.PhotoUrl" Size="32" Decorative="true" />
+    <div class="hb-min hb-grow">
+        <div><b>@Request.Person.Name</b> <span class="hb-sub">@(Request.Person.Department is { } d ? $"({d}) " : "")asked to join this topic · @HubText.Ago(Request.CreatedAt)</span></div>
+        @if (Request.Reason is { Length: > 0 } why) { <div class="hb-qt blue">@why</div> }
+    </div>
+    <button type="button" class="hb-btn sm ghost @(busy == "no" ? "busy" : "")" disabled="@(busy is not null)" @onclick="DeclineAsync">Decline</button>
+    <button type="button" class="hb-btn sm pri @(busy == "yes" ? "busy" : "")" disabled="@(busy is not null)" @onclick="LetInAsync"><i data-lucide="user-plus" class="s14"></i>Let in</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HubAccessRequestDto Request { get; set; } = default!;
+    private string? busy;
+
+    private async Task LetInAsync()
+    {
+        busy = "yes";
+        var ok = await S.RunAsync(() => S.Api.LetInAsync(S.Topic!.Id, Request.Id), $"{Request.Person.Name} can read the topic now.");
+        busy = null;
+        if (ok) await S.ReloadListAsync();
+    }
+
+    private async Task DeclineAsync()
+    {
+        busy = "no";
+        await S.RunAsync(() => S.Api.DeclineAsync(S.Topic!.Id, Request.Id), $"Declined. {HubText.First(Request.Person.Name)} was told, without the topic.");
+        busy = null;
+    }
+}

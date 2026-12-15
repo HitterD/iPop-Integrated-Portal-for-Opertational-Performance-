@@ -1,0 +1,96 @@
+@* Share to Chat as a link. People in the topic open it directly; anyone else only sees that it's private and can ask
+   to join. The chat message carries no preview, so nothing of the topic shows to people outside it. *@
+@using IPop.Application.Chat
+@{
+    var t = S.Topic!;
+}
+<HubDialog Title="Share to Chat" OnClose="S.CloseDialog">
+    <ChildContent>
+        <label class="hb-lsearch flat"><i data-lucide="search"></i><input id="hb-shq" placeholder="Search chats or people" value="@q" @oninput="SearchAsync" aria-label="Search chats" /></label>
+        @if (rooms is null) { <div class="hb-sub hb-pad">Loading your chats…</div> }
+        else if (rooms.Count == 0 && people.Count == 0) { <div class="hb-sub hb-pad">@(q.Trim().Length < 2 ? "No recent chats. Search for a person or a chat." : "No chats or people found.")</div> }
+        @foreach (var r in rooms ?? [])
+        {
+            var on = picked.Contains(r.Id);
+            var group = r.Type != "dm";
+            <div class="hb-pr @(on ? "hot" : "")" @key="r.Id" @onclick="() => Flip(r.Id)">
+                @if (group) { <span class="hb-dav big" style="background:@(r.AvatarColor ?? "#0f766e")"><i data-lucide="users" class="s14"></i></span> }
+                else { <PersonAvatar Name="@(r.RecipientName ?? r.Name)" Nik="@r.RecipientNik" Size="32" Decorative="true" /> }
+                <div class="hb-min"><div class="hb-n">@(group ? r.Name : r.RecipientName ?? r.Name)</div>
+                    <div class="hb-d">@(group ? "Group chat" : InTopic(r.RecipientName) ? "In this topic" : "Not in this topic · can ask to join")</div></div>
+                <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div>
+            </div>
+        }
+        @foreach (var p in people)
+        {
+            var on = pickedPeople.Contains(p.Id);
+            <div class="hb-pr @(on ? "hot" : "")" @key="p.Id" @onclick="() => FlipPerson(p.Id)">
+                <PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+                <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@q" /></div>
+                    <div class="hb-d">@p.Department · @(S.Topic!.People.Any(x => x.Id == p.Id) ? "in this topic" : "not in this topic")</div></div>
+                <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div>
+            </div>
+        }
+        <div class="hb-sec-l">Preview</div>
+        <div class="hb-linkcard"><div class="hb-lc-h"><i data-lucide="messages-square" class="s14"></i>The Hub · <i data-lucide="lock" class="s14"></i>Private · @t.People.Count</div>
+            <div class="hb-lc-t">@t.Title</div><div class="hb-lc-m"><span class="hb-pill @t.Status"><span class="d"></span>@HubText.StatusLabel(t.Status)</span><span>@HubKinds.Label(t.Kind) · started by @t.CreatedBy.Name</span></div></div>
+        <textarea class="hb-field hb-mt10" rows="2" maxlength="1000" placeholder="Add a note (optional)" @bind="note" @bind:event="oninput" aria-label="Note"></textarea>
+        <div class="hb-info"><i data-lucide="lock"></i><span>Only you see this preview. The chat gets your note and the link; people in the topic open it directly, anyone else sees that it’s private and can ask to join. Nothing inside is shown to them.</span></div>
+    </ChildContent>
+    <Footer>
+        <span class="hb-sp"></span>
+        <button type="button" class="hb-btn ghost" @onclick="S.CloseDialog">Cancel</button>
+        <button type="button" class="hb-btn pri @(busy ? "busy" : "")" disabled="@(Count == 0)" @onclick="SendAsync"><i data-lucide="send"></i>Send@(Count > 1 ? $" to {Count}" : "")</button>
+    </Footer>
+</HubDialog>
+
+@code {
+    private List<RoomListDto>? rooms;
+    private List<HubPersonDto> people = [];
+    private readonly HashSet<Guid> picked = [], pickedPeople = [];
+    private string q = "", note = "";
+    private bool busy;
+    private CancellationTokenSource? cts;
+    private int Count => picked.Count + pickedPeople.Count;
+
+    protected override async Task OnInitializedAsync() => rooms = await S.Api.ChatRoomsAsync(null);
+
+    private bool InTopic(string? name) => name is not null && S.Topic!.People.Any(p => p.Name == name);
+    private void Flip(Guid id) { if (!picked.Remove(id)) picked.Add(id); }
+    private void FlipPerson(Guid id) { if (!pickedPeople.Remove(id)) pickedPeople.Add(id); }
+
+    private async Task SearchAsync(ChangeEventArgs e)
+    {
+        q = e.Value?.ToString() ?? "";
+        cts?.Cancel();
+        cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        try { await Task.Delay(180, ct); } catch (TaskCanceledException) { return; }
+        var found = await S.Api.ChatRoomsAsync(q, ct);
+        var dir = q.Trim().Length >= 2 ? await S.Api.DirectoryAsync(q.Trim(), ct) : default;
+        if (ct.IsCancellationRequested) return;
+        rooms = found;
+        // People without a direct chat yet (the chat is made when sending).
+        var dmNames = found.Where(r => r.Type == "dm").Select(r => r.RecipientName).ToHashSet();
+        people = dir.Ok ? dir.Value!.People.Where(p => !dmNames.Contains(p.Name)).Take(6).ToList() : [];
+    }
+
+    private async Task SendAsync()
+    {
+        busy = true;
+        var link = S.TopicLink(S.Topic!.Id);
+        var text = note.Trim().Length > 0 ? $"{note.Trim()}\n{link}" : link;
+        var targets = picked.ToList();
+        foreach (var p in pickedPeople) if (await S.Api.DirectRoomAsync(p) is { } room && !targets.Contains(room)) targets.Add(room);
+        var sent = 0;
+        foreach (var id in targets) if (await S.Api.ShareToChatAsync(id, text)) sent++;
+        busy = false;
+        var want = Count;
+        S.Dialog = null;
+        S.Toasts.Show(sent >= want ? $"Shared to {HubText.Plural(sent, "chat", "chats")}." : $"Shared to {sent} of {want} chats. Try the others again.",
+            sent >= want ? ToastKind.Success : ToastKind.Warning);
+        S.Notify();
+    }
+
+    public override void Dispose() { cts?.Cancel(); base.Dispose(); }
+}

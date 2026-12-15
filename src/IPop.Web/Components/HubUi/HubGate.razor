@@ -1,0 +1,52 @@
+@* A shared link to a private topic I'm not in: who started it and how many are in it — never the title or
+   content — and "Request access". Any member can let me in. *@
+<div class="hb-empty-st">
+    <div class="hb-acc fadein">
+        <div class="hb-ei muted"><i data-lucide="lock"></i></div>
+        <h5>This topic is private</h5>
+        <p>Only the @Gate.People people in it can read it. Ask to join and one of them can let you in.</p>
+        <div class="hb-acc-card">
+            <PersonAvatar Name="@Gate.StartedBy.Name" Photo="@Gate.StartedBy.PhotoUrl" Size="32" Decorative="true" />
+            <div class="hb-min hb-tl"><div class="hb-b">Started by @Gate.StartedBy.Name</div><div class="hb-sub">@Gate.StartedBy.Department</div></div>
+            <span class="hb-cnt"><i data-lucide="users" class="s14"></i>@HubText.Plural(Gate.People, "person", "people")</span>
+        </div>
+        @if (Gate.MyRequest == "waiting")
+        {
+            <div class="hb-acc-sent"><i data-lucide="circle-check"></i><div class="hb-tl"><b>Request sent</b>
+                <div class="hb-sub">The people in the topic were notified. You’ll get a notification when someone lets you in.</div></div></div>
+            <button type="button" class="hb-btn ghost hb-mt10 @(busy ? "busy" : "")" @onclick="CancelAsync">Cancel request</button>
+        }
+        else
+        {
+            @if (Gate.MyRequest == "declined") { <div class="hb-info warn"><i data-lucide="info"></i><span>Your last request wasn’t accepted. You can ask again if you still need it.</span></div> }
+            <div class="hb-field-l">Why do you need it? <span>Optional</span></div>
+            <textarea class="hb-field" rows="2" maxlength="500" @bind="reason" @bind:event="oninput" aria-label="Why you need access"></textarea>
+            <button type="button" class="hb-btn pri wide hb-mt10 @(busy ? "busy" : "")" @onclick="RequestAsync"><i data-lucide="hand"></i>Request access</button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid TopicId { get; set; }
+    [Parameter, EditorRequired] public HubGateDto Gate { get; set; } = default!;
+    private string reason = "";
+    private bool busy;
+
+    private async Task RequestAsync()
+    {
+        busy = true;
+        var r = await S.Api.RequestAccessAsync(TopicId, reason);
+        busy = false;
+        if (!r.Ok) { S.Toasts.Show(r.Message ?? "Couldn't send the request.", ToastKind.Error); return; }
+        S.Gate = r.Value;
+        S.Notify();
+    }
+
+    private async Task CancelAsync()
+    {
+        busy = true;
+        var r = await S.Api.CancelRequestAsync(TopicId);
+        busy = false;
+        if (r.Ok) { S.Gate = r.Value; S.Notify(); }
+    }
+}

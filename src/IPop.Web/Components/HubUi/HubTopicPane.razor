@@ -1,0 +1,118 @@
+@* The open topic: header (title, Invite, Mark as solved / Reopen, Share, More), pills, the compact Resolution bar,
+   access requests, then the scrolling thread with the Resolution on top, and the composer stuck to the bottom. *@
+@{
+    var t = S.Topic!;
+    var due = HubText.Due(t.Status, t.DueDate, t.SolvedAt);
+    var notYet = t.Seen.NotYet.Count == 0 ? "Everyone has seen it" : $"Not yet: {string.Join(", ", t.Seen.NotYet.Select(HubText.First))}";
+    var seenPeople = t.People.Where(p => t.Seen.SeenIds?.Contains(p.Id) == true).ToList();
+}
+<div class="hb-ph">
+    <div class="hb-ph-r1">
+        <button type="button" class="hb-iconbtn hb-back" aria-label="All topics" @onclick='() => S.Nav.NavigateTo("/hub")'><i data-lucide="arrow-left"></i></button>
+        <h3 title="@t.Title">@t.Title</h3>
+        @if (S.IsMember)
+        {
+            <button type="button" class="hb-iconbtn" data-tip="Invite people" aria-label="Invite people" @onclick='() => S.Open("invite")' @onclick:stopPropagation="true"><i data-lucide="user-plus"></i></button>
+        }
+        @if (S.Solved)
+        {
+            <button type="button" class="hb-btn sec" @onclick='() => S.Open("reopen")' @onclick:stopPropagation="true"><i data-lucide="rotate-ccw"></i>Reopen</button>
+        }
+        else if (t.CanSolve)
+        {
+            @if (t.Resolution.Points.Count > 0)
+            {
+                <button type="button" class="hb-btn ok" @onclick='() => S.Open("solve")' @onclick:stopPropagation="true"><i data-lucide="circle-check"></i>Mark as solved</button>
+            }
+            else
+            {
+                <span class="hb-tipwrap" data-tip="Add one resolution point first" tabindex="0"><button type="button" class="hb-btn ok" disabled><i data-lucide="circle-check"></i>Mark as solved</button></span>
+            }
+        }
+        <button type="button" class="hb-iconbtn" data-tip="Share to Chat" aria-label="Share to Chat" @onclick='() => S.Open("share")' @onclick:stopPropagation="true"><i data-lucide="send"></i></button>
+        <span class="hb-rel">
+            <button type="button" class="hb-iconbtn @(S.Menu == "topicmore" ? "on" : "")" data-tip="More" aria-label="More" aria-expanded="@(S.Menu == "topicmore" ? "true" : "false")"
+                    @onclick='() => S.Toggle("topicmore")' @onclick:stopPropagation="true"><i data-lucide="ellipsis"></i></button>
+            @if (S.Menu == "topicmore")
+            {
+                <div class="hb-pop hb-right" role="menu" @onclick:stopPropagation="true">
+                    <button type="button" role="menuitem" class="hb-mi" @onclick='() => S.Open("files")'><i data-lucide="paperclip"></i>Files in this topic<small>@t.Files.Count</small></button>
+                    <button type="button" role="menuitem" class="hb-mi" @onclick='() => S.Open("invite")'><i data-lucide="users"></i>People<small>@t.People.Count</small></button>
+                    <button type="button" role="menuitem" class="hb-mi" @onclick="() => S.CopyLinkAsync(S.TopicLink(t.Id))"><i data-lucide="link"></i>Copy link</button>
+                    @if (!S.IsStarter && S.IsMember)
+                    {
+                        <div class="hb-msep"></div>
+                        <button type="button" role="menuitem" class="hb-mi danger" @onclick="LeaveAsync"><i data-lucide="log-out"></i>Leave topic</button>
+                    }
+                </div>
+            }
+        </span>
+    </div>
+    <div class="hb-meta">
+        <span class="hb-pill @t.Status"><span class="d"></span>@HubText.StatusLabel(t.Status)</span>
+        <span class="hb-pill kindp"><i data-lucide="@HubText.KindIcon(t.Kind)"></i>@HubKinds.Label(t.Kind)</span>
+        <span class="hb-pill @due.Css"><i data-lucide="@due.Icon"></i>@due.Text</span>
+        <span class="hb-pill vis" data-tip="Only people in this topic can see it" tabindex="0"><i data-lucide="lock"></i>Private · @t.People.Count</span>
+        <button type="button" class="hb-seen" data-tip="@notYet">@if (seenPeople.Count > 0) {<HubStack People="seenPeople" Size="18" Max="4" />}Seen by @t.Seen.Seen of @t.Seen.Total</button>
+    </div>
+</div>
+<div class="hb-rescompact" aria-hidden="true">
+    <span class="hb-ttl"><i data-lucide="list-checks" class="s14"></i>Resolution</span>
+    <span>@HubText.Plural(t.Resolution.Points.Count, "point", "points") · @t.Resolution.Agreed.Count of @t.People.Count agree</span>
+    <span class="hb-sp"></span><button type="button" class="hb-linkb" tabindex="-1" @onclick='() => S.JS.InvokeVoidAsync("ipopHub.toTop")'>Show</button>
+</div>
+@foreach (var r in t.Requests)
+{
+    <HubRequestBanner Request="r" @key="r.Id" />
+}
+<div class="hb-scroll" id="hb-scroll">
+    <div class="hb-col fadein">
+        @if (t.Status == HubStatus.New && !S.Solved)
+        {
+            var ask = t.Asks.FirstOrDefault(a => a.AnsweredAt is null);
+            <div class="hb-next"><i data-lucide="send"></i>
+                <span class="hb-txt"><b>Waiting for the first reply</b> · @(t.People.Count - 1) @(t.People.Count == 2 ? "person" : "people") notified on PC and phone@(ask is null ? "" : $" · {HubText.First(ask.To.Name)} is asked to answer")</span>
+                @if (ask is not null && S.IsMember)
+                {
+                    <button type="button" class="hb-btn sm sec" disabled="@(ask.LastRemindedAt is { } lr && DateTime.UtcNow - lr < TimeSpan.FromHours(1))" @onclick="() => RemindAsync(ask)">
+                        <i data-lucide="@(ask.LastRemindedAt is { } lr2 && DateTime.UtcNow - lr2 < TimeSpan.FromHours(1) ? "check" : "bell-ring")"></i>@(ask.LastRemindedAt is { } lr3 && DateTime.UtcNow - lr3 < TimeSpan.FromHours(1) ? "Reminded" : "Remind")</button>
+                }
+            </div>
+        }
+        <HubResolution />
+        <HubThread />
+        <div class="hb-endline">@(S.Solved ? "Solved. You can still read everything here." : "You’re up to date")</div>
+    </div>
+</div>
+@if (S.Solved)
+{
+    <div class="hb-comp"><div class="hb-lock-bar"><i data-lucide="circle-check"></i>
+        <span>Solved by <b>@(t.SolvedBy?.Name ?? "someone")</b> on @t.SolvedAt!.Value.ToLocalTime().ToString("d MMM"). Reopen it if something changed.</span>
+        <span class="hb-sp"></span><button type="button" class="hb-btn sec" @onclick='() => S.Open("reopen")' @onclick:stopPropagation="true"><i data-lucide="rotate-ccw"></i>Reopen</button></div></div>
+}
+else if (S.IsMember)
+{
+    <HubComposer />
+}
+<div class="hb-drop" aria-hidden="true"><div class="hb-c"><div class="hb-ci"><i data-lucide="cloud-upload"></i></div><b>Drop to attach</b>
+    <small>Images, PDF, Office files and video · up to 100 MB each</small></div></div>
+
+@code {
+    private async Task RemindAsync(HubAskDto a)
+    {
+        var r = await S.Api.RemindAsync(S.Topic!.Id, a.Id);
+        S.Toasts.Show(r.Ok ? $"Reminder sent to {HubText.First(a.To.Name)} on PC and phone." : r.Message ?? "Couldn't send the reminder.", r.Ok ? ToastKind.Success : ToastKind.Info);
+        await S.ReloadTopicAsync(peek: true);
+    }
+
+    private async Task LeaveAsync()
+    {
+        S.Menu = null;
+        var id = S.Topic!.Id;
+        var r = await S.Api.LeaveAsync(id);
+        if (!r.Ok) { S.Toasts.Show(r.Message ?? "Couldn't leave the topic.", ToastKind.Error); S.Notify(); return; }
+        S.Toasts.Show("You left the topic. Ask someone in it if you need to come back.", ToastKind.Success);
+        await S.ReloadListAsync();
+        S.Nav.NavigateTo("/hub");
+    }
+}
