@@ -57,7 +57,8 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         if (wanted.Count > HubEvents.MaxInvite) return HubCore.Fail<HubTopicDto>("invalid", $"Invite at most {HubEvents.MaxInvite} people at once.");
         var already = await core.MemberIdsAsync(topicId, ct);
         wanted = wanted.Where(id => !already.Contains(id)).ToList();
-        var users = await db.Users.AsNoTracking().Where(u => u.IsActive && wanted.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToListAsync(ct);
+        var users = (await db.Users.AsNoTracking().Where(u => u.IsActive && wanted.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToListAsync(ct))
+            .OrderBy(u => wanted.IndexOf(u.Id)).ToList();   // the timeline names them in the order they were picked
         if (users.Count == 0) return HubCore.Fail<HubTopicDto>("invalid", "Pick someone who isn't in this topic yet.");
         var now = DateTime.UtcNow;
         foreach (var u in users) db.HubMembers.Add(new HubMember { TopicId = topicId, UserId = u.Id, AddedById = me, AddedAt = now });

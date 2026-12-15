@@ -59,7 +59,7 @@ public sealed record HubTopicListItemDto(
     DateTime? DueDate, DateTime? SolvedAt, HubPersonDto CreatedBy, IReadOnlyList<HubPersonDto> People,
     int DepartmentCount, int Replies, bool Unread, bool WaitingForMe, bool MeLate,
     IReadOnlyList<string> WaitingFor, IReadOnlyList<string> LateFor, string? LastAuthor, string? LastPreview,
-    bool Overdue = false, int Requests = 0);
+    bool Overdue = false, int Requests = 0, IReadOnlyList<string>? Files = null);
 
 public sealed record HubCountsDto(int Mine, int New, int Ongoing, int Solved);
 

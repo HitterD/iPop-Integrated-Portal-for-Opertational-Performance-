@@ -14,6 +14,17 @@ window.ipopHub = (() => {
       ipop.mailImages.hydrate(null, st.base, st.token);
   }
 
+  // A menu that would hide under the composer opens upward instead.
+  function fitPopovers() {
+    if (!st) return;
+    const comp = st.root.querySelector('.hb-comp');
+    const limit = comp ? comp.getBoundingClientRect().top : innerHeight;
+    st.root.querySelectorAll('#hb-scroll .hb-pop:not([data-hb-fit])').forEach(p => {
+      p.setAttribute('data-hb-fit', '1');
+      if (p.getBoundingClientRect().bottom > limit - 6) p.classList.add('hb-up');
+    });
+  }
+
   function attention() {
     if (!st) return;
     const now = document.visibilityState === 'visible' && document.hasFocus();
@@ -73,6 +84,7 @@ window.ipopHub = (() => {
         requestAnimationFrame(() => {
           queued = false;
           hydrate();
+          fitPopovers();
           const res = st && st.root.querySelector('#hb-res');
           if (st && res !== st.watched) watchResolution();
         });

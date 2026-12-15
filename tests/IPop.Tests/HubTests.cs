@@ -247,6 +247,7 @@ public class HubTests
         var t = (await w.Hub.PostAsync(w.Rina.Id, topic.Id, new CreateHubPostRequest("Dedi, can you check stock?", null, w.Dedi.Id, [file.Id]), default)).Value!;
         var post = t.Posts.Last().Id;
         Assert.Single(t.Files);
+        Assert.Equal(["a.pdf"], (await w.Hub.ListAsync(w.Dedi.Id, "all", null, default)).Topics.Single().Files!);
         await w.Hub.ReactAsync(w.Dedi.Id, topic.Id, post, "👀", default);
         Assert.Equal("forbidden", (await w.Hub.DeletePostAsync(w.Dedi.Id, topic.Id, post, default)).Error);
 
@@ -259,6 +260,7 @@ public class HubTests
         Assert.Equal(0, await w.Hub.WaitingCountAsync(w.Dedi.Id, default));
         var row = (await w.Hub.ListAsync(w.Rina.Id, "all", null, default)).Topics.Single();
         Assert.Equal(0, row.Replies);
+        Assert.Empty(row.Files!);                                               // and from the file search
         Assert.Equal("invalid", (await w.Hub.NoteAsync(w.Dedi.Id, topic.Id, post, default)).Error);
     }
 

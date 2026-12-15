@@ -112,7 +112,8 @@
                 var w = q.Trim();
                 rows = rows.Where(t => t.Title.Contains(w, StringComparison.OrdinalIgnoreCase)
                     || t.People.Any(p => p.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || (p.Department ?? "").Contains(w, StringComparison.OrdinalIgnoreCase))
-                    || (t.LastPreview ?? "").Contains(w, StringComparison.OrdinalIgnoreCase));
+                    || (t.LastPreview ?? "").Contains(w, StringComparison.OrdinalIgnoreCase)
+                    || (t.Files ?? []).Any(f => f.Contains(w, StringComparison.OrdinalIgnoreCase)));
             }
             return rows;
         }

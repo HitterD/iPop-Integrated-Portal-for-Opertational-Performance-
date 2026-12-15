@@ -35,6 +35,12 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
         var requests = await db.HubAccessRequests.AsNoTracking().Where(r => ids.Contains(r.TopicId) && r.Decision == null)
             .GroupBy(r => r.TopicId).Select(g => new { g.Key, N = g.Count() }).ToListAsync(ct);
         var people = await core.PeopleAsync(members.Select(m => m.UserId), ct);
+        // File names, so "Search topics, people or files" finds them (posted files only).
+        var fileNames = await (from l in db.HubAttachments.AsNoTracking()
+                               join p in db.HubPosts.AsNoTracking() on l.PostId equals p.Id
+                               join a in db.Attachments.AsNoTracking() on l.AttachmentId equals a.Id
+                               where ids.Contains(l.TopicId) && p.DeletedAt == null && a.DeletedAt == null
+                               select new { l.TopicId, a.FileName }).ToListAsync(ct);
         var today = DateTime.UtcNow.Date;
 
         var rows = new List<HubTopicListItemDto>();
@@ -58,7 +64,8 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
                 last?.AuthorId is { } la && people.TryGetValue(la, out var lp) ? PersonName.Short(lp.Name) : null,
                 last is null ? null : HubCore.Preview(last.Body),
                 t.SolvedAt == null && t.DueDate is { } due && due.Date < today,
-                requests.FirstOrDefault(r => r.Key == t.Id)?.N ?? 0));
+                requests.FirstOrDefault(r => r.Key == t.Id)?.N ?? 0,
+                fileNames.Where(f => f.TopicId == t.Id).Select(f => f.FileName).ToList()));
         }
 
         bool ForMe(HubTopicListItemDto r) => r.Status != HubStatus.Solved && (r.WaitingForMe || r.Unread || r.CreatedBy.Id == me || r.Requests > 0);
