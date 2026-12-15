@@ -3,6 +3,7 @@
 // BIGIS 66: PR #22 changed ipop.js but kept ?v=20261214-b50; the browser ran the OLD ipop.js with the NEW
 // mail-attach.js ("ipop.mailSplitDrop is not a function"), and dropping a file silently did nothing.
 //
+// Files the Blazor app imports as ES modules from C# ("./js/files.js?v=…" in .cs/.razor) are pinned the same way.
 // tests/asset-versions.json pins [?v=, content hash] per asset. Change an asset => bump its ?v= in index.html,
 // then `node tests/asset-versions.test.cjs --update`. The update refuses while a changed asset keeps its ?v=.
 const test = require('node:test');
@@ -25,7 +26,28 @@ function current() {
     if (TEXT.test(m[1])) bytes = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
     out[m[1]] = [m[2], crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16)];
   }
+  for (const [rel, v] of dynamicImports()) {
+    const file = path.join(WWW, rel);
+    if (out[rel] || !fs.existsSync(file)) continue;
+    const bytes = Buffer.from(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'));
+    out[rel] = [v, crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16)];
+  }
   return out;
+}
+
+// "./js/files-fast.js?v=20261217-review" inside a C# or Razor string: a module loaded with import() by JS interop.
+function dynamicImports() {
+  const found = new Map();
+  const walk = dir => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { if (!['bin', 'obj', 'wwwroot', 'node_modules'].includes(e.name)) walk(path.join(dir, e.name)); continue; }
+      if (!/\.(cs|razor)$/i.test(e.name)) continue;
+      const text = fs.readFileSync(path.join(dir, e.name), 'utf8');
+      for (const m of text.matchAll(/"\.\/(js\/[^"?]+)\?v=([^"]+)"/g)) if (!found.has(m[1])) found.set(m[1], m[2]);
+    }
+  };
+  walk(path.join(__dirname, '../src/IPop.Web'));
+  return found;
 }
 
 function problems(now, pinned) {
@@ -54,6 +76,12 @@ if (process.argv.includes('--update')) {
 test('every asset loaded with ?v= has a new ?v= when its content changed', () => {
   const pinned = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   assert.deepEqual(problems(current(), pinned), [], 'run: node tests/asset-versions.test.cjs --update (after bumping ?v=)');
+});
+
+test('modules imported from C# are covered by the guard', () => {
+  const found = dynamicImports();
+  assert.ok(found.has('js/files-fast.js'), 'FileState imports files-fast.js with a ?v=');
+  assert.ok(Object.keys(current()).includes('js/files-fast.js'));
 });
 
 test('the guard notices a changed asset that kept its ?v=', () => {

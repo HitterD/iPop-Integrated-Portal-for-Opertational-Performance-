@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using IPop.Application.Files;
 using IPop.Infrastructure.Files;
+using Microsoft.Extensions.Hosting;
 
 namespace IPop.Api.Endpoints;
 
@@ -54,25 +55,83 @@ internal static class FileBulkZip
         catch { TryDelete(zipPath); throw; }
     }
 
+    /// <summary>The refusal to give when no zip can be built now, in words the page can show.</summary>
+    internal static IResult Refusal(ZipAdmission why) => why switch
+    {
+        ZipAdmission.UserBusy => Results.Json(new { code = "zip_busy", message = "A zip is already being prepared for you. Wait for it to finish, then try again." }, statusCode: 429),
+        ZipAdmission.ServerBusy => Results.Json(new { code = "zip_busy", message = "Other zip downloads are being prepared. Try again in a minute." }, statusCode: 503),
+        _ => Results.Json(new { code = "zip_no_space", message = "The server is holding other zip downloads right now. Try again in a few minutes." }, statusCode: 503),
+    };
+
+    /// <summary>Deletes <c>ipop-bulk-*.zip</c> files in <paramref name="folder"/> older than <paramref name="olderThan"/> (startup: all of them).</summary>
+    internal static void DeleteOrphans(string folder, TimeSpan olderThan)
+    {
+        try
+        {
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("ipop-bulk-*.zip"))
+                if (DateTime.UtcNow - f.LastWriteTimeUtc >= olderThan) TryDelete(f.FullName);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     internal static void TryDelete(string path)
     {
         try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }
 
-/// <summary>Finished zips waiting for their one download. Expired files are deleted; each person keeps at most two.</summary>
-public sealed class BulkZipStore(Func<DateTime>? clock = null)
+public enum ZipAdmission { Ok, UserBusy, ServerBusy, OutOfSpace }
+
+/// <summary>
+/// Finished zips waiting for their one download, and the limits that keep them from filling the disk (PR #35 re-review):
+/// one build per person at a time, a few at once on the whole API, and a byte budget over the zips waiting plus the room
+/// every running build may still take. Expired zips are deleted; each person keeps at most two.
+/// </summary>
+public sealed class BulkZipStore(Func<DateTime>? clock = null, long diskBudget = BulkZipStore.DefaultDiskBudget, int maxBuilds = BulkZipStore.DefaultMaxBuilds)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+    public const long DefaultDiskBudget = 3L * 1024 * 1024 * 1024;
+    public const int DefaultMaxBuilds = 3;
     private const int PerUser = 2;
+    /// <summary>A zip file older than this that the store does not know is an orphan (a crash or restart left it).</summary>
+    private static readonly TimeSpan OrphanAge = TimeSpan.FromHours(1);
 
     private readonly Func<DateTime> _now = clock ?? (() => DateTime.UtcNow);
     private readonly ConcurrentDictionary<string, Entry> _entries = new();
+    private readonly HashSet<Guid> _building = [];
+    private readonly object _gate = new();
 
-    private sealed record Entry(Guid User, string Path, string Name, DateTime Expires, long Seq);
+    private sealed record Entry(Guid User, string Path, string Name, DateTime Expires, long Seq, long Bytes);
     private long _seq;
 
     public int Count => _entries.Count;
+    public long PendingBytes => _entries.Values.Sum(e => e.Bytes);
+
+    /// <summary>A running build's claim on a build place and on disk room. Dispose it when the build is over.</summary>
+    public sealed class BuildSlot(BulkZipStore owner, Guid user) : IDisposable
+    {
+        private int _done;
+        public void Dispose() { if (Interlocked.Exchange(ref _done, 1) == 0) owner.End(user); }
+    }
+
+    /// <summary>A place to build a zip, or why not: this person already has one running, the API is busy, or the disk budget is spent.</summary>
+    public BuildSlot? TryBegin(Guid user, out ZipAdmission why)
+    {
+        Sweep();
+        lock (_gate)
+        {
+            if (_building.Contains(user)) { why = ZipAdmission.UserBusy; return null; }
+            if (_building.Count >= maxBuilds) { why = ZipAdmission.ServerBusy; return null; }
+            // Every running build may grow to the zip limit, and so may this one.
+            if (PendingBytes + (_building.Count + 1) * FileBulkZip.MaxBytes > diskBudget) { why = ZipAdmission.OutOfSpace; return null; }
+            _building.Add(user);
+            why = ZipAdmission.Ok;
+            return new BuildSlot(this, user);
+        }
+    }
+
+    private void End(Guid user) { lock (_gate) _building.Remove(user); }
 
     public string Add(Guid user, string zipPath, string name)
     {
@@ -81,8 +140,17 @@ public sealed class BulkZipStore(Func<DateTime>? clock = null)
         foreach (var old in _entries.Where(p => p.Value.User == user).OrderByDescending(p => p.Value.Seq).Skip(PerUser - 1).ToList())
             if (_entries.TryRemove(old.Key, out var e)) FileBulkZip.TryDelete(e.Path);
         var id = Guid.NewGuid().ToString("N");
-        _entries[id] = new Entry(user, zipPath, name, _now() + Lifetime, Interlocked.Increment(ref _seq));
+        long bytes = 0;
+        try { bytes = new FileInfo(zipPath).Length; } catch (IOException) { }
+        _entries[id] = new Entry(user, zipPath, name, _now() + Lifetime, Interlocked.Increment(ref _seq), bytes);
         return id;
+    }
+
+    /// <summary>The name and size of a waiting zip, without taking it (what a HEAD request asks for).</summary>
+    public (string Name, long Bytes)? Peek(Guid user, string id)
+    {
+        Sweep();
+        return _entries.TryGetValue(id, out var e) && e.User == user ? (e.Name, e.Bytes) : null;
     }
 
     /// <summary>The zip for its owner, once: it is deleted when the response has been sent.</summary>
@@ -97,10 +165,33 @@ public sealed class BulkZipStore(Func<DateTime>? clock = null)
         catch (IOException) { return null; }
     }
 
-    private void Sweep()
+    /// <summary>Deletes expired zips, and (with <paramref name="folder"/>) <c>ipop-bulk-*.zip</c> files nobody is waiting for.</summary>
+    public void Sweep(string? folder = null)
     {
         var now = _now();
         foreach (var (id, e) in _entries)
             if (e.Expires <= now && _entries.TryRemove(id, out _)) FileBulkZip.TryDelete(e.Path);
+        if (folder is null) return;
+        try
+        {
+            var known = _entries.Values.Select(e => e.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("ipop-bulk-*.zip"))
+                if (!known.Contains(f.FullName) && now - f.LastWriteTimeUtc > OrphanAge) FileBulkZip.TryDelete(f.FullName);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>Removes zips left behind by a crash or restart (at startup, when nothing can be waiting for them) and expired ones, every few minutes.</summary>
+public sealed class BulkZipSweeper(BulkZipStore store) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        // At startup the store is empty, so every ipop-bulk file in the temp folder is an orphan whatever its age.
+        FileBulkZip.DeleteOrphans(Path.GetTempPath(), TimeSpan.Zero);
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+        try { while (await timer.WaitForNextTickAsync(stoppingToken)) store.Sweep(Path.GetTempPath()); }
+        catch (OperationCanceledException) { }
     }
 }

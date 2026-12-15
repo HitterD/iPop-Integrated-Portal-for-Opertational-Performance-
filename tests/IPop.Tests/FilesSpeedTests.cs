@@ -547,4 +547,70 @@ public class FilesSpeedTests
         for (var i = 0; i < 120; i++) cache.Set(Alice, "spj", $"/s/{i}", 0, 3000, big, cache.Generation);
         Assert.True(cache.Count * 3000 <= 150_000 + 3000, $"{cache.Count} pages of 3000 rows kept");
     }
+
+    // ── PR #35 re-review: zip disk limits ───────────────────────────────────
+
+    [Fact]
+    public void Zip_builds_are_limited_per_person_in_total_and_by_disk_budget()
+    {
+        var store = new BulkZipStore(maxBuilds: 2, diskBudget: 3L * FileBulkZip.MaxBytes);
+        var carol = Guid.NewGuid();
+        using var a = store.TryBegin(Alice, out var why);
+        Assert.NotNull(a);
+        Assert.Null(store.TryBegin(Alice, out why));
+        Assert.Equal(ZipAdmission.UserBusy, why);                 // a second build for the same person at once
+        using var b = store.TryBegin(Bob, out why);
+        Assert.NotNull(b);
+        Assert.Null(store.TryBegin(carol, out why));
+        Assert.Equal(ZipAdmission.ServerBusy, why);               // only two at a time on the API
+        a!.Dispose();
+        using var again = store.TryBegin(Alice, out why);         // a finished build frees its place (dispose twice is harmless)
+        a.Dispose();
+        Assert.NotNull(again);
+        Assert.Equal(StatusOf(FileBulkZip.Refusal(ZipAdmission.UserBusy)), 429);
+        Assert.Equal(StatusOf(FileBulkZip.Refusal(ZipAdmission.OutOfSpace)), 503);
+
+        // Disk budget: zips waiting count against it, each running build is assumed to reach the limit.
+        var tight = new BulkZipStore(maxBuilds: 5, diskBudget: 2L * FileBulkZip.MaxBytes);
+        var big = Path.Combine(Path.GetTempPath(), "ipop-test-" + Guid.NewGuid().ToString("N") + ".zip");
+        using (var f = File.Create(big)) f.SetLength(FileBulkZip.MaxBytes / 2);
+        tight.Add(Alice, big, "big.zip");
+        using var first = tight.TryBegin(Bob, out why);           // 0.5 + 1 build x 1 = 1.5 of 2 units
+        Assert.NotNull(first);
+        Assert.Null(tight.TryBegin(carol, out why));              // 0.5 + 2 x 1 = 2.5 > 2
+        Assert.Equal(ZipAdmission.OutOfSpace, why);
+        tight.Take(Alice, tight.Add(Alice, big, "again.zip"))?.Stream.Dispose();
+    }
+
+    private static int StatusOf(IResult r) => ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)r).StatusCode ?? 200;
+
+    [Fact]
+    public void A_head_request_does_not_use_up_the_zip_and_orphans_are_swept()
+    {
+        var now = new DateTime(2026, 12, 16, 8, 0, 0, DateTimeKind.Utc);
+        var store = new BulkZipStore(() => now);
+        var dir = Path.Combine(Path.GetTempPath(), "ipop-sweep-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var kept = Path.Combine(dir, "ipop-bulk-kept.zip"); File.WriteAllText(kept, "12345");
+            var id = store.Add(Alice, kept, "k.zip");
+            Assert.Equal(("k.zip", 5L), store.Peek(Alice, id));       // HEAD: name and size, zip stays
+            Assert.Equal(("k.zip", 5L), store.Peek(Alice, id));
+            Assert.Null(store.Peek(Bob, id));
+
+            var orphan = Path.Combine(dir, "ipop-bulk-orphan.zip"); File.WriteAllText(orphan, "x");
+            var unrelated = Path.Combine(dir, "report.zip"); File.WriteAllText(unrelated, "x");
+            File.SetLastWriteTimeUtc(orphan, now.AddHours(-2)); File.SetLastWriteTimeUtc(kept, now.AddHours(-2));
+            store.Sweep(dir);
+            Assert.False(File.Exists(orphan), "left by a crash or restart");
+            Assert.True(File.Exists(kept), "a zip somebody is waiting for stays");
+            Assert.True(File.Exists(unrelated));
+
+            now = now.AddMinutes(11);
+            store.Sweep(dir);
+            Assert.False(File.Exists(kept), "expired and never claimed");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

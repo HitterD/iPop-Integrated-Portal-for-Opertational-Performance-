@@ -83,6 +83,9 @@ public static class FileTicketEndpoints
             if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
                 return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
             var server = req.Server.Trim();
+            // One build per person, a few on the whole API, and a disk budget: parallel 500 MB builds must not fill the disk.
+            using var slot = store.TryBegin(userId.Value, out var why);
+            if (slot is null) return FileBulkZip.Refusal(why);
             var (error, zipPath, added) = await FileBulkZip.BuildToFileAsync(svc, userId.Value, server, req.Paths, ct);
             if (error is not null) return error;
             var name = $"ipop_{server}_{DateTime.UtcNow:yyyyMMdd-HHmm}.zip";
@@ -104,6 +107,15 @@ public static class FileTicketEndpoints
             {
                 http.Response.Headers["X-Content-Type-Options"] = "nosniff";
                 http.Response.Headers["Referrer-Policy"] = "no-referrer";
+                // A download manager or link scanner may send HEAD first: answer it without using up the zip.
+                if (HttpMethods.IsHead(http.Request.Method))
+                {
+                    if (zips.Peek(grant.UserId, grant.Path) is not var (peekName, peekBytes)) return Results.Json(new { code = "gone", message = "This download is no longer available. Start it again." }, statusCode: 410);
+                    http.Response.Headers.ContentDisposition = Disposition("attachment", peekName);
+                    http.Response.ContentType = "application/zip";
+                    http.Response.ContentLength = peekBytes;
+                    return Results.Ok();
+                }
                 if (zips.Take(grant.UserId, grant.Path) is not var (zip, zipName)) return Results.Json(new { code = "gone", message = "This download is no longer available. Start it again." }, statusCode: 410);
                 http.Response.Headers.ContentDisposition = Disposition("attachment", zipName);
                 return Results.File(zip, "application/zip");

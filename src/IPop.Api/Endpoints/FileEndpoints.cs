@@ -482,12 +482,15 @@ public static class FileEndpoints
         });
 
         // ── Bulk Download (Streamed Zip) ───────────────────────────────────────
-        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, BulkZipStore zips, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
                 return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
+
+            using var slot = zips.TryBegin(userId.Value, out var why);   // same limits as the ticket flow
+            if (slot is null) return FileBulkZip.Refusal(why);
 
             // Spool to a temp file (deleted on close) rather than a MemoryStream: the archive
             // never sits in API memory, and the total is capped so one request can't fill the disk.
