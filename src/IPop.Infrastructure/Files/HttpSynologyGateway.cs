@@ -88,7 +88,7 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
             var shares = await ListSharesAsync(server, sid, ct);
             return shares.Select(p => new SynoItem(p.TrimStart('/'), p, true, 0, 0)).ToList();
         }
-        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional=[\"real_path\",\"size\",\"time\"]";
+        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional={ListAdditional}";
         using var res = await GetShortAsync(url, ct);
         var json = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)

@@ -17,6 +17,9 @@ public static class FileEndpoints
     {
         var g = app.MapGroup("/api/files").RequireAuthorization().RequirePermission("files.read");
         g.AddEndpointFilter(FileErrors.TransportFilter);
+        g.AddEndpointFilter(FilePageEndpoints.InvalidateAfterWrite);
+        FilePageEndpoints.Map(g);
+        app.MapFileTickets();
 
         g.MapGet("/servers", () => Results.Ok(new[]
         {
@@ -122,11 +125,14 @@ public static class FileEndpoints
             catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        g.MapGet("/download", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        // mtime + size (from the listing the page already holds) key the ETag: a file that did not change answers 304
+        // without a NAS call, so reopening a spreadsheet no longer downloads it again (audit item 62, F-7).
+        g.MapGet("/download", async (string server, string path, long? mtime, long? size, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { code = "path_required" });
+            if (FileHttpCache.NotModified(http, mtime, size)) return Results.StatusCode(StatusCodes.Status304NotModified);
             try
             {
                 var stream = await svc.DownloadAsync(userId.Value, server, path.Trim(), ct);
@@ -548,11 +554,22 @@ public static class FileEndpoints
     // Matches the page's 100 MB per-file limit, plus room for the multipart envelope.
     private const long MaxUploadRequestBytes = 100L * 1024 * 1024 + 1024 * 1024;
 
-    internal static async Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct)
+    /// <summary>
+    /// The audit line is queued and saved in a batch a moment later (audit item 62, F-3): it never sits in the request's
+    /// own path. Who, what and when are read here, while the request still exists. The parameters stay for the callers.
+    /// </summary>
+    internal static Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct)
     {
-        db.AuditLogs.Add(new AuditLog { ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path, IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow });
-        await db.SaveChangesAsync(ct);
+        QueueAudit(http, action, path);
+        return Task.CompletedTask;
     }
+
+    internal static void QueueAudit(HttpContext http, string action, string path) =>
+        http.RequestServices.GetRequiredService<FileAuditQueue>().Enqueue(new AuditLog
+        {
+            ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path,
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow,
+        });
 
     public record CredentialRequest(string Server, string Username, string Password);
     /// <summary><c>Servers</c>: only these sites (null = all four).</summary>

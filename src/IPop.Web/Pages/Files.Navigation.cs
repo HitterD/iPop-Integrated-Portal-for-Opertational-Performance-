@@ -36,8 +36,12 @@ public partial class Files
         // Capture at start and compare after EVERY await — a superseded continuation
         // must write nothing, or the listing can show folder A while currentPath is B
         // (and OnUpload then posts files into B while the user is looking at A).
+        // The load counter also retires an older Reload of the SAME folder (refresh while paging).
         var pathAtStart = currentPath;
         var serverAtStart = server;
+        var gen = ++_loadGen;
+        _paging = false;
+        bool Superseded() => _disposed || pathAtStart != currentPath || serverAtStart != server || gen != _loadGen;
         loadError = null;
         loadErrorDetail = null;
 
@@ -50,6 +54,7 @@ public partial class Files
 
         // The site root lists shares; the Recycle Bin at "/" is a real listing (every share's bin).
         var sharesOnly = currentPath == "/" && !isRecycleBin;
+        var pagedFolder = !sharesOnly && !isRecycleBin;
         if (!bypassCache)
         {
             if (sharesOnly)
@@ -69,6 +74,10 @@ public partial class Files
             }
         }
 
+        // Not in memory (a reload, a new tab): the copy kept in the browser answers while the network catches up (F-2).
+        var persistedTask = !bypassCache && pagedFolder && !hasCachedData
+            ? FileStateService.LoadPersistedAsync(JS, server, currentPath) : null;
+
         if (hasCachedData)
         {
             loading = false;
@@ -83,10 +92,19 @@ public partial class Files
 
         try
         {
-            // The credential check, share list and folder listing go out together: awaiting the
-            // credential first put a whole round trip in front of every folder open. A missing
-            // credential makes the listing 401, which the credential result below explains.
-            var credTask = Auth.GetAsync<CredentialStatusDto>($"/api/files/credential?server={server}");
+            // The sign-in the page already holds says whether this site can be listed at all (F-4); only before that list
+            // has loaded does a folder open ask for it. The listing goes out together with it: awaiting the credential
+            // first put a whole round trip in front of every folder open, and a missing credential makes the
+            // listing 401, which the credential result below explains.
+            var known = KnownCredential(server);
+            if (known is { HasCredential: false } or { IsInvalid: true })
+            {
+                credential = known;
+                UpdateSiteSubtitle();
+                needsCredential = true;
+                return;
+            }
+            var credTask = known is null ? Auth.GetAsync<CredentialStatusDto>($"/api/files/credential?server={server}") : null;
 
             Task<List<string>?>? sharesTask = null;
             if (shares is null)
@@ -94,23 +112,47 @@ public partial class Files
                 sharesTask = Auth.GetAsync<List<string>>($"/api/files/shares?server={server}");
             }
 
-            Task<List<SynoItemDto>?>? itemsTask = null;
+            Task<PageResult>? firstPage = null;
+            Task<List<SynoItemDto>?>? recycleTask = null;
             if (isRecycleBin)
             {
-                itemsTask = Auth.GetAsync<List<SynoItemDto>>($"/api/files/recycle?server={server}&path={Uri.EscapeDataString(currentPath)}");
+                recycleTask = Auth.GetAsync<List<SynoItemDto>>($"/api/files/recycle?server={server}&path={Uri.EscapeDataString(currentPath)}");
             }
-            else if (currentPath != "/")
+            else if (!sharesOnly)
             {
-                itemsTask = Auth.GetAsync<List<SynoItemDto>>($"/api/files?server={server}&path={Uri.EscapeDataString(currentPath)}");
+                firstPage = FetchPageAsync(server, currentPath, 0, bypassCache);
             }
 
-            var cred = await credTask;
-            if (pathAtStart != currentPath || serverAtStart != server) return; // superseded by navigation
-            credential = cred;
-            if (cred is not null && cred.Server is { } cs) siteCreds[cs] = cred;
-            UpdateSiteSubtitle();   // from the live status, not the stored row (BIGIS #55 F)
-            if (cred is null || !cred.HasCredential) { needsCredential = true; return; }
-            if (cred.IsInvalid) { needsCredential = true; return; }   // no auto-open: the page shows the cause
+            if (persistedTask is not null)
+            {
+                var saved = await persistedTask;
+                if (Superseded()) return;
+                if (saved is not null && firstPage is { IsCompleted: false })
+                {
+                    items = saved.Items;
+                    hasCachedData = true;
+                    loading = false;
+                    isRevalidating = true;
+                    StateHasChanged();
+                    await JS.InvokeVoidAsync("ipop.icons");
+                }
+            }
+
+            if (credTask is not null)
+            {
+                var cred = await credTask;
+                if (Superseded()) return;
+                credential = cred;
+                if (cred is not null && cred.Server is { } cs) siteCreds[cs] = cred;
+                UpdateSiteSubtitle();   // from the live status, not the stored row (BIGIS #55 F)
+                if (cred is null || !cred.HasCredential) { needsCredential = true; return; }
+                if (cred.IsInvalid) { needsCredential = true; return; }   // no auto-open: the page shows the cause
+            }
+            else
+            {
+                credential = known;
+                UpdateSiteSubtitle();
+            }
             needsCredential = false;
 
             // Volume usage barely moves: once per server, not on every folder click.
@@ -122,10 +164,23 @@ public partial class Files
                 });
             }
 
+            // Rows first: the share list (sidebar) never holds the folder back.
+            if (firstPage is not null)
+            {
+                var outcome = await LoadFolderAsync(firstPage, serverAtStart, pathAtStart, hasCachedData, bypassCache, Superseded);
+                if (outcome == FolderLoad.Superseded) return;
+                if (outcome == FolderLoad.Failed && !hasCachedData)
+                {
+                    loadError = "Could not load folder.";
+                    loadErrorDetail = await RecordSiteFailureAsync(server);
+                    await RefreshCredentialAfterFailureAsync(serverAtStart);
+                }
+            }
+
             if (sharesTask is not null)
             {
                 var s = await sharesTask;
-                if (pathAtStart != currentPath || serverAtStart != server) return;
+                if (Superseded()) return;
                 if (s is not null)
                 {
                     shares = s;
@@ -141,10 +196,10 @@ public partial class Files
                     if (!hasCachedData) loadError = "Could not reach the NAS.";
                 }
             }
-            else if (itemsTask is not null)
+            else if (recycleTask is not null)
             {
-                var list = await itemsTask;
-                if (pathAtStart != currentPath || serverAtStart != server) return; // superseded
+                var list = await recycleTask;
+                if (Superseded()) return; // superseded
                 if (list is null)
                 {
                     if (!hasCachedData) { loadError = "Could not load folder."; loadErrorDetail = await RecordSiteFailureAsync(server); }
@@ -152,7 +207,6 @@ public partial class Files
                 else
                 {
                     items = list;
-                    FileStateService.SetCachedItems(server, currentPath, list);
                 }
             }
 
@@ -166,10 +220,11 @@ public partial class Files
         {
             // ipop-46 + ipop-42: guarantee the spinner clears on a throw, but a SUPERSEDED
             // continuation still writes nothing — the newer Reload owns `loading` now.
-            if (pathAtStart == currentPath && serverAtStart == server)
+            // Pages still arriving keep the spinner on: the background append clears it when the folder is complete.
+            if (!Superseded())
             {
                 loading = false;
-                isRevalidating = false;
+                if (!_paging) isRevalidating = false;
                 StateHasChanged();
                 await JS.InvokeVoidAsync("ipop.icons");
             }

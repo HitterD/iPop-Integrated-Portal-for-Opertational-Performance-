@@ -168,6 +168,6 @@
   "js/user-store.js": ["20261006-polish","deedfbf8944c0677"],
   "js/version-check.js": ["20261002-sounds","2d3ad7ec30ac536c"],
   "js/webrtc-audio.js": ["20261103-callaudit","7710e0798594f81c"],
-  "js/xls-preview.js": ["20261215-xls","5cee0dfebf8dbabc"],
+  "js/xls-preview.js": ["20261216-speed","7803b5fc637112dd"],
   "lib/qrcode/qrcode.js": ["2.0.4","79ec86f82856005b"]
 }
