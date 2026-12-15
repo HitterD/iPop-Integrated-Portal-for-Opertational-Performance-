@@ -64,12 +64,20 @@ public static partial class FilePaths
         return "/" + string.Join('/', new[] { parts[0] }.Concat(rel));
     }
 
+    /// <summary>Where DSM keeps a deleted item: "/sja/a/b.txt" goes to "/sja/#recycle/a/b.txt".</summary>
+    public static string BinPathOf(string path)
+    {
+        var p = Normalize(path);
+        var share = ShareOf(p);
+        return share + "/" + Recycle + p[share.Length..];
+    }
+
     /// <summary>"Report.xlsx" → "Report (2).xlsx"; a name already numbered moves on to the next number. Folders and dotfiles get no extension split.</summary>
     public static string UniqueName(string name, IEnumerable<string> taken, bool isDir)
     {
         var used = new HashSet<string>(taken, StringComparer.OrdinalIgnoreCase);
         if (!used.Contains(name)) return name;
-        var ext = isDir ? "" : Path.GetExtension(name);
+        var ext = isDir ? "" : ExtensionOf(name);
         var stem = name[..^ext.Length];
         if (stem.Length == 0) { stem = name; ext = ""; }
         var start = 2;
@@ -84,6 +92,12 @@ public static partial class FilePaths
             if (!used.Contains(candidate)) return candidate;
         }
     }
+
+    private static readonly string[] Compound = [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"];
+
+    /// <summary>".xlsx"; ".tar.gz" counts as one extension so "a.tar.gz" becomes "a (2).tar.gz".</summary>
+    private static string ExtensionOf(string name)
+        => Compound.FirstOrDefault(c => name.EndsWith(c, StringComparison.OrdinalIgnoreCase) && name.Length > c.Length) ?? Path.GetExtension(name);
 
     [GeneratedRegex(@"^(.*) \((\d{1,6})\)$")]
     private static partial Regex Numbered();

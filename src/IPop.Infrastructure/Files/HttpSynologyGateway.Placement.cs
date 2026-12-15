@@ -6,9 +6,10 @@ namespace IPop.Infrastructure.Files;
 // Calls the conflict, restore and Recycle Bin flows need (audit item 62, B-4/B-5/B-9).
 public partial class HttpSynologyGateway
 {
-    /// How long a request waits for a copy/move task. The browser gives up on /api/files after 90 s,
-    /// so a longer job is left running on the NAS and the caller treats it as started.
-    internal static readonly TimeSpan CopyMoveWait = TimeSpan.FromSeconds(60);
+    /// How long a request waits for a copy/move task. The browser gives up on /api/files after 90 s, so a longer job
+    /// is left running on the NAS and the call throws <see cref="StillRunning"/>: it is never reported as done.
+    public const int StillRunning = 9001;
+    internal static TimeSpan CopyMoveWait = TimeSpan.FromSeconds(60); // not readonly: a test shortens it
     private static readonly TimeSpan CopyMovePoll = TimeSpan.FromMilliseconds(400);
 
     /// <summary>A JSON list, the form DSM's own web UI sends: a name with a comma in it stays one path.</summary>
@@ -40,7 +41,8 @@ public partial class HttpSynologyGateway
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Still running on the NAS after the wait: the job continues there, the caller reloads later.
+            // The job continues on the NAS, but nobody has confirmed it finished: say so instead of "done".
+            throw new SynoException("The NAS is still working on this. It keeps going in the background: check the folder in a minute before trying again.", StillRunning);
         }
     }
 

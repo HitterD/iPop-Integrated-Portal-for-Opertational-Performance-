@@ -6,16 +6,24 @@ public enum ConflictVerb { Upload, Move, Copy, PutBack }
 public enum ConflictChoice { Skip, Replace, KeepBoth, Stop }
 
 public record ConflictSideDto(bool IsDir, long Size, long Mtime, int? Items);
-/// <summary>GET-side shape of /api/files/conflicts: an incoming item whose name is already taken in <c>DestDir</c>.</summary>
+/// <summary>
+/// Shape of /api/files/conflicts: an incoming item whose name is already taken in <c>DestDir</c>. <c>RecycleBin</c> is true only when
+/// the server proved that deleting there lands in the share's Recycle Bin, so "Replace" can be undone.
+/// </summary>
 public record ConflictDto(string Path, string Name, string DestDir, string ExistingName, string KeepBothName,
-    ConflictSideDto Incoming, ConflictSideDto Existing, bool RecycleBin, bool Self);
+    ConflictSideDto Incoming, ConflictSideDto Existing, bool RecycleBin, bool Self, bool InsideExisting = false)
+{
+    /// <summary>"Replace" is not offered: it would delete the incoming item itself (a copy into its own folder, or into a folder that contains it).</summary>
+    public bool CannotReplace => Self || InsideExisting;
+}
 public record ConflictsResponse(List<ConflictDto>? Conflicts);
 
 public sealed record ConflictPrompt(ConflictVerb Verb, ConflictDto Conflict, int ItemCount, int Index, int OfTotal, string DestLabel);
-public sealed record ConflictDecision(ConflictChoice Choice, bool ApplyToRest);
+/// <summary><c>ConfirmedNoBin</c>: for Replace on a share whose Recycle Bin could not be confirmed, the user agreed that the old copy is gone for good.</summary>
+public sealed record ConflictDecision(ConflictChoice Choice, bool ApplyToRest, bool ConfirmedNoBin = false);
 
 /// <summary>Items that go to one folder in one request. <c>DestDir</c> is null for a put-back (each item has its own folder).</summary>
-public sealed record PlacementBatch(string? DestDir, List<string> Paths, List<string> Replace, List<string> KeepBoth);
+public sealed record PlacementBatch(string? DestDir, List<string> Paths, List<string> Replace, List<string> KeepBoth, List<string> ReplaceWithoutBin);
 
 /// <summary>What to send to the API once every clash is decided. <c>Stopped</c>: the user cancelled, nothing may happen.</summary>
 public sealed class PlacementPlan
@@ -39,6 +47,7 @@ public sealed class FileConflictFlow(
     Func<ConflictPrompt, Task<ConflictDecision>> ask)
 {
     private ConflictChoice? _all;
+    private bool _noBinOk; // the user confirmed "replace for good" together with "do the same for the rest"
     private int _asked, _total;
 
     /// <param name="paths">Source paths. <paramref name="destDir"/> is null for a put-back (each item goes to its own old folder).</param>
@@ -55,21 +64,26 @@ public sealed class FileConflictFlow(
             ?? throw new InvalidOperationException("The conflict check did not answer.");
         _total += conflicts.Count;
         var byPath = conflicts.ToDictionary(c => c.Path, StringComparer.Ordinal);
-        var batch = new PlacementBatch(destDir, [], [], []);
+        var batch = new PlacementBatch(destDir, [], [], [], []);
         plan.Batches.Add(batch);
         foreach (var path in paths)
         {
             if (!byPath.TryGetValue(path, out var c)) { batch.Paths.Add(path); continue; }
             var choice = _all;
+            var merge = c.Incoming.IsDir && c.Existing.IsDir;
+            // A remembered Replace never reaches a share whose Recycle Bin is unconfirmed without a fresh yes.
+            if (choice == ConflictChoice.Replace && !c.RecycleBin && !merge && !c.CannotReplace && !_noBinOk) choice = null;
+            var confirmedNoBin = _noBinOk;
             if (choice is null)
             {
                 _asked++;
                 var d = await ask(new ConflictPrompt(verb, c, itemCount, _asked, Math.Max(_total, _asked), destLabel));
                 if (d.Choice == ConflictChoice.Stop) return false;
                 choice = d.Choice;
-                if (d.ApplyToRest) _all = choice;
+                confirmedNoBin = d.ConfirmedNoBin;
+                if (d.ApplyToRest) { _all = choice; _noBinOk = d.ConfirmedNoBin; }
             }
-            if (choice == ConflictChoice.Replace && c.Self) choice = ConflictChoice.KeepBoth; // never replace an item with itself
+            if (choice == ConflictChoice.Replace && c.CannotReplace) choice = ConflictChoice.KeepBoth; // never replace an item with itself or its own folder
             switch (choice)
             {
                 case ConflictChoice.Skip: plan.Skipped++; break;
@@ -82,7 +96,10 @@ public sealed class FileConflictFlow(
                         return false;
                     plan.CleanupEmpty.Add(path);
                     break;
-                default: batch.Paths.Add(path); batch.Replace.Add(path); break;
+                default:
+                    batch.Paths.Add(path); batch.Replace.Add(path);
+                    if (!c.RecycleBin && confirmedNoBin) batch.ReplaceWithoutBin.Add(path);
+                    break;
             }
         }
         return true;
@@ -98,21 +115,25 @@ public sealed class FileConflictFlow(
         var found = await checkNames(names) ?? throw new InvalidOperationException("The conflict check did not answer.");
         var modes = Enumerable.Repeat("send", names.Count).ToArray();
         ConflictChoice? all = null;
+        var noBinOk = false;
         var asked = 0;
         for (var i = 0; i < names.Count; i++)
         {
             var c = found.FirstOrDefault(x => x.Name.Equals(System.IO.Path.GetFileName(names[i]), StringComparison.OrdinalIgnoreCase));
             if (c is null) continue;
             var choice = all;
+            if (choice == ConflictChoice.Replace && !c.RecycleBin && !noBinOk) choice = null;
+            var confirmedNoBin = noBinOk;
             if (choice is null)
             {
                 var withMine = c with { Incoming = new ConflictSideDto(false, sizes[i], modified[i] / 1000, null) }; // JS gives milliseconds
                 var d = await ask(new ConflictPrompt(ConflictVerb.Upload, withMine, names.Count, ++asked, found.Count, destLabel));
                 if (d.Choice == ConflictChoice.Stop) return null;
                 choice = d.Choice;
-                if (d.ApplyToRest) all = choice;
+                confirmedNoBin = d.ConfirmedNoBin;
+                if (d.ApplyToRest) { all = choice; noBinOk = d.ConfirmedNoBin; }
             }
-            modes[i] = choice switch { ConflictChoice.Skip => "skip", ConflictChoice.Replace => "replace", _ => "keep" };
+            modes[i] = choice switch { ConflictChoice.Skip => "skip", ConflictChoice.Replace => c.RecycleBin ? "replace" : confirmedNoBin ? "replace-nobin" : "keep", _ => "keep" };
         }
         return modes;
     }

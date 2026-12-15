@@ -97,4 +97,19 @@ public class SynologyPlacementGatewayTests
         Assert.Contains("method=delete", h.Urls[0]);
         Assert.Contains("path=[\"/sja/#recycle/a\",\"/sja/#recycle/b,c\"]", h.Urls[0]);
     }
+
+    [Fact]
+    public async Task Copy_move_that_outlives_the_wait_throws_instead_of_reporting_done()
+    {
+        var h = new Handler((_, url) => url.Contains("method=start") ? """{"success":true,"data":{"taskid":"T1"}}""" : """{"success":true,"data":{"finished":false}}""");
+        var old = HttpSynologyGateway.CopyMoveWait;
+        HttpSynologyGateway.CopyMoveWait = TimeSpan.FromMilliseconds(600);
+        try
+        {
+            var ex = await Assert.ThrowsAsync<SynoException>(() =>
+                Gateway(h).CopyMoveAndWaitAsync("spj", "sid", ["/sja/a"], "/sja/out", removeSrc: true, overwrite: false, default));
+            Assert.Equal(HttpSynologyGateway.StillRunning, ex.Code);
+        }
+        finally { HttpSynologyGateway.CopyMoveWait = old; }
+    }
 }

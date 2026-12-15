@@ -131,7 +131,7 @@ public class FileConflictFlowTests
         Assert.Equal("Stop upload", ConflictText.Stop(p.Verb));
 
         var noBin = p with { Conflict = p.Conflict with { RecycleBin = false } };
-        Assert.Contains("no Recycle Bin", ConflictText.Replace(noBin));
+        Assert.Contains("could not be confirmed", ConflictText.Replace(noBin));
 
         var folder = new ConflictPrompt(ConflictVerb.Move, Clash("/s/in/Evidence Q4", "/s/a", Dir(31), Dir(12)), 4, 1, 1, "Archive 2025");
         Assert.Equal("A folder “Evidence Q4” is already in Archive 2025", ConflictText.Title(folder));
@@ -142,6 +142,51 @@ public class FileConflictFlowTests
         Assert.Equal("“a.xlsx” is already in its old folder", ConflictText.Title(back));
         Assert.Equal("It stays in the Recycle Bin.", ConflictText.Skip(back));
         Assert.Equal("Cancel", ConflictText.Stop(back.Verb));
+    }
+
+    [Fact]
+    public async Task Replace_on_a_share_without_a_confirmed_bin_is_sent_with_the_users_explicit_yes_only()
+    {
+        var asked = new List<ConflictPrompt>();
+        var flow = Flow((_, _) => [Clash("/s/in/a.txt", "/s/out", bin: false)], asked, _ => new(ConflictChoice.Replace, false, ConfirmedNoBin: true));
+        var plan = await flow.PlanAsync(ConflictVerb.Move, ["/s/in/a.txt"], "/s/out", "out");
+        Assert.Equal(["/s/in/a.txt"], plan.Batches.Single().ReplaceWithoutBin);
+
+        // With a confirmed bin no extra yes is needed or sent.
+        var withBin = Flow((_, _) => [Clash("/s/in/a.txt", "/s/out", bin: true)], [], _ => new(ConflictChoice.Replace, false));
+        Assert.Empty((await withBin.PlanAsync(ConflictVerb.Move, ["/s/in/a.txt"], "/s/out", "out")).Batches.Single().ReplaceWithoutBin);
+    }
+
+    [Fact]
+    public async Task A_remembered_replace_asks_again_before_it_reaches_a_share_without_a_confirmed_bin()
+    {
+        var asked = new List<ConflictPrompt>();
+        // First conflict has a bin and the user ticks "do the same"; the second share's bin is unconfirmed.
+        var flow = Flow((_, _) => [Clash("/s/in/a.txt", "/s/out", bin: true), Clash("/s/in/b.txt", "/s/out", bin: false)], asked,
+            p => new(ConflictChoice.Replace, ApplyToRest: p.Conflict.Name == "a.txt"));
+
+        var plan = await flow.PlanAsync(ConflictVerb.Move, ["/s/in/a.txt", "/s/in/b.txt"], "/s/out", "out");
+
+        Assert.Equal(2, asked.Count); // b.txt was not replaced silently on the strength of the first answer
+        Assert.Empty(plan.Batches.Single().ReplaceWithoutBin); // and a plain Replace answer carries no confirmation
+    }
+
+    [Fact]
+    public async Task Replace_is_turned_into_keep_both_when_the_existing_item_contains_the_incoming_one()
+    {
+        var flow = Flow((_, _) => [Clash("/s/x/b/b", "/s/x") with { InsideExisting = true }], [], _ => new(ConflictChoice.Replace, false));
+        var b = (await flow.PlanAsync(ConflictVerb.Move, ["/s/x/b/b"], "/s/x", "x")).Batches.Single();
+        Assert.Empty(b.Replace);
+        Assert.Equal(["/s/x/b/b"], b.KeepBoth);
+    }
+
+    [Fact]
+    public async Task Upload_replace_without_a_confirmed_bin_is_sent_as_replace_nobin_only_after_the_yes()
+    {
+        var found = new List<ConflictDto> { Clash("a.txt", "/s/d", bin: false) };
+        var modes = await FileConflictFlow.PlanUploadAsync(["a.txt"], [1], [1], "d", _ => Task.FromResult<List<ConflictDto>?>(found),
+            _ => Task.FromResult(new ConflictDecision(ConflictChoice.Replace, false, ConfirmedNoBin: true)));
+        Assert.Equal(["replace-nobin"], modes);
     }
 
     // ── The dialogs as rendered ────────────────────────────────────────────────
@@ -185,6 +230,36 @@ public class FileConflictFlowTests
         var cut = ctx.Render<FileConflictDialog>(x => x.Add(c => c.Prompt, p));
         Assert.DoesNotContain(cut.FindAll("button"), b => b.TextContent.Trim() == "Replace");
         Assert.Empty(cut.FindAll("input[type=checkbox]"));
+    }
+
+    [Fact]
+    public void Replace_on_an_unconfirmed_bin_needs_a_second_click_that_says_it_is_for_good()
+    {
+        using var ctx = Ctx();
+        ConflictDecision? got = null;
+        var p = new ConflictPrompt(ConflictVerb.Move, Clash("/s/in/a.txt", "/s/out", bin: false), 1, 1, 1, "out");
+        var cut = ctx.Render<FileConflictDialog>(x => x.Add(c => c.Prompt, p).Add(c => c.OnDecision, EventCallback.Factory.Create<ConflictDecision>(this, d => got = d)));
+
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Replace").Click();
+        Assert.Null(got); // nothing yet: the user is asked to confirm
+        Assert.Contains("can't be kept", cut.Markup);
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Replace for good").Click();
+        Assert.Equal(new ConflictDecision(ConflictChoice.Replace, false, true), got);
+    }
+
+    [Fact]
+    public void Replace_with_a_confirmed_bin_answers_at_once_and_is_hidden_when_it_would_delete_the_item_itself()
+    {
+        using var ctx = Ctx();
+        ConflictDecision? got = null;
+        var p = new ConflictPrompt(ConflictVerb.Move, Clash("/s/in/a.txt", "/s/out", bin: true), 1, 1, 1, "out");
+        var cut = ctx.Render<FileConflictDialog>(x => x.Add(c => c.Prompt, p).Add(c => c.OnDecision, EventCallback.Factory.Create<ConflictDecision>(this, d => got = d)));
+        cut.FindAll("button").First(b => b.TextContent.Trim() == "Replace").Click();
+        Assert.Equal(ConflictChoice.Replace, got!.Choice);
+
+        var inside = p with { Conflict = p.Conflict with { InsideExisting = true } };
+        var cut2 = ctx.Render<FileConflictDialog>(x => x.Add(c => c.Prompt, inside));
+        Assert.DoesNotContain(cut2.FindAll("button"), b => b.TextContent.Trim() == "Replace");
     }
 
     [Fact]

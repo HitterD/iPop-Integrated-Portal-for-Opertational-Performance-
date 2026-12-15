@@ -14,7 +14,7 @@ public partial class Files
 {
     /// <summary>
     /// What js/files.js uploads: <c>Send</c> are the indexes of the files to send (skipped ones are left out) and
-    /// <c>Modes</c> says per sent file how a name that is already taken is handled ("", "replace" or "keep").
+    /// <c>Modes</c> says per sent file how a name that is already taken is handled ("", "replace", "replace-nobin" or "keep").
     /// </summary>
     public sealed record UploadPlan(string Url, string Server, string Path, int[] Send, string[] Modes);
 
@@ -85,7 +85,7 @@ public partial class Files
         uploading = true;
         StateHasChanged();
         return new UploadPlan(new Uri(Http.BaseAddress!, "/api/files/upload").ToString(), site, dir, send,
-            send.Select(i => modes[i] is "replace" or "keep" ? modes[i] : "").ToArray());
+            send.Select(i => modes[i] is "replace" or "keep" or "replace-nobin" ? modes[i] : "").ToArray());
     }
 
     private const long MaxUploadBytes = 100L * 1024 * 1024;
@@ -116,7 +116,7 @@ public partial class Files
         {
             0 => string.IsNullOrEmpty(error) ? "Network error" : error,
             401 => "Sign in to this site again",
-            409 => "A file with this name appeared meanwhile",
+            409 => string.IsNullOrEmpty(error) ? "A file with this name appeared meanwhile" : error,
             413 => "Too large",
             _ => string.IsNullOrEmpty(error) ? $"Failed ({status})" : error,
         };

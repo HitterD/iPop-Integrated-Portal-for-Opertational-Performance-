@@ -35,6 +35,8 @@
 .p62-all { display: flex; align-items: center; gap: 9px; margin-top: 14px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .p62-all input { width: 16px; height: 16px; margin: 0; accent-color: var(--fx-sel); cursor: pointer; }
 .p62-cf-note { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+.p62-cf-warn { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--danger-soft); color: var(--ink); font-size: 12.5px; line-height: 1.45; }
+.p62-cf-warn .lucide { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--danger); }
 .p62-cf-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; }
 .p62-cf-foot .grp { display: flex; gap: 8px; }
 .p62-linkbtn { border: 0; background: none; padding: 0; color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }

@@ -18,6 +18,16 @@ internal sealed class FakeNas : ISynologyGateway
     public int DeleteManyCalls { get; private set; }
     public HashSet<string> FailDelete { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> FailDownload { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, Exception> DownloadThrows { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// Shares whose "#recycle" folder is still there but whose bin is switched off: a delete there is permanent.
+    public HashSet<string> BinOff { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// Deletes of anything but the bin probe do not reach the bin (the bin answers "yes" to the probe, then loses files).
+    public bool BinLosesRealFiles { get; set; }
+    /// Runs just before a copy/move touches the tree: a test uses it to create a file "meanwhile" (a racer).
+    public Action<string, IReadOnlyList<string>>? BeforeCopyMove { get; set; }
+    /// After the copy/move ran, throw "still running" for this destination (DSM's job outlived the wait).
+    public Func<string, bool>? StillRunningFor { get; set; }
+    public HashSet<string> FailRename { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public FakeNas Share(string name, bool bin = false)
     {
@@ -79,6 +89,7 @@ internal sealed class FakeNas : ISynologyGateway
     public Task<Stream> DownloadAsync(string server, string sid, string path, CancellationToken ct)
     {
         if (FailDownload.Contains(path)) throw new SynoException("Synology error 105", 105);
+        if (DownloadThrows.TryGetValue(path, out var boom)) throw boom;
         if (!_nodes.TryGetValue(FilePaths.Normalize(path), out var n)) throw Missing();
         return Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(n.Content)));
     }
@@ -116,7 +127,8 @@ internal sealed class FakeNas : ISynologyGateway
             var share = FilePaths.ShareOf(p);
             var bin = share + "/#recycle";
             var inBin = FilePaths.IsSameOrUnder(p, bin);
-            if (_nodes.ContainsKey(bin) && !inBin)
+            var probe = FilePaths.NameOf(p).StartsWith(".ipop-bin-probe", StringComparison.Ordinal);
+            if (_nodes.ContainsKey(bin) && !inBin && !BinOff.Contains(share.TrimStart('/')) && (probe || !BinLosesRealFiles))
             {
                 var mirror = bin + p[share.Length..];
                 MakeDirs(FilePaths.ParentOf(mirror));
@@ -131,6 +143,7 @@ internal sealed class FakeNas : ISynologyGateway
     public Task RenameAsync(string server, string sid, string path, string name, CancellationToken ct)
     {
         Calls.Add($"rename {path} -> {name}");
+        if (FailRename.Contains(FilePaths.NameOf(path))) throw new SynoException("Synology error 1100", 1100);
         var p = FilePaths.Normalize(path);
         var to = FilePaths.Combine(FilePaths.ParentOf(p), name);
         if (!_nodes.ContainsKey(p)) throw Missing();
@@ -159,7 +172,9 @@ internal sealed class FakeNas : ISynologyGateway
     public Task CopyMoveAndWaitAsync(string server, string sid, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct)
     {
         var dest = FilePaths.Normalize(destDir);
+        paths = paths.ToList();
         Calls.Add($"{(removeSrc ? "move" : "copy")} {string.Join("|", paths)} -> {dest} overwrite={overwrite}");
+        BeforeCopyMove?.Invoke(dest, paths.ToList());
         if (!_nodes.TryGetValue(dest, out var d) || !d.IsDir) throw Missing();
         foreach (var raw in paths)
         {
@@ -170,6 +185,7 @@ internal sealed class FakeNas : ISynologyGateway
             CopyTree(src, target);
             if (removeSrc) Remove(src);
         }
+        if (StillRunningFor?.Invoke(dest) == true) throw new SynoException("still running", HttpSynologyGateway.StillRunning);
         return Task.CompletedTask;
     }
 

@@ -74,7 +74,8 @@ public static class FilePlacementEndpoints
         // An old client's overwrite=true means "replace what clashes": it still goes through the Recycle Bin.
         var replace = req.Overwrite == true ? req.Paths : req.Replace ?? [];
         var spec = new PlaceSpec(req.Paths, req.DestDir, move, restore, replace.ToHashSet(StringComparer.Ordinal),
-            (req.KeepBoth ?? []).ToHashSet(StringComparer.Ordinal), req.CleanupEmpty ?? []);
+            (req.KeepBoth ?? []).ToHashSet(StringComparer.Ordinal), req.CleanupEmpty ?? [],
+            (req.ReplaceWithoutBin ?? []).ToHashSet(StringComparer.Ordinal));
         return await Run(async () =>
         {
             var r = await placement.PlaceAsync(userId.Value, server, spec, ct);
@@ -102,7 +103,7 @@ public static class FilePlacementEndpoints
         Results.Json(new { code = "file_exists", message = names.Length == 1 ? $"\"{names[0]}\" already exists here." : $"{names.Length} items already exist here.", names }, statusCode: 409);
 
     public static IResult Refused(FilePlacementException ex) =>
-        Results.Json(new { code = ex.Code, message = ex.Message }, statusCode: 400);
+        Results.Json(new { code = ex.Code, message = ex.Message }, statusCode: ex.Status);
 
     /// <summary><c>Move</c>/<c>Restore</c> say what the page is about to do; <c>DestDir</c> is ignored for a restore. <c>NamesOnly</c>: <c>Paths</c> are file names to look for in <c>DestDir</c> (upload).</summary>
     public record ConflictsRequest(string Server, string[] Paths, string? DestDir, bool Move = true, bool Restore = false, bool NamesOnly = false);
@@ -111,6 +112,6 @@ public static class FilePlacementEndpoints
     /// existing one, removed after a move once empty. <c>Overwrite</c> is the old flag (true = replace every clash).
     /// </summary>
     public record PlaceRequest(string Server, string[] Paths, string? DestDir, bool? Overwrite = null,
-        string[]? Replace = null, string[]? KeepBoth = null, string[]? CleanupEmpty = null);
+        string[]? Replace = null, string[]? KeepBoth = null, string[]? CleanupEmpty = null, string[]? ReplaceWithoutBin = null);
     public record EmptyBinRequest(string Server, string? Share, string[]? Paths = null);
 }

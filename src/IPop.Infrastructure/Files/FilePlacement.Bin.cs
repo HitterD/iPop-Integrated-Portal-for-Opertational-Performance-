@@ -14,16 +14,25 @@ public sealed partial class FilePlacement
     {
         var name = Path.GetFileName(filename);
         var start = content.CanSeek ? content.Position : 0;
-        if (mode == UploadConflict.Replace)
+        if (mode is UploadConflict.Replace or UploadConflict.ReplaceWithoutBin)
         {
             var there = (await ListOrEmptyAsync(userId, server, dir, ct)).FirstOrDefault(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (there is { IsDir: true }) throw new FilePlacementException("name_is_folder", $"A folder named \"{name}\" is already there.");
-            if (there is not null && await HasRecycleBinAsync(userId, server, FilePaths.ShareOf(dir), ct))
+            if (there is null)
             {
-                await files.DeleteManyAsync(userId, server, [there.Path], ct); // old version lands in #recycle
-                there = null;
+                await files.UploadAsync(userId, server, dir, name, content, overwrite: false, ct);
+                return name;
             }
-            await files.UploadAsync(userId, server, dir, name, content, overwrite: there is not null, ct); // no bin: plain replace
+            if (await ConfirmRecycleBinAsync(userId, server, dir, ct))
+            {
+                await files.DeleteManyAsync(userId, server, [there.Path], ct); // the old version lands in #recycle...
+                await ConfirmInBinAsync(userId, server, there.Path, ct);       // ...and is proven to be there before anything is written
+                await files.UploadAsync(userId, server, dir, name, content, overwrite: false, ct);
+                return name;
+            }
+            if (mode != UploadConflict.ReplaceWithoutBin)
+                throw new FilePlacementException("no_recycle_bin", $"The old “{name}” can't be kept: this share's Recycle Bin could not be confirmed. Confirm that it may be replaced for good, or keep both.", 409);
+            await files.UploadAsync(userId, server, dir, name, content, overwrite: true, ct); // confirmed by the user: plain replace
             return name;
         }
 

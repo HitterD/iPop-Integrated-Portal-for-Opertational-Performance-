@@ -190,6 +190,7 @@ public static class FileEndpoints
                 var mode = form["conflict"].ToString().ToLowerInvariant() switch
                 {
                     "replace" => UploadConflict.Replace,
+                    "replace-nobin" => UploadConflict.ReplaceWithoutBin,
                     "keep" => UploadConflict.KeepBoth,
                     _ => UploadConflict.Fail,
                 };
@@ -536,6 +537,8 @@ public static class FileEndpoints
                 if (ex is SynoException { IsAuthFailure: true } auth) return FileErrors.Auth(auth);
                 if (ex is OperationCanceledException && !ct.IsCancellationRequested)
                     return Results.Json(new { code = "synology_error", message = "The NAS took too long to send a file. Try fewer files." }, statusCode: 504);
+                if (ex is IOException or HttpRequestException)
+                    return Results.Json(new { code = "synology_error", message = "The connection to the NAS dropped while building the zip. Try again." }, statusCode: 502);
                 throw;
             }
 

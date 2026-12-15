@@ -22,7 +22,7 @@ public sealed partial class FilePlacement
             if (!existing[FilePaths.Normalize(t.DestDir)].TryGetValue(t.Name, out var there)) continue;
             incoming[FilePaths.ParentOf(t.Src)].TryGetValue(t.Name, out var arriving);
             var share = FilePaths.ShareOf(t.DestDir);
-            if (!bins.TryGetValue(share, out var hasBin)) bins[share] = hasBin = await HasRecycleBinAsync(userId, server, share, ct);
+            if (!bins.TryGetValue(share, out var hasBin)) bins[share] = hasBin = await ConfirmRecycleBinAsync(userId, server, t.DestDir, ct);
             var keepName = FilePaths.UniqueName(t.Name, existing[FilePaths.Normalize(t.DestDir)].Keys, arriving?.IsDir ?? false);
             var conflict = new PlacementConflict(t.Src, t.Name, t.DestDir, there.Name, keepName,
                 await SideAsync(userId, server, arriving, ct), await SideAsync(userId, server, there, ct), hasBin);
@@ -55,13 +55,26 @@ public sealed partial class FilePlacement
     }
 
     /// <summary>
-    /// Whether the share keeps deleted items in "#recycle". FileStation has no "is the bin on" call, so a
-    /// readable "#recycle" folder is the sign: a bin that was switched off later still shows as on.
+    /// Whether deleting in <paramref name="dir"/> really lands in the share's Recycle Bin. FileStation cannot say whether the
+    /// bin is on, and a "#recycle" folder stays behind after it is switched off, so this proves it: it makes an empty
+    /// throwaway folder, deletes it, and looks for it in "#recycle". Only a positive answer counts; any doubt is "no", and
+    /// "no" never deletes anything.
     /// </summary>
-    public async Task<bool> HasRecycleBinAsync(Guid userId, string server, string share, CancellationToken ct)
+    public async Task<bool> ConfirmRecycleBinAsync(Guid userId, string server, string dir, CancellationToken ct)
     {
-        try { await files.ListFolderAsync(userId, server, FilePaths.Combine(share, FilePaths.Recycle), ct); return true; }
-        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { return false; }
+        var probe = FilePaths.Combine(dir, $".ipop-bin-probe-{Guid.NewGuid():N}"[..21]);
+        try
+        {
+            await files.EnsureFolderAsync(userId, server, probe, ct);
+            await files.DeleteManyAsync(userId, server, [probe], ct);
+            var mirror = FilePaths.BinPathOf(probe);
+            if (!await ContainsAsync(userId, server, FilePaths.ParentOf(mirror), FilePaths.NameOf(mirror), ct)) return false;
+            try { await files.DeleteManyAsync(userId, server, [mirror], CancellationToken.None); } // our own empty probe, now proven to be in the bin
+            catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { /* an empty probe folder in the bin is harmless */ }
+            return true;
+        }
+        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { return false; } // cannot test here: not confirmed
+        catch (NotSupportedException) { return false; }
     }
 }
 
@@ -77,7 +90,7 @@ public sealed partial class FilePlacement
         if (dir == "/") throw new FilePlacementException("invalid_target", "Choose a folder inside a share.");
         var there = await ListOrEmptyAsync(userId, server, dir, ct);
         var byName = there.GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var hasBin = byName.Count > 0 && await HasRecycleBinAsync(userId, server, FilePaths.ShareOf(dir), ct);
+        var hasBin = byName.Count > 0 && await ConfirmRecycleBinAsync(userId, server, dir, ct);
         var found = new List<PlacementConflict>();
         foreach (var raw in names)
         {

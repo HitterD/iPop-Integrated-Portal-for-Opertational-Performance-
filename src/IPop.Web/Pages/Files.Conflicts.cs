@@ -91,7 +91,7 @@ public partial class Files
             var url = verb == ConflictVerb.Copy ? "/api/files/copy" : b.DestDir is null ? "/api/files/recycle/restore" : "/api/files/move";
             var res = await Auth.SendAsync(HttpMethod.Post, url, new
             {
-                server, paths = b.Paths, destDir = b.DestDir, replace = b.Replace, keepBoth = b.KeepBoth,
+                server, paths = b.Paths, destDir = b.DestDir, replace = b.Replace, keepBoth = b.KeepBoth, replaceWithoutBin = b.ReplaceWithoutBin,
                 cleanupEmpty = last && verb != ConflictVerb.Copy ? plan.CleanupEmpty : null,
             });
             if (!res.IsSuccessStatusCode)

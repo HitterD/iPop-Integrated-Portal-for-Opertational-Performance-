@@ -76,7 +76,7 @@ public static class ConflictText
 
     private static string BinNote(ConflictDto c)
         => c.RecycleBin ? "The old one goes to the Recycle Bin first, so you can put it back."
-                        : "This share has no Recycle Bin, so the old one can't be brought back.";
+                        : "This share's Recycle Bin could not be confirmed, so the old one can't be brought back. You are asked to confirm.";
 
     public static string Keep(ConflictPrompt p) => p.Verb switch
     {

@@ -4,7 +4,7 @@ using IPop.Application.Files;
 namespace IPop.Infrastructure.Files;
 
 /// <summary>An item could not be read from the NAS: the download stops instead of handing back a zip with it missing (audit item 62, B-8).</summary>
-public sealed class BulkZipException(string path, string reason, SynoException inner)
+public sealed class BulkZipException(string path, string reason, Exception inner)
     : Exception($"Could not read \"{FilePaths.NameOf(path)}\": {reason}", inner)
 {
     public string Path { get; } = path;
@@ -39,9 +39,18 @@ public static class BulkZip
                 await source.CopyToAsync(target, ct);
                 added++;
             }
-            catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None)
+            catch (SynoException ex) when (!ex.IsAuthFailure)
             {
                 throw new BulkZipException(path, Reason(ex), ex);
+            }
+            // The connection dropped or stalled in the middle of a file: a handled failure with the file name, not a 500.
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
+            {
+                throw new BulkZipException(path, "the connection to the NAS dropped while reading it.", ex);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                throw new BulkZipException(path, "the NAS took too long to send it. Try fewer files.", ex);
             }
         }
         return new Outcome(added, false);
@@ -63,7 +72,7 @@ public static class BulkZip
         return folders;
     }
 
-    private static string Reason(SynoException ex) => ex.Code switch
+    private static string Reason(SynoException ex) => ex.Failure == NasFailure.Unreachable ? "the NAS did not answer." : ex.Code switch
     {
         408 => "it is no longer there.",
         105 or 407 => "you don't have permission to read it.",

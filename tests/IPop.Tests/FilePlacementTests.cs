@@ -20,7 +20,7 @@ public class FilePlacementTests
     [Theory]
     [InlineData("Report.xlsx", "Report (2).xlsx")]
     [InlineData("Report", "Report (2)")]
-    [InlineData("a.tar.gz", "a.tar (2).gz")]
+    [InlineData("a.tar.gz", "a (2).tar.gz")]
     [InlineData(".gitignore", ".gitignore (2)")]
     public void UniqueName_adds_the_next_number_before_the_extension(string name, string expected)
         => Assert.Equal(expected, FilePaths.UniqueName(name, [name], isDir: false));
@@ -101,19 +101,205 @@ public class FilePlacementTests
         Assert.Equal("old", nas.Text("/sja/#recycle/out/a.txt")); // can be put back
     }
 
+    private static IEnumerable<string> RealDeletes(FakeNas nas) => nas.Calls.Where(c => c.StartsWith("delete") && !c.Contains(".ipop-bin-probe") && !c.Contains(".ipop-keep"));
+
     [Fact]
-    public async Task Replace_on_a_share_without_a_bin_is_a_plain_overwrite()
+    public async Task Replace_on_a_share_whose_bin_cannot_be_confirmed_is_refused_without_a_yes()
     {
         var nas = new FakeNas().Share("sja").File("/sja/in/a.txt", "new").File("/sja/out/a.txt", "old");
         var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
 
-        var r = await place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out", replace: ["/sja/in/a.txt"]), default);
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out", replace: ["/sja/in/a.txt"]), default));
+
+        Assert.Equal("no_recycle_bin", ex.Code);
+        Assert.Equal(409, ex.Status);
+        Assert.Equal("old", nas.Text("/sja/out/a.txt"));
+        Assert.Equal("new", nas.Text("/sja/in/a.txt"));  // nothing was touched
+        Assert.Empty(RealDeletes(nas));
+    }
+
+    [Fact]
+    public async Task Replace_with_the_users_yes_on_a_share_without_a_bin_is_a_plain_overwrite()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/a.txt", "new").File("/sja/out/a.txt", "old");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var r = await place.PlaceAsync(user, "spj", new PlaceSpec(["/sja/in/a.txt"], "/sja/out", true, false, ["/sja/in/a.txt"], [], [], ["/sja/in/a.txt"]), default);
 
         Assert.False(r.UsedRecycleBin);
         Assert.Equal("new", nas.Text("/sja/out/a.txt"));
         Assert.Contains(nas.Calls, c => c.EndsWith("overwrite=True"));
-        Assert.DoesNotContain(nas.Calls, c => c.StartsWith("delete")); // never a delete-then-write without a bin
+        Assert.Empty(RealDeletes(nas)); // never a delete-then-write without a bin
     }
+
+    [Fact]
+    public async Task A_leftover_recycle_folder_of_a_switched_off_bin_does_not_count_as_a_bin()
+    {
+        // "#recycle" is still there, but deleting no longer lands in it: the old copy would be gone for good.
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/in/a.txt", "new").File("/sja/out/a.txt", "old");
+        nas.BinOff.Add("sja");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var c = Assert.Single(await place.FindConflictsAsync(user, "spj", ["/sja/in/a.txt"], "/sja/out", move: true, restore: false, default));
+        Assert.False(c.RecycleBin);
+        await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out", replace: ["/sja/in/a.txt"]), default));
+        Assert.Equal("old", nas.Text("/sja/out/a.txt"));
+        Assert.Empty(nas.Under("/sja/out").Where(p => p.Contains(".ipop-bin-probe"))); // the probe cleaned up after itself
+    }
+
+    [Fact]
+    public async Task The_bin_probe_leaves_nothing_behind_in_the_share_or_the_bin()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/in/a.txt").File("/sja/out/a.txt");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        Assert.True((await place.FindConflictsAsync(user, "spj", ["/sja/in/a.txt"], "/sja/out", true, false, default)).Single().RecycleBin);
+
+        Assert.DoesNotContain(nas.Under("/sja"), p => p.Contains(".ipop-bin-probe"));
+    }
+
+    [Fact]
+    public async Task When_the_old_copy_does_not_show_up_in_the_bin_nothing_more_is_written()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/in/a.txt", "new").File("/sja/out/a.txt", "old");
+        nas.BinLosesRealFiles = true; // the bin passes the probe, then the real delete does not reach it
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out", replace: ["/sja/in/a.txt"]), default));
+
+        Assert.Equal("bin_not_confirmed", ex.Code);
+        Assert.Equal("new", nas.Text("/sja/in/a.txt")); // the incoming file is untouched, so nothing else is lost
+    }
+
+    [Fact]
+    public async Task Replacing_a_folder_that_contains_the_incoming_item_is_refused_before_anything_is_deleted()
+    {
+        // Move the file /sja/x/b/b into /sja/x, where the folder /sja/x/b (its own parent) exists.
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/x/b/b", "MINE").File("/sja/x/b/other.txt", "other");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var c = Assert.Single(await place.FindConflictsAsync(user, "spj", ["/sja/x/b/b"], "/sja/x", move: true, restore: false, default));
+        Assert.True(c.InsideExisting);
+        Assert.True(c.CannotReplace);
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/x/b/b"], "/sja/x", replace: ["/sja/x/b/b"]), default));
+
+        Assert.Equal("replace_ancestor", ex.Code);
+        Assert.Equal("MINE", nas.Text("/sja/x/b/b"));
+        Assert.Equal("other", nas.Text("/sja/x/b/other.txt"));
+        Assert.Empty(RealDeletes(nas));
+    }
+
+    [Fact]
+    public async Task Keep_both_when_the_new_name_is_taken_meanwhile_retries_and_keeps_every_file()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/r.txt", "MINE").File("/sja/out/r.txt", "theirs");
+        var raced = false;
+        nas.BeforeCopyMove = (dest, paths) =>
+        {
+            if (raced || !paths.Any(p => p.Contains(".ipop-keep") && p.EndsWith("r (2).txt"))) return;
+            raced = true;
+            nas.File("/sja/out/r (2).txt", "RACER"); // someone saves that name just before the move-out
+        };
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        await place.PlaceAsync(user, "spj", Move(["/sja/in/r.txt"], "/sja/out", keep: ["/sja/in/r.txt"]), default);
+
+        Assert.Equal("theirs", nas.Text("/sja/out/r.txt"));
+        Assert.Equal("RACER", nas.Text("/sja/out/r (2).txt"));
+        Assert.Equal("MINE", nas.Text("/sja/out/r (3).txt")); // not lost, not overwritten, not reported as (2)
+        Assert.DoesNotContain(nas.Under("/sja/out"), p => p.Contains(".ipop-keep"));
+    }
+
+    [Fact]
+    public async Task Keep_both_that_never_finds_a_free_name_leaves_the_file_in_scratch_and_says_where()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/r.txt", "MINE").File("/sja/out/r.txt", "theirs");
+        nas.BeforeCopyMove = (dest, paths) =>
+        {
+            var inScratch = paths.FirstOrDefault(p => p.Contains(".ipop-keep") && !p.EndsWith("/r.txt"));
+            if (inScratch is not null) nas.File(FilePaths.Combine("/sja/out", FilePaths.NameOf(inScratch)), "RACER"); // always taken
+        };
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/r.txt"], "/sja/out", keep: ["/sja/in/r.txt"]), default));
+
+        Assert.Equal("keep_both_incomplete", ex.Code);
+        Assert.Equal(502, ex.Status);
+        var kept = nas.Under("/sja/out").Where(p => p.Contains(".ipop-keep") && !FilePaths.NameOf(p).StartsWith(".ipop-keep")).ToList();
+        Assert.Single(kept);                       // the user's file is still there...
+        Assert.Equal("MINE", nas.Text(kept[0]));
+        Assert.Contains(".ipop-keep", ex.Message); // ...and the message says where
+        Assert.Empty(RealDeletes(nas));
+    }
+
+    [Fact]
+    public async Task Keep_both_whose_rename_fails_does_not_delete_the_scratch_folder_or_the_file_in_it()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/r.txt", "MINE").File("/sja/out/r.txt", "theirs");
+        nas.FailRename.Add("r.txt");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/r.txt"], "/sja/out", keep: ["/sja/in/r.txt"]), default));
+
+        Assert.Equal("keep_both_incomplete", ex.Code);
+        var inScratch = nas.Under("/sja/out").Single(p => p.Contains(".ipop-keep") && p.EndsWith("/r.txt"));
+        Assert.Equal("MINE", nas.Text(inScratch));
+        Assert.Contains(FilePaths.ParentOf(inScratch), ex.Message);
+        Assert.Empty(RealDeletes(nas));
+        Assert.Equal("theirs", nas.Text("/sja/out/r.txt"));
+    }
+
+    [Theory]
+    [InlineData("scratch")]   // the NAS job outlives the wait on the first step
+    [InlineData("moveout")]   // ... or on the last step
+    public async Task Keep_both_when_the_job_outlives_the_wait_reports_failure_and_deletes_nothing(string step)
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/r.txt", "MINE").File("/sja/out/r.txt", "theirs");
+        nas.StillRunningFor = dest => step == "scratch" ? dest.Contains(".ipop-keep") : dest == "/sja/out";
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.PlaceAsync(user, "spj", Move(["/sja/in/r.txt"], "/sja/out", keep: ["/sja/in/r.txt"]), default));
+
+        Assert.Equal("keep_both_incomplete", ex.Code);
+        Assert.Empty(RealDeletes(nas));
+        Assert.Contains(nas.Under("/sja").Where(p => !p.EndsWith("/theirs")), p => nas.Exists(p) && nas.Text(p) == "MINE"); // the user's file still exists somewhere
+    }
+
+    [Fact]
+    public async Task A_plain_move_that_the_nas_skipped_is_reported_not_counted_as_done()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/a.txt", "MINE").Dir("/sja/out");
+        nas.BeforeCopyMove = (dest, paths) => nas.File("/sja/out/a.txt", "RACER"); // taken between the check and the move
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() => place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out"), default));
+
+        Assert.Equal("not_placed", ex.Code);
+        Assert.Equal("MINE", nas.Text("/sja/in/a.txt")); // still where it was
+        Assert.Equal("RACER", nas.Text("/sja/out/a.txt"));
+    }
+
+    [Fact]
+    public async Task A_plain_move_that_outlives_the_wait_is_not_reported_as_done()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/in/a.txt").Dir("/sja/out");
+        nas.StillRunningFor = _ => true;
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+        var ex = await Assert.ThrowsAsync<SynoException>(() => place.PlaceAsync(user, "spj", Move(["/sja/in/a.txt"], "/sja/out"), default));
+        Assert.Equal(HttpSynologyGateway.StillRunning, ex.Code);
+    }
+
+    [Fact]
+    public void UniqueName_keeps_a_double_extension_together()
+        => Assert.Equal("backup (2).tar.gz", FilePaths.UniqueName("backup.tar.gz", ["backup.tar.gz"], false));
 
     [Fact]
     public async Task A_copy_into_its_own_folder_can_only_keep_both()
@@ -337,15 +523,19 @@ public class FilePlacementTests
     }
 
     [Fact]
-    public async Task Upload_replace_without_a_bin_overwrites_in_one_step()
+    public async Task Upload_replace_needs_the_users_yes_when_the_bin_cannot_be_confirmed()
     {
         var nas = new FakeNas().Share("sja").File("/sja/d/a.txt", "old");
         var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
 
-        await place.UploadAsync(user, "spj", "/sja/d", "a.txt", new MemoryStream("new"u8.ToArray()), UploadConflict.Replace, default);
+        var ex = await Assert.ThrowsAsync<FilePlacementException>(() =>
+            place.UploadAsync(user, "spj", "/sja/d", "a.txt", new MemoryStream("new"u8.ToArray()), UploadConflict.Replace, default));
+        Assert.Equal("no_recycle_bin", ex.Code);
+        Assert.Equal("old", nas.Text("/sja/d/a.txt"));
 
+        await place.UploadAsync(user, "spj", "/sja/d", "a.txt", new MemoryStream("new"u8.ToArray()), UploadConflict.ReplaceWithoutBin, default);
         Assert.Equal("new", nas.Text("/sja/d/a.txt"));
-        Assert.DoesNotContain(nas.Calls, c => c.StartsWith("delete"));
+        Assert.Empty(RealDeletes(nas));
     }
 
     [Fact]
@@ -390,5 +580,22 @@ public class FilePlacementTests
         Assert.True(c[0].RecycleBin);
         Assert.Equal(3, c[0].Existing.Size);
         Assert.Equal("a (2).txt", c[0].KeepBothName);
+    }
+
+    [Fact]
+    public async Task Bulk_zip_turns_nas_trouble_into_a_handled_error_with_the_file_name()
+    {
+        var nas = new FakeNas().Share("sja").File("/sja/a/x.txt").File("/sja/a/y.txt").File("/sja/a/z.txt");
+        nas.DownloadThrows["/sja/a/x.txt"] = new SynoException("no answer", failure: NasFailure.Unreachable);
+        nas.DownloadThrows["/sja/a/y.txt"] = new IOException("connection reset");
+        nas.DownloadThrows["/sja/a/z.txt"] = new HttpRequestException("stream ended");
+        var (svc, _, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        foreach (var name in new[] { "x.txt", "y.txt", "z.txt" })
+        {
+            using var ms = new MemoryStream();
+            var ex = await Assert.ThrowsAsync<BulkZipException>(() => BulkZip.BuildAsync(svc, user, "spj", ["/sja/a/" + name], ms, long.MaxValue, default));
+            Assert.Contains(name, ex.Message);
+        }
     }
 }
