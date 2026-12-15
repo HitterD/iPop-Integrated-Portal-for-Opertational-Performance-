@@ -11,6 +11,10 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
     public const int MaxFiles = 5;
     public const long MaxFileBytes = 500L * 1024 * 1024;
 
+    /// What people see when an upload or a send fails: plain Indonesian, no exception text (that goes to the console).
+    public const string UploadFailedMessage = "Lampiran gagal diunggah. Periksa koneksi Anda lalu coba lagi.";
+    public const string SendFailedMessage = "Email gagal dikirim. Periksa koneksi Anda lalu coba lagi.";
+
     public sealed record Result(MailAttachment[] Files, string[] Errors);
 
     private DotNetObjectReference<MailUploadBridge>? self;
@@ -25,7 +29,7 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
         var url = new Uri(http.BaseAddress!, "/api/mail/attachments/upload").ToString();
         var r = await js.InvokeAsync<Result?>("ipop.mailUploadInput", TimeSpan.FromHours(2),
             inputOrWrapper, url, self, MaxFiles, MaxFileBytes);
-        return r ?? new Result([], ["Upload failed."]);
+        return r ?? new Result([], [UploadFailedMessage]);
     }
 
     [JSInvokable]

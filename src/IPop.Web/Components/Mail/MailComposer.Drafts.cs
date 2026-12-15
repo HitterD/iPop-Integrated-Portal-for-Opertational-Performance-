@@ -1,0 +1,38 @@
+using IPop.Web.Services;
+
+namespace IPop.Web.Components.Mail;
+
+/// Cleaning up drafts: the old one after a send, and "Discard".
+public partial class MailComposer
+{
+    /// The mail is out; its old draft must not linger in Drafts as a duplicate. Awaited, retried once, and the person
+    /// is told when it still could not be removed.
+    private async Task RemoveSentDraftAsync(Guid draftId)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                if (await MailSvc.DiscardDraftAsync(draftId) is { Success: true }) return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Console.Error.WriteLine($"mail draft cleanup failed: {ex}");
+            }
+            if (attempt == 0) await Task.Delay(400);
+        }
+        Toasts.Show("Email terkirim, tetapi draf lamanya belum terhapus. Hapus manual dari folder Drafts.", ToastKind.Warning);
+    }
+
+    private async Task DiscardDraft()
+    {
+        CancelAutosave();
+        dirtySince = null;
+        _ = ClearUnloadStashAsync();
+        await WaitForSaveAsync();
+        if (editingDraftId.HasValue)
+            await MailSvc.DiscardDraftAsync(editingDraftId.Value);
+        Close();
+        await OnDiscard.InvokeAsync();
+    }
+}

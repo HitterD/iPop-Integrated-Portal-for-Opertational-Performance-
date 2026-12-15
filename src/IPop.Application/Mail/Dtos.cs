@@ -88,7 +88,8 @@ public record MailSummaryDto(
     /// (Starred, a label) need it to offer the right actions per row.
     string? Folder = null);
 
-public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
+/// NextCursor: pass it back as MailSearchRequest.After to continue the list after the last row (null on the last page).
+public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize, string? NextCursor = null);
 
 // Per-folder counters for the sidebar badges — one query for the whole set.
 public record FolderCountsDto(
@@ -116,7 +117,9 @@ public record MailSearchRequest(
     DateTime? DateTo = null,
     /// Hanya surat yang punya lampiran.
     bool? HasAttachment = null,
-    string? Importance = null);
+    string? Importance = null,
+    /// Continue after this PagedResult.NextCursor instead of skipping whole pages.
+    string? After = null);
 
 // Full message with resolved recipients for the reading pane.
 public record MailRecipientDto(Guid UserId, string Name, string Nik, string Email, string RecipientType);
