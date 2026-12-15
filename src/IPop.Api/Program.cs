@@ -236,6 +236,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 builder.Services.AddAuthorization(o =>
     o.AddPolicy("AdminOnly", p => p.RequireRole("Admin")));
+IPop.Api.CoreServices.AddIPopCoreServices(builder.Services);   // IMemoryCache etc.: needed with or without Oidc:Enabled
 IPop.Api.Sso.SsoSetup.AddIPopSso(builder.Services, builder.Configuration);
 
 // Dev-only CORS: Blazor WASM dev server runs on 5103, API on 5083 (spec §6 wiring).
