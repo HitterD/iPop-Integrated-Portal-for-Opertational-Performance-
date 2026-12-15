@@ -6,7 +6,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace IPop.Infrastructure.Files;
 
-public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynologyGateway
+public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynologyGateway
 {
     private readonly Dictionary<string, string> _bases = BuildBases(cfg);
 

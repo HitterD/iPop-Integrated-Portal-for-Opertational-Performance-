@@ -68,6 +68,10 @@
     [SupplyParameterFromQuery(Name = "path")]
     public string? PathParam { get; set; }
 
+    /// "view" opens read-only ("Open full view"); otherwise the API decides from the user's NAS write right.
+    [SupplyParameterFromQuery(Name = "mode")]
+    public string? ModeParam { get; set; }
+
     private string fileName => string.IsNullOrWhiteSpace(PathParam) ? "" : System.IO.Path.GetFileName(PathParam);
     private bool isConnecting = true;
     private bool isSaving = false;
@@ -120,7 +124,7 @@
             var cleanServer = ServerParam?.Trim() ?? "";
             var cleanPath = PathParam?.Trim() ?? "";
 
-            var res = await Auth.SendAsync(HttpMethod.Get, $"/api/onlyoffice/config?server={Uri.EscapeDataString(cleanServer)}&path={Uri.EscapeDataString(cleanPath)}");
+            var res = await Auth.SendAsync(HttpMethod.Get, $"/api/onlyoffice/config?server={Uri.EscapeDataString(cleanServer)}&path={Uri.EscapeDataString(cleanPath)}{(ModeParam == "view" ? "&mode=view" : "")}");
             if (!res.IsSuccessStatusCode)
             {
                 string? msg = null;

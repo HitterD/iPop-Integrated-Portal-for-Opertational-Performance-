@@ -49,6 +49,15 @@ public interface IFileAccessService
     Task<IReadOnlyList<SynoShareLink>> ListSharingLinksAsync(Guid userId, string server, string? path, CancellationToken ct);
     Task DeleteSharingLinkAsync(Guid userId, string server, string id, CancellationToken ct);
     Task<SynoStorageInfo> GetStorageInfoAsync(Guid userId, string server, CancellationToken ct);
+    /// <summary>Size, mtime and DSM's write flag of one file, read with the user's own NAS session.</summary>
+    Task<SynoFileInfo> GetFileInfoAsync(Guid userId, string server, string path, CancellationToken ct)
+        => throw new NotSupportedException("File info is not supported by this service.");
+    /// <summary>
+    /// Whether the user's NAS account may overwrite <paramref name="path"/> (DSM CheckPermission, with the
+    /// ACL write flag as fallback when DSM cannot answer). Fails closed: unknown means false.
+    /// </summary>
+    Task<bool> CanWriteAsync(Guid userId, string server, string path, SynoFileInfo? known, CancellationToken ct)
+        => Task.FromResult(false);
     Task<string> SearchStartAsync(Guid userId, string server, IReadOnlyList<string> folderPaths, string pattern, CancellationToken ct)
         => throw new NotSupportedException();
     Task<SynoSearchPage> SearchListAsync(Guid userId, string server, string taskId, int offset, int limit, CancellationToken ct)

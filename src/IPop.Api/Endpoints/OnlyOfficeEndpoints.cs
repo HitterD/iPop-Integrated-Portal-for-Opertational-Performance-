@@ -1,23 +1,27 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using IPop.Api.Rbac;
 using IPop.Application.Files;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace IPop.Api.Endpoints;
 
 public static class OnlyOfficeEndpoints
 {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _docVersions = new();
     public static IEndpointRouteBuilder MapOnlyOffice(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/onlyoffice");
 
-        // 1. Endpoint config: Diakses oleh browser pengguna (terproteksi auth iPop)
-        g.MapGet("/config", async (string server, string path, HttpContext http, IConfiguration cfg, IPopDbContext db, IFileAccessService fileSvc, CancellationToken ct) =>
+        // 1. Editor config for the signed-in browser. mode=view opens read-only ("Open full view");
+        //    otherwise the editor opens in edit mode only when the user's NAS account may write the file.
+        g.MapGet("/config", async (string server, string path, string? mode, HttpContext http, IConfiguration cfg, IPopDbContext db,
+            IFileAccessService fileSvc, IMemoryCache cache, CancellationToken ct) =>
         {
             var nik = http.User.FindFirst("nik")?.Value;
             if (string.IsNullOrWhiteSpace(nik)) return Results.Unauthorized();
@@ -26,99 +30,49 @@ public static class OnlyOfficeEndpoints
 
             if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(path))
                 return Results.BadRequest(new { code = "server_and_path_required" });
+            if (mode is not (null or "" or "edit" or "view"))
+                return Results.BadRequest(new { code = "invalid_mode", message = "mode must be edit or view." });
+
+            var jwtSecret = JwtSecret(cfg);
+            if (jwtSecret is null)
+                return Results.Json(new { code = "onlyoffice_not_configured", message = "The document editor is not set up yet. Please contact IT." }, statusCode: 503);
 
             // Validasi kredensial Synology user sebelum membuka editor kolaborasi
             var cred = await fileSvc.GetCredentialAsync(user.Id, server.Trim().ToLowerInvariant(), ct);
             if (!cred.Found || cred.Credential is null || !cred.Credential.HasCredential || cred.Credential.IsInvalid)
-            {
-                return Results.Json(new {
-                    code = "synology_credential_required",
-                    message = $"Synology credentials for server {server.ToUpperInvariant()} are not connected or invalid. Please connect your Synology account first in Files."
-                }, statusCode: 401);
-            }
+                return CredentialRequired(server);
 
             var ext = Path.GetExtension(path).ToLowerInvariant();
             var docType = GetDocumentType(ext);
             if (docType is null)
                 return Results.BadRequest(new { code = "unsupported_office_format", message = "Document format is not supported by ONLYOFFICE." });
 
-            var serverUrl = cfg["OnlyOffice:ServerUrl"] ?? "http://localhost:8088";
-            var configuredPublicUrl = cfg["OnlyOffice:PublicServerUrl"];
-            string publicServerUrl;
-            if (!string.IsNullOrWhiteSpace(configuredPublicUrl) && !configuredPublicUrl.Contains("localhost"))
-            {
-                publicServerUrl = configuredPublicUrl;
-            }
-            else
-            {
-                var reqHost = http.Request.Host.Host;
-                var onlyOfficePort = 8088;
-                if (Uri.TryCreate(serverUrl, UriKind.Absolute, out var parsedUri) && parsedUri.Port > 0)
-                {
-                    onlyOfficePort = parsedUri.Port;
-                }
-                publicServerUrl = $"{http.Request.Scheme}://{reqHost}:{onlyOfficePort}";
-            }
-            var internalApiUrl = cfg["OnlyOffice:InternalApiUrl"] ?? "http://host.docker.internal:5083";
-
             var cleanPath = path.Trim();
+            SynoFileInfo info;
+            bool canWrite;
+            try
+            {
+                info = await fileSvc.GetFileInfoAsync(user.Id, server, cleanPath, ct);
+                canWrite = mode != "view" && await fileSvc.CanWriteAsync(user.Id, server, cleanPath, info, ct);
+            }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return CredentialRequired(server); }
+            catch (SynoException ex) when (ex.Code == 408) { return Results.NotFound(new { code = "file_not_found", message = "This file no longer exists on the NAS." }); }
+            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+
+            var internalApiUrl = cfg["OnlyOffice:InternalApiUrl"] ?? "http://host.docker.internal:5083";
             var exp = DateTimeOffset.UtcNow.Add(FileLinkLifetime).ToUnixTimeSeconds();
             var token = CreateFileToken(LinkKey(cfg), user.Id, server, cleanPath, exp);
-            var key = GenerateDocumentKey(server, cleanPath);
-
             var query = $"server={Uri.EscapeDataString(server)}&path={Uri.EscapeDataString(cleanPath)}&userId={user.Id}&exp={exp}&token={token}";
-            var downloadUrl = $"{internalApiUrl}/api/onlyoffice/file?{query}";
-            var callbackUrl = $"{internalApiUrl}/api/onlyoffice/callback?{query}";
+            var key = OnlyOfficeDocKey.Resolve(cache,
+                OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, info.Mtime, info.Size, canWrite));
 
-            var config = new
-            {
-                documentType = docType,
-                document = new
-                {
-                    title = Path.GetFileName(cleanPath),
-                    url = downloadUrl,
-                    fileType = ext.TrimStart('.'),
-                    key = key,
-                    permissions = new
-                    {
-                        edit = true,
-                        download = true,
-                        print = true,
-                        comment = true,
-                        review = true,
-                        fillForms = true
-                    }
-                },
-                editorConfig = new
-                {
-                    mode = "edit",
-                    lang = "en",
-                    coEditing = new
-                    {
-                        mode = "fast",
-                        change = true
-                    },
-                    user = new
-                    {
-                        id = user.Id.ToString(),
-                        name = string.IsNullOrWhiteSpace(user.Name) ? user.Nik : user.Name
-                    },
-                    callbackUrl = callbackUrl,
-                    customization = new
-                    {
-                        autosave = true,
-                        forcesave = true,
-                        comments = true,
-                        chat = true,
-                        zoom = 100,
-                        compactHeader = false,
-                        toolbarNoTabs = false
-                    }
-                },
-                serverUrl = publicServerUrl
-            };
-
-            return Results.Ok(config);
+            var config = BuildConfig(docType, ext, cleanPath, key, canWrite,
+                downloadUrl: $"{internalApiUrl}/api/onlyoffice/file?{query}",
+                callbackUrl: $"{internalApiUrl}/api/onlyoffice/callback?{query}",
+                userId: user.Id.ToString(), userName: string.IsNullOrWhiteSpace(user.Name) ? user.Nik : user.Name);
+            config["token"] = OnlyOfficeJwt.Sign(config, jwtSecret, DateTimeOffset.UtcNow, ConfigTokenLifetime);
+            config["serverUrl"] = PublicServerUrl(cfg, http);   // not signed: only the browser uses it
+            return Results.Text(config.ToJsonString(), "application/json");
         }).RequireAuthorization().RequirePermission("files.read");
 
         // 2. Endpoint file: Diunduh oleh ONLYOFFICE server (tanpa cookie, validasi token)
@@ -139,24 +93,32 @@ public static class OnlyOfficeEndpoints
             catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
         });
 
-        // 3. Endpoint callback: Dipanggil oleh ONLYOFFICE server saat autosave / selesai edit
-        g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, HttpContext http, IConfiguration cfg, IFileAccessService svc, HttpClient httpClient, IPopDbContext db, ILoggerFactory loggerFactory, CancellationToken ct) =>
+        // 3. Save callback from the Document Server. Only accepted with the docserver's JWT (B-2); the file is
+        //    written with the credential of a session member the NAS lets write it, never blindly the opener (B-3).
+        g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, HttpContext http, IConfiguration cfg,
+            IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("OnlyOfficeEndpoints");
             if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token))
                 return Results.Unauthorized();
+            var jwtSecret = JwtSecret(cfg);
+            if (jwtSecret is null) return Results.Json(new { error = 1 }, statusCode: 503);
 
-            CallbackPayload? payload;
-            try
-            {
-                payload = await http.Request.ReadFromJsonAsync<CallbackPayload>(cancellationToken: ct);
-            }
+            JsonElement body;
+            try { body = await http.Request.ReadFromJsonAsync<JsonElement>(cancellationToken: ct); }
             catch (Exception ex)
             {
                 logger.LogWarning("OnlyOffice callback parse failed: {Error}", ex.Message);
                 return Results.Json(new { error = 1 });
             }
-
+            var bodyToken = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("token", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            var signed = OnlyOfficeJwt.VerifiedCallback(http.Request.Headers.Authorization.ToString(), bodyToken, jwtSecret, DateTimeOffset.UtcNow);
+            if (signed is null)
+            {
+                logger.LogWarning("OnlyOffice callback for {Path} rejected: missing or invalid JWT", path);
+                return Results.Json(new { error = 1 }, statusCode: 403);
+            }
+            var payload = signed.Value.Deserialize<CallbackPayload>();
             if (payload is null)
                 return Results.Json(new { error = 1 });
 
@@ -170,12 +132,20 @@ public static class OnlyOfficeEndpoints
                     return Results.Json(new { error = 1 });
                 }
 
-                // Only ever fetch from our own Document Server: the callback body is not signed, so
-                // its URL is reduced to the /cache/files/ path and re-rooted on the configured server.
+                // Only ever fetch from our own Document Server: the URL is reduced to the /cache/files/ path
+                // and re-rooted on the configured server.
                 var source = ResolveEditedFileUrl(cfg["OnlyOffice:ServerUrl"] ?? "http://localhost:8088", payload.Url);
                 if (source is null)
                 {
                     logger.LogWarning("OnlyOffice callback URL rejected (not a Document Server cache file)");
+                    return Results.Json(new { error = 1 });
+                }
+
+                var cleanPath = path.Trim();
+                var saver = await PickSaverAsync(svc, SaverCandidates(userId, payload.Users), server, cleanPath, logger, ct);
+                if (saver is null)
+                {
+                    logger.LogWarning("OnlyOffice save of {Path} refused: no editor in the session may write it on the NAS", cleanPath);
                     return Results.Json(new { error = 1 });
                 }
 
@@ -190,15 +160,11 @@ public static class OnlyOfficeEndpoints
                     }
 
                     await using var fileStream = await response.Content.ReadAsStreamAsync(ct);
-                    var dir = Path.GetDirectoryName(path.Trim())?.Replace('\\', '/') ?? "/";
+                    var dir = Path.GetDirectoryName(cleanPath)?.Replace('\\', '/') ?? "/";
                     if (string.IsNullOrWhiteSpace(dir)) dir = "/";
-                    var filename = Path.GetFileName(path.Trim());
+                    await svc.UploadAsync(saver.Value, server, dir, Path.GetFileName(cleanPath), fileStream, ct);
 
-                    // Unggah versi editan terbaru kembali ke Synology NAS
-                    await svc.UploadAsync(userId, server, dir, filename, fileStream, ct);
-
-                    // Catat riwayat audit
-                    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+                    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == saver.Value, ct);
                     db.AuditLogs.Add(new AuditLog
                     {
                         ActorNik = user?.Nik,
@@ -208,14 +174,16 @@ public static class OnlyOfficeEndpoints
                         CreatedAt = DateTime.UtcNow
                     });
                     await db.SaveChangesAsync(ct);
+                    logger.LogInformation("Dokumen {Path} berhasil disimpan kembali ke Synology NAS via OnlyOffice.", cleanPath);
 
-                    logger.LogInformation("Dokumen {Path} berhasil disimpan kembali ke Synology NAS via OnlyOffice.", path);
-
-                    // Sesi dokumen ditutup dan disimpan penuh -> increment versi agar sesi berikutnya memuat versi terbaru dari Synology
-                    if (payload.Status == 2)
+                    // Status 2 closes the session: the new mtime gives the next opener a fresh key by itself.
+                    // Status 6 keeps it open, so the saved state is mapped back to the running session's key.
+                    if (payload.Status == 6 && !string.IsNullOrWhiteSpace(payload.Key))
                     {
-                        InvalidateDocumentSession(server, path);
-                        logger.LogInformation("Sesi dokumen {Path} diinvalidasi untuk pembaruan cache.", path);
+                        var after = await svc.GetFileInfoAsync(saver.Value, server, cleanPath, ct);
+                        OnlyOfficeDocKey.RememberForcesave(cache,
+                            OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, after.Mtime, after.Size, edit: true),
+                            payload.Key);
                     }
                 }
                 catch (Exception ex)
@@ -230,6 +198,100 @@ public static class OnlyOfficeEndpoints
         });
 
         return app;
+    }
+
+    /// <summary>OnlyOffice:JwtSecret (env OnlyOffice__JwtSecret from Secret onlyoffice-jwt), or null when unset or too short.</summary>
+    /// Shorter values would make the configs and callbacks forgeable, so they count as "not set up" (fail closed).
+    internal static string? JwtSecret(IConfiguration cfg)
+        => cfg["OnlyOffice:JwtSecret"] is { Length: >= MinJwtSecretLength } s ? s : null;
+
+    internal const int MinJwtSecretLength = 32;
+
+    /// The docserver checks this exp when the editor opens and when it reconnects, so it covers a long working
+    /// day; reopening the editor fetches a fresh config.
+    internal static readonly TimeSpan ConfigTokenLifetime = TimeSpan.FromHours(24);
+
+    private static IResult CredentialRequired(string server) => Results.Json(new
+    {
+        code = "synology_credential_required",
+        message = $"Synology credentials for server {server.ToUpperInvariant()} are not connected or invalid. Please connect your Synology account first in Files."
+    }, statusCode: 401);
+
+    private static string PublicServerUrl(IConfiguration cfg, HttpContext http)
+    {
+        var configured = cfg["OnlyOffice:PublicServerUrl"];
+        if (!string.IsNullOrWhiteSpace(configured) && !configured.Contains("localhost")) return configured;
+        var port = Uri.TryCreate(cfg["OnlyOffice:ServerUrl"] ?? "http://localhost:8088", UriKind.Absolute, out var u) && u.Port > 0 ? u.Port : 8088;
+        return $"{http.Request.Scheme}://{http.Request.Host.Host}:{port}";
+    }
+
+    /// <summary>The editor config the docserver signs off on. View mode has no edit rights and no save callback.</summary>
+    internal static JsonObject BuildConfig(string docType, string ext, string path, string key, bool canWrite,
+        string downloadUrl, string callbackUrl, string userId, string userName)
+    {
+        var editorConfig = new JsonObject
+        {
+            ["mode"] = canWrite ? "edit" : "view",
+            ["lang"] = "en",
+            ["coEditing"] = new JsonObject { ["mode"] = "fast", ["change"] = true },
+            ["user"] = new JsonObject { ["id"] = userId, ["name"] = userName },
+            ["customization"] = new JsonObject
+            {
+                ["autosave"] = true,
+                ["forcesave"] = canWrite,
+                ["comments"] = canWrite,
+                ["chat"] = true,
+                ["zoom"] = 100,
+                ["compactHeader"] = false,
+                ["toolbarNoTabs"] = false
+            }
+        };
+        if (canWrite) editorConfig["callbackUrl"] = callbackUrl;
+        return new JsonObject
+        {
+            ["documentType"] = docType,
+            ["document"] = new JsonObject
+            {
+                ["title"] = Path.GetFileName(path),
+                ["url"] = downloadUrl,
+                ["fileType"] = ext.TrimStart('.'),
+                ["key"] = key,
+                ["permissions"] = new JsonObject
+                {
+                    ["edit"] = canWrite,
+                    ["download"] = true,
+                    ["print"] = true,
+                    ["comment"] = canWrite,
+                    ["review"] = canWrite,
+                    ["fillForms"] = canWrite
+                }
+            },
+            ["editorConfig"] = editorConfig
+        };
+    }
+
+    /// The link's opener first, then everyone the docserver lists as having edited in the session.
+    internal static IEnumerable<Guid> SaverCandidates(Guid opener, IEnumerable<string>? users)
+        => new[] { opener }.Concat((users ?? []).Select(u => Guid.TryParse(u, out var id) ? id : Guid.Empty))
+            .Where(id => id != Guid.Empty).Distinct();
+
+    /// <summary>The first candidate whose own NAS account may overwrite the file, or null.</summary>
+    internal static async Task<Guid?> PickSaverAsync(IFileAccessService svc, IEnumerable<Guid> candidates, string server, string path, ILogger logger, CancellationToken ct)
+    {
+        foreach (var id in candidates)
+            if (await CanWriteSafeAsync(svc, id, server, path, logger, ct)) return id;
+        return null;
+    }
+
+    /// Fails closed: a NAS error while checking (signed out, unreachable) skips that account.
+    private static async Task<bool> CanWriteSafeAsync(IFileAccessService svc, Guid userId, string server, string path, ILogger logger, CancellationToken ct)
+    {
+        try { return await svc.CanWriteAsync(userId, server, path, null, ct); }
+        catch (SynoException ex)
+        {
+            logger.LogInformation("OnlyOffice write check for {User} on {Path} failed: {Error}", userId, path, ex.Message);
+            return false;
+        }
     }
 
     private static string? GetDocumentType(string ext) => ext switch
@@ -251,21 +313,6 @@ public static class OnlyOfficeEndpoints
         ".csv" => "text/csv",
         _ => "application/octet-stream"
     };
-
-    private static string GenerateDocumentKey(string server, string path)
-    {
-        var docId = $"{server}:{path}".ToLowerInvariant();
-        var version = _docVersions.GetOrAdd(docId, 1);
-        var raw = $"{docId}:v{version}";
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
-        return Convert.ToHexString(bytes)[..20];
-    }
-
-    private static void InvalidateDocumentSession(string server, string path)
-    {
-        var docId = $"{server}:{path}".ToLowerInvariant();
-        _docVersions.AddOrUpdate(docId, 2, (_, v) => v + 1);
-    }
 
     // Long enough for an editor left open over a weekend: the save callback carries the same link.
     private static readonly TimeSpan FileLinkLifetime = TimeSpan.FromDays(7);

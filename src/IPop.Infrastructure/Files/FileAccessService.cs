@@ -171,6 +171,20 @@ public partial class FileAccessService(
     public Task<SynoStorageInfo> GetStorageInfoAsync(Guid userId, string server, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
 
+    public Task<SynoFileInfo> GetFileInfoAsync(Guid userId, string server, string path, CancellationToken ct)
+        => WithSid(server, userId, (sid, c) => gateway.GetFileInfoAsync(server, sid, path, c), ct);
+
+    public Task<bool> CanWriteAsync(Guid userId, string server, string path, SynoFileInfo? known, CancellationToken ct)
+        => WithSid(server, userId, async (sid, c) =>
+        {
+            var slash = path.LastIndexOf('/');
+            var dir = slash > 0 ? path[..slash] : "/";
+            var answer = await gateway.CanWriteAsync(server, sid, dir, path[(slash + 1)..], c);
+            if (answer is bool b) return b;
+            known ??= await gateway.GetFileInfoAsync(server, sid, path, c);
+            return known.AclWrite == true;
+        }, ct);
+
     public Task<string> SearchStartAsync(Guid userId, string server, IReadOnlyList<string> folderPaths, string pattern, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.SearchStartAsync(server, sid, folderPaths, pattern, c), ct);
 
