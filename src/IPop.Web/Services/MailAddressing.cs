@@ -92,7 +92,7 @@ public static class MailAddressing
         var plan = ForReply(d, myNik, all);
         return new MailSendRequest(
             Subject: ReplySubject(d.Subject),
-            Body: $"{TypedHtml(text)}{QuoteOf(d)}",
+            Body: $"{(string.IsNullOrWhiteSpace(text) ? "<p><br/></p>" : TypedHtml(text))}{QuoteOf(d)}",
             To: plan.To.Select(r => r.Nik).ToList(),
             Cc: plan.Cc.Select(r => r.Nik).ToList(),
             Bcc: [],

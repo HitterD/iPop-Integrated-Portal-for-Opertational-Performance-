@@ -1375,7 +1375,7 @@
             if (res?.Success == true)
             {
                 if (editingDraftId.HasValue)
-                    _ = MailSvc.DiscardDraftAsync(editingDraftId.Value);
+                    await RemoveSentDraftAsync(editingDraftId.Value);
 
                 // Awaited so a failure is visible; the meeting links back through SourceMailId.
                 var meetingCreated = !isMeeting;
@@ -1397,12 +1397,13 @@
             }
             else
             {
-                Toasts.Show(res?.Error ?? "Failed to send email.", ToastKind.Error);
+                Toasts.Show(res?.Error ?? MailUploadBridge.SendFailedMessage, ToastKind.Error);
             }
         }
         catch (Exception ex)
         {
-            Toasts.Show(ex.Message, ToastKind.Error);
+            Console.Error.WriteLine($"mail send failed: {ex}");
+            Toasts.Show(MailUploadBridge.SendFailedMessage, ToastKind.Error);
         }
         finally
         {
@@ -1453,21 +1454,10 @@
         catch (Exception ex)
         {
             // Mail is already sent: close normally so retry cannot send it a second time.
-            Toasts.Show($"Email sent, but meeting creation failed. {ex.Message}", ToastKind.Error);
+            Console.Error.WriteLine($"meeting creation failed: {ex}");
+            Toasts.Show("Email terkirim, tetapi undangan meeting gagal dibuat.", ToastKind.Error);
             return false;
         }
-    }
-
-    private async Task DiscardDraft()
-    {
-        CancelAutosave();
-        dirtySince = null;
-        _ = ClearUnloadStashAsync();
-        await WaitForSaveAsync();
-        if (editingDraftId.HasValue)
-            await MailSvc.DiscardDraftAsync(editingDraftId.Value);
-        Close();
-        await OnDiscard.InvokeAsync();
     }
 
     private async Task TriggerLocalUpload()
@@ -1516,7 +1506,11 @@
             if (r.Errors.Length > 0)
                 Toasts.Show(string.Join(" ", r.Errors), r.Files.Length > 0 ? ToastKind.Warning : ToastKind.Error);
         }
-        catch (Exception ex) { Toasts.Show(ex.Message, ToastKind.Error); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"mail upload failed: {ex}");
+            Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
+        }
         finally
         {
             uploading = false;

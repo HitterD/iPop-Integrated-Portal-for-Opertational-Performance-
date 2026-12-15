@@ -21,7 +21,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
     };
 
     public Task<MailPaged<MailSummary>?> GetFolderAsync(MailFolder folder, int page, int pageSize, string? q = null, bool? starredOnly = null, bool? unreadOnly = null, string? label = null,
-        DateTime? dateFrom = null, DateTime? dateTo = null, bool? hasAttachment = null, CancellationToken ct = default)
+        DateTime? dateFrom = null, DateTime? dateTo = null, bool? hasAttachment = null, string? after = null, CancellationToken ct = default)
     {
         var url = $"/api/mail/folders/{F(folder)}?page={page}&pageSize={pageSize}";
         if (!string.IsNullOrWhiteSpace(q)) url += $"&q={Uri.EscapeDataString(q)}";
@@ -31,6 +31,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         if (dateFrom is not null) url += $"&dateFrom={dateFrom.Value:yyyy-MM-dd}";
         if (dateTo is not null) url += $"&dateTo={dateTo.Value:yyyy-MM-dd}";
         if (hasAttachment == true) url += "&hasAttachment=true";
+        if (!string.IsNullOrEmpty(after)) url += $"&after={Uri.EscapeDataString(after)}";
         return Auth.GetAsync<MailPaged<MailSummary>>(url, ct);
     }
 
