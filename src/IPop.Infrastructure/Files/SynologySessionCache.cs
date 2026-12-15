@@ -25,7 +25,7 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
 
     public Task LoginJitterAsync(CancellationToken ct) => MaxLoginJitter <= TimeSpan.Zero
         ? Task.CompletedTask
-        : Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * MaxLoginJitter.TotalMilliseconds), ct);
+        : Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * MaxLoginJitter.TotalMilliseconds), _time, ct);
 
     // ── Service account negative cache (BIGIS #55 C) ──
     /// <summary>How long a refused service-account sign-in is remembered before iPop tries again.</summary>

@@ -4,6 +4,7 @@ using IPop.Application.Files;
 using IPop.Infrastructure.Attachments;
 using IPop.Infrastructure.Files;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace IPop.Tests.NasConnect;
@@ -129,26 +130,47 @@ public class NasBrakeTests
         Assert.Equal("sid-ict", await session.GetAsync(gw, opt, refresh: false, default));
     }
 
+    /// The pause runs on the injected clock, so nothing here depends on how busy the machine is.
     [Fact]
     public async Task Stored_sign_ins_wait_a_random_pause_interactive_ones_do_not()
     {
-        using var h = new NasHarness(new SynologySessionCache(maxLoginJitter: TimeSpan.FromMilliseconds(400)));
+        var max = TimeSpan.FromMilliseconds(400);
+        var clock = new FakeTimeProvider();
+        using var h = new NasHarness(new SynologySessionCache(clock, maxLoginJitter: max));
         var userId = await StoredUser(h, "96301");
-        var started = DateTime.UtcNow;
-        h.Gw.OnAuth = (_, _, _, _) => { started = DateTime.UtcNow; return Task.FromResult("sid"); };
+        var guard = TimeSpan.FromSeconds(30);              // only stops a hung test; never part of the check
 
-        var calls = new List<TimeSpan>();
+        // Zero jitter by default: the pause is already over.
+        Assert.True(new SynologySessionCache(clock).LoginJitterAsync(default).IsCompleted);
+
+        // The pause is a timer on the clock: still waiting until the clock reaches it, never longer than max.
+        var paused = 0;
         for (var i = 0; i < 8; i++)
         {
-            h.Cache.Remove(userId, "spj");
-            var t0 = DateTime.UtcNow;
-            await h.Svc().ListSharesAsync(userId, "spj", default);
-            calls.Add(started - t0);
+            var wait = h.Cache.LoginJitterAsync(default);
+            if (!wait.IsCompleted) paused++;
+            clock.Advance(max);
+            await wait.WaitAsync(guard);
         }
+        Assert.True(paused > 0);                           // a random pause is not zero
 
-        Assert.All(calls, d => Assert.True(d < TimeSpan.FromMilliseconds(1000)));
-        Assert.Contains(calls, d => d > TimeSpan.FromMilliseconds(20));    // some pause happened
-        Assert.True(new SynologySessionCache().LoginJitterAsync(default).IsCompleted);   // zero by default
+        // An interactive sign-in (typed password) answers without the clock moving.
+        var checkedOk = await h.Svc().CheckCredentialAsync(userId, "spj", "a", "b", default).WaitAsync(guard);
+        Assert.Equal("ok", checkedOk.Code);
+
+        // A stored sign-in goes through the pause: it reaches the NAS only after the clock moves.
+        h.Cache.Remove(userId, "spj");
+        h.Gw.Logins.Clear();
+        var before = h.Gw.AuthCalls;
+        var listing = h.Svc().ListSharesAsync(userId, "spj", default);
+        Assert.Equal(before, h.Gw.AuthCalls);              // the clock has not moved: the NAS is not touched
+        while (!listing.IsCompleted)
+        {
+            clock.Advance(max);
+            await Task.WhenAny(listing, Task.Delay(5));    // lets the sign-in go on; liveness only
+        }
+        await listing.WaitAsync(guard);
+        Assert.Equal(before + 1, h.Gw.AuthCalls);
     }
 
     private static HttpContext As(string nik)
