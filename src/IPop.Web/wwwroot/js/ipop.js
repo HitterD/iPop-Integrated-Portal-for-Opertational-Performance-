@@ -1531,6 +1531,15 @@ window.ipop = {
   // `status` is always reported so the caller can tell an expired token (401 — retry after a
   // refresh) from a genuinely absent file (404 — do not retry). status 0 means the request never
   // reached the server (offline, DNS, CORS), which is also worth one retry.
+  // A type a browser would run as a page or script when opened from a blob: URL. Exact matches only (lower-cased,
+  // parameters dropped): Office files such as application/vnd.openxmlformats-officedocument.* also contain "xml"
+  // and must keep their type for the Mail/Chat viewers.
+  scriptableType(type) {
+    const t = String(type || "").split(";")[0].trim().toLowerCase();
+    return ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml",
+      "text/javascript", "application/javascript", "application/ecmascript", "text/ecmascript"].includes(t);
+  },
+
   async authBlob2(url, token) {
     try {
       const res = await fetch(url, { headers: token ? { Authorization: "Bearer " + token } : {} });
@@ -1538,8 +1547,7 @@ window.ipop = {
       let blob = await res.blob();
       // A blob: URL runs at the app's origin (the server's CSP sandbox doesn't follow it). Anything that could run
       // as a document (HTML, SVG, XML, script) is shown as plain text instead.
-      const t = String(blob.type || res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-      if (/html|svg|xml|javascript|ecmascript/.test(t)) blob = new Blob([await blob.arrayBuffer()], { type: "text/plain" });
+      if (ipop.scriptableType(blob.type || res.headers.get("content-type"))) blob = new Blob([await blob.arrayBuffer()], { type: "text/plain" });
       return { url: URL.createObjectURL(blob), type: blob.type || res.headers.get("content-type") || "", size: blob.size, status: res.status };
     } catch {
       return { url: null, type: "", size: 0, status: 0 };
