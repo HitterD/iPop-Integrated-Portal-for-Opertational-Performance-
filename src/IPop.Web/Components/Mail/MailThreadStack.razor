@@ -450,7 +450,7 @@
             if (forThread != loadedFor) return;   // another mail was opened meanwhile
             if (Body(stack[0].Id) is null)
             {
-                Toasts.Show("Pesan terbaru belum bisa dimuat. Coba lagi sebentar lagi.", ToastKind.Warning);
+                Toasts.Show("The latest message hasn't loaded yet. Try again in a moment.", ToastKind.Warning);
                 return;
             }
         }

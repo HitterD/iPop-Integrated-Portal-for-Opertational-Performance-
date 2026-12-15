@@ -12,8 +12,8 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
     public const long MaxFileBytes = 500L * 1024 * 1024;
 
     /// What people see when an upload or a send fails: plain Indonesian, no exception text (that goes to the console).
-    public const string UploadFailedMessage = "Lampiran gagal diunggah. Periksa koneksi Anda lalu coba lagi.";
-    public const string SendFailedMessage = "Email gagal dikirim. Periksa koneksi Anda lalu coba lagi.";
+    public const string UploadFailedMessage = "The attachment couldn't be uploaded. Check your connection and try again.";
+    public const string SendFailedMessage = "Your email couldn't be sent. Check your connection and try again.";
 
     public sealed record Result(MailAttachment[] Files, string[] Errors);
 

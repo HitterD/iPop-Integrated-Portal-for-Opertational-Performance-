@@ -352,8 +352,8 @@
                 <div class="mlx-phead">
                     <button type="button" class="mlx-back" aria-label="Back to @ListTitle" @onclick="MobileBackClick"><i data-lucide="chevron-left"></i><span>@ListTitle</span></button>
                     <span class="mlx-sp"></span>
-                    <button type="button" class="mlx-pb" aria-label="Pesan sebelumnya" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                    <button type="button" class="mlx-pb" aria-label="Pesan berikutnya" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                    <button type="button" class="mlx-pb" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
+                    <button type="button" class="mlx-pb" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     @if (DetailFolder != "trash")
                     {
                         <button type="button" class="mlx-pb" aria-label="Archive" @onclick="() => MoveDetail(MailFolder.Archive)"><i data-lucide="archive"></i></button>
@@ -417,8 +417,8 @@
                     <span class="mlx-sp"></span>
                     <span class="mlx-navpos">
                         @if (SelectedIndex >= 0) { <span class="mlx-pos">@((SelectedIndex + 1).ToString("N0")) of @pageTotal.ToString("N0")</span> }
-                        <button type="button" title="Previous (K)" aria-label="Pesan sebelumnya" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                        <button type="button" title="Next (J)" aria-label="Pesan berikutnya" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                        <button type="button" title="Previous (K)" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
+                        <button type="button" title="Next (J)" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     </span>
                 </div>
 

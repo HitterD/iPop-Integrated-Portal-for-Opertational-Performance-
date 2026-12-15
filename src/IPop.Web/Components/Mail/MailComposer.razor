@@ -1455,7 +1455,7 @@
         {
             // Mail is already sent: close normally so retry cannot send it a second time.
             Console.Error.WriteLine($"meeting creation failed: {ex}");
-            Toasts.Show("Email terkirim, tetapi undangan meeting gagal dibuat.", ToastKind.Error);
+            Toasts.Show("Your email was sent, but the meeting invitation could not be created.", ToastKind.Error);
             return false;
         }
     }

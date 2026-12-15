@@ -21,7 +21,7 @@ public partial class MailComposer
             }
             if (attempt == 0) await Task.Delay(400);
         }
-        Toasts.Show("Email terkirim, tetapi draf lamanya belum terhapus. Hapus manual dari folder Drafts.", ToastKind.Warning);
+        Toasts.Show("Your email was sent, but the old draft could not be removed. You can delete it from Drafts.", ToastKind.Warning);
     }
 
     private async Task DiscardDraft()

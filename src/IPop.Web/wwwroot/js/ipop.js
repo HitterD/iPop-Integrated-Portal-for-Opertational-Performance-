@@ -1213,8 +1213,8 @@ window.ipop = {
     const errors = [];
     const mb = n => Math.round(n / 1048576);
     let picked = all.filter(f => {
-      if (f.size <= 0) { errors.push(`${f.name} kosong, jadi tidak dilampirkan.`); return false; }
-      if (f.size > maxBytes) { errors.push(`${f.name} lebih besar dari ${mb(maxBytes)} MB, jadi tidak dilampirkan.`); return false; }
+      if (f.size <= 0) { errors.push(`${f.name} is empty, so it was not attached.`); return false; }
+      if (f.size > maxBytes) { errors.push(`${f.name} is over ${mb(maxBytes)} MB, so it was not attached.`); return false; }
       return true;
     });
     if (picked.length > maxFiles) {
@@ -1254,11 +1254,11 @@ window.ipop = {
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
         const res = await send(f, lease.token, lease.reservation);
         if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) files.push(...res.body);
-        else if (res.status === 413) errors.push(`${f.name} terlalu besar untuk diunggah.`);
-        else { console.warn("mail upload failed", f.name, res.status, res.body); errors.push(res.status === 0 ? `${f.name}: koneksi terputus, hasil unggahan belum pasti. Cek dulu lampirannya sebelum mengunggah ulang.` : `${f.name} gagal diunggah. Periksa koneksi Anda lalu coba lagi.`); }
+        else if (res.status === 413) errors.push(`${f.name} is too large to upload.`);
+        else { console.warn("mail upload failed", f.name, res.status, res.body); errors.push(res.status === 0 ? `${f.name}: the connection dropped, so it may or may not have uploaded. Check the attachments before trying again.` : `${f.name} couldn't be uploaded. Check your connection and try again.`); }
       } catch (error) {
         console.warn("mail upload failed", f.name, error);
-        errors.push(`${f.name} gagal diunggah. Periksa koneksi Anda lalu coba lagi.`);
+        errors.push(`${f.name} couldn't be uploaded. Check your connection and try again.`);
       } finally {
         // Cancels unused leases (including XHR setup failures). Active transfers cannot be released here.
         if (lease) await lease.cancel();
