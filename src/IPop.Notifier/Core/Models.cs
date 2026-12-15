@@ -7,7 +7,8 @@ public sealed record Delivery(Guid RequestId, Guid UserId, string Status, string
 
 /// Chat toast ("desktopToast"): same shape as the browser's Web Push payload.
 /// SenderId (1.5.0): who wrote it, so a leader's or VIP's chat opens a window instead of a toast.
-public sealed record ToastPayload(string Kind, string Title, string Body, string? Url, string Tag, bool RequireInteraction = false, Guid? SenderId = null);
+public sealed record ToastPayload(string Kind, string Title, string Body, string? Url, string Tag, bool RequireInteraction = false, Guid? SenderId = null,
+    Guid? MessageId = null);
 
 /// One row of /api/notifications/v1/inbox.
 public sealed record InboxItem(Guid Id, string Type, string Title, string Body, string Source, DateTime At, bool IsRead,

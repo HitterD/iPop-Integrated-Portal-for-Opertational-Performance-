@@ -23,7 +23,8 @@ public class NotifierFixedWindowSizeTests
         Assert.Contains("new(480, 720)", panels);
         Assert.Contains("new(960, 720)", panels);
         Assert.Contains("new(1100, 720)", panels);
-        Assert.Equal(3, panels.Split("FitStandardSize(").Length - 1);
+        // Inbox, Settings, Devices and (1.8.2) the Update window.
+        Assert.Equal(4, panels.Split("FitStandardSize(").Length - 1);
         Assert.Equal(3, panels.Split("Maximizable = true").Length - 1);
     }
 

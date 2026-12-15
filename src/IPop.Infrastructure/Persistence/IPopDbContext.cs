@@ -1074,6 +1074,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Auth).HasMaxLength(100);
             e.Property(x => x.Label).HasMaxLength(200);
             e.Property(x => x.ApiBase).HasMaxLength(300);
+            e.Property(x => x.ClientIp).HasMaxLength(64);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<PushJob>(e =>

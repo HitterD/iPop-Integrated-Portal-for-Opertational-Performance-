@@ -18,6 +18,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     public event Action<IReadOnlyList<string>>? TicketChatRead;
     /// The bell changed (read/unread/deleted): the unread count is stale.
     public event Action? ReadElsewhere;
+    /// The person picked other notification sounds in iPop (any PC or browser): read them again.
+    public event Action? SoundsChanged;
     /// Remote help: "remoteRequest" (this PC is asked), "remoteAnswer" (to the helper), "remoteEnded" (either side).
     public event Action<string, System.Text.Json.Nodes.JsonNode>? Remote;
     public event Action<bool>? ConnectionChanged;
@@ -45,6 +47,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         hub.On<List<string>>("ticketChatRead", refs => { QaLog("ticketChatRead " + string.Join(',', refs)); TicketChatRead?.Invoke(refs); });
         // Read, unread, deleted or "mark all read" anywhere (iPop tab, phone, this Inbox): only the count changes.
         hub.On("notificationsChanged", () => ReadElsewhere?.Invoke());
+        hub.On("soundsChanged", () => { Log.Info("hub", "soundsChanged"); SoundsChanged?.Invoke(); });
         hub.On<System.Text.Json.JsonElement>("notifierUpdate", _ => { Log.Info("hub", "notifierUpdate"); ReleasePublished?.Invoke(); });
         foreach (var ev in new[] { "remoteRequest", "remoteAnswer", "remoteEnded" })
             hub.On<System.Text.Json.JsonElement>(ev, e => { Log.Info("hub", ev); if (System.Text.Json.Nodes.JsonNode.Parse(e.GetRawText()) is { } n) Remote?.Invoke(ev, n); });

@@ -107,7 +107,7 @@ public sealed class SettingsWindow : BridgedWindow
                 Send(new { type = "pc", pc = Pc() });
                 break;
             case "preview":
-                Sounds.Play(msg?["sound"]?.GetValue<string>() ?? "system", settings.Current with { Sound = true, Volume = msg?["volume"]?.GetValue<int>() ?? settings.Current.Volume });
+                Sounds.Play(Sounds.ForModule(msg?["sound"]?.GetValue<string>() ?? "system"), settings.Current with { Sound = true, Volume = msg?["volume"]?.GetValue<int>() ?? settings.Current.Volume });
                 break;
             case "signOut":
                 SignOut?.Invoke();
@@ -194,14 +194,17 @@ public sealed class UpdateWindow : HtmlWindow
     public event Action? Later;
     private bool answered;
 
-    public UpdateWindow(object info) : base("update.html", new Size(520, 440))
+    public static readonly Size UpdateSize = new(520, 440);
+
+    public UpdateWindow(object info) : base("update.html", UpdateSize)
     {
         this.info = info;
         Text = "iPop Notifier — Update";
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
-        Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+        // 1.8.2: scaled to this screen's DPI and capped to its working area like every other window.
+        FitStandardSize(UpdateSize);
+        PlaceBottomRight(WorkArea());
     }
 
     protected override void OnReady() => Send(new { type = "update", info });

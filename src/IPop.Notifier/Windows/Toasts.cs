@@ -142,7 +142,7 @@ public static class Toasts
             }
             b.Show(t => { t.Tag = tag; t.Group = ideskIdentity ? "idesk" : "ipop"; });
         }
-        catch { /* notifications disabled for the app in Windows settings */ }
+        catch (Exception ex) { Log.Warn("toast", $"not shown: {ex.GetType().Name}"); } // e.g. notifications disabled for the app in Windows settings
     }
 
     private static bool IdeskRegistered;

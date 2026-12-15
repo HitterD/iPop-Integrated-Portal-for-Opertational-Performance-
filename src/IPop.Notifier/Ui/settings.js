@@ -15,8 +15,9 @@
     thumb($('#nav'));
     if (a.dataset.s === 'categories') requestAnimationFrame(() => document.querySelectorAll('#modrows .tseg').forEach(sg => thumb(sg, true)));
   };
-  const SOUNDS = [['mail', 'Mail · Envelope'], ['tickets', 'iDesk · Lifeline'], ['meeting', 'Meeting · Doorbell'], ['dm', 'Chat · Bubble'], ['group', 'Group chat · Pebble'],
-    ['mention', 'Mention · Spark'], ['project', 'Projects · Tasker'], ['announce', 'News · Herald'], ['notes', 'Notes · Paper'], ['system', 'System · Ping']];
+  // Which sound each module plays is picked in iPop (Settings → Notifications → Sounds) and follows the account.
+  const SOUNDS = [['mail', 'Mail'], ['tickets', 'iDesk'], ['meeting', 'Meeting'], ['dm', 'Chat'], ['group', 'Group chat'],
+    ['mention', 'Mention'], ['project', 'Projects'], ['announce', 'News'], ['notes', 'Notes'], ['system', 'System']];
 
   // pc = this PC's own settings (Start with Windows), never synced to iPop.
   let PC = {};

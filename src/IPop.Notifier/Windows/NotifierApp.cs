@@ -10,6 +10,7 @@ public sealed partial class NotifierApp : ApplicationContext
     private readonly LocalState state = LocalState.Load();
     private readonly IPopClient api;
     private readonly SettingsService settings;
+    private readonly SoundPrefsService soundPrefs;
     private readonly DeviceReporter device;
     private readonly PopupManager popups;
     private readonly Leaders leaders;
@@ -45,6 +46,8 @@ public sealed partial class NotifierApp : ApplicationContext
         Integration.Api = api;
         settings = new SettingsService(api, state);
         settings.ApplyStartWithWindows();
+        soundPrefs = new SoundPrefsService(api, state);
+        soundPrefs.ApplyCached();
         Theme.LargeText = settings.Current.TextSize == "large";
         Theme.Mode = settings.Current.Theme;
         Theme.ReducedMotion = settings.Current.Animations == "reduced";
@@ -153,6 +156,7 @@ public sealed partial class NotifierApp : ApplicationContext
         var generation = api.Generation;
         Toasts.Account = api.Session?.Server + "|" + api.Session?.Nik + "|" + generation;
         await settings.LoadAsync(ct);
+        await soundPrefs.LoadAsync(ct);
         if (ct.IsCancellationRequested || generation != api.Generation || !api.IsSignedIn) return;
         // Before the feed: the first live notification and the backlog already know who is a leader.
         await leaders.LoadAsync(ct);
@@ -163,6 +167,7 @@ public sealed partial class NotifierApp : ApplicationContext
         feed.Backlog += items => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ShowBacklog(items); RefreshUnreadSoon(); });
         feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); });
         feed.ReadElsewhere += () => Post(RefreshUnreadSoon);
+        feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
         feed.ChatToast += t => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnChatToast(t); });
         feed.Remote += (ev, n) => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnRemote(ev, n); });
         feed.ReleasePublished += OnReleasePublished;
@@ -182,13 +187,14 @@ public sealed partial class NotifierApp : ApplicationContext
     {
         var s = settings.Effective(DateTime.UtcNow);
         var emergency = t.RequireInteraction || t.Tag.StartsWith("emergency:", StringComparison.Ordinal);
+        if (!popups.ChatAlertAllowed(t.Url, t.MessageId, emergency)) { Log.Info("chat", "same chat event already shown; skipped"); return; } // a retry, or its @mention / emergency notification
         var n = new Notice(ChatNoticeId(t), "chat", emergency ? "chat.emergency" : "chat.message", t.Title, t.Body,
             emergency ? "high" : "normal", t.Url, DateTime.UtcNow, t.SenderId).Classified(s, leaders);
         if (n.NeedsAction) { popups.ShowChat(n); return; }
         if (s.HideMessageToasts) return;
         if (s.Popups != "on" || popups.Held(n, s)) return;
         Toasts.ShowChat(t);
-        Sounds.Play(t.Title.Contains(" · ") ? "group" : "dm", s);
+        Sounds.Play(Sounds.ForModule(t.Title.Contains(" · ") ? "group" : "dm"), s);
     }
 
     /// A stable id per chat toast (PopupManager keeps one window per conversation anyway).
@@ -303,6 +309,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 device.Reset();
                 unread = 0; connected = false;
                 state.Shown.Clear(); state.Held.Clear(); state.LastShownAt = null; state.SettingsJson = null;
+                soundPrefs.Reset();
                 state.Save();
                 UpdateTray();
                 done.TrySetResult();

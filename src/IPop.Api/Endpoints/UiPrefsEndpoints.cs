@@ -3,6 +3,7 @@ using System.Text.Json;
 using IPop.Application.Shell;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
@@ -15,10 +16,14 @@ namespace IPop.Api.Endpoints;
 ///   wb-pens     — whiteboard "My pens": up to 12 { name, type, color, size }
 ///   wb-tpl-recent — whiteboard templates used last (up to 6 keys)
 ///   xmas        — "on" | "off" (per-user opt-out for the 1–31 December WIB Christmas theme)
+///   sounds      — notification sound per module + volume (NotificationSoundPrefs, normalised on save; the Notifier gets
+///                 a "soundsChanged" hub event so every PC plays the new pick)
 public static class UiPrefsEndpoints
 {
     public const int MaxJsonBytes = 2048;
-    private static readonly string[] Keys = ["tabs", "notif-card", "dash-order", "notifier", "wb-pens", "wb-tpl-recent", "remote", "xmas"];
+    public const string SoundsKey = "sounds";
+    public const string SoundsChangedEvent = "soundsChanged";
+    private static readonly string[] Keys = ["tabs", "notif-card", "dash-order", "notifier", "wb-pens", "wb-tpl-recent", "remote", "xmas", "sounds"];
 
     public static IEndpointRouteBuilder MapUiPrefs(this IEndpointRouteBuilder app)
     {
@@ -30,11 +35,16 @@ public static class UiPrefsEndpoints
             return status == 200 ? Results.Content(json!, "application/json") : Results.StatusCode(status);
         }).RequireAuthorization();
 
-        app.MapPut("/api/me/ui-prefs/{key}", async (string key, JsonElement value, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        app.MapPut("/api/me/ui-prefs/{key}", async (string key, JsonElement value, HttpContext http, IPopDbContext db,
+            IHubContext<IPop.Api.Notifications.NotificationHub> hub, CancellationToken ct) =>
         {
             var userId = await MyId(http, db, ct);
             if (userId is null) return Results.Unauthorized();
-            return Results.StatusCode(await PutAsync(db, userId.Value, key, value, http.User.IsInRole("Admin"), ct));
+            var status = await PutAsync(db, userId.Value, key, value, http.User.IsInRole("Admin"), ct);
+            // The person's Notifier on every PC (and their other browser tabs) re-reads the new pick.
+            if (status == 204 && key == SoundsKey)
+                try { await hub.Clients.User(userId.Value.ToString()).SendAsync(SoundsChangedEvent, ct); } catch { /* best effort: the next sign-in reads it anyway */ }
+            return Results.StatusCode(status);
         }).RequireAuthorization();
 
         return app;
@@ -50,6 +60,7 @@ public static class UiPrefsEndpoints
             return (200, JsonSerializer.Serialize(PhoneTabs.Resolve(ReadStrings(json), isAdmin)));
         if (key == "notifier") return (200, IPop.Application.Notifier.NotifierSettings.Parse(json).ToJson());
         if (key == "remote") return (200, IPop.Application.Notifier.RemotePrefs.Parse(json).ToJson());
+        if (key == "sounds" && json is not null) return (200, IPop.Application.Notifications.NotificationSoundPrefs.Parse(json).ToJson());
         return json is null ? (204, null) : (200, json);
     }
 
@@ -69,12 +80,14 @@ public static class UiPrefsEndpoints
             "wb-tpl-recent" => ReadStrings(json) is { Count: <= 6 } recent && recent.All(s => s.Length is > 0 and <= 64),
             "remote" => value.ValueKind == JsonValueKind.Object,
             "xmas" => value.ValueKind == JsonValueKind.String && value.GetString() is "on" or "off",
+            "sounds" => value.ValueKind == JsonValueKind.Object,
             _ => false,
         };
         if (!ok) return 400;
         // Store only the normalised form: unknown fields and out-of-range values never reach the database.
         if (key == "notifier") json = IPop.Application.Notifier.NotifierSettings.Parse(json).ToJson();
         if (key == "remote") json = IPop.Application.Notifier.RemotePrefs.Parse(json).ToJson();
+        if (key == "sounds") json = IPop.Application.Notifications.NotificationSoundPrefs.Parse(json).ToJson();
         var row = await db.UserUiPrefs.FirstOrDefaultAsync(p => p.UserId == userId && p.Key == key, ct);
         if (row is null)
         {
