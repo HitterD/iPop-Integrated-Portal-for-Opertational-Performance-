@@ -1082,13 +1082,14 @@ public static class MailEndpoints
         return app;
     }
 
-    /// Up to 5 files of 500 MB each per request, plus multipart framing.
-    internal const int MaxUploadFiles = 5;
+    /// Up to 20 files of 500 MB each per upload. The browser sends one file per request, so a single request is bounded
+    /// by 5 files' worth of bytes (plus multipart framing), not by the file count.
+    internal const int MaxUploadFiles = 20;
     internal const long MaxUploadFileBytes = 500L * 1024 * 1024;
-    internal const long MaxUploadRequestBytes = MaxUploadFiles * MaxUploadFileBytes + 1024 * 1024;
+    internal const long MaxUploadRequestBytes = 5 * MaxUploadFileBytes + 1024 * 1024;
     /// Send/draft/forward bodies carry pasted images as data: URIs until the server moves them to the NAS.
     internal const long MaxComposeRequestBytes = 128L * 1024 * 1024;
-    private const string UploadTooLargeMessage = "The upload is too large. Attach at most 5 files of 500 MB each.";
+    private const string UploadTooLargeMessage = "The upload is too large. Each file can be up to 500 MB; send fewer files at a time.";
     private static string FileTooLargeMessage(string? name) => $"File '{name}' exceeds the 500 MB limit.";
 
     public record NasAttachRequest(string? Server, IReadOnlyList<string>? Paths);

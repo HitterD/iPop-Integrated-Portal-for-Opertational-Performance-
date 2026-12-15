@@ -181,12 +181,14 @@ public class MailLayoutTests
         Assert.NotNull(box.QuerySelector("textarea#mail-quick-reply-text"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Emoji]"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Attach]"));
-        Assert.Contains("Open full editor", box.TextContent);
-        Assert.Contains("Jason Kristanto", box.QuerySelector(".mqr-to")!.TextContent);
+        Assert.NotNull(box.QuerySelector("button.mqr-open[aria-label=\"Open full editor\"]"));
+        Assert.Contains("Jason Kristanto", box.QuerySelector(".mqr-rr[data-row=To]")!.TextContent);
 
-        cut.Find("button.mqr-mode").Click();                       // Reply → Reply all
-        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent));
-        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent));
+        cut.WaitForElement("button.mqr-mode");
+        cut.FindAll("button.mqr-mode")[1].Click();                 // Reply → Reply all: sender in To, the others in Cc
+        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode.on").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-rr[data-row=Cc]").TextContent));
+        Assert.DoesNotContain("Kevin", cut.Find(".mqr-rr[data-row=To]").TextContent);
 
         cut.WaitForElement("textarea#mail-quick-reply-text").Input("Halo Jason");
         cut.WaitForElement("button.mqr-send").Click();
@@ -218,7 +220,7 @@ public class MailLayoutTests
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         cut.Find($".thr-msg[data-thr-id=\"{mid.Id}\"] button.thr-ib[aria-label=\"Reply to this message\"]").Click();
-        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-rr[data-row=To]").TextContent));
         cut.Find("textarea#mail-quick-reply-text").Input("ok");
         cut.Find("button.mqr-send").Click();
         cut.WaitForAssertion(() => Assert.Equal(mid.Id, sent?.Target.Id));
@@ -233,7 +235,7 @@ public class MailLayoutTests
         var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, newest).Add(c => c.MyNik, Me));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         cut.InvokeAsync(() => cut.Instance.OpenQuickReplyAsync(null, all: true));
-        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode.on").TextContent));
         Assert.Equal(newest.Id, cut.Instance.Newest.Id);
     }
 
@@ -325,8 +327,8 @@ public class MailLayoutTests
         Assert.Equal(["S1"], one.To);
         Assert.Empty(one.Cc);
         var all = MailAddressing.QuickReply(d, "x", Me, all: true);
-        Assert.Equal(["S1", "T2"], all.To);
-        Assert.Equal(["C1"], all.Cc);
+        Assert.Equal(["S1"], all.To);
+        Assert.Equal(["T2", "C1"], all.Cc);
         var mass = MailAddressing.QuickReply(d with { CanReplyAll = false }, "x", Me, all: true);
         Assert.Equal(["S1"], mass.To);
         Assert.Empty(mass.Cc);

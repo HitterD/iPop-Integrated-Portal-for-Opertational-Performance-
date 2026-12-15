@@ -74,8 +74,9 @@ public class MailReplyHotfixTests
         var d = Mail("S1", "Sender", R(Me, "Me", "to"), R("T2", "Tini", "to"), R("S1", "Sender", "to"),
             R("C1", "Cici", "cc"), R(me(), "Me", "cc"), R("T2", "Tini", "cc"), R("B1", "Hidden", "bcc"));
         var p = MailAddressing.ForReply(d, Me, all: true);
-        Assert.Equal(["S1", "T2"], Niks(p.To));
-        Assert.Equal(["C1"], Niks(p.Cc));
+        // Reply all: the sender is the To; everyone else on the mail is Cc (my own address, in any case, is left out).
+        Assert.Equal(["S1"], Niks(p.To));
+        Assert.Equal(["T2", "C1"], Niks(p.Cc));
         static string me() => Me.ToLowerInvariant();   // NIK match is case-insensitive
     }
 
@@ -230,7 +231,11 @@ public class MailReplyHotfixTests
         var labels = cut.FindAll("[role=menuitem]").Select(b => b.TextContent.Trim()).ToList();
         Assert.Equal(["Reply", "Forward"], labels);
         cut.Find("button.mqr-in").Click();
-        Assert.Empty(cut.FindAll("button.mqr-mode"));   // nothing to switch to
+        // The three modes are always offered; Reply all with nobody else to add says so instead of doing nothing.
+        Assert.Equal(["Reply", "Reply all", "Forward"], cut.FindAll("button.mqr-mode").Select(b => b.TextContent.Trim()).ToList());
+        cut.FindAll("button.mqr-mode")[1].Click();
+        cut.WaitForAssertion(() => Assert.Contains("nobody else", cut.Find(".mqr-flash").TextContent));
+        Assert.Empty(cut.FindAll(".mqr-rr[data-row=Cc] .mqr-pc"));
     }
 
     // ---- emoji popup CSS: nothing parks it at the window's top-left ----

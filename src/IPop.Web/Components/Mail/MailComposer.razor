@@ -18,7 +18,7 @@
 
     @* Escape (anywhere, not only with focus inside) goes through OverlayStack; Mail owns the phone Back entry. *@
     @if (dockState != ComposerDockState.Minimized) { <OverlayHook OnClose="EscapeSheet" History="false" /> }
-    <div class="outlook-composer mc-sheet @GetStateClass()" role="dialog" aria-label="@(IsForward ? "Forward message" : "New message")">
+    <div class="outlook-composer mc-sheet @GetStateClass()" role="dialog" aria-label="@(IsForward ? "Forward message" : "New message")" @ref="dropZoneRef">
         @if (Phone.IsPhone && dockState != ComposerDockState.Minimized)
         {
             <nav class="m-mail-compose-nav" aria-label="Compose">
@@ -143,7 +143,7 @@
             <div class="mrte-pop-scrim" @onclick="() => headPop = null"></div>
         }
 
-        <div class="composer-body-wrap" @ref="dropZoneRef">
+        <div class="composer-body-wrap">
             <div class="composer-drop-hint">
                 <i data-lucide="upload-cloud"></i> Drop files here to attach
             </div>
@@ -226,35 +226,9 @@
                 </div>
             }
 
-            @if (composerAtts.Count > 0 || forwardAtts.Count > 0 || uploading)
-            {
-                <div class="composer-atts">
-                    @foreach (var a in forwardAtts)
-                    {
-                        <span class="composer-att-chip fwd" title="From the original message">
-                            <i data-lucide="@FileIcon(a)"></i>
-                            <span class="name">@a.FileName</span>
-                            <span class="size">@HumanSize(a.FileSize)</span>
-                            <button type="button" class="del-btn" title="Don't forward this file" aria-label="@($"Remove {a.FileName}")" @onclick="() => { forwardAtts.Remove(a); OnContentChanged(); }"><i data-lucide="x"></i></button>
-                        </span>
-                    }
-                    @foreach (var (a, i) in composerAtts.Select((x, idx) => (x, idx)))
-                    {
-                        <span class="composer-att-chip @(justAdded.Contains(a.Id) ? "mc-just-added" : "")">
-                            <i data-lucide="@FileIcon(a)"></i>
-                            <span class="name">@a.FileName</span>
-                            <span class="size">@HumanSize(a.FileSize)</span>
-                            @if (composerAtts.Count > 1)
-                            {
-                                <button type="button" class="act-mini" title="Move earlier" aria-label="Move earlier" disabled="@(i == 0)" @onclick="() => MoveAtt(a, -1)"><i data-lucide="chevron-left"></i></button>
-                                <button type="button" class="act-mini" title="Move later" aria-label="Move later" disabled="@(i == composerAtts.Count - 1)" @onclick="() => MoveAtt(a, 1)"><i data-lucide="chevron-right"></i></button>
-                            }
-                            <button type="button" class="del-btn" title="Remove attachment" aria-label="@($"Remove {a.FileName}")" @onclick="() => RemoveAtt(a)"><i data-lucide="x"></i></button>
-                        </span>
-                    }
-                    @if (uploading) { <span class="composer-att-chip uploading"><i data-lucide="loader"></i> Uploading… @uploadPercent</span> }
-                </div>
-            }
+            <MailAttachmentChips Files="composerAtts" Forwarded="forwardAtts" InFlight="InFlightFiles" JustAdded="justAdded" AllowMove="true"
+                                 OnRemoveFile="RemoveAtt" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="uploadList.Remove"
+                                 OnRemoveFailed="uploadList.RemoveFailed" OnMove="MoveAtt" />
 
             <MailRteEditor @ref="rteRef" Value="@body" ValueChanged="OnBodyChanged" OnSubmit="SendNow" OnNotice="OnEditorNotice"
                            Placeholder="Write your message…">
@@ -491,7 +465,7 @@
         if (IsOpen)
         {
             await JS.InvokeVoidAsync("ipop.icons");
-            await JS.InvokeVoidAsync("ipop.mailBindDropZone", dropZoneRef, ".mc-file-input");
+            await JS.InvokeVoidAsync("ipop.mailBindDropZone", dropZoneRef, ".mc-file-input", "Drop files to attach", "Up to 20 files, 500 MB each");
             dropBound = true;
         }
         else if (dropBound)
@@ -1041,6 +1015,7 @@
     {
         Phone.Changed += OnPhoneChanged;
         Nav.LocationChanged += OnLocationChanged;
+        uploadList.Changed += OnUploadListChanged;
         if (!Auth.IsAuthenticated) return;
         await LoadTemplatesAsync();
         await LoadLabelsAsync();
@@ -1455,7 +1430,7 @@
         {
             // Mail is already sent: close normally so retry cannot send it a second time.
             Console.Error.WriteLine($"meeting creation failed: {ex}");
-            Toasts.Show("Email terkirim, tetapi undangan meeting gagal dibuat.", ToastKind.Error);
+            Toasts.Show("Your email was sent, but the meeting invitation could not be created.", ToastKind.Error);
             return false;
         }
     }
@@ -1489,7 +1464,8 @@
         StateHasChanged();
         try
         {
-            uploadBridge ??= new MailUploadBridge(Auth, Http, JS);
+            uploadBridge ??= new MailUploadBridge(Auth, Http, JS) { Track = uploadList };
+            uploadList.Clear();
             var r = await uploadBridge.UploadInputAsync(inputSelector, (sent, total) =>
             {
                 var p = MailUploadBridge.Percent(sent, total);
@@ -1536,49 +1512,12 @@
         StateHasChanged();
     }
 
-    private void MoveAtt(MailAttachment a, int delta)
-    {
-        var i = composerAtts.IndexOf(a);
-        var j = i + delta;
-        if (i < 0 || j < 0 || j >= composerAtts.Count) return;
-        (composerAtts[i], composerAtts[j]) = (composerAtts[j], composerAtts[i]);
-        OnContentChanged(); // the order is saved with the draft
-    }
-
-    // Removed from the UI even if the server call fails; the worker cleans up orphans.
-    private async Task RemoveAtt(MailAttachment a)
-    {
-        composerAtts.Remove(a);
-        OnContentChanged();
-        StateHasChanged();
-        try { await Auth.SendAsync(HttpMethod.Delete, $"/api/mail/attachments/{a.Id}"); }
-        catch { /* best-effort */ }
-    }
-
-    internal static string FileIcon(MailAttachment a)
-    {
-        var mime = a.MimeType ?? "";
-        var ext = Path.GetExtension(a.FileName ?? "").ToLowerInvariant();
-        if (mime.StartsWith("image/")) return "file-image";
-        if (mime == "application/pdf" || ext == ".pdf") return "file-text";
-        if (ext is ".xls" or ".xlsx" or ".csv") return "file-spreadsheet";
-        if (ext is ".zip" or ".rar" or ".7z") return "file-archive";
-        if (mime.StartsWith("video/")) return "file-video";
-        return "file";
-    }
-
-    internal static string HumanSize(long bytes)
-    {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        return $"{bytes / (1024.0 * 1024.0):F1} MB";
-    }
-
     private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
 
     public void Dispose()
     {
         uploadBridge?.Dispose();
+        uploadList.Changed -= OnUploadListChanged;
         Phone.Changed -= OnPhoneChanged;
         Nav.LocationChanged -= OnLocationChanged;
         CancelAutosave();

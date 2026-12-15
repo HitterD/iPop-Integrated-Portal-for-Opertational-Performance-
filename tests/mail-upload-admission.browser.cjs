@@ -43,7 +43,7 @@ const path = require('node:path');
     release();
     const result = await page.evaluate(() => window.result);
     assert.equal(uploads, 1); assert.equal(reservationCalls, 1); assert.equal(cancels, 1);
-    assert.equal(result.files.length, 0); assert.match(result.errors[0], /belum pasti/);
+    assert.equal(result.files.length, 0); assert.match(result.errors[0], /may or may not have uploaded/);
     console.log('Real browser Mail admission passed: permit before body, authenticated reservation, single multipart attempt, cancellation.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

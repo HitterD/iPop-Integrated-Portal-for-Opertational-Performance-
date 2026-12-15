@@ -1,0 +1,118 @@
+@using IPop.Web.Services
+@using Microsoft.AspNetCore.Components.Forms
+@inject IJSRuntime JS
+@inject AuthState Auth
+@inject HttpClient Http
+@inject ToastService Toasts
+@implements IAsyncDisposable
+
+@* The reply box under the newest message (mockup BIGIS 56, ipop-mail-compose). One composer for Reply / Reply all /
+   Forward: switching mode keeps the text and the files and only changes who it goes to. To / Cc / Bcc are chips that
+   can be removed and added from the directory. Files can be dropped on it (or on the whole reading pane), pasted
+   (screenshots) or picked; each shows its own progress, and Send waits for them. A chip of an attached file opens
+   the viewer. What is typed is kept per conversation (MailQuickReply.Draft.cs). *@
+<div class="mqr @(open ? "open" : "")">
+    @if (!open)
+    {
+        <div class="mqr-c">
+            <button type="button" class="mqr-in" aria-label="Reply to @ToLabel(Newest, false)" @onclick="() => OpenAsync(null, MailReplyMode.Reply)">
+                <i data-lucide="reply"></i><span class="mqr-ph">Reply to @ToLabel(Newest, false)…</span>
+                @if (text.Length > 0 || up.Attached.Count > 0) { <span class="mqr-draft">Draft</span> }
+                <kbd class="mqr-k">R</kbd>
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="mqr-c">
+            <div class="mqr-e" id="mail-quick-reply" role="group" aria-label="Quick reply" @onkeydown="OnKey" @ref="zoneRef">
+                <div class="mqr-h">
+                    <span class="mqr-seg" role="group" aria-label="Reply mode">
+                        @Seg(MailReplyMode.Reply, "reply", "Reply")
+                        @Seg(MailReplyMode.ReplyAll, "reply-all", "Reply all")
+                        @Seg(MailReplyMode.Forward, "forward", "Forward")
+                    </span>
+                    @if (flash is not null)
+                    {
+                        <span class="mqr-flash" role="status"><i data-lucide="check"></i>@flash</span>
+                    }
+                    <span class="mqr-sp"></span>
+                    <button type="button" class="mqr-x mqr-open" title="Open full editor" aria-label="Open full editor" @onclick="OpenFull"><i data-lucide="maximize-2"></i></button>
+                    <button type="button" class="mqr-x" title="Close (Esc)" aria-label="Close quick reply" @onclick="Collapse"><i data-lucide="x"></i></button>
+                </div>
+                @Row("To", toRows, "Add recipients…")
+                @if (showCc || ccRows.Count > 0) { @Row("Cc", ccRows, "Add Cc…") }
+                @if (showBcc || bccRows.Count > 0) { @Row("Bcc", bccRows, "Add Bcc…") }
+                <textarea id="mail-quick-reply-text" rows="3" placeholder="@(mode == MailReplyMode.Forward ? "Add a note…" : "Write a reply…")" aria-label="Reply text" spellcheck="true" @ref="textRef"
+                          @bind="text" @bind:event="oninput" @bind:after="OnTextChanged" @onblur="FlushDraftAsync"></textarea>
+                <MailAttachmentChips Files="up.Attached" Forwarded="mode == MailReplyMode.Forward ? fwdFiles : []" InFlight="InFlight"
+                                     OnRemoveFile="RemoveFileAsync" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="up.Remove" OnRemoveFailed="up.RemoveFailed" />
+                <div class="mqr-f">
+                    <div class="mqr-emo">
+                        <button type="button" class="mqr-ib @(emoji ? "on" : "")" title="Emoji" aria-label="Emoji" aria-expanded="@(emoji ? "true" : "false")"
+                                @onmousedown:preventDefault @onclick="ToggleEmoji"><i data-lucide="smile"></i></button>
+                        @if (emoji)
+                        {
+                            <div class="quick-emoji-pop" @onclick:stopPropagation>
+                                <EmojiPicker OnPick="InsertEmoji" OnClose="CloseEmoji" OnDismiss="() => emoji = false" />
+                            </div>
+                        }
+                    </div>
+                    <button type="button" class="mqr-ib" title="Attach files" aria-label="Attach" disabled="@up.Busy" @onclick="PickFiles"><i data-lucide="paperclip"></i></button>
+                    <span class="mqr-filewrap" @ref="fileWrap"><InputFile OnChange="OnFiles" multiple class="mqr-file-input" style="display:none" /></span>
+                    <span class="mqr-sp"></span>
+                    @if (up.Busy) { <span class="mqr-note">Waiting for the upload…</span> }
+                    <button type="button" class="mqr-send" disabled="@(sending || up.Busy || !CanSend)" @onclick="SendAsync">
+                        <i data-lucide="send"></i>@(sending ? "Sending…" : "Send")
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    /// The newest message of the conversation: the default thing to answer.
+    [Parameter, EditorRequired] public MailDetail Newest { get; set; } = default!;
+    /// The mail that was opened from the list; its conversation owns the draft.
+    [Parameter, EditorRequired] public MailDetail Detail { get; set; } = default!;
+    [Parameter] public string? MyNik { get; set; }
+    /// Sends it; true when it went out (the box then clears and collapses).
+    [Parameter] public Func<MailReplyStart, Task<bool>>? Send { get; set; }
+    /// "Open full editor": the composer takes over with the text, the recipients and the files.
+    [Parameter] public EventCallback<MailReplyStart> OnOpenFull { get; set; }
+    /// The mode in use while the box is open (the toolbar marks that button), null when it is closed.
+    [Parameter] public EventCallback<MailReplyMode?> OnModeChanged { get; set; }
+
+    private RenderFragment Seg(MailReplyMode m, string icon, string label) => __builder =>
+    {
+        <button type="button" class="mqr-mode @(mode == m ? "on" : "")" aria-pressed="@(mode == m ? "true" : "false")" @onclick="() => SetMode(m)">
+            <i data-lucide="@icon"></i>@label
+        </button>
+    };
+
+    private RenderFragment Row(string label, List<MemberSearchRow> rows, string placeholder) => __builder =>
+    {
+        <div class="mqr-rr" data-row="@label">
+            <span class="mqr-rl">@label</span>
+            <div class="mqr-chips">
+                @foreach (var r in rows)
+                {
+                    <span class="mqr-pc @(fresh.Contains(r.Nik) ? "new" : "")">
+                        <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="20" Decorative="true" />
+                        <span>@MailReceiptView.TitleCase(r.Name)</span>
+                        <button type="button" title="Remove" aria-label="@($"Remove {r.Name}")" @onclick="() => RemoveRecipient(label, r)"><i data-lucide="x"></i></button>
+                    </span>
+                }
+                <AppMemberPicker ValueChanged="(MemberSearchRow? r) => AddRecipient(label, r)" Placeholder="@(rows.Count == 0 ? placeholder : "")" />
+            </div>
+            @if (label == "To" && (!showCc || !showBcc))
+            {
+                <span class="mqr-tog">
+                    @if (!showCc && ccRows.Count == 0) { <button type="button" @onclick="() => showCc = true">Cc</button> }
+                    @if (!showBcc && bccRows.Count == 0) { <button type="button" @onclick="() => showBcc = true">Bcc</button> }
+                </span>
+            }
+        </div>
+    };
+}

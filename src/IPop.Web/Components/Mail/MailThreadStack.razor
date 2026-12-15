@@ -135,7 +135,7 @@
 
         if (isNewest && CanReply)
         {
-            @QuickReply
+            <MailQuickReply @ref="quick" Newest="Newest" Detail="Detail" MyNik="@MyNik" Send="QuickSend" OnOpenFull="OnOpenFull" OnModeChanged="OnQuickMode" />
         }
     }
 
@@ -166,6 +166,8 @@
     [Parameter] public Func<MailReplyStart, Task<bool>>? QuickSend { get; set; }
     /// "Open full editor": the composer takes over with the typed text and attachments.
     [Parameter] public EventCallback<MailReplyStart> OnOpenFull { get; set; }
+    /// The quick reply's mode while it is open (null when closed): the toolbar marks that button.
+    [Parameter] public EventCallback<MailReplyMode?> OnQuickMode { get; set; }
     /// The newest message's full detail, once known (the toolbar and the slim header act on it).
     [Parameter] public EventCallback<MailDetail> OnNewest { get; set; }
 
@@ -192,6 +194,8 @@
     /// The newest message (top of the stack) when its body is loaded, else the opened one.
     public MailDetail Newest => stack.Count > 0 && Body(stack[0].Id) is { } n ? n : Detail;
 
+    private Guid paneFor;
+
     private MailDetail? Body(Guid id) => id == Detail.Id ? Detail : bodies.GetValueOrDefault(id);
 
     protected override async Task OnParametersSetAsync()
@@ -215,7 +219,6 @@
         bodies.Clear();
         menuFor = null;
         reportedNewest = null;
-        await SwitchQuickReplyDraftAsync(openedId);
         threadKey = Guid.Empty;
         pagesLoaded = 0;
         totalCount = 0;
@@ -275,11 +278,7 @@
             scrollTo = null;
             await JS.InvokeAsync<bool>("ipop.scrollIntoView", $".thr-msg[data-thr-id=\"{id}\"]");
         }
-        if (focusQuick)
-        {
-            focusQuick = false;
-            try { await JS.InvokeVoidAsync("ipop.mailFocusReply"); } catch (JSException) { }
-        }
+        if (firstRender || Newest.Id != paneFor) { paneFor = Newest.Id; await BindPaneAsync(); }
         // Pasted images stored on the NAS are fetched with the token (see ipop.mailImages).
         if (HasStoredImages(Detail) || bodies.Values.Any(HasStoredImages))
             await JS.InvokeVoidAsync("ipop.mailImages.hydrate", ".thr-stack", Http.BaseAddress?.ToString() ?? "", Auth.AccessToken);
@@ -426,19 +425,16 @@
         if (Body(id) is { } body) await OpenQuickReplyAsync(body, all: false);
     }
 
-    // ───────── quick reply ─────────
+    // ───────── quick reply (MailQuickReply) ─────────
 
-    private bool qrOpen, qrAll, qrSending, qrEmoji, qrUploading, focusQuick;
-    private MailDetail? qrTarget;
-    private string qrText = "";
-    private readonly List<MailAttachment> qrAtts = [];
-    private ElementReference qrFileWrap;
+    private MailQuickReply? quick;
+    private DotNetObjectReference<MailThreadStack>? selfRef;
 
-    private MailDetail QrTarget => qrTarget ?? Newest;
+    public Task OpenQuickReplyAsync(MailDetail? target, bool all) => OpenQuickReplyAsync(target, all ? MailReplyMode.ReplyAll : MailReplyMode.Reply);
 
     /// Opens the quick reply under the newest message, answering `target` (default: the newest) — from the pane
     /// toolbar (Reply / Reply all, R / A) or from a message's ↩ / ⋯.
-    public async Task OpenQuickReplyAsync(MailDetail? target, bool all)
+    public async Task OpenQuickReplyAsync(MailDetail? target, MailReplyMode mode)
     {
         if (!CanReply) return;
         // Until the newest message's body is in, "Newest" is only the mail that was opened — possibly an older reply.
@@ -450,207 +446,43 @@
             if (forThread != loadedFor) return;   // another mail was opened meanwhile
             if (Body(stack[0].Id) is null)
             {
-                Toasts.Show("Pesan terbaru belum bisa dimuat. Coba lagi sebentar lagi.", ToastKind.Warning);
+                Toasts.Show("The latest message hasn't loaded yet. Try again in a moment.", ToastKind.Warning);
                 return;
             }
         }
-        var t = target ?? Newest;
-        if (qrOpen && QrTarget.Id != t.Id) qrText = "";
-        qrTarget = t;
-        qrAll = all && MailAddressing.ReplyAllReachesMore(t, MyNik);
-        if (all && !t.CanReplyAll)
-            Toasts.Show($"This mail went to many people, so replies go to {Title(t.SenderName)} only.", ToastKind.Info);
-        qrOpen = true;
-        focusQuick = true;
-        StateHasChanged();
+        if (quick is not null) await quick.OpenAsync(target, mode);
     }
 
-    /// Whether the quick reply is open with something typed (the page asks before switching mail).
-    public bool QuickReplyOpen => qrOpen;
+    /// Whether the quick reply is open (the page asks before switching mail).
+    public bool QuickReplyOpen => quick?.IsOpen == true;
 
-    private void ResetQuickReply(bool keepText)
+    /// A file was dropped on the reading pane while no reply was open: open one to the sender; the files follow.
+    [JSInvokable]
+    public async Task OnPaneDrop()
     {
-        qrOpen = false; qrEmoji = false; qrAll = false; qrTarget = null;
-        if (!keepText) { qrText = ""; qrAtts.Clear(); }
-    }
-
-    private void CollapseQuick()
-    {
-        qrOpen = false;
-        qrEmoji = false;
-    }
-
-    private async Task OnQuickKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Escape" && !qrEmoji) CollapseQuick();
-        else if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey)) await SendQuick();
-    }
-
-    private void ToggleMode() => qrAll = !qrAll;
-
-    private async Task ToggleQuickEmoji()
-    {
-        try { await JS.InvokeVoidAsync("ipop.emojiSaveCaret", "mail-quick-reply-text"); } catch (JSException) { }
-        qrEmoji = !qrEmoji;
-    }
-
-    private async Task InsertQuickEmoji(string emoji)
-    {
-        try { qrText = await JS.InvokeAsync<string>("ipop.emojiInsert", "mail-quick-reply-text", emoji) ?? (qrText + emoji); }
-        catch (JSException) { qrText += emoji; }
-        qrEmoji = false;
-        await OnQuickTextChanged();
-    }
-
-    private async Task CloseQuickEmoji()
-    {
-        qrEmoji = false;
-        try { await JS.InvokeVoidAsync("ipop.mailFocusReply"); } catch (JSException) { }
-    }
-
-    private async Task PickFiles()
-    {
-        try { await JS.InvokeAsync<bool>("ipop.clickFileInput", qrFileWrap); } catch (JSException) { }
-    }
-
-    // The browser uploads the picked files itself (MailUploadBridge): up to 500 MB each, with progress.
-    private MailUploadBridge? qrBridge;
-    private string qrPercent = "";
-
-    private async Task OnFiles(InputFileChangeEventArgs e)
-    {
-        if (qrUploading) return;
-        qrUploading = true;
-        qrPercent = "";
-        StateHasChanged();
-        try
+        if (quick is not null && CanReply)
         {
-            qrBridge ??= new MailUploadBridge(Auth, Http, JS);
-            var r = await qrBridge.UploadInputAsync(qrFileWrap, (sent, total) =>
-            {
-                var p = MailUploadBridge.Percent(sent, total);
-                if (p == qrPercent) return;
-                qrPercent = p;
-                _ = InvokeAsync(StateHasChanged);
-            });
-            qrAtts.AddRange(r.Files);
-            if (r.Errors.Length > 0)
-                Toasts.Show(string.Join(" ", r.Errors), r.Files.Length > 0 ? ToastKind.Warning : ToastKind.Error);
+            try { await quick.OpenForDropAsync(); return; }
+            catch (Exception e) { Console.Error.WriteLine($"mail pane drop failed: {e}"); }
         }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"mail upload failed: {ex}");
-            Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
-        }
-        finally { qrUploading = false; qrPercent = ""; }
-        await Icons();
+        // No reply could be opened: the dropped files must not wait for a later one.
+        try { await JS.InvokeVoidAsync("ipopMailAttach.clearPending"); } catch (JSException) { }
+    }
+
+    private async Task BindPaneAsync()
+    {
+        if (!CanReply) return;
+        selfRef ??= DotNetObjectReference.Create(this);
+        var who = MailReceiptView.TitleCase(Newest.SenderName);
+        try { await JS.InvokeVoidAsync("ipopMailAttach.bindPane", ".mlx-read", selfRef, "Drop files to attach", $"A reply to {who} opens with the files attached. Up to 20 files, 500 MB each."); }
+        catch (JSException) { }
     }
 
     public void Dispose()
     {
-        qrBridge?.Dispose();
-        _ = FlushQuickDraftAsync();
+        _ = JS.InvokeVoidAsync("ipopMailAttach.unbindPane", ".mlx-read").AsTask().ContinueWith(_ => { });
+        selfRef?.Dispose();
     }
-
-    /// A reply needs something to say: typed text, or at least one attached file.
-    private bool CanSendQuick => !string.IsNullOrWhiteSpace(qrText) || qrAtts.Count > 0;
-
-    private MailReplyStart Start() => new(QrTarget, qrText, qrAll, qrAtts.ToList());
-
-    private async Task SendQuick()
-    {
-        if (qrSending || !CanSendQuick || QuickSend is null) return;
-        // Ctrl+Enter skips the disabled button: the reply would go without the file, which then
-        // attached itself to the next quick reply.
-        if (qrUploading) { Toasts.Show("Wait for the upload to finish, then send.", ToastKind.Warning); return; }
-        qrSending = true;
-        try
-        {
-            if (await QuickSend(Start()))
-            {
-                ResetQuickReply(keepText: false);
-                await ForgetQuickDraftAsync();
-            }
-        }
-        finally { qrSending = false; }
-        StateHasChanged();
-    }
-
-    private async Task OpenFull()
-    {
-        var s = Start();
-        ResetQuickReply(keepText: false);
-        await ForgetQuickDraftAsync();
-        await OnOpenFull.InvokeAsync(s);
-    }
-
-    private RenderFragment QuickReply => __builder =>
-    {
-        var to = MailAddressing.ReplyToLabel(QrTarget, MyNik, qrAll);
-        <div class="mqr @(qrOpen ? "open" : "")">
-            @if (!qrOpen)
-            {
-                <div class="mqr-c">
-                    <button type="button" class="mqr-in" aria-label="Reply to @to" @onclick="() => OpenQuickReplyAsync(null, false)">
-                        <i data-lucide="reply"></i><span class="mqr-ph">Reply to @MailAddressing.ReplyToLabel(Newest, MyNik, false)…</span>
-                        @if (qrText.Length > 0 || qrAtts.Count > 0) { <span class="mqr-draft">Draft</span> }
-                        <kbd class="mqr-k">R</kbd>
-                    </button>
-                </div>
-            }
-            else
-            {
-                var canAll = MailAddressing.ReplyAllReachesMore(QrTarget, MyNik);
-                <div class="mqr-c">
-                    <div class="mqr-e" id="mail-quick-reply" role="group" aria-label="Quick reply" @onkeydown="OnQuickKey">
-                        <div class="mqr-h">
-                            <i data-lucide="@(qrAll ? "reply-all" : "reply")"></i>
-                            <span class="mqr-to">To <b>@to</b></span>
-                            @if (canAll)
-                            {
-                                <button type="button" class="mqr-mode @(qrAll ? "all" : "")" title="Switch Reply / Reply all" @onclick="ToggleMode">
-                                    @(qrAll ? "Reply all" : "Reply")<i data-lucide="chevrons-up-down"></i>
-                                </button>
-                            }
-                            <button type="button" class="mqr-x" title="Close (Esc)" aria-label="Close quick reply" @onclick="CollapseQuick"><i data-lucide="x"></i></button>
-                        </div>
-                        <textarea id="mail-quick-reply-text" rows="3" placeholder="Write a reply…" aria-label="Reply text" spellcheck="true"
-                                  @bind="qrText" @bind:event="oninput" @bind:after="OnQuickTextChanged" @onblur="FlushQuickDraftAsync"></textarea>
-                        @if (qrAtts.Count > 0 || qrUploading)
-                        {
-                            <div class="mqr-atts">
-                                @foreach (var a in qrAtts.ToList())
-                                {
-                                    <span class="mqr-att" title="@a.FileName"><i data-lucide="paperclip"></i><span>@a.FileName</span>
-                                        <button type="button" aria-label="Remove @a.FileName" @onclick="() => qrAtts.Remove(a)"><i data-lucide="x"></i></button></span>
-                                }
-                                @if (qrUploading) { <span class="mqr-att busy">Uploading… @qrPercent</span> }
-                            </div>
-                        }
-                        <div class="mqr-f">
-                            <div class="mqr-emo">
-                                <button type="button" class="mqr-ib @(qrEmoji ? "on" : "")" title="Emoji" aria-label="Emoji" aria-expanded="@(qrEmoji ? "true" : "false")"
-                                        @onmousedown:preventDefault @onclick="ToggleQuickEmoji"><i data-lucide="smile"></i></button>
-                                @if (qrEmoji)
-                                {
-                                    <div class="quick-emoji-pop" @onclick:stopPropagation>
-                                        <EmojiPicker OnPick="InsertQuickEmoji" OnClose="CloseQuickEmoji" OnDismiss="() => qrEmoji = false" />
-                                    </div>
-                                }
-                            </div>
-                            <button type="button" class="mqr-ib" title="Attach files" aria-label="Attach" disabled="@qrUploading" @onclick="PickFiles"><i data-lucide="paperclip"></i></button>
-                            <span class="mqr-filewrap" @ref="qrFileWrap"><InputFile OnChange="OnFiles" multiple style="display:none" /></span>
-                            <span class="mqr-sp"></span>
-                            <button type="button" class="mqr-open" title="Continue in the full editor" @onclick="OpenFull"><i data-lucide="maximize-2"></i>Open full editor</button>
-                            <button type="button" class="mqr-send" disabled="@(qrSending || qrUploading || !CanSendQuick)" @onclick="SendQuick">
-                                <i data-lucide="send"></i>@(qrSending ? "Sending…" : "Send")
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            }
-        </div>
-    };
 
     // ───────── helpers ─────────
 

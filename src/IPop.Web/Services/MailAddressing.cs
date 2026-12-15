@@ -77,10 +77,10 @@ public static class MailAddressing
             seen.Add(d.SenderNik);
             notice = $"{d.SenderName} doesn't have an active iPop account, so a reply can't reach them. Add who should get it.";
         }
+        // Reply all: the sender is the To; everyone else on the mail is Cc (my own address is already left out).
         if (all && d.CanReplyAll)
         {
-            foreach (var r in Of("to")) if (seen.Add(r.Nik)) to.Add(Row(r.Nik, r.Name));
-            foreach (var r in Of("cc")) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name));
+            foreach (var r in Of("to").Concat(Of("cc"))) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name));
         }
         return new ReplyPlan(to, cc, notice);
     }
@@ -101,6 +101,27 @@ public static class MailAddressing
             ThreadRootId: d.ThreadRootId ?? d.Id);
     }
 
+    /// A quick reply with the recipients exactly as the composer shows them (the person may have edited the chips).
+    public static MailSendRequest QuickReply(MailDetail d, string text, IReadOnlyList<MemberSearchRow> to, IReadOnlyList<MemberSearchRow> cc,
+        IReadOnlyList<MemberSearchRow> bcc, IReadOnlyList<Guid>? attachmentIds)
+        => QuickReply(d, text, null, false, attachmentIds) with
+        {
+            To = to.Select(r => r.Nik).ToList(), Cc = cc.Select(r => r.Nik).ToList(), Bcc = bcc.Select(r => r.Nik).ToList(),
+        };
+
+    /// Forward from the inline composer: the typed text above the "Forwarded message" block; the original files go along.
+    public static MailSendRequest QuickForward(MailDetail d, string text, string? myNik, IReadOnlyList<MemberSearchRow> to,
+        IReadOnlyList<MemberSearchRow> cc, IReadOnlyList<MemberSearchRow> bcc, IReadOnlyList<Guid>? attachmentIds, IReadOnlyList<Guid> forwardIds)
+    {
+        var typed = string.IsNullOrWhiteSpace(text) ? "" : TypedHtml(text);
+        return new MailSendRequest(
+            Subject: d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}",
+            Body: typed + MailForward.Body(d, myNik),
+            To: to.Select(r => r.Nik).ToList(), Cc: cc.Select(r => r.Nik).ToList(), Bcc: bcc.Select(r => r.Nik).ToList(),
+            AttachmentIds: attachmentIds is { Count: > 0 } ? attachmentIds : null,
+            ForwardAttachmentIds: forwardIds);
+    }
+
     /// Plain typed text as one HTML paragraph (line breaks kept).
     public static string TypedHtml(string text)
         => $"<p>{System.Net.WebUtility.HtmlEncode(text.Trim()).Replace("\r\n", "\n").Replace("\n", "<br/>")}</p>";
@@ -109,6 +130,8 @@ public static class MailAddressing
     public static bool ReplyAllReachesMore(MailDetail d, string? myNik)
     {
         if (!d.CanReplyAll) return false;
+        // A group (or more than the 50 people the detail lists) is not in Recipients, but Reply all reaches it.
+        if (d.RecipientGroups.Count > 0 || d.RecipientTotal > d.Recipients.Count(r => r.RecipientType != "from")) return true;
         var one = ForReply(d, myNik, all: false);
         var all = ForReply(d, myNik, all: true);
         return all.To.Count + all.Cc.Count > one.To.Count + one.Cc.Count;
