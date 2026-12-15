@@ -144,6 +144,7 @@ builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: Tim
     brake: NasBrakeOptions.From(sp.GetRequiredService<IConfiguration>())));   // Files:NasBrake (default 6 per 5 min)
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
+builder.Services.AddSingleton<IPop.Infrastructure.Files.PreviewCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();
 
 var smtp = SmtpOptions.Bind(builder.Configuration);

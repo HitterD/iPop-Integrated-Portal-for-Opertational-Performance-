@@ -1,0 +1,4 @@
+/* Spreadsheet preview (ExcelViewer): Excel clips wrapped text at the cell edge, Radzen lets it run out of the
+   cell above and below its row (Files audit item 62, P-6). Non-wrapped text that spills into empty neighbours is
+   handled by js/excel-overflow.js. */
+.excel-viewer .rz-spreadsheet-cell[style*="pre-wrap"] { overflow: hidden; }

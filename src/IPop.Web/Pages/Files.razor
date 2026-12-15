@@ -522,6 +522,8 @@ else if (showPreview)
             <div class="fx-ql-acts">
                 @if (previewItem is not null && IsCoAuthorable(previewItem.Name))
                 { <a href="@GetEditorUrl(previewItem)" target="_blank" class="fx-ql-open" title="Edit together in ONLYOFFICE (new tab)"><i data-lucide="users"></i><span>Open to edit</span></a> }
+                @if (previewItem is not null && IsFullViewable(previewItem.Name))
+                { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-ql-open fx-ql-view" title="See it exactly as in Office, read-only (new tab)"><i data-lucide="eye"></i><span>Open full view</span></a> }
                 <button type="button" class="fx-tb" title="Show in File Explorer" @onclick="OpenInExplorer"><i data-lucide="folder-open"></i></button>
                 <button type="button" class="fx-tb" title="Print" @onclick="PrintPreview"><i data-lucide="printer"></i></button>
                 <button type="button" class="fx-tb" title="Download" @onclick="() => Download(previewItem!)"><i data-lucide="download"></i></button>
@@ -538,6 +540,7 @@ else if (showPreview)
                     <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
                     <h2>Can't preview this file</h2>
                     <p>@previewError</p>
+                    @if (previewItem is not null && IsFullViewable(previewItem.Name)) { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-secondary"><i data-lucide="eye"></i>Open full view</a> }
                     @if (previewItem is not null) { <button type="button" class="fx-secondary" @onclick="() => Download(previewItem)"><i data-lucide="download"></i>Download</button> }
                 </div>
             }
