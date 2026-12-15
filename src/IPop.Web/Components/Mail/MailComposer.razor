@@ -1397,12 +1397,13 @@
             }
             else
             {
-                Toasts.Show(res?.Error ?? "Failed to send email.", ToastKind.Error);
+                Toasts.Show(res?.Error ?? MailUploadBridge.SendFailedMessage, ToastKind.Error);
             }
         }
         catch (Exception ex)
         {
-            Toasts.Show(ex.Message, ToastKind.Error);
+            Console.Error.WriteLine($"mail send failed: {ex}");
+            Toasts.Show(MailUploadBridge.SendFailedMessage, ToastKind.Error);
         }
         finally
         {
@@ -1516,7 +1517,11 @@
             if (r.Errors.Length > 0)
                 Toasts.Show(string.Join(" ", r.Errors), r.Files.Length > 0 ? ToastKind.Warning : ToastKind.Error);
         }
-        catch (Exception ex) { Toasts.Show(ex.Message, ToastKind.Error); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"mail upload failed: {ex}");
+            Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
+        }
         finally
         {
             uploading = false;

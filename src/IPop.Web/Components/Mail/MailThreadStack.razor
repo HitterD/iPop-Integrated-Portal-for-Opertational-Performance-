@@ -524,18 +524,25 @@
             if (r.Errors.Length > 0)
                 Toasts.Show(string.Join(" ", r.Errors), r.Files.Length > 0 ? ToastKind.Warning : ToastKind.Error);
         }
-        catch (Exception ex) { Toasts.Show(ex.Message, ToastKind.Error); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"mail upload failed: {ex}");
+            Toasts.Show(MailUploadBridge.UploadFailedMessage, ToastKind.Error);
+        }
         finally { qrUploading = false; qrPercent = ""; }
         await Icons();
     }
 
     public void Dispose() => qrBridge?.Dispose();
 
+    /// A reply needs something to say: typed text, or at least one attached file.
+    private bool CanSendQuick => !string.IsNullOrWhiteSpace(qrText) || qrAtts.Count > 0;
+
     private MailReplyStart Start() => new(QrTarget, qrText, qrAll, qrAtts.ToList());
 
     private async Task SendQuick()
     {
-        if (qrSending || string.IsNullOrWhiteSpace(qrText) || QuickSend is null) return;
+        if (qrSending || !CanSendQuick || QuickSend is null) return;
         // Ctrl+Enter skips the disabled button: the reply would go without the file, which then
         // attached itself to the next quick reply.
         if (qrUploading) { Toasts.Show("Wait for the upload to finish, then send.", ToastKind.Warning); return; }
@@ -614,7 +621,7 @@
                             <span class="mqr-filewrap" @ref="qrFileWrap"><InputFile OnChange="OnFiles" multiple style="display:none" /></span>
                             <span class="mqr-sp"></span>
                             <button type="button" class="mqr-open" title="Continue in the full editor" @onclick="OpenFull"><i data-lucide="maximize-2"></i>Open full editor</button>
-                            <button type="button" class="mqr-send" disabled="@(qrSending || qrUploading || string.IsNullOrWhiteSpace(qrText))" @onclick="SendQuick">
+                            <button type="button" class="mqr-send" disabled="@(qrSending || qrUploading || !CanSendQuick)" @onclick="SendQuick">
                                 <i data-lucide="send"></i>@(qrSending ? "Sending…" : "Send")
                             </button>
                         </div>
