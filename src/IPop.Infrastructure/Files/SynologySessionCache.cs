@@ -9,8 +9,46 @@ namespace IPop.Infrastructure.Files;
 /// /api/files call logged in to the NAS again — the main cost of opening a folder, and a leaked
 /// DSM session per call. Registered as a singleton so a session outlives the request.
 /// </summary>
-public sealed class SynologySessionCache
+public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? maxLoginJitter = null)
 {
+    private readonly TimeProvider _time = clock ?? TimeProvider.System;
+
+    /// <summary>Per-NAS brake against DSM Auto Block, shared by user and service-account sign-ins.</summary>
+    public NasLoginBrake Brake { get; } = new(clock);
+
+    /// <summary>
+    /// Upper bound of the random pause before a stored-credential sign-in (BIGIS #55 D). After a pod restart
+    /// every session is gone; the pause spreads the re-logins instead of firing them at the NAS together.
+    /// Zero by default (tests); the API sets it.
+    /// </summary>
+    public TimeSpan MaxLoginJitter { get; } = maxLoginJitter ?? TimeSpan.Zero;
+
+    public Task LoginJitterAsync(CancellationToken ct) => MaxLoginJitter <= TimeSpan.Zero
+        ? Task.CompletedTask
+        : Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * MaxLoginJitter.TotalMilliseconds), ct);
+
+    // ── Service account negative cache (BIGIS #55 C) ──
+    /// <summary>How long a refused service-account sign-in is remembered before iPop tries again.</summary>
+    public static readonly TimeSpan ServiceFailureFor = TimeSpan.FromMinutes(10);
+    private sealed record ServiceFailureEntry(DateTimeOffset Until, NasFailure Failure);
+    private volatile ServiceFailureEntry? _serviceFailure;
+
+    /// <summary>Remembers a failed service sign-in: refusals for 10 min, no answer for the unreachable window.</summary>
+    public void RecordServiceFailure(NasFailure failure)
+    {
+        var span = failure == NasFailure.Unreachable ? UnreachableFor : ServiceFailureFor;
+        _serviceFailure = new ServiceFailureEntry(_time.GetUtcNow() + span, failure);
+    }
+
+    public void ClearServiceFailure() => _serviceFailure = null;
+
+    public bool TryGetServiceFailure(out NasFailure failure)
+    {
+        var f = _serviceFailure;
+        failure = f?.Failure ?? NasFailure.None;
+        return f is not null && f.Until > _time.GetUtcNow();
+    }
+
     private readonly ConcurrentDictionary<(Guid, string), string> _sids = new();
     private readonly ConcurrentDictionary<(Guid, string), SemaphoreSlim> _locks = new();
 

@@ -130,13 +130,17 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Notifier.NotifierDeviceLogs.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 2, Window = TimeSpan.FromMinutes(1) }));
+    // NAS credential checks: 5 DSM sign-ins per user per 10 minutes (BIGIS #55, DSM Auto Block counts per IP).
+    o.AddPolicy(IPop.Api.Endpoints.FileCredentialLimits.Policy, IPop.Api.Endpoints.FileCredentialLimits.Partition);
     // iDesk webhook is anonymous (HMAC-signed); iDesk itself sends at most 120/min.
     o.AddPolicy(IPop.Api.Endpoints.TicketEndpoints.WebhookRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
 });
 builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(sp.GetRequiredService<IPopDbContext>(), sp.GetRequiredService<IPop.Infrastructure.Rbac.PermissionCache>()));
-builder.Services.AddSingleton<SynologySessionCache>();
+// Up to 2 s random pause before a stored-credential NAS sign-in: after a restart, re-logins spread out
+// instead of hitting each NAS together (BIGIS #55 D). Sessions stay in memory only, never Redis.
+builder.Services.AddSingleton(_ => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2)));
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();

@@ -63,6 +63,9 @@ public partial class FileAccessService
     private async Task<string> GetServiceSidAsync(string server, CancellationToken ct)
     {
         if (_sessions.ServiceSid is { } cached) return cached;
+        // Negative cache: a wrong service password is not retried on every upload/download (BIGIS #55 C).
+        if (_sessions.TryGetServiceFailure(out var known))
+            throw new SynoException(known.Message(), failure: known);
 
         // One login at a time: a burst of attachment reads on a cold service session would
         // otherwise open a Synology session per request.
@@ -70,6 +73,8 @@ public partial class FileAccessService
         try
         {
             if (_sessions.ServiceSid is { } raced) return raced;
+            if (_sessions.TryGetServiceFailure(out var racedFailure))
+                throw new SynoException(racedFailure.Message(), failure: racedFailure);
 
             var user = ServiceUser;
             var pass = ServicePass;
@@ -79,11 +84,18 @@ public partial class FileAccessService
             try
             {
                 var sid = await Auth.LoginAsync(server, user, pass, null, SynologyAuth.Kind.Service, ct);
+                _sessions.ClearServiceFailure();
                 _sessions.ServiceSid = sid;
                 return sid;
             }
+            catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure != NasFailure.None)
+            {
+                _sessions.RecordServiceFailure(ex.Failure);
+                throw;
+            }
             catch (SynoException ex) when (ex.IsAuthFailure)
             {
+                _sessions.RecordServiceFailure(ex.Failure);
                 log.LogError("Synology service account rejected by server '{Server}' ({Failure}). Chat attachments cannot be stored on the NAS until this is fixed.", server, ex.Failure);
                 throw;
             }

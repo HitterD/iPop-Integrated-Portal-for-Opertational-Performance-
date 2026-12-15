@@ -53,7 +53,7 @@ public static class FileEndpoints
             if (string.IsNullOrWhiteSpace(req.Server)) return Results.BadRequest(new { code = "server_required", message = "Server is required (spj/krw/jtb/smg)." });
             var r = await svc.CheckCredentialAsync(userId.Value, req.Server, req.Username, req.Password, ct);
             return r.Ok ? Results.Ok() : FileErrors.Credential(r);
-        });
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         // Sign in once for every plant: the same account is tried on all four NAS in parallel.
         g.MapPut("/credential/all", async (ConnectAllRequest req, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -61,7 +61,7 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             return Results.Ok(await svc.ConnectAllAsync(userId.Value, req.Username, req.Password, ct));
-        });
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         g.MapDelete("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
         {

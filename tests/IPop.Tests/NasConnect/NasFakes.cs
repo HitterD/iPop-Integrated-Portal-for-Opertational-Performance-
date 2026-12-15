@@ -73,3 +73,10 @@ internal sealed class NasHarness : IDisposable
     public FileAccessService Svc() => new(new IPop.Infrastructure.Persistence.IPopDbContext(Tdb.Options), Gw, Protector, Cfg, Log, Cache);
     public void Dispose() => Tdb.Dispose();
 }
+
+internal sealed class ManualClock : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2026, 12, 15, 8, 0, 0, TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow() => Now;
+    public void Advance(TimeSpan by) => Now += by;
+}

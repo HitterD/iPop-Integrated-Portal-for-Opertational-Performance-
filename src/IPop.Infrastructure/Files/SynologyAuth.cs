@@ -15,6 +15,14 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
 
     public async Task<string> LoginAsync(string server, string username, string password, Guid? userId, Kind kind, CancellationToken ct)
     {
+        // The brake answers for a paused NAS without touching it (BIGIS #55 C).
+        ThrowIfHeld(server, userId);
+        if (kind == Kind.Stored)
+        {
+            await sessions.LoginJitterAsync(ct);
+            ThrowIfHeld(server, userId);   // another user's failure may have tripped it meanwhile
+        }
+
         try
         {
             var sid = await gateway.AuthAsync(server, username, password, ct);
@@ -28,6 +36,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             log.LogWarning("NAS sign-in refused: server {Server}, DSM code {DsmCode}, cause {Failure}, user {UserId}, kind {Kind}",
                 server, ex.Code, failure, userId, kind);
             if (userId is { } u) sessions.RecordOutcome(u, server, failure);
+            sessions.Brake.RecordFailure(server, failure);
             throw new SynoException(failure.Message(), ex.Code, failure: failure);
         }
         catch (Exception ex) when (IsTransport(ex, ct))
@@ -40,6 +49,21 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.Unreachable);
             throw Unreachable(server);
         }
+    }
+
+    /// <summary>Wraps a call that already holds a sid: a timeout or transport error becomes a structured
+    /// <see cref="NasFailure.Unreachable"/> (502) instead of an unhandled 500 (B6).</summary>
+    public static async Task<T> GuardAsync<T>(string server, Func<Task<T>> call, CancellationToken ct)
+    {
+        try { return await call(); }
+        catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server); }
+    }
+
+    private void ThrowIfHeld(string server, Guid? userId)
+    {
+        if (!sessions.Brake.IsHeld(server, out var reason, out _)) return;
+        if (userId is { } u) sessions.RecordOutcome(u, server, reason);
+        throw new SynoException(reason.Message(), failure: reason);
     }
 
     public static SynoException Unreachable(string server) =>
