@@ -11,8 +11,10 @@ namespace IPop.Infrastructure.Files;
 /// when anything is in doubt the item is left where it is and the caller gets a clear failure that says where.
 /// Works on the user's own NAS session.
 /// </summary>
-public sealed partial class FilePlacement(IFileAccessService files)
+public sealed partial class FilePlacement(IFileAccessService files, BinProbeCache? probeCache = null)
 {
+    private readonly BinProbeCache binCache = probeCache ?? BinProbeCache.Shared;
+
     private readonly record struct Target(string Src, string Name, string DestDir);
 
     /// <summary>Items per DSM call when emptying a bin; one huge request would outlive the browser's 90 s limit.</summary>

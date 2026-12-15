@@ -55,26 +55,81 @@ public sealed partial class FilePlacement
     }
 
     /// <summary>
-    /// Whether deleting in <paramref name="dir"/> really lands in the share's Recycle Bin. FileStation cannot say whether the
+    /// Whether deleting in <paramref name="dir"/>'s share really lands in its Recycle Bin. FileStation cannot say whether the
     /// bin is on, and a "#recycle" folder stays behind after it is switched off, so this proves it: it makes an empty
     /// throwaway folder, deletes it, and looks for it in "#recycle". Only a positive answer counts; any doubt is "no", and
-    /// "no" never deletes anything.
+    /// "no" never deletes anything. The answer is cached per user and share for a few minutes.
+    ///
+    /// The probe runs at the share root first (its bin mirror needs no parent folders in "#recycle"). A user who may not
+    /// create there falls back to the destination folder, and the mirror folders that this created in the bin are removed again.
     /// </summary>
     public async Task<bool> ConfirmRecycleBinAsync(Guid userId, string server, string dir, CancellationToken ct)
     {
-        var probe = FilePaths.Combine(dir, $".ipop-bin-probe-{Guid.NewGuid():N}"[..21]);
+        var share = FilePaths.ShareOf(dir);
+        if (share == "/") return false;
+        if (binCache.TryGet(userId, server, share, out var cached)) return cached;
+
+        var proven = await ProbeBinAsync(userId, server, share, ct)
+            || (!FilePaths.SamePath(dir, share) && await ProbeBinAsync(userId, server, FilePaths.Normalize(dir), ct));
+        binCache.Set(userId, server, share, proven);
+        return proven;
+    }
+
+    /// <summary>One test delete inside <paramref name="where"/>; leaves nothing behind in the share or in the bin.</summary>
+    private async Task<bool> ProbeBinAsync(Guid userId, string server, string where, CancellationToken ct)
+    {
+        var probe = FilePaths.Combine(where, $".ipop-bin-probe-{Guid.NewGuid():N}"[..21]);
+        var mirror = FilePaths.BinPathOf(probe);
+        var madeInBin = await MissingBinFoldersAsync(userId, server, FilePaths.ParentOf(mirror), ct); // what the delete will create
         try
         {
             await files.EnsureFolderAsync(userId, server, probe, ct);
             await files.DeleteManyAsync(userId, server, [probe], ct);
-            var mirror = FilePaths.BinPathOf(probe);
-            if (!await ContainsAsync(userId, server, FilePaths.ParentOf(mirror), FilePaths.NameOf(mirror), ct)) return false;
-            try { await files.DeleteManyAsync(userId, server, [mirror], CancellationToken.None); } // our own empty probe, now proven to be in the bin
-            catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { /* an empty probe folder in the bin is harmless */ }
-            return true;
+            var proven = await ContainsAsync(userId, server, FilePaths.ParentOf(mirror), FilePaths.NameOf(mirror), ct);
+            if (proven) await DeleteQuietlyAsync(userId, server, mirror); // our own empty probe, now proven to be in the bin
+            await CleanBinFoldersAsync(userId, server, madeInBin);
+            return proven;
         }
-        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { return false; } // cannot test here: not confirmed
+        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None)
+        {
+            // Cannot test here (no right to create, bin not readable, ...): not confirmed. Take back what the probe left.
+            await DeleteQuietlyAsync(userId, server, probe);
+            await CleanBinFoldersAsync(userId, server, madeInBin);
+            return false;
+        }
         catch (NotSupportedException) { return false; }
+    }
+
+    /// <summary>The folders of <paramref name="binFolder"/> (below "#recycle") that do not exist yet, shallowest first.</summary>
+    private async Task<List<string>> MissingBinFoldersAsync(Guid userId, string server, string binFolder, CancellationToken ct)
+    {
+        var parts = binFolder.Trim('/').Split('/');
+        var missing = new List<string>();
+        var cur = "/" + parts[0] + "/" + FilePaths.Recycle;
+        for (var i = 2; i < parts.Length; i++)
+        {
+            var next = cur + "/" + parts[i];
+            try
+            {
+                if (missing.Count > 0 || !await ContainsAsync(userId, server, cur, parts[i], ct)) missing.Add(next);
+            }
+            catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { missing.Add(next); }
+            cur = next;
+        }
+        return missing;
+    }
+
+    /// <summary>Removes the bin folders the probe created, deepest first and only while they are empty.</summary>
+    private async Task CleanBinFoldersAsync(Guid userId, string server, List<string> created)
+    {
+        for (var i = created.Count - 1; i >= 0; i--)
+            await RemoveIfEmptyAsync(userId, server, created[i], CancellationToken.None);
+    }
+
+    private async Task DeleteQuietlyAsync(Guid userId, string server, string path)
+    {
+        try { await files.DeleteManyAsync(userId, server, [path], CancellationToken.None); }
+        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { /* an empty probe folder is harmless */ }
     }
 }
 
@@ -90,14 +145,15 @@ public sealed partial class FilePlacement
         if (dir == "/") throw new FilePlacementException("invalid_target", "Choose a folder inside a share.");
         var there = await ListOrEmptyAsync(userId, server, dir, ct);
         var byName = there.GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var hasBin = byName.Count > 0 && await ConfirmRecycleBinAsync(userId, server, dir, ct);
         var found = new List<PlacementConflict>();
+        bool? hasBin = null; // the bin is only tested when a name really clashes
         foreach (var raw in names)
         {
             var name = Path.GetFileName(raw);
             if (!byName.TryGetValue(name, out var item)) continue;
+            hasBin ??= await ConfirmRecycleBinAsync(userId, server, dir, ct);
             found.Add(new PlacementConflict(raw, name, dir, item.Name, FilePaths.UniqueName(name, byName.Keys, false),
-                new ConflictSide(false, 0, 0, null), await SideAsync(userId, server, item, ct), hasBin));
+                new ConflictSide(false, 0, 0, null), await SideAsync(userId, server, item, ct), hasBin.Value));
         }
         return found;
     }

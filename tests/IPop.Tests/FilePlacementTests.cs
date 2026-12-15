@@ -152,12 +152,108 @@ public class FilePlacementTests
     [Fact]
     public async Task The_bin_probe_leaves_nothing_behind_in_the_share_or_the_bin()
     {
-        var nas = new FakeNas().Share("sja", bin: true).File("/sja/in/a.txt").File("/sja/out/a.txt");
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/KPI/2026/in/a.txt").File("/sja/KPI/2026/out/a.txt");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+        var before = nas.Under("/sja").ToList();
+
+        Assert.True((await place.FindConflictsAsync(user, "spj", ["/sja/KPI/2026/in/a.txt"], "/sja/KPI/2026/out", true, false, default)).Single().RecycleBin);
+
+        Assert.Equal(before, nas.Under("/sja").ToList()); // same tree: no probe folder, and no empty #recycle/KPI/2026 either
+    }
+
+    [Fact]
+    public async Task The_probe_runs_at_the_share_root_so_the_bin_needs_no_mirror_folders()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/KPI/2026/in/a.txt").File("/sja/KPI/2026/out/a.txt");
         var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
 
-        Assert.True((await place.FindConflictsAsync(user, "spj", ["/sja/in/a.txt"], "/sja/out", true, false, default)).Single().RecycleBin);
+        await place.FindConflictsAsync(user, "spj", ["/sja/KPI/2026/in/a.txt"], "/sja/KPI/2026/out", true, false, default);
 
-        Assert.DoesNotContain(nas.Under("/sja"), p => p.Contains(".ipop-bin-probe"));
+        var probes = nas.Calls.Where(c => c.StartsWith("ensure") && c.Contains(".ipop-bin-probe")).ToList();
+        Assert.Single(probes);
+        Assert.StartsWith("ensure /sja/.ipop-bin-probe-", probes[0]); // not inside /sja/KPI/2026/out
+    }
+
+    [Fact]
+    public async Task A_user_who_cannot_create_at_the_share_root_is_probed_in_the_destination_and_the_bin_is_tidied_again()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/KPI/2026/in/a.txt").File("/sja/KPI/2026/out/a.txt");
+        nas.NoCreateAtRoot.Add("sja");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+        var before = nas.Under("/sja").ToList();
+
+        var c = Assert.Single(await place.FindConflictsAsync(user, "spj", ["/sja/KPI/2026/in/a.txt"], "/sja/KPI/2026/out", true, false, default));
+
+        Assert.True(c.RecycleBin); // the fallback still proves the bin
+        Assert.Equal(2, nas.ProbeCount);
+        Assert.Equal(before, nas.Under("/sja").ToList()); // #recycle/KPI, #recycle/KPI/2026, #recycle/KPI/2026/out were removed again
+    }
+
+    [Fact]
+    public async Task The_probe_never_removes_bin_folders_that_were_already_there()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/KPI/out/a.txt").File("/sja/KPI/in/a.txt").File("/sja/#recycle/KPI/old.txt", "deleted earlier");
+        nas.NoCreateAtRoot.Add("sja");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        await place.FindConflictsAsync(user, "spj", ["/sja/KPI/in/a.txt"], "/sja/KPI/out", true, false, default);
+
+        Assert.Equal("deleted earlier", nas.Text("/sja/#recycle/KPI/old.txt")); // someone's real recycled file, and its folder, stay
+        Assert.False(nas.Exists("/sja/#recycle/KPI/out"));                      // the one the probe made is gone
+    }
+
+    [Fact]
+    public async Task An_upload_into_a_folder_without_a_clash_never_runs_the_probe()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/d/existing.txt");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var c = await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["new1.txt", "new2.txt"], default);
+
+        Assert.Empty(c);
+        Assert.Equal(0, nas.ProbeCount);
+        Assert.DoesNotContain(nas.Calls, x => x.StartsWith("delete"));
+    }
+
+    [Fact]
+    public async Task The_probe_runs_once_per_share_for_a_while_and_again_after_the_answer_goes_stale()
+    {
+        var clock = DateTimeOffset.Parse("2026-12-15T10:00:00Z");
+        var nas = new FakeNas().Share("sja", bin: true).Share("home", bin: true)
+            .File("/sja/d/a.txt").File("/sja/d/b.txt").File("/home/d/a.txt");
+        var cache = new BinProbeCache(() => clock);
+        var (_, place, user, db) = FakeNas.Connect(nas, cache); using var _d = db;
+
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt"], default);
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["b.txt"], default);
+        await place.UploadAsync(user, "spj", "/sja/d", "a.txt", new MemoryStream("x"u8.ToArray()), UploadConflict.Replace, default);
+        Assert.Equal(1, nas.ProbeCount); // three uses of the sja bin, one test delete
+
+        await place.FindNameConflictsAsync(user, "spj", "/home/d", ["a.txt"], default);
+        Assert.Equal(2, nas.ProbeCount); // another share is probed on its own
+
+        clock += BinProbeCache.ConfirmedTtl + TimeSpan.FromSeconds(1);
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt"], default);
+        Assert.Equal(3, nas.ProbeCount); // the answer is only trusted for a few minutes
+    }
+
+    [Fact]
+    public async Task The_cache_is_per_user_and_an_unproven_answer_is_retried_sooner()
+    {
+        var clock = DateTimeOffset.Parse("2026-12-15T10:00:00Z");
+        var nas = new FakeNas().Share("sja").File("/sja/d/a.txt"); // no bin: not confirmed
+        var cache = new BinProbeCache(() => clock);
+        var (_, place, user, db) = FakeNas.Connect(nas, cache); using var _d = db;
+
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt"], default);
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt"], default);
+        Assert.Equal(2, nas.ProbeCount); // one check = share root, then the destination; the second call used the cached "no"
+
+        clock += BinProbeCache.UnconfirmedTtl + TimeSpan.FromSeconds(1);
+        await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt"], default);
+        Assert.Equal(4, nas.ProbeCount);
+
+        Assert.False(cache.TryGet(Guid.NewGuid(), "spj", "sja", out _)); // another user has no cached answer
     }
 
     [Fact]

@@ -27,6 +27,9 @@ internal sealed class FakeNas : ISynologyGateway
     public Action<string, IReadOnlyList<string>>? BeforeCopyMove { get; set; }
     /// After the copy/move ran, throw "still running" for this destination (DSM's job outlived the wait).
     public Func<string, bool>? StillRunningFor { get; set; }
+    /// Shares where an ordinary user may not create anything at the share root (only inside sub-folders).
+    public HashSet<string> NoCreateAtRoot { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public int ProbeCount => Calls.Count(c => c.StartsWith("ensure") && c.Contains(".ipop-bin-probe"));
     public HashSet<string> FailRename { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public FakeNas Share(string name, bool bin = false)
@@ -162,6 +165,8 @@ internal sealed class FakeNas : ISynologyGateway
     public Task EnsureFolderAsync(string server, string sid, string folderPath, CancellationToken ct)
     {
         Calls.Add("ensure " + folderPath);
+        if (FilePaths.ParentOf(folderPath) == FilePaths.ShareOf(folderPath) && NoCreateAtRoot.Contains(FilePaths.ShareOf(folderPath).TrimStart('/')))
+            throw new SynoException("Synology error 407", 407);
         MakeDirs(folderPath);
         return Task.CompletedTask;
     }
@@ -196,13 +201,13 @@ internal sealed class FakeNas : ISynologyGateway
     public Task<SynoStorageInfo> GetStorageInfoAsync(string server, string sid, CancellationToken ct) => Task.FromResult(new SynoStorageInfo(server, 1, 2, 1));
 
     /// A signed-in service over this NAS, plus the placement logic on top of it.
-    public static (FileAccessService Svc, FilePlacement Place, Guid UserId, TestDb Db) Connect(FakeNas nas)
+    public static (FileAccessService Svc, FilePlacement Place, Guid UserId, TestDb Db) Connect(FakeNas nas, BinProbeCache? cache = null)
     {
         var db = new TestDb();
         var user = db.AddUser("USER1");
         var svc = new FileAccessService(db.Db, nas, new EphemeralDataProtectionProvider(), new ConfigurationBuilder().Build(), NullLogger<FileAccessService>.Instance);
         svc.SetCredentialAsync(user.Id, "spj", "alice", "secret", default).GetAwaiter().GetResult();
         nas.Calls.Clear();
-        return (svc, new FilePlacement(svc), user.Id, db);
+        return (svc, new FilePlacement(svc, cache ?? new BinProbeCache()), user.Id, db); // a fresh cache per test: no state shared between tests
     }
 }
