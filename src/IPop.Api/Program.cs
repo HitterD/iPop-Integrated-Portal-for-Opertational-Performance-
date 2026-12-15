@@ -140,7 +140,8 @@ builder.Services.AddRateLimiter(o =>
 builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(sp.GetRequiredService<IPopDbContext>(), sp.GetRequiredService<IPop.Infrastructure.Rbac.PermissionCache>()));
 // Up to 2 s random pause before a stored-credential NAS sign-in: after a restart, re-logins spread out
 // instead of hitting each NAS together (BIGIS #55 D). Sessions stay in memory only, never Redis.
-builder.Services.AddSingleton(_ => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2)));
+builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2),
+    brake: NasBrakeOptions.From(sp.GetRequiredService<IConfiguration>())));   // Files:NasBrake (default 6 per 5 min)
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();

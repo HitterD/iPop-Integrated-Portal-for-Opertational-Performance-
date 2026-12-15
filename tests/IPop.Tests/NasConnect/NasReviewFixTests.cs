@@ -2,6 +2,7 @@ using IPop.Application.Files;
 using IPop.Infrastructure.Files;
 using IPop.Web.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace IPop.Tests.NasConnect;
@@ -73,17 +74,20 @@ public class NasReviewFixTests
     }
 
     [Fact]
-    public void Typed_wrong_passwords_trip_the_brake_only_at_a_high_threshold_but_407_at_once()
+    public void Stored_and_typed_refusals_share_one_ceiling_below_dsm_auto_block_and_407_holds_at_once()
     {
         var brake = new NasLoginBrake(new ManualClock());
-        for (var i = 0; i < NasLoginBrake.InteractiveBadPasswordThreshold - 1; i++)
-            brake.RecordFailure("smg", NasFailure.BadCredentials, "user" + i, interactive: true);
+        Assert.Equal(6, brake.Options.MaxFailures);
+        Assert.True(brake.Options.MaxFailures < 10);              // DSM default Auto Block: 10 in 5 min
+        // 3 stored refusals (user a) + 2 typed (user b) = 5: still open.
+        for (var i = 0; i < 3; i++) brake.RecordFailure("smg", NasFailure.PasswordExpired, "a");
+        for (var i = 0; i < 2; i++) brake.RecordFailure("smg", NasFailure.BadCredentials, "b");
         Assert.False(brake.IsHeld("smg", out _, out _));
-        brake.RecordFailure("smg", NasFailure.BadCredentials, "last", interactive: true);
+        brake.RecordFailure("smg", NasFailure.BadCredentials, "b");   // 6th, two users: hold
         Assert.True(brake.IsHeld("smg", out var held, out _));
         Assert.Equal(NasFailure.Held, held);
 
-        brake.RecordFailure("krw", NasFailure.IpBlocked, "one", interactive: true);
+        brake.RecordFailure("krw", NasFailure.IpBlocked, "one");
         Assert.True(brake.IsHeld("krw", out var blocked, out _));
         Assert.Equal(NasFailure.IpBlocked, blocked);
     }
@@ -121,7 +125,7 @@ public class NasReviewFixTests
             ["Synology:ServiceAccount:Server"] = "ict",
         });
         var users = new List<Guid>();
-        for (var i = 0; i < NasLoginBrake.DistinctActorThreshold; i++) users.Add(await StoredUser(h, "9903" + i, "ict"));
+        for (var i = 0; i < h.Cache.Brake.Options.MaxFailures; i++) users.Add(await StoredUser(h, "9903" + i, "ict"));
         h.Gw.OnAuth = (_, u, _, _) => u == "svc" ? Task.FromResult("svc-sid") : throw FakeNasGateway.Refused(400);
         foreach (var u in users)
             await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(u, "ict", default));
@@ -196,5 +200,82 @@ public class NasReviewFixTests
         Assert.False(ex.IsAuthFailure);
         await using var v = h.Tdb.Verify();
         Assert.False((await v.SynologyCredentials.AsNoTracking().SingleAsync(x => x.UserId == userId)).IsInvalid);
+    }
+
+    // ── re-review: one configurable ceiling ──
+
+    [Fact]
+    public void One_user_alone_never_trips_even_far_past_the_ceiling()
+    {
+        var brake = new NasLoginBrake(new ManualClock());
+        for (var i = 0; i < 30; i++) brake.RecordFailure("spj", i % 2 == 0 ? NasFailure.BadCredentials : NasFailure.PasswordExpired, "only-user");
+        Assert.False(brake.IsHeld("spj", out _, out _));
+    }
+
+    [Fact]
+    public void Ceiling_comes_from_config_with_a_per_site_override_and_a_floor()
+    {
+        var cfg = new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Files:NasBrake:MaxFailures"] = "8",
+            ["Files:NasBrake:Sites:krw"] = "3",
+            ["Files:NasBrake:Sites:jtb"] = "0",
+        }).Build();
+        var opt = NasBrakeOptions.From(cfg);
+        Assert.Equal(8, opt.MaxFor("spj"));
+        Assert.Equal(3, opt.MaxFor("krw"));
+        Assert.Equal(NasBrakeOptions.Floor, opt.MaxFor("jtb"));
+        Assert.Equal(6, NasBrakeOptions.From(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()).MaxFor("spj"));
+
+        var brake = new NasLoginBrake(new ManualClock(), opt);
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "a");
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "b");
+        Assert.False(brake.IsHeld("krw", out _, out _));
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "a");
+        Assert.True(brake.IsHeld("krw", out _, out _));                 // KRW's own ceiling of 3
+        brake.RecordFailure("service:krw", NasFailure.BadCredentials, "service");
+        Assert.False(brake.IsHeld("service:krw", out _, out _));        // the service key is separate
+    }
+
+    [Fact]
+    public void Api_reads_the_ceiling_from_the_files_section()
+    {
+        var root = NotifierLinkTests.RepoRoot();
+        var program = File.ReadAllText(Path.Combine(root, "src", "IPop.Api", "Program.cs"));
+        var settings = File.ReadAllText(Path.Combine(root, "src", "IPop.Api", "appsettings.json"));
+        Assert.Contains("NasBrakeOptions.From(", program);
+        Assert.Contains("\"NasBrake\"", settings);
+        Assert.Contains("\"MaxFailures\": 6", settings);
+    }
+
+    private sealed class GarbledNas(FakeNasGateway inner) : IPop.Application.Files.ISynologyGateway
+    {
+        public Task<string> AuthAsync(string s, string u, string p, CancellationToken ct) => inner.AuthAsync(s, u, p, ct);
+        public Task<IReadOnlyList<string>> ListSharesAsync(string s, string sid, CancellationToken ct) => inner.ListSharesAsync(s, sid, ct);
+        public Task<IReadOnlyList<SynoItem>> ListFolderAsync(string s, string sid, string p, CancellationToken ct) => inner.ListFolderAsync(s, sid, p, ct);
+        public Task<Stream> DownloadAsync(string s, string sid, string p, CancellationToken ct) => inner.DownloadAsync(s, sid, p, ct);
+        public Task UploadAsync(string s, string sid, string d, string f, Stream c, CancellationToken ct) => inner.UploadAsync(s, sid, d, f, c, ct);
+        public Task DeleteAsync(string s, string sid, string p, CancellationToken ct) => inner.DeleteAsync(s, sid, p, ct);
+        public Task RenameAsync(string s, string sid, string p, string n, CancellationToken ct) => inner.RenameAsync(s, sid, p, n, ct);
+        public Task CreateFolderAsync(string s, string sid, string f, string n, CancellationToken ct) => inner.CreateFolderAsync(s, sid, f, n, ct);
+        public Task CopyMoveAsync(string s, string sid, IEnumerable<string> p, string d, bool r, bool o, CancellationToken ct) => inner.CopyMoveAsync(s, sid, p, d, r, o, ct);
+        public Task<SynoShareLink> CreateSharingLinkAsync(string s, string sid, string p, string? pw, int? e, CancellationToken ct) => inner.CreateSharingLinkAsync(s, sid, p, pw, e, ct);
+        public Task<IReadOnlyList<SynoShareLink>> ListSharingLinksAsync(string s, string sid, CancellationToken ct) => inner.ListSharingLinksAsync(s, sid, ct);
+        public Task DeleteSharingLinkAsync(string s, string sid, string id, CancellationToken ct) => inner.DeleteSharingLinkAsync(s, sid, id, ct);
+        public Task<SynoStorageInfo> GetStorageInfoAsync(string s, string sid, CancellationToken ct) => throw new System.Text.Json.JsonException("garbled");
+    }
+
+    [Fact]
+    public async Task A_garbled_answer_in_the_status_probe_is_not_answering_not_a_500()
+    {
+        using var h = new NasHarness();
+        var userId = await StoredUser(h, "99008");
+        await h.Svc().ListSharesAsync(userId, "spj", default);               // live sid, so the probe calls storage
+        var svc = new FileAccessService(new IPop.Infrastructure.Persistence.IPopDbContext(h.Tdb.Options), new GarbledNas(h.Gw),
+            h.Protector, h.Cfg, h.Log, h.Cache);
+
+        var s = await svc.CheckSiteAsync(userId, "spj", default);
+
+        Assert.Equal(SiteStates.Slow, s.State);
     }
 }

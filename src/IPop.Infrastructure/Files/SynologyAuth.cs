@@ -41,7 +41,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             // does not change the site's status; server-wide facts (blocked) still do.
             if (userId is { } u && (kind != Kind.Interactive || failure == NasFailure.IpBlocked))
                 sessions.RecordOutcome(u, server, failure);
-            sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service", kind == Kind.Interactive);
+            sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service");
             throw new SynoException(failure.Message(), ex.Code, failure: failure);
         }
         catch (Exception ex) when (IsTransport(ex, ct))

@@ -1,5 +1,6 @@
 using IPop.Application.Files;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Files;
 
@@ -35,6 +36,13 @@ public partial class FileAccessService
                 await GetSidAsync(userId, server, ct);
         }
         catch (SynoException) { /* recorded as the outcome */ }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Anything else (a garbled NAS answer, JsonException, …) means the probe got no usable answer:
+            // "Not answering", never a 500 (BIGIS #55 review).
+            log.LogWarning("NAS status check failed: server {Server}, error {Error}, user {UserId}", server, ex.GetType().Name, userId);
+            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable);
+        }
         var r = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         return NasSiteStatus.Compute(server, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
     }

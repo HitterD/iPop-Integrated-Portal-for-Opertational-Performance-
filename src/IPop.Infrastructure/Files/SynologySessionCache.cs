@@ -9,12 +9,12 @@ namespace IPop.Infrastructure.Files;
 /// /api/files call logged in to the NAS again — the main cost of opening a folder, and a leaked
 /// DSM session per call. Registered as a singleton so a session outlives the request.
 /// </summary>
-public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? maxLoginJitter = null)
+public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? maxLoginJitter = null, NasBrakeOptions? brake = null)
 {
     private readonly TimeProvider _time = clock ?? TimeProvider.System;
 
     /// <summary>Per-NAS brake against DSM Auto Block, shared by user and service-account sign-ins.</summary>
-    public NasLoginBrake Brake { get; } = new(clock);
+    public NasLoginBrake Brake { get; } = new(clock, brake);
 
     /// <summary>
     /// Upper bound of the random pause before a stored-credential sign-in (BIGIS #55 D). After a pod restart

@@ -24,32 +24,33 @@ public class NasBrakeTests
     }
 
     [Fact]
-    public async Task Three_refusals_from_different_users_hold_the_nas_without_touching_it()
+    public async Task Refusals_from_several_users_reaching_the_ceiling_hold_the_nas_without_touching_it()
     {
         var clock = new ManualClock();
         using var h = new NasHarness(new SynologySessionCache(clock));
+        var max = h.Cache.Brake.Options.MaxFailures;            // 6 by default
         var users = new List<Guid>();
-        for (var i = 0; i < 4; i++) users.Add(await StoredUser(h, "9610" + i));
+        for (var i = 0; i <= max; i++) users.Add(await StoredUser(h, "9610" + i));
         h.Gw.Logins.Clear();
         h.Gw.OnAuth = (_, _, _, _) => throw FakeNasGateway.Refused(400);
 
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < max; i++)
             await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(users[i], "spj", default));
-        var held = await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(users[3], "spj", default));
+        var held = await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(users[max], "spj", default));
 
-        Assert.Equal(3, h.Gw.AuthCalls);                    // the fourth never reached the NAS
+        Assert.Equal(max, h.Gw.AuthCalls);                  // the next one never reached the NAS
         Assert.Equal(NasFailure.Held, held.Failure);
         Assert.False(held.IsAuthFailure);
         await using (var v = h.Tdb.Verify())                  // the held user's password was not judged
-            Assert.False(v.SynologyCredentials.Single(x => x.UserId == users[3]).IsInvalid);
+            Assert.False(v.SynologyCredentials.Single(x => x.UserId == users[max]).IsInvalid);
 
         // Other NAS are not affected.
         h.Gw.OnAuth = null;
-        Assert.Equal("ok", (await h.Svc().CheckCredentialAsync(users[3], "krw", "a", "b", default)).Code);
+        Assert.Equal("ok", (await h.Svc().CheckCredentialAsync(users[max], "krw", "a", "b", default)).Code);
 
         // The hold ends by itself.
         clock.Advance(NasLoginBrake.HoldFor + TimeSpan.FromSeconds(1));
-        Assert.NotEmpty(await h.Svc().ListSharesAsync(users[3], "spj", default));
+        Assert.NotEmpty(await h.Svc().ListSharesAsync(users[max], "spj", default));
     }
 
     [Fact]
@@ -80,11 +81,10 @@ public class NasBrakeTests
     {
         var clock = new ManualClock();
         var brake = new NasLoginBrake(clock);
-        brake.RecordFailure("krw", NasFailure.BadCredentials, "a", interactive: false);
-        brake.RecordFailure("krw", NasFailure.BadCredentials, "b", interactive: false);
+        for (var i = 0; i < 5; i++) brake.RecordFailure("krw", NasFailure.BadCredentials, "a" + i);
         clock.Advance(NasLoginBrake.Window + TimeSpan.FromSeconds(1));
-        brake.RecordFailure("krw", NasFailure.BadCredentials, "c", interactive: false);
-        for (var i = 0; i < 10; i++) brake.RecordFailure("krw", NasFailure.Unreachable, "u" + i, interactive: false);
+        brake.RecordFailure("krw", NasFailure.BadCredentials, "c");
+        for (var i = 0; i < 10; i++) brake.RecordFailure("krw", NasFailure.Unreachable, "u" + i);
 
         Assert.False(brake.IsHeld("krw", out _, out _));
         Assert.Equal(1, brake.RecentFailures("krw"));
