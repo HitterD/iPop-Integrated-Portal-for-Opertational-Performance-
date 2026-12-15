@@ -90,3 +90,24 @@ test('Mail does not retry multipart even for HTTP errors; reservations are cance
   const result = await s.helpers.mailUploadInput(s.input, 'https://api.example/api/mail/attachments/upload', s.bridge, 5, 100);
   assert.equal(result.errors.length, 1); assert.equal(cancelled, 1);
 });
+
+test('every offered file gets a row: refused ones (empty, too big, over the file limit, dropped folders) say why and the rest upload', async () => {
+  const said = [];
+  const s = setup(async (_, o) => o.method === 'DELETE' ? response(204) : response(200, { token: 'permit' }),
+    xhr => { xhr.status = 200; xhr.responseText = '[{"id":"saved"}]'; xhr.onload(); });
+  s.bridge.invokeMethodAsync = async (method, ...args) => { said.push([method, ...args]); return method === 'Token' ? 'token' : undefined; };
+  s.helpers._mailRejected = [{ name: 'Desain UI Mail', size: 0, error: "Folders can't be attached." }];
+  const files = [{ name: 'ok1.pdf', size: 10 }, { name: 'empty.pdf', size: 0 }, { name: 'huge.mp4', size: 500 }, { name: 'ok2.pdf', size: 10 }, { name: 'late.pdf', size: 10 }];
+  s.input.files = files;
+  // limit 2: ok1 and ok2 go; late.pdf is over the limit, not silently dropped
+  const result = await s.helpers.mailUploadInput(s.input, 'https://api.example/api/mail/attachments/upload', s.bridge, 2, 100);
+  const queue = said.find(c => c[0] === 'Queue')[1];
+  assert.deepEqual(queue.map(r => [r.name, !!r.error]), [['Desain UI Mail', true], ['ok1.pdf', false], ['empty.pdf', true], ['huge.mp4', true], ['ok2.pdf', false], ['late.pdf', true]]);
+  assert.match(queue[3].error, /Over 0 MB|Over \d+ MB/);
+  assert.match(queue[5].error, /2-file limit/);
+  assert.equal(result.files.length, 2);
+  assert.equal(said.filter(c => c[0] === 'FileDone').length, 2);
+  assert.deepEqual(said.filter(c => c[0] === 'FileDone').map(c => c[1]), [1, 4]);
+  assert.equal(result.errors.length, 4);
+  assert.equal(s.helpers._mailRejected.length, 0);
+});
