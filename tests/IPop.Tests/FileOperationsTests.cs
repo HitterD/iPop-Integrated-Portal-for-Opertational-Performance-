@@ -54,12 +54,19 @@ public class FileOperationsTests
 
         public Task<string> AuthAsync(string server, string username, string password, CancellationToken ct) => Task.FromResult("sid-" + username);
         public Task<IReadOnlyList<string>> ListSharesAsync(string server, string sid, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(["/home", "/teams"]);
-        public Task<IReadOnlyList<SynoItem>> ListFolderAsync(string server, string sid, string path, CancellationToken ct) => Task.FromResult<IReadOnlyList<SynoItem>>([]);
+        public List<SynoItem> Listing { get; } = [];
+        public Task<IReadOnlyList<SynoItem>> ListFolderAsync(string server, string sid, string path, CancellationToken ct) => Task.FromResult<IReadOnlyList<SynoItem>>(Listing.ToList());
         public Task<Stream> DownloadAsync(string server, string sid, string path, CancellationToken ct) => Task.FromResult<Stream>(new MemoryStream("file-content"u8.ToArray()));
         public Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct)
         {
             Uploads.Add((server, dir, filename));
             return Task.CompletedTask;
+        }
+        public List<bool> UploadOverwrite { get; } = [];
+        public Task UploadAsync(string server, string sid, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
+        {
+            UploadOverwrite.Add(overwrite);
+            return UploadAsync(server, sid, dir, filename, content, ct);
         }
         public Task DeleteAsync(string server, string sid, string path, CancellationToken ct)
         {
@@ -182,6 +189,42 @@ public class FileOperationsTests
         Assert.Contains("smg:/teams", scopes);
         Assert.Contains("spj:/home", scopes);
         Assert.Contains(realtime.Events, e => e.Event == RealtimeEvents.FileOperationFinished);
+    }
+
+    [Fact]
+    public async Task FileOperationWorker_NeverOverwritesAFileThatIsAlreadyInTheDestination()
+    {
+        using var t = new TestDb();
+        var user = t.AddUser("USER1");
+        var gw = new MockGateway();
+        gw.Listing.Add(new SynoItem("report.pdf", "/teams/report.pdf", false, 10, 5)); // already at the destination
+        var svc = new FileAccessService(t.Db, gw, new EphemeralDataProtectionProvider(), new ConfigurationBuilder().Build(), NullLogger<FileAccessService>.Instance);
+        await svc.SetCredentialAsync(user.Id, "spj", "alice", "secret", default);
+        await svc.SetCredentialAsync(user.Id, "smg", "alice", "secret", default);
+        var items = new List<FileTransferItem> { new("/home/report.pdf", "report.pdf", 1024), new("/home/new.pdf", "new.pdf", 1024) };
+        t.Db.FileOperations.Add(new FileOperation
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, Kind = "move", SourceServer = "spj", DestServer = "smg", DestDir = "/teams",
+            ItemsJson = JsonSerializer.Serialize(items), Status = "Queued", TotalFiles = 2, CreatedAt = DateTime.UtcNow,
+        });
+        await t.Db.SaveChangesAsync();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => t.Db);
+        services.AddScoped<IFileAccessService>(_ => svc);
+        services.AddScoped<IRealtime>(_ => new MockRealtime());
+        var worker = new FileOperationWorker(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), NullLogger<FileOperationWorker>.Instance);
+
+        await worker.ProcessNextOperationAsync(default);
+
+        await using var v = t.Verify();
+        var op = await v.FileOperations.SingleAsync();
+        Assert.Equal("CompletedWithErrors", op.Status);
+        Assert.Equal(1, op.CompletedFiles);
+        Assert.Equal(1, op.FailedFiles);
+        Assert.Contains("already exists", op.Error);
+        Assert.Equal(["new.pdf"], gw.Uploads.Select(u => u.Name).ToArray()); // report.pdf was not sent
+        Assert.All(gw.UploadOverwrite, o => Assert.False(o));
+        Assert.Equal(["/home/new.pdf"], gw.Deletes.ToArray()); // and the source of the skipped one was not deleted
     }
 
     [Fact]

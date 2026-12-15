@@ -26,15 +26,6 @@ public partial class Files
     private sealed record FilesPrefs(List<PlaceRef>? Stars, List<PlaceRef>? Recent);
     private sealed record SearchStartDto(string? TaskId);
     private sealed record SearchPageDto(List<SynoItemDto>? Items, int Total, bool Finished);
-    public sealed record UploadPlan(string Url, string Server, string Path);
-    private sealed class UploadFile(string name, long size)
-    {
-        public string Name { get; } = name;
-        public long Size { get; } = size;
-        public long Sent { get; set; }
-        public bool? Ok { get; set; }
-        public string? Error { get; set; }
-    }
 
     private const string ViewKey = "ipop.files.view";
     private const int RecentMax = 40;
@@ -73,7 +64,7 @@ public partial class Files
         if (isStarredView) q = stars.Select(s => new Row(s.Server, new SynoItemDto(s.Name, s.Path, s.IsDir, 0, 0)));
         else if (isRecentView) q = recent.Select(s => new Row(s.Server, new SynoItemDto(s.Name, s.Path, s.IsDir, 0, s.At)));
         else if (IsRoot) q = (shares ?? []).Select(sh => new Row(server, new SynoItemDto(ShareName(sh), sh, true, 0, 0)));
-        else q = items.Select(i => new Row(server, i));
+        else q = BinFilter(items).Select(i => new Row(server, i));
 
         var term = search.Trim();
         if (term.Length > 0) q = q.Where(r => r.Item.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
@@ -485,7 +476,7 @@ public partial class Files
             list.Add(new("Upload files…", "upload", PickFiles));
             list.Add(ContextMenu.Item.Divider());
         }
-        if (isRecycleBin) { list.Add(new("Empty Recycle Bin", "trash-2", EmptyRecycleBin, Danger: true)); list.Add(ContextMenu.Item.Divider()); }
+        if (IsBinRoot && CurrentBinShare() is not null) { list.Add(new($"Empty “{CurrentBinShare()}”…", "trash-2", EmptyRecycleBin, Danger: true)); list.Add(ContextMenu.Item.Divider()); }
         list.Add(new("as List", "list", () => SetGridView(false), Checked: !gridView));
         list.Add(new("as Icons", "layout-grid", () => SetGridView(true), Checked: gridView));
         list.Add(ContextMenu.Item.Divider());
@@ -635,108 +626,5 @@ public partial class Files
             searchSitesLeft--;
             if (taskId is not null) _ = Auth.SendAsync(HttpMethod.Delete, $"/api/files/search?server={site}&taskId={Uri.EscapeDataString(taskId)}");
         }
-    }
-
-    // ── Uploads (XHR in js/files.js for byte progress) ─────────────────────────
-
-    private List<UploadFile> uploads = [];
-    private string uploadSite = "", uploadDir = "";
-    private bool uploadCancelled;
-
-    private async Task PickFiles()
-    {
-        if (fx is not null) await fx.InvokeVoidAsync("pickFiles");
-    }
-
-    private long UploadTotal => uploads.Sum(u => u.Size);
-    private long UploadSent => uploads.Sum(u => u.Ok == true ? u.Size : u.Sent);
-    private int UploadPercent => UploadTotal == 0 ? 0 : (int)(UploadSent * 100 / UploadTotal);
-
-    [JSInvokable]
-    public UploadPlan? BeginUpload(string[] names, long[] sizes, string destServer, string destPath)
-    {
-        var site = string.IsNullOrEmpty(destServer) ? server : destServer;
-        var dir = string.IsNullOrEmpty(destPath) ? currentPath : destPath;
-        if (uploading) { Toasts.Show("An upload is already running.", ToastKind.Info); return null; }
-        if (dir == "/" || (string.IsNullOrEmpty(destPath) && (isRecycleBin || isStarredView || isRecentView)) || (site == server && needsCredential))
-        {
-            Toasts.Show("Open a folder first, then upload into it.", ToastKind.Info);
-            return null;
-        }
-        var tooBig = names.Where((_, i) => sizes[i] > MaxUploadBytes).ToList();
-        if (tooBig.Count > 0)
-        {
-            Toasts.Show($"{tooBig[0]} is larger than 100 MB. Copy big files with File Explorer.", ToastKind.Error);
-            return null;
-        }
-        uploads = names.Select((n, i) => new UploadFile(n, sizes[i])).ToList();
-        uploadSite = site;
-        uploadDir = dir;
-        uploadCancelled = false;
-        uploading = true;
-        StateHasChanged();
-        return new UploadPlan(new Uri(Http.BaseAddress!, "/api/files/upload").ToString(), site, dir);
-    }
-
-    private const long MaxUploadBytes = 100L * 1024 * 1024;
-
-    [JSInvokable]
-    public async Task<string?> UploadToken(bool refresh)
-    {
-        if (refresh) await Auth.TryRestoreAsync();
-        return Auth.AccessToken;
-    }
-
-    [JSInvokable]
-    public void UploadProgress(int index, long sent)
-    {
-        if (index < 0 || index >= uploads.Count) return;
-        uploads[index].Sent = sent;
-        StateHasChanged();
-    }
-
-    [JSInvokable]
-    public void UploadFileDone(int index, bool ok, int status, string error)
-    {
-        if (index < 0 || index >= uploads.Count) return;
-        var u = uploads[index];
-        u.Ok = ok;
-        if (ok) u.Sent = u.Size;
-        else u.Error = status switch
-        {
-            0 => string.IsNullOrEmpty(error) ? "Network error" : error,
-            401 => "Sign in to this site again",
-            413 => "Too large",
-            _ => string.IsNullOrEmpty(error) ? $"Failed ({status})" : error,
-        };
-        StateHasChanged();
-    }
-
-    [JSInvokable]
-    public async Task EndUpload(bool cancelled)
-    {
-        uploadCancelled = cancelled;
-        var ok = uploads.Count(u => u.Ok == true);
-        var failed = uploads.Where(u => u.Ok == false).ToList();
-        FileStateService.InvalidateFolder(uploadSite, uploadDir);
-        if (failed.Count == 0 && !cancelled)
-        {
-            uploading = false;
-            Toasts.ShowDetailed("Uploaded", ok == 1 ? $"{uploads[0].Name} is in {ShareName(uploadDir)}." : $"{ok} files uploaded to {ShareName(uploadDir)}.", ToastKind.Success, "check");
-        }
-        // Failures keep the panel open so the user can read which file and why.
-        StateHasChanged();
-        if (uploadSite == server && uploadDir == currentPath) await Reload(bypassCache: true);
-    }
-
-    private async Task CancelUpload()
-    {
-        if (fx is not null) await fx.InvokeVoidAsync("cancelUpload");
-    }
-
-    private void DismissUploads()
-    {
-        uploading = false;
-        uploads = [];
     }
 }

@@ -19,6 +19,8 @@ public class SynoException : Exception
     public bool IsSessionExpired { get; }
     /// <summary>Why it failed; <see cref="NasFailure.None"/> for plain FileStation errors.</summary>
     public NasFailure Failure { get; }
+    /// <summary>Why the NAS gave no usable answer (<see cref="NasCause"/> code), or null when not known.</summary>
+    public string? Cause { get; init; }
 
     /// <param name="authFailure">A refused DSM sign-in; <paramref name="code"/> picks the <see cref="Failure"/>.</param>
     /// <param name="failure">Explicit cause; overrides the code mapping.</param>
@@ -51,6 +53,27 @@ public interface ISynologyGateway
     Task<IReadOnlyList<SynoShareLink>> ListSharingLinksAsync(string server, string sid, CancellationToken ct);
     Task DeleteSharingLinkAsync(string server, string sid, string id, CancellationToken ct);
     Task<SynoStorageInfo> GetStorageInfoAsync(string server, string sid, CancellationToken ct);
+
+    // Audit item 62 (B-4, B-5, B-9): no silent overwrite, restore to the original folder, batched delete.
+    // Default bodies keep test doubles compiling.
+    /// <summary>
+    /// Upload that refuses to replace a file of the same name (<paramref name="overwrite"/> false): the NAS
+    /// answers 414 (or <c>blSkip</c>) and this throws <see cref="SynoException"/> with <see cref="SynoException.Code"/> 414.
+    /// </summary>
+    Task UploadAsync(string server, string sid, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
+        => overwrite ? UploadAsync(server, sid, dir, filename, content, ct)
+            : throw new NotSupportedException("Upload without overwrite is not supported by this gateway.");
+    /// <summary>Copy/move that returns once the NAS has finished (or a bounded wait ran out), and throws on a task error.</summary>
+    Task CopyMoveAndWaitAsync(string server, string sid, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct)
+        => CopyMoveAsync(server, sid, paths, destDir, removeSrc, overwrite, ct);
+    /// <summary>Creates the folder and any missing parents; no error when it exists already.</summary>
+    Task EnsureFolderAsync(string server, string sid, string folderPath, CancellationToken ct)
+        => throw new NotSupportedException("Creating nested folders is not supported by this gateway.");
+    /// <summary>One DSM Delete call for several paths (a share with a Recycle Bin moves them there).</summary>
+    async Task DeleteManyAsync(string server, string sid, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        foreach (var p in paths) await DeleteAsync(server, sid, p, ct);
+    }
 
     // ONLYOFFICE (audit item 62, B-3/B-7): size + mtime build the document key, and the editor only opens
     // in edit mode for users the NAS lets write the file. Default bodies keep test doubles compiling.

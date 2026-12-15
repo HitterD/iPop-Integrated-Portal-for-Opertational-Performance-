@@ -153,6 +153,18 @@ public partial class FileAccessService(
     public Task CopyMoveAsync(Guid userId, string server, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.CopyMoveAsync(server, sid, paths, destDir, removeSrc, overwrite, c), ct);
 
+    public Task CopyMoveAndWaitAsync(Guid userId, string server, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct)
+    {
+        var list = paths.ToList();
+        return WithSid(server, userId, (sid, c) => gateway.CopyMoveAndWaitAsync(server, sid, list, destDir, removeSrc, overwrite, c), ct);
+    }
+
+    public Task EnsureFolderAsync(Guid userId, string server, string folderPath, CancellationToken ct)
+        => WithSid(server, userId, (sid, c) => gateway.EnsureFolderAsync(server, sid, folderPath, c), ct);
+
+    public Task DeleteManyAsync(Guid userId, string server, IReadOnlyList<string> paths, CancellationToken ct)
+        => WithSid(server, userId, (sid, c) => gateway.DeleteManyAsync(server, sid, paths, c), ct);
+
     public Task<SynoShareLink> CreateSharingLinkAsync(Guid userId, string server, string path, string? password, int? expiresInDays, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.CreateSharingLinkAsync(server, sid, path, password, expiresInDays, c), ct);
 
@@ -198,7 +210,10 @@ public partial class FileAccessService(
         catch (SynoException) { }
     }
 
-    public async Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct)
+    public Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct)
+        => UploadAsync(userId, server, dir, filename, content, overwrite: true, ct);
+
+    public async Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
     {
         server = NormalizeServer(server);
         // A session-expired retry must resend the same bytes. The first attempt reads the stream to
@@ -217,13 +232,13 @@ public partial class FileAccessService(
         {
             var start = content.Position;
             var sid = await GetSidAsync(userId, server, ct);
-            try { await Guard(userId, server, async () => { await gateway.UploadAsync(server, sid, dir, filename, content, ct); return true; }, ct); }
+            try { await Guard(userId, server, async () => { await gateway.UploadAsync(server, sid, dir, filename, content, overwrite, ct); return true; }, ct); }
             catch (SynoException ex) when (ex.IsSessionExpired)
             {
                 _sessions.Remove(userId, server);
                 var fresh = await GetSidAsync(userId, server, ct);
                 content.Position = start;
-                await Guard(userId, server, async () => { await gateway.UploadAsync(server, fresh, dir, filename, content, ct); return true; }, ct);
+                await Guard(userId, server, async () => { await gateway.UploadAsync(server, fresh, dir, filename, content, overwrite, ct); return true; }, ct);
             }
         }
         finally
@@ -259,7 +274,7 @@ public partial class FileAccessService(
         }
         catch (SynoException ex) when (ex.Failure == NasFailure.Unreachable)
         {
-            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable);
+            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable, ex.Cause);
             throw;
         }
     }
@@ -271,8 +286,8 @@ public partial class FileAccessService(
     {
         server = NormalizeServer(server);
         if (_sessions.TryGet(userId, server, out var cached)) return cached;
-        if (_sessions.IsUnreachable(server, DateTime.UtcNow))
-            throw SynologyAuth.Unreachable(server);
+        if (_sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _))
+            throw SynologyAuth.Unreachable(server, markCause);
 
         var gate = _sessions.LockFor(userId, server);
         await gate.WaitAsync(ct);

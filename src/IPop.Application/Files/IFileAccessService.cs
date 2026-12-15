@@ -41,6 +41,21 @@ public interface IFileAccessService
     Task<IReadOnlyList<SynoItem>> ListFolderAsync(Guid userId, string server, string path, CancellationToken ct);
     Task<Stream> DownloadAsync(Guid userId, string server, string path, CancellationToken ct);
     Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct);
+    /// <summary>Upload with an explicit overwrite choice; <c>false</c> throws <see cref="SynoException"/> (Code 414) when the name is taken.</summary>
+    Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
+        => overwrite ? UploadAsync(userId, server, dir, filename, content, ct)
+            : throw new NotSupportedException("Upload without overwrite is not supported by this service.");
+    /// <summary>Copy/move that waits for the NAS task to finish and throws when the NAS reports an error.</summary>
+    Task CopyMoveAndWaitAsync(Guid userId, string server, IEnumerable<string> paths, string destDir, bool removeSrc, bool overwrite, CancellationToken ct)
+        => CopyMoveAsync(userId, server, paths, destDir, removeSrc, overwrite, ct);
+    /// <summary>Creates the folder and its missing parents.</summary>
+    Task EnsureFolderAsync(Guid userId, string server, string folderPath, CancellationToken ct)
+        => throw new NotSupportedException();
+    /// <summary>Deletes several paths in one NAS call.</summary>
+    async Task DeleteManyAsync(Guid userId, string server, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        foreach (var p in paths) await DeleteAsync(userId, server, p, ct);
+    }
     Task RenameAsync(Guid userId, string server, string path, string name, CancellationToken ct);
     Task CreateFolderAsync(Guid userId, string server, string folderPath, string name, CancellationToken ct);
     Task DeleteAsync(Guid userId, string server, string path, CancellationToken ct);

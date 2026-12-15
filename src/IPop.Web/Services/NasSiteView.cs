@@ -5,10 +5,11 @@ namespace IPop.Web.Services;
 /// <summary>
 /// How the Files page shows one NAS site (BIGIS #55 approved mockup): a state key, a tone, an icon, a title, why
 /// it happened, and the one action that fixes it. Pure, so the wording and the rules are tested without rendering.
-/// Keys: ok, checking, wrong, blocked, held, expired, otp, timeout, none, error. Text stays English.
+/// Keys: ok, checking, wrong, blocked, held, expired, otp, timeout, none, error, ipop (iPop's own error while
+/// asking; says nothing about the NAS). Text stays English.
 /// </summary>
 public sealed record NasSiteView(string Key, string Tone, string Icon, string Title, string Why, string Short, string Side,
-    string? Action, string? ActionKind)
+    string? Action, string? ActionKind, string? Cause = null, DateTime? CheckedAtUtc = null)
 {
     public bool IsOk => Key == "ok";
     public bool IsChecking => Key == "checking";
@@ -34,19 +35,67 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
             SiteStates.PasswordExpired => "expired",
             SiteStates.OtpRequired => "otp",
             SiteStates.Slow => "timeout",
+            SiteStates.CheckFailed => "ipop",
             SiteStates.NotSignedIn => "none",
             _ => "error",
         };
     }
 
     /// <summary>
-    /// The status to keep after a check: the API's answer, or "slow" (Not answering) when the check failed, timed
-    /// out or still says unchecked, so the page never stays on "Checking…".
+    /// The status to keep after a check: the API's answer; "check_failed" (Couldn't check, iPop error) when iPop
+    /// itself failed to ask (<paramref name="ipopCause"/>, see <see cref="IpopCause"/>); or "slow" (Not answering)
+    /// when the API still says unchecked, so the page never stays on "Checking…".
     /// </summary>
-    public static SiteStatusDto AfterCheck(string server, SiteStatusDto? answer) =>
-        answer is null || answer.State == SiteStates.Unchecked
-            ? new SiteStatusDto(server, SiteStates.Slow, answer?.Username, NasFailures.Message("unreachable"), DateTime.UtcNow)
-            : answer;
+    public static SiteStatusDto AfterCheck(string server, SiteStatusDto? answer, string? ipopCause = null) =>
+        answer is null
+            ? new SiteStatusDto(server, SiteStates.CheckFailed, null, "iPop couldn't check this NAS.", DateTime.UtcNow, ipopCause ?? "ipop_network")
+            : answer.State == SiteStates.Unchecked
+                ? new SiteStatusDto(server, SiteStates.Slow, answer.Username, NasFailures.Message("unreachable"), DateTime.UtcNow)
+                : answer;
+
+    /// <summary>Cause code for a check that failed inside iPop: its HTTP status, or what went wrong in the browser.</summary>
+    public static string IpopCause(int? httpStatus, Exception? ex = null) => httpStatus is { } s ? $"ipop_http_{s}" : ex switch
+    {
+        TaskCanceledException or TimeoutException => "ipop_timeout",
+        System.Text.Json.JsonException => "ipop_json",
+        _ => "ipop_network",
+    };
+
+    /// <summary>Short English text for a cause code (NAS causes and iPop's own); null when unknown.</summary>
+    public static string? CauseText(string? cause) => cause switch
+    {
+        "ipop_timeout" => "iPop's server didn't answer in time",
+        "ipop_json" => "iPop's server sent an unreadable answer",
+        "ipop_network" => "iPop's server couldn't be reached",
+        _ when cause is not null && cause.StartsWith("ipop_http_", StringComparison.Ordinal) => "iPop error, HTTP " + cause["ipop_http_".Length..],
+        _ => NasCause.Describe(cause),
+    };
+
+    /// <summary>The shown wording of a state with the cause and the check time the API (or the check) reported.</summary>
+    private NasSiteView WithStatus(SiteStatusDto s)
+    {
+        var v = this with { Cause = s.Cause, CheckedAtUtc = s.CheckedAtUtc };
+        var what = CauseText(s.Cause);
+        return Key switch
+        {
+            "timeout" => v with
+            {
+                Why = what is null ? Why : $"No reply ({what}). It may be restarting, or the link is down.",
+                Side = s.CheckedAtUtc is { } t ? $"No reply from this NAS (checked {t.ToLocalTime():HH:mm} by iPop)." : Side,
+            },
+            "error" when what is not null => v with
+            {
+                Why = $"The NAS answered with an error ({what}). Try again, or sign in again.",
+                Side = $"The NAS answered with an error ({what}).",
+            },
+            "ipop" => v with
+            {
+                Why = what is null ? Why : $"iPop couldn't ask this NAS ({what}). That is iPop's own error, not proof the NAS is down.",
+                Side = what is null ? Side : $"iPop error: {what}.",
+            },
+            _ => v,
+        };
+    }
 
     /// <summary>The view key for a connect-all result code (the dialog's own attempt, not the stored status).</summary>
     public static string KeyForCode(string? code) => code switch
@@ -62,7 +111,11 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
         _ => "error",
     };
 
-    public static NasSiteView For(string key, string site, string? username) => key switch
+    /// <summary>The view for a state; pass the live <paramref name="status"/> to show its cause and check time.</summary>
+    public static NasSiteView For(string key, string site, string? username, SiteStatusDto? status = null) =>
+        status is null ? Plain(key, site, username) : Plain(key, site, username).WithStatus(status);
+
+    private static NasSiteView Plain(string key, string site, string? username) => key switch
     {
         "ok" => new(key, "on", "circle-check", "Signed in", username is { Length: > 0 } u ? "as " + u : "", "", "", null, null),
         "wrong" => new(key, "warn", "key-round", "Wrong password", "The saved password was turned down. Sign in again.",
@@ -78,6 +131,8 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
         "timeout" => new(key, "err", "wifi-off", "Not answering", "No reply. It may be restarting, or the link is down.",
             "not answering", "No reply from this NAS.", "Try again", "retry"),
         "checking" => new(key, "wait", "loader-circle", "Checking…", "Asking the NAS", "checking", "Asking the NAS…", null, null),
+        "ipop" => new(key, "warn", "circle-alert", "Couldn't check (iPop error)", "iPop couldn't ask this NAS. That is iPop's own error, not proof the NAS is down. Try again.",
+            "couldn't check", "iPop couldn't check this NAS.", "Try again", "retry"),
         "error" => new(key, "warn", "circle-alert", "NAS error", "The NAS answered with an error. Try again, or sign in again.",
             "NAS error", "The NAS answered with an error.", "Try again", "retry"),
         _ => new("none", "off", "plug", "Not signed in", "Sign in to see your folders.", "not signed in", "Not signed in yet.", "Sign in", "signin"),
@@ -92,6 +147,7 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
         "wrong" => ($"{site} didn't accept your password", $"The password saved for {site} was turned down. If you changed your DSM password recently, sign in again with the new one.", []),
         "expired" => ($"Your {site} password has expired", "", [$"Open DSM on {site} and change your password there.", "Come back and sign in with the new password."]),
         "otp" => ($"{site} asks for a verification code", $"This account has 2-step sign-in turned on at the {site} NAS. iPop can't enter verification codes, so ICT needs to look at this account.", []),
+        "ipop" => ($"Couldn't check {site}", "iPop had a problem asking the NAS, so it doesn't know whether the NAS is up. This is iPop's own error. Try again; if it keeps happening, contact ICT.", []),
         "error" => ($"{site} returned an error", "The NAS answered, but with an error. Try again; if it keeps happening, sign in again.", []),
         _ => ($"Sign in to {site}", "Use your Synology (DSM) account. Your folders and permissions are the same as in File Explorer.", []),
     };
@@ -100,13 +156,14 @@ public sealed record NasSiteView(string Key, string Tone, string Icon, string Ti
     public (string Title, string Description) IctTicket(string site, string siteName, string host, DateTime? sinceUtc, DateTime nowUtc)
     {
         var when = (sinceUtc ?? nowUtc).ToLocalTime();
-        var description = string.Join("\n",
+        var description = string.Join("\n", new string?[]{
             $"Site: {site} ({siteName})",
             $"NAS: {host}",
             $"Status: {Title} ({Key})",
             $"What iPop saw: {Why}",
+            CauseText(Cause) is { } cause ? $"Cause: {cause}" + (Cause is { Length: > 0 } c ? $" ({c})" : "") : null,
             $"Since: {when:dd MMM yyyy HH:mm}",
-            "Reported from iPop Files.");
+            "Reported from iPop Files." }.Where(l => l is not null));
         return ($"Files: {site} NAS - {Title}", description);
     }
 

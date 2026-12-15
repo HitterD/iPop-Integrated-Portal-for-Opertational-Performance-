@@ -119,6 +119,9 @@ public class FileOperationWorker(
         var failed = 0;
         long totalBytes = 0;
         var destDir = string.IsNullOrWhiteSpace(op.DestDir) ? "/" : op.DestDir.Trim();
+        // Nothing is overwritten (audit item 62, B-4): a name that is already in the destination fails that
+        // file with a clear message and leaves the existing one alone.
+        var taken = await DestinationNamesAsync(fileSvc, op, destDir, ct);
 
         foreach (var item in items)
         {
@@ -126,11 +129,13 @@ public class FileOperationWorker(
 
             try
             {
+                if (!taken.Add(item.Name))
+                    throw new InvalidOperationException($"\"{item.Name}\" already exists in the destination, so it was not copied.");
                 if (op.SourceServer.Equals(op.DestServer, StringComparison.OrdinalIgnoreCase))
                 {
                     // Same server copy or move
                     var removeSrc = op.Kind.Equals("move", StringComparison.OrdinalIgnoreCase);
-                    await fileSvc.CopyMoveAsync(op.UserId, op.SourceServer, [item.Path], destDir, removeSrc, true, ct);
+                    await fileSvc.CopyMoveAndWaitAsync(op.UserId, op.SourceServer, [item.Path], destDir, removeSrc, overwrite: false, ct);
                 }
                 else
                 {
@@ -150,7 +155,7 @@ public class FileOperationWorker(
 
                             await using (var fs = File.OpenRead(tempPath))
                             {
-                                await fileSvc.UploadAsync(op.UserId, op.DestServer, destDir, item.Name, fs, ct);
+                                await fileSvc.UploadAsync(op.UserId, op.DestServer, destDir, item.Name, fs, overwrite: false, ct);
                             }
                         }
                         finally
@@ -163,7 +168,7 @@ public class FileOperationWorker(
                         using var ms = new MemoryStream();
                         await srcStream.CopyToAsync(ms, ct);
                         ms.Position = 0;
-                        await fileSvc.UploadAsync(op.UserId, op.DestServer, destDir, item.Name, ms, ct);
+                        await fileSvc.UploadAsync(op.UserId, op.DestServer, destDir, item.Name, ms, overwrite: false, ct);
                     }
 
                     if (op.Kind.Equals("move", StringComparison.OrdinalIgnoreCase))
@@ -241,5 +246,13 @@ public class FileOperationWorker(
         }
 
         return true;
+    }
+
+    private static async Task<HashSet<string>> DestinationNamesAsync(IFileAccessService fileSvc, FileOperation op, string destDir, CancellationToken ct)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try { foreach (var i in await fileSvc.ListFolderAsync(op.UserId, op.DestServer, destDir, ct)) names.Add(i.Name); }
+        catch (SynoException ex) when (ex.Code == 408 && !ex.IsAuthFailure) { /* the folder is not there yet: nothing can clash */ }
+        return names;
     }
 }

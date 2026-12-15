@@ -143,7 +143,9 @@ builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(s
 builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2),
     brake: NasBrakeOptions.From(sp.GetRequiredService<IConfiguration>())));   // Files:NasBrake (default 6 per 5 min)
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
+builder.Services.AddScoped<FilePlacement>(); // conflict-safe move/copy/restore/upload (audit item 62, B-4/B-5/B-9)
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
+builder.Services.AddSingleton<IPop.Infrastructure.Files.PreviewCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();
 
 var smtp = SmtpOptions.Bind(builder.Configuration);
@@ -236,6 +238,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 builder.Services.AddAuthorization(o =>
     o.AddPolicy("AdminOnly", p => p.RequireRole("Admin")));
+IPop.Api.CoreServices.AddIPopCoreServices(builder.Services);   // IMemoryCache etc.: needed with or without Oidc:Enabled
 IPop.Api.Sso.SsoSetup.AddIPopSso(builder.Services, builder.Configuration);
 
 // Dev-only CORS: Blazor WASM dev server runs on 5103, API on 5083 (spec §6 wiring).
@@ -484,8 +487,8 @@ builder.Services.AddScoped<IPop.Infrastructure.Links.LinkPreviewService>();
 
 var app = builder.Build();
 
-// Unhandled errors answer a bare 500 — never a stack trace, even though the deployed API runs
-// in Development for DevSeed (pentest: sanitize framework errors). Sits inside the developer
+// Unhandled errors answer a bare 500 — never a stack trace, even when an API runs in Development
+// (pentest: sanitize framework errors). Sits inside the developer
 // exception page, so it catches first.
 // Optional client allowlist (pentest H-06): with Security:AllowedClientNetworks set, only those
 // networks (the https reverse proxy, this host, Docker) reach the API; LAN browsers go through
@@ -530,9 +533,10 @@ if (app.Environment.IsDevelopment() || migrateOnly)
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
     await db.Database.MigrateAsync();
-    await DevSeed.EnsureSeededAsync(db, scope.ServiceProvider.GetRequiredService<IPop.Application.Auth.IPasswordHasher>());
-    // Reference data: built-in project templates (idempotent, by fixed id).
-    await IPop.Infrastructure.Projects.BuiltInProjectTemplates.EnsureSeededAsync(db);
+    // Reference data + create-only admin bootstrap everywhere; demo data (DevSeed) only in Development.
+    // Never resets an existing user: the migrate Job runs on every Argo CD sync of prod.
+    await StartupSeed.RunAsync(db, scope.ServiceProvider.GetRequiredService<IPop.Application.Auth.IPasswordHasher>(),
+        app.Configuration[AdminBootstrap.PasswordConfigKey], app.Environment.IsDevelopment(), app.Logger);
 }
 if (migrateOnly)
 {

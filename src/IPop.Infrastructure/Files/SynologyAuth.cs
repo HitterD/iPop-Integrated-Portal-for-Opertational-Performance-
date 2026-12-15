@@ -35,24 +35,29 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         catch (SynoException ex)
         {
             var failure = ex.Failure == NasFailure.None ? NasFailure.Other : ex.Failure;
-            log.LogWarning("NAS sign-in refused: server {Server}, DSM code {DsmCode}, cause {Failure}, user {UserId}, kind {Kind}",
-                server, ex.Code, failure, userId, kind);
+            // The NAS (or a proxy/firewall in front of it) answered with an HTTP error: DSM never saw a password,
+            // so it is not a refusal for the brake, but it still pauses the site briefly like any dead end (audit C-1).
+            var httpAnswer = NasCause.IsHttp(ex.Cause);
+            log.LogWarning("NAS sign-in refused: server {Server}, DSM code {DsmCode}, cause {Failure}, detail {Cause}, user {UserId}, kind {Kind}",
+                server, ex.Code, failure, ex.Cause, userId, kind);
             // A typo in the sign-in dialog says nothing about the stored password or the live session, so it
-            // does not change the site's status; server-wide facts (blocked) still do.
-            if (userId is { } u && (kind != Kind.Interactive || failure == NasFailure.IpBlocked))
-                sessions.RecordOutcome(u, server, failure);
-            sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service");
-            throw new SynoException(failure.Message(), ex.Code, failure: failure);
+            // does not change the site's status; server-wide facts (blocked, an HTTP error) still do.
+            if (userId is { } u && (kind != Kind.Interactive || failure == NasFailure.IpBlocked || httpAnswer))
+                sessions.RecordOutcome(u, server, failure, ex.Cause);
+            if (httpAnswer) sessions.MarkUnreachable(server, DateTime.UtcNow, ex.Cause);
+            else sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service");
+            throw new SynoException(httpAnswer ? NasCause.Describe(ex.Cause)! : failure.Message(), ex.Code, failure: failure) { Cause = ex.Cause };
         }
         catch (Exception ex) when (IsTransport(ex, ct))
         {
             // The NAS did not answer at all (not a refused password): remember it briefly so the next
             // requests fail at once, and report a NAS error (502) rather than a 500.
-            log.LogWarning("NAS sign-in got no answer: server {Server}, error {Error}, user {UserId}, kind {Kind}",
-                server, ex.GetType().Name, userId, kind);
-            sessions.MarkUnreachable(server, DateTime.UtcNow);
-            if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.Unreachable);
-            throw Unreachable(server);
+            var cause = NasCause.From(ex);
+            log.LogWarning("NAS sign-in got no answer: server {Server}, error {Error}, cause {Cause}, user {UserId}, kind {Kind}",
+                server, ex.GetType().Name, cause, userId, kind);
+            sessions.MarkUnreachable(server, DateTime.UtcNow, cause);
+            if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.Unreachable, cause);
+            throw Unreachable(server, cause);
         }
     }
 
@@ -61,7 +66,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
     public static async Task<T> GuardAsync<T>(string server, Func<Task<T>> call, CancellationToken ct)
     {
         try { return await call(); }
-        catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server); }
+        catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server, NasCause.From(ex)); }
     }
 
     private void ThrowIfHeld(string key, string server, Guid? userId)
@@ -75,8 +80,8 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         throw new SynoException(reason.Message(), failure: reason);
     }
 
-    public static SynoException Unreachable(string server) =>
-        new($"The file server '{server}' is not reachable right now.", failure: NasFailure.Unreachable);
+    public static SynoException Unreachable(string server, string? cause = null) =>
+        new($"The file server '{server}' is not reachable right now.", failure: NasFailure.Unreachable) { Cause = cause };
 
     /// <summary>A transport failure (timeout, refused, TLS, HTTP), not the caller cancelling.</summary>
     public static bool IsTransport(Exception ex, CancellationToken ct) =>

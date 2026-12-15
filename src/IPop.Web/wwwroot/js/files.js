@@ -197,23 +197,26 @@ function columns() {
 
 // Sequential XHR uploads (fetch has no upload progress). The page hands out the endpoint and a
 // bearer token per file so an access token that expires mid-batch is refreshed, not fatal.
+// The page asks about every name that is already taken first (BeginUpload), then says which files to
+// send and how each one treats a clash: "" (never overwrite), "replace" or "keep" (name (2).ext).
 async function upload(files, destServer, destPath) {
   if (!s) return;
   const d = s.dotnet;
-  const plan = await d.invokeMethodAsync("BeginUpload", files.map(f => f.name), files.map(f => f.size), destServer, destPath);
+  const plan = await d.invokeMethodAsync("BeginUpload", files.map(f => f.name), files.map(f => f.size), files.map(f => f.lastModified), destServer, destPath);
   if (!plan) return;
   s.cancelled = false;
-  for (let i = 0; i < files.length; i++) {
+  for (let pos = 0; pos < plan.send.length; pos++) {
     if (!s || s.cancelled) break;
-    let res = await send(plan, files[i], i, await d.invokeMethodAsync("UploadToken", false));
-    if (res.status === 401 && s && !s.cancelled) res = await send(plan, files[i], i, await d.invokeMethodAsync("UploadToken", true));
+    const file = files[plan.send[pos]], mode = plan.modes[pos] || "";
+    let res = await send(plan, file, pos, await d.invokeMethodAsync("UploadToken", false), mode);
+    if (res.status === 401 && s && !s.cancelled) res = await send(plan, file, pos, await d.invokeMethodAsync("UploadToken", true), mode);
     if (!s) return;
-    await d.invokeMethodAsync("UploadFileDone", i, res.status >= 200 && res.status < 300, res.status, res.error || "");
+    await d.invokeMethodAsync("UploadFileDone", pos, res.status >= 200 && res.status < 300, res.status, res.error || "");
   }
   if (s) await d.invokeMethodAsync("EndUpload", s.cancelled);
 }
 
-function send(plan, file, index, token) {
+function send(plan, file, index, token, mode) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
     s.xhr = xhr;
@@ -236,6 +239,7 @@ function send(plan, file, index, token) {
     const form = new FormData();
     form.append("server", plan.server);
     form.append("path", plan.path);
+    if (mode) form.append("conflict", mode);
     form.append("file", file, file.name);
     xhr.send(form);
   });

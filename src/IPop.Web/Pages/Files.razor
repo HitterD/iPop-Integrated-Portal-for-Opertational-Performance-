@@ -49,6 +49,16 @@
                             else { <button type="button" @onclick="DownloadSelectedZip">Download zip</button><button type="button" @onclick="OpenMoveCopySelected">Move or copy</button><button type="button" @onclick="DeleteSelected">Delete</button> }
                         </div>
                     }
+                    @if (IsBinRoot && BinShares() is { Count: > 0 } mBins)
+                    {
+                        var mShare = CurrentBinShare();
+                        <div class="p62-m-binbar">
+                            <div class="p62-m-scope" role="radiogroup" aria-label="Share">
+                                @foreach (var b in mBins) { <button type="button" role="radio" class="@(b.Share == mShare ? "on" : "")" aria-checked="@(b.Share == mShare ? "true" : "false")" @onclick="() => SelectBinShare(b.Share)">@b.Share · @b.Count</button> }
+                            </div>
+                            <button type="button" class="m-files-button" @onclick="EmptyRecycleBin">Empty</button>
+                        </div>
+                    }
                     @if (!isStarredView && !isRecentView && !isRecycleBin && SiteView(server) is { IsProblem: true } pv && (needsCredential || rows.Count == 0))
                     { <NasSiteEmpty View="pv" Site="@serverLabel" Phone="true" OtherSite="@OtherWorkingSite" CheckedAtUtc="@siteStates.GetValueOrDefault(server)?.CheckedAtUtc" OnAction="k => SiteActionAsync(k, server)" /> }
                     else if (needsCredential && !isStarredView && !isRecentView)
@@ -203,10 +213,6 @@ else
                         <button type="button" class="fx-tb" title="New folder" @onclick="OpenNewFolderModal"><i data-lucide="folder-plus"></i></button>
                         <button type="button" class="fx-upload-btn" @onclick="PickFiles" disabled="@uploading"><i data-lucide="upload"></i><span>Upload</span></button>
                     }
-                    @if (isRecycleBin && items.Count > 0)
-                    {
-                        <button type="button" class="fx-tb fx-danger-txt" title="Empty Recycle Bin" @onclick="EmptyRecycleBin"><i data-lucide="trash-2"></i><span>Empty</span></button>
-                    }
                     <div class="fx-search">
                         <i data-lucide="search"></i>
                         <input type="search" data-fx-search aria-label="Search files" placeholder="Search" value="@search" @oninput="OnSearchInput" />
@@ -229,6 +235,23 @@ else
                         else { <text>@rows.Count result@(rows.Count == 1 ? "" : "s")</text> }
                     </span>
                     @if (searchRunning) { <button type="button" class="fx-scope-stop" @onclick="() => { searchCts?.Cancel(); searchRunning = false; }">Stop</button> }
+                </div>
+            }
+
+            @if (IsBinRoot && BinShares() is { Count: > 0 } binShares)
+            {
+                var curShare = CurrentBinShare();
+                <div class="p62-binbar">
+                    <span>Share</span>
+                    <div class="fx-seg" role="radiogroup" aria-label="Share">
+                        @foreach (var b in binShares)
+                        {
+                            <button type="button" role="radio" class="@(b.Share == curShare ? "on" : "")" aria-checked="@(b.Share == curShare ? "true" : "false")" @onclick="() => SelectBinShare(b.Share)">@b.Share <em>@b.Count</em></button>
+                        }
+                    </div>
+                    <span class="p62-binnote"><i data-lucide="users"></i>Shared by everyone who can delete in @curShare</span>
+                    <span class="sp"></span>
+                    <button type="button" class="fx-tb fx-danger-txt" title="Empty the Recycle Bin of this share" @onclick="EmptyRecycleBin"><i data-lucide="trash-2"></i><span>Empty “@curShare”…</span></button>
                 </div>
             }
 
@@ -298,12 +321,12 @@ else
                     }
                     else
                     {
-                        <div class="@(gridView ? "fx-grid" : "fx-list") @(ShowLocation ? "with-where" : "")" role="listbox" aria-multiselectable="true" aria-label="@title">
+                        <div class="@(gridView ? "fx-grid" : "fx-list") @(ShowLocation || isRecycleBin ? "with-where" : "")" role="listbox" aria-multiselectable="true" aria-label="@title">
                             @if (!gridView)
                             {
                                 <div class="fx-head" role="presentation" @onclick:stopPropagation>
                                     <button type="button" class="c-name" @onclick='() => SortBy("name")'>Name<i data-lucide="@SortIcon("name")"></i></button>
-                                    @if (ShowLocation) { <span class="c-where">Where</span> }
+                                    @if (ShowLocation || isRecycleBin) { <span class="c-where">@(isRecycleBin ? "Original location" : "Where")</span> }
                                     <button type="button" class="c-date" @onclick='() => SortBy("modified")'>@(isRecentView ? "Opened" : "Date Modified")<i data-lucide="@SortIcon("modified")"></i></button>
                                     <button type="button" class="c-size" @onclick='() => SortBy("size")'>Size<i data-lucide="@SortIcon("size")"></i></button>
                                     <button type="button" class="c-kind" @onclick='() => SortBy("kind")'>Kind<i data-lucide="@SortIcon("kind")"></i></button>
@@ -336,6 +359,7 @@ else
                                     else
                                     {
                                         @if (ShowLocation) { <span class="c-where" title="@Where(r)">@Where(r)</span> }
+                                        else if (isRecycleBin) { <span class="c-where" title="@OriginalLocation(it.Path)">@OriginalLocation(it.Path)</span> }
                                         <span class="c-date">@(it.Mtime > 0 ? FileKinds.When(it.Mtime) : "—")</span>
                                         <span class="c-size">@(it.IsDir || it.Size == 0 && ShowLocation ? "—" : FileKinds.Size(it.Size))</span>
                                         <span class="c-kind">@FileKinds.Label(it.Name, it.IsDir)</span>
@@ -472,7 +496,7 @@ else
             <button type="button" class="m-files-place" @onclick='() => PhoneAction("info")'><i data-lucide="info"></i><span>Info</span></button>
             @if (isRecycleBin && CanAct(phoneAction))
             {
-                <button type="button" class="m-files-place" @onclick='() => PhoneAction("restore")'><i data-lucide="undo-2"></i><span>Put back</span></button>
+                <button type="button" class="m-files-place" @onclick='() => PhoneAction("restore")'><i data-lucide="undo-2"></i><span>Put back<small class="m-files-put-where">to @OriginalLocation(phoneAction.Item.Path)</small></span></button>
                 <button type="button" class="m-files-place m-files-danger" @onclick='() => PhoneAction("permanent")'><i data-lucide="trash-2"></i><span>Delete permanently</span></button>
             }
             else if (!isRecycleBin && CanAct(phoneAction)) { <button type="button" class="m-files-place m-files-danger" @onclick='() => PhoneAction("delete")'><i data-lucide="trash-2"></i><span>Move to Recycle Bin</span></button> }
@@ -522,6 +546,8 @@ else if (showPreview)
             <div class="fx-ql-acts">
                 @if (previewItem is not null && IsCoAuthorable(previewItem.Name))
                 { <a href="@GetEditorUrl(previewItem)" target="_blank" class="fx-ql-open" title="Edit together in ONLYOFFICE (new tab)"><i data-lucide="users"></i><span>Open to edit</span></a> }
+                @if (previewItem is not null && IsFullViewable(previewItem.Name))
+                { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-ql-open fx-ql-view" title="See it exactly as in Office, read-only (new tab)"><i data-lucide="eye"></i><span>Open full view</span></a> }
                 <button type="button" class="fx-tb" title="Show in File Explorer" @onclick="OpenInExplorer"><i data-lucide="folder-open"></i></button>
                 <button type="button" class="fx-tb" title="Print" @onclick="PrintPreview"><i data-lucide="printer"></i></button>
                 <button type="button" class="fx-tb" title="Download" @onclick="() => Download(previewItem!)"><i data-lucide="download"></i></button>
@@ -538,6 +564,7 @@ else if (showPreview)
                     <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
                     <h2>Can't preview this file</h2>
                     <p>@previewError</p>
+                    @if (previewItem is not null && IsFullViewable(previewItem.Name)) { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-secondary"><i data-lucide="eye"></i>Open full view</a> }
                     @if (previewItem is not null) { <button type="button" class="fx-secondary" @onclick="() => Download(previewItem)"><i data-lucide="download"></i>Download</button> }
                 </div>
             }
@@ -651,3 +678,6 @@ else if (showPreview)
         @if (existingShareLinks.Count == 0) { <button type="button" class="fx-primary" @onclick="CreateShareLink"><i data-lucide="link"></i>Create link</button> }
     </Footer>
 </FilesDialog>
+
+<FileConflictDialog Prompt="conflictPrompt" Phone="Phone.IsPhone" OnDecision="OnConflictDecision" />
+<EmptyBinDialog Phone="Phone.IsPhone" Open="showEmptyBin" Site="@serverLabel" Share="@(EmptyBinTarget?.Share ?? "")" Count="@(emptyBinPaths.Count)" Oldest="@(EmptyBinTarget?.Oldest ?? 0)" Busy="emptyBinBusy" OnConfirm="ConfirmEmptyBin" OnCancel="() => showEmptyBin = false" />

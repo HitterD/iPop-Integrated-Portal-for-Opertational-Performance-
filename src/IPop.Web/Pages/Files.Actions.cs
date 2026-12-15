@@ -111,19 +111,17 @@ public partial class Files
 
         if (targetServer.Equals(server, StringComparison.OrdinalIgnoreCase))
         {
-            var endpoint = moveCopyMode == "move" ? "/api/files/move" : "/api/files/copy";
-            var res = await Auth.SendAsync(HttpMethod.Post, endpoint, new { server, paths = moveCopyPaths, destDir = targetDestDir, overwrite = true });
-            if (res.IsSuccessStatusCode)
+            // Nothing is overwritten silently: every name that is already taken is asked about first (B-4).
+            var verb = moveCopyMode == "move" ? ConflictVerb.Move : ConflictVerb.Copy;
+            var placed = await PlaceWithConflictsAsync(verb, moveCopyPaths, targetDestDir.Trim());
+            if (placed is null) return;
+            if (placed.Paths.Count > 0)
             {
-                if (moveCopyMode == "move") await LeaveItemsAsync(moveCopyPaths);
-                Toasts.ShowDetailed("Completed", $"Items {(moveCopyMode == "move" ? "moved" : "copied")} successfully.", ToastKind.Success, "folder-check");
-                selectedPaths.Clear();
-                await Reload();
+                if (verb == ConflictVerb.Move) await LeaveItemsAsync(placed.Paths);
+                Toasts.ShowDetailed("Completed", placed.Text(verb == ConflictVerb.Move ? "moved" : "copied"), ToastKind.Success, "folder-check");
             }
-            else
-            {
-                Toasts.Show("Move/Copy operation failed.", ToastKind.Error);
-            }
+            selectedPaths.Clear();
+            await Reload(bypassCache: true);
         }
         else
         {
@@ -263,56 +261,6 @@ public partial class Files
             await LeaveItemsAsync(selectedPaths);
             Toasts.ShowDetailed("Deleted", $"{selectedPaths.Count} items permanently deleted.", ToastKind.Success, "trash-2");
             selectedPaths.Clear();
-            await Reload();
-        }
-    }
-
-    private async Task RestoreSingle(SynoItemDto it)
-    {
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/restore", new { server, paths = new[] { it.Path }, destDir = "" });
-        if (res.IsSuccessStatusCode)
-        {
-            await LeaveItemsAsync([it.Path]);
-            Toasts.ShowDetailed("Restored", $"\"{it.Name}\" restored.", ToastKind.Success, "undo-2");
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show("Could not restore item.", ToastKind.Error);
-        }
-    }
-
-    private async Task RestoreSelected()
-    {
-        if (selectedPaths.Count == 0) return;
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/restore", new { server, paths = selectedPaths.ToArray(), destDir = "" });
-        if (res.IsSuccessStatusCode)
-        {
-            await LeaveItemsAsync(selectedPaths);
-            Toasts.ShowDetailed("Restored", $"{selectedPaths.Count} items restored.", ToastKind.Success, "undo-2");
-            selectedPaths.Clear();
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show("Could not restore selected items.", ToastKind.Error);
-        }
-    }
-
-    private async Task EmptyRecycleBin()
-    {
-        var ok = await Confirm.AskAsync("Empty Recycle Bin?", "All items in the Recycle Bin will be permanently deleted.", "Empty Bin", danger: true);
-        if (!ok) return;
-
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/recycle/empty", new { server });
-        if (res.IsSuccessStatusCode)
-        {
-            Toasts.ShowDetailed("Emptied", "Recycle Bin emptied successfully.", ToastKind.Success, "trash-2");
-            await Reload();
-        }
-        else
-        {
-            Toasts.Show(await ErrorTextAsync(res, "Could not empty Recycle Bin."), ToastKind.Error);
             await Reload();
         }
     }

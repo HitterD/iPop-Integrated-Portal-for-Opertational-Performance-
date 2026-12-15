@@ -267,7 +267,8 @@ if (Test-Path $webSettings) {
 # Also export for child processes that read from environment
 $env:ApiBase = "http://${lanIp}:$ApiPort"
 
-# Force Development so DevSeed runs on startup (this resets ipopadmin to Admin123! etc.)
+# Force Development so the dev seeds run on startup. They never change an existing user; a new ipopadmin
+# is created only from $env:Bootstrap__AdminPassword (no built-in password).
 $env:ASPNETCORE_ENVIRONMENT = "Development"
 
 # -- 7. CORS - ensure Api allows the LAN origin for this run --

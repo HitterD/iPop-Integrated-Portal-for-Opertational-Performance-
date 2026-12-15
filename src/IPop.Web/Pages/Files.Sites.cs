@@ -24,7 +24,7 @@ public partial class Files
 
     private NasSiteView SiteView(string id) => NasSiteView.For(
         NasSiteView.KeyFor(siteStates.GetValueOrDefault(id), siteCreds.GetValueOrDefault(id), siteChecking.Contains(id)),
-        SiteLabel(id), SiteUser(id));
+        SiteLabel(id), SiteUser(id), siteStates.GetValueOrDefault(id));
 
     /// Dot css + short text for the existing places that still read it (dots, phone list, search scope).
     private (string Css, string Text) SiteStatus(string id)
@@ -48,17 +48,22 @@ public partial class Files
         if (!siteChecking.Add(id)) return;
         await InvokeAsync(StateHasChanged);
         SiteStatusDto? st = null;
+        string? ipopCause = null;
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Post, $"/api/files/status/check?server={id}", null);
             if (res.IsSuccessStatusCode) st = await res.Content.ReadFromJsonAsync<SiteStatusDto>();
+            else ipopCause = NasSiteView.IpopCause((int)res.StatusCode);   // iPop's own answer, not the NAS's (audit C-2)
         }
-        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException or System.Text.Json.JsonException) { }
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            ipopCause = NasSiteView.IpopCause((ex as HttpRequestException)?.StatusCode is { } code ? (int)code : null, ex);
+        }
         finally
         {
-            // A check that failed, timed out or came back still unchecked is "Not answering", never an endless
-            // "Checking…" (BIGIS #55 review).
-            siteStates[id] = NasSiteView.AfterCheck(id, st);
+            // A check iPop could not run is "Couldn't check (iPop error)"; one that timed out or still says
+            // unchecked is never an endless "Checking…" (BIGIS #55 review).
+            siteStates[id] = NasSiteView.AfterCheck(id, st, ipopCause);
             siteChecking.Remove(id);
             UpdateSiteSubtitle();
             await InvokeAsync(StateHasChanged);

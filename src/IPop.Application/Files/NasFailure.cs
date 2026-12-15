@@ -86,10 +86,11 @@ public static class NasFailures
 
 /// <summary>
 /// Honest per-site NAS status (BIGIS #55 F). <c>State</c>: connected | unchecked | slow | needs_login |
-/// blocked | held | password_expired | otp_required | not_signed_in | error. "connected" only after a
+/// blocked | held | password_expired | otp_required | not_signed_in | error | check_failed (client only).
+/// <c>Cause</c> is the <see cref="NasCause"/> code when the NAS gave no usable answer. "connected" only after a
 /// real sign-in or call succeeded in this API process, never from the stored row alone.
 /// </summary>
-public record SiteStatus(string Server, string State, string? Username, string? Message, DateTime? CheckedAtUtc);
+public record SiteStatus(string Server, string State, string? Username, string? Message, DateTime? CheckedAtUtc, string? Cause = null);
 
 public static class SiteStates
 {
@@ -103,6 +104,9 @@ public static class SiteStates
     public const string OtpRequired = "otp_required";
     public const string NotSignedIn = "not_signed_in";
     public const string Error = "error";
+    /// iPop itself failed to ask (a non-2xx from its own API, a network or JSON error in the browser). Set by the
+    /// Web client only; says nothing about the NAS.
+    public const string CheckFailed = "check_failed";
 
     public static string FromFailure(NasFailure f) => f switch
     {
