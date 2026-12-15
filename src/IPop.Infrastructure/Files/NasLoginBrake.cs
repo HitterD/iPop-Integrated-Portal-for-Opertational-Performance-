@@ -45,6 +45,8 @@ public sealed class NasBrakeOptions
 /// <see cref="MinActors"/> different users. One user alone never trips it: their typos are capped by the
 /// per-user rate limit and their stored-login refusals by the per-user negative cache.</item>
 /// </list>
+/// One user who alone reaches the ceiling is paused on that NAS (<see cref="IsActorHeld"/>) for
+/// <see cref="HoldFor"/>; other users are not affected.
 /// Keys are per NAS and per kind: the service account uses its own key, so user failures on "ict" never stop
 /// chat attachments.
 /// </summary>
@@ -60,6 +62,7 @@ public sealed class NasLoginBrake(TimeProvider? clock = null, NasBrakeOptions? o
     private readonly object _gate = new();
     private readonly Dictionary<string, List<(DateTimeOffset At, string Actor)>> _failures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DateTimeOffset Until, NasFailure Reason)> _holds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Key, string Actor), DateTimeOffset> _actorHolds = new();
 
     /// <summary>The brake key: user sign-ins use the server id, the service account its own key.</summary>
     public static string KeyFor(string server, bool service) => service ? "service:" + server : server;
@@ -82,6 +85,17 @@ public sealed class NasLoginBrake(TimeProvider? clock = null, NasBrakeOptions? o
         }
     }
 
+    /// <summary>Is this one user (or the service account) paused on <paramref name="key"/>?</summary>
+    public bool IsActorHeld(string key, string actor)
+    {
+        lock (_gate)
+        {
+            if (_actorHolds.TryGetValue((key.ToLowerInvariant(), actor), out var until) && until > _time.GetUtcNow()) return true;
+            _actorHolds.Remove((key.ToLowerInvariant(), actor));
+            return false;
+        }
+    }
+
     /// <summary>
     /// Counts a refused sign-in by <paramref name="actor"/> (a user id, or "service"). Stored and typed-in
     /// refusals count alike; network failures don't count, since DSM never saw a password.
@@ -100,7 +114,16 @@ public sealed class NasLoginBrake(TimeProvider? clock = null, NasBrakeOptions? o
             if (!_failures.TryGetValue(key, out var list)) _failures[key] = list = [];
             list.RemoveAll(f => now - f.At > Window);
             list.Add((now, actor));
-            if (list.Count >= Options.MaxFor(ServerOf(key)) && list.Select(f => f.Actor).Distinct().Count() >= MinActors)
+            var max = Options.MaxFor(ServerOf(key));
+            // One user alone reaching the ceiling (typos across a rate-limit window boundary plus stored
+            // refusals) pauses only that user on this NAS.
+            if (list.Count(f => f.Actor == actor) >= max)
+            {
+                _actorHolds[(key.ToLowerInvariant(), actor)] = now + HoldFor;
+                list.RemoveAll(f => f.Actor == actor);
+                return;
+            }
+            if (list.Count >= max && list.Select(f => f.Actor).Distinct().Count() >= MinActors)
             {
                 // Keep a stronger IpBlocked hold if one is already running.
                 if (!(_holds.TryGetValue(key, out var h) && h.Reason == NasFailure.IpBlocked && h.Until > now))

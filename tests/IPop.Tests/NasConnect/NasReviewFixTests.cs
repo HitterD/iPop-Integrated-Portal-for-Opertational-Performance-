@@ -278,4 +278,96 @@ public class NasReviewFixTests
 
         Assert.Equal(SiteStates.Slow, s.State);
     }
+
+    // ── delta review: per-user hold, sliding window, database errors ──
+
+    [Fact]
+    public async Task One_user_reaching_the_ceiling_is_paused_alone()
+    {
+        using var h = new NasHarness();
+        var me = h.Tdb.AddUser("99101");
+        var other = h.Tdb.AddUser("99102");
+        h.Gw.OnAuth = (_, _, _, _) => throw FakeNasGateway.Refused(400);
+        var max = h.Cache.Brake.Options.MaxFailures;
+
+        for (var i = 0; i < max; i++)
+            Assert.Equal("bad_credentials", (await h.Svc().CheckCredentialAsync(me.Id, "spj", "u", "typo" + i, default)).Code);
+        h.Gw.Logins.Clear();
+
+        Assert.Equal("held", (await h.Svc().CheckCredentialAsync(me.Id, "spj", "u", "again", default)).Code);
+        Assert.Empty(h.Gw.Logins);                                         // never reached the NAS
+        Assert.False(h.Cache.Brake.IsHeld("spj", out _, out _));          // the NAS is not paused for everyone
+        Assert.Equal("bad_credentials", (await h.Svc().CheckCredentialAsync(other.Id, "spj", "u", "x", default)).Code);
+        Assert.Single(h.Gw.Logins);                                        // the other user still gets through
+        h.Gw.OnAuth = null;
+        Assert.Equal("ok", (await h.Svc().CheckCredentialAsync(me.Id, "krw", "u", "x", default)).Code);   // other NAS: not paused
+    }
+
+    [Fact]
+    public void A_user_paused_on_one_nas_is_not_paused_on_another_and_the_pause_ends()
+    {
+        var clock = new ManualClock();
+        var brake = new NasLoginBrake(clock);
+        for (var i = 0; i < brake.Options.MaxFailures; i++) brake.RecordFailure("spj", NasFailure.Other, "u1");
+        Assert.True(brake.IsActorHeld("spj", "u1"));
+        Assert.False(brake.IsActorHeld("krw", "u1"));
+        Assert.False(brake.IsActorHeld("spj", "u2"));
+        clock.Advance(NasLoginBrake.HoldFor + TimeSpan.FromSeconds(1));
+        Assert.False(brake.IsActorHeld("spj", "u1"));
+    }
+
+    [Fact]
+    public async Task Status_shows_paused_for_the_paused_user_only()
+    {
+        using var h = new NasHarness();
+        var me = await StoredUser(h, "99103");
+        var other = await StoredUser(h, "99104");
+        for (var i = 0; i < h.Cache.Brake.Options.MaxFailures; i++) h.Cache.Brake.RecordFailure("spj", NasFailure.Other, me.ToString());
+
+        Assert.Equal(SiteStates.Held, await State(h, me, "spj"));
+        Assert.Equal(SiteStates.Unchecked, await State(h, other, "spj"));
+    }
+
+    [Fact]
+    public void Credential_limit_is_a_sliding_5_per_10_minutes()
+    {
+        var o = IPop.Api.Endpoints.FileCredentialLimits.Options();
+        Assert.Equal((5, TimeSpan.FromMinutes(10), 10, 0), (o.PermitLimit, o.Window, o.SegmentsPerWindow, o.QueueLimit));
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim("nik", "1")], "t")),
+        };
+        var p = IPop.Api.Endpoints.FileCredentialLimits.Partition(http);
+        using var limiter = p.Factory(p.PartitionKey);
+        Assert.IsType<System.Threading.RateLimiting.SlidingWindowRateLimiter>(limiter);
+    }
+
+    [Fact]
+    public async Task No_burst_across_a_window_boundary()
+    {
+        // Same rule on a 2 s window: 5 attempts late in the first window, then one just after the boundary.
+        // A fixed window would allow 5 more there; the sliding window refuses until those 5 slide out.
+        using var limiter = new System.Threading.RateLimiting.SlidingWindowRateLimiter(
+            IPop.Api.Endpoints.FileCredentialLimits.Options(TimeSpan.FromSeconds(2)));
+        await Task.Delay(1700);
+        for (var i = 0; i < IPop.Api.Endpoints.FileCredentialLimits.PermitLimit; i++) Assert.True(limiter.AttemptAcquire().IsAcquired);
+        await Task.Delay(500);
+        Assert.False(limiter.AttemptAcquire().IsAcquired);
+    }
+
+    [Fact]
+    public async Task A_database_error_in_the_check_is_not_reported_as_a_nas_not_answering()
+    {
+        using var h = new NasHarness();
+        var userId = (await Task.FromResult(h.Tdb.AddUser("99105"))).Id;
+        // A context on an empty database: the credential lookup fails with a database error.
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        conn.Open();
+        var broken = new IPop.Infrastructure.Persistence.IPopDbContext(
+            new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>().UseSqlite(conn).Options);
+        var svc = new FileAccessService(broken, h.Gw, h.Protector, h.Cfg, h.Log, h.Cache);
+
+        await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(() => svc.CheckSiteAsync(userId, "spj", default));
+        Assert.False(h.Cache.TryGetOutcome(userId, "spj", out _, out _));   // no false "Not answering"
+    }
 }

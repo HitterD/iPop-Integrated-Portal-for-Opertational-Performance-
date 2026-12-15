@@ -15,6 +15,7 @@ public static class NasSiteStatus
         if (!hasCredential) return Make(server, NasFailure.NoCredential, null, null);
         if (isInvalid) return Make(server, NasFailure.BadCredentials, username, null);
         if (cache.Brake.IsHeld(server, out var reason, out _)) return Make(server, reason, username, null);
+        if (cache.Brake.IsActorHeld(server, userId.ToString())) return Make(server, NasFailure.Held, username, null);
 
         var known = cache.TryGetOutcome(userId, server, out var outcome, out var at);
         // "Blocked"/"paused" last only as long as the brake hold: once it ends, they are no longer true.

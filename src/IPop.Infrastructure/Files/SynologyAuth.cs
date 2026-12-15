@@ -66,7 +66,11 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
 
     private void ThrowIfHeld(string key, string server, Guid? userId)
     {
-        if (!sessions.Brake.IsHeld(key, out var reason, out _)) return;
+        if (!sessions.Brake.IsHeld(key, out var reason, out _))
+        {
+            if (!sessions.Brake.IsActorHeld(key, userId?.ToString() ?? "service")) return;
+            reason = NasFailure.Held;   // only this user is paused on this NAS
+        }
         if (userId is { } u) sessions.RecordOutcome(u, server, reason);
         throw new SynoException(reason.Message(), failure: reason);
     }

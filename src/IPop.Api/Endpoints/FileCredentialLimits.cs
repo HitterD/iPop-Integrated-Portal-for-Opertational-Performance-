@@ -13,7 +13,18 @@ public static class FileCredentialLimits
     public const int PermitLimit = 5;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
 
-    public static RateLimitPartition<string> Partition(HttpContext http) => RateLimitPartition.GetFixedWindowLimiter(
+    /// <summary>1-minute segments: a sliding window, so 5 per 10 minutes is a real cap. A fixed window let one user
+    /// send 5 just before a boundary and 5 just after (10 refusals to one NAS within seconds).</summary>
+    public const int SegmentsPerWindow = 10;
+
+    public static RateLimitPartition<string> Partition(HttpContext http) => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = PermitLimit, Window = Window, QueueLimit = 0 });
+        _ => Options());
+
+    /// <summary>The limiter settings; tests pass a short window to check the sliding behaviour in real time.</summary>
+    public static SlidingWindowRateLimiterOptions Options(TimeSpan? window = null) => new()
+    {
+        PermitLimit = PermitLimit, Window = window ?? Window, SegmentsPerWindow = SegmentsPerWindow, QueueLimit = 0,
+        AutoReplenishment = true,
+    };
 }

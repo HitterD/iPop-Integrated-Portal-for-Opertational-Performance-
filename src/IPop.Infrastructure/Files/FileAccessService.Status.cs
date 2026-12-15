@@ -36,7 +36,7 @@ public partial class FileAccessService
                 await GetSidAsync(userId, server, ct);
         }
         catch (SynoException) { /* recorded as the outcome */ }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when ((ex is not OperationCanceledException || !ct.IsCancellationRequested) && !IsDatabaseError(ex))
         {
             // Anything else (a garbled NAS answer, JsonException, …) means the probe got no usable answer:
             // "Not answering", never a 500 (BIGIS #55 review).
@@ -46,4 +46,10 @@ public partial class FileAccessService
         var r = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         return NasSiteStatus.Compute(server, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
     }
+
+    /// <summary>A database failure (e.g. the credential lookup) is iPop's own error, not a NAS that isn't
+    /// answering: it must surface as such, never as a site status.</summary>
+    private static bool IsDatabaseError(Exception ex) =>
+        ex is System.Data.Common.DbException or DbUpdateException or Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException
+        || ex.InnerException is System.Data.Common.DbException;
 }
