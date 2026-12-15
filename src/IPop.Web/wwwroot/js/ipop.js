@@ -1255,7 +1255,7 @@ window.ipop = {
         const res = await send(f, lease.token, lease.reservation);
         if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) files.push(...res.body);
         else if (res.status === 413) errors.push(`${f.name} terlalu besar untuk diunggah.`);
-        else { console.warn("mail upload failed", f.name, res.status, res.body); errors.push(`${f.name} gagal diunggah. Periksa koneksi Anda lalu coba lagi.`); }
+        else { console.warn("mail upload failed", f.name, res.status, res.body); errors.push(res.status === 0 ? `${f.name}: koneksi terputus, hasil unggahan belum pasti. Cek dulu lampirannya sebelum mengunggah ulang.` : `${f.name} gagal diunggah. Periksa koneksi Anda lalu coba lagi.`); }
       } catch (error) {
         console.warn("mail upload failed", f.name, error);
         errors.push(`${f.name} gagal diunggah. Periksa koneksi Anda lalu coba lagi.`);
