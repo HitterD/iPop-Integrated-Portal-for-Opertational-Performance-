@@ -19,9 +19,10 @@ public partial class FileState
     /// <summary>What this account saw in this folder last time, or null. Never throws.</summary>
     public async Task<PersistedListing?> LoadPersistedAsync(IJSRuntime js, string server, string path)
     {
-        if (auth.Me?.Nik is not { Length: > 0 } nik) return null;
         try
         {
+            // A reload can reach Files before the shell has read who is signed in; without the account there is no key.
+            if ((auth.Me ?? await auth.LoadMeAsync())?.Nik is not { Length: > 0 } nik) return null;
             var fast = await FastAsync(js);
             return fast is null ? null : await fast.InvokeAsync<PersistedListing?>("getListing", nik, server, path);
         }

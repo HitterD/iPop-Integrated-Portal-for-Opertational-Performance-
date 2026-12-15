@@ -10,8 +10,10 @@ namespace IPop.Web.Pages;
 
 public partial class Files
 {
-    /// Entries per request. DSM answers this many quickly; the API caches each page for a few seconds.
+    /// The first page is small so rows appear at once; later pages grow, so a big folder is a few redraws and not ten
+    /// (each redraw diffs every row on screen). The API caches each page for a few seconds.
     private const int PageSize = 500;
+    private static int NextPageSize(int offset) => offset < 2000 ? 1500 : 3000;
 
     /// Counts folder loads: a load that is no longer the latest stops appending (a newer Reload owns the list).
     private int _loadGen;
@@ -27,7 +29,8 @@ public partial class Files
 
     private async Task<PageResult> FetchPageAsync(string srv, string path, int offset, bool fresh)
     {
-        var url = $"/api/files/page?server={srv}&path={Uri.EscapeDataString(path)}&offset={offset}&limit={PageSize}{(fresh ? "&fresh=1" : "")}";
+        var limit = offset == 0 ? PageSize : NextPageSize(offset);
+        var url = $"/api/files/page?server={srv}&path={Uri.EscapeDataString(path)}&offset={offset}&limit={limit}{(fresh ? "&fresh=true" : "")}";
         var r = await Auth.GetResultAsync(url, FilePageJson.Default.FilePageDto);
         return r is { IsOk: true, Value.Items: { } items } ? new PageResult(items, r.Value.NextOffset, r.Value.HasMore, 200) : new PageResult(null, 0, false, (int)(r.Code ?? 0));
     }
@@ -66,6 +69,7 @@ public partial class Files
         var progressive = !hasCachedData;
         if (progressive)
         {
+            _fillGen++;
             items = [.. acc];
             loading = false;
         }
@@ -98,6 +102,7 @@ public partial class Files
                 more = page.HasMore;
                 if (progressive)
                 {
+                    _fillGen++;
                     items = [.. acc];
                     await InvokeAsync(StateHasChanged);
                     await JS.InvokeVoidAsync("ipop.icons");
@@ -122,10 +127,48 @@ public partial class Files
     /// The folder is complete: show it (when it differs from what was shown), and remember it, in memory and in the browser.
     private void FinishFolder(List<SynoItemDto> acc, string srv, string path, bool progressive)
     {
-        var changed = progressive || FileState.Etag(acc) != FileState.Etag(items);
-        if (changed) items = acc;
+        // A remembered listing may still be filling in: compare against the whole of it, not the part drawn so far.
+        var shown = _filling && _fillTarget is not null ? _fillTarget : items;
+        var changed = progressive || FileState.Etag(acc) != FileState.Etag(shown);
+        if (changed) { _fillGen++; _filling = false; items = acc; }
         FileStateService.SetCachedItems(srv, path, acc);
         if (changed) _ = FileStateService.SavePersistedAsync(JS, srv, path, acc);
+    }
+
+    // A remembered listing (memory or the browser's IndexedDB) of a big folder is drawn in chunks: the first 500 rows at
+    // once, the rest over the next frames. Drawing 5,000 rows in one go held the page for about a second.
+    private const int FirstChunk = 500, NextChunk = 1500;
+    private int _fillGen;
+    private bool _filling;
+    private List<SynoItemDto>? _fillTarget;
+
+    /// <summary>Sets <see cref="items"/> to the first chunk of <paramref name="list"/> and keeps adding the rest in the background.</summary>
+    private void ShowRemembered(List<SynoItemDto> list, Func<bool> superseded)
+    {
+        var gen = ++_fillGen;
+        if (list.Count <= FirstChunk) { _filling = false; _fillTarget = null; items = list; return; }
+        items = list.GetRange(0, FirstChunk);
+        _filling = true;
+        _fillTarget = list;
+        _ = FillAsync(list, gen, superseded);
+    }
+
+    private async Task FillAsync(List<SynoItemDto> list, int gen, Func<bool> superseded)
+    {
+        try
+        {
+            for (var n = FirstChunk; n < list.Count;)
+            {
+                await Task.Delay(40);   // lets the browser paint what is already there
+                if (gen != _fillGen || superseded()) return;
+                n = Math.Min(list.Count, n + NextChunk);
+                items = n == list.Count ? list : list.GetRange(0, n);
+                await InvokeAsync(StateHasChanged);
+                await JS.InvokeVoidAsync("ipop.icons");
+            }
+            if (gen == _fillGen) { _filling = false; _fillTarget = null; }
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException) { /* page closed meanwhile */ }
     }
 
     /// Opening a folder with a stored sign-in the page already knows to be unusable needs no request at all.

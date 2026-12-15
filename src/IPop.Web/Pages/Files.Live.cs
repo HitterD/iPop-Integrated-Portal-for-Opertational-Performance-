@@ -146,7 +146,8 @@ public partial class Files
             }
             if (list is null || pathAtStart != currentPath || serverAtStart != server) return;
             // Nothing changed on the NAS (an event for a sibling, a reconnect): no redraw, scroll and selection stay.
-            if (FileState.Etag(list) == FileState.Etag(items)) return;
+            if (FileState.Etag(list) == FileState.Etag(_filling && _fillTarget is not null ? _fillTarget : items)) return;
+            _fillGen++; _filling = false;
             items = list;
             if (!recycleAtStart) { FileStateService.SetCachedItems(server, currentPath, list); _ = FileStateService.SavePersistedAsync(JS, server, currentPath, list); }
             var alive = list.Select(i => i.Path).ToHashSet();

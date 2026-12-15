@@ -11,7 +11,7 @@ namespace IPop.Api.Endpoints;
 internal static class FilePageEndpoints
 {
     internal const int DefaultLimit = 500;
-    internal const int MaxLimit = 1000;
+    internal const int MaxLimit = 3000;
 
     public record PageResponse(IReadOnlyList<SynoItem> Items, int Total, int NextOffset, bool HasMore);
 

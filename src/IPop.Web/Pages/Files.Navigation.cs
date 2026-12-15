@@ -41,6 +41,7 @@ public partial class Files
         var serverAtStart = server;
         var gen = ++_loadGen;
         _paging = false;
+        _fillGen++; _filling = false;   // a listing still being drawn for the previous folder stops
         bool Superseded() => _disposed || pathAtStart != currentPath || serverAtStart != server || gen != _loadGen;
         loadError = null;
         loadErrorDetail = null;
@@ -68,7 +69,7 @@ public partial class Files
             {
                 if (FileStateService.TryGetCachedItems(server, currentPath, out var iCached))
                 {
-                    items = iCached;
+                    ShowRemembered(iCached, Superseded);
                     hasCachedData = true;
                 }
             }
@@ -129,7 +130,7 @@ public partial class Files
                 if (Superseded()) return;
                 if (saved is not null && firstPage is { IsCompleted: false })
                 {
-                    items = saved.Items;
+                    ShowRemembered(saved.Items, Superseded);
                     hasCachedData = true;
                     loading = false;
                     isRevalidating = true;
