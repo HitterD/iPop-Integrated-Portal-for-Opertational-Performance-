@@ -100,26 +100,37 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
             _sids.TryRemove(k, out _);
     }
 
-    private readonly ConcurrentDictionary<string, DateTime> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTime Until, string? Cause)> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
     public static readonly TimeSpan UnreachableFor = TimeSpan.FromSeconds(30);
 
     /// A NAS that just failed to answer (timeout, connection refused): requests in the next 30 s fail at once
     /// instead of each waiting for the connect timeout again behind the login lock (a Files page fires three).
-    public void MarkUnreachable(string server, DateTime nowUtc) => _unreachableUntil[server] = nowUtc + UnreachableFor;
+    public void MarkUnreachable(string server, DateTime nowUtc, string? cause = null) =>
+        _unreachableUntil[server] = (nowUtc + UnreachableFor, cause);
     public void MarkReachable(string server) => _unreachableUntil.TryRemove(server, out _);
-    public bool IsUnreachable(string server, DateTime nowUtc) =>
-        _unreachableUntil.TryGetValue(server, out var until) && until > nowUtc;
+    public bool IsUnreachable(string server, DateTime nowUtc) => TryGetUnreachable(server, nowUtc, out _, out _);
+
+    /// The mark's cause and when it was set (one user's failure, shown honestly to everyone else as "checked hh:mm by iPop").
+    public bool TryGetUnreachable(string server, DateTime nowUtc, out string? cause, out DateTime markedAtUtc)
+    {
+        var found = _unreachableUntil.TryGetValue(server, out var m) && m.Until > nowUtc;
+        (cause, markedAtUtc) = found ? (m.Cause, m.Until - UnreachableFor) : (null, default);
+        return found;
+    }
 
     // ── Last sign-in outcome per (user, server): the honest per-site status (BIGIS #55) ──
-    private readonly ConcurrentDictionary<(Guid, string), (NasFailure Failure, DateTime AtUtc)> _outcomes = new();
+    private readonly ConcurrentDictionary<(Guid, string), (NasFailure Failure, DateTime AtUtc, string? Cause)> _outcomes = new();
 
-    public void RecordOutcome(Guid userId, string server, NasFailure failure) =>
-        _outcomes[(userId, server)] = (failure, DateTime.UtcNow);
+    public void RecordOutcome(Guid userId, string server, NasFailure failure, string? cause = null) =>
+        _outcomes[(userId, server)] = (failure, DateTime.UtcNow, cause);
 
-    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc)
+    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc) =>
+        TryGetOutcome(userId, server, out failure, out atUtc, out _);
+
+    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc, out string? cause)
     {
         var found = _outcomes.TryGetValue((userId, server), out var o);
-        (failure, atUtc) = (o.Failure, o.AtUtc);
+        (failure, atUtc, cause) = (o.Failure, o.AtUtc, o.Cause);
         return found;
     }
 

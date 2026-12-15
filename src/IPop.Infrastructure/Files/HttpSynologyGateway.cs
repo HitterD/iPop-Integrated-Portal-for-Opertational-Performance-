@@ -51,8 +51,10 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(LoginTimeout);
         using var res = await http.PostAsync($"{BaseFor(server)}/webapi/auth.cgi", form, cts.Token);
-        res.EnsureSuccessStatusCode();
-        var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: ct);
+        // A DSM/proxy/firewall HTTP error is an answer, not silence (audit C-1): say which status.
+        if (!res.IsSuccessStatusCode)
+            throw new SynoException($"NAS answered HTTP {(int)res.StatusCode}", failure: NasFailure.Other) { Cause = NasCause.Http((int)res.StatusCode) };
+        var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: cts.Token); // the 20 s sign-in limit covers the body too (audit C-3)
         if (body is null) throw new SynoException("Empty auth response");
         if (!body.Success)
             throw new SynoException($"Synology auth failed (code {body.ErrorCode})", body.ErrorCode, authFailure: true);

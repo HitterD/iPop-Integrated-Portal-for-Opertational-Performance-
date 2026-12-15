@@ -43,7 +43,8 @@ else
 
     private string? Meta => View.Key switch
     {
-        "timeout" when CheckedAtUtc is { } at => $"Last tried {at.ToLocalTime():HH:mm}",
+        "timeout" when CheckedAtUtc is { } at => $"Not answering (checked {at.ToLocalTime():HH:mm} by iPop)" + (NasSiteView.CauseText(View.Cause) is { } why ? $" · {why}" : ""),
+        "ipop" when View.Cause is not null && NasSiteView.CauseText(View.Cause) is { } what => $"Cause: {what}",
         "blocked" => "The ticket already says which site and when it started.",
         _ => null,
     };
@@ -67,6 +68,10 @@ else
                 break;
             case "otp":
                 yield return new("Contact ICT", "life-buoy", "ict");
+                break;
+            case "ipop":
+                yield return new("Try again", "refresh-cw", "retry");
+                yield return new("Contact ICT", "life-buoy", "ict", true);
                 break;
             case "error":
                 yield return new("Try again", "refresh-cw", "retry");

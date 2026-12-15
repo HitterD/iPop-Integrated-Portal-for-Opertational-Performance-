@@ -40,8 +40,8 @@ public partial class FileAccessService
         {
             // Anything else (a garbled NAS answer, JsonException, …) means the probe got no usable answer:
             // "Not answering", never a 500 (BIGIS #55 review).
-            log.LogWarning("NAS status check failed: server {Server}, error {Error}, user {UserId}", server, ex.GetType().Name, userId);
-            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable);
+            log.LogWarning("NAS status check failed: server {Server}, error {Error}, cause {Cause}, user {UserId}", server, ex.GetType().Name, NasCause.From(ex), userId);
+            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable, NasCause.From(ex));
         }
         var r = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         return NasSiteStatus.Compute(server, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
