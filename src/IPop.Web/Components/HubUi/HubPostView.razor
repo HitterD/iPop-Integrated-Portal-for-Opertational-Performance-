@@ -1,0 +1,114 @@
+@* One post, Threads/X style: avatar rail with the thread line, name · department · time, "Replying to @name" + a
+   short quote for answers to answers, text, attachments, the question chip, reactions, and the action bar
+   (reply, react, quote, share, more). *@
+@{
+    var p = Post;
+    var mine = p.Author?.Id == S.Me;
+    var t = S.Topic!;
+    var ask = Op ? t.Asks.FirstOrDefault(a => a.PostId == p.Id) : null;
+    var replyTo = p.ReplyToName ?? (Kid ? Parent()?.Author?.Name : null);
+}
+@if (p.Deleted)
+{
+    <article class="hb-post gone @(HasKids ? "has-kids" : "")" id="hb-p-@p.Id"><div class="hb-rail"><span class="hb-goneic"><i data-lucide="trash-2"></i></span></div>
+        <div class="hb-min"><div class="hb-body muted">This reply was deleted by @(p.Author?.Name ?? "its author").</div></div></article>
+    return;
+}
+<article class="@(Kid ? "hb-kid" : "hb-post") @(Op ? "op" : "") @(HasKids ? "has-kids" : "") @(Last ? "last" : "") @(p.Pinned ? "pinned" : "") @(p.IsNew ? "isnew" : "")" id="hb-p-@p.Id">
+    <div class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" Photo="@(p.Author?.PhotoUrl)" Size="40" Viewable="false" /></div>
+    <div class="hb-min">
+        @if (p.Pinned)
+        {
+            <div class="hb-pinlbl"><i data-lucide="pin" class="s14"></i><span>Pinned answer</span>
+                @if (InResolution) {<span class="hb-sep">·</span><span class="hb-muted2">In the resolution</span>}</div>
+        }
+        <div class="hb-ph1"><b>@(p.Author?.Name ?? "Former employee")</b><span class="hb-dept">@p.Author?.Department</span>
+            <span class="hb-t" title="@HubText.Full(p.CreatedAt)">· @HubText.Relative(p.CreatedAt, DateTime.UtcNow)</span>
+            @if (p.EditedAt is { } ed) { <span class="hb-t" title="Edited @HubText.Full(ed)">· edited</span> }
+            @if (p.IsNew) { <span class="hb-pill new tiny">New</span> }
+            @if (p.Holding) { <span class="hb-pill ongoing tiny"><i data-lucide="hourglass"></i>Needs more time</span> }
+        </div>
+        @if (Kid && replyTo is not null)
+        {
+            <div class="hb-replying">Replying to <a @onclick="() => Flash(p.ReplyToId ?? p.ParentId)">@("@" + replyTo)</a></div>
+            @if ((p.ReplyQuote ?? Parent()?.Body) is { Length: > 0 } quote) { <div class="hb-qt">@HubMentions.Plain(quote)</div> }
+        }
+        @if (S.EditingPost == p.Id)
+        {
+            <HubPostEdit Post="p" />
+        }
+        else
+        {
+            <div class="hb-body"><HubBody Text="@p.Body" /></div>
+        }
+        <HubAttachments Files="p.Files" Post="p" />
+        @if (ask is not null || (!Op && p.AskTo is not null))
+        {
+            var to = ask?.To.Id ?? p.AskTo!.Value;
+            var answered = ask?.AnsweredAt is not null || (ask is null && p.AskAnswered);
+            var name = ask?.To.Name ?? p.AskToName;
+            <div class="hb-opmeta">
+                <span class="hb-ask @(answered ? "done" : "")"><PersonAvatar Name="@name" Photo="@(S.Person(to)?.PhotoUrl)" Size="20" Decorative="true" />
+                    Asked @(to == S.Me ? "you" : name) · <span class="hb-st">@(answered ? "Answered" : "Waiting for an answer")</span></span>
+                @if (to == S.Me && !answered && S.CanWrite)
+                {
+                    <button type="button" class="hb-btn sm ghost" @onclick="MoreTimeAsync"><i data-lucide="hourglass" class="s14"></i>I need more time</button>
+                }
+            </div>
+        }
+        @if (p.Reactions is { Count: > 0 } || p.NotedBy is { Count: > 0 })
+        {
+            <div class="hb-reacts">
+                @foreach (var r in p.Reactions ?? [])
+                {
+                    <button type="button" class="hb-rc @(r.Mine ? "mine" : "") @(S.PopReact == p.Id + r.Emoji ? "pop" : "")" data-tip="@string.Join(", ", r.Names)"
+                            disabled="@(!S.IsMember)" @onclick="() => ReactAsync(r.Emoji)"><span class="e">@r.Emoji</span>@r.Count</button>
+                }
+                @if (p.NotedBy is { Count: > 0 } nb)
+                {
+                    <button type="button" class="hb-rc noted @(p.NotedByMe ? "mine" : "") @(S.PopReact == p.Id + "noted" ? "pop" : "")" data-tip="Noted by @HubText.Names(nb)"
+                            disabled="@(!S.IsMember || mine)" @onclick="NoteAsync"><i data-lucide="check" class="s14"></i>Noted @nb.Count</button>
+                }
+            </div>
+        }
+        @if (!S.Solved && S.IsMember && p.Id != Guid.Empty)
+        {
+            <HubPostActions Post="p" Op="Op" Replies="Replies" />
+        }
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
+    [Parameter] public bool Op { get; set; }
+    [Parameter] public bool Kid { get; set; }
+    [Parameter] public bool HasKids { get; set; }
+    [Parameter] public bool Last { get; set; }
+    [Parameter] public int Replies { get; set; }
+
+    private bool InResolution => S.Topic!.Resolution.Points.Any(x => x.SourcePostId == Post.Id);
+
+    private HubPostDto? Parent() => Post.ParentId is { } id ? S.Topic!.Posts.FirstOrDefault(x => x.Id == id) : null;
+
+    private void Flash(Guid? id) { S.FlashPost = id; S.Notify(); }
+
+    private async Task ReactAsync(string emoji)
+    {
+        S.PopReact = Post.Id + emoji;
+        await S.RunAsync(() => S.Api.ReactAsync(S.Topic!.Id, Post.Id, emoji));
+    }
+
+    private async Task NoteAsync()
+    {
+        S.PopReact = Post.Id + "noted";
+        await S.RunAsync(() => S.Api.NoteAsync(S.Topic!.Id, Post.Id));
+    }
+
+    private async Task MoreTimeAsync()
+    {
+        var ok = await S.RunAsync(() => S.Api.PostAsync(S.Topic!.Id,
+            new CreateHubPostRequest("I need a bit more time. I’ll answer as soon as I can.", Post.Id, null, null, Holding: true)),
+            "Everyone knows you need more time. The question stays open for you.");
+        if (ok) await S.ReloadListAsync();
+    }
+}

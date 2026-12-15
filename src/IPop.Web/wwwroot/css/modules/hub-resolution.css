@@ -1,0 +1,68 @@
+/* The Hub — the resolution pinned at the top of a topic (BIGIS 68): points, inline editor, "X is editing",
+   Agree, history. */
+
+.hubx .hb-res { margin: 16px 0 4px; border: 1px solid var(--hb-ok-line); background: linear-gradient(var(--hb-acc-50), var(--hb-acc-50)), var(--surface); border-radius: 16px; }
+.hubx .hb-res.empty { border-style: dashed; border-color: var(--line-strong); background: var(--surface-2); }
+.hubx .hb-res-h { display: flex; align-items: center; gap: 10px; padding: 11px 14px 9px; }
+.hubx .hb-res-h .hb-ttl { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; color: var(--hb-acc); }
+.hubx .hb-res.empty .hb-res-h .hb-ttl { color: var(--ink-2); }
+.hubx .hb-res-h .hb-cnt { font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.hubx .hb-res-empty { padding: 0 14px 10px; font-size: 13.5px; color: var(--ink-3); }
+.hubx .hb-res.collapsed .hb-res-f { border-top-color: transparent; }
+.hubx .hb-agree { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.hubx .hb-btn.hb-agreeb { height: 28px; padding: 0 10px; font-size: 12.5px; border-radius: 99px; border: 1px solid var(--hb-ok-line); color: var(--hb-acc); background: var(--surface); }
+.hubx .hb-btn.hb-agreeb.on { background: var(--hb-acc); border-color: var(--hb-acc); color: var(--hb-on-acc); }
+[data-theme="dark"] .hubx .hb-btn.hb-agreeb.on { background: var(--accent); border-color: var(--accent); }
+.hubx .hb-pts { list-style: none; padding: 0 8px 4px; margin: 0; }
+.hubx .hb-pt { display: grid; grid-template-columns: 86px 1fr auto; gap: 10px; align-items: start; padding: 8px 6px; border-radius: 10px; position: relative; transition: background-color .15s; }
+.hubx .hb-pt:hover { background: var(--hb-hover); }
+.hubx .hb-pt:hover .hb-pt-act, .hubx .hb-pt:focus-within .hb-pt-act { opacity: 1; }
+.hubx .hb-tag { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; margin-top: 1px; }
+.hubx .hb-tag.tdec { color: #1d6646; background: #dcf2e5; }
+.hubx .hb-tag.tact { color: #9a3412; background: #ffedd5; }
+.hubx .hb-tag.tnote { color: #44403c; background: #efedea; }
+[data-theme="dark"] .hubx .hb-tag.tdec { color: #86efac; background: rgba(74, 222, 128, .14); }
+[data-theme="dark"] .hubx .hb-tag.tact { color: #fdba74; background: rgba(251, 146, 60, .15); }
+[data-theme="dark"] .hubx .hb-tag.tnote { color: #d6d3d1; background: rgba(255, 255, 255, .08); }
+.hubx .hb-pt-body { font-size: 14px; line-height: 1.45; color: var(--ink); min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.hubx .hb-pt-sub { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 12px; color: var(--ink-3); flex-wrap: wrap; white-space: normal; }
+.hubx .hb-who { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-2); font-weight: 600; }
+.hubx .hb-who.none { color: var(--ink-4); font-weight: 500; }
+.hubx .hb-due { display: inline-flex; align-items: center; gap: 4px; }
+.hubx .hb-due.soon { color: var(--hb-on); font-weight: 600; }
+.hubx .hb-src { font-size: 11.5px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 4px; border-radius: 6px; padding: 0 3px; }
+.hubx .hb-src:hover { color: var(--ink); background: var(--hb-hover); }
+.hubx .hb-pt-act { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+.hubx .hb-res-f { display: flex; align-items: center; gap: 10px; padding: 8px 14px 11px; border-top: 1px solid var(--hb-ok-line); font-size: 12px; color: var(--ink-3); }
+.hubx .hb-res.empty .hb-res-f { border-top-color: var(--line); }
+.hubx .hb-addpt { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--hb-acc); font-size: 12.5px; padding: 4px 8px; border-radius: 8px; margin-left: -8px; }
+.hubx .hb-addpt:hover { background: var(--hb-acc-50); }
+
+/* inline editor */
+.hubx .hb-pt.editing { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--surface) !important; }
+.hubx .hb-edit-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.hubx .hb-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-3); gap: 2px; align-self: flex-start; }
+.hubx .hb-seg button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 650; color: var(--ink-3); transition: background-color .15s, color .15s; }
+.hubx .hb-seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.hubx .hb-edit-box textarea, .hubx .hb-edit-post textarea { width: 100%; border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; resize: vertical; outline: 0;
+  background: var(--surface); min-height: 58px; line-height: 1.45; }
+.hubx .hb-edit-box textarea:focus, .hubx .hb-edit-post textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.hubx .hb-edit-post { margin-top: 6px; display: flex; flex-direction: column; gap: 8px; }
+.hubx .hb-edit-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.hubx .hb-fchip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-2);
+  font-size: 12.5px; font-weight: 600; color: var(--ink-2); background: var(--surface); white-space: nowrap; }
+.hubx button.hb-fchip:hover { background: var(--surface-3); }
+.hubx .hb-fchip.date { padding: 0 4px 0 10px; }
+.hubx .hb-fchip.date input, .hubx .hb-fchip.date button { border: 0 !important; background: none !important; box-shadow: none !important; height: 26px; }
+.hubx .hb-live { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--hb-new); }
+.hubx .hb-live .hb-bar { width: 2px; height: 13px; background: var(--hb-new); animation: hb-blink 1s steps(2) infinite; }
+@keyframes hb-blink { 50% { opacity: 0; } }
+.hubx .hb-pt.lock { box-shadow: inset 2px 0 0 var(--hb-new); }
+
+/* history */
+.hubx .hb-pop.hb-hist { left: auto; right: -6px; top: auto; bottom: calc(100% + 8px); transform-origin: bottom right; width: 400px; max-height: 360px; overflow: auto; padding: 10px 12px; }
+.hubx .hb-hrow { display: grid; grid-template-columns: 24px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.hubx .hb-hmeta { display: flex; align-items: center; gap: 10px; color: var(--ink-4); font-size: 12px; margin-top: 2px; }
+.hubx .hb-pop.hb-projpop { left: 0; top: calc(100% + 4px); width: 260px; max-height: 300px; overflow: auto; }
+.hubx .hb-pdot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.hubx .hb-pop.hb-picpop { left: 0; top: calc(100% + 4px); width: 280px; max-height: 300px; overflow: auto; }

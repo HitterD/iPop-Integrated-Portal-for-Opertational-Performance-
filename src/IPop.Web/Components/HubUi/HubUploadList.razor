@@ -1,0 +1,32 @@
+@inherits ComponentBase
+@* Files on their way: a thumbnail (or type tag), name, "Pasted · 1.2 of 1.9 MB", a progress bar, or the reason it
+   can't be sent ("148 MB, over the 100 MB limit"). *@
+@if (Uploads.Items.Count > 0)
+{
+    <div class="hb-upl">
+        @foreach (var f in Uploads.Items)
+        {
+            <div class="hb-uf @(f.Error is not null ? "err" : "")" @key="f.Key" title="@f.Name">
+                @if (f.Thumb is not null) { <span class="hb-th" style="background-image:url('@f.Thumb')"></span> }
+                else { <span class="hb-th" style="background:@HubText.ExtColor(f.Kind)">@if (f.Kind == "video") {<i data-lucide="film"></i>} else {@HubText.Ext(f.Name)}</span> }
+                <div class="hb-min"><div class="hb-n">@f.Name</div><div class="hb-s">@Status(f)</div></div>
+                <button type="button" class="hb-iconbtn x" aria-label="Remove @f.Name" @onclick="() => Uploads.RemoveAsync(f)"><i data-lucide="x" class="s14"></i></button>
+                @if (f.Done is null && f.Error is null) { <span class="hb-pb" style="width:@(f.Percent)%"></span> }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public HubUploads Uploads { get; set; } = default!;
+
+    private static string Status(HubUploads.Item f)
+    {
+        if (f.Error is not null) return f.Error;
+        if (f.Done is not null) return HubText.Size(f.Size);
+        var how = f.How switch { "pasted" => "Pasted · ", "dropped" => "Dropped · ", _ => "" };
+        return f.Size >= 1024 * 1024
+            ? $"{how}{f.Loaded / 1024d / 1024:0.0} of {f.Size / 1024d / 1024:0.0} MB"
+            : $"{how}Uploading · {f.Percent}%";
+    }
+}

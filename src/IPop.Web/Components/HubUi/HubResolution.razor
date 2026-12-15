@@ -1,0 +1,92 @@
+@* The resolution pinned at the top of the topic: Decision / Action item (PIC + due) / Note points that anyone in the
+   topic adds and edits inline, "Agree" (information only), who edited last, and the history with restore. *@
+@{
+    var t = S.Topic!;
+    var res = t.Resolution;
+    var agreedMe = res.Agreed.Any(a => a.Id == S.Me);
+}
+@if (res.Points.Count == 0 && S.NewPointDraft is null)
+{
+    <section class="hb-res empty" id="hb-res">
+        <div class="hb-res-h"><span class="hb-ttl"><i data-lucide="list-checks"></i>Resolution</span><span class="hb-cnt">No points yet</span></div>
+        <div class="hb-res-empty">Write down the decision, who does what by when, or a note. Anyone in the topic can add and edit points, and the topic can be marked solved once there is at least one.</div>
+        @if (S.CanWrite) { <div class="hb-res-f"><button type="button" class="hb-addpt" @onclick="Add"><i data-lucide="plus" class="s14"></i>Add point</button></div> }
+    </section>
+}
+else
+{
+    <section class="hb-res @(collapsed ? "collapsed" : "")" id="hb-res">
+        <div class="hb-res-h">
+            <span class="hb-ttl"><i data-lucide="list-checks"></i>Resolution</span><span class="hb-cnt">@HubText.Plural(res.Points.Count, "point", "points")</span>
+            <span class="hb-sp"></span>
+            <span class="hb-agree" data-tip="@(res.Agreed.Count == 0 ? "Nobody yet" : string.Join(", ", res.Agreed.Select(a => HubText.First(a.Name))))">
+                @if (res.Agreed.Count > 0) {<HubStack People="res.Agreed" Size="22" Max="4" />}@res.Agreed.Count of @t.People.Count agree</span>
+            @if (S.IsMember)
+            {
+                <button type="button" class="hb-btn hb-agreeb @(agreedMe ? "on" : "")" aria-pressed="@(agreedMe ? "true" : "false")" data-tip="Information only: it doesn’t block anything"
+                        @onclick="() => S.RunAsync(() => S.Api.AgreeAsync(t.Id, !agreedMe))"><i data-lucide="@(agreedMe ? "check" : "thumbs-up")" class="s14"></i>@(agreedMe ? "Agreed" : "Agree")</button>
+            }
+            <button type="button" class="hb-iconbtn sm" data-tip="@(collapsed ? "Expand" : "Collapse")" aria-expanded="@(collapsed ? "false" : "true")" @onclick="() => collapsed = !collapsed">
+                <i data-lucide="@(collapsed ? "chevron-down" : "chevron-up")"></i></button>
+        </div>
+        @if (!collapsed)
+        {
+            <ul class="hb-pts">
+                @foreach (var p in res.Points)
+                {
+                    @if (S.EditingPoint == p.Id) { <HubPointEditor Point="p" @key="p.Id" /> }
+                    else { <HubPointRow Point="p" @key="p.Id" /> }
+                }
+                @if (S.NewPointDraft is not null) { <HubPointEditor @key="S.NewPointDraft" /> }
+            </ul>
+        }
+        <div class="hb-res-f">
+            @if (S.Solved)
+            {
+                <i data-lucide="circle-check" class="s14"></i><span>Solved by <b>@(t.SolvedBy?.Name)</b> · @t.SolvedAt!.Value.ToLocalTime().ToString("d MMM")</span>
+            }
+            else if (S.CanWrite && S.NewPointDraft is null)
+            {
+                <button type="button" class="hb-addpt" @onclick="Add"><i data-lucide="plus" class="s14"></i>Add point</button>
+            }
+            <span class="hb-sp"></span>
+            @if (res.LastChange is { } last) { <span title="@HubText.Full(last.At)">Edited by @HubText.First(last.By.Name) · @HubText.Ago(last.At)</span> }
+            <span class="hb-rel">
+                <button type="button" class="hb-linkb" aria-expanded="@(S.Menu == "history" ? "true" : "false")" @onclick='() => S.Toggle("history")' @onclick:stopPropagation="true">
+                    <i data-lucide="history" class="s14"></i>History</button>
+                @if (S.Menu == "history")
+                {
+                    <div class="hb-pop hb-hist" role="dialog" aria-label="Resolution history" @onclick:stopPropagation="true">
+                        <div class="hb-pop-t">Resolution history</div>
+                        @if (res.History.Count == 0) { <div class="hb-sub">No changes yet.</div> }
+                        @foreach (var c in res.History)
+                        {
+                            <div class="hb-hrow"><PersonAvatar Name="@c.By.Name" Photo="@c.By.PhotoUrl" Size="24" Decorative="true" />
+                                <div><b>@HubText.First(c.By.Name)</b> @c.Summary<div class="hb-hmeta"><span title="@HubText.Full(c.At)">@HubText.Ago(c.At)</span>
+                                    @if (c.CanRestore && S.CanWrite) { <button type="button" class="hb-linkb" @onclick="() => RestoreAsync(c)"><i data-lucide="rotate-ccw" class="s14"></i>Restore the version before this</button> }</div></div></div>
+                        }
+                    </div>
+                }
+            </span>
+        </div>
+    </section>
+}
+
+@code {
+    private bool collapsed;
+
+    private void Add()
+    {
+        S.EditingPoint = null;
+        S.PointFrom = null;
+        S.NewPointDraft = Guid.NewGuid();
+        collapsed = false;
+        S.Notify();
+    }
+
+    private async Task RestoreAsync(HubChangeDto c)
+    {
+        S.Menu = null;
+        await S.RunAsync(() => S.Api.RestoreAsync(S.Topic!.Id, c.Id), "Restored. The history keeps both versions.");
+    }
+}

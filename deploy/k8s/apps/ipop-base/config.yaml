@@ -36,10 +36,17 @@ data:
   Oidc__WebBase: "https://ipop.santos.co.id"
   Cors__WebOrigins__0: "https://ipop.santos.co.id"
   Cors__WebOrigins__1: "http://192.168.2.89"
-  # Ingress pods + Zoraxy + old NPM may report the real browser address.
+  # Who may tell the API the browser's address (ClientAddress: the right-most forwarded hop that is NOT one of these).
+  # Chain: browser -> Zoraxy 192.168.2.2 -> Traefik (hostNetwork on the nodes, trusts only Zoraxy) -> API pod.
+  # 10.42.0.0/16 = the pod network: Traefik reaches the pod from the node's flannel/cni0 address (10.42.N.0/.1);
+  # the node LAN addresses cover a SNAT'd hop; 192.168.2.2/.3 = Zoraxy / the old NPM. Without these the Notifier
+  # same-PC detection (push pause, silent banner) and the audit/session IPs would see the proxy for everyone.
   Notifier__TrustedProxies__0: "10.42.0.0/16"
   Notifier__TrustedProxies__1: "192.168.2.2"
   Notifier__TrustedProxies__2: "192.168.2.3"
+  Notifier__TrustedProxies__3: "192.168.2.88"
+  Notifier__TrustedProxies__4: "192.168.2.112"
+  Notifier__TrustedProxies__5: "192.168.2.113"
   Notifier__ReleasesPath: "/data/notifier/releases"
   Notifier__LogPath: "/data/notifier-logs"
   AndroidApp__LatestPath: "/data/android/latest.json"

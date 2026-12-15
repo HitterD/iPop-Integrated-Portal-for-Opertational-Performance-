@@ -158,10 +158,11 @@ public class ChatBannerTests
         Assert.Equal("Tim Ops", Assert.Single(s.ActiveBanners).Item.Title);
     }
     [Fact]
-    public void Chat_burst_plays_the_room_sound_once()
+    public async Task Chat_burst_plays_the_room_sound_once()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync(); // the first sound waits for "is the Notifier on this PC?" (BIGIS 71)
         s.ShowChatMessage(In(Msg("satu"), Dm()), "/home");
         s.ShowChatMessage(In(Msg("dua"), Dm()), "/home");
 
@@ -170,10 +171,11 @@ public class ChatBannerTests
     }
 
     [Fact]
-    public void Group_message_plays_the_group_sound()
+    public async Task Group_message_plays_the_group_sound()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
         s.ShowChatMessage(In(), "/home");
 
         Assert.Equal("group", Assert.Single(ctx.JSInterop.Invocations["ipopSound.playFor"]).Arguments[0]);

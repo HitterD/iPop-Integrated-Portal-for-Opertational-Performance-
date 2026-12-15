@@ -1,0 +1,25 @@
+@inherits ComponentBase
+@* The Hub's centred dialog: scrim, title, body, footer. Clicking the scrim or the X (or Esc, via the page) closes. *@
+<div class="hb-scrim @(Top ? "top" : "")" @onclick="Close" @onclick:self="true">
+    <div class="hb-dlg @Size" role="dialog" aria-modal="true" aria-label="@Title" @onclick:stopPropagation="true">
+        @if (Header is not null) { @Header }
+        else if (Title is not null)
+        {
+            <div class="hb-dh"><h4>@Title</h4><button type="button" class="hb-iconbtn" aria-label="Close" @onclick="Close"><i data-lucide="x"></i></button></div>
+        }
+        <div class="hb-db">@ChildContent</div>
+        @if (Footer is not null) { <div class="hb-df">@Footer</div> }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string Size { get; set; } = "";
+    [Parameter] public bool Top { get; set; }
+    [Parameter] public RenderFragment? Header { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Task Close() => OnClose.InvokeAsync();
+}

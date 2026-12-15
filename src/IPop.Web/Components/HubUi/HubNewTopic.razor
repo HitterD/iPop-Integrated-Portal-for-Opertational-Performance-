@@ -1,0 +1,114 @@
+@* New topic: a compact centred modal like the X composer — kind chips, title, text with @mentions and files, the
+   answer-by chip, people, Private. More options fold away; Preview shows the post as others will see it; the draft
+   saves itself; Esc asks before throwing anything away. *@
+@implements IAsyncDisposable
+<div class="hb-scrim" @onclick="EscapeAsync" @onclick:self="true">
+    <div class="hb-dlg hb-ntm" id="hb-ntzone" role="dialog" aria-modal="true" aria-label="New topic" @onclick:stopPropagation="true" @onclick="CloseInner">
+        <div class="hb-dh"><button type="button" class="hb-iconbtn" data-tip="Close" aria-label="Close" @onclick="EscapeAsync"><i data-lucide="x"></i></button>
+            <span class="hb-grow"></span>
+            <span class="hb-rel">
+                <button type="button" class="hb-btn sm ghost accent" disabled="@(drafts.Count == 0)" @onclick='() => Toggle("drafts")' @onclick:stopPropagation="true">Drafts · @drafts.Count</button>
+                @if (menu == "drafts")
+                {
+                    <div class="hb-pop hb-right hb-draftpop" role="menu" @onclick:stopPropagation="true">
+                        @foreach (var d in drafts.OrderByDescending(d => d.SavedAt))
+                        {
+                            <div class="hb-mi two @(d.Id == draft.Id ? "hot" : "")" @onclick="() => LoadDraft(d)"><i data-lucide="file-pen-line"></i>
+                                <span class="hb-min"><span class="hb-ell">@(d.Title.Length > 0 ? d.Title : "Untitled topic")</span><small>Saved @HubText.Ago(d.SavedAt)</small></span>
+                                <button type="button" class="hb-iconbtn x" aria-label="Delete draft" @onclick="() => DeleteDraftAsync(d)" @onclick:stopPropagation="true"><i data-lucide="trash-2" class="s14"></i></button></div>
+                        }
+                    </div>
+                }
+            </span>
+        </div>
+        <div class="hb-db">
+            <div class="hb-nt-grid"><div><PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="40" Decorative="true" /></div>
+                <div class="hb-min hb-relb">
+                    @if (preview) { <HubNewTopicPreview Draft="draft" Uploads="uploads" /> }
+                    else
+                    {
+                        <div class="hb-kinds" role="radiogroup" aria-label="What is it?">
+                            @foreach (var k in HubKinds.All)
+                            {
+                                <button type="button" role="radio" aria-checked="@(draft.Kind == k ? "true" : "false")" class="hb-chip @(draft.Kind == k ? "on" : "")" @onclick="() => { draft.Kind = k; Touch(); }">
+                                    <i data-lucide="@HubText.KindIcon(k)" class="s14"></i>@HubKinds.Label(k)</button>
+                            }
+                        </div>
+                        <input id="hb-nttitle" class="hb-ttlin" maxlength="200" placeholder="Title people understand without opening it" @bind="draft.Title" @bind:event="oninput" @bind:after="Touch" aria-label="Title" />
+                        <textarea id="hb-ntbody" class="hb-bodyin" rows="3" maxlength="4000" data-hb-mention placeholder="What do you need from them? @@mention a person or a department"
+                                  @bind="draft.Body" @bind:event="oninput" @bind:after="OnBodyAsync" @onclick="DetectAsync" aria-label="What you need"></textarea>
+                        @if (mention is not null)
+                        {
+                            <HubMentionBox Query="@mention.Value.Query" Inside="draft.People" InLabel="Added" DeptTag="@(d => $"Adds {d.Count}")" OnPick="PickMentionAsync" />
+                        }
+                        <HubUploadList Uploads="uploads" />
+                    }
+                    <div class="hb-ntrow">
+                        <span class="hb-rel">
+                            <button type="button" class="hb-fchip @(draft.Due != "none" ? "on" : "")" @onclick='() => Toggle("due")' @onclick:stopPropagation="true">
+                                <i data-lucide="calendar-clock" class="s14"></i>@DueText<i data-lucide="chevron-down" class="s14"></i></button>
+                            @if (menu == "due")
+                            {
+                                <div class="hb-pop" role="menu" @onclick:stopPropagation="true">
+                                    @foreach (var (code, label) in DueChoices)
+                                    {
+                                        <button type="button" class="hb-mi @(draft.Due == code ? "hot" : "")" @onclick="() => { draft.Due = code; draft.DueDate = null; menu = null; Touch(); }">@label<small>@(DueFrom(code) is { } dd ? HubText.Day(dd) : "")</small></button>
+                                    }
+                                    <div class="hb-msep"></div><button type="button" class="hb-mi" @onclick='() => { more = true; menu = null; }'><i data-lucide="calendar"></i>A specific date…</button>
+                                </div>
+                            }
+                        </span>
+                        <span class="hb-rel">
+                            <button type="button" class="hb-fchip @(draft.People.Count > 0 ? "" : "need")" @onclick='() => Toggle("people")' @onclick:stopPropagation="true">
+                                @if (draft.People.Count > 0) { <HubStack People="draft.People" Size="20" Max="3" />@PeopleText } else { <i data-lucide="user-plus" class="s14"></i><span>Add people</span> }
+                                <i data-lucide="plus" class="s14"></i></button>
+                            @if (menu == "people") { <HubPeoplePicker Chosen="draft.People" OnChanged="Touch" /> }
+                        </span>
+                        <span class="hb-fchip conf" data-tip="Only people you add can see it" tabindex="0"><i data-lucide="lock" class="s14"></i>Private · @(draft.People.Count + 1)</span>
+                    </div>
+                    @if (!preview)
+                    {
+                        <div class="hb-adv">
+                            <button type="button" class="hb-advh" aria-expanded="@(more ? "true" : "false")" @onclick="() => more = !more"><i data-lucide="@(more ? "chevron-down" : "chevron-right")" class="s14"></i>More options</button>
+                            @if (more)
+                            {
+                                <div class="hb-advb">
+                                    <div class="hb-opt @(draft.DueDate is not null ? "on" : "")"><i data-lucide="calendar"></i><span><b>Answer by a specific date</b>
+                                        <small><AppDatePicker TValue="DateTime?" @bind-Value="draft.DueDate" @bind-Value:after="Touch" Min="DateTime.Today" AllowClear="true" Compact="true" Placeholder="Pick a date" AriaLabel="Answer by" /></small>
+                                        <small>Replaces the quick choices</small></span></div>
+                                    <div class="hb-opt @(draft.AskId is not null ? "on" : "")"><i data-lucide="circle-help"></i><span><b>Ask one person to answer</b>
+                                        <select class="hb-field sm" value="@draft.AskId" @onchange="e => { draft.AskId = Guid.TryParse(e.Value?.ToString(), out var g) ? g : null; Touch(); }" aria-label="Ask one person">
+                                            <option value="">Nobody in particular</option>
+                                            @foreach (var p in draft.People) { <option value="@p.Id">@p.Name</option> }
+                                        </select><small>They get a tracked question and reminders</small></span></div>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (error is not null) { <div class="hb-err">@error</div> }
+                </div></div>
+        </div>
+        <div class="hb-df">
+            <button type="button" class="hb-iconbtn accent" data-tip="Add photos or video" aria-label="Add photos or video" @onclick="() => uploads.PickAsync(true)"><i data-lucide="image-plus"></i></button>
+            <button type="button" class="hb-iconbtn accent" data-tip="Attach files · up to 100 MB each" aria-label="Attach files" @onclick="() => uploads.PickAsync(false)"><i data-lucide="paperclip"></i></button>
+            <button type="button" class="hb-iconbtn accent" data-tip="Mention a person or department" aria-label="Mention" @onclick="StartMentionAsync"><i data-lucide="at-sign"></i></button>
+            @if (savedAt is not null) { <span class="hb-saved"><i data-lucide="cloud-check"></i>Draft saved</span> }
+            <span class="hb-sp"></span>
+            <button type="button" class="hb-btn ghost" @onclick="() => preview = !preview"><i data-lucide="@(preview ? "pencil" : "eye")"></i>@(preview ? "Edit" : "Preview")</button>
+            <span class="hb-tipwrap" data-tip="@(Why ?? "")"><button type="button" class="hb-btn pri @(posting ? "busy" : "")" disabled="@(Why is not null)" @onclick="PostAsync">Post topic</button></span>
+        </div>
+        <div class="hb-drop" aria-hidden="true"><div class="hb-c"><div class="hb-ci"><i data-lucide="cloud-upload"></i></div><b>Drop to attach</b>
+            <small>Images, PDF, Office files and video · up to 100 MB each</small></div></div>
+    </div>
+</div>
+@if (confirm)
+{
+    <div class="hb-scrim top" @onclick="() => confirm = false" @onclick:self="true">
+        <div class="hb-dlg sm hb-discard" role="alertdialog" aria-label="Discard this topic?" @onclick:stopPropagation="true">
+            <div class="hb-db"><h4>Discard this topic?</h4><p class="hb-lead">Your draft is saved. Keep it to finish later, or discard it for good.</p></div>
+            <div class="hb-df col"><button type="button" class="hb-btn dangerq" @onclick="DiscardAsync">Discard</button>
+                <button type="button" class="hb-btn sec" @onclick="KeepAndClose">Keep draft and close</button>
+                <button type="button" class="hb-btn ghost" @onclick="() => confirm = false">Keep editing</button></div>
+        </div>
+    </div>
+}

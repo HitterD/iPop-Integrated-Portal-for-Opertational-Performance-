@@ -1,0 +1,51 @@
+@inherits ComponentBase
+@* Post text: a leading quote ("> …" lines, then "— @[Name](u:id)") as a quote block, then the text with @mentions —
+   people in accent colour, departments with a people icon. Names come from the topic's data by id
+   (HubTopicDto.MentionNames), never from the token's own text. Line breaks are kept by CSS. *@
+@{
+    var (quote, by, rest) = Split(Text ?? "");
+}
+@if (quote is not null)
+{
+    <span class="hb-quote">@(quote)@if (by is not null) {<span class="hb-qby">— @Segments(by, plainOnly: true)</span>}</span>
+}
+@Segments(rest, plainOnly: false)
+
+@code {
+    [Parameter] public string? Text { get; set; }
+    /// The New topic preview shows the author's own fresh picks, which aren't in any topic yet.
+    [Parameter] public bool OwnDraft { get; set; }
+    [CascadingParameter] public HubSession? S { get; set; }
+
+    private string Name(HubSegment s) => (OwnDraft ? null : S?.Topic?.NameFor(s))
+        ?? (OwnDraft ? HubMentions.NameOf(s) : s is HubSegment.Department ? "a department" : "someone");
+
+    private RenderFragment Segments(string text, bool plainOnly) => __builder =>
+    {
+        foreach (var seg in HubMentions.Parse(text))
+        {
+            switch (seg)
+            {
+                case HubSegment.Person p when plainOnly: @Name(p); break;
+                case HubSegment.Person p: <span class="hb-mention" title="@Name(p)">@("@" + Name(p))</span>; break;
+                case HubSegment.Department d: <span class="hb-mention dept" title="Everyone in @Name(d)">@Name(d)</span>; break;
+                case HubSegment.Text t: @t.Value; break;
+            }
+        }
+    };
+
+    /// The attribution line only counts as one when it is exactly one person token (made by Quote); otherwise it is
+    /// ordinary text and stays in the body.
+    private static (string? Quote, string? By, string Text) Split(string text)
+    {
+        if (!text.StartsWith("> ")) return (null, null, text);
+        var lines = text.Split('\n');
+        var q = new List<string>();
+        var i = 0;
+        for (; i < lines.Length && lines[i].StartsWith("> "); i++) q.Add(lines[i][2..]);
+        string? by = null;
+        if (i < lines.Length && lines[i].StartsWith("— ") && HubMentions.Parse(lines[i][2..].Trim()) is [HubSegment.Person]) by = lines[i++][2..].Trim();
+        while (i < lines.Length && lines[i].Trim().Length == 0) i++;
+        return (string.Join("\n", q), by, string.Join("\n", lines.Skip(i)));
+    }
+}

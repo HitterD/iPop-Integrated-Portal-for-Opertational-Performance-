@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using IPop.Api.Chat;
 using IPop.Api.Endpoints;
 using IPop.Api.Presence;
@@ -118,6 +118,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.LinkPreviewEndpoints.ImageRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 240, Window = TimeSpan.FromMinutes(1) }));
+    // The Hub gate + access requests from shared links (BIGIS 68 review): 30 per signed-in user per minute.
+    o.AddPolicy(IPop.Api.Endpoints.HubPeopleEndpoints.AccessRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
     // Chat attachment uploads: 30 requests per signed-in user per minute.
     o.AddPolicy(IPop.Api.Endpoints.ChatEndpoints.UploadRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -251,7 +255,7 @@ var webOrigins = builder.Configuration.GetSection("Cors:WebOrigins").Get<string[
     ?? new[] { "http://localhost:5103", "https://localhost:5103" };
 builder.Services.AddCors(o => o.AddPolicy("web-dev", p => p
     .WithOrigins(webOrigins)
-    .AllowAnyHeader().AllowAnyMethod().AllowCredentials().WithExposedHeaders("Retry-After")));
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials().WithExposedHeaders("Retry-After", "X-Hub-Note")));
 
 var redisConnection = builder.Configuration.GetConnectionString("Redis")
     ?? throw new InvalidOperationException("ConnectionStrings:Redis is required");
@@ -425,8 +429,12 @@ if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Ticke
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketReconcileWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.IdeskCalendarWorker>();
 
-// The Hub — confidential cross-department topics (docs/superpowers/specs/2026-11-21-the-hub-design.md).
+// The Hub — private cross-department topics (docs/superpowers/specs/2026-11-21-the-hub-design.md, BIGIS 68).
+builder.Services.AddScoped<IPop.Infrastructure.Hub.HubCore>();
+builder.Services.AddScoped<IPop.Infrastructure.Hub.HubTopicBuilder>();
 builder.Services.AddScoped<IPop.Application.Hub.IHubService, IPop.Infrastructure.Hub.HubService>();
+builder.Services.AddScoped<IPop.Application.Hub.IHubResolutionService, IPop.Infrastructure.Hub.HubResolutionService>();
+builder.Services.AddScoped<IPop.Application.Hub.IHubPeopleService, IPop.Infrastructure.Hub.HubPeopleService>();
 builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Hub.HubAttachmentPolicy>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Hub.HubReminderWorker>();
 
@@ -655,6 +663,8 @@ app.MapNotes();
 app.MapTickets();
 app.MapIdeskNotifierPresence(); // iDesk asks whether a person's Notifier is online (BIGIS 71)
 app.MapHub();
+app.MapHubResolution();
+app.MapHubPeople();
 app.MapNotificationGateway();
 app.MapPush();
 app.MapPresence();

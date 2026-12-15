@@ -18,15 +18,26 @@ public static class ClientAddress
         var proxies = cfg.GetSection("Notifier:TrustedProxies").Get<string[]>() is { Length: > 0 } p ? p : DefaultProxies;
         if (!proxies.Any(x => IsProxy(x, peer))) return peer.ToString();
 
-        // NPM sets X-Real-IP to the address it saw; X-Forwarded-For's last hop is the same thing.
-        var real = http.Request.Headers["X-Real-IP"].ToString().Trim();
-        if (!IPAddress.TryParse(real, out var ip))
+        // The browser's address = the right-most X-Forwarded-For hop that is not itself a trusted proxy: every proxy on
+        // the way appends what it saw, so the hops to the right of that one are ours and the one itself was seen by
+        // our own proxy; whatever the client wrote to the left cannot reach it. X-Real-IP is a single header a client can
+        // send too (a proxy that does not overwrite it passes it on), so it is only believed when there is no chain at
+        // all (NPM style) and never when it contradicts the chain. A proxy's own address ("browser, 192.168.2.2" from
+        // Traefik, or X-Real-IP set to Zoraxy) is never "the client". Nothing usable = the proxy's peer.
+        var chain = http.Request.Headers["X-Forwarded-For"].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(h => IPAddress.TryParse(h, out var ip) ? Normalize(ip) : null).OfType<IPAddress>().ToList();
+        if (chain.Count > 0)
         {
-            var xff = http.Request.Headers["X-Forwarded-For"].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (xff.Length == 0 || !IPAddress.TryParse(xff[^1], out ip)) return peer.ToString();
+            for (var i = chain.Count - 1; i >= 0; i--)
+                if (!proxies.Any(x => IsProxy(x, chain[i]))) return chain[i].ToString();
+            return peer.ToString();
         }
-        return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        if (IPAddress.TryParse(http.Request.Headers["X-Real-IP"].ToString().Trim(), out var real) && Normalize(real) is var r
+            && !proxies.Any(x => IsProxy(x, r))) return r.ToString();
+        return peer.ToString();
     }
+
+    private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
     private static bool IsProxy(string entry, IPAddress peer) =>
         entry.Contains('/')
