@@ -1,0 +1,38 @@
+@* Every file posted in the topic (files that were never posted, or whose reply was deleted, are not here). *@
+@{
+    var files = S.Topic!.Files;
+}
+<HubDialog Title="@($"Files in this topic · {files.Count}")" OnClose="S.CloseDialog">
+    <ChildContent>
+        @if (files.Count == 0)
+        {
+            <div class="hb-empty-st small"><div><div class="hb-ei"><i data-lucide="paperclip"></i></div><h5>No files yet</h5><p>Attach files to a reply, or drop them anywhere on the topic.</p></div></div>
+        }
+        else
+        {
+            <div class="hb-files flat">
+                @foreach (var f in files.OrderByDescending(f => f.FileName))
+                {
+                    var kind = HubText.KindOf(f);
+                    <div class="hb-fcard" title="@f.FileName" role="button" tabindex="0" @onclick="() => Open(f)">
+                        <span class="hb-th sm @kind">@if (kind == "image") {<img data-ipop-att="@f.Id" alt="" />} else {<i data-lucide="@(kind == "video" ? "film" : "file-text")"></i>}
+                            <span class="hb-ext" style="background:@HubText.ExtColor(kind)">@HubText.Ext(f.FileName)</span></span>
+                        <div class="hb-min"><div class="hb-nm">@f.FileName</div><div class="hb-sz">@HubText.Size(f.Size) · @f.Uploader</div></div>
+                        <button type="button" class="hb-iconbtn" aria-label="Download @f.FileName" @onclick="() => S.DownloadAsync(f)" @onclick:stopPropagation="true"><i data-lucide="download"></i></button>
+                    </div>
+                }
+            </div>
+        }
+    </ChildContent>
+</HubDialog>
+
+@code {
+    private void Open(HubFileDto f)
+    {
+        var post = S.Topic!.Posts.FirstOrDefault(p => p.Id == f.PostId);
+        S.Dialog = null;
+        if (HubText.KindOf(f) is "image" or "video" or "pdf") S.OpenViewer((post?.Files ?? [f]).Where(x => HubText.KindOf(x) is "image" or "video" or "pdf").ToList(), f, post);
+        else _ = S.DownloadAsync(f);
+        S.Notify();
+    }
+}

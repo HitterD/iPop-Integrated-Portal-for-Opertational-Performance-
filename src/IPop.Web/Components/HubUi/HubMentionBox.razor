@@ -1,0 +1,70 @@
+@* The @mention popup: people and departments matching what follows "@". People already in the topic say so; a
+   department shows how many people it has. Arrow keys + Enter work from the textarea (hub.js). *@
+<div class="hb-pop hb-mbox" role="listbox" aria-label="Mention someone" @onclick:stopPropagation="true">
+    @if (rows.Count == 0)
+    {
+        <div class="hb-sub hb-pad">@(Query.Length < 2 ? "Type a name or a department" : searching ? "Searching…" : "Nobody found")</div>
+    }
+    @for (var i = 0; i < rows.Count; i++)
+    {
+        var r = rows[i];
+        <div class="hb-pr @(i == 0 ? "hot" : "")" role="option" @onmousedown:preventDefault="true" @onclick="() => OnPick.InvokeAsync(r)">
+            @if (r.Dept is { } d)
+            {
+                <span class="hb-dav"><i data-lucide="users" class="s14"></i></span>
+                <div class="hb-min"><div class="hb-n"><HubMark Text="@d.Name" Query="@Query" /></div><div class="hb-d">Department · @HubText.Plural(d.Count, "person", "people")</div></div>
+                @if (DeptTag is not null) { <div class="hb-r"><span class="hb-role">@DeptTag(d)</span></div> }
+            }
+            else if (r.Person is { } p)
+            {
+                <PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+                <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@Query" /></div><div class="hb-d"><HubMark Text="@(p.Department ?? "")" Query="@Query" /></div></div>
+                @if (In(p.Id)) { <div class="hb-r"><span class="hb-role">@InLabel</span></div> }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public sealed record Pick(HubPersonDto? Person, HubDepartmentDto? Dept);
+
+    [Parameter, EditorRequired] public string Query { get; set; } = "";
+    /// People already in (the topic, or picked for a new topic): shown first and tagged.
+    [Parameter] public IReadOnlyList<HubPersonDto> Inside { get; set; } = [];
+    [Parameter] public string InLabel { get; set; } = "In topic";
+    [Parameter] public Func<HubDepartmentDto, string>? DeptTag { get; set; }
+    [Parameter] public EventCallback<Pick> OnPick { get; set; }
+
+    private List<Pick> rows = [];
+    private string? asked;
+    private bool searching;
+    private CancellationTokenSource? cts;
+
+    private bool In(Guid id) => Inside.Any(p => p.Id == id);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (asked == Query) return;
+        asked = Query;
+        var q = Query.Trim();
+        var local = Inside.Where(p => p.Id != S.Me && (q.Length == 0 || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase))).Take(6)
+            .Select(p => new Pick(p, null)).ToList();
+        rows = local;
+        if (q.Length < 2) return;
+        cts?.Cancel();
+        cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        searching = true;
+        try { await Task.Delay(140, ct); } catch (TaskCanceledException) { return; }
+        var r = await S.Api.DirectoryAsync(q, ct);
+        searching = false;
+        if (ct.IsCancellationRequested || !r.Ok) return;
+        rows = r.Value!.Departments.Select(d => new Pick(null, d))
+            .Concat(local)
+            .Concat(r.Value.People.Where(p => local.All(l => l.Person!.Id != p.Id)).Select(p => new Pick(p, null)))
+            .Take(9).ToList();
+        StateHasChanged();
+    }
+
+    public override void Dispose() { cts?.Cancel(); base.Dispose(); }
+}

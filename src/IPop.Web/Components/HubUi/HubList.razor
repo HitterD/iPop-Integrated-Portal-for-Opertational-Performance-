@@ -1,0 +1,133 @@
+@* The topic list (left column): New topic, search, For me / New / Ongoing / Solved, kind chips, topic rows. *@
+
+<section class="hb-list" aria-label="Topics">
+    <div class="hb-lh">
+        <div class="hb-lh-row">
+            <h2>The Hub</h2>
+            <button type="button" class="hb-btn pri" @onclick="NewTopic" @onclick:stopPropagation="true" title="Start a topic with another department (N)">
+                <i data-lucide="plus"></i>New topic</button>
+        </div>
+        <label class="hb-lsearch"><i data-lucide="search"></i>
+            <input type="search" placeholder="Search topics, people or files" @bind="q" @bind:event="oninput" aria-label="Search topics" /></label>
+    </div>
+    <div class="hb-ltabs" role="tablist">
+        @foreach (var (key, label) in Tabs)
+        {
+            <button type="button" role="tab" class="hb-ltab @(filter == key ? "on" : "")" aria-selected="@(filter == key ? "true" : "false")"
+                    @onclick="() => filter = key">@label <span class="hb-n">@Count(key)</span></button>
+        }
+    </div>
+    <div class="hb-chips" role="group" aria-label="Kind of topic">
+        <button type="button" class="hb-chip @(kind == "" ? "on" : "")" @onclick='() => kind = ""'>All kinds</button>
+        @foreach (var k in HubKinds.All.Take(3))
+        {
+            <button type="button" class="hb-chip @(kind == k ? "on" : "")" @onclick="() => kind = k">@HubKinds.Label(k)</button>
+        }
+        <span class="hb-rel">
+            <button type="button" class="hb-chip @(HubKinds.All.Skip(3).Contains(kind) ? "on" : "")" aria-expanded="@(S.Menu == "kinds" ? "true" : "false")"
+                    @onclick='() => S.Toggle("kinds")' @onclick:stopPropagation="true">
+                @(HubKinds.All.Skip(3).Contains(kind) ? HubKinds.Label(kind) : "More kinds")<i data-lucide="chevron-down" class="s14"></i></button>
+            @if (S.Menu == "kinds")
+            {
+                <div class="hb-pop hb-kpop" @onclick:stopPropagation="true">
+                    @foreach (var k in HubKinds.All.Skip(3))
+                    {
+                        <button type="button" class="hb-mi @(kind == k ? "hot" : "")" @onclick="() => { kind = k; S.CloseMenus(); }"><i data-lucide="@HubText.KindIcon(k)"></i>@HubKinds.Label(k)</button>
+                    }
+                </div>
+            }
+        </span>
+    </div>
+
+    <div class="hb-rows" role="list">
+        @if (S.List is null)
+        {
+            @if (S.ListError is not null) { <div class="hb-empty-st"><div><div class="hb-ei"><i data-lucide="cloud-off"></i></div><h5>Can't load topics</h5><p>@S.ListError</p></div></div> }
+            else { @for (var i = 0; i < 5; i++) { <HubSkeletonRow /> } }
+        }
+        else
+        {
+            var rows = Visible.ToList();
+            @if (rows.Count == 0)
+            {
+                <div class="hb-empty-st small">
+                    @if (S.List.Topics.Count == 0 || (filter == "mine" && q.Length == 0 && kind == ""))
+                    {
+                        <div><div class="hb-ei"><i data-lucide="inbox"></i></div><h5>You’re all caught up</h5>
+                            <p>Nothing is waiting for your answer. Topics you start or are asked in show up here.</p>
+                            <button type="button" class="hb-btn sec" @onclick="NewTopic" @onclick:stopPropagation="true"><i data-lucide="plus"></i>New topic</button></div>
+                    }
+                    else
+                    {
+                        <div><div class="hb-ei"><i data-lucide="search-x"></i></div><h5>Nothing here</h5><p>@(q.Length > 0 ? "No topic matches your search." : "No topics in this view yet.")</p></div>
+                    }
+                </div>
+            }
+            @foreach (var t in rows)
+            {
+                <div role="listitem" class="hb-row @(t.Id == Selected ? "sel" : "")" @key="t.Id" tabindex="0" @onclick="() => Open(t.Id)"
+                     @onkeydown='e => { if (e.Key is "Enter" or " ") Open(t.Id); }'>
+                    @if (t.Unread) { <span class="hb-udot" title="New replies"></span> }
+                    <PersonAvatar Name="@t.CreatedBy.Name" Photo="@t.CreatedBy.PhotoUrl" Size="36" Decorative="true" />
+                    <div class="hb-min">
+                        <div class="hb-r1"><b>@t.CreatedBy.Name</b><span class="hb-ell">@t.CreatedBy.Department</span><span class="hb-t" title="@HubText.Full(t.LastActivityAt)">@HubText.Relative(t.LastActivityAt, DateTime.UtcNow)</span></div>
+                        <div class="hb-rt">@t.Title</div>
+                        @if (t.LastPreview is not null) { <div class="hb-rp"><b>@t.LastAuthor:</b> @t.LastPreview</div> }
+                        <div class="hb-r3">
+                            <span class="hb-pill @t.Status"><span class="d"></span>@HubText.StatusLabel(t.Status)</span>
+                            @if (t.WaitingForMe) { <span class="hb-pill me"><i data-lucide="at-sign"></i>Asked you</span> }
+                            @if (t.Requests > 0) { <span class="hb-pill new"><i data-lucide="hand"></i>@t.Requests asked to join</span> }
+                            @if (t.Overdue || t.MeLate) { <span class="hb-pill late"><i data-lucide="clock"></i>Late</span> }
+                            <span class="hb-rmeta"><i data-lucide="@HubText.KindIcon(t.Kind)" class="s14"></i>@HubKinds.Label(t.Kind)</span>
+                            <span class="hb-stackr"><HubStack People="t.People" Size="20" Max="3" /></span>
+                        </div>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public Guid? Selected { get; set; }
+
+    private string filter = "mine", q = "", kind = "";
+    private static readonly (string, string)[] Tabs = [("mine", "For me"), ("new", "New"), ("ongoing", "Ongoing"), ("solved", "Solved")];
+
+    private IEnumerable<HubTopicListItemDto> Visible
+    {
+        get
+        {
+            var list = S.List!;
+            IEnumerable<HubTopicListItemDto> rows = filter switch
+            {
+                "new" => list.Topics.Where(t => t.Status == HubStatus.New),
+                "ongoing" => list.Topics.Where(t => t.Status == HubStatus.Ongoing),
+                "solved" => list.Topics.Where(t => t.Status == HubStatus.Solved),
+                _ => list.Topics.Where(t => (t.Status != HubStatus.Solved && (t.WaitingForMe || t.Unread || t.CreatedBy.Id == S.Me || t.Requests > 0)) || t.Id == Selected),
+            };
+            if (kind.Length > 0) rows = rows.Where(t => t.Kind == kind);
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var w = q.Trim();
+                rows = rows.Where(t => t.Title.Contains(w, StringComparison.OrdinalIgnoreCase)
+                    || t.People.Any(p => p.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || (p.Department ?? "").Contains(w, StringComparison.OrdinalIgnoreCase))
+                    || (t.LastPreview ?? "").Contains(w, StringComparison.OrdinalIgnoreCase)
+                    || (t.Files ?? []).Any(f => f.Contains(w, StringComparison.OrdinalIgnoreCase)));
+            }
+            return rows;
+        }
+    }
+
+    private int Count(string f) => S.List is null ? 0 : f switch
+    {
+        "mine" => S.List.Counts.Mine,
+        "new" => S.List.Counts.New,
+        "ongoing" => S.List.Counts.Ongoing,
+        _ => S.List.Counts.Solved,
+    };
+
+    private void Open(Guid id) => S.Nav.NavigateTo($"/hub/{id}");
+
+    private void NewTopic() => S.Open("new");
+}

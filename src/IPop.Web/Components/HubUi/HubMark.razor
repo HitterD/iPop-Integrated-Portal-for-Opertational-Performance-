@@ -1,0 +1,12 @@
+@inherits ComponentBase
+@* Text with the typed query highlighted ("<mark>Fin</mark>ance"). *@
+@if (Query.Length > 0 && Text.IndexOf(Query, StringComparison.OrdinalIgnoreCase) is var i && i >= 0)
+{
+    @Text[..i]<mark>@Text.Substring(i, Query.Length)</mark>@Text[(i + Query.Length)..]
+}
+else { @Text }
+
+@code {
+    [Parameter] public string Text { get; set; } = "";
+    [Parameter] public string Query { get; set; } = "";
+}

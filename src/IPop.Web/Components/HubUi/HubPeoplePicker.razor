@@ -1,0 +1,83 @@
+@* Who joins a new topic: search people and departments (a department adds everyone in it, each removable), plus
+   "People you often work with". Lives in a popover under the people chip. *@
+<div class="hb-pop hb-ppick" role="dialog" aria-label="People" @onclick:stopPropagation="true">
+    <div class="hb-isearch sm">
+        @foreach (var p in Chosen)
+        {
+            <span class="hb-tok" @key="p.Id"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="20" Decorative="true" />@HubText.First(p.Name)
+                <button type="button" aria-label="Take @p.Name off" @onclick="() => Remove(p)"><i data-lucide="x"></i></button></span>
+        }
+        <input id="hb-ppq" placeholder="Search people or departments" value="@q" @oninput="SearchAsync" aria-label="Search people or departments" />
+    </div>
+    @if (dir is not null)
+    {
+        @foreach (var d in dir.Departments)
+        {
+            <div class="hb-pr" @onclick="() => AddDeptAsync(d)"><span class="hb-dav"><i data-lucide="users" class="s14"></i></span>
+                <div class="hb-min"><div class="hb-n"><HubMark Text="@d.Name" Query="@q" /></div><div class="hb-d">Department · @HubText.Plural(d.Count, "person", "people")</div></div>
+                <div class="hb-r"><span class="hb-role">Adds @d.Count</span></div></div>
+        }
+        @foreach (var p in dir.People) { @Row(p) }
+    }
+    else if (suggested.Count > 0)
+    {
+        <div class="hb-sec-l">People you often work with</div>
+        @foreach (var p in suggested) { @Row(p) }
+    }
+    else { <div class="hb-sub hb-pad">Type a name or a department. At least one person from another department.</div> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<HubPersonDto> Chosen { get; set; } = [];
+    [Parameter] public Action? OnChanged { get; set; }
+    private string q = "";
+    private HubDirectoryDto? dir;
+    private List<HubPersonDto> suggested = [];
+    private CancellationTokenSource? cts;
+
+    private RenderFragment Row(HubPersonDto p) => __builder =>
+    {
+        var on = Chosen.Any(c => c.Id == p.Id);
+        <div class="hb-pr @(on ? "hot" : "")" @key="p.Id" @onclick="() => Flip(p)"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+            <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@q" /></div><div class="hb-d">@p.Department</div></div>
+            <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div></div>
+    };
+
+    protected override async Task OnInitializedAsync() => suggested = (await S.Api.SuggestedPeopleAsync()).Value ?? [];
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first) try { await S.JS.InvokeVoidAsync("ipopHub.focus", "hb-ppq"); } catch { }
+    }
+
+    private void Flip(HubPersonDto p)
+    {
+        if (p.Id == S.Me) return;
+        if (Chosen.RemoveAll(c => c.Id == p.Id) == 0) Chosen.Add(p);
+        OnChanged?.Invoke();
+    }
+
+    private void Remove(HubPersonDto p) { Chosen.RemoveAll(c => c.Id == p.Id); OnChanged?.Invoke(); }
+
+    private async Task AddDeptAsync(HubDepartmentDto d)
+    {
+        var r = await S.Api.DepartmentPeopleAsync(d.Id);
+        foreach (var p in (r.Value ?? []).Where(x => x.Id != S.Me && Chosen.All(c => c.Id != x.Id))) Chosen.Add(p);
+        q = ""; dir = null;
+        OnChanged?.Invoke();
+    }
+
+    private async Task SearchAsync(ChangeEventArgs e)
+    {
+        q = e.Value?.ToString() ?? "";
+        cts?.Cancel();
+        if (q.Trim().Length < 2) { dir = null; return; }
+        cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        try { await Task.Delay(150, ct); } catch (TaskCanceledException) { return; }
+        var r = await S.Api.DirectoryAsync(q.Trim(), ct);
+        if (!ct.IsCancellationRequested && r.Ok) dir = r.Value;
+    }
+
+    public override void Dispose() { cts?.Cancel(); base.Dispose(); }
+}

@@ -1,0 +1,122 @@
+@* Inline editor for a resolution point (new or existing): kind, text, PIC + due date for action items. While it is
+   open the others see "X is editing"; saving from an old version is refused instead of overwriting someone. *@
+@implements IAsyncDisposable
+@{
+    var (cls, icon, label) = HubPointRow.Tag(kind);
+    var pic = picId is { } id ? S.Person(id) : null;
+}
+<li class="hb-pt editing fadein">
+    <span class="hb-tag @cls"><i data-lucide="@icon" class="s14"></i>@label</span>
+    <div class="hb-edit-box">
+        <div class="hb-seg" role="radiogroup" aria-label="Kind of point">
+            @foreach (var k in HubPointKinds.All)
+            {
+                <button type="button" role="radio" aria-checked="@(kind == k ? "true" : "false")" class="@(kind == k ? "on" : "")" @onclick="() => kind = k">@HubPointKinds.Label(k)</button>
+            }
+        </div>
+        <textarea id="@boxId" rows="2" maxlength="2000" placeholder="@Placeholder" aria-label="Point text" @bind="text" @bind:event="oninput" @onkeydown="OnKeyAsync"></textarea>
+        <div class="hb-edit-row">
+            @if (kind == HubPointKinds.Action)
+            {
+                <span class="hb-rel">
+                    <button type="button" class="hb-fchip" @onclick='() => S.Toggle("pic")' @onclick:stopPropagation="true">
+                        @if (pic is not null) { <PersonAvatar Name="@pic.Name" Photo="@pic.PhotoUrl" Size="20" Decorative="true" />@pic.Name } else { <i data-lucide="user-round" class="s14"></i><span>PIC</span> }
+                        <i data-lucide="chevron-down" class="s14"></i></button>
+                    @if (S.Menu == "pic")
+                    {
+                        <div class="hb-pop hb-picpop" role="menu" @onclick:stopPropagation="true">
+                            @foreach (var person in S.Topic!.People)
+                            {
+                                <button type="button" class="hb-mi @(person.Id == picId ? "hot" : "")" @onclick="() => { picId = person.Id; S.CloseMenus(); }">
+                                    <PersonAvatar Name="@person.Name" Photo="@person.PhotoUrl" Size="22" Decorative="true" />@person.Name<small>@person.Department</small></button>
+                            }
+                            @if (picId is not null) { <div class="hb-msep"></div><button type="button" class="hb-mi" @onclick="() => { picId = null; S.CloseMenus(); }"><i data-lucide="x"></i>No PIC</button> }
+                        </div>
+                    }
+                </span>
+                <span class="hb-fchip date"><i data-lucide="calendar" class="s14"></i><AppDatePicker TValue="DateTime?" @bind-Value="due" Compact="true" AllowClear="true" Placeholder="Due date" AriaLabel="Due date" /></span>
+            }
+            <span class="hb-sp"></span>
+            <button type="button" class="hb-btn sm ghost" @onclick="Cancel">Cancel</button>
+            <button type="button" class="hb-btn sm pri @(saving ? "busy" : "")" disabled="@(text.Trim().Length < 2)" @onclick="SaveAsync">Save</button>
+        </div>
+    </div>
+    <span></span>
+</li>
+
+@code {
+    /// Null = a new point (from "Add point", or from a post via "Add to resolution").
+    [Parameter] public HubPointDto? Point { get; set; }
+    private string kind = HubPointKinds.Decision, text = "";
+    private Guid? picId;
+    private DateTime? due;
+    private bool saving;
+    private readonly string boxId = "hb-pt-" + Guid.NewGuid().ToString("N")[..8];
+    private System.Threading.Timer? ping;
+
+    private string Placeholder => kind switch
+    {
+        HubPointKinds.Decision => "What was decided?",
+        HubPointKinds.Action => "What needs doing?",
+        _ => "Something people should know",
+    };
+
+    protected override void OnInitialized()
+    {
+        if (Point is { } p) { kind = p.Kind; text = HubMentions.Plain(p.Text); picId = p.Pic?.Id; due = p.DueDate; }
+        else if (S.PointFrom is { } post)
+        {
+            text = Trim(HubMentions.Plain(post.Body), 600);
+            kind = HubPointKinds.Decision;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await S.JS.InvokeVoidAsync("ipopHub.focus", boxId, true); } catch { }
+        if (Point is not null)
+        {
+            await PingAsync(true);
+            ping = new System.Threading.Timer(_ => _ = PingAsync(true), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+        }
+    }
+
+    private Task PingAsync(bool on) => Point is null || S.Topic is null ? Task.CompletedTask : S.Api.EditingAsync(S.Topic.Id, Point.Id, on);
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey)) await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (saving || text.Trim().Length < 2) return;
+        saving = true;
+        var t = S.Topic!;
+        var dueUtc = due is { } d ? DateTime.SpecifyKind(d.Date, DateTimeKind.Utc) : (DateTime?)null;
+        var ok = Point is { } p
+            ? await S.RunAsync(() => S.Api.EditPointAsync(t.Id, p.Id, new HubPointRequest(kind, text, picId, dueUtc, Expected: p.UpdatedAt)))
+            : await S.RunAsync(() => S.Api.AddPointAsync(t.Id, new HubPointRequest(kind, text, picId, dueUtc, S.PointFrom?.Id)),
+                S.PointFrom is null ? null : "Added to the resolution.");
+        saving = false;
+        if (ok) Close();
+    }
+
+    private void Cancel() => Close();
+
+    private void Close()
+    {
+        if (Point is null) { S.NewPointDraft = null; S.PointFrom = null; }
+        else S.EditingPoint = null;
+        S.Notify();
+    }
+
+    private static string Trim(string s, int max) => s.Length <= max ? s : s[..(max - 1)].TrimEnd() + "…";
+
+    public async ValueTask DisposeAsync()
+    {
+        base.Dispose();
+        if (ping is not null) { await ping.DisposeAsync(); await PingAsync(false); }
+    }
+}

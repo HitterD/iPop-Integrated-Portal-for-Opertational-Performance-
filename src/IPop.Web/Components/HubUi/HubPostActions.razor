@@ -1,0 +1,112 @@
+@* The action bar under a post: Reply · React (👍 ✅ 👀 ❓ + Noted) · Quote · Share · More (Pin as answer, Add to
+   resolution, Share to Chat, Copy link, Edit, Delete). *@
+@{
+    var p = Post;
+    var mine = p.Author?.Id == S.Me;
+    var id = p.Id;
+}
+<div class="hb-acts">
+    <button type="button" class="hb-act" data-tip="Reply" aria-label="Reply" @onclick="Reply"><i data-lucide="message-circle"></i>@(Replies > 0 ? Replies.ToString() : "")</button>
+    <span class="hb-rel">
+        <button type="button" class="hb-act @(S.Menu == $"react:{id}" ? "on" : "")" data-tip="React" aria-label="React" aria-expanded="@(S.Menu == $"react:{id}" ? "true" : "false")"
+                @onclick='() => S.Toggle($"react:{id}")' @onclick:stopPropagation="true"><i data-lucide="smile-plus"></i></button>
+        @if (S.Menu == $"react:{id}")
+        {
+            <div class="hb-pop hb-rpick" role="menu" @onclick:stopPropagation="true">
+                @foreach (var e in HubEvents.Emojis)
+                {
+                    <button type="button" role="menuitem" aria-label="React @e" @onclick="() => ReactAsync(e)">@e</button>
+                }
+                @if (!mine) { <button type="button" role="menuitem" class="hb-nt @(p.NotedByMe ? "on" : "")" @onclick="NoteAsync">Noted</button> }
+            </div>
+        }
+    </span>
+    <button type="button" class="hb-act" data-tip="Quote in a reply" aria-label="Quote in a reply" @onclick="Quote"><i data-lucide="quote"></i></button>
+    <span class="hb-rel">
+        <button type="button" class="hb-act @(S.Menu == $"share:{id}" ? "on" : "")" data-tip="Share" aria-label="Share" @onclick='() => S.Toggle($"share:{id}")' @onclick:stopPropagation="true"><i data-lucide="send"></i></button>
+        @if (S.Menu == $"share:{id}")
+        {
+            <div class="hb-pop" role="menu" @onclick:stopPropagation="true">
+                <button type="button" class="hb-mi" @onclick='() => S.Open("share")'><i data-lucide="message-square"></i>Share to Chat</button>
+                <button type="button" class="hb-mi" @onclick="CopyAsync"><i data-lucide="link"></i>Copy link</button>
+            </div>
+        }
+    </span>
+    <span class="hb-rel hb-push">
+        <button type="button" class="hb-act @(S.Menu?.EndsWith($":{id}") == true && S.Menu.StartsWith("more") ? "on" : "")" data-tip="More" aria-label="More"
+                @onclick='() => S.Toggle($"more:{id}")' @onclick:stopPropagation="true"><i data-lucide="ellipsis"></i></button>
+        @if (S.Menu == $"more:{id}")
+        {
+            <div class="hb-pop hb-right" role="menu" @onclick:stopPropagation="true">
+                @if (!Op)
+                {
+                    <button type="button" class="hb-mi hot" @onclick="PinAsync"><i data-lucide="@(p.Pinned ? "pin-off" : "pin")"></i>@(p.Pinned ? "Unpin answer" : "Pin as answer")</button>
+                }
+                <button type="button" class="hb-mi" @onclick="AddToResolution"><i data-lucide="list-plus"></i>Add to resolution</button>
+                <div class="hb-msep"></div>
+                <button type="button" class="hb-mi" @onclick='() => S.Open("share")'><i data-lucide="message-square"></i>Share to Chat</button>
+                <button type="button" class="hb-mi" @onclick="CopyAsync"><i data-lucide="link"></i>Copy link</button>
+                @if (mine)
+                {
+                    <div class="hb-msep"></div>
+                    <button type="button" class="hb-mi" @onclick="Edit"><i data-lucide="pencil"></i>Edit</button>
+                    @if (!Op) { <button type="button" class="hb-mi danger" @onclick='() => { S.Menu = $"del:{id}"; }'><i data-lucide="trash-2"></i>Delete</button> }
+                }
+            </div>
+        }
+        @if (S.Menu == $"del:{id}")
+        {
+            <div class="hb-pop hb-right hb-confirm" role="alertdialog" aria-label="Delete this reply?" @onclick:stopPropagation="true">
+                <b>Delete this reply for everyone?</b><span>The thread keeps a line saying it was deleted.</span>
+                <div class="hb-row-end"><button type="button" class="hb-btn sm ghost" @onclick="S.CloseMenus">Keep it</button>
+                    <button type="button" class="hb-btn sm danger" @onclick="DeleteAsync">Delete</button></div>
+            </div>
+        }
+    </span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
+    [Parameter] public bool Op { get; set; }
+    [Parameter] public int Replies { get; set; }
+
+    private void Reply() { S.Menu = null; S.Quote = null; S.ReplyTo = Op ? null : Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
+
+    private void Quote() { S.Menu = null; S.ReplyTo = null; S.Quote = Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
+
+    private void Edit() { S.Menu = null; S.EditingPost = Post.Id; S.Notify(); }
+
+    private void AddToResolution()
+    {
+        S.Menu = null; S.EditingPoint = null; S.PointFrom = Post; S.NewPointDraft = Guid.NewGuid(); S.Notify();
+        _ = S.JS.InvokeVoidAsync("ipopHub.toTop").AsTask();
+    }
+
+    private Task CopyAsync() => S.CopyLinkAsync($"{S.TopicLink(S.Topic!.Id)}?p={Post.Id}");
+
+    private async Task ReactAsync(string e)
+    {
+        S.Menu = null; S.PopReact = Post.Id + e;
+        await S.RunAsync(() => S.Api.ReactAsync(S.Topic!.Id, Post.Id, e));
+    }
+
+    private async Task NoteAsync()
+    {
+        S.Menu = null; S.PopReact = Post.Id + "noted";
+        await S.RunAsync(() => S.Api.NoteAsync(S.Topic!.Id, Post.Id));
+    }
+
+    private async Task PinAsync()
+    {
+        S.Menu = null;
+        var ok = await S.RunAsync(() => S.Api.PinAsync(S.Topic!.Id, Post.Pinned ? null : Post.Id),
+            Post.Pinned ? "Answer unpinned." : "Pinned as the answer. Add it to the resolution if it settles something.");
+        if (ok) S.FlashPost = Post.Id;
+    }
+
+    private async Task DeleteAsync()
+    {
+        S.Menu = null;
+        await S.RunAsync(() => S.Api.DeletePostAsync(S.Topic!.Id, Post.Id), "Reply deleted.");
+    }
+}

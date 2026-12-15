@@ -1,0 +1,119 @@
+@* One resolution point, read view: tag, text, PIC + due + task for action items, where it came from, who is editing. *@
+@{
+    var p = Point;
+    var (cls, icon, label) = Tag(p.Kind);
+    var live = S.OthersEditing.TryGetValue(p.Id, out var who) && who.Until > DateTime.UtcNow ? who.Name : null;
+    var soon = p.DueDate is { } d && d.Date <= DateTime.Today.AddDays(2) && !S.Solved;
+}
+<li class="hb-pt @(live is not null ? "lock" : "")">
+    <span class="hb-tag @cls"><i data-lucide="@icon" class="s14"></i>@label</span>
+    <div class="hb-pt-body">
+        <HubBody Text="@p.Text" />
+        @if (p.Kind == HubPointKinds.Action || p.Source is not null)
+        {
+            <div class="hb-pt-sub">
+                @if (p.Kind == HubPointKinds.Action)
+                {
+                    @if (p.Pic is { } pic) { <span class="hb-who"><PersonAvatar Name="@pic.Name" Photo="@pic.PhotoUrl" Size="20" Decorative="true" />@pic.Name</span> }
+                    else { <span class="hb-who none">No PIC yet</span> }
+                    @if (p.DueDate is { } due) { <span class="hb-due @(soon ? "soon" : "")"><i data-lucide="calendar" class="s14"></i>Due @HubText.Day(due)</span> }
+                    @if (p.TaskId is { } task)
+                    {
+                        <a class="hb-linkb" href="/projects/@p.ProjectId?task=@task"><i data-lucide="folder-kanban" class="s14"></i>@p.TaskLabel</a>
+                    }
+                    else if (S.IsMember)
+                    {
+                        <span class="hb-rel">
+                            <button type="button" class="hb-linkb @(busy ? "busy" : "")" data-tip="Everyone in the project will see this point’s text" @onclick="CreateTaskAsync" @onclick:stopPropagation="true"><i data-lucide="plus" class="s14"></i>Create task</button>
+                            @if (S.Menu == $"task:{p.Id}")
+                            {
+                                <div class="hb-pop hb-projpop" role="menu" @onclick:stopPropagation="true">
+                                    <div class="hb-pop-t">Create the task in</div>
+                                    <div class="hb-info warn tight"><i data-lucide="eye"></i><span>Everyone in the project will see this point’s text. The topic’s title and replies stay private.</span></div>
+                                    @if (projects is null) { <div class="hb-sub">Loading your projects…</div> }
+                                    else if (projects.Count == 0) { <div class="hb-sub">You aren’t in a project you can add tasks to. Join one in Projects first.</div> }
+                                    else
+                                    {
+                                        @foreach (var pr in projects)
+                                        {
+                                            <button type="button" class="hb-mi" @onclick="() => MakeAsync(pr)"><span class="hb-pdot" style="background:@(pr.Color ?? "#78716c")"></span>@pr.Name</button>
+                                        }
+                                    }
+                                </div>
+                            }
+                        </span>
+                    }
+                }
+                @if (p.Source is { } src)
+                {
+                    <button type="button" class="hb-src" @onclick="() => Jump(p.SourcePostId)"><i data-lucide="@(src == "Pinned answer" ? "pin" : "corner-down-right")" class="s14"></i>@src</button>
+                }
+            </div>
+        }
+        @if (live is not null) { <div class="hb-pt-sub"><span class="hb-live">@live is editing<span class="hb-bar"></span></span></div> }
+    </div>
+    @if (S.CanWrite)
+    {
+        <div class="hb-pt-act">
+            <button type="button" class="hb-iconbtn sm" data-tip="Edit" aria-label="Edit point" @onclick="Edit"><i data-lucide="pencil"></i></button>
+            <span class="hb-rel">
+                <button type="button" class="hb-iconbtn sm" data-tip="More" aria-label="More" @onclick='() => S.Toggle($"pt:{p.Id}")' @onclick:stopPropagation="true"><i data-lucide="ellipsis"></i></button>
+                @if (S.Menu == $"pt:{p.Id}")
+                {
+                    <div class="hb-pop hb-right" role="menu" @onclick:stopPropagation="true">
+                        @if (p.SourcePostId is not null) { <button type="button" class="hb-mi" @onclick="() => Jump(p.SourcePostId)"><i data-lucide="corner-down-right"></i>Show the reply</button> }
+                        <button type="button" class="hb-mi danger" @onclick="RemoveAsync"><i data-lucide="trash-2"></i>Remove point</button>
+                    </div>
+                }
+            </span>
+        </div>
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public HubPointDto Point { get; set; } = default!;
+    private List<HubProjectOptionDto>? projects;
+    private bool busy;
+
+    public static (string Css, string Icon, string Label) Tag(string kind) => kind switch
+    {
+        HubPointKinds.Decision => ("tdec", "gavel", "Decision"),
+        HubPointKinds.Action => ("tact", "square-check", "Action"),
+        _ => ("tnote", "sticky-note", "Note"),
+    };
+
+    private void Edit() { S.NewPointDraft = null; S.EditingPoint = Point.Id; S.Menu = null; S.Notify(); }
+
+    private void Jump(Guid? post) { S.Menu = null; S.FlashPost = post; S.Notify(); }
+
+    private async Task RemoveAsync()
+    {
+        S.Menu = null;
+        await S.RunAsync(() => S.Api.RemovePointAsync(S.Topic!.Id, Point.Id), "Point removed. History can restore it.");
+    }
+
+    /// One click: the project you used last time; the first time, pick one (it's remembered).
+    private async Task CreateTaskAsync()
+    {
+        projects ??= (await S.Api.ProjectsAsync()).Value ?? [];
+        string? last = null;
+        try { last = await S.JS.InvokeAsync<string?>("localStorage.getItem", "hub.taskProject"); } catch { }
+        var remembered = projects.FirstOrDefault(p => p.Id.ToString() == last);
+        if (remembered is not null) { await MakeAsync(remembered); return; }
+        S.Toggle($"task:{Point.Id}");
+    }
+
+    private async Task MakeAsync(HubProjectOptionDto project)
+    {
+        S.Menu = null;
+        busy = true;
+        S.Notify();
+        try { await S.JS.InvokeVoidAsync("localStorage.setItem", "hub.taskProject", project.Id.ToString()); } catch { }
+        var r = await S.Api.CreateTaskAsync(S.Topic!.Id, Point.Id, project.Id);
+        busy = false;
+        if (!r.Ok) { S.Toasts.Show(r.Message ?? "Projects didn't take the task.", ToastKind.Error); S.Notify(); return; }
+        S.Topic = r.Value;
+        S.Toasts.Show(r.Message ?? $"Task created in Projects · {project.Name}. People in that project can see its text.", r.Message is null ? ToastKind.Success : ToastKind.Warning);
+        S.Notify();
+    }
+}

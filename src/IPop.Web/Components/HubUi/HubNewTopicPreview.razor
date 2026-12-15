@@ -1,0 +1,26 @@
+@* Preview in the New topic modal: the opening post as the people in it will see it. *@
+@{
+    var due = Draft.DueDate ?? HubNewTopic.DueFrom(Draft.Due);
+    var images = Uploads.Items.Where(i => i.Kind == "image" && i.Thumb is not null).ToList();
+}
+<div class="hb-ntprev">
+    <div class="hb-meta"><span class="hb-pill new"><span class="d"></span>New</span>
+        <span class="hb-pill kindp"><i data-lucide="@HubText.KindIcon(Draft.Kind)"></i>@HubKinds.Label(Draft.Kind)</span>
+        <span class="hb-pill kindp"><i data-lucide="calendar-clock"></i>@(due is { } d ? $"Answer by {HubText.Day(d)}" : "No date")</span>
+        <span class="hb-pill vis"><i data-lucide="lock"></i>Private · @(Draft.People.Count + 1)</span></div>
+    <div class="hb-prev-t">@(Draft.Title.Length > 0 ? Draft.Title : "Untitled topic")</div>
+    <div class="hb-post"><div class="hb-rail"><PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="40" Decorative="true" /></div>
+        <div class="hb-min"><div class="hb-ph1"><b>@(S.Auth.Me?.Name)</b><span class="hb-dept">@(S.Auth.Me?.Department)</span><span class="hb-t">· now</span></div>
+            <div class="hb-body"><HubBody OwnDraft="true" Text="@HubMentions.ToWire(Draft.Body, [.. Draft.MentionPeople, .. Draft.MentionDepts])" /></div>
+            @if (images.Count > 0)
+            {
+                <div class="hb-grid n@(Math.Min(4, images.Count))">@foreach (var i in images.Take(4)) {<span class="hb-im"><img src="@i.Thumb" alt="@i.Name" /></span>}</div>
+            }
+            @foreach (var f in Uploads.Items.Where(i => i.Kind != "image")) { <div class="hb-fcard small"><span class="hb-th sm"><span class="hb-ext" style="background:@HubText.ExtColor(f.Kind)">@HubText.Ext(f.Name)</span></span><div class="hb-min"><div class="hb-nm">@f.Name</div><div class="hb-sz">@HubText.Size(f.Size)</div></div></div> }
+        </div></div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HubNewTopic.Draft Draft { get; set; } = default!;
+    [Parameter, EditorRequired] public HubUploads Uploads { get; set; } = default!;
+}

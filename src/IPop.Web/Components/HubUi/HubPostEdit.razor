@@ -1,0 +1,38 @@
+@* Editing my own post in place (mentions come back as "@Name" and are kept). Ctrl+Enter saves, Esc cancels. *@
+<div class="hb-edit-post">
+    <textarea id="hb-edit-@Post.Id" rows="3" aria-label="Edit your post" @bind="text" @bind:event="oninput" @onkeydown="OnKeyAsync"></textarea>
+    <div class="hb-edit-row"><span class="hb-kb">Ctrl+Enter to save · Esc to cancel</span><span class="hb-sp"></span>
+        <button type="button" class="hb-btn sm ghost" @onclick="Cancel">Cancel</button>
+        <button type="button" class="hb-btn sm pri @(saving ? "busy" : "")" @onclick="SaveAsync">Save</button></div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
+    private string text = "";
+    private List<HubSegment> picked = [];
+    private bool saving;
+
+    protected override void OnInitialized() => (text, picked) = HubMentions.FromWire(Post.Body);
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first) try { await S.JS.InvokeVoidAsync("ipopHub.focus", $"hb-edit-{Post.Id}", true); } catch { }
+    }
+
+    private async Task OnKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey)) await SaveAsync();
+        else if (e.Key == "Escape") Cancel();
+    }
+
+    private void Cancel() { S.EditingPost = null; S.Notify(); }
+
+    private async Task SaveAsync()
+    {
+        if (saving) return;
+        saving = true;
+        var ok = await S.RunAsync(() => S.Api.EditPostAsync(S.Topic!.Id, Post.Id, HubMentions.ToWire(text, picked)), "Saved. Everyone sees it marked as edited.");
+        saving = false;
+        if (ok) { S.EditingPost = null; S.FlashPost = Post.Id; S.Notify(); }
+    }
+}

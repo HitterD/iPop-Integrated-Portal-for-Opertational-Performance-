@@ -1,0 +1,13 @@
+@inherits ComponentBase
+@* The topic pane while it loads: header, resolution card and two posts shimmer. *@
+<div class="hb-ph" aria-busy="true" aria-label="Loading the topic"><div class="hb-sk" style="width:60%;height:16px"></div><div class="hb-sk" style="width:40%;height:18px;margin-top:8px;border-radius:99px"></div></div>
+<div class="hb-scroll"><div class="hb-col">
+    <div class="hb-sk" style="height:118px;border-radius:16px;margin-top:16px"></div>
+    @for (var i = 0; i < 2; i++)
+    {
+        <div class="hb-post"><span class="hb-sk" style="width:40px;height:40px;border-radius:11px"></span>
+            <div><div class="hb-sk" style="width:45%;height:12px"></div><div class="hb-sk" style="width:96%;height:13px;margin-top:10px"></div>
+                <div class="hb-sk" style="width:88%;height:13px;margin-top:7px"></div><div class="hb-sk" style="width:62%;height:13px;margin-top:7px"></div>
+                <div class="hb-sk" style="width:70%;height:170px;margin-top:12px;border-radius:16px"></div></div></div>
+    }
+</div></div>

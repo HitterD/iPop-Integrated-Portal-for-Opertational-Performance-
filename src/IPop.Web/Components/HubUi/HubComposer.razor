@@ -1,0 +1,66 @@
+@* The composer stuck to the bottom of the topic: "Replying to @name" or a quote, text with @mentions, files (pick,
+   drag anywhere on the topic, or paste), "Ask someone", and Post. Mentioning someone outside the topic asks whether
+   to invite them first; a mention alone never gives access. *@
+@implements IAsyncDisposable
+@{
+    var t = S.Topic!;
+    var ask = askTo is { } a ? S.Person(a) : null;
+}
+<div class="hb-comp">
+    @if (invite.Count > 0)
+    {
+        <div class="hb-pop hb-invprompt" role="alertdialog" aria-label="Invite before posting" @onclick:stopPropagation="true">
+            <PersonAvatar Name="@invite[0].Name" Photo="@invite[0].PhotoUrl" Size="32" Decorative="true" />
+            <div class="hb-grow"><b>Invite @HubText.Names(invite.Select(p => p.Name).ToList()) to this topic?</b>
+                <div class="hb-sub">@(invite.Count == 1 ? $"{HubText.First(invite[0].Name)}{Dept(invite[0])} isn’t in this topic yet, so the mention won’t reach them." : "They aren’t in this topic yet, so the mention won’t reach them.") If you invite them, they can read the whole topic and reply.</div>
+                <div class="hb-row-btns"><button type="button" class="hb-btn sm pri" @onclick="InviteAndPostAsync"><i data-lucide="user-plus" class="s14"></i>Invite and post</button>
+                    <button type="button" class="hb-btn sm ghost" @onclick="() => PostAsync(skipInvite: true)">Post without inviting</button></div></div>
+        </div>
+    }
+    <div class="hb-in">
+        <PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="36" Decorative="true" />
+        <div class="hb-min hb-relb">
+            @if (S.ReplyTo is { } rt)
+            {
+                <div class="hb-rto"><i data-lucide="corner-down-right" class="s14"></i>Replying to <a @onclick="() => { S.FlashPost = rt.Id; S.Notify(); }">@("@" + (rt.Author?.Name ?? "them"))</a>
+                    <button type="button" class="hb-iconbtn x" aria-label="Stop replying" @onclick="() => { S.ReplyTo = null; S.Notify(); }"><i data-lucide="x" class="s14"></i></button></div>
+            }
+            else if (S.Quote is { } qp)
+            {
+                <div class="hb-rto"><i data-lucide="quote" class="s14"></i>Quoting <a>@("@" + (qp.Author?.Name ?? "them"))</a>
+                    <button type="button" class="hb-iconbtn x" aria-label="Remove the quote" @onclick="() => { S.Quote = null; S.Notify(); }"><i data-lucide="x" class="s14"></i></button></div>
+                <div class="hb-qt">@HubText.Clip(HubMentions.Plain(qp.Body), 160)</div>
+            }
+            <textarea id="hb-compose" class="hb-box" rows="1" data-hb-mention placeholder="@(S.ReplyTo is not null ? "Write your reply…" : "Reply to everyone in this topic…")"
+                      aria-label="Your reply" @bind="text" @bind:event="oninput" @bind:after="OnInputAsync" @onkeydown="OnKeyAsync" @onclick="DetectAsync"></textarea>
+            @if (mention is not null)
+            {
+                <HubMentionBox Query="@mention.Value.Query" Inside="t.People" OnPick="PickAsync" />
+            }
+            <HubUploadList Uploads="uploads" />
+            <div class="hb-tools">
+                <button type="button" class="hb-iconbtn" data-tip="Attach files · up to 100 MB each" aria-label="Attach files" @onclick="() => uploads.PickAsync(false)"><i data-lucide="paperclip"></i></button>
+                <button type="button" class="hb-iconbtn" data-tip="Add photos or video" aria-label="Add photos or video" @onclick="() => uploads.PickAsync(true)"><i data-lucide="image-plus"></i></button>
+                <button type="button" class="hb-iconbtn" data-tip="Mention a person or department" aria-label="Mention" @onclick="StartMentionAsync"><i data-lucide="at-sign"></i></button>
+                <span class="hb-rel">
+                    <button type="button" class="hb-askchip @(ask is not null ? "on" : "")" @onclick='() => S.Toggle("ask")' @onclick:stopPropagation="true">
+                        <i data-lucide="circle-help" class="s14"></i>@(ask is null ? "Ask someone" : $"Asking {HubText.First(ask.Name)}")</button>
+                    @if (S.Menu == "ask")
+                    {
+                        <div class="hb-pop hb-up hb-askpop" role="menu" @onclick:stopPropagation="true">
+                            <div class="hb-pop-t">Who must answer?</div><div class="hb-sub hb-pad0">They get a tracked question and reminders after 2 working days.</div>
+                            @foreach (var p in t.People.Where(p => p.Id != S.Me))
+                            {
+                                <button type="button" class="hb-mi @(askTo == p.Id ? "hot" : "")" @onclick="() => { askTo = p.Id; S.CloseMenus(); }"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="22" Decorative="true" />@p.Name<small>@p.Department</small></button>
+                            }
+                            @if (askTo is not null) { <div class="hb-msep"></div><button type="button" class="hb-mi" @onclick="() => { askTo = null; S.CloseMenus(); }"><i data-lucide="x"></i>Nobody</button> }
+                        </div>
+                    }
+                </span>
+                <span class="hb-sp"></span>
+                <span class="hb-kb">Ctrl+Enter</span>
+                <button type="button" class="hb-btn pri @(sending ? "busy" : "")" disabled="@(!CanPost)" @onclick="() => PostAsync(false)">@(uploads.Busy ? "Uploading…" : "Post")</button>
+            </div>
+        </div>
+    </div>
+</div>
