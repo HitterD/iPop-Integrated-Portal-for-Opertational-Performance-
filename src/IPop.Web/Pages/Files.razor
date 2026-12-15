@@ -117,7 +117,7 @@ else
                             <div class="fx-shares">
                                 @if (list is null)
                                 {
-                                    <span class="fx-side-hint">@(st.Css == "on" ? "Loading…" : "Not connected")</span>
+                                    <span class="fx-side-hint">@FileSiteText.ShareHint(st.Css, siteShareErrors.GetValueOrDefault(s.Id))</span>
                                 }
                                 else
                                 {
@@ -243,7 +243,7 @@ else
                         <div class="fx-empty">
                             <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
                             <h2>@loadError</h2>
-                            <p>The NAS didn't answer. It may be busy or offline.</p>
+                            <p>@(loadErrorDetail ?? "The NAS didn't answer. It may be busy or offline.")</p>
                             <button type="button" class="fx-secondary" @onclick="ForceRefresh" @onclick:stopPropagation><i data-lucide="refresh-cw"></i>Try again</button>
                         </div>
                     }

@@ -14,6 +14,12 @@ public sealed class ResilientHandler : DelegatingHandler
 {
     public static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(15);
     public const int MaxRetries = 2;
+
+    /// NAS reads (/api/files…) get one long attempt instead of 15 s × 3 (BIGIS #55 B7): a slow plant link
+    /// (KRW) legitimately needs sign-in + share list beyond 15 s, and the API does not stop its NAS call
+    /// when the browser gives up, so each retry only piled more work on the slow NAS. 90 s stays under
+    /// HttpClient's 100 s default; the API itself answers a dead NAS with a structured 502 well before.
+    public static readonly TimeSpan NasReadTimeout = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan[] Backoff = [TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1200)];
 
     /// Path fragments of GETs that stream files or run long on purpose.
@@ -26,6 +32,16 @@ public sealed class ResilientHandler : DelegatingHandler
 
     /// Test seam: the delay between attempts.
     public Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
+
+    /// A JSON read from the NAS file browser: one attempt, <see cref="NasReadTimeout"/>, never retried.
+    public static bool IsNasRead(HttpRequestMessage request)
+    {
+        if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Head) return false;
+        return PathOf(request).StartsWith("/api/files", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string PathOf(HttpRequestMessage request) =>
+        request.RequestUri is { IsAbsoluteUri: true } u ? u.AbsolutePath : "/" + (request.RequestUri?.OriginalString ?? "").TrimStart('/');
 
     public static bool IsRetryable(HttpRequestMessage request)
     {
@@ -40,6 +56,7 @@ public sealed class ResilientHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (!IsRetryable(request)) return await base.SendAsync(request, ct);
+        if (IsNasRead(request)) return await SendOnceAsync(request, NasReadTimeout, ct);
 
         for (var attempt = 0; ; attempt++)
         {
@@ -60,6 +77,17 @@ public sealed class ResilientHandler : DelegatingHandler
             catch (HttpRequestException) when (!last && !ct.IsCancellationRequested) { }
 
             await Delay(Backoff[Math.Min(attempt, Backoff.Length - 1)], ct);
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(HttpRequestMessage request, TimeSpan limit, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(limit);
+        try { return await base.SendAsync(request, timeout.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{request.RequestUri} did not answer in {limit.TotalSeconds:0} s.");
         }
     }
 

@@ -121,8 +121,9 @@ public partial class Files
         if (site == server || siteShares.GetValueOrDefault(site) is not null) return;
         if (FileStateService.TryGetCachedShares(site, out var cached)) { siteShares[site] = cached; return; }
         if (SiteStatus(site).Css != "on") return;
+        siteShareErrors.Remove(site);   // opening the site again is the retry (B3)
         var list = await Auth.GetAsync<List<string>>($"/api/files/shares?server={site}");
-        if (list is null) return;
+        if (list is null) { await RecordSiteFailureAsync(site); StateHasChanged(); return; }
         siteShares[site] = list;
         FileStateService.SetCachedShares(site, list);
         StateHasChanged();

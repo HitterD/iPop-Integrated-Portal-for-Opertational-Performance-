@@ -32,6 +32,10 @@ public partial class Files
     private bool credAllSites = true, credBusy;
     private Dictionary<string, CredentialStatusDto> siteCreds = new();
     private Dictionary<string, SiteConnectResultDto> lastConnect = new();
+    // BIGIS #55: live per-site status from the API, share-list failures per site, and the cause of a failed load.
+    private Dictionary<string, SiteStatusDto> siteStates = new();
+    private readonly Dictionary<string, string> siteShareErrors = new();
+    private string? loadErrorDetail;
     private List<SynoItemDto> items = [];
     private List<string>? shares;
     private CredentialStatusDto? credential;

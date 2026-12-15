@@ -25,7 +25,7 @@ public partial class Files
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential", new { server = credServer, username = credUser, password = credPass });
-            if (!res.IsSuccessStatusCode) { credError = "Synology rejected the credentials."; return; }
+            if (!res.IsSuccessStatusCode) { credError = await CredentialErrorAsync(res); return; }
             showCred = false; credUser = ""; credPass = "";
             await LoadSiteCredentials();
             if (server != credServer) await SwitchServer(credServer); else await Reload(bypassCache: true);
@@ -39,11 +39,19 @@ public partial class Files
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential/all", new { username = credUser, password = credPass });
+            if ((int)res.StatusCode == 429) { credError = TooManyAttempts; return; }
             var results = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<SiteConnectResultDto>>() : null;
             if (results is null) { credError = "Could not reach iPop, try again."; return; }
             lastConnect = results.ToDictionary(r => r.Server);
             await LoadSiteCredentials();
-            if (results.All(r => r.Status != "connected")) { credError = "No site accepted these credentials."; return; }
+            if (results.All(r => r.Status != "connected"))
+            {
+                // Say why when every site failed for the same reason (all blocked, all expired, …).
+                var codes = results.Select(r => r.Code).Distinct().ToList();
+                credError = codes.Count == 1 && codes[0] is { } only && only != "bad_credentials"
+                    ? FileSiteText.CredentialError(only) : "No site accepted these credentials.";
+                return;
+            }
             credPass = "";
             // Everything connected: close. Partial: keep the drawer open so the per-site list shows
             // which sites still need their own sign-in.
@@ -55,24 +63,41 @@ public partial class Files
 
     private async Task LoadSiteCredentials()
     {
-        var list = await Auth.GetAsync<List<CredentialStatusDto>>("/api/files/credentials");
+        var listTask = Auth.GetAsync<List<CredentialStatusDto>>("/api/files/credentials");
+        var statusTask = LoadSiteStates();
+        var list = await listTask;
         if (list is not null) siteCreds = list.Where(c => c.Server is not null).ToDictionary(c => c.Server!);
+        await statusTask;
     }
 
-    private (string Css, string Text) SiteStatus(string id)
+    /// Live per-site status (BIGIS #55 F): reading it never signs in to a NAS.
+    private async Task LoadSiteStates()
     {
-        if (lastConnect.TryGetValue(id, out var r))
-            return r.Status switch
-            {
-                "connected" => ("on", "Connected"),
-                "rejected" => siteCreds.TryGetValue(id, out var own) && !own.IsInvalid
-                    ? ("on", $"Kept existing sign-in ({own.Username})")
-                    : ("warn", "Rejected, sign in to this site separately"),
-                _ => ("err", "Unreachable right now"),
-            };
-        if (siteCreds.TryGetValue(id, out var c))
-            return c.IsInvalid ? ("warn", "Password no longer accepted") : ("on", $"Signed in as {c.Username}");
-        return ("", "Not connected");
+        var states = await Auth.GetAsync<List<SiteStatusDto>>("/api/files/status");
+        if (states is not null) siteStates = states.ToDictionary(s => s.Server);
+    }
+
+    private (string Css, string Text) SiteStatus(string id) =>
+        FileSiteText.SiteLine(lastConnect.GetValueOrDefault(id), siteCreds.GetValueOrDefault(id), siteStates.GetValueOrDefault(id));
+
+    private const string TooManyAttempts = "Too many sign-in attempts. Wait a few minutes, then try again.";
+
+    private static async Task<string> CredentialErrorAsync(HttpResponseMessage res)
+    {
+        if ((int)res.StatusCode == 429) return TooManyAttempts;
+        FileErrorDto? body = null;
+        try { body = await res.Content.ReadFromJsonAsync<FileErrorDto>(); } catch { /* proxy page, empty body */ }
+        return FileSiteText.CredentialError(body?.Reason);
+    }
+
+    /// After a failed load: refresh this site's live status and keep the cause, so the page can say why
+    /// (B4) and the sidebar stops saying "Loading…" (B3).
+    private async Task<string> RecordSiteFailureAsync(string site)
+    {
+        await LoadSiteStates();
+        var status = siteStates.GetValueOrDefault(site);
+        siteShareErrors[site] = FileSiteText.FailureCode(status) ?? "unreachable";
+        return FileSiteText.LoadErrorDetail(status);
     }
 
     private async Task ClearCredential()
