@@ -1090,24 +1090,28 @@ window.ipop = {
         el.classList.add("drag-over");
       }
     };
-    const onDragLeave = e => {
-      if (!el.contains(e.relatedTarget)) el.classList.remove("drag-over");
-    };
+    // dragenter / dragleave fire for every child the pointer crosses (relatedTarget is null in some browsers),
+    // so the class is held by a counter, and cleared on drop and when the drag ends anywhere.
+    let depth = 0;
+    const isFiles = e => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    const onDragEnter = e => { if (isFiles(e)) depth++; };
+    const onDragLeave = () => { if (--depth <= 0) { depth = 0; el.classList.remove("drag-over"); } };
+    const onDragEnd = () => { depth = 0; el.classList.remove("drag-over"); };
     // Capture phase: the rich-text editor (Jodit) handles drops on its body itself and, with no
     // upload URL, swallows anything that isn't an image ("Need URL for AJAX request"). Take the drop
     // first: images dropped onto the message body stay inline as before, everything else (and images
     // dropped outside the body) becomes an attachment through the same InputFile path as the picker.
     const isImage = f => /^image\//.test(f.type || "");
     const onDrop = e => {
-      const files = e.dataTransfer && e.dataTransfer.files;
+      depth = 0;
       const input = findInput();
-      if (!files || files.length === 0 || !input) return;
+      const split = ipop.mailSplitDrop(e.dataTransfer);
+      if (!input || (!split.files.length && !split.folders.length)) return;
       el.classList.remove("drag-over", "mi-drag-over");
       const inBody = e.target && e.target.closest && e.target.closest(".jodit-wysiwyg, [contenteditable='true']");
-      // A dropped folder arrives as an empty "file": it is refused by name, the rest still attach.
-      const folders = ipop.mailDroppedFolders(e.dataTransfer);
-      ipop._mailRejected = folders.map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
-      const list = Array.from(files).filter(f => !(folders.includes(f.name) && f.size <= 4096 && !f.type));
+      // A dropped folder is refused by name (the browser says it is a directory); the files still attach.
+      ipop._mailRejected = split.folders.map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
+      const list = split.files;
       if (inBody && list.every(isImage)) return; // the editor inserts these inline
       e.preventDefault();
       e.stopPropagation();
@@ -1131,19 +1135,28 @@ window.ipop = {
       }
     };
     el.addEventListener("dragover", onDragOver, true);
+    el.addEventListener("dragenter", onDragEnter);
     el.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragend", onDragEnd);
     el.addEventListener("drop", onDrop, true);
-    el._ipopMailDrop = { onDragOver, onDragLeave, onDrop };
+    el._ipopMailDrop = { onDragOver, onDragEnter, onDragLeave, onDragEnd, onDrop };
     window.ipopMicro && ipopMicro.registerDrop(el, title || "Drop files to attach", hint || "Up to 20 files, 500 MB each");
   },
-  // Names of dropped folders (a directory entry on the drop's items); folders carry no usable File.
-  mailDroppedFolders(dt) {
-    const names = [];
-    for (const it of Array.from((dt && dt.items) || [])) {
-      const entry = it.kind === "file" && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
-      if (entry && entry.isDirectory) names.push(entry.name);
+  // A drop split into real files and folders. A folder is told apart by the browser's own directory entry
+  // (webkitGetAsEntry().isDirectory), never by its size or type, so small files without an extension (LICENSE) stay files.
+  // Without that API every dropped item is treated as a file.
+  mailSplitDrop(dt) {
+    const files = [], folders = [];
+    const items = Array.from((dt && dt.items) || []);
+    if (!items.length || !items.some(i => i.webkitGetAsEntry)) return { files: Array.from((dt && dt.files) || []), folders };
+    for (const it of items) {
+      if (it.kind !== "file") continue;
+      const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      if (entry && entry.isDirectory) { folders.push(entry.name); continue; }
+      const f = it.getAsFile();
+      if (f) files.push(f);
     }
-    return names;
+    return { files, folders };
   },
   // Mail composer: the latest unsaved draft request, sent with keepalive if the tab closes
   // or reloads before the 2 s autosave fires. Called with nulls once it is saved.
@@ -1298,7 +1311,9 @@ window.ipop = {
     if (!el || !el._ipopMailDrop) return;
     const h = el._ipopMailDrop;
     el.removeEventListener("dragover", h.onDragOver, true);
+    el.removeEventListener("dragenter", h.onDragEnter);
     el.removeEventListener("dragleave", h.onDragLeave);
+    window.removeEventListener("dragend", h.onDragEnd);
     el.removeEventListener("drop", h.onDrop, true);
     el.classList.remove("drag-over");
     delete el._ipopMailDrop;

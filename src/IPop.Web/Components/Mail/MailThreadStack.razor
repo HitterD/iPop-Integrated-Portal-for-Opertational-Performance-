@@ -460,7 +460,13 @@
     [JSInvokable]
     public async Task OnPaneDrop()
     {
-        if (quick is not null && CanReply) await quick.OpenForDropAsync();
+        if (quick is not null && CanReply)
+        {
+            try { await quick.OpenForDropAsync(); return; }
+            catch (Exception e) { Console.Error.WriteLine($"mail pane drop failed: {e}"); }
+        }
+        // No reply could be opened: the dropped files must not wait for a later one.
+        try { await JS.InvokeVoidAsync("ipopMailAttach.clearPending"); } catch (JSException) { }
     }
 
     private async Task BindPaneAsync()

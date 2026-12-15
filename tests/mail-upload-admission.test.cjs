@@ -111,3 +111,17 @@ test('every offered file gets a row: refused ones (empty, too big, over the file
   assert.equal(result.errors.length, 4);
   assert.equal(s.helpers._mailRejected.length, 0);
 });
+
+test('a drop is split by the browser directory entry, not by size: a tiny extensionless file stays a file', () => {
+  const s = setup(async () => response(200), () => {});
+  const file = (name, size = 10, type = '') => ({ name, size, type });
+  const item = (f, dir) => ({ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: !!dir, name: f.name }), getAsFile: () => f });
+  const dt = { items: [item(file('LICENSE')), item(file('Makefile', 0)), item(file('Desain UI Mail', 0), true), item(file('a.pdf', 5000, 'application/pdf'))], files: [] };
+  const r = s.helpers.mailSplitDrop(dt);
+  assert.equal(JSON.stringify(r.files.map(f => f.name)), '["LICENSE","Makefile","a.pdf"]');
+  assert.equal(JSON.stringify(r.folders), '["Desain UI Mail"]');
+  // no entry API: everything is a file
+  const plain = s.helpers.mailSplitDrop({ items: [{ kind: 'file' }], files: [file('x.txt')] });
+  assert.equal(JSON.stringify(plain.files.map(f => f.name)), '["x.txt"]');
+  assert.equal(plain.folders.length, 0);
+});

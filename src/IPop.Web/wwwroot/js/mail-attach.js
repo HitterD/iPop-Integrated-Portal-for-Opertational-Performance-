@@ -43,12 +43,13 @@ window.ipopMailAttach = (() => {
         e.preventDefault();
         e.stopPropagation();
         pane.classList.remove("mi-drag-over");
-        const folders = ipop.mailDroppedFolders(e.dataTransfer);
-        const files = [...e.dataTransfer.files].filter(f => !(folders.includes(f.name) && f.size <= 4096 && !f.type));
+        const { files, folders } = ipop.mailSplitDrop(e.dataTransfer);
         const input = pane.querySelector(".mqr-file-input");
         if (input) { deliver(input, files, folders); return; }
         pending = { files, folders };
-        dotnet.invokeMethodAsync("OnPaneDrop").catch(() => { });
+        // If the page cannot open the reply, the files must not wait for some later reply to claim them.
+        dotnet.invokeMethodAsync("OnPaneDrop").catch(() => { pending = null; });
+        setTimeout(() => { pending = null; }, 15000);
       };
       const onOver = e => { if (hasFiles(e)) e.preventDefault(); };
       pane.addEventListener("drop", onDrop, true);
@@ -62,6 +63,7 @@ window.ipopMailAttach = (() => {
       pane.removeEventListener("dragover", pane._ipopPane.onOver, true);
       delete pane._ipopPane;
     },
+    clearPending() { pending = null; },
     // Called after the reply renders: hands over what was dropped while it was closed.
     flushPending() {
       if (!pending) return false;
