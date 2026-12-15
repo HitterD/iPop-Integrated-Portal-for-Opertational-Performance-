@@ -2395,7 +2395,7 @@
     private void ForwardMessage(MailDetail d)
     {
         var subj = d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}";
-        var bodyQuote = $"<br/><br/>——— Forwarded from {System.Net.WebUtility.HtmlEncode(d.SenderName)} ———<br/>{(d.IsHtml ? d.Body : MailAddressing.PlainToHtml(d.Body))}";
+        var bodyQuote = MailForward.Body(d, Auth.Me?.Nik);
         WithComposer(c => c.OpenForward(d, subj, bodyQuote));
     }
 
