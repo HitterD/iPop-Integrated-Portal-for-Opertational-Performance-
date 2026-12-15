@@ -168,10 +168,13 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         }
     }
 
-    public async Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct)
+    public Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct)
+        => UploadAsync(server, sid, dir, filename, content, overwrite: true, ct);
+
+    public async Task UploadAsync(string server, string sid, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)
     {
         var boundary = $"----SynoBoundary{Guid.NewGuid():N}";
-        using var form = new SynologyUploadContent(boundary, dir, filename, content);
+        using var form = new SynologyUploadContent(boundary, dir, filename, content, overwrite);
         var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Upload&version=2&method=upload&_sid={Uri.EscapeDataString(sid)}";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TransferTimeout);
@@ -187,6 +190,23 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
             if (code == 119) throw new SynoException("Session expired", code, sessionExpired: true);
             throw new SynoException($"Synology error {code}", code);
         }
+        // overwrite=false on a taken name: some DSM builds answer success with blSkip instead of 414.
+        if (!overwrite && UploadWasSkipped(json))
+            throw new SynoException("A file with this name already exists", FileExists);
+    }
+
+    /// <summary>DSM's "the destination already exists" code.</summary>
+    public const int FileExists = 414;
+
+    private static bool UploadWasSkipped(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("data", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Object
+                && d.TryGetProperty("blSkip", out var skip) && skip.ValueKind == System.Text.Json.JsonValueKind.True;
+        }
+        catch (System.Text.Json.JsonException) { return false; }
     }
 
     private sealed class SynologyUploadContent : HttpContent
@@ -195,13 +215,15 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         private readonly string _dir;
         private readonly string _filename;
         private readonly Stream _content;
+        private readonly bool _overwrite;
 
-        public SynologyUploadContent(string boundary, string dir, string filename, Stream content)
+        public SynologyUploadContent(string boundary, string dir, string filename, Stream content, bool overwrite)
         {
             _boundary = boundary;
             _dir = dir;
             _filename = filename;
             _content = content;
+            _overwrite = overwrite;
             Headers.TryAddWithoutValidation("Content-Type", $"multipart/form-data; boundary={boundary}");
         }
 
@@ -211,6 +233,27 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         }
 
         protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(Header()), cancellationToken);
+            await _content.CopyToAsync(stream, cancellationToken);
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(Footer()), cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            if (_content.CanSeek)
+            {
+                length = Encoding.UTF8.GetByteCount(Header()) + _content.Length + Encoding.UTF8.GetByteCount(Footer());
+                return true;
+            }
+
+            length = 0;
+            return false;
+        }
+
+        private string Footer() => $"\r\n--{_boundary}--\r\n";
+
+        private string Header()
         {
             var safeFilename = Path.GetFileName(_filename);
             var sb = new StringBuilder();
@@ -224,51 +267,12 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
 
             sb.Append($"--{_boundary}\r\n");
             sb.Append("Content-Disposition: form-data; name=\"overwrite\"\r\n\r\n");
-            sb.Append("true\r\n");
+            sb.Append(_overwrite ? "true\r\n" : "false\r\n");
 
             sb.Append($"--{_boundary}\r\n");
             sb.Append($"Content-Disposition: form-data; name=\"file\"; filename=\"{safeFilename}\"\r\n");
             sb.Append("Content-Type: application/octet-stream\r\n\r\n");
-
-            var headerBytes = Encoding.UTF8.GetBytes(sb.ToString());
-            await stream.WriteAsync(headerBytes, cancellationToken);
-
-            await _content.CopyToAsync(stream, cancellationToken);
-
-            var footerBytes = Encoding.UTF8.GetBytes($"\r\n--{_boundary}--\r\n");
-            await stream.WriteAsync(footerBytes, cancellationToken);
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            if (_content.CanSeek)
-            {
-                var safeFilename = Path.GetFileName(_filename);
-                var sb = new StringBuilder();
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"path\"\r\n\r\n");
-                sb.Append($"{_dir}\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"create_parents\"\r\n\r\n");
-                sb.Append("true\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append("Content-Disposition: form-data; name=\"overwrite\"\r\n\r\n");
-                sb.Append("true\r\n");
-
-                sb.Append($"--{_boundary}\r\n");
-                sb.Append($"Content-Disposition: form-data; name=\"file\"; filename=\"{safeFilename}\"\r\n");
-                sb.Append("Content-Type: application/octet-stream\r\n\r\n");
-
-                var headerLen = Encoding.UTF8.GetByteCount(sb.ToString());
-                var footerLen = Encoding.UTF8.GetByteCount($"\r\n--{_boundary}--\r\n");
-                length = headerLen + _content.Length + footerLen;
-                return true;
-            }
-
-            length = 0;
-            return false;
+            return sb.ToString();
         }
     }
 

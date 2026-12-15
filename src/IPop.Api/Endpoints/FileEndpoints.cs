@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text.Json;
 using IPop.Api.Rbac;
 using IPop.Application.Documents;
@@ -140,7 +139,7 @@ public static class FileEndpoints
 
         g.MapPreview();
 
-        g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
+        g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, FilePlacement placement, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
@@ -153,13 +152,24 @@ public static class FileEndpoints
                 return Results.BadRequest(new { code = "server_path_and_file_required" });
             try
             {
+                // A name that is already taken is never overwritten unless the page says so (audit 62, B-4).
+                var mode = form["conflict"].ToString().ToLowerInvariant() switch
+                {
+                    "replace" => UploadConflict.Replace,
+                    "replace-nobin" => UploadConflict.ReplaceWithoutBin,
+                    "keep" => UploadConflict.KeepBoth,
+                    _ => UploadConflict.Fail,
+                };
                 await using var s = file.OpenReadStream();
-                await svc.UploadAsync(userId.Value, server.Trim(), dir.Trim(), file.FileName, s, ct);
-                await Audit(http, db, "files.upload", $"{server.Trim()}:{dir.Trim()}/{file.FileName}", ct);
+                var stored = await placement.UploadAsync(userId.Value, server.Trim(), dir.Trim(), file.FileName, s, mode, ct);
+                await Audit(http, db, "files.upload", $"{server.Trim()}:{dir.Trim()}/{stored}", ct);
                 await FilesRealtime.PushAsync(realtime, server, [dir]);
-                return Results.Ok();
+                return Results.Ok(new { name = stored });
             }
+            catch (FileConflictException) { return FilePlacementEndpoints.Exists(file.FileName); }
+            catch (FilePlacementException ex) { return FilePlacementEndpoints.Refused(ex); }
             catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) when (ex.Code == HttpSynologyGateway.FileExists) { return FilePlacementEndpoints.Exists(file.FileName); }
             catch (SynoException ex) { return FileErrors.Nas(ex); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadRequestBytes));
 
@@ -221,44 +231,6 @@ public static class FileEndpoints
                     await Audit(http, db, "files.delete", $"{req.Server.Trim()}:{p.Trim()}", ct);
                 }
                 await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir));
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
-            catch (SynoException ex) { return FileErrors.Nas(ex); }
-        });
-
-        // ── Move (Same server) ─────────────────────────────────────────────────
-        g.MapPost("/move", async (MoveFilesRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 } || string.IsNullOrWhiteSpace(req.DestDir))
-                return Results.BadRequest(new { code = "invalid_request", message = "Server, paths, and destination directory are required." });
-
-            try
-            {
-                await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, req.DestDir.Trim(), removeSrc: true, req.Overwrite ?? false, ct);
-                await Audit(http, db, "files.move", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {req.DestDir.Trim()}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Append(req.DestDir));
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
-            catch (SynoException ex) { return FileErrors.Nas(ex); }
-        });
-
-        // ── Copy (Same server) ─────────────────────────────────────────────────
-        g.MapPost("/copy", async (CopyFilesRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 } || string.IsNullOrWhiteSpace(req.DestDir))
-                return Results.BadRequest(new { code = "invalid_request", message = "Server, paths, and destination directory are required." });
-
-            try
-            {
-                await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, req.DestDir.Trim(), removeSrc: false, req.Overwrite ?? false, ct);
-                await Audit(http, db, "files.copy", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {req.DestDir.Trim()}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, [req.DestDir]);
                 return Results.Ok();
             }
             catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
@@ -361,80 +333,7 @@ public static class FileEndpoints
             catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        g.MapPost("/recycle/restore", async (RestoreRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
-                return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
-
-            var dest = string.IsNullOrWhiteSpace(req.DestDir) ? "/" : req.DestDir.Trim();
-            try
-            {
-                if (dest == "/" || string.IsNullOrEmpty(dest))
-                {
-                    var groups = req.Paths.GroupBy(p =>
-                    {
-                        var idx = p.IndexOf("/#recycle", StringComparison.OrdinalIgnoreCase);
-                        return idx > 0 ? p[..idx] : "/";
-                    });
-
-                    foreach (var group in groups)
-                    {
-                        await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), group.ToArray(), group.Key, removeSrc: true, true, ct);
-                    }
-                }
-                else
-                {
-                    await svc.CopyMoveAsync(userId.Value, req.Server.Trim(), req.Paths, dest, removeSrc: true, true, ct);
-                }
-                await Audit(http, db, "files.recycle.restore", $"{req.Server.Trim()}:{string.Join(",", req.Paths)} -> {dest}", ct);
-                // The recycle folders the items left, plus wherever they landed.
-                var restoredInto = dest == "/"
-                    ? req.Paths.Select(p => { var i = p.IndexOf("/#recycle", StringComparison.OrdinalIgnoreCase); return i > 0 ? p[..i] : "/"; })
-                    : [dest];
-                await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Concat(restoredInto));
-                return Results.Ok();
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
-            catch (SynoException ex) { return FileErrors.Nas(ex); }
-        });
-
-        g.MapPost("/recycle/empty", async (EmptyRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(req.Server)) return Results.BadRequest(new { code = "server_required" });
-
-            try
-            {
-                var shares = await svc.ListSharesAsync(userId.Value, req.Server.Trim(), ct);
-                var emptied = new List<string>();
-                var deleted = 0;
-                var failed = 0;
-                foreach (var sh in shares)
-                {
-                    var recyclePath = $"{sh.TrimEnd('/')}/#recycle";
-                    IReadOnlyList<SynoItem> items;
-                    try { items = await svc.ListFolderAsync(userId.Value, req.Server.Trim(), recyclePath, ct); }
-                    catch (SynoException ex) when (!ex.IsAuthFailure) { continue; /* share has no #recycle */ }
-                    foreach (var it in items)
-                    {
-                        try { await svc.DeleteAsync(userId.Value, req.Server.Trim(), it.Path, ct); deleted++; }
-                        catch (SynoException ex) when (!ex.IsAuthFailure) { failed++; }
-                    }
-                    if (items.Count > 0) emptied.Add(recyclePath);
-                }
-                await Audit(http, db, "files.recycle.empty", $"{req.Server.Trim()}:#recycle deleted={deleted} failed={failed}", ct);
-                await FilesRealtime.PushAsync(realtime, req.Server, emptied);
-                // Report a partial failure instead of a false "emptied".
-                if (failed > 0)
-                    return Results.Json(new { code = "recycle_partial", message = $"{failed} item(s) could not be deleted.", deleted, failed }, statusCode: 502);
-                return Results.Ok(new { deleted });
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
-            catch (SynoException ex) { return FileErrors.Nas(ex); }
-        });
+        g.MapFilePlacement();
 
         // ── Storage Info ───────────────────────────────────────────────────────
         g.MapGet("/storage", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -591,55 +490,32 @@ public static class FileEndpoints
             // never sits in API memory, and the total is capped so one request can't fill the disk.
             var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-            var skipped = 0;
-            var added = 0;
-            var tooLarge = false;
+            BulkZip.Outcome outcome;
             try
             {
-                using (var zip = new ZipArchive(tmp, ZipArchiveMode.Create, leaveOpen: true))
-                {
-                    var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var p in req.Paths)
-                    {
-                        if (tmp.Length > MaxBulkDownloadBytes) { tooLarge = true; break; }
-                        try
-                        {
-                            await using var fileStream = await svc.DownloadAsync(userId.Value, req.Server.Trim(), p.Trim(), ct);
-                            // Two files with the same name from different folders must not collide.
-                            var entryName = Path.GetFileName(p.TrimEnd('/'));
-                            for (var n = 2; !names.Add(entryName); n++)
-                                entryName = $"{Path.GetFileNameWithoutExtension(p)} ({n}){Path.GetExtension(p)}";
-                            var entry = zip.CreateEntry(entryName, CompressionLevel.Fastest);
-                            await using var entryStream = entry.Open();
-                            await fileStream.CopyToAsync(entryStream, ct);
-                            added++;
-                        }
-                        catch (SynoException ex) when (ex.IsAuthFailure) { throw; }
-                        catch (Exception ex) when (ex is not OperationCanceledException) { skipped++; }
-                    }
-                }
+                outcome = await BulkZip.BuildAsync(svc, userId.Value, req.Server.Trim(), req.Paths, tmp, MaxBulkDownloadBytes, ct);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure)
+            catch (Exception ex)
             {
                 await tmp.DisposeAsync();
-                return FileErrors.Auth(ex);
-            }
-            catch
-            {
-                await tmp.DisposeAsync();
+                // An item that could not be read fails the download; it is never left out of the zip unnoticed (B-8).
+                if (ex is BulkZipException zipEx) return Results.Json(new { code = "synology_error", message = zipEx.Message }, statusCode: 502);
+                if (ex is SynoException { IsAuthFailure: true } auth) return FileErrors.Auth(auth);
+                if (ex is OperationCanceledException && !ct.IsCancellationRequested)
+                    return Results.Json(new { code = "synology_error", message = "The NAS took too long to send a file. Try fewer files." }, statusCode: 504);
+                if (ex is IOException or HttpRequestException)
+                    return Results.Json(new { code = "synology_error", message = "The connection to the NAS dropped while building the zip. Try again." }, statusCode: 502);
                 throw;
             }
 
-            if (tooLarge || added == 0)
+            if (outcome.TooLarge)
             {
                 await tmp.DisposeAsync();
-                return tooLarge
-                    ? Results.Json(new { code = "zip_too_large", message = $"The selection is larger than {MaxBulkDownloadBytes / (1024 * 1024)} MB. Download fewer files at a time." }, statusCode: 413)
-                    : Results.Json(new { code = "synology_error", message = "None of the selected files could be read." }, statusCode: 502);
+                return Results.Json(new { code = "zip_too_large", message = $"The selection is larger than {MaxBulkDownloadBytes / (1024 * 1024)} MB. Download fewer files at a time." }, statusCode: 413);
             }
 
             tmp.Position = 0;
-            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{added} items, {skipped} skipped", ct);
+            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{outcome.Added} items", ct);
             return Results.File(tmp, "application/zip", $"ipop_{req.Server.Trim()}_{DateTime.UtcNow:yyyyMMdd-HHmm}.zip");
         });
 
@@ -685,11 +561,7 @@ public static class FileEndpoints
     public record RenameFileRequest(string Server, string Path, string Name);
     public record CreateFolderRequest(string Server, string Path, string Name);
     public record DeleteFilesRequest(string Server, string[] Paths);
-    public record MoveFilesRequest(string Server, string[] Paths, string DestDir, bool? Overwrite = null);
-    public record CopyFilesRequest(string Server, string[] Paths, string DestDir, bool? Overwrite = null);
     public record TransferFilesRequest(string SourceServer, string[] Paths, string DestServer, string? DestDir, string Mode);
     public record CreateShareLinkRequest(string Server, string Path, int? ExpiresInDays, string? Password);
-    public record RestoreRecycleRequest(string Server, string[] Paths, string? DestDir);
-    public record EmptyRecycleRequest(string Server);
     public record BulkDownloadRequest(string Server, string[] Paths);
 }

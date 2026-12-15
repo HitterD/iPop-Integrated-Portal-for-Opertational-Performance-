@@ -1,0 +1,119 @@
+@* Name conflict (approved mockup, audit item 62, B-4/B-5): Skip / Replace / Keep both, one at a time, with "do the same for the rest". Closing it stops the whole operation. *@
+@using IPop.Web.Components.Phone.Files
+
+@if (Prompt is { } p)
+{
+    var c = p.Conflict;
+    var (existingNewer, incomingNewer) = ConflictText.Newer(c);
+    var kind = FileKinds.Kind(c.Name, c.Incoming.IsDir);
+    var icon = FileKinds.Icon(c.Name, c.Incoming.IsDir);
+    var merge = ConflictText.IsMerge(c);
+    var rest = ConflictText.CanApplyToRest(p);
+    <FilesDialog Phone="Phone" IsOpen="true" IsOpenChanged="OnOpenChanged" CssClass="cf-dialog"
+                 Title="@(Phone ? ConflictText.SheetTitle(p) : ConflictText.Title(p))" Subtitle="@(Phone ? null : ConflictText.Subtitle(p))">
+        <ChildContent>
+            <div class="p62-cf" role="group" aria-label="Which one to keep">
+                @if (Phone) { <p class="p62-cf-lead">@ConflictText.SheetLead(p)</p> }
+                <div class="p62-cf-row">
+                    <span class="fx-icon fk-@kind"><i data-lucide="@icon"></i></span>
+                    <span><b>@ConflictText.ExistingLabel(p)</b><span>@ConflictText.Meta(c.Existing)</span></span>
+                    @if (existingNewer) { <span class="p62-newer">Newer</span> } else { <span></span> }
+                </div>
+                <div class="p62-cf-row">
+                    <span class="fx-icon fk-@kind"><i data-lucide="@icon"></i></span>
+                    <span><b>@ConflictText.IncomingLabel(p, Phone)</b><span>@ConflictText.Meta(c.Incoming)</span></span>
+                    @if (incomingNewer) { <span class="p62-newer">Newer</span> } else { <span></span> }
+                </div>
+            </div>
+            @if (!Phone)
+            {
+                <ul class="p62-cf-what">
+                    @if (!c.CannotReplace) { <li><b>@(merge ? "Merge" : "Replace")</b><span>@ConflictText.Replace(p)</span></li> }
+                    <li><b>Keep both</b><span>@ConflictText.Keep(p)</span></li>
+                    <li><b>Skip</b><span>@ConflictText.Skip(p)</span></li>
+                </ul>
+            }
+            @if (confirming)
+            {
+                <p class="p62-cf-warn" role="alert"><i data-lucide="triangle-alert"></i><span><b>Replace for good?</b> The old “@c.ExistingName” can't be kept: this share's Recycle Bin could not be confirmed, so it can't be put back.@(applyAll ? " This also applies to the other conflicts." : "")</span></p>
+            }
+            @if (rest)
+            {
+                <label class="p62-all"><input type="checkbox" role="@(Phone ? "switch" : null)" @bind="applyAll" /><span>Do the same for the other conflict@(p.OfTotal - p.Index > 1 ? "s" : "")</span></label>
+            }
+            @if (Phone && !c.CannotReplace)
+            {
+                <p class="p62-cf-note">@(merge ? "Replace merges the folder: you are asked about each file inside." : ConflictText.Replace(p))</p>
+            }
+        </ChildContent>
+        <Footer>
+            @if (Phone)
+            {
+                <div class="p62-cf-stack">
+                    @if (confirming)
+                    {
+                        <button type="button" class="fx-primary p62-danger" @onclick="() => Answer(ConflictChoice.Replace, true)">Replace for good</button>
+                        <button type="button" class="fx-secondary" @onclick="() => confirming = false">Back</button>
+                    }
+                    else
+                    {
+                    <button type="button" class="fx-primary" @onclick="() => Answer(ConflictChoice.KeepBoth)">Keep both</button>
+                    @if (!c.CannotReplace) { <button type="button" class="fx-secondary" @onclick="() => Replace(c)">Replace</button> }
+                    <button type="button" class="fx-secondary" @onclick="() => Answer(ConflictChoice.Skip)">Skip</button>
+                    }
+                    <button type="button" class="p62-linkbtn" @onclick="() => Answer(ConflictChoice.Stop)">@ConflictText.Stop(p.Verb)</button>
+                </div>
+            }
+            else
+            {
+                <div class="p62-cf-foot">
+                    <button type="button" class="p62-linkbtn" @onclick="() => Answer(ConflictChoice.Stop)">@ConflictText.Stop(p.Verb)</button>
+                    @if (confirming)
+                    {
+                        <span class="grp">
+                            <button type="button" class="fx-secondary" @onclick="() => confirming = false">Back</button>
+                            <button type="button" class="fx-primary p62-danger" @onclick="() => Answer(ConflictChoice.Replace, true)">Replace for good</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="grp">
+                            <button type="button" class="fx-secondary" @onclick="() => Answer(ConflictChoice.Skip)">Skip</button>
+                            @if (!c.CannotReplace) { <button type="button" class="fx-secondary" @onclick="() => Replace(c)">@(merge ? "Merge" : "Replace")</button> }
+                            <button type="button" class="fx-primary" @onclick="() => Answer(ConflictChoice.KeepBoth)">Keep both</button>
+                        </span>
+                    }
+                </div>
+            }
+        </Footer>
+    </FilesDialog>
+}
+
+@code {
+    [Parameter] public ConflictPrompt? Prompt { get; set; }
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public EventCallback<ConflictDecision> OnDecision { get; set; }
+
+    private bool applyAll;
+    private ConflictPrompt? shown;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(shown, Prompt)) { shown = Prompt; applyAll = false; confirming = false; } // each question starts unticked
+    }
+
+    private bool confirming;
+
+    private Task Answer(ConflictChoice choice, bool confirmedNoBin = false)
+        => OnDecision.InvokeAsync(new ConflictDecision(choice, applyAll && choice != ConflictChoice.Stop && Prompt is { } p && ConflictText.CanApplyToRest(p), confirmedNoBin));
+
+    /// <summary>Replace asks once more when the old copy cannot be kept (no confirmed Recycle Bin).</summary>
+    private Task Replace(ConflictDto c)
+    {
+        if (c.RecycleBin || ConflictText.IsMerge(c)) return Answer(ConflictChoice.Replace);
+        confirming = true;
+        return Task.CompletedTask;
+    }
+
+    private Task OnOpenChanged(bool open) => open ? Task.CompletedTask : Answer(ConflictChoice.Stop);
+}

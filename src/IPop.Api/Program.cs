@@ -143,6 +143,7 @@ builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(s
 builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: TimeSpan.FromSeconds(2),
     brake: NasBrakeOptions.From(sp.GetRequiredService<IConfiguration>())));   // Files:NasBrake (default 6 per 5 min)
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
+builder.Services.AddScoped<FilePlacement>(); // conflict-safe move/copy/restore/upload (audit item 62, B-4/B-5/B-9)
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
 builder.Services.AddSingleton<IPop.Infrastructure.Files.PreviewCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();
