@@ -176,8 +176,8 @@ public class MailLayoutTests
             .Add(c => c.OnOpenFull, s => full = s));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
 
-        cut.Find("button.mqr-in").Click();
-        var box = cut.Find("#mail-quick-reply");
+        cut.WaitForElement("button.mqr-in").Click();
+        var box = cut.WaitForElement("#mail-quick-reply");
         Assert.NotNull(box.QuerySelector("textarea#mail-quick-reply-text"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Emoji]"));
         Assert.NotNull(box.QuerySelector("button[aria-label=Attach]"));
@@ -185,11 +185,11 @@ public class MailLayoutTests
         Assert.Contains("Jason Kristanto", box.QuerySelector(".mqr-to")!.TextContent);
 
         cut.Find("button.mqr-mode").Click();                       // Reply → Reply all
-        Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent);
-        Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent);
+        cut.WaitForAssertion(() => Assert.Contains("Reply all", cut.Find("button.mqr-mode").TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("Kevin Austin Widjaja", cut.Find(".mqr-to").TextContent));
 
-        cut.Find("textarea#mail-quick-reply-text").Input("Halo Jason");
-        cut.Find("button.mqr-send").Click();
+        cut.WaitForElement("textarea#mail-quick-reply-text").Input("Halo Jason");
+        cut.WaitForElement("button.mqr-send").Click();
         cut.WaitForAssertion(() => Assert.NotNull(sent));
         Assert.Equal(newest.Id, sent!.Target.Id);
         Assert.Equal("Halo Jason", sent.Text);
@@ -197,14 +197,14 @@ public class MailLayoutTests
         Assert.Empty(sent.Attachments);
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("textarea")));   // sent → back to the 40 px box
 
-        cut.Find("button.mqr-in").Click();
-        cut.Find("textarea#mail-quick-reply-text").Input("draft");
-        cut.Find("button.mqr-open").Click();
-        Assert.Equal(newest.Id, full?.Target.Id);
+        cut.WaitForElement("button.mqr-in").Click();
+        cut.WaitForElement("textarea#mail-quick-reply-text").Input("draft");
+        cut.WaitForElement("button.mqr-open").Click();
+        cut.WaitForAssertion(() => Assert.Equal(newest.Id, full?.Target.Id));
         Assert.Equal("draft", full?.Text);
 
-        cut.Find("button.mqr-in").Click();
-        cut.Find("#mail-quick-reply").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForElement("button.mqr-in").Click();
+        cut.WaitForElement("#mail-quick-reply").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("textarea")));
     }
 
