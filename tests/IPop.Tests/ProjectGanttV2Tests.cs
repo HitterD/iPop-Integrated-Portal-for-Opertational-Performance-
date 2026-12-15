@@ -202,9 +202,9 @@ public class ProjectGanttV2Tests
         Assert.Equal(2, cut.FindAll(".pv2g-bar.crit").Count);
         Assert.Contains("WBS", cut.Find(".pv2g-row.h").TextContent);
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Critical")).Click();
-        Assert.Empty(cut.FindAll(".pv2g-bar.crit"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-bar.crit")));
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("WBS")).Click();
-        Assert.DoesNotContain("WBS", cut.Find(".pv2g-row.h").TextContent);
+        cut.WaitForAssertion(() => Assert.DoesNotContain("WBS", cut.Find(".pv2g-row.h").TextContent));
     }
 
     [Fact]
@@ -215,7 +215,7 @@ public class ProjectGanttV2Tests
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
         Assert.Single(cut.FindAll(".pv2g-slack:not(.off)"));
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Slack")).Click();
-        Assert.Empty(cut.FindAll(".pv2g-slack:not(.off)"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-slack:not(.off)")));
     }
 
     [Fact]
@@ -226,7 +226,7 @@ public class ProjectGanttV2Tests
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
         Assert.Empty(cut.FindAll(".pv2g-bar.hid"));
         cut.Find(".pv2g-row.g").Click();
-        Assert.Equal(2, cut.FindAll(".pv2g-bar.hid").Count);
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".pv2g-bar.hid").Count));
         Assert.Contains("col", cut.Find(".pv2g-row.g").ClassList);
     }
 

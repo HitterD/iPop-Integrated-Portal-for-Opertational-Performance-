@@ -256,27 +256,29 @@ public class BookingSheetTests
         Assert.Equal("Move to…", moveBtn.TextContent.Trim());
         Assert.Equal("menu", moveBtn.GetAttribute("aria-haspopup"));
         moveBtn.Click();
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".bs-move-menu [role=menuitemradio]").Count));
         var opts = cut.FindAll(".bs-move-menu [role=menuitemradio]");
         Assert.Equal(["Toraja", "Robusta", "Arabika"], opts.Select(o => o.TextContent.Trim()).ToArray());
         Assert.Equal(["r-toraja", "r-robusta", "r-arabika"], opts.Select(o => o.QuerySelector(".sw")!.ClassList.First(c => c.StartsWith("r-"))).ToArray());
         opts[1].Click();
-        Assert.Empty(cut.FindAll(".bs-move-menu"));
-        Assert.Equal("Move to Robusta", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim());
-        Assert.Contains("on", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.ClassList);
-        Assert.Equal("Book 3 · 1 in Robusta", Primary(cut));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".bs-move-menu")));
+        cut.WaitForAssertion(() => Assert.Equal("Move to Robusta", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim()));
+        cut.WaitForAssertion(() => Assert.Contains("on", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.ClassList));
+        cut.WaitForAssertion(() => Assert.Equal("Book 3 · 1 in Robusta", Primary(cut)));
 
         cut.FindAll(".rp.clashed")[1].QuerySelectorAll(".seg2 button")[1].Click();
-        Assert.Equal("Book 4 · 2 moved", Primary(cut));
+        cut.WaitForAssertion(() => Assert.Equal("Book 4 · 2 moved", Primary(cut)));
 
         // Escape closes the menu without choosing; Skip undoes the move.
         cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.Click();
-        cut.Find(".bs-move-menu").KeyDown("Escape");
-        Assert.Empty(cut.FindAll(".bs-move-menu"));
+        cut.WaitForElement(".bs-move-menu").KeyDown("Escape");
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".bs-move-menu")));
         cut.FindAll(".rp.clashed")[0].QuerySelectorAll(".seg2 button")[0].Click();
-        Assert.Equal("Move to…", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim());
-        Assert.Equal("Book 3 · 1 in Kapal Api", Primary(cut));
+        cut.WaitForAssertion(() => Assert.Equal("Move to…", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim()));
+        cut.WaitForAssertion(() => Assert.Equal("Book 3 · 1 in Kapal Api", Primary(cut)));
 
         cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.Click();
+        cut.WaitForElement(".bs-move-menu");
         cut.FindAll(".bs-move-menu [role=menuitemradio]")[2].Click();
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Single(api.EventBodies));
