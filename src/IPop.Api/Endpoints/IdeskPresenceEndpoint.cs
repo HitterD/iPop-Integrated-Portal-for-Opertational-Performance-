@@ -41,7 +41,11 @@ public static class IdeskPresenceEndpoint
             return (401, new { code = "unauthorized" });
 
         string? email;
-        try { email = JsonDocument.Parse(body).RootElement.TryGetProperty("email", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null; }
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            email = doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("email", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+        }
         catch (JsonException) { email = null; }
         email = email?.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(email) || email.Length > 320) return (400, new { code = "invalid" });
