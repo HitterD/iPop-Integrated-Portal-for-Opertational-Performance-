@@ -89,5 +89,36 @@ window.ipopMailAttach = (() => {
       delete el._ipopMailPaste;
     },
     pastedFiles,
+    // A screenshot pasted into the full editor lands inline; this floating choice lets the person make it an attachment.
+    pasteChoice(img, file, changed) {
+      document.querySelectorAll(".mail-paste-choice").forEach(e => e.remove());
+      const pill = document.createElement("div");
+      pill.className = "mail-paste-choice";
+      pill.setAttribute("role", "group");
+      pill.setAttribute("aria-label", "Pasted image");
+      pill.innerHTML = '<button type="button" class="on" data-act="inline">Inline</button><button type="button" data-act="attach">Make attachment</button>';
+      document.body.appendChild(pill);
+      const place = () => {
+        if (!img.isConnected) { close(); return; }
+        const r = img.getBoundingClientRect();
+        pill.style.left = Math.max(8, Math.min(innerWidth - pill.offsetWidth - 8, r.right - pill.offsetWidth - 8)) + "px";
+        pill.style.top = Math.max(8, Math.min(innerHeight - 48, r.top + 8)) + "px";
+      };
+      const timer = setInterval(place, 250);
+      const close = () => { clearInterval(timer); document.removeEventListener("mousedown", away, true); pill.remove(); };
+      const away = e => { if (!pill.contains(e.target)) close(); };
+      document.addEventListener("mousedown", away, true);
+      setTimeout(close, 12000);
+      pill.addEventListener("click", e => {
+        const act = e.target.closest("button") && e.target.closest("button").dataset.act;
+        if (act === "attach") {
+          const named = pastedFiles({ clipboardData: { items: [{ kind: "file", getAsFile: () => file }], types: [] } });
+          const input = document.querySelector(".outlook-composer .mc-file-input");
+          if (input && deliver(input, named, [])) { img.remove(); if (changed) changed(); }
+        }
+        close();
+      });
+      place();
+    },
   };
 })();

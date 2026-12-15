@@ -81,3 +81,17 @@
 .mlx-read.mi-drop-zone > .mi-drop-ov { inset: 8px; z-index: 60; backdrop-filter: blur(3px); }
 .mlx-read .mi-drop-ov small { display: block; max-width: 360px; margin: 2px auto 0; line-height: 1.4; }
 .mqr-e.mi-drop-zone > .mi-drop-ov { inset: 4px; border-radius: 12px; }
+.mqr-chips .member-picker-input > .lucide, .mqr-chips .member-picker-input > svg { display: none !important; }
+.mqr-e textarea:focus, .mqr-e textarea:focus-visible { outline: 0; box-shadow: none; }
+.mqr-e:focus-within { box-shadow: 0 0 0 1.5px var(--mlx-green), 0 10px 30px -12px rgba(0, 0, 0, .25); }
+.mqr-chips .member-picker-input > :not(input):not(.member-picker-spin) { display: none !important; }
+.mqr-e .mac-list { max-height: 136px; overflow-y: auto; }
+
+/* ---------- pasted screenshot in the full editor: Inline / Make attachment ---------- */
+.mail-paste-choice { position: fixed; z-index: 1500; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--surface, #fff); box-shadow: 0 8px 24px rgba(0, 0, 0, .25), 0 0 0 .5px var(--line, rgba(0, 0, 0, .15)); }
+.mail-paste-choice button { height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.mail-paste-choice button:hover { background: var(--mlx-fill, rgba(118, 118, 128, .12)); }
+.mail-paste-choice button.on { background: var(--mlx-green-soft, rgba(46, 158, 91, .12)); color: var(--mlx-green, #2e9e5b); }
+
+/* The composer is position: fixed; the drop overlay's `.mi-drop-zone { position: relative }` must not undo that. */
+.outlook-composer.mi-drop-zone { position: fixed; }

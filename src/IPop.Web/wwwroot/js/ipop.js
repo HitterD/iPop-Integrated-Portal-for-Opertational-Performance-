@@ -1310,7 +1310,7 @@ window.ipop = {
   // Micro-interaction #14: a shimmering placeholder holds the caret spot while the file is read,
   // then the picture fades in (img.mi-revealed). Capture phase, so it runs before Jodit's own paste.
   // `onDone` lets the host editor sync its value (Jodit does not listen to "input").
-  rteBindImagePaste(el, onDone) {
+  rteBindImagePaste(el, onDone, onPasted) {
     if (!el || el._ipopRtePaste) return;
     const onPaste = e => {
       const items = e.clipboardData && e.clipboardData.items;
@@ -1352,6 +1352,7 @@ window.ipop = {
         if (ph.isConnected) ph.replaceWith(img); else el.appendChild(img);
         el.dispatchEvent(new Event("input", { bubbles: true }));
         if (onDone) onDone();
+        if (onPasted) onPasted(img, file);
       };
       reader.readAsDataURL(file);
     };
@@ -2247,7 +2248,9 @@ window.ipop = {
       const st = { ed, dotNet, range: null, lastState: "", lastValue: "", changeT: 0, stateT: 0 };
       this._eds[id] = st;
       // #14: pasted screenshots show a placeholder, then fade in (size/format still checked on change).
-      ipop.rteBindImagePaste(ed.editor, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } });
+      ipop.rteBindImagePaste(ed.editor, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } },
+        // Inline stays the default; the person may turn the screenshot into an attachment instead.
+        (img, file) => window.ipopMailAttach && ipopMailAttach.pasteChoice(img, file, () => { try { ed.synchronizeValues(); ed.e.fire("change"); } catch { } }));
       // Stored images (drafts, reply/forward quotes) show through blob: URLs in this tab only;
       // every value read from the editor carries the /api/attachments/{id} src again.
       ed.e.on("afterGetValueFromEditor", d => { if (d && typeof d.value === "string") d.value = ipop.mailImages.restoreSrc(d.value); });
