@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using IPop.Application.Files;
 
 namespace IPop.Infrastructure.Files;
 
@@ -42,6 +43,21 @@ public sealed class SynologySessionCache
     public void MarkReachable(string server) => _unreachableUntil.TryRemove(server, out _);
     public bool IsUnreachable(string server, DateTime nowUtc) =>
         _unreachableUntil.TryGetValue(server, out var until) && until > nowUtc;
+
+    // ── Last sign-in outcome per (user, server): the honest per-site status (BIGIS #55) ──
+    private readonly ConcurrentDictionary<(Guid, string), (NasFailure Failure, DateTime AtUtc)> _outcomes = new();
+
+    public void RecordOutcome(Guid userId, string server, NasFailure failure) =>
+        _outcomes[(userId, server)] = (failure, DateTime.UtcNow);
+
+    public bool TryGetOutcome(Guid userId, string server, out NasFailure failure, out DateTime atUtc)
+    {
+        var found = _outcomes.TryGetValue((userId, server), out var o);
+        (failure, atUtc) = (o.Failure, o.AtUtc);
+        return found;
+    }
+
+    public void ForgetOutcome(Guid userId, string server) => _outcomes.TryRemove((userId, server), out _);
 
     /// <summary>One login per (user, server) at a time: the page fires list + storage together.</summary>
     public SemaphoreSlim LockFor(Guid userId, string server) => _locks.GetOrAdd((userId, server), _ => new SemaphoreSlim(1, 1));

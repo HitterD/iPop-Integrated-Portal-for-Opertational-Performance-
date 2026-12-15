@@ -9,10 +9,25 @@ public record SynoSearchPage(IReadOnlyList<SynoItem> Items, int Total, bool Fini
 public class SynoException : Exception
 {
     public int? Code { get; }
+    /// <summary>The user must sign in (again): wrong password, disabled account or nothing stored. Maps to 401.</summary>
     public bool IsAuthFailure { get; }
     public bool IsSessionExpired { get; }
-    public SynoException(string message, int? code = null, bool authFailure = false, bool sessionExpired = false) : base(message)
-    { Code = code; IsAuthFailure = authFailure; IsSessionExpired = sessionExpired; }
+    /// <summary>Why it failed; <see cref="NasFailure.None"/> for plain FileStation errors.</summary>
+    public NasFailure Failure { get; }
+
+    /// <param name="authFailure">A refused DSM sign-in; <paramref name="code"/> picks the <see cref="Failure"/>.</param>
+    /// <param name="failure">Explicit cause; overrides the code mapping.</param>
+    public SynoException(string message, int? code = null, bool authFailure = false, bool sessionExpired = false,
+        NasFailure failure = NasFailure.None) : base(message)
+    {
+        Code = code;
+        IsSessionExpired = sessionExpired;
+        Failure = failure != NasFailure.None ? failure : authFailure ? NasFailures.FromAuthCode(code) : NasFailure.None;
+        IsAuthFailure = Failure.NeedsSignIn();
+    }
+
+    /// <summary>Stable code for the Web client.</summary>
+    public string FailureCode => Failure == NasFailure.None ? "nas_error" : Failure.Code();
 }
 
 public interface ISynologyGateway

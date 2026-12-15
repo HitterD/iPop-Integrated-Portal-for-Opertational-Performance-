@@ -2,12 +2,27 @@ namespace IPop.Application.Files;
 
 public record CredentialDto(string Server, bool HasCredential, bool IsInvalid, string? Username);
 
-/// <summary>Outcome of one site in a sign-in-everywhere attempt. Status: connected | rejected | unreachable.</summary>
-public record SiteConnectResult(string Server, string Status, string? Error);
+/// <summary>
+/// Outcome of one site in a sign-in-everywhere attempt. Status: connected | rejected | unreachable | blocked.
+/// <c>Code</c> is the <see cref="NasFailures.Code"/> of the cause ("ok" when connected).
+/// </summary>
+public record SiteConnectResult(string Server, string Status, string? Error, string Code = "ok");
+
+/// <summary>Result of checking and storing one credential; <c>Code</c> is a <see cref="NasFailures.Code"/>.</summary>
+public record CredentialCheck(bool Ok, string? Error, string Code)
+{
+    public static readonly CredentialCheck Success = new(true, null, "ok");
+}
 
 public interface IFileAccessService
 {
     Task<(bool Ok, string? Error)> SetCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct);
+    /// <summary>Same as <see cref="SetCredentialAsync"/>, with a structured failure code for the client.</summary>
+    async Task<CredentialCheck> CheckCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct)
+    {
+        var (ok, error) = await SetCredentialAsync(userId, server, username, password, ct);
+        return ok ? CredentialCheck.Success : new CredentialCheck(false, error, "nas_error");
+    }
     /// <summary>
     /// Tries one username/password against every plant NAS at once and stores it wherever it is
     /// accepted. A site that rejects it keeps whatever credential it already had.

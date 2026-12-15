@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Files;
 
-public class FileAccessService(
+public partial class FileAccessService(
     IPopDbContext db,
     ISynologyGateway gateway,
     IDataProtectionProvider protector,
@@ -20,27 +20,30 @@ public class FileAccessService(
     private readonly IDataProtector _protector = protector.CreateProtector(Purpose);
     // Singleton in the app; tests that construct the service directly get a private one.
     private readonly SynologySessionCache _sessions = sessions ?? new SynologySessionCache();
+    private SynologyAuth Auth => new(gateway, _sessions, log);
 
     public async Task<(bool Ok, string? Error)> SetCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct)
     {
+        var r = await CheckCredentialAsync(userId, server, username, password, ct);
+        return (r.Ok, r.Error);
+    }
+
+    public async Task<CredentialCheck> CheckCredentialAsync(Guid userId, string server, string username, string password, CancellationToken ct)
+    {
         server = NormalizeServer(server);
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
-            return (false, "Username and password are required.");
+            return new CredentialCheck(false, "Username and password are required.", "missing_fields");
 
         string sid;
-        try { sid = await gateway.AuthAsync(server, username.Trim(), password, ct); }
-        catch (SynoException ex) when (ex.IsAuthFailure)
+        try { sid = await Auth.LoginAsync(server, username.Trim(), password, userId, SynologyAuth.Kind.Interactive, ct); }
+        catch (SynoException ex) when (ex.Failure != NasFailure.None)
         {
-            return (false, "Synology rejected the credentials.");
-        }
-        catch (Exception ex)
-        {
-            log.LogWarning(ex, "Synology auth check failed for user {UserId} server {Server}: {Message}", userId, server, ex.Message);
-            return (false, $"Could not reach the NAS ({ex.GetType().Name}: {ex.Message}).");
+            // The text is ours, never an exception name (B5).
+            return new CredentialCheck(false, ex.Failure.Message(), ex.Failure.Code());
         }
 
         await StoreAsync(userId, server, username, password, sid, ct);
-        return (true, null);
+        return CredentialCheck.Success;
     }
 
     public static readonly string[] PlantServers = ["spj", "krw", "jtb", "smg"];
@@ -48,27 +51,32 @@ public class FileAccessService(
     public async Task<IReadOnlyList<SiteConnectResult>> ConnectAllAsync(Guid userId, string username, string password, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
-            return PlantServers.Select(s => new SiteConnectResult(s, "rejected", "Username and password are required.")).ToList();
+            return PlantServers.Select(s => new SiteConnectResult(s, "rejected", "Username and password are required.", "missing_fields")).ToList();
 
-        // The NAS logins run in parallel (one slow plant link must not hold up the others);
+        // One attempt per NAS, in parallel (one slow plant link must not hold up the others);
         // the DbContext writes afterwards stay sequential.
         var user = username.Trim();
         var attempts = await Task.WhenAll(PlantServers.Select(async server =>
         {
-            try { return (server, sid: (string?)await gateway.AuthAsync(server, user, password, ct), status: "connected", error: (string?)null); }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return (server, sid: (string?)null, status: "rejected", error: (string?)"This NAS rejected the credentials."); }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                log.LogWarning(ex, "Synology connect-all: {Server} unreachable for user {UserId}", server, userId);
-                return (server, sid: (string?)null, status: "unreachable", error: (string?)"Could not reach this NAS.");
-            }
+            try { return (server, sid: (string?)await Auth.LoginAsync(server, user, password, userId, SynologyAuth.Kind.Interactive, ct), failure: NasFailure.None); }
+            catch (SynoException ex) when (ex.Failure != NasFailure.None) { return (server, sid: (string?)null, failure: ex.Failure); }
         }));
 
         foreach (var a in attempts.Where(a => a.sid is not null))
             await StoreAsync(userId, a.server, user, password, a.sid!, ct);
 
-        return attempts.Select(a => new SiteConnectResult(a.server, a.status, a.error)).ToList();
+        return attempts.Select(a => a.failure == NasFailure.None
+            ? new SiteConnectResult(a.server, "connected", null)
+            : new SiteConnectResult(a.server, ConnectStatus(a.failure), a.failure.Message(), a.failure.Code())).ToList();
     }
+
+    /// The coarse status the current UI understands; <see cref="SiteConnectResult.Code"/> carries the cause.
+    private static string ConnectStatus(NasFailure f) => f switch
+    {
+        NasFailure.Unreachable => "unreachable",
+        NasFailure.IpBlocked or NasFailure.Held => "blocked",
+        _ => "rejected",
+    };
 
     private async Task StoreAsync(Guid userId, string server, string username, string password, string sid, CancellationToken ct)
     {
@@ -84,6 +92,7 @@ public class FileAccessService(
             row.Username = username.Trim();
             row.ProtectedPassword = _protector.Protect(password);
             row.IsInvalid = false;
+            row.InvalidatedAt = null;
             row.UpdatedAt = DateTime.UtcNow;
         }
         await db.SaveChangesAsync(ct);
@@ -237,123 +246,30 @@ public class FileAccessService(
     private async Task<string> LoginAsync(Guid userId, string server, CancellationToken ct)
     {
         var row = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct)
-            ?? throw new SynoException("No Synology credential stored", authFailure: true);
+            ?? throw new SynoException("No Synology credential stored", failure: NasFailure.NoCredential);
         if (row.IsInvalid)
-            throw new SynoException("Stored credential is invalid — re-enter it", authFailure: true);
+            throw new SynoException("Stored credential is invalid — re-enter it", failure: NasFailure.BadCredentials);
 
         string password;
         try { password = _protector.Unprotect(row.ProtectedPassword); }
-        catch { throw new SynoException("Could not decrypt stored credential", authFailure: true); }
+        catch { throw new SynoException("Could not decrypt stored credential", failure: NasFailure.NoCredential); }
 
         try
         {
-            var sid = await gateway.AuthAsync(server, row.Username, password, ct);
+            var sid = await Auth.LoginAsync(server, row.Username, password, userId, SynologyAuth.Kind.Stored, ct);
             _sessions.Set(userId, server, sid);
-            _sessions.MarkReachable(server);
             return sid;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or TimeoutException
-            or System.Net.Sockets.SocketException)
+        catch (SynoException ex) when (ex.Failure.InvalidatesCredential())
         {
-            // The NAS did not answer at all (not a refused password): remember it briefly, and report a NAS error
-            // (502) rather than a 500.
-            _sessions.MarkUnreachable(server, DateTime.UtcNow);
-            throw new SynoException($"The file server '{server}' is not reachable right now.");
-        }
-        catch (SynoException ex) when (ex.IsAuthFailure)
-        {
+            // Only a refused password (or disabled account) invalidates the stored row. An IP block, OTP
+            // prompt, expired password or outage leaves it alone (B1).
+            var now = DateTime.UtcNow;
             await db.SynologyCredentials.Where(x => x.UserId == userId && x.Server == server)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsInvalid, true), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsInvalid, true).SetProperty(x => x.InvalidatedAt, now), ct);
             _sessions.Remove(userId, server);
-            throw new SynoException("Stored credential rejected — re-enter it", authFailure: true);
+            throw new SynoException("Stored credential rejected — re-enter it", ex.Code, failure: ex.Failure);
         }
-    }
-
-    // ── Service account ──────────────────────────────────────────────────────
-
-    private string? ServiceUser => cfg["Synology:ServiceAccount:Username"]?.Trim();
-    private string? ServicePass => cfg["Synology:ServiceAccount:Password"];
-
-    public string? ServiceServer
-    {
-        get
-        {
-            var s = cfg["Synology:ServiceAccount:Server"]?.Trim();
-            return string.IsNullOrWhiteSpace(s) ? null : s.ToLowerInvariant();
-        }
-    }
-
-    public bool HasServiceAccount =>
-        !string.IsNullOrWhiteSpace(ServiceUser) &&
-        !string.IsNullOrWhiteSpace(ServicePass) &&
-        !string.IsNullOrWhiteSpace(ServiceServer);
-
-    public Task<Stream> DownloadAsServiceAsync(string path, CancellationToken ct)
-        => WithServiceSid((srv, sid, c) => gateway.DownloadAsync(srv, sid, path, c), ct);
-
-    public Task UploadAsServiceAsync(string dir, string filename, Stream content, CancellationToken ct)
-    {
-        // A session-expired retry must resend from the same place, not from the drained end.
-        var start = content.CanSeek ? content.Position : -1;
-        return WithServiceSid(async (srv, sid, c) =>
-        {
-            if (start >= 0) content.Position = start;
-            await gateway.UploadAsync(srv, sid, dir, filename, content, c);
-            return true;
-        }, ct);
-    }
-
-    public Task DeleteAsServiceAsync(string path, CancellationToken ct)
-        => WithServiceSid(async (srv, sid, c) =>
-        {
-            await gateway.DeleteAsync(srv, sid, path, c);
-            return true;
-        }, ct);
-
-    private async Task<T> WithServiceSid<T>(Func<string, string, CancellationToken, Task<T>> action, CancellationToken ct)
-    {
-        var server = ServiceServer
-            ?? throw new SynoException("No Synology service account configured", authFailure: true);
-
-        var sid = await GetServiceSidAsync(server, ct);
-        try { return await action(server, sid, ct); }
-        catch (SynoException ex) when (ex.IsSessionExpired)
-        {
-            _sessions.ServiceSid = null;
-            var fresh = await GetServiceSidAsync(server, ct);
-            return await action(server, fresh, ct);
-        }
-    }
-
-    private async Task<string> GetServiceSidAsync(string server, CancellationToken ct)
-    {
-        if (_sessions.ServiceSid is { } cached) return cached;
-
-        // One login at a time: a burst of attachment reads on a cold service session would
-        // otherwise open a Synology session per request.
-        await _sessions.ServiceLock.WaitAsync(ct);
-        try
-        {
-            if (_sessions.ServiceSid is { } raced) return raced;
-
-            var user = ServiceUser;
-            var pass = ServicePass;
-            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass))
-                throw new SynoException("Synology service account is not configured", authFailure: true);
-
-            try
-            {
-                var sid = await gateway.AuthAsync(server, user, pass, ct);
-                _sessions.ServiceSid = sid;
-                return sid;
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure)
-            {
-                log.LogError("Synology service account '{User}' rejected by server '{Server}'. Chat attachments cannot be stored on the NAS until this is fixed.", user, server);
-                throw;
-            }
-        }
-        finally { _sessions.ServiceLock.Release(); }
     }
 
     private static string NormalizeServer(string s) => s.Trim().ToLowerInvariant() switch
