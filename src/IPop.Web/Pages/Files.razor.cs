@@ -217,7 +217,8 @@ public partial class Files
         {
             if (FileStateService.TryGetCachedItems(server, currentPath, out var iCached))
             {
-                items = iCached;
+                // First chunk only: Reload (next) fills in the rest, so the first paint is not 5,000 rows.
+                items = iCached.Count > 500 ? iCached.GetRange(0, 500) : iCached;
                 loading = false;
             }
         }
@@ -226,6 +227,9 @@ public partial class Files
     protected override async Task OnInitializedAsync()
     {
         gridView = await JS.InvokeAsync<string?>("localStorage.getItem", ViewKey) == "grid";
+        // After a reload this page can start before the shell has read who is signed in; the last-seen folder and the
+        // saved listings are both kept per account, so wait for it (instant when it is already known).
+        if (Auth.Me is null) { try { await Auth.LoadMeAsync(); } catch { /* signed out: the shell redirects */ } }
 
         // Pulihkan persistent last-seen dari localStorage (jika browser di-refresh / tab baru)
         // A deep link wins over the last-seen folder (and becomes the new last-seen).
@@ -243,7 +247,7 @@ public partial class Files
             }
             if (currentPath != "/" && FileStateService.TryGetCachedItems(server, currentPath, out var iCached))
             {
-                items = iCached;
+                items = iCached.Count > 500 ? iCached.GetRange(0, 500) : iCached;
                 loading = false;
                 StateHasChanged();
             }

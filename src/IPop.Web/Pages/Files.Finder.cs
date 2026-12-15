@@ -66,6 +66,7 @@ public partial class Files
         else if (IsRoot) q = (shares ?? []).Select(sh => new Row(server, new SynoItemDto(ShareName(sh), sh, true, 0, 0)));
         else q = BinFilter(items).Select(i => new Row(server, i));
 
+        q = q.DistinctBy(r => r.Key);   // never two rows with one key: Blazor refuses to render siblings that share a @key
         var term = search.Trim();
         if (term.Length > 0) q = q.Where(r => r.Item.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
         if (SearchMode) q = q.Concat(searchHits).DistinctBy(r => r.Key);

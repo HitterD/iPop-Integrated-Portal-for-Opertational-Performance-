@@ -458,6 +458,11 @@ builder.Services.AddHostedService(sp => new IPop.Infrastructure.Files.LocalToNas
 builder.Services.AddHostedService<IPop.Infrastructure.Notifications.NotificationLinkBackfill>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationWorker>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationRetentionWorker>();
+// Files audit rows are queued by the endpoints and saved in batches, off the folder-open path (audit item 62, F-3).
+builder.Services.AddSingleton<IPop.Infrastructure.Files.FileAuditQueue>();
+builder.Services.AddSingleton<IPop.Api.Endpoints.BulkZipStore>();
+builder.Services.AddHostedService<IPop.Api.Endpoints.BulkZipSweeper>();
+builder.Services.AddHostedService<IPop.Infrastructure.Files.FileAuditWriter>();
 
 // Pairing perangkat SJA Notifier lewat NIK (Sja:AppSecret wajib di user-secrets/env).
 builder.Services.AddHttpClient<ISjaGateway, HttpSjaGateway>();

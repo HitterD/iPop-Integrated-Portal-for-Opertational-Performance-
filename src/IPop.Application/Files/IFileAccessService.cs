@@ -39,6 +39,9 @@ public interface IFileAccessService
     Task ClearCredentialAsync(Guid userId, string server, CancellationToken ct);
     Task<IReadOnlyList<string>> ListSharesAsync(Guid userId, string server, CancellationToken ct);
     Task<IReadOnlyList<SynoItem>> ListFolderAsync(Guid userId, string server, string path, CancellationToken ct);
+    /// <summary>One page of a folder (DSM offset/limit). The default lists in full and slices; the real service pages on the NAS.</summary>
+    async Task<SynoListPage> ListFolderPageAsync(Guid userId, string server, string path, int offset, int limit, CancellationToken ct)
+        => SynoListPage.Slice(await ListFolderAsync(userId, server, path, ct), offset, limit);
     Task<Stream> DownloadAsync(Guid userId, string server, string path, CancellationToken ct);
     Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct);
     /// <summary>Upload with an explicit overwrite choice; <c>false</c> throws <see cref="SynoException"/> (Code 414) when the name is taken.</summary>
