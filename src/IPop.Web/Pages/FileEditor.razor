@@ -132,6 +132,26 @@
         catch { return null; }
     }
 
+    private static async Task<string?> ReadBodyAsync(HttpResponseMessage res)
+    {
+        try { return await res.Content.ReadAsStringAsync(); } catch { return null; }
+    }
+
+    /// What to tell the user when /api/onlyoffice/config does not return a config: the API's own message when it
+    /// sent one, otherwise a generic line with the HTTP status.
+    internal static string ConfigError(int status, string? body)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(body) &&
+                System.Text.Json.JsonDocument.Parse(body).RootElement is { ValueKind: System.Text.Json.JsonValueKind.Object } json &&
+                json.TryGetProperty("message", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(m.GetString()))
+                return m.GetString()!;
+        }
+        catch (System.Text.Json.JsonException) { }
+        return $"Failed to initialize editor (HTTP {status}). Please ensure Synology account is connected.";
+    }
+
     private async Task LoadEditorConfig()
     {
         isConnecting = true;
@@ -144,6 +164,15 @@
             var cleanPath = PathParam?.Trim() ?? "";
 
             var res = await Auth.SendAsync(HttpMethod.Get, ConfigUrl(cleanServer, cleanPath));
+            if (!res.IsSuccessStatusCode)
+            {
+                // The API says why (not set up, no access, Synology account not connected): show that, not a docserver guess.
+                errorMessage = ConfigError((int)res.StatusCode, await ReadBodyAsync(res));
+                isConnecting = false;
+                StateHasChanged();
+                await JS.InvokeVoidAsync("ipop.icons");
+                return;
+            }
             var configJson = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
             var serverUrl = configJson.TryGetProperty("serverUrl", out var s) ? s.GetString() ?? "http://localhost:8088" : "http://localhost:8088";
 

@@ -18,8 +18,14 @@ public static class ExcelPreviewFixer
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/package/2006/relationships";
 
     /// <summary>What Excel stored for one sheet that Radzen does not read.</summary>
+    /// <c>Cached</c> values: a string is literal text (never re-typed as a number, date or boolean), anything else is
+    /// stored as it is. <c>DefaultRowsHidden</c> is <c>sheetFormatPr zeroHeight</c>: only <c>VisibleRows</c> show.
     public sealed record SheetFacts(string Name, bool Visible, HashSet<int> HiddenRows,
-        List<(int First, int Last)> HiddenColumns, List<(int Row, int Column, object Value)> Cached);
+        List<(int First, int Last)> HiddenColumns, List<(int Row, int Column, object Value)> Cached)
+    {
+        public bool DefaultRowsHidden { get; set; }
+        public HashSet<int> VisibleRows { get; } = [];
+    }
 
     /// <summary>The package to hand to Radzen, plus the facts <see cref="Apply"/> needs afterwards.</summary>
     public sealed record Prepared(byte[] Bytes, IReadOnlyList<SheetFacts> Sheets, string? ActiveSheet);
@@ -48,6 +54,11 @@ public static class ExcelPreviewFixer
         }
         var active = (int?)workbook.Descendants(ns + "workbookView").FirstOrDefault()?.Attribute("activeTab") ?? 0;
 
+        // One <t> per <si> first: the sheets need the text of shared strings that Radzen would re-type.
+        var sharedEntry = input.GetEntry("xl/sharedStrings.xml");
+        var sharedDoc = sharedEntry is null ? null : Flatten(sharedEntry);
+        var shared = sharedDoc?.Root!.Elements(sharedDoc.Root.Name.Namespace + "si").Select(si => si.Value).ToList() ?? [];
+
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -55,8 +66,8 @@ public static class ExcelPreviewFixer
             {
                 var target = zip.CreateEntry(entry.FullName, entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? CompressionLevel.Fastest : CompressionLevel.NoCompression);
                 using var dest = target.Open();
-                if (entry.FullName == "xl/sharedStrings.xml") Flatten(entry).Save(dest);
-                else if (sheetEntries.TryGetValue(entry.FullName, out var facts)) Strip(entry, facts).Save(dest);
+                if (sharedDoc is not null && entry.FullName == "xl/sharedStrings.xml") sharedDoc.Save(dest);
+                else if (sheetEntries.TryGetValue(entry.FullName, out var facts)) Strip(entry, facts, shared).Save(dest);
                 else { using var src = entry.Open(); src.CopyTo(dest); }
             }
         }
@@ -89,11 +100,18 @@ public static class ExcelPreviewFixer
     {
         ws.Rows.BeginUpdate();
         ws.Columns.BeginUpdate();
+        if (facts.DefaultRowsHidden)
+            for (var r = 0; r < ws.RowCount; r++) if (!facts.VisibleRows.Contains(r)) ws.Rows.Hide(r);
         foreach (var r in facts.HiddenRows) if (r < ws.RowCount) ws.Rows.Hide(r);
         foreach (var (first, last) in facts.HiddenColumns)
             for (var c = first; c <= last && c < ws.ColumnCount; c++) ws.Columns.Hide(c);
         foreach (var (row, column, value) in facts.Cached)
-            if (row < ws.RowCount && column < ws.ColumnCount) ws.Cells[row, column].Value = value;
+        {
+            if (row >= ws.RowCount || column >= ws.ColumnCount) continue;
+            // Text goes in through the apostrophe path: "0012", "3/4" or "TRUE" must not turn into a number, date or boolean.
+            if (value is string text) ws.Cells[row, column].SetValue("'" + text);
+            else ws.Cells[row, column].Value = value;
+        }
         ws.Rows.EndUpdate();
         ws.Columns.EndUpdate();
     }
@@ -131,26 +149,51 @@ public static class ExcelPreviewFixer
         return doc;
     }
 
-    /// <summary>Reads hidden rows/columns and cached formula results into <paramref name="facts"/>, then drops the formulas.</summary>
-    private static XDocument Strip(ZipArchiveEntry entry, SheetFacts facts)
+    /// <summary>
+    /// Reads hidden rows/columns and cached formula results into <paramref name="facts"/>, drops the formulas, and
+    /// turns inline strings into plain cached strings (Radzen skips a cell without <c>&lt;v&gt;</c>, style and all).
+    /// </summary>
+    private static XDocument Strip(ZipArchiveEntry entry, SheetFacts facts, List<string> shared)
     {
         using var s = entry.Open();
         var doc = XDocument.Load(s);
         var ns = doc.Root!.Name.Namespace;
+        facts.DefaultRowsHidden = (string?)doc.Descendants(ns + "sheetFormatPr").FirstOrDefault()?.Attribute("zeroHeight") is "1" or "true";
+        var rowIndex = -1;
         foreach (var row in doc.Descendants(ns + "row"))
         {
-            if ((string?)row.Attribute("hidden") is "1" or "true" && (int?)row.Attribute("r") is { } rn) facts.HiddenRows.Add(rn - 1);
+            rowIndex = (int?)row.Attribute("r") is { } rn ? rn - 1 : rowIndex + 1;
+            if ((string?)row.Attribute("hidden") is "1" or "true") facts.HiddenRows.Add(rowIndex);
+            else facts.VisibleRows.Add(rowIndex);
             foreach (var cell in row.Elements(ns + "c"))
             {
-                if (cell.Element(ns + "f") is not { } f) continue;
-                f.Remove();
-                if (cell.Element(ns + "v") is not { } v || (string?)cell.Attribute("r") is not { } address) continue;
-                var at = CellRef.Parse(address);
                 var type = (string?)cell.Attribute("t") ?? "n";
+                var hasFormula = cell.Element(ns + "f") is not null;
+                cell.Element(ns + "f")?.Remove();
+                if ((string?)cell.Attribute("r") is not { } address) continue;
+                var at = CellRef.Parse(address);
+                if (type == "inlineStr")
+                {
+                    var text = InlineText(cell.Element(ns + "is"), ns);
+                    cell.Element(ns + "is")?.Remove();
+                    cell.Element(ns + "v")?.Remove();
+                    cell.Add(new XElement(ns + "v", text));
+                    cell.SetAttributeValue("t", "str");
+                    facts.Cached.Add((at.Row, at.Column, text));
+                    continue;
+                }
+                if (cell.Element(ns + "v") is not { } v) continue;
+                if (!hasFormula)
+                {
+                    // Radzen re-types shared strings that look like numbers, dates or booleans; keep them text.
+                    if (type == "s" && int.TryParse(v.Value, out var si) && si >= 0 && si < shared.Count && LooksTypable(shared[si]))
+                        facts.Cached.Add((at.Row, at.Column, shared[si]));
+                    continue;
+                }
                 object value = type switch
                 {
                     "b" => v.Value == "1",
-                    "str" or "e" or "inlineStr" => v.Value,
+                    "str" or "e" => v.Value,
                     _ => double.TryParse(v.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : v.Value,
                 };
                 facts.Cached.Add((at.Row, at.Column, value));
@@ -164,6 +207,16 @@ public static class ExcelPreviewFixer
         }
         return doc;
     }
+
+    /// <summary>Text of an <c>&lt;is&gt;</c> element: plain <c>&lt;t&gt;</c> and rich-text runs, never phonetic runs.</summary>
+    private static string InlineText(XElement? inline, XNamespace ns)
+        => inline is null ? "" : string.Concat(inline.Elements(ns + "t").Concat(inline.Elements(ns + "r").Elements(ns + "t")).Select(t => t.Value));
+
+    /// <summary>Over-approximation of "Radzen would turn this string into a number, date or boolean".</summary>
+    private static bool LooksTypable(string text)
+        => text.AsSpan().IndexOfAnyInRange('0', '9') >= 0
+           || text.Equals("true", StringComparison.OrdinalIgnoreCase) || text.Equals("false", StringComparison.OrdinalIgnoreCase)
+           || text.Equals("nan", StringComparison.OrdinalIgnoreCase) || text.Equals("infinity", StringComparison.OrdinalIgnoreCase);
 
     private static XDocument? Load(ZipArchive zip, string name)
     {

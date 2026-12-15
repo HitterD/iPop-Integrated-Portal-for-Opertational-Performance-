@@ -60,13 +60,32 @@
     return { cells, horizon };
   }
 
+  function spill(el, extra) {
+    el.dataset.spill = '1';
+    el.style.overflow = 'visible';
+    el.style.zIndex = '1';
+    el.style.clipPath = 'inset(0 ' + (-extra) + 'px 0 0)';
+  }
+
+  /** Back to what Radzen wrote: it clips every non-wrapped cell with overflow:hidden. */
+  function unspill(el) {
+    delete el.dataset.spill;
+    el.style.overflow = 'hidden';
+    el.style.zIndex = '';
+    el.style.clipPath = '';
+  }
+
+  /**
+   * One full pass. Radzen reuses its cell elements while scrolling (a different row/column in the same element)
+   * and rewrites their style, so nothing is remembered between passes: every cell is judged again, spilled or not
+   * (a spilled cell's text also blocks the cell to its left), and only cells that no longer qualify are reset.
+   */
   function apply(host) {
     const { cells, horizon } = measure(host);
-    for (const [c, extra] of planSpill(cells.filter((x) => !x.el.dataset.spill), horizon)) {
-      c.el.dataset.spill = '1';
-      c.el.style.overflow = 'visible';
-      c.el.style.zIndex = '1';
-      c.el.style.clipPath = 'inset(0 ' + (-extra) + 'px 0 0)';
+    const plan = planSpill(cells, horizon);
+    for (const c of cells) {
+      if (plan.has(c)) spill(c.el, plan.get(c));
+      else if (c.el.dataset.spill) unspill(c.el);
     }
   }
 
@@ -79,14 +98,15 @@
       queued = false;
       if (!host.isConnected) { obs.disconnect(); return; }
       apply(host);
+      obs.takeRecords();   // our own style writes must not schedule another pass
     };
-    // Only child additions: our own style edits must not retrigger the pass.
+    // New cells, reused cells (position/text/style rewritten by Blazor while scrolling).
     const obs = new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(run); } });
-    obs.observe(host, { childList: true, subtree: true });
+    obs.observe(host, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style', 'data-row', 'data-column'] });
     requestAnimationFrame(run);
   }
 
-  const api = { planSpill, alignOf, attach };
+  const api = { planSpill, alignOf, apply, attach };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root && root.ipop) root.ipop.excelOverflow = api;
 })(typeof window !== 'undefined' ? window : globalThis);
