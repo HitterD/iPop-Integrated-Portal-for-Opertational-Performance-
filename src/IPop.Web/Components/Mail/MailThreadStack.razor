@@ -215,7 +215,7 @@
         bodies.Clear();
         menuFor = null;
         reportedNewest = null;
-        ResetQuickReply(keepText: false);
+        await SwitchQuickReplyDraftAsync(openedId);
         threadKey = Guid.Empty;
         pagesLoaded = 0;
         totalCount = 0;
@@ -499,6 +499,7 @@
         try { qrText = await JS.InvokeAsync<string>("ipop.emojiInsert", "mail-quick-reply-text", emoji) ?? (qrText + emoji); }
         catch (JSException) { qrText += emoji; }
         qrEmoji = false;
+        await OnQuickTextChanged();
     }
 
     private async Task CloseQuickEmoji()
@@ -562,7 +563,10 @@
         try
         {
             if (await QuickSend(Start()))
+            {
                 ResetQuickReply(keepText: false);
+                await ForgetQuickDraftAsync();
+            }
         }
         finally { qrSending = false; }
         StateHasChanged();
@@ -572,6 +576,7 @@
     {
         var s = Start();
         ResetQuickReply(keepText: false);
+        await ForgetQuickDraftAsync();
         await OnOpenFull.InvokeAsync(s);
     }
 
@@ -584,7 +589,7 @@
                 <div class="mqr-c">
                     <button type="button" class="mqr-in" aria-label="Reply to @to" @onclick="() => OpenQuickReplyAsync(null, false)">
                         <i data-lucide="reply"></i><span class="mqr-ph">Reply to @MailAddressing.ReplyToLabel(Newest, MyNik, false)…</span>
-                        @if (qrText.Length > 0) { <span class="mqr-draft">Draft</span> }
+                        @if (qrText.Length > 0 || qrAtts.Count > 0) { <span class="mqr-draft">Draft</span> }
                         <kbd class="mqr-k">R</kbd>
                     </button>
                 </div>
@@ -606,7 +611,7 @@
                             <button type="button" class="mqr-x" title="Close (Esc)" aria-label="Close quick reply" @onclick="CollapseQuick"><i data-lucide="x"></i></button>
                         </div>
                         <textarea id="mail-quick-reply-text" rows="3" placeholder="Write a reply…" aria-label="Reply text" spellcheck="true"
-                                  @bind="qrText" @bind:event="oninput"></textarea>
+                                  @bind="qrText" @bind:event="oninput" @bind:after="OnQuickTextChanged"></textarea>
                         @if (qrAtts.Count > 0 || qrUploading)
                         {
                             <div class="mqr-atts">
