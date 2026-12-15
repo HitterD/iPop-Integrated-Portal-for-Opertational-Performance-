@@ -1,0 +1,124 @@
+/* BIGIS #55: honest NAS sign-in status in Files (approved mockup, 2026-12-15). Builds only on existing
+   iPop tokens (--success/--warn/--danger, --tray, --line) and the real Files classes (fx-*, files-site-*). */
+
+/* ---------- shared state tones ---------- */
+.st-on   { --st: var(--success); --st-soft: var(--success-soft); }
+.st-warn { --st: var(--warn);    --st-soft: var(--warn-soft); }
+.st-err  { --st: var(--danger);  --st-soft: var(--danger-soft); }
+.st-wait { --st: var(--ink-3);   --st-soft: var(--tray); }
+.st-off  { --st: var(--ink-3);   --st-soft: var(--tray); }
+@keyframes nas-spin { to { transform: rotate(360deg); } }
+.nas-spin { animation: nas-spin 1s linear infinite; }
+
+/* ---------- Connect dialog: sized to its content, no empty gap ---------- */
+.drawer.nas-fit { bottom: auto; max-height: 100vh; }
+.drawer.nas-fit .tray { height: auto; max-height: calc(100vh - 32px); }
+.drawer.nas-fit .core { flex: 0 1 auto; }
+.nas-cred-body { padding: 16px 20px 6px; overflow: auto; }
+.nas-cred-foot { padding: 12px 20px 16px; border-top: 1px solid var(--line-soft); display: flex; gap: 8px; align-items: center; }
+.nas-cred-foot .btn { flex: 1; margin: 0; }
+.nas-cred-foot .btn:disabled { opacity: .55; cursor: default; }
+.nas-cred-foot .nas-ghost { width: auto; margin: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 0 16px; height: 44px; font: inherit; font-weight: 600; font-size: 13.5px; cursor: pointer; }
+
+.nas-summary { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: 13px; font-size: 13px; line-height: 1.45; margin-bottom: 14px; background: var(--st-soft); color: var(--ink); }
+.nas-summary .lucide { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--st); }
+.nas-summary b { font-weight: 600; }
+
+.nas-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 10px; }
+.nas-tabs .admin-tab { padding: 6px 11px; font-size: 12.5px; gap: 6px; }
+.nas-tabs .admin-tab i.d { width: 7px; height: 7px; border-radius: 50%; background: var(--st); flex: none; }
+
+.files-site-status.nas { gap: 2px; margin: 0 0 14px; padding: 4px; }
+.files-site-status.nas .files-site-row { display: grid; grid-template-columns: 28px 40px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 8px; border-radius: 9px; cursor: pointer; }
+.files-site-status.nas .files-site-row:hover { background: var(--surface); }
+.files-site-status.nas .files-site-row.sel { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.nas-ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--st-soft); color: var(--st); }
+.nas-ic .lucide { width: 15px; height: 15px; }
+.files-site-status.nas .files-site-row strong { width: auto; font-size: 13px; }
+.nas-txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nas-txt b { font-size: 12.5px; font-weight: 600; color: var(--st); }
+.st-on .nas-txt b, .st-wait .nas-txt b, .st-off .nas-txt b { color: var(--ink); }
+.nas-txt span { font-size: 11.5px; color: var(--ink-3); line-height: 1.4; }
+.nas-act { height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.nas-act:hover { background: var(--tray); }
+.nas-act .lucide { width: 13px; height: 13px; }
+.nas-act.pri { background: var(--accent); border-color: var(--accent); color: #fff; }
+[data-theme="dark"] .nas-act.pri { color: #0e0d0b; }
+
+.nas-form-h { font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin: 4px 0 10px; }
+.nas-hint { display: block; margin-top: 6px; font-size: 11.5px; line-height: 1.45; color: var(--ink-3); font-weight: 400; }
+.nas-hint code { font: 600 11.5px/1 ui-monospace, Consolas, monospace; color: var(--ink-2); background: var(--tray); padding: 1px 5px; border-radius: 5px; }
+.drawer .field { margin-bottom: 12px; }
+.drawer .field label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 7px; color: var(--ink-2); }
+.drawer .field input { width: 100%; box-sizing: border-box; height: 42px; padding: 0 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.drawer .field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.nas-note { display: flex; gap: 9px; padding: 10px 12px; border-radius: 12px; background: var(--tray); color: var(--ink-2); font-size: 12px; line-height: 1.45; margin-top: 2px; }
+.nas-note .lucide { width: 14px; height: 14px; flex: none; margin-top: 1px; color: var(--ink-3); }
+.nas-result { margin-top: 12px; }
+.nas-result ul { margin: 4px 0 0; padding-left: 18px; }
+.nas-result li { margin: 2px 0; }
+.nas-allgood { display: flex; flex-direction: column; gap: 8px; }
+.nas-linkbtn { border: 0; background: none; padding: 0; color: var(--accent-ink); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; text-align: left; }
+[data-theme="dark"] .nas-linkbtn { color: var(--accent); }
+
+/* ---------- Files sidebar: honest per-site state ---------- */
+.fx-dot.wait { background: transparent; opacity: 1; border: 1.5px solid var(--ink-3); border-top-color: transparent; width: 8px; height: 8px; box-sizing: border-box; animation: nas-spin 1s linear infinite; }
+.nas-side-state { display: flex; flex-direction: column; gap: 3px; margin: 1px 4px 6px 24px; padding: 7px 9px 8px; border-radius: 8px; background: var(--st-soft); font-size: 11.5px; line-height: 1.4; color: var(--ink-2); }
+.nas-side-state b { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--st); }
+.st-wait.nas-side-state b { color: var(--ink-2); }
+.nas-side-state b .lucide { width: 13px; height: 13px; }
+.nas-side-state .nas-linkbtn { font-size: 12px; margin-top: 2px; color: var(--fx-sel); }
+.nas-side-state .nas-linkbtn .lucide { width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
+.fx-site-main .nas-sub { font-size: 11px; color: var(--ink-3); flex: none; }
+.fx-connect .nas-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; box-sizing: border-box; }
+.fx-connect.nas-attn { color: var(--ink); font-weight: 600; }
+
+/* ---------- Files centre: name the cause and the right action ---------- */
+.fx-empty-art.err { color: var(--danger); background: var(--danger-soft); }
+.fx-empty-art.warn { background: var(--warn-soft); }
+.fx-empty-art.wait { color: var(--ink-3); }
+.fx-empty .nas-meta { font-size: 11.5px; color: var(--ink-3); margin-top: 10px; }
+.fx-empty p.nas-why { max-width: 430px; }
+.fx-empty .nas-steps { margin: 0 0 12px; padding: 10px 14px 10px 30px; max-width: 400px; text-align: left; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; background: var(--tray); border-radius: 10px; }
+
+/* ---------- Phone ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .nas-m-state { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--st); }
+  .st-on .nas-m-state, .st-wait .nas-m-state { color: var(--ink-3); font-weight: 500; }
+  .nas-m-state .lucide { width: 13px; height: 13px; }
+  .m-files-place .nas-m-why { display: block; font-size: 12px; color: var(--ink-3); margin-top: 3px; line-height: 1.4; font-weight: 400; }
+  .m-files-place .nas-m-act { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; background: var(--st-soft); color: var(--st); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; }
+  .m-files-place.st-on .nas-m-act { display: none; }
+  .nas-m-sheet { padding: 4px 16px 24px; }
+  .nas-m-sheet .files-site-status.nas .files-site-row { grid-template-columns: 28px 38px minmax(0, 1fr); }
+  .nas-m-sheet .files-site-status.nas .nas-act { grid-column: 3; justify-self: start; margin-top: 4px; }
+  .nas-m-sheet label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 12px 0 6px; }
+  .nas-m-sheet input { width: 100%; box-sizing: border-box; height: 46px; padding: 0 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
+  .nas-m-sheet .nas-m-btn { width: 100%; height: 48px; margin-top: 16px; border: 0; border-radius: 14px; background: var(--accent); color: #fff; font: inherit; font-size: 16px; font-weight: 600; }
+  [data-theme="dark"] .nas-m-sheet .nas-m-btn { color: #0e0d0b; }
+  .nas-m-seg { display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 12px; }
+  .nas-m-seg button { flex: none; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .nas-m-seg button.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .nas-m-seg i.d { width: 7px; height: 7px; border-radius: 50%; background: var(--st); }
+  .m-files-empty.nas-m-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 24px; }
+  .nas-m-empty h2 { margin: 6px 0 0; font-size: 18px; color: var(--ink); }
+  .nas-m-empty p { margin: 0; font-size: 14px; line-height: 1.5; }
+  .nas-m-empty .fx-empty-art { width: 64px; height: 64px; border-radius: 18px; display: grid; place-items: center; }
+  .nas-m-empty .fx-empty-art .lucide { width: 30px; height: 30px; }
+  .nas-m-empty .nas-m-btn { width: 100%; height: 48px; margin-top: 10px; border: 0; border-radius: 14px; background: var(--accent); color: #fff; font: inherit; font-size: 16px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .nas-m-empty .nas-m-btn.sec { background: var(--fill); color: var(--ink); margin-top: 0; }
+  [data-theme="dark"] .nas-m-empty .nas-m-btn:not(.sec) { color: #0e0d0b; }
+}
+.nas-linkbtn { display: inline-flex; align-items: center; gap: 4px; }
+.nas-side-state .nas-linkbtn .lucide { margin-right: 0; vertical-align: 0; }
+.nas-form-h .nas-hint { margin-top: 3px; }
+.drawer.nas-fit { width: 470px; }
+.files-site-status.nas .files-site-row { padding: 6px 8px; }
+.nas-summary { margin-bottom: 12px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .m-files-place small.nas-m-state { display: flex; }
+  .m-files-place small.nas-m-state .lucide { width: 13px; height: 13px; flex: none; }
+}
+.fx-empty .nas-steps li { list-style: decimal; }
+.nas-toolbar-sub { color: var(--ink-3); }
+.ph-sheet .nas-m-sheet .nas-summary ul, .nas-summary ul { margin: 4px 0 0; padding-left: 18px; }

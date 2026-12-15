@@ -17,6 +17,7 @@ public static class FileEndpoints
     public static IEndpointRouteBuilder MapFiles(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/files").RequireAuthorization().RequirePermission("files.read");
+        g.AddEndpointFilter(FileErrors.TransportFilter);
 
         g.MapGet("/servers", () => Results.Ok(new[]
         {
@@ -31,6 +32,25 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             return Results.Ok(await svc.ListCredentialsAsync(userId.Value, ct));
+        });
+
+        // Honest per-site status (BIGIS #55 F): connected only after a real sign-in or call succeeded.
+        g.MapGet("/status", async (HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            return Results.Ok(await svc.GetSiteStatusesAsync(userId.Value, ct));
+        });
+
+        // Check one site now (the Files page calls it when it opens a site): signs in with the stored
+        // credential if needed, obeying the per-NAS brake; never retried by the client (POST).
+        g.MapPost("/status/check", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            if (string.IsNullOrWhiteSpace(server)) return Results.BadRequest(new { code = "server_required" });
+            try { return Results.Ok(await svc.CheckSiteAsync(userId.Value, server, ct)); }
+            catch (SynoException ex) { return Results.BadRequest(new { code = "server_unknown", message = ex.Message }); }
         });
 
         g.MapGet("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -51,17 +71,17 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server)) return Results.BadRequest(new { code = "server_required", message = "Server is required (spj/krw/jtb/smg)." });
-            var (ok, err) = await svc.SetCredentialAsync(userId.Value, req.Server, req.Username, req.Password, ct);
-            return ok ? Results.Ok() : Results.Json(new { code = "synology_auth_failed", message = err }, statusCode: 400);
-        });
+            var r = await svc.CheckCredentialAsync(userId.Value, req.Server, req.Username, req.Password, ct);
+            return r.Ok ? Results.Ok() : FileErrors.Credential(r);
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         // Sign in once for every plant: the same account is tried on all four NAS in parallel.
         g.MapPut("/credential/all", async (ConnectAllRequest req, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
-            return Results.Ok(await svc.ConnectAllAsync(userId.Value, req.Username, req.Password, ct));
-        });
+            return Results.Ok(await svc.ConnectSitesAsync(userId.Value, req.Servers, req.Username, req.Password, ct));
+        }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         g.MapDelete("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
         {
@@ -78,8 +98,8 @@ public static class FileEndpoints
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(server)) return Results.BadRequest(new { code = "server_required" });
             try { var r = await svc.ListSharesAsync(userId.Value, server, ct); await Audit(http, db, "files.list_shares", $"{server}:/", ct); return Results.Ok(r); }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapGet("", async (string? server, string? path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
@@ -99,8 +119,8 @@ public static class FileEndpoints
                 await Audit(http, db, "files.list", $"{server}:{p}", ct);
                 return Results.Ok(r);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapGet("/download", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
@@ -114,8 +134,8 @@ public static class FileEndpoints
                 await Audit(http, db, "files.download", $"{server}:{path.Trim()}", ct);
                 return Results.File(stream, "application/octet-stream", Path.GetFileName(path));
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // Word/PowerPoint -> PDF with the DevExpress Office File API (in-process; no LibreOffice install).
@@ -150,8 +170,8 @@ public static class FileEndpoints
                 pdf = IPop.Infrastructure.Documents.PdfTitle.Set(pdf, Path.GetFileName(path.Trim()));
                 return Results.File(pdf, "application/pdf", $"{Path.GetFileNameWithoutExtension(path)}.pdf");
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -173,8 +193,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, server, [dir]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         }).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadRequestBytes));
 
         // ── Rename ─────────────────────────────────────────────────────────────
@@ -194,8 +214,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [FilesRealtime.ParentDir(req.Path)]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Create Folder ──────────────────────────────────────────────────────
@@ -215,8 +235,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [req.Path]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Delete ─────────────────────────────────────────────────────────────
@@ -237,8 +257,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir));
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Move (Same server) ─────────────────────────────────────────────────
@@ -256,8 +276,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Append(req.DestDir));
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Copy (Same server) ─────────────────────────────────────────────────
@@ -275,8 +295,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [req.DestDir]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Transfer across servers ───────────────────────────────────────────
@@ -371,8 +391,8 @@ public static class FileEndpoints
                     return Results.Ok(items);
                 }
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapPost("/recycle/restore", async (RestoreRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -410,8 +430,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, req.Paths.Select(FilesRealtime.ParentDir).Concat(restoredInto));
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapPost("/recycle/empty", async (EmptyRecycleRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -446,8 +466,8 @@ public static class FileEndpoints
                     return Results.Json(new { code = "recycle_partial", message = $"{failed} item(s) could not be deleted.", deleted, failed }, statusCode: 502);
                 return Results.Ok(new { deleted });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Storage Info ───────────────────────────────────────────────────────
@@ -461,8 +481,8 @@ public static class FileEndpoints
                 var info = await svc.GetStorageInfoAsync(userId.Value, s, ct);
                 return Results.Ok(info);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Search ─────────────────────────────────────────────────────────────
@@ -482,8 +502,8 @@ public static class FileEndpoints
                 var taskId = await svc.SearchStartAsync(userId.Value, req.Server, paths, pattern, ct);
                 return Results.Ok(new { taskId });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapGet("/search", async (string server, string taskId, int? offset, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -496,8 +516,8 @@ public static class FileEndpoints
                 var items = page.Items.Where(i => !i.Path.Contains("/#recycle", StringComparison.OrdinalIgnoreCase)).ToList();
                 return Results.Ok(new { items, page.Total, page.Finished });
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapDelete("/search", async (string server, string taskId, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -548,8 +568,8 @@ public static class FileEndpoints
                 var links = await svc.ListSharingLinksAsync(userId.Value, server.Trim(), path, ct);
                 return Results.Ok(links);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapPost("/sharing", async (CreateShareLinkRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -566,8 +586,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, req.Server, [FilesRealtime.ParentDir(req.Path)]);
                 return Results.Ok(link);
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         g.MapDelete("/sharing", async (string server, string shareId, HttpContext http, IFileAccessService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
@@ -586,8 +606,8 @@ public static class FileEndpoints
                 await FilesRealtime.PushAsync(realtime, server, [FilesRealtime.Wildcard]);
                 return Results.Ok();
             }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401); }
-            catch (SynoException ex) { return Results.Json(new { code = "synology_error", message = ex.Message }, statusCode: 502); }
+            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
+            catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
         // ── Bulk Download (Streamed Zip) ───────────────────────────────────────
@@ -636,7 +656,7 @@ public static class FileEndpoints
             catch (SynoException ex) when (ex.IsAuthFailure)
             {
                 await tmp.DisposeAsync();
-                return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401);
+                return FileErrors.Auth(ex);
             }
             catch
             {
@@ -693,7 +713,8 @@ public static class FileEndpoints
     }
 
     public record CredentialRequest(string Server, string Username, string Password);
-    public record ConnectAllRequest(string Username, string Password);
+    /// <summary><c>Servers</c>: only these sites (null = all four).</summary>
+    public record ConnectAllRequest(string Username, string Password, string[]? Servers = null);
     public record SearchStartRequest(string Server, string[]? Paths, string? Pattern);
     public record RenameFileRequest(string Server, string Path, string Name);
     public record CreateFolderRequest(string Server, string Path, string Name);

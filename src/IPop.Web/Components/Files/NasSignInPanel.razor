@@ -1,0 +1,182 @@
+@using IPop.Web.Services
+@* BIGIS #55 sign-in dialog (approved mockup): per-site status with cause and action, one site or all sites,
+   a username format hint, and "all sites" skips sites where retyping can't help (blocked, not answering, code). *@
+
+@if (Phone)
+{
+    <div class="nas-m-sheet">
+        @Summary
+        <div class="nas-m-seg" role="tablist">
+            <button type="button" role="tab" aria-selected="@(Selected is null ? "true" : "false")" class="@(Selected is null ? "on" : "")" @onclick="() => OnTab.InvokeAsync(null)">All sites</button>
+            @foreach (var s in Sites)
+            { <button type="button" role="tab" aria-selected="@(Selected == s.Id ? "true" : "false")" class="st-@s.View.Tone @(Selected == s.Id ? "on" : "")" @onclick="() => OnTab.InvokeAsync(s.Id)"><i class="d"></i>@s.Label</button> }
+        </div>
+        @Rows
+        @if (ShowForm)
+        {
+            <label for="nas-m-user">Synology username</label>
+            <input id="nas-m-user" autocomplete="username" value="@Username" @onchange="e => UsernameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
+            @Hint
+            <label for="nas-m-pass">Password</label>
+            <input id="nas-m-pass" type="password" autocomplete="current-password" value="@Password" @onchange="e => PasswordChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
+            @if (Error is not null) { <p class="nas-hint" role="alert">@Error</p> }
+            <button type="button" class="nas-m-btn" disabled="@Busy" @onclick="OnSubmit">@SubmitLabel</button>
+            @if (SelectedView is { IsOk: true }) { <button type="button" class="nas-m-btn sec" disabled="@Busy" @onclick="OnDisconnect">Disconnect</button> }
+        }
+        else if (SelectedView is { Key: "blocked" or "otp" })
+        {
+            @BlockedNote
+            <button type="button" class="nas-m-btn" @onclick='() => OnAction.InvokeAsync(("ict", Selected!))'>Contact ICT</button>
+        }
+        else if (Selected is null && !Checking)
+        {
+            <button type="button" class="nas-linkbtn" @onclick="OnUseDifferentAccount">Use a different account…</button>
+        }
+    </div>
+}
+else
+{
+    <div class="drawer-head">@Title <button type="button" class="drawer-close" aria-label="Close" @onclick="OnClose"><i data-lucide="x"></i></button></div>
+    <div class="nas-cred-body">
+        @Summary
+        <div class="nas-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="@(Selected is null ? "true" : "false")" class="admin-tab @(Selected is null ? "active" : "")" @onclick="() => OnTab.InvokeAsync(null)">All sites</button>
+            @foreach (var s in Sites)
+            { <button type="button" role="tab" aria-selected="@(Selected == s.Id ? "true" : "false")" class="admin-tab st-@s.View.Tone @(Selected == s.Id ? "active" : "")" @onclick="() => OnTab.InvokeAsync(s.Id)"><i class="d"></i>@s.Label</button> }
+        </div>
+        @Rows
+        @if (ShowForm)
+        {
+            <div class="nas-form-h">@FormHeading
+                @if (SkipHint is { } skip) { <span class="nas-hint">@skip</span> }
+            </div>
+            <div class="field"><label for="nas-user">Synology username</label><input id="nas-user" autocomplete="username" value="@Username" @onchange="e => UsernameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />@Hint</div>
+            <div class="field"><label for="nas-pass">Password</label><input id="nas-pass" type="password" autocomplete="current-password" value="@Password" @onchange="e => PasswordChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" /></div>
+            @if (Selected is not null) { <div class="nas-note"><i data-lucide="shield"></i><span>Checked with the NAS before saving. Same permissions as File Explorer.</span></div> }
+            @if (Error is not null) { <div class="note err" role="alert"><i data-lucide="alert-circle"></i><span>@Error</span></div> }
+        }
+        else if (SelectedView is { Key: "blocked" or "otp" })
+        {
+            @BlockedNote
+        }
+        else if (Selected is null && !Checking)
+        {
+            <div class="nas-allgood"><button type="button" class="nas-linkbtn" @onclick="OnUseDifferentAccount">Use a different account…</button></div>
+        }
+    </div>
+    <div class="nas-cred-foot">
+        @if (ShowForm)
+        {
+            <button type="button" class="btn" disabled="@(Busy || Checking)" @onclick="OnSubmit">@SubmitLabel <span class="orb"><i data-lucide="@(Busy || Checking ? "loader-circle" : "arrow-right")" class="@(Busy || Checking ? "nas-spin" : "")"></i></span></button>
+            @if (SelectedView is { IsOk: true }) { <button type="button" class="nas-ghost" disabled="@Busy" @onclick="OnDisconnect">Disconnect</button> }
+        }
+        else if (SelectedView is { Key: "blocked" or "otp" })
+        {
+            <button type="button" class="btn" @onclick='() => OnAction.InvokeAsync(("ict", Selected!))'>Contact ICT <span class="orb"><i data-lucide="life-buoy"></i></span></button>
+            <button type="button" class="nas-ghost" @onclick="OnClose">Close</button>
+        }
+        else
+        {
+            <button type="button" class="btn" @onclick="OnClose">Done <span class="orb"><i data-lucide="check"></i></span></button>
+        }
+    </div>
+}
+
+@code {
+    public sealed record Site(string Id, string Label, NasSiteView View);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Site> Sites { get; set; } = [];
+    /// Null = all sites.
+    [Parameter] public string? Selected { get; set; }
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string? SummaryUser { get; set; }
+    [Parameter] public string Username { get; set; } = "";
+    [Parameter] public EventCallback<string> UsernameChanged { get; set; }
+    [Parameter] public string Password { get; set; } = "";
+    [Parameter] public EventCallback<string> PasswordChanged { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public NasSignInResult? Result { get; set; }
+    /// "Use a different account…" was chosen while every site is fine.
+    [Parameter] public bool FormMode { get; set; }
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public EventCallback<string?> OnTab { get; set; }
+    /// (kind, site): signin | ict | retry.
+    [Parameter] public EventCallback<(string Kind, string Site)> OnAction { get; set; }
+    [Parameter] public EventCallback OnSubmit { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnDisconnect { get; set; }
+    [Parameter] public EventCallback OnUseDifferentAccount { get; set; }
+
+    private NasSiteView? SelectedView => Selected is null ? null : Sites.FirstOrDefault(s => s.Id == Selected)?.View;
+    private bool Checking => Sites.Any(s => s.View.IsChecking);
+    private List<Site> Signable => Sites.Where(s => s.View.CanSignIn).ToList();
+
+    /// The form shows for one site (unless blocked / code), or for all sites when some can be fixed by signing in.
+    private bool ShowForm => Selected is not null
+        ? SelectedView is not { Key: "blocked" or "otp" }
+        : FormMode || Signable.Count > 0;
+
+    private string LabelOf(string? id) => Sites.FirstOrDefault(s => s.Id == id)?.Label ?? id?.ToUpperInvariant() ?? "";
+
+    private string SubmitLabel => Busy || Checking ? "Checking…" : Selected is null ? "Sign in on all sites" : $"Sign in to {LabelOf(Selected)}";
+
+    private string FormHeading => Selected is not null ? $"Sign in to {LabelOf(Selected)} only"
+        : Signable.Count > 0 && Sites.Any(s => s.View.IsProblem) ? $"Sign in again on {string.Join(" and ", Signable.Select(s => s.Label))}"
+        : "One account, tried on every site";
+
+    private string? SkipHint
+    {
+        get
+        {
+            if (Selected is not null) return null;
+            var skipped = Sites.Where(s => s.View.IsProblem && !s.View.CanSignIn).Select(s => $"{s.Label} is skipped ({s.View.Short}). ");
+            var text = string.Concat(skipped);
+            return text.Length == 0 && !Sites.Any(s => s.View.IsProblem) ? null : text + "Checked with the NAS before saving.";
+        }
+    }
+
+    private RenderFragment Summary => __builder =>
+    {
+        if (Result is { } r)
+        {
+            <div class="nas-summary st-@r.Tone" role="status"><i data-lucide="@(r.Tone == "on" ? "circle-check" : "triangle-alert")"></i><span>@r.Lead
+                @if (r.Items.Count > 0) { <ul>@foreach (var i in r.Items) { <li>@i</li> }</ul> }
+            </span></div>
+        }
+        else
+        {
+            var (tone, text) = NasSiteView.Summary(Sites.Select(s => (s.Label, s.View)).ToList(), SummaryUser);
+            <div class="nas-summary st-@tone" role="status"><i data-lucide="@(tone switch { "on" => "circle-check", "wait" => "loader-circle", _ => "triangle-alert" })" class="@(tone == "wait" ? "nas-spin" : "")"></i><span>@text</span></div>
+        }
+    };
+
+    private RenderFragment Rows => __builder =>
+    {
+        <div class="files-site-status nas">
+            @foreach (var s in Sites)
+            {
+                var v = s.View;
+                <div class="files-site-row st-@v.Tone @(Selected == s.Id ? "sel" : "")" @onclick="() => OnTab.InvokeAsync(s.Id)">
+                    <span class="nas-ic"><i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i></span><strong>@s.Label</strong>
+                    <span class="nas-txt"><b>@v.Title</b><span>@v.Why</span></span>
+                    @if (v.Action is { } act)
+                    { <button type="button" class="nas-act @(v.ActionKind == "signin" ? "pri" : "")" @onclick="() => OnAction.InvokeAsync((v.ActionKind!, s.Id))" @onclick:stopPropagation>@act</button> }
+                    else { <span></span> }
+                </div>
+            }
+        </div>
+    };
+
+    private RenderFragment Hint => __builder =>
+    {
+        <span class="nas-hint">The name you use to sign in to DSM, e.g. <code>firstname.lastname</code>. Domain account? Use <code>name@@domain</code>.</span>
+    };
+
+    private RenderFragment BlockedNote => __builder =>
+    {
+        <div class="nas-note"><i data-lucide="info"></i><span>@(SelectedView?.Key == "blocked"
+            ? $"Signing in to {LabelOf(Selected)} won't work until ICT unblocks iPop's address on that NAS. Your other sites are not affected."
+            : $"iPop can't enter verification codes. Ask ICT to check this account on {LabelOf(Selected)}.")</span></div>
+    };
+}

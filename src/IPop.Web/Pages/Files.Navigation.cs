@@ -39,6 +39,7 @@ public partial class Files
         var pathAtStart = currentPath;
         var serverAtStart = server;
         loadError = null;
+        loadErrorDetail = null;
 
         bool hasCachedData = false;
         // Selalu pastikan shares di-resolve dari cache terlebih dahulu
@@ -106,9 +107,10 @@ public partial class Files
             var cred = await credTask;
             if (pathAtStart != currentPath || serverAtStart != server) return; // superseded by navigation
             credential = cred;
-            Layout.SetSubtitle(cred is { HasCredential: true, IsInvalid: false } ? $"{serverLabel} · Connected as {cred.Username}" : $"{serverLabel} · Not connected");
+            if (cred is not null && cred.Server is { } cs) siteCreds[cs] = cred;
+            UpdateSiteSubtitle();   // from the live status, not the stored row (BIGIS #55 F)
             if (cred is null || !cred.HasCredential) { needsCredential = true; return; }
-            if (cred.IsInvalid) { needsCredential = true; showCred = true; return; }
+            if (cred.IsInvalid) { needsCredential = true; return; }   // no auto-open: the page shows the cause
             needsCredential = false;
 
             // Volume usage barely moves: once per server, not on every folder click.
@@ -129,6 +131,7 @@ public partial class Files
                     shares = s;
                     FileStateService.SetCachedShares(server, s);
                 }
+                else if (shares is null) loadErrorDetail = await RecordSiteFailureAsync(server);
             }
 
             if (sharesOnly)
@@ -144,7 +147,7 @@ public partial class Files
                 if (pathAtStart != currentPath || serverAtStart != server) return; // superseded
                 if (list is null)
                 {
-                    if (!hasCachedData) loadError = "Could not load folder.";
+                    if (!hasCachedData) { loadError = "Could not load folder."; loadErrorDetail = await RecordSiteFailureAsync(server); }
                 }
                 else
                 {

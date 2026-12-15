@@ -1,0 +1,80 @@
+@using IPop.Web.Services
+@* BIGIS #55: centre of Files for a site that can't show folders: names the cause and offers the right action. *@
+
+@{ var (heading, body, steps) = View.Empty(Site); }
+@if (Phone)
+{
+    <div class="m-files-empty nas-m-empty" role="status">
+        <div class="fx-empty-art @Art"><i data-lucide="@View.Icon"></i></div>
+        <h2>@heading</h2>
+        @if (body.Length > 0) { <p>@body</p> }
+        @if (steps.Length > 0) { <ol class="nas-steps">@foreach (var s in steps) { <li>@s</li> }</ol> }
+        @foreach (var b in Buttons())
+        { <button type="button" class="nas-m-btn @(b.Secondary ? "sec" : "")" @onclick="() => OnAction.InvokeAsync(b.Kind)"><i data-lucide="@b.Icon"></i>@b.Label</button> }
+        @if (Meta is { } m) { <p class="nas-meta">@m</p> }
+    </div>
+}
+else
+{
+    <div class="fx-empty" role="status">
+        <div class="fx-empty-art @Art"><i data-lucide="@View.Icon"></i></div>
+        <h2>@heading</h2>
+        @if (body.Length > 0) { <p class="nas-why">@body</p> }
+        @if (steps.Length > 0) { <ol class="nas-steps">@foreach (var s in steps) { <li>@s</li> }</ol> }
+        <span class="fx-empty-acts">
+            @foreach (var b in Buttons())
+            { <button type="button" class="@(b.Secondary ? "fx-secondary" : "fx-primary")" @onclick="() => OnAction.InvokeAsync(b.Kind)" @onclick:stopPropagation><i data-lucide="@b.Icon"></i>@b.Label</button> }
+        </span>
+        @if (Meta is { } m) { <div class="nas-meta">@m</div> }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public NasSiteView View { get; set; } = default!;
+    [Parameter, EditorRequired] public string Site { get; set; } = "";
+    /// A working site to offer when this one is not answering (label), or null.
+    [Parameter] public string? OtherSite { get; set; }
+    [Parameter] public DateTime? CheckedAtUtc { get; set; }
+    [Parameter] public bool Phone { get; set; }
+    /// signin | ict | copy | retry | other
+    [Parameter] public EventCallback<string> OnAction { get; set; }
+
+    private string Art => View.Tone switch { "warn" => "warn", "err" => "err", "wait" => "wait", _ => "" };
+
+    private string? Meta => View.Key switch
+    {
+        "timeout" when CheckedAtUtc is { } at => $"Last tried {at.ToLocalTime():HH:mm}",
+        "blocked" => "The ticket already says which site and when it started.",
+        _ => null,
+    };
+
+    private sealed record Btn(string Label, string Icon, string Kind, bool Secondary = false);
+
+    private IEnumerable<Btn> Buttons()
+    {
+        switch (View.Key)
+        {
+            case "timeout":
+                yield return new("Try again", "refresh-cw", "retry");
+                if (OtherSite is { } o) yield return new($"Open {o}", "server", "other", true);
+                break;
+            case "held":
+                yield return new("Try again", "refresh-cw", "retry");
+                break;
+            case "blocked":
+                yield return new("Contact ICT", "life-buoy", "ict");
+                yield return new("Copy details", "copy", "copy", true);
+                break;
+            case "otp":
+                yield return new("Contact ICT", "life-buoy", "ict");
+                break;
+            case "error":
+                yield return new("Try again", "refresh-cw", "retry");
+                yield return new($"Sign in to {Site}", "key-round", "signin", true);
+                break;
+            default:
+                yield return new($"Sign in to {Site}", "key-round", "signin");
+                break;
+        }
+    }
+}

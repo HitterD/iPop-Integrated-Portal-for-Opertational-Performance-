@@ -5997,6 +5997,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsInvalid")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("InvalidatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ProtectedPassword")
                         .IsRequired()
                         .HasColumnType("text");
