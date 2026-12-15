@@ -70,7 +70,7 @@ public static class OnlyOfficeEndpoints
                 downloadUrl: $"{internalApiUrl}/api/onlyoffice/file?{query}",
                 callbackUrl: $"{internalApiUrl}/api/onlyoffice/callback?{query}",
                 userId: user.Id.ToString(), userName: string.IsNullOrWhiteSpace(user.Name) ? user.Nik : user.Name);
-            config["token"] = OnlyOfficeJwt.Sign(config, jwtSecret);
+            config["token"] = OnlyOfficeJwt.Sign(config, jwtSecret, DateTimeOffset.UtcNow, ConfigTokenLifetime);
             config["serverUrl"] = PublicServerUrl(cfg, http);   // not signed: only the browser uses it
             return Results.Text(config.ToJsonString(), "application/json");
         }).RequireAuthorization().RequirePermission("files.read");
@@ -200,9 +200,16 @@ public static class OnlyOfficeEndpoints
         return app;
     }
 
-    /// <summary>OnlyOffice:JwtSecret (env OnlyOffice__JwtSecret from Secret onlyoffice-jwt), or null when unset.</summary>
+    /// <summary>OnlyOffice:JwtSecret (env OnlyOffice__JwtSecret from Secret onlyoffice-jwt), or null when unset or too short.</summary>
+    /// Shorter values would make the configs and callbacks forgeable, so they count as "not set up" (fail closed).
     internal static string? JwtSecret(IConfiguration cfg)
-        => cfg["OnlyOffice:JwtSecret"] is { Length: > 0 } s ? s : null;
+        => cfg["OnlyOffice:JwtSecret"] is { Length: >= MinJwtSecretLength } s ? s : null;
+
+    internal const int MinJwtSecretLength = 32;
+
+    /// The docserver checks this exp when the editor opens and when it reconnects, so it covers a long working
+    /// day; reopening the editor fetches a fresh config.
+    internal static readonly TimeSpan ConfigTokenLifetime = TimeSpan.FromHours(24);
 
     private static IResult CredentialRequired(string server) => Results.Json(new
     {

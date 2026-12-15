@@ -16,18 +16,29 @@ public static class OnlyOfficeJwt
     private static readonly TimeSpan Leeway = TimeSpan.FromMinutes(1);
     private static readonly byte[] Header = Encoding.UTF8.GetBytes("""{"alg":"HS256","typ":"JWT"}""");
 
-    public static string Sign(JsonNode payload, string secret)
+    /// <summary>
+    /// Signs a copy of <paramref name="payload"/> with iat/exp added when <paramref name="lifetime"/> is given
+    /// (the docserver rejects an editor config whose token has expired).
+    /// </summary>
+    public static string Sign(JsonNode payload, string secret, DateTimeOffset? now = null, TimeSpan? lifetime = null)
     {
+        var claims = payload.DeepClone();
+        if (now is { } issued && lifetime is { } life && claims is JsonObject o)
+        {
+            o["iat"] = issued.ToUnixTimeSeconds();
+            o["exp"] = issued.Add(life).ToUnixTimeSeconds();
+        }
         var head = Base64Url(Header);
-        var body = Base64Url(Encoding.UTF8.GetBytes(payload.ToJsonString()));
+        var body = Base64Url(Encoding.UTF8.GetBytes(claims.ToJsonString()));
         var sig = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.ASCII.GetBytes($"{head}.{body}"));
         return $"{head}.{body}.{Base64Url(sig)}";
     }
 
     /// <summary>
-    /// The verified claims, or null when the token is missing, not HS256, wrongly signed or expired.
+    /// The verified claims, or null when the token is missing, not HS256, wrongly signed, expired, has a
+    /// non-numeric exp, or (with <paramref name="requireExp"/>) has no exp at all.
     /// </summary>
-    public static JsonElement? Validate(string? token, string secret, DateTimeOffset now)
+    public static JsonElement? Validate(string? token, string secret, DateTimeOffset now, bool requireExp = false)
     {
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrEmpty(secret)) return null;
         var parts = token.Trim().Split('.');
@@ -36,19 +47,24 @@ public static class OnlyOfficeJwt
         {
             using (var header = JsonDocument.Parse(FromBase64Url(parts[0])))
             {
-                if (!header.RootElement.TryGetProperty("alg", out var alg) || alg.GetString() != "HS256") return null;
+                if (header.RootElement.ValueKind != JsonValueKind.Object
+                    || !header.RootElement.TryGetProperty("alg", out var alg)
+                    || alg.ValueKind != JsonValueKind.String || alg.GetString() != "HS256") return null;
             }
             var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"));
             if (!CryptographicOperations.FixedTimeEquals(expected, FromBase64Url(parts[2]))) return null;
 
             var claims = JsonDocument.Parse(FromBase64Url(parts[1])).RootElement.Clone();
             if (claims.ValueKind != JsonValueKind.Object) return null;
-            if (claims.TryGetProperty("exp", out var exp) && exp.TryGetInt64(out var expSeconds)
-                && DateTimeOffset.FromUnixTimeSeconds(expSeconds) + Leeway < now)
-                return null;
+            if (claims.TryGetProperty("exp", out var exp))
+            {
+                if (exp.ValueKind != JsonValueKind.Number || !exp.TryGetInt64(out var expSeconds)) return null;
+                if (DateTimeOffset.FromUnixTimeSeconds(expSeconds) + Leeway < now) return null;
+            }
+            else if (requireExp) return null;
             return claims;
         }
-        catch (Exception e) when (e is FormatException or JsonException or ArgumentException)
+        catch (Exception e) when (e is FormatException or JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
@@ -56,19 +72,26 @@ public static class OnlyOfficeJwt
 
     /// <summary>
     /// A callback's signed body. The docserver sends the token in the Authorization header with the body
-    /// under "payload", or (JWT_IN_BODY) as a "token" field holding the body itself.
+    /// under "payload", or (JWT_IN_BODY) as a "token" field holding the body itself. The docserver always
+    /// sets exp (services.CoAuthoring.token.outbox.expires, 5 min by default), so a token without one is
+    /// refused. Only a callback-shaped body (string key + numeric status) counts, so an editor config the
+    /// API signed with the same secret cannot be replayed as a callback.
     /// </summary>
     public static JsonElement? VerifiedCallback(string? authorizationHeader, string? bodyToken, string secret, DateTimeOffset now)
     {
         var header = authorizationHeader?.Trim();
         if (header is not null && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
-            var claims = Validate(header[7..], secret, now);
+            var claims = Validate(header[7..], secret, now, requireExp: true);
             if (claims is { } c)
-                return c.TryGetProperty("payload", out var inner) && inner.ValueKind == JsonValueKind.Object ? inner : c;
+                return CallbackShaped(c.TryGetProperty("payload", out var inner) && inner.ValueKind == JsonValueKind.Object ? inner : c);
         }
-        return Validate(bodyToken, secret, now);
+        return Validate(bodyToken, secret, now, requireExp: true) is { } b ? CallbackShaped(b) : null;
     }
+
+    private static JsonElement? CallbackShaped(JsonElement e)
+        => e.TryGetProperty("key", out var k) && k.ValueKind == JsonValueKind.String
+           && e.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.Number ? e : null;
 
     private static string Base64Url(byte[] bytes)
         => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');

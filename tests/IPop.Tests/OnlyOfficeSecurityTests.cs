@@ -53,23 +53,77 @@ public class OnlyOfficeSecurityTests
     public void Jwt_Callback_ReadsHeaderPayloadOrBodyToken_AndRejectsUnsigned()
     {
         var body = new JsonObject { ["status"] = 2, ["key"] = "k9", ["url"] = "http://oo/cache/files/x" };
-        var header = "Bearer " + OnlyOfficeJwt.Sign(new JsonObject { ["payload"] = body.DeepClone() }, Secret);
+        var docserver = TimeSpan.FromMinutes(5);   // docserver default outbox token expiry
+        var header = "Bearer " + OnlyOfficeJwt.Sign(new JsonObject { ["payload"] = body.DeepClone() }, Secret, Now, docserver);
         var fromHeader = OnlyOfficeJwt.VerifiedCallback(header, null, Secret, Now);
         Assert.Equal("k9", fromHeader!.Value.GetProperty("key").GetString());
 
-        var fromBody = OnlyOfficeJwt.VerifiedCallback(null, OnlyOfficeJwt.Sign(body, Secret), Secret, Now);
+        var fromBody = OnlyOfficeJwt.VerifiedCallback(null, OnlyOfficeJwt.Sign(body, Secret, Now, docserver), Secret, Now);
         Assert.Equal(2, fromBody!.Value.GetProperty("status").GetInt32());
 
         Assert.Null(OnlyOfficeJwt.VerifiedCallback(null, null, Secret, Now));
-        Assert.Null(OnlyOfficeJwt.VerifiedCallback("Bearer " + OnlyOfficeJwt.Sign(body, "wrong-secret-wrong-secret-wrong"), null, Secret, Now));
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback("Bearer " + OnlyOfficeJwt.Sign(body, "wrong-secret-wrong-secret-wrong", Now, docserver), null, Secret, Now));
     }
 
     [Fact]
-    public void JwtSecret_IsRequiredFromConfiguration()
+    public void Jwt_Callback_WithoutExp_Expired_OrNotCallbackShaped_IsRejected()
     {
-        Assert.Null(OnlyOfficeEndpoints.JwtSecret(new ConfigurationBuilder().Build()));
-        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["OnlyOffice:JwtSecret"] = Secret }).Build();
-        Assert.Equal(Secret, OnlyOfficeEndpoints.JwtSecret(cfg));
+        var body = new JsonObject { ["status"] = 2, ["key"] = "k9", ["url"] = "http://oo/cache/files/x" };
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback(null, OnlyOfficeJwt.Sign(body, Secret), Secret, Now));
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback("Bearer " + OnlyOfficeJwt.Sign(new JsonObject { ["payload"] = body.DeepClone() }, Secret), null, Secret, Now));
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback(null, OnlyOfficeJwt.Sign(body, Secret, Now.AddMinutes(-10), TimeSpan.FromMinutes(5)), Secret, Now));
+
+        // An editor config the API signed with the same secret is not a callback.
+        var config = Config(canWrite: true);
+        var configToken = OnlyOfficeJwt.Sign(config, Secret, Now, OnlyOfficeEndpoints.ConfigTokenLifetime);
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback("Bearer " + configToken, configToken, Secret, Now));
+    }
+
+    [Fact]
+    public void Jwt_ConfigToken_ExpiresAfterTheConfiguredLifetime_WithSmallSkew()
+    {
+        var token = OnlyOfficeJwt.Sign(Config(canWrite: false), Secret, Now, OnlyOfficeEndpoints.ConfigTokenLifetime);
+        var claims = OnlyOfficeJwt.Validate(token, Secret, Now)!.Value;
+        Assert.Equal(Now.ToUnixTimeSeconds(), claims.GetProperty("iat").GetInt64());
+        Assert.Equal(Now.Add(OnlyOfficeEndpoints.ConfigTokenLifetime).ToUnixTimeSeconds(), claims.GetProperty("exp").GetInt64());
+        Assert.True(OnlyOfficeEndpoints.ConfigTokenLifetime >= TimeSpan.FromHours(8));
+
+        var end = Now.Add(OnlyOfficeEndpoints.ConfigTokenLifetime);
+        Assert.NotNull(OnlyOfficeJwt.Validate(token, Secret, end.AddSeconds(30)));
+        Assert.Null(OnlyOfficeJwt.Validate(token, Secret, end.AddMinutes(2)));
+    }
+
+    [Theory]
+    [InlineData("""{"alg":1,"typ":"JWT"}""")]
+    [InlineData("""{"alg":null}""")]
+    [InlineData("""["HS256"]""")]
+    [InlineData("""{"alg":{"x":"HS256"}}""")]
+    public void Jwt_NonStringAlg_IsRejected_NotThrown(string headerJson)
+    {
+        var good = OnlyOfficeJwt.Sign(new JsonObject { ["status"] = 2, ["key"] = "k" }, Secret, Now, TimeSpan.FromMinutes(5)).Split('.');
+        var token = $"{B64(Encoding.UTF8.GetBytes(headerJson))}.{good[1]}.{good[2]}";
+        Assert.Null(OnlyOfficeJwt.Validate(token, Secret, Now));
+        Assert.Null(OnlyOfficeJwt.VerifiedCallback("Bearer " + token, token, Secret, Now));
+    }
+
+    [Fact]
+    public void Jwt_NonNumericExp_IsRejected()
+    {
+        var token = OnlyOfficeJwt.Sign(new JsonObject { ["exp"] = "never" }, Secret);
+        Assert.Null(OnlyOfficeJwt.Validate(token, Secret, Now));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("x", false)]
+    [InlineData("0123456789abcdef0123456789abcde", false)]    // 31
+    [InlineData("0123456789abcdef0123456789abcdef", true)]    // 32
+    [InlineData(Secret, true)]
+    public void JwtSecret_ShorterThan32Characters_CountsAsNotConfigured(string? value, bool accepted)
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["OnlyOffice:JwtSecret"] = value }).Build();
+        Assert.Equal(accepted ? value : null, OnlyOfficeEndpoints.JwtSecret(cfg));
     }
 
     // ---- Document key -----------------------------------------------------------------------------
