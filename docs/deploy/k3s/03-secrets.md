@@ -28,6 +28,7 @@ Di PC prod lama, nilai ada di dua tempat:
 |---|---|
 | `ipop/ipop-db-app` | password user database `ipop` (acak) |
 | `ipop/livekit-keys` | API key + secret LiveKit baru (acak) |
+| `ipop/onlyoffice-jwt` + `ipop-staging/onlyoffice-jwt` | JWT secret ONLYOFFICE (acak, sama di kedua namespace) — lihat bagian di bawah |
 | `monitoring/grafana-admin` | password admin Grafana — **ditampilkan sekali**, simpan di password manager |
 | `argocd/argocd-initial-admin-secret` | password admin Argo CD — ditampilkan oleh `install-argocd.sh` |
 
@@ -74,3 +75,35 @@ kubectl rollout restart deploy/ipop-api -n <ns>
 - Kunci lama (dibuat sebelum sertifikat dipasang) tetap terbaca sampai kedaluwarsa; kunci baru otomatis terenkripsi.
 - Jangan pernah hapus `ipop-dp-cert` dari namespace yang sudah memakainya: kunci yang dienkripsi dengannya tidak
   bisa dibuka lagi (semua pengguna harus memasukkan ulang password NAS).
+
+## ONLYOFFICE JWT (`onlyoffice-jwt`) — one-time step before the Files security release
+
+Since audit item 62 (B-2) the ONLYOFFICE docserver runs with `JWT_ENABLED=true`. The docserver and the API
+read the same value from Secret `onlyoffice-jwt` (key `secret`): the API signs every editor config with it and
+rejects save callbacks that are not signed with it. Staging uses the prod docserver, so `ipop-staging` needs a
+copy of the same value. The value is never in git; Argo CD only references the Secret by name.
+
+Someone with `kubectl` on the cluster runs this once, **before** Argo CD syncs the release (BIGIS cannot):
+
+```bash
+bash ~/ipop/deploy/k8s/bootstrap/secrets.sh        # idempotent: only creates what is missing
+kubectl -n ipop get secret onlyoffice-jwt           # check: exists
+kubectl -n ipop-staging get secret onlyoffice-jwt   # check: exists
+```
+
+Without the script, the same two commands by hand:
+
+```bash
+S="$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 48)"
+kubectl -n ipop create secret generic onlyoffice-jwt --from-literal=secret="$S"
+kubectl -n ipop-staging create secret generic onlyoffice-jwt --from-literal=secret="$S"
+unset S
+```
+
+- Created before the sync: the sync restarts `onlyoffice` and `ipop-api` with the secret. Nothing else to do.
+- Created after the sync: restart once so the pods read it:
+  `kubectl -n ipop rollout restart deploy/onlyoffice deploy/ipop-api && kubectl -n ipop-staging rollout restart deploy/ipop-api`
+- While the Secret is missing the editor shows "The document editor is not set up yet" and the docserver refuses
+  unsigned requests. The rest of iPop is not affected.
+- Editors that are open at the switch close once (owner approved). Rotating the value later does the same:
+  patch both namespaces with the same new value, then run the restart above.
