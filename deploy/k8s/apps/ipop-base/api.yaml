@@ -1,5 +1,5 @@
 # iPop API: ONE replica on purpose. The code keeps presence, calls, SSO flows, Notifier pairing and
-# ONLYOFFICE versions in memory and its ~25 background workers have no leader lock, so two copies
+# ONLYOFFICE forcesave key aliases in memory and its ~25 background workers have no leader lock, so two copies
 # would send mail twice and lose calls. Recreate = the old pod stops before the new one starts.
 # High availability comes from Kubernetes moving the pod when a node dies (~1–2 min).
 apiVersion: apps/v1
@@ -47,6 +47,10 @@ spec:
           env:
             # System CAs + SJA-ROOT-CA (.NET reads every directory in this list).
             - { name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/ssl/sja" }
+            # Shared with the ONLYOFFICE docserver (JWT_SECRET). Optional: without it the editor answers
+            # "not set up yet" and nothing else is affected. bootstrap/secrets.sh creates it.
+            - name: OnlyOffice__JwtSecret
+              valueFrom: { secretKeyRef: { name: onlyoffice-jwt, key: secret, optional: true } }
           envFrom:
             - configMapRef: { name: ipop-api-env }
             - secretRef: { name: ipop-api-secrets }

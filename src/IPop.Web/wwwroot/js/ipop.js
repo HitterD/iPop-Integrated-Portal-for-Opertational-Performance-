@@ -461,43 +461,6 @@ window.ipop = {
   revokePreview() {
     if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
   },
-  // Client-side Office preview — rendered into #office-preview host
-  renderOffice(b64, ext) {
-    const host = document.getElementById("office-preview");
-    if (!host) return false;
-    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-    try {
-      if (ext === "xlsx" || ext === "xls" || ext === "csv") {
-        if (!window.XLSX) return false;
-        const wb = XLSX.read(bin, { type: "array" });
-        const renderSheet = name => {
-          const html = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-          return '<div style="overflow:auto; max-height:calc(100dvh - 230px); border:1px solid var(--line-soft); border-radius:12px; background:var(--surface); padding:12px">' + html + '</div>';
-        };
-        const styleSheet = root => {
-          root.querySelectorAll("table").forEach(t => { t.style.width="100%"; t.style.borderCollapse="collapse"; t.style.fontSize="12px"; });
-          root.querySelectorAll("td,th").forEach(c => { c.style.border="1px solid var(--line-soft)"; c.style.padding="6px 8px"; });
-        };
-        // Active tab mirrors the app's .nav-item.active / .admin-tab.active pattern:
-        // soft accent fill + accent-ink text (WCAG AA in both themes).
-        const tabCss = a => a
-          ? "border:1px solid rgba(46,125,91,0.3); background:var(--accent-soft); color:var(--accent-ink)"
-          : "border:1px solid var(--line); background:var(--surface); color:var(--ink)";
-        const tabs = wb.SheetNames.map((n, i) =>
-          '<button data-sheet="' + n + '" style="' + tabCss(i === 0) + '; padding:4px 10px; border-radius:7px; cursor:pointer; font-size:11px; font-weight:600">' + n + '</button>'
-        ).join('');
-        host.innerHTML = '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px; padding:4px 2px; border-bottom:1px solid var(--line-soft)">' + tabs + '</div><div id="sheet-view">' + renderSheet(wb.SheetNames[0]) + '</div>';
-        host.querySelectorAll('[data-sheet]').forEach(b => b.addEventListener("click", () => {
-          host.querySelectorAll('[data-sheet]').forEach(x => x.style.cssText = tabCss(x === b));
-          document.getElementById("sheet-view").innerHTML = renderSheet(b.dataset.sheet);
-          styleSheet(document.getElementById("sheet-view"));
-        }));
-        styleSheet(document.getElementById("sheet-view"));
-        return true;
-      }
-    } catch { host.innerHTML = '<div class="note err"><span>Preview failed - use Download.</span></div>'; return true; }
-    return false;
-  },
   openExplorer(url) {
     // Try custom protocol ipop:// — tray agent handles it; fallback is handled by caller
     const a = document.createElement("a");
@@ -1728,36 +1691,6 @@ window.ipop = {
         renderFooters: true,
         useBase64URL: true
       });
-      return "ok";
-    } catch (e) {
-      return "error:" + (e && e.message ? e.message : "unknown");
-    }
-  },
-
-  // ---- Legacy .xls preview -------------------------------------------------
-  // SheetJS is already loaded globally (index.html) and reads the old binary
-  // format that RadzenSpreadsheet cannot open.
-  async renderXls(hostId, blobUrl) {
-    const host = document.getElementById(hostId);
-    if (!host || !blobUrl) return "no-host";
-    try {
-      if (!window.XLSX) return "no-lib";
-      const buf = await (await fetch(blobUrl)).arrayBuffer();
-      const wb = XLSX.read(new Uint8Array(buf), { type: "array" });
-      const draw = name => {
-        host.querySelector(".xls-sheet").innerHTML = XLSX.utils.sheet_to_html(wb.Sheets[name], { editable: false });
-        host.querySelectorAll(".xls-sheet table").forEach(t => { t.style.width = "100%"; t.style.borderCollapse = "collapse"; t.style.fontSize = "12px"; });
-        host.querySelectorAll(".xls-sheet td, .xls-sheet th").forEach(c => { c.style.border = "1px solid var(--line-soft)"; c.style.padding = "6px 8px"; });
-      };
-      const tabs = wb.SheetNames.map(n => `<button class="xls-tab" data-sheet="${n}">${n}</button>`).join("");
-      host.innerHTML = `<div class="xls-tabs">${tabs}</div><div class="xls-sheet"></div>`;
-      const buttons = Array.from(host.querySelectorAll(".xls-tab"));
-      buttons.forEach(b => b.addEventListener("click", () => {
-        buttons.forEach(x => x.classList.toggle("on", x === b));
-        draw(b.dataset.sheet);
-      }));
-      if (buttons[0]) buttons[0].classList.add("on");
-      draw(wb.SheetNames[0]);
       return "ok";
     } catch (e) {
       return "error:" + (e && e.message ? e.message : "unknown");
