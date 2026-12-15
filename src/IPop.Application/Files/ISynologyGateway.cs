@@ -19,6 +19,8 @@ public class SynoException : Exception
     public bool IsSessionExpired { get; }
     /// <summary>Why it failed; <see cref="NasFailure.None"/> for plain FileStation errors.</summary>
     public NasFailure Failure { get; }
+    /// <summary>Why the NAS gave no usable answer (<see cref="NasCause"/> code), or null when not known.</summary>
+    public string? Cause { get; init; }
 
     /// <param name="authFailure">A refused DSM sign-in; <paramref name="code"/> picks the <see cref="Failure"/>.</param>
     /// <param name="failure">Explicit cause; overrides the code mapping.</param>

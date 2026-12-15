@@ -103,10 +103,11 @@ public class NasReviewFixTests
     }
 
     [Fact]
-    public void A_failed_or_unanswered_check_shows_not_answering_never_checking()
+    public void A_failed_check_never_stays_on_checking()
     {
         var row = new CredentialStatusDto(true, false, "d", "krw");
-        Assert.Equal("timeout", NasSiteView.KeyFor(NasSiteView.AfterCheck("krw", null), row, false));
+        // iPop failing to ask is its own error, never "Not answering" (audit C-2); an API that still says unchecked stays "Not answering".
+        Assert.Equal("ipop", NasSiteView.KeyFor(NasSiteView.AfterCheck("krw", null), row, false));
         Assert.Equal("timeout", NasSiteView.KeyFor(NasSiteView.AfterCheck("krw", new("krw", SiteStates.Unchecked, "d", null, null)), row, false));
         var ok = new SiteStatusDto("krw", SiteStates.Connected, "d", null, null);
         Assert.Same(ok, NasSiteView.AfterCheck("krw", ok));

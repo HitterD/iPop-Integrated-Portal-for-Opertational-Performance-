@@ -259,7 +259,7 @@ public partial class FileAccessService(
         }
         catch (SynoException ex) when (ex.Failure == NasFailure.Unreachable)
         {
-            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable);
+            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable, ex.Cause);
             throw;
         }
     }
@@ -271,8 +271,8 @@ public partial class FileAccessService(
     {
         server = NormalizeServer(server);
         if (_sessions.TryGet(userId, server, out var cached)) return cached;
-        if (_sessions.IsUnreachable(server, DateTime.UtcNow))
-            throw SynologyAuth.Unreachable(server);
+        if (_sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _))
+            throw SynologyAuth.Unreachable(server, markCause);
 
         var gate = _sessions.LockFor(userId, server);
         await gate.WaitAsync(ct);

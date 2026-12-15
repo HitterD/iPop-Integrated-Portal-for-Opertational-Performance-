@@ -15,7 +15,7 @@ public static class FileErrors
 
     /// <summary>502: the NAS refused, failed or did not answer.</summary>
     public static IResult Nas(SynoException ex) =>
-        Results.Json(new { code = "synology_error", reason = ex.FailureCode, message = ex.Message }, statusCode: 502);
+        Results.Json(new { code = "synology_error", reason = ex.FailureCode, message = ex.Message, cause = ex.Cause }, statusCode: 502);
 
     /// <summary>
     /// Safety net for the /api/files group: a NAS timeout or transport error that escaped the service
