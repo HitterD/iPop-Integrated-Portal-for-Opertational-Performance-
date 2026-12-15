@@ -227,9 +227,9 @@ public static class MediaStreamEndpoints
         return new MediaRef("mail", id.ToString("N"), userId, a.FileName, ChatEndpoints.ResolveMime(a.FileName, a.MimeType));
     }
 
-    private static async Task<bool> CanReadMailAsync(IPopDbContext db, MailAttachment a, Guid userId, CancellationToken ct) =>
+    internal static async Task<bool> CanReadMailAsync(IPopDbContext db, MailAttachment a, Guid userId, CancellationToken ct) =>
         a.MailId is { } mailId
-            ? await db.MailRecipients.AnyAsync(r => r.MailId == mailId && r.UserId == userId, ct)
+            ? await db.MailRecipients.AnyAsync(r => r.MailId == mailId && r.UserId == userId && r.Folder != "pending", ct)
             : MailEndpoints.IsPendingUploadOf(a, userId);
 
     private static async Task<MediaRef?> SharedRefAsync(IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, Guid id, Guid userId, CancellationToken ct)
