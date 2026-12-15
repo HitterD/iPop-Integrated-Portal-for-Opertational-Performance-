@@ -2,7 +2,7 @@
 @using Radzen.Documents.Spreadsheet
 @inject IJSRuntime JS
 
-<div class="excel-viewer">
+<div class="excel-viewer" @ref="host">
     <div class="excel-viewer-head">
         <span class="excel-viewer-title">
             <i data-lucide="table"></i>
@@ -24,6 +24,7 @@
     else
     {
         <RadzenSpreadsheet Workbook="@Workbook"
+                           @bind-SelectedSheetIndex="selectedSheet"
                            ReadOnly="true"
                            ShowToolbar="@(!Compact)"
                            ShowFormulaBar="@(!Compact)"
@@ -47,23 +48,44 @@
 
     private Workbook? Workbook { get; set; }
     private string? loadError;
+    private int selectedSheet;
+    private ElementReference host;
+    private byte[]? loadedBytes;
+    private string? loadedName;
 
-    protected override void OnInitialized()
+    // B-10: parse again when a different file arrives (a side-panel preview reuses this component).
+    protected override void OnParametersSet()
     {
+        if (ReferenceEquals(Bytes, loadedBytes) && FileName == loadedName) return;
+        loadedBytes = Bytes;
+        loadedName = FileName;
+        Workbook = null;
+        loadError = null;
+        selectedSheet = 0;
         if (Bytes is null) return;
         try
         {
-            using var stream = new MemoryStream(Bytes);
-            // Radzen parses XLSX (OOXML) and CSV natively; legacy .xls goes through the
-            // existing SheetJS path in ipop.js instead of this component.
-            Workbook = FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
-                ? Workbook.LoadFromCsv(stream)
-                : Workbook.LoadFromStream(stream);
+            if (FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                using var csv = new MemoryStream(Bytes);
+                Workbook = Workbook.LoadFromCsv(csv);
+                return;
+            }
+            // Radzen reads XLSX natively but re-computes formulas and misreads rich text, hidden sheets/rows
+            // and image anchors; ExcelPreviewFixer shows Excel's own values and layout instead. Legacy .xls is
+            // converted to .xlsx by the API (/api/files/preview) before it gets here.
+            ExcelPreviewFixer.Prepared? prepared = null;
+            try { prepared = ExcelPreviewFixer.Prepare(Bytes); } catch { /* fall back to Radzen's own reading */ }
+            using var stream = new MemoryStream(prepared?.Bytes ?? Bytes);
+            Workbook = Workbook.LoadFromStream(stream);
+            if (prepared is not null)
+                try { selectedSheet = ExcelPreviewFixer.Apply(Workbook, prepared); } catch { selectedSheet = 0; }
         }
         catch
         {
             // Password-protected, truncated or mislabelled workbooks must not take the
             // whole page down — chat attachments are arbitrary user uploads.
+            Workbook = null;
             loadError = "This spreadsheet could not be opened. Download it to view in Excel.";
         }
     }
@@ -71,7 +93,11 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        try { await JS.InvokeVoidAsync("ipop.ensureRadzenCss"); }
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.ensureRadzenCss");
+            await JS.InvokeVoidAsync("ipop.excelOverflow.attach", host);   // text spills into empty neighbours like Excel
+        }
         catch (JSException) { }
     }
 }
