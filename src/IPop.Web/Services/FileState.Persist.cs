@@ -6,7 +6,9 @@ namespace IPop.Web.Services;
 // js/files-fast.js. The in-memory cache (3 minutes) still answers first; this one answers when it is empty.
 public partial class FileState
 {
-    internal const string FastModule = "./js/files-fast.js?v=20261216-speed";
+    internal const string FastModule = "./js/files-fast.js?v=20261217-review";
+    /// <summary>IndexedDB name used by files-fast.js; AuthState deletes it on sign-out.</summary>
+    public const string ListingDatabase = "ipop-files-cache";
     private IJSObjectReference? _fast;
     private IJSRuntime? _fastJs;
 

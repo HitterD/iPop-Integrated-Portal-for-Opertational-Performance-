@@ -469,4 +469,82 @@ public class FilesSpeedTests
         Assert.Equal(415, link.Status);
         Assert.Equal("This kind of file can't be previewed here. Download it instead.", link.Message);
     }
+
+    // ── PR #35 review fixes ─────────────────────────────────────────────────
+
+    [Fact]
+    public void A_folder_that_changes_between_pages_never_lists_a_path_twice()
+    {
+        var acc = new IPop.Web.Services.FolderAccumulator();
+        acc.Add([new("a", "/s/a", false, 1, 1), new("b", "/s/b", false, 1, 1)]);
+        // The next page starts one entry early (an upload shifted the offsets): "b" comes again, newer.
+        acc.Add([new("b", "/s/b", false, 2, 9), new("c", "/s/c", false, 1, 1)]);
+        Assert.Equal(["/s/a", "/s/b", "/s/c"], acc.Items.Select(i => i.Path));
+        Assert.Equal(2, acc.Items[1].Size);   // the newest copy wins, in the first one's place
+
+        var old = IPop.Web.Services.FolderAccumulator.Dedupe([new("x", "/s/x", false, 1, 1), new("x", "/s/x", false, 5, 1)]);
+        Assert.Single(old);
+        Assert.Equal(5, old[0].Size);
+    }
+
+    [Fact]
+    public async Task A_full_audit_queue_is_never_a_dropped_row_the_request_saves_it_itself()
+    {
+        using var tdb = new TestDb();
+        var queue = new FileAuditQueue(capacity: 1);
+        var services = new ServiceCollection().AddSingleton(queue).AddScoped<IPopDbContext>(_ => new IPopDbContext(tdb.Options)).BuildServiceProvider();
+        using var scope = services.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+
+        await FileEndpoints.QueueAudit(http, "files.list", "spj:/a");   // fits: queued
+        await FileEndpoints.QueueAudit(http, "files.list", "spj:/b");   // queue full: written now
+
+        Assert.Equal(["spj:/b"], tdb.Verify().AuditLogs.Select(a => a.EntityId).ToList());
+        Assert.True(queue.Reader.TryRead(out var queued));
+        Assert.Equal("spj:/a", queued!.EntityId);
+        Assert.True(queue.TryEnqueue(queued), "a drained queue takes rows again");
+    }
+
+    [Theory]
+    [InlineData("/api/files/get/CfDJ8abc/Laporan.pdf", true)]
+    [InlineData("/api/media/view/TICKET/a.pdf", true)]
+    [InlineData("/api/files/page", false)]
+    public void Signed_urls_never_reach_the_slow_request_log(string path, bool excluded) =>
+        Assert.Equal(excluded, IPop.Api.Diagnostics.SlowRequestLog.IsExcluded(new PathString(path)));
+
+    [Fact]
+    public void A_zip_waits_for_one_download_by_its_owner_and_old_ones_are_cleaned_up()
+    {
+        var now = new DateTime(2026, 12, 16, 8, 0, 0, DateTimeKind.Utc);
+        var store = new BulkZipStore(() => now);
+        string Make() { var p = Path.Combine(Path.GetTempPath(), "ipop-test-" + Guid.NewGuid().ToString("N") + ".zip"); File.WriteAllText(p, "zip"); return p; }
+        var a = Make(); var b = Make(); var c = Make();
+        var ia = store.Add(Alice, a, "a.zip"); var ib = store.Add(Alice, b, "b.zip");
+        Assert.Null(store.Take(Bob, ib));                    // not someone else's
+        var ic = store.Add(Alice, c, "c.zip");               // a third replaces the oldest
+        Assert.False(File.Exists(a));
+        Assert.Null(store.Take(Alice, ia));
+        var taken = store.Take(Alice, ib);
+        Assert.NotNull(taken);
+        Assert.Equal("b.zip", taken!.Value.Name);
+        taken.Value.Stream.Dispose();
+        Assert.False(File.Exists(b), "deleted once sent");
+        Assert.Null(store.Take(Alice, ib));                  // once
+        now = now.AddMinutes(11);
+        Assert.Null(store.Take(Alice, ic));                  // expired
+        Assert.False(File.Exists(c));
+    }
+
+    [Fact]
+    public void A_bulk_ticket_round_trips_and_the_cache_is_bounded_by_rows()
+    {
+        var dp = new EphemeralDataProtectionProvider();
+        var g = new FileTicketEndpoints.Grant('z', Alice, "", "abc123", 0, 0);
+        Assert.Equal(g, FileTicketEndpoints.Unprotect(dp, FileTicketEndpoints.Protect(dp, g)));
+
+        var cache = new FilesListCache();
+        var big = new SynoListPage(Enumerable.Range(0, 3000).Select(i => new SynoItem($"f{i}", $"/s/f{i}", false, 1, 1)).ToList(), 3000, 3000);
+        for (var i = 0; i < 120; i++) cache.Set(Alice, "spj", $"/s/{i}", 0, 3000, big, cache.Generation);
+        Assert.True(cache.Count * 3000 <= 150_000 + 3000, $"{cache.Count} pages of 3000 rows kept");
+    }
 }

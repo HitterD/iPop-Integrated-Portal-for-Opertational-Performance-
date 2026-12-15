@@ -10,13 +10,22 @@ namespace IPop.Infrastructure.Files;
 /// <summary>
 /// Files audit rows wait here instead of being saved inside the request (audit item 62, F-3): a folder open no longer
 /// pays a database round trip for its own audit line. <see cref="FileAuditWriter"/> saves them in batches.
-/// The queue never drops a row: it is unbounded, and a failed save is retried until it works or the host stops.
+/// The queue holds at most <see cref="DefaultCapacity"/> rows, so a long database outage cannot eat the API's memory;
+/// when it is full <see cref="TryEnqueue"/> says so and the caller saves that row itself, in the request (the way every
+/// audit row was saved before the queue existed). No row is ever dropped without being written.
 /// </summary>
-public sealed class FileAuditQueue
+public sealed class FileAuditQueue(int capacity = FileAuditQueue.DefaultCapacity)
 {
-    private readonly Channel<AuditLog> _channel = Channel.CreateUnbounded<AuditLog>(new UnboundedChannelOptions { SingleReader = true });
+    public const int DefaultCapacity = 50_000;
 
-    public void Enqueue(AuditLog row) => _channel.Writer.TryWrite(row);
+    private readonly Channel<AuditLog> _channel = Channel.CreateBounded<AuditLog>(
+        new BoundedChannelOptions(Math.Max(1, capacity)) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });   // Wait: a full queue makes TryWrite return false (DropWrite would say true and discard the row)
+
+    /// <returns>False when the queue is full: the caller must write the row itself.</returns>
+    public bool TryEnqueue(AuditLog row) => _channel.Writer.TryWrite(row);
+
+    /// <summary>Puts a row back (a save failed during shutdown). Same result as <see cref="TryEnqueue"/>.</summary>
+    public bool Enqueue(AuditLog row) => TryEnqueue(row);
 
     public ChannelReader<AuditLog> Reader => _channel.Reader;
 }
@@ -86,7 +95,8 @@ public sealed class FileAuditWriter(FileAuditQueue queue, IServiceScopeFactory s
                 if (attempts == int.MaxValue)
                 {
                     // The host is stopping while the database is down: back in the queue, for StopAsync's last try.
-                    foreach (var r in batch) queue.Enqueue(r);
+                    foreach (var r in batch)
+                        if (!queue.Enqueue(r)) log.LogError("Files audit row lost: {At:o} {Nik} {Action} {Entity}", r.CreatedAt, r.ActorNik, r.Action, r.EntityId);
                     return;
                 }
                 // The last try failed too: the rows go to the log rather than vanishing without a trace.

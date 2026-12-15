@@ -14,7 +14,7 @@ public static class FileLinks
     /// <summary><c>Url</c> is absolute; when it is null, <c>Message</c> says why in words the page can show.</summary>
     public sealed record Link(string? Url, string? Message, int Status);
 
-    private sealed record Ticket(string Url, string Mime, DateTime ExpiresAt);
+    public sealed record Ticket(string Url, string Mime, DateTime ExpiresAt);
     private sealed record ErrorBody(string? Code, string? Message);
 
     public static async Task<Link> GetAsync(AuthState auth, HttpClient http, string server, string path, string kind, long size = 0, long mtime = 0)

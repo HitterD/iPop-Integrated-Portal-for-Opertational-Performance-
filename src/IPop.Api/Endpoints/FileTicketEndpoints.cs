@@ -68,19 +68,46 @@ public static class FileTicketEndpoints
                 await ok.FileStream.DisposeAsync();
             }
 
-            FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}");
+            await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
             var ticket = Protect(dp, grant);
             return Results.Ok(new TicketResponse($"/api/files/get/{ticket}/{Uri.EscapeDataString(SafeName(kind == 'p' ? PdfName(name) : name))}",
                 mime, DateTime.UtcNow.Add(Lifetime)));
         });
 
+        // "Download as zip": the API builds the zip now (errors come back as messages) and the browser fetches it once.
+        g.MapPost("/bulk-download-ticket", async (FileEndpoints.BulkDownloadRequest req, HttpContext http, IFileAccessService svc, BulkZipStore store,
+            IDataProtectionProvider dp, CancellationToken ct) =>
+        {
+            var userId = await FileEndpoints.UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
+                return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
+            var server = req.Server.Trim();
+            var (error, zipPath, added) = await FileBulkZip.BuildToFileAsync(svc, userId.Value, server, req.Paths, ct);
+            if (error is not null) return error;
+            var name = $"ipop_{server}_{DateTime.UtcNow:yyyyMMdd-HHmm}.zip";
+            var id = store.Add(userId.Value, zipPath!, name);
+            await FileEndpoints.QueueAudit(http, "files.bulk-download", $"{server}:{added} items", ct);
+            var ticket = Protect(dp, new Grant('z', userId.Value, "", id, 0, 0));
+            return Results.Ok(new TicketResponse($"/api/files/get/{ticket}/{Uri.EscapeDataString(name)}", "application/zip", DateTime.UtcNow.Add(BulkZipStore.Lifetime)));
+        });
+
         app.MapMethods("/api/files/get/{t}/{name}", ["GET", "HEAD"], async (string t, string name, HttpContext http, IPopDbContext db,
             IFileAccessService svc, PreviewCache previews, IWordDocumentService word, IPresentationService slides, ISpreadsheetService sheets,
-            IDataProtectionProvider dp, CancellationToken ct) =>
+            BulkZipStore zips, IDataProtectionProvider dp, CancellationToken ct) =>
         {
             if (Unprotect(dp, t) is not { } grant) return Results.Unauthorized();
             var user = await db.Users.AsNoTracking().Where(u => u.Id == grant.UserId).Select(u => new { u.IsActive, u.LockedUntil }).FirstOrDefaultAsync(ct);
             if (user is null || !user.IsActive || user.LockedUntil > DateTime.UtcNow) return Results.Unauthorized();
+
+            if (grant.Kind == 'z')
+            {
+                http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                http.Response.Headers["Referrer-Policy"] = "no-referrer";
+                if (zips.Take(grant.UserId, grant.Path) is not var (zip, zipName)) return Results.Json(new { code = "gone", message = "This download is no longer available. Start it again." }, statusCode: 410);
+                http.Response.Headers.ContentDisposition = Disposition("attachment", zipName);
+                return Results.File(zip, "application/zip");
+            }
 
             var fileName = System.IO.Path.GetFileName(grant.Path.TrimEnd('/'));
             var mime = grant.Kind switch { 'd' => "application/octet-stream", 'i' => InlineMime(fileName) ?? "application/octet-stream", _ => "application/pdf" };
@@ -98,14 +125,17 @@ public static class FileTicketEndpoints
                 {
                     var rendered = await FilePreviewEndpoint.RenderAsync(grant.UserId, grant.Server, grant.Path, svc, previews, word, slides, sheets, _ => Task.CompletedTask, ct);
                     // Shown in the viewer, not saved: the endpoint's own result is an attachment, so only its file is used.
-                    return rendered is FileStreamHttpResult pdf ? Results.File(pdf.FileStream, "application/pdf", enableRangeProcessing: true) : rendered;
+                    return rendered is FileStreamHttpResult pdf ? Results.File(pdf.FileStream, "application/pdf") : rendered;
                 }
                 var stream = await svc.DownloadAsync(grant.UserId, grant.Server, grant.Path, ct);
-                return Results.File(stream, mime, enableRangeProcessing: stream.CanSeek);
+                // Ranges only for downloads (a resumed save). A viewer that asks for later chunks after the ticket has
+                // expired would break mid-document, so pictures and PDFs are sent whole while the ticket is valid
+                // (the same rule as /api/media/view).
+                return Results.File(stream, mime, enableRangeProcessing: grant.Kind == 'd' && stream.CanSeek);
             }
             catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
             catch (SynoException ex) { return FileErrors.Nas(ex); }
-        }).AllowAnonymous();
+        }).AllowAnonymous().AddEndpointFilter(FileErrors.TransportFilter);   // a NAS timeout is a 502, not a bare 500
 
         return app;
     }
@@ -158,7 +188,7 @@ public static class FileTicketEndpoints
         try
         {
             var p = Protector(dp).Unprotect(ticket).Split('\n', 6);
-            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p') || !Guid.TryParseExact(p[1], "N", out var uid)
+            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p' or 'z') || !Guid.TryParseExact(p[1], "N", out var uid)
                 || !long.TryParse(p[3], out var size) || !long.TryParse(p[4], out var mtime)) return null;
             return new Grant(p[0][0], uid, p[2], p[5], size, mtime);
         }

@@ -25,31 +25,31 @@ public partial class Files
     /// for its own site's credential once; afterwards it reads the list the page already holds (F-4).
     private bool siteCredsLoaded;
 
-    private sealed record PageResult(List<SynoItemDto>? Items, int NextOffset, bool HasMore, int Status);
+    private sealed record PageResult(List<SynoItemDto>? Items, int NextOffset, bool HasMore, int Status, int Total = 0);
 
     private async Task<PageResult> FetchPageAsync(string srv, string path, int offset, bool fresh)
     {
         var limit = offset == 0 ? PageSize : NextPageSize(offset);
         var url = $"/api/files/page?server={srv}&path={Uri.EscapeDataString(path)}&offset={offset}&limit={limit}{(fresh ? "&fresh=true" : "")}";
         var r = await Auth.GetResultAsync(url, FilePageJson.Default.FilePageDto);
-        return r is { IsOk: true, Value.Items: { } items } ? new PageResult(items, r.Value.NextOffset, r.Value.HasMore, 200) : new PageResult(null, 0, false, (int)(r.Code ?? 0));
+        return r is { IsOk: true, Value.Items: { } items } ? new PageResult(items, r.Value.NextOffset, r.Value.HasMore, 200, r.Value.Total) : new PageResult(null, 0, false, (int)(r.Code ?? 0));
     }
 
     /// The whole folder, page by page, for callers that swap the list in one go (live refresh, revalidation).
     private async Task<(List<SynoItemDto>? Items, int Status)> FetchAllPagesAsync(string srv, string path, bool fresh, Func<bool> superseded)
     {
-        var all = new List<SynoItemDto>();
+        var all = new FolderAccumulator();
         var next = 0;
         for (var more = true; more;)
         {
             var page = await FetchPageAsync(srv, path, next, fresh);
             if (superseded()) return (null, 0);
             if (page.Items is null) return (null, page.Status);
-            all.AddRange(page.Items);
+            all.Add(page.Items);
             next = page.NextOffset;
             more = page.HasMore;
         }
-        return (all, 200);
+        return (all.Items, 200);
     }
 
     private enum FolderLoad { Done, Superseded, Failed }
@@ -65,26 +65,28 @@ public partial class Files
         if (superseded()) return FolderLoad.Superseded;
         if (first.Items is null) return FolderLoad.Failed;
 
-        var acc = new List<SynoItemDto>(first.Items);
+        var acc = new FolderAccumulator();
+        acc.Add(first.Items);
         var progressive = !hasCachedData;
         if (progressive)
         {
             _fillGen++;
-            items = [.. acc];
+            items = [.. acc.Items];
             loading = false;
         }
         if (first.HasMore)
         {
             isRevalidating = true;
             _paging = true;
-            _ = ContinueFolderAsync(acc, first.NextOffset, srv, path, progressive, fresh, superseded);
+            _ = ContinueFolderAsync(acc, first.NextOffset, first.Total, srv, path, progressive, fresh, superseded);
         }
-        else FinishFolder(acc, srv, path, progressive);
+        else FinishFolder(acc.Items, srv, path, progressive);
         return FolderLoad.Done;
     }
 
-    private async Task ContinueFolderAsync(List<SynoItemDto> acc, int next, string srv, string path, bool progressive, bool fresh, Func<bool> superseded)
+    private async Task ContinueFolderAsync(FolderAccumulator acc, int next, int total, string srv, string path, bool progressive, bool fresh, Func<bool> superseded)
     {
+        var drifted = false;
         try
         {
             if (progressive) { await InvokeAsync(StateHasChanged); await JS.InvokeVoidAsync("ipop.icons"); }
@@ -97,18 +99,22 @@ public partial class Files
                     Toasts.Show("Part of this folder could not be loaded. Refresh to try again.", ToastKind.Info);
                     return;
                 }
-                acc.AddRange(page.Items);
+                acc.Add(page.Items);
                 next = page.NextOffset;
                 more = page.HasMore;
+                // The folder changed while it was being read (offsets shifted, so an entry may be missing or repeated).
+                if (page.Total != total) { drifted = true; total = page.Total; }
                 if (progressive)
                 {
                     _fillGen++;
-                    items = [.. acc];
+                    items = [.. acc.Items];
                     await InvokeAsync(StateHasChanged);
                     await JS.InvokeVoidAsync("ipop.icons");
                 }
             }
-            FinishFolder(acc, srv, path, progressive);
+            FinishFolder(acc.Items, srv, path, progressive);
+            // Re-list once, quietly: the swap only happens when the fresh list differs from what is shown.
+            if (drifted && !superseded()) { _liveAfterPaging = true; _liveFresh = true; }
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException) { /* page closed meanwhile */ }
         finally
@@ -146,6 +152,7 @@ public partial class Files
     private void ShowRemembered(List<SynoItemDto> list, Func<bool> superseded)
     {
         var gen = ++_fillGen;
+        list = FolderAccumulator.Dedupe(list);   // a listing saved by an older build may hold a path twice
         if (list.Count <= FirstChunk) { _filling = false; _fillTarget = null; items = list; return; }
         items = list.GetRange(0, FirstChunk);
         _filling = true;

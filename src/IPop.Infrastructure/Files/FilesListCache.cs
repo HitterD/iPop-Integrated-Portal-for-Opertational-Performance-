@@ -18,6 +18,8 @@ public sealed class FilesListCache(Func<DateTime>? clock = null)
     public static FilesListCache Shared { get; } = new();
 
     private const int MaxEntries = 300;
+    /// <summary>Pages hold up to 3,000 rows each, so the entry count alone does not bound memory: rows are capped too.</summary>
+    private const int MaxRows = 150_000;
 
     private readonly Func<DateTime> _now = clock ?? (() => DateTime.UtcNow);
     private readonly ConcurrentDictionary<string, Entry> _map = new();
@@ -46,7 +48,7 @@ public sealed class FilesListCache(Func<DateTime>? clock = null)
     public bool Set(Guid user, string server, string path, int offset, int limit, SynoListPage page, long generation)
     {
         if (generation != Generation) return false;
-        if (_map.Count >= MaxEntries) Sweep();
+        if (_map.Count >= MaxEntries || (_map.Count > 20 && _map.Values.Sum(e => e.Page.Items.Count) + page.Items.Count > MaxRows)) Sweep();
         var dir = FilesRealtime.NormalizeDir(path);
         _map[Key(user, server, path, offset, limit)] = new Entry(page, _now() + Ttl, user, server.Trim().ToLowerInvariant(), dir);
         // A write that landed between the check above and the store must not leave this page behind.
@@ -100,7 +102,7 @@ public sealed class FilesListCache(Func<DateTime>? clock = null)
         foreach (var (key, e) in _map)
             if (e.Expires <= now) _map.TryRemove(key, out _);
         // Still full: the soonest-to-expire half goes.
-        if (_map.Count >= MaxEntries)
+        if (_map.Count >= MaxEntries || _map.Values.Sum(e => e.Page.Items.Count) > MaxRows)
             foreach (var (key, _) in _map.OrderBy(p => p.Value.Expires).Take(MaxEntries / 2))
                 _map.TryRemove(key, out _);
     }

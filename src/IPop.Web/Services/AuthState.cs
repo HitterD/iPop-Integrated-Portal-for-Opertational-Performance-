@@ -618,6 +618,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
             // Mail inline images and lazy video posters fetched/extracted for this account go with it.
             try { sync.InvokeVoid("ipop.mailImages.clear"); } catch { }
             try { sync.InvokeVoid("ipopVideoGallery.clearLazyCache"); } catch { }
+            // Files keeps its last folder listings in IndexedDB (js/files-fast.js). The database is deleted by name, so this
+            // works even in a tab that never opened Files (the module may not be loaded, so FileState cannot do it).
+            try { sync.InvokeVoid("indexedDB.deleteDatabase", IPop.Web.Services.FileState.ListingDatabase); } catch { }
         }
         // One by one: a subscriber that throws must not stop the others from dropping this
         // account's data (an exception used to skip every handler after it).

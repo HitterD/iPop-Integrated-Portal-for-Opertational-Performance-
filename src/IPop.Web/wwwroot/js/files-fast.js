@@ -7,7 +7,7 @@
 //
 //   saveUrl: hands a signed /api/files/get/… URL to the browser's own download manager, so a 300 MB file never passes
 //   through the WASM heap as a byte[] and a base64 string.
-const DB_NAME = "ipop-files-cache";
+export const DB_NAME = "ipop-files-cache";   // FileState.ListingDatabase (AuthState deletes it on sign-out)
 const LISTINGS = "listings";
 const META = "meta";
 const KEEP = 60;
@@ -31,7 +31,12 @@ function open() {
         if (!db.objectStoreNames.contains(LISTINGS)) db.createObjectStore(LISTINGS, { keyPath: "key" });
         if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: "key" });
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // A sign-out in this or another tab deletes the database: let go of it so the delete is not left waiting.
+        db.onversionchange = () => { db.close(); opening = null; };
+        resolve(db);
+      };
       req.onerror = () => resolve(null);
       req.onblocked = () => resolve(null);
     } catch { resolve(null); }

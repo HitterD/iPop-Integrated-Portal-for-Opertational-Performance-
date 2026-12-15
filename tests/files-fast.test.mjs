@@ -19,6 +19,7 @@ class Store {
 class Db {
   constructor() { this.stores = new Map(); this.objectStoreNames = { contains: n => this.stores.has(n) }; }
   createObjectStore(n) { this.stores.set(n, new Map()); }
+  close() { this.closed = (this.closed || 0) + 1; }
   transaction() {
     const tx = { oncomplete: null, objectStore: n => new Store(this.stores.get(n)) };
     setTimeout(() => tx.oncomplete && tx.oncomplete(), 5);
@@ -58,6 +59,13 @@ await mod.putListing("B", "krw", "/k/a", items(1), "k", 1);
 await mod.clearServer("B", "spj");
 assert.equal(await mod.getListing("B", "spj", "/s/mine"), null);
 assert.notEqual(await mod.getListing("B", "krw", "/k/a"), null);
+
+// A delete of the database (sign-out in another tab) finds the connection closed, and the next call reopens cleanly.
+const conn = await new Promise(r => { const q = fakeIdb.open(); q.onsuccess = () => r(q.result); });
+conn.onversionchange?.();
+assert.equal(db.closed, 1, "the connection was released for the delete");
+await mod.putListing("B", "krw", "/k/again", items(1), "k2", 1);
+assert.notEqual(await mod.getListing("B", "krw", "/k/again"), null);
 
 // Sign-out clears everything.
 await mod.clearAll();

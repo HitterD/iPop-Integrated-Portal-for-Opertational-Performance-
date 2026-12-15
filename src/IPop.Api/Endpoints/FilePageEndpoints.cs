@@ -29,7 +29,7 @@ internal static class FilePageEndpoints
             {
                 var page = await ListAsync(FilesListCache.Shared, userId.Value, server, p, from, take, fresh == true, svc, ct);
                 // One audit row per folder open, not one per page.
-                if (from == 0) FileEndpoints.QueueAudit(http, "files.list", $"{server}:{p}");
+                if (from == 0) await FileEndpoints.QueueAudit(http, "files.list", $"{server}:{p}", ct);
                 return Results.Ok(Shape(page, p));
             }
             catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }

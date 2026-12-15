@@ -28,6 +28,8 @@ public partial class Files
     private CancellationTokenSource? _liveCts;
     private bool _liveAncestorChanged;
     private bool _liveAfterPaging;
+    /// The next re-list skips the API's short cache (it follows a folder that changed while it was being read).
+    private bool _liveFresh;
     private bool _disposed;
 
     private sealed record TransferStarted(Guid OperationId);
@@ -115,6 +117,8 @@ public partial class Files
         var serverAtStart = server;
         var recycleAtStart = isRecycleBin;
         var ancestorChanged = _liveAncestorChanged;
+        var liveFresh = _liveFresh;
+        _liveFresh = false;
         _liveAncestorChanged = false;
         if (!recycleAtStart && currentPath == "/") return;
         try
@@ -129,7 +133,7 @@ public partial class Files
             }
             else
             {
-                var (all, status) = await FetchAllPagesAsync(serverAtStart, pathAtStart, fresh: false,
+                var (all, status) = await FetchAllPagesAsync(serverAtStart, pathAtStart, fresh: liveFresh,
                     () => _disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin);
                 if (_disposed || pathAtStart != currentPath || serverAtStart != server || recycleAtStart != isRecycleBin) return; // superseded by navigation
                 if (all is null)
