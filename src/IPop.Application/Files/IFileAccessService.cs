@@ -48,6 +48,12 @@ public interface IFileAccessService
     Task<SynoSearchPage> SearchListAsync(Guid userId, string server, string taskId, int offset, int limit, CancellationToken ct)
         => throw new NotSupportedException();
     Task SearchStopAsync(Guid userId, string server, string taskId, CancellationToken ct) => Task.CompletedTask;
+    /// <summary>Per-site status for the four plant NAS, from what the API actually saw (BIGIS #55 F).</summary>
+    Task<IReadOnlyList<SiteStatus>> GetSiteStatusesAsync(Guid userId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<SiteStatus>>([]);
+    /// <summary>Ensures a live session for one site (may sign in), then returns its status.</summary>
+    Task<SiteStatus> CheckSiteAsync(Guid userId, string server, CancellationToken ct)
+        => Task.FromResult(new SiteStatus(server, SiteStates.Unchecked, null, null, null));
     void DropSession(Guid userId, string server);
     void DropAllSessions(Guid userId);
 

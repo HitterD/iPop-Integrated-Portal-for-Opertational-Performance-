@@ -17,6 +17,19 @@ public static class FileErrors
     public static IResult Nas(SynoException ex) =>
         Results.Json(new { code = "synology_error", reason = ex.FailureCode, message = ex.Message }, statusCode: 502);
 
+    /// <summary>
+    /// Safety net for the /api/files group: a NAS timeout or transport error that escaped the service
+    /// becomes a structured 502 "unreachable" instead of a 500 (B6).
+    /// </summary>
+    public static async ValueTask<object?> TransportFilter(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
+    {
+        try { return await next(ctx); }
+        catch (Exception ex) when (IPop.Infrastructure.Files.SynologyAuth.IsTransport(ex, ctx.HttpContext.RequestAborted))
+        {
+            return Nas(new SynoException(NasFailures.Message("unreachable"), failure: NasFailure.Unreachable));
+        }
+    }
+
     /// <summary>400 from a credential check: the reason says why the NAS did not take it.</summary>
     public static IResult Credential(CredentialCheck r) =>
         Results.Json(new { code = "synology_auth_failed", reason = r.Code, message = r.Error }, statusCode: 400);

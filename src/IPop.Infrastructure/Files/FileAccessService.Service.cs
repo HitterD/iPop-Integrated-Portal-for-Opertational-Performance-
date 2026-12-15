@@ -51,12 +51,12 @@ public partial class FileAccessService
             ?? throw new SynoException("No Synology service account configured", authFailure: true);
 
         var sid = await GetServiceSidAsync(server, ct);
-        try { return await action(server, sid, ct); }
+        try { return await SynologyAuth.GuardAsync(server, () => action(server, sid, ct), ct); }
         catch (SynoException ex) when (ex.IsSessionExpired)
         {
             _sessions.ServiceSid = null;
             var fresh = await GetServiceSidAsync(server, ct);
-            return await action(server, fresh, ct);
+            return await SynologyAuth.GuardAsync(server, () => action(server, fresh, ct), ct);
         }
     }
 

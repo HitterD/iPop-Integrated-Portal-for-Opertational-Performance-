@@ -17,6 +17,7 @@ public static class FileEndpoints
     public static IEndpointRouteBuilder MapFiles(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/files").RequireAuthorization().RequirePermission("files.read");
+        g.AddEndpointFilter(FileErrors.TransportFilter);
 
         g.MapGet("/servers", () => Results.Ok(new[]
         {
@@ -31,6 +32,25 @@ public static class FileEndpoints
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             return Results.Ok(await svc.ListCredentialsAsync(userId.Value, ct));
+        });
+
+        // Honest per-site status (BIGIS #55 F): connected only after a real sign-in or call succeeded.
+        g.MapGet("/status", async (HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            return Results.Ok(await svc.GetSiteStatusesAsync(userId.Value, ct));
+        });
+
+        // Check one site now (the Files page calls it when it opens a site): signs in with the stored
+        // credential if needed, obeying the per-NAS brake; never retried by the client (POST).
+        g.MapPost("/status/check", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
+        {
+            var userId = await UserIdAsync(http);
+            if (userId is null) return Results.Unauthorized();
+            if (string.IsNullOrWhiteSpace(server)) return Results.BadRequest(new { code = "server_required" });
+            try { return Results.Ok(await svc.CheckSiteAsync(userId.Value, server, ct)); }
+            catch (SynoException ex) { return Results.BadRequest(new { code = "server_unknown", message = ex.Message }); }
         });
 
         g.MapGet("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>

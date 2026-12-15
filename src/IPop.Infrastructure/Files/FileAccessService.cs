@@ -195,13 +195,13 @@ public partial class FileAccessService(
         {
             var start = content.Position;
             var sid = await GetSidAsync(userId, server, ct);
-            try { await gateway.UploadAsync(server, sid, dir, filename, content, ct); }
+            try { await Guard(userId, server, async () => { await gateway.UploadAsync(server, sid, dir, filename, content, ct); return true; }, ct); }
             catch (SynoException ex) when (ex.IsSessionExpired)
             {
                 _sessions.Remove(userId, server);
                 var fresh = await GetSidAsync(userId, server, ct);
                 content.Position = start;
-                await gateway.UploadAsync(server, fresh, dir, filename, content, ct);
+                await Guard(userId, server, async () => { await gateway.UploadAsync(server, fresh, dir, filename, content, ct); return true; }, ct);
             }
         }
         finally
@@ -214,12 +214,31 @@ public partial class FileAccessService(
     {
         server = NormalizeServer(server);
         var sid = await GetSidAsync(userId, server, ct);
-        try { return await action(sid, ct); }
+        try { return await Guard(userId, server, () => action(sid, ct), ct); }
         catch (SynoException ex) when (ex.IsSessionExpired)
         {
             _sessions.Remove(userId, server);
             var fresh = await GetSidAsync(userId, server, ct);
-            return await action(fresh, ct);
+            return await Guard(userId, server, () => action(fresh, ct), ct);
+        }
+    }
+
+    /// <summary>
+    /// A call on a live session: a timeout or transport error becomes a structured "unreachable" (502, not
+    /// 500; B6), and the outcome feeds the honest per-site status.
+    /// </summary>
+    private async Task<T> Guard<T>(Guid userId, string server, Func<Task<T>> call, CancellationToken ct)
+    {
+        try
+        {
+            var result = await SynologyAuth.GuardAsync(server, call, ct);
+            _sessions.RecordOutcome(userId, server, NasFailure.None);
+            return result;
+        }
+        catch (SynoException ex) when (ex.Failure == NasFailure.Unreachable)
+        {
+            _sessions.RecordOutcome(userId, server, NasFailure.Unreachable);
+            throw;
         }
     }
 
@@ -231,7 +250,7 @@ public partial class FileAccessService(
         server = NormalizeServer(server);
         if (_sessions.TryGet(userId, server, out var cached)) return cached;
         if (_sessions.IsUnreachable(server, DateTime.UtcNow))
-            throw new SynoException($"The file server '{server}' is not reachable right now.");
+            throw SynologyAuth.Unreachable(server);
 
         var gate = _sessions.LockFor(userId, server);
         await gate.WaitAsync(ct);

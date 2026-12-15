@@ -80,3 +80,40 @@ public static class NasFailures
 
     public static string Message(this NasFailure f) => Message(f.Code());
 }
+
+/// <summary>
+/// Honest per-site NAS status (BIGIS #55 F). <c>State</c>: connected | unchecked | slow | needs_login |
+/// blocked | held | password_expired | otp_required | not_signed_in | error. "connected" only after a
+/// real sign-in or call succeeded in this API process, never from the stored row alone.
+/// </summary>
+public record SiteStatus(string Server, string State, string? Username, string? Message, DateTime? CheckedAtUtc);
+
+public static class SiteStates
+{
+    public const string Connected = "connected";
+    public const string Unchecked = "unchecked";
+    public const string Slow = "slow";
+    public const string NeedsLogin = "needs_login";
+    public const string Blocked = "blocked";
+    public const string Held = "held";
+    public const string PasswordExpired = "password_expired";
+    public const string OtpRequired = "otp_required";
+    public const string NotSignedIn = "not_signed_in";
+    public const string Error = "error";
+
+    public static string FromFailure(NasFailure f) => f switch
+    {
+        NasFailure.None => Connected,
+        NasFailure.Unreachable => Slow,
+        NasFailure.BadCredentials or NasFailure.AccountDisabled => NeedsLogin,
+        NasFailure.NoCredential => NotSignedIn,
+        NasFailure.IpBlocked => Blocked,
+        NasFailure.Held => Held,
+        NasFailure.PasswordExpired => PasswordExpired,
+        NasFailure.OtpRequired => OtpRequired,
+        _ => Error,
+    };
+
+    /// <summary>States that need the user or ICT to act (the dashboard shows them as a warning).</summary>
+    public static bool NeedsAttention(string state) => state is not (Connected or Unchecked or NotSignedIn);
+}

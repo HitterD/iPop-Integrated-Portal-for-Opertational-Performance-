@@ -1,0 +1,33 @@
+using IPop.Application.Files;
+using Microsoft.EntityFrameworkCore;
+
+namespace IPop.Infrastructure.Files;
+
+// Honest per-site status (BIGIS #55 F).
+public partial class FileAccessService
+{
+    public async Task<IReadOnlyList<SiteStatus>> GetSiteStatusesAsync(Guid userId, CancellationToken ct)
+    {
+        var rows = await db.SynologyCredentials.AsNoTracking().Where(x => x.UserId == userId)
+            .Select(x => new { x.Server, x.IsInvalid, x.Username }).ToListAsync(ct);
+        return PlantServers.Select(s =>
+        {
+            var r = rows.FirstOrDefault(x => x.Server == s);
+            return NasSiteStatus.Compute(s, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
+        }).ToList();
+    }
+
+    /// <summary>
+    /// Makes sure this site has a live session (signs in with the stored credential if needed, subject to
+    /// the brake and the random pause), then reports its status. Called when the user opens Files, never
+    /// in the background.
+    /// </summary>
+    public async Task<SiteStatus> CheckSiteAsync(Guid userId, string server, CancellationToken ct)
+    {
+        server = NormalizeServer(server);
+        try { await GetSidAsync(userId, server, ct); }
+        catch (SynoException ex) when (ex.Failure != NasFailure.None) { /* recorded as the outcome */ }
+        var r = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
+        return NasSiteStatus.Compute(server, r is not null, r?.IsInvalid ?? false, r?.Username, userId, _sessions);
+    }
+}
