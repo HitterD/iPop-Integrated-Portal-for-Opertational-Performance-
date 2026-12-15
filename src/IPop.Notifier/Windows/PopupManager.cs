@@ -23,6 +23,9 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     private int backlogTotal, backlogShown;
     public int BacklogCount => backlog.Count + (backlogWindow is null ? 0 : 1);
     private bool restyling;
+    /// One chat event = one popup + one sound, whichever way it reached the app (chat toast, @mention, emergency).
+    private readonly IPop.Application.Notifier.ChatAlertGate chatGate = new();
+    public bool ChatAlertAllowed(string? url, Guid? messageId, bool alarm) => chatGate.Allow(url, messageId, alarm);
     /// The screen the person is working on when the first popup of a group opens; every popup of that group stays on it
     /// (1.4.7 always used the primary monitor).
     private Rectangle? area;
@@ -127,6 +130,10 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         var s = settings.Effective(DateTime.UtcNow);
         n = n.Classified(s, leaders);
         var popupsOff = s.Popups != "on";
+        // The same chat message already shown as a chat toast (or the same emergency as its chat window): not twice.
+        if (n.Module == "chat" && n.EventType is "chat.mention" or "chat.emergency"
+            && !chatGate.Allow(n.TargetUrl, IPop.Application.Notifier.ChatAlertGate.MessageOf(n.TargetUrl), n.EventType == "chat.emergency"))
+        { Log.Info("chat", "same chat event already shown; skipped"); state.Save(); CountChanged?.Invoke(); return; }
         if (n.Tier == NotifierSettings.Info) { state.Save(); CountChanged?.Invoke(); return; }
         var held = Held(n, s);
 

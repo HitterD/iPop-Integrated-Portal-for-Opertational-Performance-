@@ -1,26 +1,31 @@
 using Windows.Media.Core;
 using Windows.Media.Playback;
 
+using IPop.Application.Notifications;
+
 namespace IPop.Notifier.Core;
 
-/// iPop's own notification sounds (same files as the web app, wwwroot/sounds), one per module.
+/// iPop's own notification sounds (same files as the web app, wwwroot/sounds), one per module. Which file a module
+/// plays is the person's pick from iPop's notification settings (ui-prefs "sounds", the same on every PC and in the
+/// web app); the default is the module's own sound. Toasts stay silent, so there is exactly one sound per event.
 public static class Sounds
 {
-    public static string For(Notice n) => n.Module switch
-    {
-        "mail" => "mail",
-        "tickets" => "tickets",
-        "calendar" => n.EventType == "meeting.reminder" ? "meeting-urgent" : "meeting",
-        "chat" => n.EventType == "chat.mention" ? "mention" : "dm",
-        "projects" => "project",
-        "news" => n.EventType is "memo.mandatory" or "news.condolence" ? "announce-firm" : "announce",
-        "notes" => "notes",
-        _ => "system",
-    };
+    /// The person's picks (set at sign-in and whenever they change in iPop; defaults until then).
+    public static NotificationSoundPrefs Prefs { get; set; } = NotificationSoundPrefs.Default;
 
-    public static void Play(string name, NotifierSettings s)
+    /// The sound file for a notification, or null when the person chose "No sound" for its module.
+    public static string? For(Notice n)
     {
-        if (!s.Sound || s.Volume <= 0) return;
+        var (module, urgent) = NotificationSoundPrefs.ModuleFor(n.Module, n.EventType);
+        return Prefs.FileFor(module, urgent);
+    }
+
+    /// The sound file for a module key ("dm", "group", "mail", …), e.g. for a chat toast or the Settings preview.
+    public static string? ForModule(string module) => Prefs.FileFor(module, urgent: false);
+
+    public static void Play(string? name, NotifierSettings s)
+    {
+        if (name is null || !s.Sound || s.Volume <= 0) return;
         var file = Path.Combine(AppInfo.AssetsDir, name + ".mp3");
         if (!File.Exists(file)) file = Path.Combine(AppInfo.AssetsDir, "system.mp3");
         try
@@ -34,7 +39,8 @@ public static class Sounds
             player.MediaEnded += (p, _) => p.Dispose();
             player.MediaFailed += (p, _) => p.Dispose();
             player.Play();
+            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 }) Log.Info("sound", "play " + name);
         }
-        catch { }
+        catch (Exception ex) { Log.Warn("sound", $"not played: {ex.GetType().Name}"); }
     }
 }

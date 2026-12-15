@@ -14,17 +14,19 @@ public sealed class HelpWindow : BridgedWindow
     public event Action<bool, string[]>? Answered;
     private Size full;
 
+    public static readonly Size AskSize = new(440, 380);
+    public static readonly Size HelpSize = new(900, 600);
+
     public HelpWindow(IPopClient api, RemoteHost host, bool asking)
-        : base("remote-help.html", asking ? new Size(440, 380) : new Size(900, 600), api, noActivate: true, showInTaskbar: !asking)
+        : base("remote-help.html", asking ? AskSize : HelpSize, api, noActivate: true, showInTaskbar: !asking)
     {
         this.host = host;
         this.asking = asking;
         Text = asking ? "iPop Notifier — Remote help request" : "ICT is helping you";
         TopMost = true;
-        var area = Screen.PrimaryScreen!.WorkingArea;
-        Location = asking
-            ? new Point(area.Right - Width - 16, area.Bottom - Height - 16)
-            : new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+        // 1.8.2: scaled to this screen's DPI and capped to its working area (900×600 does not fit a small laptop at 150 %).
+        FitStandardSize(asking ? AskSize : HelpSize);
+        if (asking) PlaceBottomRight(WorkArea()); else PlaceCentered(WorkArea());
         full = ClientSize;
     }
 
@@ -53,17 +55,16 @@ public sealed class HelpWindow : BridgedWindow
     public void SetMinimised(bool min)
     {
         if (IsDisposed || asking) return;
-        var area = Screen.PrimaryScreen!.WorkingArea;
-        var scale = DeviceDpi / 96.0;
+        var area = WorkArea();
         if (min)
         {
-            ClientSize = new Size((int)(340 * scale), (int)(46 * scale));
-            Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+            ClientSize = new Size(Scale(340), Scale(46));
+            PlaceBottomRight(area);
         }
         else
         {
             ClientSize = full;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            PlaceCentered(area);
         }
         Send(new { type = "min", min });
     }

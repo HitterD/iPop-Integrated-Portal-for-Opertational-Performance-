@@ -23,7 +23,7 @@ public static class PushEndpoints
 
         // Register (or refresh) this browser. The endpoint is unique: a browser shared by two
         // accounts belongs to whoever signed in last, so toasts never reach the previous user.
-        g.MapPost("/subscriptions", async (PushSubscribeRequest req, HttpContext http, IPopDbContext db, PushOptions o, CancellationToken ct) =>
+        g.MapPost("/subscriptions", async (PushSubscribeRequest req, HttpContext http, IPopDbContext db, PushOptions o, IConfiguration cfg, CancellationToken ct) =>
         {
             if (!o.IsConfigured) return Results.Json(new { code = "push_disabled" }, statusCode: 503);
             if (!IsValidEndpoint(req.Endpoint) || string.IsNullOrWhiteSpace(req.P256dh) || string.IsNullOrWhiteSpace(req.Auth)
@@ -44,6 +44,8 @@ public static class PushEndpoints
             sub.Auth = req.Auth;
             sub.Label = DeviceLabel(http.Request.Headers.UserAgent.ToString());
             sub.ApiBase = NormalizeApiBase(req.ApiBase);
+            // The PC's own address (not the proxy's): tells "browser on the PC with the Notifier" from the user's other PCs.
+            sub.ClientIp = IPop.Api.Notifier.ClientAddress.Of(http, cfg) is { Length: <= 64 } ip ? ip : null;
             sub.LastSeenAt = now;
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = sub.Id });

@@ -136,6 +136,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.TicketEndpoints.WebhookRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
+    // iDesk's presence lookup: one iDesk event can reach many people at once, so more room than the webhook (iDesk fails open on 429).
+    o.AddPolicy(IPop.Api.Endpoints.IdeskPresenceEndpoint.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
 });
 builder.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(sp.GetRequiredService<IPopDbContext>(), sp.GetRequiredService<IPop.Infrastructure.Rbac.PermissionCache>()));
 // Up to 2 s random pause before a stored-credential NAS sign-in: after a restart, re-logins spread out
@@ -641,6 +645,7 @@ app.MapNewsComposerMedia();
 app.MapNewsVideos();
 app.MapNotes();
 app.MapTickets();
+app.MapIdeskNotifierPresence(); // iDesk asks whether a person's Notifier is online (BIGIS 71)
 app.MapHub();
 app.MapNotificationGateway();
 app.MapPush();

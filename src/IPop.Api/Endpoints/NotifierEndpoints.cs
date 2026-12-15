@@ -68,12 +68,17 @@ public static class NotifierEndpoints
             if (userId is null) return Results.Unauthorized();
             var since = DateTime.UtcNow - NotifierDevice.OnlineWindow;
             // My own PCs with the app (computer name only): iPop's notification settings explain the browser pause.
-            var pcs = await db.NotifierDevices.AsNoTracking().Where(d => d.UserId == userId && d.LastSeenAt >= since)
-                .OrderBy(d => d.MachineName).Select(d => d.MachineName).ToListAsync(ct);
+            var online = await db.NotifierDevices.AsNoTracking().Where(d => d.UserId == userId && d.LastSeenAt >= since)
+                .OrderBy(d => d.MachineName).Select(d => new { d.MachineName, d.RemoteIp, d.LocalIps }).ToListAsync(ct);
+            var pcs = online.Select(d => d.MachineName).ToList();
+            // Is the Notifier running on the PC this request comes from? Then iPop's own banner there stays silent
+            // (the Notifier plays the sound) and Web Push to this browser is paused (BIGIS 71).
+            var thisPcOnline = NotifierPresence.CoversBrowser(PushEndpoints.DeviceLabel(http.Request.Headers.UserAgent.ToString()),
+                IPop.Api.Notifier.ClientAddress.Of(http, cfg), online.Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)));
             // Where "Open in iPop" goes: the public web address (prod: https://ipop.santos.co.id), not the API host.
             var webBase = cfg["Notifier:WebBase"] ?? cfg["Oidc:WebBase"];
             var ict = await IsIctOrAdminAsync(db, userId.Value, http.User.IsInRole("Admin"), ct);
-            return Results.Ok(new { ictTools = ict, onlinePcs = pcs, webBase, isAdmin = http.User.IsInRole("Admin"),
+            return Results.Ok(new { ictTools = ict, onlinePcs = pcs, thisPcOnline, webBase, isAdmin = http.User.IsInRole("Admin"),
                 canRemote = ict && await RemoteEndpoints.CanHelpAsync(db, userId.Value, http.User.IsInRole("Admin"), ct) });
         });
 

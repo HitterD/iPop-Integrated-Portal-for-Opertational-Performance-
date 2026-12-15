@@ -53,6 +53,8 @@ public class NotificationState : IDisposable
     private readonly IJSRuntime? _js;
     private HubConnection? _hub;
     private IDisposable? _changedSub;
+    private readonly NotifierHereProbe _notifier;
+    private readonly SoundPrefsSync _sounds;
     private CancellationTokenSource? _resyncCts;
 
     private readonly List<ShellNotificationItem> _recentNotifications = [];
@@ -80,6 +82,8 @@ public class NotificationState : IDisposable
         _http = http;
 
         _js = js;
+        _notifier = new NotifierHereProbe(auth);
+        _sounds = new SoundPrefsSync(auth, js);
         _auth.SignedOut += () => _ = SignOutResetAsync();
     }
 
@@ -96,6 +100,7 @@ public class NotificationState : IDisposable
         _recentNotifications.Clear();
         UnreadCount = 0;
         _prefs = NotificationPrefs.Empty;
+        _notifier.Reset();
         BannersChanged?.Invoke();
         UnreadChanged?.Invoke();
         NotificationsChanged?.Invoke();
@@ -115,6 +120,8 @@ public class NotificationState : IDisposable
             .Build();
 
         _hub.On<NotificationDeliveryState>("notificationReceived", OnNotificationReceived);
+        // The sound picks were changed on another browser / PC: take them over.
+        _hub.On("soundsChanged", () => _ = _sounds.PullAsync());
         // Read/cleared in another tab of this user (app hub) → re-fetch the bell.
         _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, ScheduleResync);
 
@@ -132,6 +139,8 @@ public class NotificationState : IDisposable
         {
             await _hub.StartAsync();
             await LoadPreferencesAsync();
+            _ = _notifier.RefreshAsync();
+            _ = _sounds.PullAsync();
         }
         catch
         {
@@ -196,9 +205,16 @@ public class NotificationState : IDisposable
     /// Set while practising: real notifications are counted by the practice bar, not shown.
     public Action? PracticeHold { get; set; }
 
-    private void OnNotificationReceived(NotificationDeliveryState delivery)
+    /// Settings → Notifications → Sounds: save the picks to the account (the Notifier on every PC follows).
+    public Task SaveSoundsAsync(int volume, Dictionary<string, string> map) => _sounds.PushAsync(volume, map);
+
+    /// The Notifier on this PC plays the sound; the banner (and bell) stay. Test hook for BIGIS 71.
+    internal Task RefreshNotifierPresenceAsync() => _notifier.RefreshAsync();
+
+    internal void OnNotificationReceived(NotificationDeliveryState delivery)
     {
         if (PracticeHold is { } hold) { hold(); return; }
+        _notifier.RefreshIfStale();
         // Bump unread count
         SetUnread(UnreadCount + 1);
 
@@ -259,6 +275,9 @@ public class NotificationState : IDisposable
     private void PlaySound(string fn, params object?[] args)
     {
         if (!_prefs.PlaySound || _js is null) return;
+        // The iPop Notifier on this same PC already plays the module sound for this event: one event, one sound.
+        // (The soft "tick" for the conversation on screen is not a notification, the Notifier never plays it.)
+        if (_notifier.IsHere && fn == "ipopSound.playFor") return;
         _ = _js.InvokeVoidAsync(fn, args).AsTask().ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
@@ -416,6 +435,7 @@ public class NotificationState : IDisposable
     public void ShowChatMessage(IncomingChatMessage m, string currentPath)
     {
         if (PracticeHold is not null) return;
+        _notifier.RefreshIfStale();
         if (!ShouldBannerChat(m, currentPath))
         {
             // A message landing in the conversation on screen gets only a soft tick.

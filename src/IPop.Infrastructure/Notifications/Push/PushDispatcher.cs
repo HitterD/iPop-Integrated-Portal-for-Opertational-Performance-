@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IPop.Application.Calls;
+using IPop.Application.Notifier;
 using IPop.Core.Entities;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Persistence;
@@ -26,7 +27,8 @@ public sealed record PushPayload(
     string? JobId = null,
     string? Acct = null,
     string? Sender = null,
-    Guid? SenderId = null);
+    Guid? SenderId = null,
+    Guid? MessageId = null);
 
 /// Web Push from the durable outbox. A <see cref="PushJob"/> is expanded once into one
 /// <see cref="PushDelivery"/> per browser; each delivery is sent and retried on its own, and the
@@ -118,7 +120,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         // iPop Notifier (desktop app): chat messages have no gateway notification, so their toast goes to the app here,
         // with the same mute/block/quiet-hours audience as the browser toast. Independent of Web Push being configured.
-        var desktopUsers = await DesktopUsersAsync(job, now, ct);
+        var desktopPcs = await DesktopUsersAsync(job, now, ct);
         if (job.Kind == "chat") await ChatHistoryAsync(job, ct);
         if (job.Kind == "call") await MissedCallHistoryAsync(job, ct);
         if (!AnyOn)
@@ -132,13 +134,13 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return;
         var subs = await db.PushSubscriptions.AsNoTracking().Where(s => audience.Users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label }).ToListAsync(ct);
+            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.ClientIp }).ToListAsync(ct);
         var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
         foreach (var s in subs)
         {
             if (!Deliverable(s.Endpoint)) continue;
-            // The app shows this on the user's Windows PC already; a browser toast there would be the same thing twice.
-            if (desktopUsers.Contains(s.UserId) && IsWindowsBrowser(s.Label)) continue;
+            // The app shows this on the user's Windows PC already; a browser toast on that same PC would be the same thing twice.
+            if (desktopPcs.TryGetValue(s.UserId, out var pcs) && NotifierPresence.CoversBrowser(s.Label, s.ClientIp, pcs)) continue;
             // The native Android app owns this user's phone notifications; the phone browser would duplicate them
             // and open the browser on tap.
             if (nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label)) continue;
@@ -146,9 +148,11 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         }
     }
 
-    /// Users with the desktop app online. For chat jobs they also get the toast through <see cref="IDesktopToastSink"/>;
-    /// for gateway notifications the app already receives them over the notification hub.
-    private async Task<HashSet<Guid>> DesktopUsersAsync(PushJob job, DateTime now, CancellationToken ct)
+    /// Users with the desktop app online, with their PCs. For chat jobs they also get the toast through
+    /// <see cref="IDesktopToastSink"/>; for gateway notifications the app already receives them over the notification hub.
+    /// Web Push skips only the browsers on those same PCs (<see cref="NotifierPresence"/>); a Notifier that stopped
+    /// heartbeating (<see cref="NotifierDevice.OnlineWindow"/>) or was never installed leaves the normal push untouched.
+    private async Task<Dictionary<Guid, List<NotifierPc>>> DesktopUsersAsync(PushJob job, DateTime now, CancellationToken ct)
     {
         if (job.Kind is not ("chat" or "notif")) return [];
         var audience = await AudienceAsync(job, null, now, ct);
@@ -156,9 +160,10 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var since = now - NotifierDevice.OnlineWindow;
         var users = audience.Users;
         var online = (await db.NotifierDevices.AsNoTracking().Where(d => users.Contains(d.UserId) && d.LastSeenAt >= since)
-            .Select(d => d.UserId).Distinct().ToListAsync(ct)).ToHashSet();
+            .Select(d => new { d.UserId, d.RemoteIp, d.LocalIps }).ToListAsync(ct))
+            .GroupBy(d => d.UserId).ToDictionary(g => g.Key, g => g.Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)).ToList());
         if (job.Kind == "chat" && desktop is not null)
-            foreach (var uid in online)
+            foreach (var uid in online.Keys)
                 if (audience.PayloadFor(uid) is { } payload)
                 {
                     try { await desktop.SendAsync(uid, payload, ct); }
@@ -167,7 +172,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         return online;
     }
 
-    internal static bool IsWindowsBrowser(string? label) => label is not null && label.EndsWith("· Windows", StringComparison.Ordinal);
+    internal static bool IsWindowsBrowser(string? label) => NotifierPresence.IsWindowsBrowser(label);
     /// A browser (Web Push) on an Android phone. The native app's own row is never one, whatever its label says.
     internal static bool IsAndroidBrowser(string endpoint, string? label) =>
         !NativePush.IsNative(endpoint) && label is not null && label.EndsWith("· Android", StringComparison.Ordinal);
@@ -402,7 +407,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         return new Audience("chat", recipients.ToList(),
             uid => recipients.Contains(uid)
                 ? new PushPayload("chat", title, previewOff.Contains(uid) ? "New message" : preview, url, tag, RequireInteraction: emergency,
-                    SenderId: msg.SenderId)
+                    SenderId: msg.SenderId, MessageId: msg.Id)
                 : null,
             emergency, msg.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 12));
     }
