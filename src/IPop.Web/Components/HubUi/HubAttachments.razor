@@ -37,9 +37,9 @@
                 var kind = HubText.KindOf(f);
                 <div class="hb-fcard" title="@f.FileName" role="button" tabindex="0" @onclick="() => Open(f)" @onkeydown='e => { if (e.Key is "Enter" or " ") Open(f); }'>
                     <span class="hb-th @kind">
-                        @if (kind == "pdf" && views.TryGetValue(f.Id, out var pdf) && pdf is not null)
+                        @if (kind == "pdf" && views.TryGetValue(f.Id, out var pdf) && HubText.IsViewTicket(pdf))
                         {
-                            <iframe src="@($"{pdf}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=Fit")" title="First page of @f.FileName" tabindex="-1" loading="lazy" aria-hidden="true"></iframe>
+                            <iframe src="@($"{pdf}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=Fit")" title="First page of @f.FileName" tabindex="-1" loading="lazy" aria-hidden="true" referrerpolicy="no-referrer"></iframe>
                         }
                         else { <i data-lucide="@(kind switch { "sheet" => "sheet", "slide" => "presentation", "doc" => "file-text", _ => "file" })"></i> }
                         <span class="hb-ext" style="background:@HubText.ExtColor(kind)">@HubText.Ext(f.FileName)</span>

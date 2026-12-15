@@ -71,7 +71,8 @@ public static class HubEndpoints
 
     internal const long MaxRequestBytes = HubEvents.MaxFileBytes + 1024 * 1024;
 
-    public static string TooLarge(string name, long size) => $"{name} is {size / 1024d / 1024:0.#} MB, over the 100 MB limit.";
+    /// Never rounds down to the limit: 100.3 MB shows as 100.3, not "100 MB, over the 100 MB limit".
+    public static string TooLarge(string name, long size) => $"{name} is {(Math.Ceiling(size / 1024d / 1024 * 10) / 10).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} MB, over the 100 MB limit.";
 
     private static async Task<IResult> UploadAsync(HttpContext http, IAttachmentStore store, Func<Guid, Task<bool>> allowed,
         Func<Guid, Guid, Task<HubResult<bool>>>? link, CancellationToken ct)
@@ -92,11 +93,17 @@ public static class HubEndpoints
         if (form.Files.GetFile("file") is not { } file) return Results.Json(new { code = "file_required", message = "Pick a file." }, statusCode: 422);
         if (file.Length > HubEvents.MaxFileBytes)
             return Results.Json(new { code = "file_too_large", message = TooLarge(file.FileName, file.Length) }, statusCode: 422);
+        // Never trust the browser's type: SVG/HTML-like files are refused, the stored type comes from the bytes.
+        if (IPop.Infrastructure.Hub.HubFileTypes.IsBlocked(file.FileName, file.ContentType))
+            return Results.Json(new { code = "blocked_type", message = $"{file.FileName} can't be shared here (web pages and SVG files can run code). Zip it or export it as PDF or PNG." }, statusCode: 422);
+        var head = new byte[16];
+        int read;
+        await using (var peek = file.OpenReadStream()) read = await peek.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
+        var type = IPop.Infrastructure.Hub.HubFileTypes.Resolve(file.FileName, head.AsSpan(0, read));
         try
         {
             await using var stream = file.OpenReadStream();
-            var stored = await store.PutAsync(AttachmentAreas.Hub, file.FileName,
-                string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType, stream, me.Value, ct);
+            var stored = await store.PutAsync(AttachmentAreas.Hub, file.FileName, type, stream, me.Value, ct);
             if (link is not null) await link(me.Value, stored.Id);
             return Results.Ok(new HubUploadDto(stored.Id, stored.FileName, stored.ContentType, stored.Size, $"/api/attachments/{stored.Id}"));
         }

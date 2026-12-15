@@ -17,7 +17,7 @@
                 @if (group) { <span class="hb-dav big" style="background:@(r.AvatarColor ?? "#0f766e")"><i data-lucide="users" class="s14"></i></span> }
                 else { <PersonAvatar Name="@(r.RecipientName ?? r.Name)" Nik="@r.RecipientNik" Size="32" Decorative="true" /> }
                 <div class="hb-min"><div class="hb-n">@(group ? r.Name : r.RecipientName ?? r.Name)</div>
-                    <div class="hb-d">@(group ? "Group chat" : InTopic(r.RecipientName) ? "In this topic" : "Not in this topic · can ask to join")</div></div>
+                    <div class="hb-d">@(group ? "Group chat" : "Direct chat")</div></div>
                 <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div>
             </div>
         }
@@ -55,7 +55,6 @@
 
     protected override async Task OnInitializedAsync() => rooms = await S.Api.ChatRoomsAsync(null);
 
-    private bool InTopic(string? name) => name is not null && S.Topic!.People.Any(p => p.Name == name);
     private void Flip(Guid id) { if (!picked.Remove(id)) picked.Add(id); }
     private void FlipPerson(Guid id) { if (!pickedPeople.Remove(id)) pickedPeople.Add(id); }
 

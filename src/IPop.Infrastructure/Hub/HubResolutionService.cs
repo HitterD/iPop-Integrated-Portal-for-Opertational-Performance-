@@ -189,7 +189,7 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
     private async Task<(string Kind, string Text, Guid? Pic, DateTime? Due, string? Error)> ValidateAsync(Guid topicId, HubPointRequest req, CancellationToken ct)
     {
         var kind = HubPointKinds.All.Contains(req.Kind ?? "") ? req.Kind! : HubPointKinds.Note;
-        var text = (req.Text ?? "").Trim();
+        var text = (await core.CanonicalMentionsAsync((req.Text ?? "").Trim(), ct)).Trim();
         if (text.Length < 2) return (kind, text, null, null, "Write the point first.");
         if (text.Length > HubEvents.PointMax) text = text[..HubEvents.PointMax];
         Guid? pic = kind == HubPointKinds.Action ? req.PicUserId : null;

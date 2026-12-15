@@ -48,14 +48,23 @@ public static class HubText
         _ => "shapes",
     };
 
+    /// PDFs are framed only from a view ticket (/api/media/view/…): that endpoint serves nothing but PDF, raster
+    /// pictures, plain text and media with nosniff. A sandbox attribute is not used because it blocks Chrome's PDF
+    /// viewer entirely (checked: every sandbox value showed the "blocked" page).
+    public static bool IsViewTicket(string? url) => url is not null && Uri.TryCreate(url, UriKind.Absolute, out var u)
+        && u.AbsolutePath.StartsWith("/api/media/view/", StringComparison.Ordinal);
+
+    public static readonly IReadOnlySet<string> SafeImages = new HashSet<string> { "image/png", "image/jpeg", "image/gif", "image/webp" };
+
     /// image | video | pdf | doc | sheet | slide | file
     public static string KindOf(HubFileDto f) => KindOf(f.FileName, f.ContentType);
 
     public static string KindOf(string name, string? type)
     {
-        type ??= "";
+        type = (type ?? "").Split(';')[0].Trim().ToLowerInvariant();
         var ext = Path.GetExtension(name).ToLowerInvariant();
-        if (type.StartsWith("image/") && !type.Contains("svg")) return "image";
+        // Only raster pictures are shown inline; anything else that calls itself image/* (SVG can carry script) is a file.
+        if (SafeImages.Contains(type)) return "image";
         if (type.StartsWith("video/") || ext is ".mp4" or ".webm" or ".mov" or ".m4v") return "video";
         if (type == "application/pdf" || ext == ".pdf") return "pdf";
         if (ext is ".doc" or ".docx" or ".rtf" or ".odt" or ".txt") return "doc";

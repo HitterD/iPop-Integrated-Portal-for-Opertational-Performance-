@@ -133,16 +133,30 @@ window.ipopHub = (() => {
     grow(id) { const el = document.getElementById(id); if (el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 240) + 'px'; } },
     copy(text) { return navigator.clipboard ? navigator.clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false); },
     // Files live behind /api/attachments, which wants the bearer token: fetch, then open (pictures, PDF) or save.
+    // A blob: URL runs at the app's own origin (the server's CSP sandbox doesn't come along), so only types that
+    // can't run code are ever opened: the blob is rebuilt with a type from this list, anything else downloads.
     async open(apiBase, token, id, name, inTab) {
       const base = String(apiBase || '').replace(/\/+$/, '');
       // Open the tab now, while the click still counts as a user gesture; fill it once the file is here.
-      const tab = inTab ? window.open('', '_blank') : null;
+      let tab = inTab ? window.open('', '_blank') : null;
+      if (tab) { try { tab.opener = null; } catch { } }   // noopener: the new tab can't reach back into iPop
       const res = await fetch(`${base}/api/attachments/${id}`, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
       if (!res.ok) { if (tab) tab.close(); throw new Error('download failed ' + res.status); }
-      const url = URL.createObjectURL(await res.blob());
-      if (tab) { tab.location.href = url; }
-      else { const a = document.createElement('a'); a.href = url; a.download = name || 'file'; document.body.appendChild(a); a.click(); a.remove(); }
+      const type = ipopHub.safeType(res.headers.get('content-type'));
+      const blob = new Blob([await res.arrayBuffer()], { type: type || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      if (tab && type) { tab.location.replace(url); }
+      else {
+        if (tab) tab.close();
+        const a = document.createElement('a'); a.href = url; a.download = name || 'file'; a.rel = 'noopener';
+        document.body.appendChild(a); a.click(); a.remove();
+      }
       setTimeout(() => URL.revokeObjectURL(url), 60000);
+    },
+    /// The only types opened in a tab: raster pictures, PDF, plain video. Lower-cased, parameters dropped.
+    safeType(header) {
+      const t = String(header || '').split(';')[0].trim().toLowerCase();
+      return ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm'].includes(t) ? t : null;
     }
   };
 })();

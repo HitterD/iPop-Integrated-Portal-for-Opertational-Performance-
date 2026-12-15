@@ -128,7 +128,7 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
     {
         var kind = HubKinds.All.Contains(req.Kind ?? "") ? req.Kind! : HubKinds.Other;
         var title = (req.Title ?? "").Trim();
-        var need = (req.Need ?? "").Trim();
+        var need = (await core.CanonicalMentionsAsync((req.Need ?? "").Trim(), ct)).Trim();
         if (title.Length < 3) return HubCore.Fail<HubTopicDto>("invalid", "Write a title people understand without opening the topic.");
         if (need.Length < 3) return HubCore.Fail<HubTopicDto>("invalid", "Write what you need from them.");
         if (title.Length > HubEvents.TitleMax) title = title[..HubEvents.TitleMax];

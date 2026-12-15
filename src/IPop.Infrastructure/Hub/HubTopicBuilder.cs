@@ -91,7 +91,25 @@ public sealed class HubTopicBuilder(HubCore core)
 
         return new HubTopicDto(t.Id, t.Kind, t.Title, t.Need, HubService.StatusOf(t), t.CreatedAt, t.DueDate, people[t.CreatedById], memberDtos,
             memberDtos.Select(m => m.Department ?? "No department").Distinct().ToList(), postDtos, askDtos, files,
-            t.SolvedAt, t.SolvedById is { } sb ? people[sb] : null, readUpTo, t.BestPostId, seen, resolution, reqDtos, canSolve);
+            t.SolvedAt, t.SolvedById is { } sb ? people[sb] : null, readUpTo, t.BestPostId, seen, resolution, reqDtos, canSolve,
+            await MentionNamesAsync(posts.Where(p => p.DeletedAt == null).Select(p => p.Body).Concat(points.Select(p => p.Text)), ct));
+    }
+
+    /// Names for every @mention in the topic, looked up by id: a token's own "[Name]" text is never shown, so a
+    /// hand-made @[CEO](u:…) can't pass itself off as someone else.
+    private async Task<Dictionary<string, string>> MentionNamesAsync(IEnumerable<string> texts, CancellationToken ct)
+    {
+        var segs = texts.SelectMany(HubMentions.Parse).ToList();
+        var userIds = segs.OfType<HubSegment.Person>().Select(p => p.Id).Distinct().ToList();
+        var deptIds = segs.OfType<HubSegment.Department>().Select(d => d.Id).Distinct().ToList();
+        var map = new Dictionary<string, string>();
+        if (userIds.Count > 0)
+            foreach (var (id, p) in await core.PeopleAsync(userIds, ct)) map[$"u:{id:D}"] = p.Name;
+        if (deptIds.Count > 0)
+            foreach (var d in await core.Db.Departments.AsNoTracking().Where(d => deptIds.Contains(d.Id)).Select(d => new { d.Id, d.Name }).ToListAsync(ct))
+                map[$"d:{d.Id:D}"] = d.Name;
+        foreach (var d in deptIds.Where(id => !map.ContainsKey($"d:{id:D}"))) map[$"d:{d:D}"] = "a department";
+        return map;
     }
 
     private static IEnumerable<IGrouping<string, HubReaction>> HubEmojiOrder(List<HubReaction> list) =>

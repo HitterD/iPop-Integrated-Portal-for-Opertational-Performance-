@@ -87,7 +87,13 @@ public sealed record HubTopicDto(
     HubPersonDto CreatedBy, IReadOnlyList<HubPersonDto> People, IReadOnlyList<string> Departments,
     IReadOnlyList<HubPostDto> Posts, IReadOnlyList<HubAskDto> Asks, IReadOnlyList<HubFileDto> Files,
     DateTime? SolvedAt, HubPersonDto? SolvedBy, DateTime? ReadUpTo, Guid? PinnedPostId, HubSeenDto Seen,
-    HubResolutionDto Resolution, IReadOnlyList<HubAccessRequestDto> Requests, bool CanSolve);
+    HubResolutionDto Resolution, IReadOnlyList<HubAccessRequestDto> Requests, bool CanSolve,
+    IReadOnlyDictionary<string, string>? MentionNames = null)
+{
+    /// Display name for a mention token key ("u:{id}" / "d:{id}"), from the directory, never from the token's own text.
+    public string? NameFor(HubSegment s) => MentionNames is null ? null
+        : MentionNames.TryGetValue(HubMentions.Key(s), out var n) ? n : null;
+}
 
 public sealed record CreateHubTopicRequest(string? Kind, string? Title, string? Need, DateTime? DueDate, IReadOnlyList<Guid>? People,
     IReadOnlyList<Guid>? AttachmentIds = null, Guid? AskUserId = null);

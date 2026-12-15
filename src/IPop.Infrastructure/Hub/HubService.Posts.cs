@@ -13,7 +13,7 @@ public sealed partial class HubService
         var topic = await core.MemberTopicAsync(me, topicId, ct);
         if (topic is null) return HubCore.NotFound<HubTopicDto>();
         if (topic.SolvedAt is not null) return HubCore.Fail<HubTopicDto>("solved", "This topic is solved. Reopen it to reply.");
-        var body = (req.Body ?? "").Trim();
+        var body = (await core.CanonicalMentionsAsync((req.Body ?? "").Trim(), ct)).Trim();
         var files = (req.AttachmentIds ?? []).Distinct().ToList();
         if (body.Length == 0 && files.Count == 0) return HubCore.Fail<HubTopicDto>("invalid", "Write something first.");
         if (body.Length > HubEvents.BodyMax) body = body[..HubEvents.BodyMax];
@@ -94,7 +94,7 @@ public sealed partial class HubService
     {
         var (post, err) = await OwnPostAsync(me, topicId, postId, ct);
         if (post is null) return HubCore.Fail<HubTopicDto>(err!.Value.Code, err.Value.Message);
-        var body = (req.Body ?? "").Trim();
+        var body = (await core.CanonicalMentionsAsync((req.Body ?? "").Trim(), ct)).Trim();
         if (body.Length < (post.Kind == "op" ? 3 : 1)) return HubCore.Fail<HubTopicDto>("invalid", post.Kind == "op" ? "Write what you need from them." : "Write something, or delete the reply instead.");
         if (body.Length > (post.Kind == "op" ? HubEvents.NeedMax : HubEvents.BodyMax)) body = body[..(post.Kind == "op" ? HubEvents.NeedMax : HubEvents.BodyMax)];
         if (body == post.Body) return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, DateTime.UtcNow, ct));

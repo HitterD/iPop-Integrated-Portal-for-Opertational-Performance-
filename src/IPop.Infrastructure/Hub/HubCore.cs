@@ -134,6 +134,25 @@ public sealed class HubCore(IPopDbContext db, INotificationGatewayService gatewa
         if (m is not null && (m.LastReadAt is null || m.LastReadAt < now)) m.LastReadAt = now;
     }
 
+    /// Rewrites every @mention token with the name the directory has for that id (unknown ids become plain text),
+    /// so what is stored, previewed and notified never trusts the "[Name]" a client typed into a token.
+    public async Task<string> CanonicalMentionsAsync(string text, CancellationToken ct)
+    {
+        var segs = HubMentions.Parse(text);
+        if (!segs.Any(s => s is not HubSegment.Text)) return text;
+        var userIds = segs.OfType<HubSegment.Person>().Select(p => p.Id).Distinct().ToList();
+        var deptIds = segs.OfType<HubSegment.Department>().Select(d => d.Id).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToDictionaryAsync(u => u.Id, u => PersonName.Display(u.Name), ct);
+        var depts = await db.Departments.AsNoTracking().Where(d => deptIds.Contains(d.Id)).Select(d => new { d.Id, d.Name }).ToDictionaryAsync(d => d.Id, d => d.Name, ct);
+        return string.Concat(segs.Select(s => s switch
+        {
+            HubSegment.Person p => users.TryGetValue(p.Id, out var n) ? HubMentions.Token(new HubSegment.Person(p.Id, n)) : "@" + p.Name,
+            HubSegment.Department d => depts.TryGetValue(d.Id, out var n) ? HubMentions.Token(new HubSegment.Department(d.Id, n)) : "@" + d.Name,
+            HubSegment.Text t => t.Value,
+            _ => "",
+        }));
+    }
+
     public static string Preview(string body)
     {
         var one = string.Join(' ', HubMentions.Plain(body).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

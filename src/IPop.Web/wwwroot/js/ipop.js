@@ -1535,7 +1535,11 @@ window.ipop = {
     try {
       const res = await fetch(url, { headers: token ? { Authorization: "Bearer " + token } : {} });
       if (!res.ok) return { url: null, type: "", size: 0, status: res.status };
-      const blob = await res.blob();
+      let blob = await res.blob();
+      // A blob: URL runs at the app's origin (the server's CSP sandbox doesn't follow it). Anything that could run
+      // as a document (HTML, SVG, XML, script) is shown as plain text instead.
+      const t = String(blob.type || res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (/html|svg|xml|javascript|ecmascript/.test(t)) blob = new Blob([await blob.arrayBuffer()], { type: "text/plain" });
       return { url: URL.createObjectURL(blob), type: blob.type || res.headers.get("content-type") || "", size: blob.size, status: res.status };
     } catch {
       return { url: null, type: "", size: 0, status: 0 };

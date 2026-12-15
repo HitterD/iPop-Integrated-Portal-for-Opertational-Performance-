@@ -77,6 +77,14 @@ public sealed class HubUploads(IJSRuntime js, string zoneId) : IAsyncDisposable
         if (Items.FirstOrDefault(i => i.Key == key) is { } it) { it.Done = dto; it.Loaded = it.Size; Changed?.Invoke(); }
     }
 
+    /// A drop or paste that couldn't be taken at all (no upload address yet): say so instead of doing nothing.
+    [JSInvokable]
+    public void OnFileFailedAll(string message)
+    {
+        Items.Add(new Item { Key = "x" + Guid.NewGuid().ToString("N")[..8], Name = "Couldn’t add the files", Error = message });
+        Changed?.Invoke();
+    }
+
     [JSInvokable]
     public void OnFileFailed(string key, string message)
     {

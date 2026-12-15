@@ -28,7 +28,8 @@
             }
             else if (url is null) { <div class="hb-vmsg">@(failed ? "Preview unavailable. Use Download instead." : kind == "video" ? "Preparing video…" : "Loading preview…")</div> }
             else if (kind == "video") { <video src="@url" controls autoplay playsinline></video> }
-            else { <iframe src="@url" title="@f.FileName"></iframe> }
+            else if (HubText.IsViewTicket(url)) { <iframe src="@url" title="@f.FileName" referrerpolicy="no-referrer"></iframe> }
+            else { <div class="hb-vmsg">Preview unavailable. Use Download instead.</div> }
             @if (v.Files.Count > 1)
             {
                 <button type="button" class="hb-nav-a l" aria-label="Previous" @onclick="() => Step(-1)"><i data-lucide="chevron-left"></i></button>

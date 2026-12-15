@@ -104,6 +104,14 @@ public static partial class HubMentions
         return (Plain(body), picked);
     }
 
+    /// "u:{guid}" / "d:{guid}": the key of a mention in <see cref="HubTopicDto.MentionNames"/>.
+    public static string Key(HubSegment s) => s switch
+    {
+        HubSegment.Person p => $"u:{p.Id:D}",
+        HubSegment.Department d => $"d:{d.Id:D}",
+        _ => "",
+    };
+
     public static string NameOf(HubSegment s) => s switch
     {
         HubSegment.Person p => p.Name,

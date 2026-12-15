@@ -94,7 +94,11 @@ public partial class HubComposer
     private string Wire()
     {
         var body = HubMentions.ToWire(text.Trim(), picked);
-        if (S.Quote is { } q) body = $"> {HubText.Clip(HubMentions.Plain(q.Body).ReplaceLineEndings(" "), 200)}\n— {q.Author?.Name}\n\n{body}";
+        if (S.Quote is { } q)
+        {
+            var by = q.Author is { } a ? HubMentions.Token(new HubSegment.Person(a.Id, a.Name)) : "a former employee";
+            body = $"> {HubText.Clip(HubMentions.Plain(q.Body).ReplaceLineEndings(" "), 200)}\n— {by}\n\n{body}";
+        }
         return body;
     }
 

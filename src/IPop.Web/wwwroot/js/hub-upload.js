@@ -9,7 +9,8 @@ window.ipopHubUpload = (() => {
   const zones = new Map();
   let seq = 0;
   const hasFiles = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
-  const mb = n => (n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1).replace(/\.0$/, '');
+  // Rounded up to one decimal, so a file just over the limit never reads "100 MB, over the 100 MB limit".
+  const mb = n => (Math.ceil(n / 1024 / 1024 * 10) / 10).toFixed(1);
 
   // A pasted screenshot arrives as "image.png": name it after the moment instead ("Screenshot 2026-12-15 142210.png").
   function niceName(f, how) {
@@ -78,10 +79,15 @@ window.ipopHubUpload = (() => {
         e.preventDefault(); e.stopPropagation();
         depth = 0; el.classList.remove('hb-dragging');
         if (z.url) add(z, e.dataTransfer.files, 'dropped');
+        else z.dotnet.invokeMethodAsync('OnFileFailedAll', 'Files can’t be added right now. Try again in a moment.').catch(() => {});
       },
       paste: e => {
         const files = clipboardFiles(e);
         if (!files.length || !z.url) return;
+        // Copying cells from Excel or text from Word puts text AND a picture of it on the clipboard: paste the text
+        // as usual and only take the file when there is no text (a screenshot, a copied file).
+        const text = e.clipboardData && e.clipboardData.getData('text/plain');
+        if (text && text.trim().length) return;
         e.preventDefault();
         add(z, files, 'pasted');
       },
