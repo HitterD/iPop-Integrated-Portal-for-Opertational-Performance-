@@ -194,6 +194,11 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<HubAsk> HubAsks => Set<HubAsk>();
     public DbSet<HubAttachment> HubAttachments => Set<HubAttachment>();
     public DbSet<HubNote> HubNotes => Set<HubNote>();
+    public DbSet<HubReaction> HubReactions => Set<HubReaction>();
+    public DbSet<HubAccessRequest> HubAccessRequests => Set<HubAccessRequest>();
+    public DbSet<HubResolutionPoint> HubResolutionPoints => Set<HubResolutionPoint>();
+    public DbSet<HubResolutionChange> HubResolutionChanges => Set<HubResolutionChange>();
+    public DbSet<HubAgreement> HubAgreements => Set<HubAgreement>();
 
     private static readonly HallRoom[] HallRooms_Seed =
     [
@@ -1578,6 +1583,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.Property(x => x.Body).HasMaxLength(8000);
             e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.Event).HasMaxLength(24);
+            e.Property(x => x.EventNote).HasMaxLength(500);
             e.HasIndex(x => new { x.TopicId, x.CreatedAt });
             e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId).OnDelete(DeleteBehavior.SetNull);
@@ -1600,6 +1607,44 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         {
             e.HasKey(x => new { x.PostId, x.UserId });
             e.HasOne<HubPost>().WithMany().HasForeignKey(x => x.PostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        // ── The Hub, Threads-style redesign (BIGIS 68) ──
+        b.Entity<HubReaction>(e =>
+        {
+            e.HasKey(x => new { x.PostId, x.UserId, x.Emoji });
+            e.Property(x => x.Emoji).HasMaxLength(16);
+            e.HasOne<HubPost>().WithMany().HasForeignKey(x => x.PostId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubAccessRequest>(e =>
+        {
+            e.Property(x => x.Reason).HasMaxLength(500);
+            e.Property(x => x.Decision).HasMaxLength(16);
+            e.HasIndex(x => new { x.TopicId, x.Decision });
+            e.HasIndex(x => x.UserId);
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubResolutionPoint>(e =>
+        {
+            e.Property(x => x.Kind).HasMaxLength(8);
+            e.Property(x => x.Text).HasMaxLength(2000);
+            e.HasIndex(x => x.TopicId);
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubResolutionChange>(e =>
+        {
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.Summary).HasMaxLength(400);
+            e.Property(x => x.Before).HasMaxLength(4000);
+            e.HasIndex(x => new { x.TopicId, x.At });
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<HubAgreement>(e =>
+        {
+            e.HasKey(x => new { x.TopicId, x.UserId });
+            e.HasOne<HubTopic>().WithMany().HasForeignKey(x => x.TopicId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<Ticket>(e =>
