@@ -20,7 +20,6 @@ public static class SsoSetup
     public static void AddIPopSso(this IServiceCollection services, IConfiguration config)
     {
         if (!Enabled(config)) return;
-        services.AddMemoryCache();
         services.AddOpenIddict()
             .AddCore(o => o.UseEntityFrameworkCore().UseDbContext<IPopDbContext>())
             .AddServer(o =>
