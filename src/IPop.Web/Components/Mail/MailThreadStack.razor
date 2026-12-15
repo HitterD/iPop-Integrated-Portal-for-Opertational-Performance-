@@ -438,9 +438,22 @@
 
     /// Opens the quick reply under the newest message, answering `target` (default: the newest) — from the pane
     /// toolbar (Reply / Reply all, R / A) or from a message's ↩ / ⋯.
-    public Task OpenQuickReplyAsync(MailDetail? target, bool all)
+    public async Task OpenQuickReplyAsync(MailDetail? target, bool all)
     {
-        if (!CanReply) return Task.CompletedTask;
+        if (!CanReply) return;
+        // Until the newest message's body is in, "Newest" is only the mail that was opened — possibly an older reply.
+        // Replying to that would answer the wrong message, so wait for the real one.
+        if (target is null && stack.Count > 0 && Body(stack[0].Id) is null)
+        {
+            var forThread = loadedFor;
+            await FetchBodyAsync(stack[0].Id);
+            if (forThread != loadedFor) return;   // another mail was opened meanwhile
+            if (Body(stack[0].Id) is null)
+            {
+                Toasts.Show("Couldn't load the latest message yet. Try again in a moment.", ToastKind.Warning);
+                return;
+            }
+        }
         var t = target ?? Newest;
         if (qrOpen && QrTarget.Id != t.Id) qrText = "";
         qrTarget = t;
@@ -450,7 +463,6 @@
         qrOpen = true;
         focusQuick = true;
         StateHasChanged();
-        return Task.CompletedTask;
     }
 
     /// Whether the quick reply is open with something typed (the page asks before switching mail).
