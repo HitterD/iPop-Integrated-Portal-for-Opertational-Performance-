@@ -353,7 +353,7 @@
                     <button type="button" class="mlx-back" aria-label="Back to @ListTitle" @onclick="MobileBackClick"><i data-lucide="chevron-left"></i><span>@ListTitle</span></button>
                     <span class="mlx-sp"></span>
                     <button type="button" class="mlx-pb" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                    <button type="button" class="mlx-pb" aria-label="Next message" disabled="@(SelectedIndex < 0 || SelectedIndex >= Items.Count - 1)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                    <button type="button" class="mlx-pb" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     @if (DetailFolder != "trash")
                     {
                         <button type="button" class="mlx-pb" aria-label="Archive" @onclick="() => MoveDetail(MailFolder.Archive)"><i data-lucide="archive"></i></button>
@@ -418,7 +418,7 @@
                     <span class="mlx-navpos">
                         @if (SelectedIndex >= 0) { <span class="mlx-pos">@((SelectedIndex + 1).ToString("N0")) of @pageTotal.ToString("N0")</span> }
                         <button type="button" title="Previous (K)" aria-label="Previous message" disabled="@(SelectedIndex <= 0)" @onclick="() => StepDetail(-1)"><i data-lucide="chevron-up"></i></button>
-                        <button type="button" title="Next (J)" aria-label="Next message" disabled="@(SelectedIndex < 0 || SelectedIndex >= Items.Count - 1)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
+                        <button type="button" title="Next (J)" aria-label="Next message" disabled="@(SelectedIndex < 0 || (SelectedIndex >= Items.Count - 1 && !HasMore) || loadingMore)" @onclick="() => StepDetail(1)"><i data-lucide="chevron-down"></i></button>
                     </span>
                 </div>
 
@@ -913,12 +913,14 @@
             var c = await CountsAndLabelsAsync();
             var fresh = new List<MailSummary>();
             var total = 0;
+            string? cursor = null;
             var pages = Math.Max(1, page);
             for (var p = 1; p <= pages; p++)
             {
                 var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
                 if (res is null) return;
                 total = res.TotalCount;
+                cursor = res.NextCursor;
                 var seen = fresh.Select(x => x.Id).ToHashSet();
                 fresh.AddRange((res.Items ?? []).Where(i => seen.Add(i.Id)));
                 if (fresh.Count >= total) break;
@@ -929,6 +931,7 @@
             if (c is not null) counts = c;
             Items = fresh;
             pageTotal = total;
+            nextCursor = cursor;
             selected.IntersectWith(Items.Select(i => i.Id));
             lastSyncedTime = DateTime.Now.ToString("HH:mm");
             UpdateHeader();
@@ -1126,7 +1129,10 @@
 
     private int NewCount => counts?.InboxUnread ?? 0;
 
-    private bool HasMore => Items.Count < pageTotal;
+    /// "Load more" continues after the last mail on screen (server cursor), so mail moved away meanwhile
+    /// cannot make one unseen mail slip past the page edge. No cursor = the server has no more rows.
+    private string? nextCursor;
+    private bool HasMore => nextCursor is not null && Items.Count < pageTotal;
 
     // ── Advanced Search ──
     private bool advSearchOpen;
@@ -1290,17 +1296,20 @@
             bool? starredOnly = tabFilter == "starred" ? true : null;
             var fresh = new List<MailSummary>();
             var total = 0;
+            string? cursor = null;
             for (var p = 1; p <= page; p++)
             {
                 var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
                 if (res is null || gen != _listGen) return;
                 total = res.TotalCount;
+                cursor = res.NextCursor;
                 var seen = fresh.Select(x => x.Id).ToHashSet();
                 fresh.AddRange((res.Items ?? []).Where(i => seen.Add(i.Id)));
                 if (fresh.Count >= total) break;
             }
             Items = fresh;
             pageTotal = total;
+            nextCursor = cursor;
             selected.IntersectWith(Items.Select(i => i.Id));
             lastSyncedTime = DateTime.Now.ToString("HH:mm");
             UpdateHeader();
@@ -1318,6 +1327,7 @@
         {
             Items = cached.Items.ToList();
             pageTotal = cached.TotalCount;
+            nextCursor = cached.NextCursor;
         }
         StateHasChanged();
         try
@@ -1328,7 +1338,8 @@
             bool? unreadOnly = tabFilter == "unread" ? true : null;
             bool? starredOnly = tabFilter == "starred" ? true : null;
 
-            var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
+            var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null,
+                after: append ? nextCursor : null);
             if (gen != _listGen || folderAtStart != activeFolder || searchAtStart != search) return;
             // Unreachable API: keep what is on screen (the shell shows the "couldn't load" bar).
             if (res is null) return;
@@ -1336,6 +1347,7 @@
 
             var fetched = res.Items?.ToList() ?? [];
             pageTotal = res.TotalCount;
+            nextCursor = res.NextCursor;
             page = p;
 
             if (append)
@@ -2221,6 +2233,12 @@
     {
         if (Items.Count == 0) return;
         var i = selectedMail is { } id ? Items.FindIndex(m => m.Id == id) : -1;
+        // "N of M" counts the whole folder: at the last loaded mail, Next fetches the following page and goes on.
+        if (delta > 0 && i >= Items.Count - 1 && HasMore)
+        {
+            if (loadingMore) return;
+            await LoadMore();
+        }
         var next = i < 0 ? 0 : Math.Clamp(i + delta, 0, Items.Count - 1);
         if (i == next) return;
         await OpenDetail(Items[next].Id);

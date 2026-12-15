@@ -3,7 +3,7 @@ namespace IPop.Web.Services;
 // Mirror of IPop.Application.Mail DTOs — the Web project decodes the API surface directly.
 public enum MailFolder { Inbox, Sent, Draft, Starred, Archive, Trash, Scheduled }
 
-public record MailPaged<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
+public record MailPaged<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize, string? NextCursor = null);
 
 public record MailSummary(
     Guid Id, Guid SenderId, string SenderName, string SenderNik,

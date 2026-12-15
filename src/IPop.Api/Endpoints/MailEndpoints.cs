@@ -21,7 +21,7 @@ public static class MailEndpoints
 
         // GET /api/mail/folders/{folder}?page=1&pageSize=20&q=&starredOnly=&unreadOnly=&senderNik=
         g.MapGet("/folders/{folder}", async (string folder, int? page, int? pageSize, string? q, bool? starredOnly, bool? unreadOnly, string? senderNik, string? label,
-            DateTime? dateFrom, DateTime? dateTo, bool? hasAttachment, string? importance,
+            DateTime? dateFrom, DateTime? dateTo, bool? hasAttachment, string? importance, string? after,
             HttpContext http, IMailService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
@@ -38,7 +38,7 @@ public static class MailEndpoints
                 "scheduled" => MailFolder.Scheduled,
                 _ => MailFolder.Inbox
             };
-            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance);
+            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance, after);
             var result = await svc.GetFolderAsync(userId.Value, parsed, Math.Max(1, page ?? 1), Math.Clamp(pageSize ?? 20, 1, 100), search, ct);
             return Results.Ok(result);
         });

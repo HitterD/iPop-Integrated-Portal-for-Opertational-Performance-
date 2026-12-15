@@ -420,6 +420,9 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         var totalCount = await query.CountAsync(ct);
 
+        var cursor = ListCursor.Parse(search?.After);
+        if (cursor is { } c0) query = After(query, c0);
+
         // A row shows a 120-character snippet, so only a bounded prefix of the body is read (never the whole HTML,
         // which can be megabytes) and only the columns the summary uses; nothing here is tracked or written back.
         var items = await query
@@ -428,7 +431,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             // Tie-breaker: a scheduled batch shares one SentAt, and without a unique key Skip/Take
             // could repeat or drop a message between "Load more" pages.
             .ThenByDescending(r => r.MailId)
-            .Skip((page - 1) * pageSize)
+            .Skip(cursor is null ? (page - 1) * pageSize : 0)
             .Take(pageSize)
             .Select(r => new
             {
@@ -455,7 +458,9 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             Labels = labelByMail.TryGetValue(r.MailId, out var lbls) ? lbls : null,
             Folder = r.Folder,
         }).ToList();
-        return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize);
+        var last = items.Count == pageSize ? items[^1] : null;
+        var next = last is null ? null : new ListCursor(last.IsPinned, last.Row.SentAt ?? last.Row.CreatedAt, last.MailId).Encode();
+        return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize, next);
     }
 
     public async Task<FolderCountsDto> GetFolderCountsAsync(Guid userId, CancellationToken ct)
