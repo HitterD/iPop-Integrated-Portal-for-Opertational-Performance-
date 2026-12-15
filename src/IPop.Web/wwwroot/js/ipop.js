@@ -1080,10 +1080,10 @@ window.ipop = {
   // Mail composer: drag-and-drop file zone (Fase 2). Meneruskan FileList ke
   // input[type=file] tersembunyi di dalam composer, lalu memicu event change
   // agar Blazor InputFile mengambilnya.
-  mailBindDropZone(el, fileInputSelector) {
+  mailBindDropZone(el, fileInputSelector, title, hint) {
     if (!el || el._ipopMailDrop) return;
-    const input = el.querySelector(fileInputSelector) || document.querySelector(fileInputSelector);
-    if (!input) return;
+    // Looked up when the drop happens: the inline composer's input only exists while it is open.
+    const findInput = () => el.querySelector(fileInputSelector) || document.querySelector(fileInputSelector);
     const onDragOver = e => {
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
         e.preventDefault();
@@ -1100,10 +1100,14 @@ window.ipop = {
     const isImage = f => /^image\//.test(f.type || "");
     const onDrop = e => {
       const files = e.dataTransfer && e.dataTransfer.files;
-      if (!files || files.length === 0) return;
+      const input = findInput();
+      if (!files || files.length === 0 || !input) return;
       el.classList.remove("drag-over", "mi-drag-over");
       const inBody = e.target && e.target.closest && e.target.closest(".jodit-wysiwyg, [contenteditable='true']");
-      const list = Array.from(files);
+      // A dropped folder arrives as an empty "file": it is refused by name, the rest still attach.
+      const folders = ipop.mailDroppedFolders(e.dataTransfer);
+      ipop._mailRejected = folders.map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
+      const list = Array.from(files).filter(f => !(folders.includes(f.name) && f.size <= 4096 && !f.type));
       if (inBody && list.every(isImage)) return; // the editor inserts these inline
       e.preventDefault();
       e.stopPropagation();
@@ -1111,8 +1115,8 @@ window.ipop = {
       const inline = inBody ? list.filter(isImage) : [];
       try {
         const dt = new DataTransfer();
-        attach.slice(0, 5).forEach(f => dt.items.add(f));
-        if (dt.files.length) {
+        attach.forEach(f => dt.items.add(f)); // the upload itself enforces the file limit and says which were refused
+        if (dt.files.length || ipop._mailRejected.length) {
           input.files = dt.files;
           input.dispatchEvent(new Event("change", { bubbles: true }));
         }
@@ -1130,7 +1134,16 @@ window.ipop = {
     el.addEventListener("dragleave", onDragLeave);
     el.addEventListener("drop", onDrop, true);
     el._ipopMailDrop = { onDragOver, onDragLeave, onDrop };
-    window.ipopMicro && ipopMicro.registerDrop(el, "Drop to attach", "Images, PDF, Office files");
+    window.ipopMicro && ipopMicro.registerDrop(el, title || "Drop files to attach", hint || "Up to 20 files, 500 MB each");
+  },
+  // Names of dropped folders (a directory entry on the drop's items); folders carry no usable File.
+  mailDroppedFolders(dt) {
+    const names = [];
+    for (const it of Array.from((dt && dt.items) || [])) {
+      const entry = it.kind === "file" && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      if (entry && entry.isDirectory) names.push(entry.name);
+    }
+    return names;
   },
   // Mail composer: the latest unsaved draft request, sent with keepalive if the tab closes
   // or reloads before the 2 s autosave fires. Called with nulls once it is saved.
@@ -1212,16 +1225,23 @@ window.ipop = {
     const all = input && input.files ? Array.from(input.files) : [];
     const errors = [];
     const mb = n => Math.round(n / 1048576);
-    let picked = all.filter(f => {
-      if (f.size <= 0) { errors.push(`${f.name} is empty, so it was not attached.`); return false; }
-      if (f.size > maxBytes) { errors.push(`${f.name} is over ${mb(maxBytes)} MB, so it was not attached.`); return false; }
-      return true;
-    });
-    if (picked.length > maxFiles) {
-      errors.push(`Only the first ${maxFiles} files were attached.`);
-      picked = picked.slice(0, maxFiles);
+    // One row per file the person offered (dropped folders included), in order: the page shows each with its own state.
+    const refused = ipop._mailRejected || [];
+    ipop._mailRejected = [];
+    const plan = refused.map(r => ({ name: r.name, size: r.size, error: r.error }));
+    const picked = [];
+    for (const f of all) {
+      const row = { name: f.name, size: f.size };
+      if (f.size <= 0) row.error = "Empty file.";
+      else if (f.size > maxBytes) row.error = `Over ${mb(maxBytes)} MB.`;
+      else if (picked.length >= maxFiles) row.error = `Over the ${maxFiles}-file limit for one upload.`;
+      else picked.push({ file: f, index: plan.length });
+      plan.push(row);
     }
-    const total = picked.reduce((s, f) => s + f.size, 0);
+    for (const r of plan) if (r.error) errors.push(`${r.name}: ${r.error}`);
+    const say = (method, ...args) => { try { const p = bridge.invokeMethodAsync(method, ...args); if (p && p.catch) p.catch(() => { }); } catch { /* page gone */ } };
+    if (plan.length) say("Queue", plan);
+    const total = picked.reduce((s, p) => s + p.file.size, 0);
     let done = 0, last = 0;
     const report = (loaded, force) => {
       const now = performance.now();
@@ -1229,12 +1249,12 @@ window.ipop = {
       last = now;
       bridge.invokeMethodAsync("Progress", done + loaded, total).catch(() => { });
     };
-    const send = (file, token, reservation) => new Promise(resolve => {
+    const send = (file, token, reservation, index) => new Promise(resolve => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url);
       if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
       xhr.setRequestHeader("X-Upload-Reservation", reservation);
-      xhr.upload.onprogress = e => report(e.loaded, false);
+      xhr.upload.onprogress = e => { report(e.loaded, false); say("FileProgress", index, e.loaded); };
       xhr.onload = () => {
         let body = null;
         try { body = JSON.parse(xhr.responseText || "null"); } catch { /* not JSON */ }
@@ -1247,22 +1267,26 @@ window.ipop = {
       xhr.send(form);
     });
     const files = [];
-    for (const f of picked) {
-      let lease;
+    for (const { file: f, index } of picked) {
+      let lease, failure = null;
       try {
         lease = await ipop.reserveUpload(url, bridge);
         // Never retry this POST: a transport failure may hide a successfully stored attachment.
-        const res = await send(f, lease.token, lease.reservation);
-        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) files.push(...res.body);
-        else if (res.status === 413) errors.push(`${f.name} is too large to upload.`);
-        else { console.warn("mail upload failed", f.name, res.status, res.body); errors.push(res.status === 0 ? `${f.name}: the connection dropped, so it may or may not have uploaded. Check the attachments before trying again.` : `${f.name} couldn't be uploaded. Check your connection and try again.`); }
+        const res = await send(f, lease.token, lease.reservation, index);
+        if (res.status >= 200 && res.status < 300 && Array.isArray(res.body)) { files.push(...res.body); say("FileDone", index, res.body[0] || null, null); }
+        else if (res.status === 413) failure = "Too large to upload.";
+        else {
+          console.warn("mail upload failed", f.name, res.status, res.body);
+          failure = res.status === 0 ? "The connection dropped, so it may or may not have uploaded. Check the attachments before trying again." : "Couldn't be uploaded. Check your connection and try again.";
+        }
       } catch (error) {
         console.warn("mail upload failed", f.name, error);
-        errors.push(`${f.name} couldn't be uploaded. Check your connection and try again.`);
+        failure = "Couldn't be uploaded. Check your connection and try again.";
       } finally {
         // Cancels unused leases (including XHR setup failures). Active transfers cannot be released here.
         if (lease) await lease.cancel();
       }
+      if (failure) { errors.push(`${f.name}: ${failure}`); say("FileDone", index, null, failure); }
       done += f.size;
       report(0, true);
     }

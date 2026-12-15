@@ -8,7 +8,7 @@ namespace IPop.Web.Services;
 public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime js) : IDisposable
 {
     /// Mirrors MailEndpoints.MaxUploadFiles / MaxUploadFileBytes on the API.
-    public const int MaxFiles = 5;
+    public const int MaxFiles = 20;
     public const long MaxFileBytes = 500L * 1024 * 1024;
 
     /// What people see when an upload or a send fails: plain Indonesian, no exception text (that goes to the console).
@@ -38,6 +38,18 @@ public sealed class MailUploadBridge(AuthState auth, HttpClient http, IJSRuntime
         if (refresh) await auth.TryRestoreAsync();
         return auth.AccessToken;
     }
+
+    /// Per-file rows for the inline composer; null for callers that only want the totals.
+    public MailUploadList? Track { get; set; }
+
+    [JSInvokable]
+    public void Queue(MailUploadList.Planned[] plan) => Track?.Queue(plan);
+
+    [JSInvokable]
+    public void FileProgress(int index, long loaded) => Track?.Progress(index, loaded);
+
+    [JSInvokable]
+    public void FileDone(int index, MailAttachment? attachment, string? error) => Track?.Done(index, attachment, error);
 
     [JSInvokable]
     public void Progress(long sent, long total) => progress?.Invoke(sent, total);

@@ -184,7 +184,7 @@ public sealed class MailService(AuthState Auth, HttpClient http)
         catch { /* fall through to the status-based message */ }
         return (int)resp.StatusCode switch
         {
-            413 => "The upload is too large. Attach at most 5 files of 500 MB each.",
+            413 => "The upload is too large. Each file can be up to 500 MB; send fewer files at a time.",
             401 or 403 => "You don't have permission to attach files.",
             _ => $"Upload failed ({(int)resp.StatusCode}).",
         };
