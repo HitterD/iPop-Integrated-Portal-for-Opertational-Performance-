@@ -1,3 +1,4 @@
+@using IPop.Web.Services
 <PhoneScreen Title="Files" Class="m-files-locations">
     <Below>@Search</Below>
     <ChildContent>
@@ -10,28 +11,41 @@
         <div class="m-files-group">
             @foreach (var site in Sites)
             {
-                var state = States.GetValueOrDefault(site.Id, "");
-                var connected = state == "on";
-                var text = state switch { "on" => "Connected", "warn" => "Sign in again", "err" => "Unreachable", _ => "Not connected" };
-                <button type="button" class="m-files-place" data-site="@site.Id" @onclick="() => OnSite.InvokeAsync(site.Id)">
-                    <i data-lucide="server" class="m-files-server"></i><span>@site.Name<small><span class="m-files-dot @state"></span>@text · @site.Id.ToUpperInvariant()</small></span>
-                    @if (!connected) { <small class="m-files-connect">Connect</small> } else { <i data-lucide="chevron-right"></i> }
+                var v = Views.GetValueOrDefault(site.Id) ?? NasSiteView.For("none", site.Id.ToUpperInvariant(), null);
+                @* BIGIS #55: every site shows its real state, why, and the one action that fixes it. *@
+                <button type="button" class="m-files-place st-@v.Tone" data-site="@site.Id" @onclick="() => Open(site.Id, v)">
+                    <i data-lucide="server" class="m-files-server"></i>
+                    <span>@site.Name
+                        <small class="nas-m-state"><i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i>@v.Title@(v.IsOk && v.Why.Length > 0 ? " " + v.Why : "") · @site.Id.ToUpperInvariant()</small>
+                        @if (!v.IsOk && v.Side.Length > 0) { <small class="nas-m-why">@v.Side</small> }
+                    </span>
+                    @if (v.IsOk) { <i data-lucide="chevron-right"></i> }
+                    else if (v.Action is { } act) { <small class="nas-m-act">@act</small> }
                 </button>
             }
         </div>
         <div class="m-files-group m-files-space">
             <button type="button" class="m-files-place" @onclick='() => OnFavorite.InvokeAsync("bin")'><i data-lucide="trash-2"></i><span>Recycle Bin</span><i data-lucide="chevron-right"></i></button>
-            <button type="button" class="m-files-place" @onclick="OnSignIn"><i data-lucide="key-round"></i><span>Manage sign-in</span><small>One login, 4 sites</small><i data-lucide="chevron-right"></i></button>
+            <button type="button" class="m-files-place" @onclick="OnSignIn"><i data-lucide="key-round"></i><span>Manage sign-in<small>@(ProblemCount > 0 ? $"{ProblemCount} of {Sites.Length} sites need you" : $"Signed in on all {Sites.Length} sites")</small></span><i data-lucide="chevron-right"></i></button>
         </div>
     </ChildContent>
 </PhoneScreen>
 
 @code {
     private static readonly (string Id, string Name)[] Sites = [("spj", "SJA Sepanjang"), ("krw", "SJA Karawang"), ("smg", "SJA Semarang"), ("jtb", "Jatibening")];
-    [Parameter] public Dictionary<string, string> States { get; set; } = new();
+    [Parameter] public Dictionary<string, NasSiteView> Views { get; set; } = new();
+    [Parameter] public int ProblemCount { get; set; }
+    /// (kind, site) for a site whose row shows an action: signin | ict | retry.
+    [Parameter] public EventCallback<(string Kind, string Site)> OnAction { get; set; }
     [Parameter] public int StarCount { get; set; }
     [Parameter] public RenderFragment? Search { get; set; }
     [Parameter] public EventCallback<string> OnFavorite { get; set; }
     [Parameter] public EventCallback<string> OnSite { get; set; }
     [Parameter] public EventCallback OnSignIn { get; set; }
+
+    /// A working site opens its folders; a site with a problem opens its screen, which names the cause,
+    /// except "Sign in" and "Contact ICT", which act straight away.
+    private Task Open(string id, NasSiteView v) => v.ActionKind is "signin" or "ict"
+        ? OnAction.InvokeAsync((v.ActionKind, id))
+        : OnSite.InvokeAsync(id);
 }

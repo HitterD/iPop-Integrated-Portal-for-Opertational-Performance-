@@ -34,7 +34,6 @@ public partial class Files
     private Dictionary<string, SiteConnectResultDto> lastConnect = new();
     // BIGIS #55: live per-site status from the API, share-list failures per site, and the cause of a failed load.
     private Dictionary<string, SiteStatusDto> siteStates = new();
-    private readonly Dictionary<string, string> siteShareErrors = new();
     private string? loadErrorDetail;
     private List<SynoItemDto> items = [];
     private List<string>? shares;
@@ -253,6 +252,7 @@ public partial class Files
         expandedSites.Add(server);
         _filesReady = true;
         await Task.WhenAll(Reload(), LoadSiteCredentials(), LoadPrefs());
+        _ = CheckUnknownSitesAsync();   // signed-in sites nobody checked yet: ask each NAS once (BIGIS #55)
         await MigrateLocalStars();
 
         _filesSub = Auth.On<string>(IPop.Application.Realtime.RealtimeEvents.FilesChanged, OnFilesChanged);

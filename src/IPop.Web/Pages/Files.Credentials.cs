@@ -17,15 +17,18 @@ namespace IPop.Web.Pages;
 
 public partial class Files
 {
+    private NasSignInResult? credResult;
+    private bool credFormMode;
+
     private async Task SaveCredential()
     {
-        credError = null;
+        credError = null; credResult = null;
         if (credAllSites) { await ConnectAllSites(); return; }
         credBusy = true;
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential", new { server = credServer, username = credUser, password = credPass });
-            if (!res.IsSuccessStatusCode) { credError = await CredentialErrorAsync(res); return; }
+            if (!res.IsSuccessStatusCode) { credError = await CredentialErrorAsync(res); await LoadSiteStates(); return; }
             showCred = false; credUser = ""; credPass = "";
             await LoadSiteCredentials();
             if (server != credServer) await SwitchServer(credServer); else await Reload(bypassCache: true);
@@ -33,29 +36,29 @@ public partial class Files
         finally { credBusy = false; StateHasChanged(); }
     }
 
+    /// "Sign in on all sites" tries only sites where a password can help; blocked, not answering and
+    /// code-protected sites are skipped (approved mockup). With every site fine, it re-signs the working ones
+    /// ("Use a different account…").
     private async Task ConnectAllSites()
     {
+        var targets = Servers.Where(s => SiteView(s.Id).CanSignIn).Select(s => s.Id).ToList();
+        if (targets.Count == 0) targets = Servers.Where(s => SiteView(s.Id).IsOk).Select(s => s.Id).ToList();
+        if (targets.Count == 0) { credError = "No site can be signed in to right now."; return; }
+
         credBusy = true; lastConnect.Clear(); StateHasChanged();
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential/all", new { username = credUser, password = credPass });
+            var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential/all", new { username = credUser, password = credPass, servers = targets });
             if ((int)res.StatusCode == 429) { credError = TooManyAttempts; return; }
             var results = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<SiteConnectResultDto>>() : null;
             if (results is null) { credError = "Could not reach iPop, try again."; return; }
             lastConnect = results.ToDictionary(r => r.Server);
             await LoadSiteCredentials();
-            if (results.All(r => r.Status != "connected"))
-            {
-                // Say why when every site failed for the same reason (all blocked, all expired, …).
-                var codes = results.Select(r => r.Code).Distinct().ToList();
-                credError = codes.Count == 1 && codes[0] is { } only && only != "bad_credentials"
-                    ? FileSiteText.CredentialError(only) : "No site accepted these credentials.";
-                return;
-            }
-            credPass = "";
-            // Everything connected: close. Partial: keep the drawer open so the per-site list shows
-            // which sites still need their own sign-in.
-            if (results.All(r => r.Status == "connected")) { showCred = false; credUser = ""; }
+            var signedIn = results.Where(r => r.Status == "connected").Select(r => SiteLabel(r.Server)).ToList();
+            var broken = Servers.Where(s => SiteView(s.Id).IsProblem).Select(s => (SiteLabel(s.Id), SiteView(s.Id))).ToList();
+            credResult = NasSiteView.Result(signedIn, broken, Servers.Length, credUser.Trim());
+            if (signedIn.Count == 0) return;
+            credPass = ""; credFormMode = false;
             await Reload(bypassCache: true);
         }
         finally { credBusy = false; StateHasChanged(); }
@@ -68,6 +71,7 @@ public partial class Files
         var list = await listTask;
         if (list is not null) siteCreds = list.Where(c => c.Server is not null).ToDictionary(c => c.Server!);
         await statusTask;
+        UpdateSiteSubtitle();
     }
 
     /// Live per-site status (BIGIS #55 F): reading it never signs in to a NAS.
@@ -76,9 +80,6 @@ public partial class Files
         var states = await Auth.GetAsync<List<SiteStatusDto>>("/api/files/status");
         if (states is not null) siteStates = states.ToDictionary(s => s.Server);
     }
-
-    private (string Css, string Text) SiteStatus(string id) =>
-        FileSiteText.SiteLine(lastConnect.GetValueOrDefault(id), siteCreds.GetValueOrDefault(id), siteStates.GetValueOrDefault(id));
 
     private const string TooManyAttempts = "Too many sign-in attempts. Wait a few minutes, then try again.";
 
@@ -90,14 +91,12 @@ public partial class Files
         return FileSiteText.CredentialError(body?.Reason);
     }
 
-    /// After a failed load: refresh this site's live status and keep the cause, so the page can say why
-    /// (B4) and the sidebar stops saying "Loading…" (B3).
-    private async Task<string> RecordSiteFailureAsync(string site)
+    /// After a failed load: refresh the live status so the sidebar and centre name the cause (B3/B4).
+    private async Task<string?> RecordSiteFailureAsync(string site)
     {
         await LoadSiteStates();
-        var status = siteStates.GetValueOrDefault(site);
-        siteShareErrors[site] = FileSiteText.FailureCode(status) ?? "unreachable";
-        return FileSiteText.LoadErrorDetail(status);
+        UpdateSiteSubtitle();
+        return SiteView(site).IsProblem ? null : "The NAS answered with an error. Try again.";
     }
 
     private async Task ClearCredential()

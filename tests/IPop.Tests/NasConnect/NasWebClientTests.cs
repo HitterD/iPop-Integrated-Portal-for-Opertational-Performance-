@@ -70,55 +70,9 @@ public class NasWebClientTests
         Assert.DoesNotContain("Exception", FileSiteText.CredentialError(reason));
     }
 
-    private static readonly CredentialStatusDto Row = new(true, false, "alice", "krw");
-
-    [Fact]
-    public void A_stored_row_is_signed_in_not_connected()
-    {
-        var unchecked_ = new SiteStatusDto("krw", SiteStates.Unchecked, "alice", null, null);
-        Assert.Equal(("on", "Signed in as alice"), FileSiteText.SiteLine(null, Row, unchecked_));
-        Assert.Equal(("on", "Connected as alice"), FileSiteText.SiteLine(null, Row, unchecked_ with { State = SiteStates.Connected }));
-    }
-
     [Theory]
-    [InlineData(SiteStates.Slow, "err", "Slow or not answering")]
-    [InlineData(SiteStates.Blocked, "warn", "Blocked by the NAS, contact ICT")]
-    [InlineData(SiteStates.Held, "warn", "Paused after failed sign-ins")]
-    [InlineData(SiteStates.PasswordExpired, "warn", "Password expired, change it in DSM")]
-    [InlineData(SiteStates.NeedsLogin, "warn", "Password no longer accepted")]
-    public void Live_status_wins_over_the_row(string state, string css, string text)
-    {
-        var s = new SiteStatusDto("krw", state, "alice", "m", null);
-        Assert.Equal((css, text), FileSiteText.SiteLine(null, Row, s));
-    }
-
-    [Fact]
-    public void Connect_all_results_say_why()
-    {
-        Assert.Equal(("warn", "Blocked by the NAS, contact ICT"),
-            FileSiteText.SiteLine(new SiteConnectResultDto("spj", "blocked", "x", "ip_blocked"), null, null));
-        Assert.Equal(("warn", "Password expired, change it in DSM"),
-            FileSiteText.SiteLine(new SiteConnectResultDto("spj", "rejected", "x", "password_expired"), null, null));
-        Assert.Equal(("on", "Kept existing sign-in (alice)"),
-            FileSiteText.SiteLine(new SiteConnectResultDto("krw", "rejected", "x", "bad_credentials"), Row, null));
-    }
-
-    [Fact]
-    public void A_failed_share_list_stops_saying_loading()
-    {
-        Assert.Equal("Loading…", FileSiteText.ShareHint("on", null));
-        var hint = FileSiteText.ShareHint("on", "unreachable");
-        Assert.DoesNotContain("Loading", hint);
-        Assert.Contains("try again", hint);
-    }
-
-    [Fact]
-    public void Load_error_detail_follows_the_cause()
-    {
-        Assert.Equal("The NAS didn't answer. It may be busy or offline.", FileSiteText.LoadErrorDetail(null));
-        var blocked = new SiteStatusDto("spj", SiteStates.Blocked, "a", NasFailures.Message("ip_blocked"), null);
-        Assert.Equal(NasFailures.Message("ip_blocked"), FileSiteText.LoadErrorDetail(blocked));
-        Assert.Equal("ip_blocked", FileSiteText.FailureCode(blocked));
-        Assert.Null(FileSiteText.FailureCode(blocked with { State = SiteStates.Connected }));
-    }
+    [InlineData("/api/files/shares?server=krw", true)]
+    [InlineData("http://ipop.test/api/files?server=krw&path=/a", true)]
+    [InlineData("/api/dashboard", false)]
+    public void Shell_banner_ignores_nas_reads(string url, bool nas) => Assert.Equal(nas, FileSiteText.IsNasRequest(url));
 }

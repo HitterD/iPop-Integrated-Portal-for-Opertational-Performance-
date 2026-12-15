@@ -107,10 +107,10 @@ public partial class Files
             var cred = await credTask;
             if (pathAtStart != currentPath || serverAtStart != server) return; // superseded by navigation
             credential = cred;
-            // "Signed in", not "Connected": the stored row says nothing about the NAS answering (BIGIS #55 F).
-            Layout.SetSubtitle(cred is { HasCredential: true, IsInvalid: false } ? $"{serverLabel} · Signed in as {cred.Username}" : $"{serverLabel} · Not connected");
+            if (cred is not null && cred.Server is { } cs) siteCreds[cs] = cred;
+            UpdateSiteSubtitle();   // from the live status, not the stored row (BIGIS #55 F)
             if (cred is null || !cred.HasCredential) { needsCredential = true; return; }
-            if (cred.IsInvalid) { needsCredential = true; showCred = true; return; }
+            if (cred.IsInvalid) { needsCredential = true; return; }   // no auto-open: the page shows the cause
             needsCredential = false;
 
             // Volume usage barely moves: once per server, not on every folder click.
@@ -129,7 +129,6 @@ public partial class Files
                 if (s is not null)
                 {
                     shares = s;
-                    siteShareErrors.Remove(server);
                     FileStateService.SetCachedShares(server, s);
                 }
                 else if (shares is null) loadErrorDetail = await RecordSiteFailureAsync(server);

@@ -16,6 +16,9 @@ public partial class TicketNew
 {
     [CascadingParameter] public MainLayout? Layout { get; set; }
     [SupplyParameterFromQuery(Name = "from")] public Guid? From { get; set; }
+    /// Pre-fill from another page (Files "Contact ICT", BIGIS #55). Ignored when an unsent draft exists.
+    [SupplyParameterFromQuery(Name = "title")] public string? PrefillTitle { get; set; }
+    [SupplyParameterFromQuery(Name = "description")] public string? PrefillDescription { get; set; }
 
     [Inject] private AuthState Auth { get; set; } = default!;
     [Inject] private TicketApi Api { get; set; } = default!;
@@ -99,6 +102,7 @@ public partial class TicketNew
         await Auth.LoadMeAsync();
         if (Cache.Peek<Draft>(DraftKey) is { } saved) { s = saved; if (!s.IsBlank) saveState = "saved"; }
         if (From is { } from) await PrefillFromAsync(from);
+        else if (!string.IsNullOrWhiteSpace(PrefillTitle)) PrefillFromQuery();
         if (s.ScheduledDate is { } sd && DateOnly.TryParseExact(sd, "yyyy-MM-dd", out var d) && d >= Today) calMonth = new(d.Year, d.Month, 1);
         var list = Cache.Peek<TicketListDto>(Tickets.CacheKey);
         notRegistered = list?.NotRegistered == true;
@@ -141,6 +145,17 @@ public partial class TicketNew
         else if (s.Category is not null && !m.Categories.Contains(s.Category)) s.Category = m.DefaultCategory;
         if (!m.SupportsHardwareInstallation && s.Category == TicketUi.HardwareInstallation) s.Category = null;
         if (!Priorities.Contains(s.Priority)) s.Priority = Priorities.Contains("MEDIUM") ? "MEDIUM" : Priorities[0];
+    }
+
+    private void PrefillFromQuery()
+    {
+        if (!s.IsBlank)
+        {
+            Toasts.Show("Your unsent ticket draft was kept. The details are on your clipboard.", ToastKind.Info);
+            return;
+        }
+        s = new Draft { Title = PrefillTitle!.Trim(), Description = (PrefillDescription ?? "").Trim() };
+        SaveNow();
     }
 
     private async Task PrefillFromAsync(Guid id)
