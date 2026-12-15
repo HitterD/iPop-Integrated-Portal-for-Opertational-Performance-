@@ -92,28 +92,6 @@ public sealed class AttachmentOptions
 }
 
 /// Singleton: the service-account session id outlives a request scope.
-public sealed class AttachmentSession
-{
-    private readonly SemaphoreSlim _lock = new(1, 1);
-    private string? _sid;
-
-    public async Task<string> GetAsync(ISynologyGateway gw, AttachmentOptions opt, bool refresh, CancellationToken ct)
-    {
-        await _lock.WaitAsync(ct);
-        try
-        {
-            if (_sid is null || refresh)
-            {
-                if (string.IsNullOrEmpty(opt.Username))
-                    throw new SynoException("Attachments service account is not configured", authFailure: true);
-                _sid = await gw.AuthAsync(opt.Server, opt.Username, opt.Password ?? "", ct);
-            }
-            return _sid;
-        }
-        finally { _lock.Release(); }
-    }
-}
-
 public sealed class SynologyAttachmentStore(
     IPopDbContext db, ISynologyGateway gw, AttachmentOptions opt, AttachmentSession session,
     ILogger<SynologyAttachmentStore>? log = null) : IAttachmentStore
@@ -219,7 +197,7 @@ public sealed class SynologyAttachmentStore(
             }
         }
         else if (opt.LocalRoot is null)
-            throw new SynoException("Attachments service account is not configured", authFailure: true);
+            throw new SynoException("Attachments service account is not configured", failure: NasFailure.NoCredential);
         else
             log?.LogWarning("No Synology service account configured (Synology:ServiceAccount:*); {Area} attachment stored on local disk.", area);
 

@@ -17,15 +17,18 @@ namespace IPop.Web.Pages;
 
 public partial class Files
 {
+    private NasSignInResult? credResult;
+    private bool credFormMode;
+
     private async Task SaveCredential()
     {
-        credError = null;
+        credError = null; credResult = null;
         if (credAllSites) { await ConnectAllSites(); return; }
         credBusy = true;
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential", new { server = credServer, username = credUser, password = credPass });
-            if (!res.IsSuccessStatusCode) { credError = "Synology rejected the credentials."; return; }
+            if (!res.IsSuccessStatusCode) { credError = await CredentialErrorAsync(res); await LoadSiteStates(); return; }
             showCred = false; credUser = ""; credPass = "";
             await LoadSiteCredentials();
             if (server != credServer) await SwitchServer(credServer); else await Reload(bypassCache: true);
@@ -33,21 +36,34 @@ public partial class Files
         finally { credBusy = false; StateHasChanged(); }
     }
 
+    /// "Sign in on all sites" tries only sites where a password can help; blocked, not answering and
+    /// code-protected sites are skipped (approved mockup). With every site fine, it re-signs the working ones
+    /// ("Use a different account…").
     private async Task ConnectAllSites()
     {
+        var targets = Servers.Where(s => SiteView(s.Id).CanSignIn).Select(s => s.Id).ToList();
+        if (targets.Count == 0) targets = Servers.Where(s => SiteView(s.Id).IsOk).Select(s => s.Id).ToList();
+        if (targets.Count == 0) { credError = "No site can be signed in to right now."; return; }
+
         credBusy = true; lastConnect.Clear(); StateHasChanged();
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential/all", new { username = credUser, password = credPass });
+            var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential/all", new { username = credUser, password = credPass, servers = targets });
+            if ((int)res.StatusCode == 429) { credError = TooManyAttempts; return; }
             var results = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<SiteConnectResultDto>>() : null;
             if (results is null) { credError = "Could not reach iPop, try again."; return; }
             lastConnect = results.ToDictionary(r => r.Server);
             await LoadSiteCredentials();
-            if (results.All(r => r.Status != "connected")) { credError = "No site accepted these credentials."; return; }
-            credPass = "";
-            // Everything connected: close. Partial: keep the drawer open so the per-site list shows
-            // which sites still need their own sign-in.
-            if (results.All(r => r.Status == "connected")) { showCred = false; credUser = ""; }
+            var signedIn = results.Where(r => r.Status == "connected").Select(r => SiteLabel(r.Server)).ToList();
+            // Sites this attempt failed on say why from the attempt itself (a typo doesn't change their stored
+            // status); untried sites keep their own state.
+            var broken = Servers.Select(s => (s.Id, View: lastConnect.TryGetValue(s.Id, out var r) && r.Status != "connected"
+                    ? NasSiteView.For(NasSiteView.KeyForCode(r.Code), SiteLabel(s.Id), null)
+                    : SiteView(s.Id)))
+                .Where(x => x.View.IsProblem).Select(x => (SiteLabel(x.Id), x.View)).ToList();
+            credResult = NasSiteView.Result(signedIn, broken, Servers.Length, credUser.Trim());
+            if (signedIn.Count == 0) return;
+            credPass = ""; credFormMode = false;
             await Reload(bypassCache: true);
         }
         finally { credBusy = false; StateHasChanged(); }
@@ -55,24 +71,37 @@ public partial class Files
 
     private async Task LoadSiteCredentials()
     {
-        var list = await Auth.GetAsync<List<CredentialStatusDto>>("/api/files/credentials");
+        var listTask = Auth.GetAsync<List<CredentialStatusDto>>("/api/files/credentials");
+        var statusTask = LoadSiteStates();
+        var list = await listTask;
         if (list is not null) siteCreds = list.Where(c => c.Server is not null).ToDictionary(c => c.Server!);
+        await statusTask;
+        UpdateSiteSubtitle();
     }
 
-    private (string Css, string Text) SiteStatus(string id)
+    /// Live per-site status (BIGIS #55 F): reading it never signs in to a NAS.
+    private async Task LoadSiteStates()
     {
-        if (lastConnect.TryGetValue(id, out var r))
-            return r.Status switch
-            {
-                "connected" => ("on", "Connected"),
-                "rejected" => siteCreds.TryGetValue(id, out var own) && !own.IsInvalid
-                    ? ("on", $"Kept existing sign-in ({own.Username})")
-                    : ("warn", "Rejected, sign in to this site separately"),
-                _ => ("err", "Unreachable right now"),
-            };
-        if (siteCreds.TryGetValue(id, out var c))
-            return c.IsInvalid ? ("warn", "Password no longer accepted") : ("on", $"Signed in as {c.Username}");
-        return ("", "Not connected");
+        var states = await Auth.GetAsync<List<SiteStatusDto>>("/api/files/status");
+        if (states is not null) siteStates = states.ToDictionary(s => s.Server);
+    }
+
+    private const string TooManyAttempts = "Too many sign-in attempts. Wait a few minutes, then try again.";
+
+    private static async Task<string> CredentialErrorAsync(HttpResponseMessage res)
+    {
+        if ((int)res.StatusCode == 429) return TooManyAttempts;
+        FileErrorDto? body = null;
+        try { body = await res.Content.ReadFromJsonAsync<FileErrorDto>(); } catch { /* proxy page, empty body */ }
+        return FileSiteText.CredentialError(body?.Reason);
+    }
+
+    /// After a failed load: refresh the live status so the sidebar and centre name the cause (B3/B4).
+    private async Task<string?> RecordSiteFailureAsync(string site)
+    {
+        await LoadSiteStates();
+        UpdateSiteSubtitle();
+        return SiteView(site).IsProblem ? null : "The NAS answered with an error. Try again.";
     }
 
     private async Task ClearCredential()

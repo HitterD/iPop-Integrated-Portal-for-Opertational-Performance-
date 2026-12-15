@@ -497,7 +497,7 @@
 
     private void OnRequestFailed(string url) => _ = InvokeAsync(() =>
     {
-        if (loadFailed) return;
+        if (loadFailed || FileSiteText.IsNasRequest(url)) return;   // Files explains NAS failures per site (BIGIS #55)
         loadFailed = true;
         StateHasChanged();
     });

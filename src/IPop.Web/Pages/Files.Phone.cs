@@ -54,7 +54,7 @@ public partial class Files
     }
     private async Task PhoneSite(string site)
     {
-        if (SiteStatus(site).Css != "on") { credServer = site; credAllSites = false; showCred = true; return; }
+        // A site with a problem still opens: its screen names the cause and the action (BIGIS #55).
         await PushPhoneFolder(); await GoTo(site, "/");
     }
     private async Task PhoneFavorite(string place)

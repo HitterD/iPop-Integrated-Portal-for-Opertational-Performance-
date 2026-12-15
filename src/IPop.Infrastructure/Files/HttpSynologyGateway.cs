@@ -45,8 +45,12 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
 
     public async Task<string> AuthAsync(string server, string username, string password, CancellationToken ct)
     {
-        var url = $"{BaseFor(server)}/webapi/auth.cgi?api=SYNO.API.Auth&version=3&method=login&account={Uri.EscapeDataString(username)}&passwd={Uri.EscapeDataString(password)}&session=FileStation&format=sid";
-        using var res = await GetShortAsync(url, ct);
+        // POST form body (B8): the password never sits in a URL, so it cannot reach HttpClient's request
+        // log or the NAS access log.
+        using var form = SynologyAuthForm.Login(username, password);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(LoginTimeout);
+        using var res = await http.PostAsync($"{BaseFor(server)}/webapi/auth.cgi", form, cts.Token);
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<AuthResp>(cancellationToken: ct);
         if (body is null) throw new SynoException("Empty auth response");
@@ -98,8 +102,12 @@ public class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : ISynolog
         return body?.Data?.Files?.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList() ?? [];
     }
 
-    /// API calls (list, auth, rename, …) keep HttpClient's former 100 s default.
-    internal static readonly TimeSpan ShortTimeout = TimeSpan.FromSeconds(100);
+    /// A DSM sign-in answers in well under a second on a healthy link; one that has not answered in 20 s is
+    /// treated as "not answering" (BIGIS #55: a stalled NAS used to hold the page on "Checking…" for 100 s).
+    internal static readonly TimeSpan LoginTimeout = TimeSpan.FromSeconds(20);
+    /// Other API calls (list, rename, …): 80 s, so the API always answers before the browser's 90 s limit on
+    /// /api/files (ResilientHandler.NasReadTimeout).
+    internal static readonly TimeSpan ShortTimeout = TimeSpan.FromSeconds(80);
     /// Uploads and downloads move files of up to 500 MB (mail attachments), also over plant links.
     internal static readonly TimeSpan TransferTimeout = TimeSpan.FromMinutes(30);
     /// Downloads up to this size stay in memory; bigger ones are spooled to a temp file.

@@ -620,7 +620,7 @@ public static partial class ChatEndpoints
         }
 
         if (!fileSvc.HasServiceAccount)
-            throw new SynoException("No Synology service account is configured on the server.", authFailure: true);
+            throw new SynoException("No Synology service account is configured on the server.", failure: NasFailure.NoCredential);
 
         await using var thumbStream = new MemoryStream(thumbBytes);
         await fileSvc.UploadAsServiceAsync(dir, thumbName, thumbStream, ct);
@@ -700,7 +700,7 @@ public static partial class ChatEndpoints
     internal static Task<Stream> DownloadAttachmentAsync(IFileAccessService fileSvc, string path, CancellationToken ct)
     {
         if (!fileSvc.HasServiceAccount)
-            throw new SynoException("No Synology service account is configured on the server.", authFailure: true);
+            throw new SynoException("No Synology service account is configured on the server.", failure: NasFailure.NoCredential);
         return fileSvc.DownloadAsServiceAsync(path, ct);
     }
 

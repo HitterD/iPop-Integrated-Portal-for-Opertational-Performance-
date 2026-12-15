@@ -13,7 +13,7 @@ namespace IPop.Infrastructure.Dashboard;
 /// Aggregates the v6 Dashboard in one call. Every list is capped small — the page is a
 /// summary; each card links through to its module for the full view.
 public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liveKit = null, IPermissionEvaluator? permissions = null,
-    DashboardSharedCache? shared = null) : IDashboardService
+    DashboardSharedCache? shared = null, IPop.Infrastructure.Files.SynologySessionCache? nasSessions = null) : IDashboardService
 {
     public async Task<DashboardDto?> GetAsync(Guid userId, CancellationToken ct = default)
     {
@@ -22,6 +22,23 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         await db.Database.OpenConnectionAsync(ct);
         try { return await BuildAsync(userId, ct); }
         finally { await db.Database.CloseConnectionAsync(); }
+    }
+
+    /// <summary>
+    /// "n of m connected" counts only sites with a live session or a recent successful call in this API
+    /// process (BIGIS #55 B11), not stored rows. Signed-in sites nobody has opened yet are "not checked".
+    /// </summary>
+    internal DashboardStatusItem NasDashboardStatus(
+        IReadOnlyList<(string Server, bool IsInvalid, string? Username)> rows, Guid userId)
+    {
+        if (rows.Count == 0) return new("Synology NAS", "unknown", "Not connected");
+        var cache = nasSessions ?? new IPop.Infrastructure.Files.SynologySessionCache();
+        var states = rows.Select(r => IPop.Infrastructure.Files.NasSiteStatus
+            .Compute(r.Server, true, r.IsInvalid, r.Username, userId, cache).State).ToList();
+        var connected = states.Count(s => s == IPop.Application.Files.SiteStates.Connected);
+        var notChecked = states.Count(s => s == IPop.Application.Files.SiteStates.Unchecked);
+        var detail = $"{connected} of {rows.Count} connected" + (notChecked > 0 ? $", {notChecked} not checked yet" : "");
+        return new("Synology NAS", states.Any(IPop.Application.Files.SiteStates.NeedsAttention) ? "warn" : "ok", detail);
     }
 
     private async Task<DashboardDto?> BuildAsync(Guid userId, CancellationToken ct)
@@ -294,11 +311,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 ? new("HRIS sync", "unknown", "No runs yet")
                 : new("HRIS sync", system.HrisSucceeded ? "ok" : "warn", "Last run " + LocalLabel(hrisAt, tz, localToday)));
             var nas = await db.SynologyCredentials.AsNoTracking().Where(c => c.UserId == userId)
-                .Select(c => new { c.Server, c.IsInvalid }).ToListAsync(ct);
-            status.Add(nas.Count == 0
-                ? new("Synology NAS", "unknown", "Not connected")
-                : new("Synology NAS", nas.Any(n => n.IsInvalid) ? "warn" : "ok",
-                    $"{nas.Count(n => !n.IsInvalid)} of {nas.Count} connected"));
+                .Select(c => new { c.Server, c.IsInvalid, c.Username }).ToListAsync(ct);
+            status.Add(NasDashboardStatus(nas.Select(n => (n.Server, n.IsInvalid, (string?)n.Username)).ToList(), userId));
         }
 
         return new DashboardDto(

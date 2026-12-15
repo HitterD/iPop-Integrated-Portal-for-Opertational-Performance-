@@ -29,7 +29,7 @@
     <div class="m-files-page" @ref="rootRef">
         @if (phoneLocations)
         {
-            <LocationsPhone States="@(Servers.ToDictionary(s => s.Id, s => SiteStatus(s.Id).Css))" StarCount="stars.Count" OnSite="PhoneSite" OnFavorite="PhoneFavorite" OnSignIn="() => { credAllSites = true; showCred = true; }">
+            <LocationsPhone Views="@(Servers.ToDictionary(s => s.Id, s => SiteView(s.Id)))" ProblemCount="ProblemCount" StarCount="stars.Count" OnSite="PhoneSite" OnAction="a => SiteActionAsync(a.Kind, a.Site)" OnFavorite="PhoneFavorite" OnSignIn="() => OpenSignIn(null)">
                 <Search><button type="button" class="m-files-search" @onclick='async () => { await PushPhoneFolder(); await GoTo(server, "/"); SetSearchScope("all"); }'><i data-lucide="search"></i>Search files</button></Search>
             </LocationsPhone>
         }
@@ -49,8 +49,10 @@
                             else { <button type="button" @onclick="DownloadSelectedZip">Download zip</button><button type="button" @onclick="OpenMoveCopySelected">Move or copy</button><button type="button" @onclick="DeleteSelected">Delete</button> }
                         </div>
                     }
-                    @if (needsCredential && !isStarredView && !isRecentView)
-                    { <div class="m-files-empty"><h2>Connect to @serverLabel</h2><p>Sign in with your Synology account. Your existing permissions apply.</p><button type="button" @onclick="() => { credServer = server; showCred = true; }">Connect</button></div> }
+                    @if (!isStarredView && !isRecentView && !isRecycleBin && SiteView(server) is { IsProblem: true } pv && (needsCredential || rows.Count == 0))
+                    { <NasSiteEmpty View="pv" Site="@serverLabel" Phone="true" OtherSite="@OtherWorkingSite" CheckedAtUtc="@siteStates.GetValueOrDefault(server)?.CheckedAtUtc" OnAction="k => SiteActionAsync(k, server)" /> }
+                    else if (needsCredential && !isStarredView && !isRecentView)
+                    { <p class="m-files-empty" role="status">Checking @serverLabel…</p> }
                     else if (loadError is not null)
                     { <div class="m-files-empty" role="alert"><p>@loadError</p><button type="button" @onclick="ForceRefresh">Try again</button></div> }
                     else if (loading && rows.Count == 0) { <p class="m-files-empty" role="status">Loading…</p> }
@@ -111,13 +113,17 @@ else
                                 <i data-lucide="server"></i><span>@s.Label</span><span class="fx-dot @st.Css" aria-label="@st.Text"></span>
                             </button>
                         </div>
-                        @if (open)
+                        @if (SiteView(s.Id) is { IsOk: false } sv)
+                        {
+                            <NasSideState View="sv" OnAction="k => SiteActionAsync(k, s.Id)" />
+                        }
+                        else if (open)
                         {
                             var list = SharesFor(s.Id);
                             <div class="fx-shares">
                                 @if (list is null)
                                 {
-                                    <span class="fx-side-hint">@(st.Css == "on" ? "Loading…" : "Not connected")</span>
+                                    <span class="fx-side-hint">Loading…</span>
                                 }
                                 else
                                 {
@@ -148,8 +154,9 @@ else
                         <div class="fx-storage-sub">@FileKinds.Size(storageInfo.UsedBytes) of @FileKinds.Size(storageInfo.TotalBytes)</div>
                     </div>
                 }
-                <button type="button" class="fx-connect" @onclick="() => { credAllSites = true; showCred = true; }">
+                <button type="button" class="fx-connect @(ProblemCount > 0 ? "nas-attn" : "")" @onclick="() => OpenSignIn(null)">
                     <i data-lucide="key-round"></i><span>@(siteCreds.Count == 0 ? "Connect sites" : "Manage sign-in")</span>
+                    @if (ProblemCount > 0) { <span class="nas-badge" aria-label="@($"{ProblemCount} sites need you")">@ProblemCount</span> }
                 </button>
             </div>
         </aside>
@@ -227,23 +234,16 @@ else
 
             <div class="fx-body">
                 <div class="fx-content" @oncontextmenu="OpenBlankMenu" @oncontextmenu:preventDefault @onclick="ClearSelection">
-                    @if (needsCredential && !isStarredView && !isRecentView)
+                    @if (!isStarredView && !isRecentView && !isRecycleBin && SiteView(server) is { IsProblem: true } cv && (needsCredential || rows.Count == 0))
                     {
-                        <div class="fx-empty fx-connect-hero">
-                            <div class="fx-empty-art"><i data-lucide="key-round"></i></div>
-                            <h2>Connect to @serverLabel</h2>
-                            <p>Sign in once with your Synology account, iPop tries it on all four sites. Same permissions as File Explorer.</p>
-                            <button type="button" class="fx-primary" @onclick="() => { credAllSites = siteCreds.Count == 0; credServer = server; showCred = true; }" @onclick:stopPropagation>
-                                <i data-lucide="key-round"></i>@(siteCreds.Count == 0 ? "Sign in to all sites" : $"Sign in to {serverLabel}")
-                            </button>
-                        </div>
+                        <NasSiteEmpty View="cv" Site="@serverLabel" OtherSite="@OtherWorkingSite" CheckedAtUtc="@siteStates.GetValueOrDefault(server)?.CheckedAtUtc" OnAction="k => SiteActionAsync(k, server)" />
                     }
                     else if (loadError is not null && rows.Count == 0)
                     {
                         <div class="fx-empty">
                             <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
                             <h2>@loadError</h2>
-                            <p>The NAS didn't answer. It may be busy or offline.</p>
+                            <p>@(loadErrorDetail ?? "The NAS didn't answer. It may be busy or offline.")</p>
                             <button type="button" class="fx-secondary" @onclick="ForceRefresh" @onclick:stopPropagation><i data-lucide="refresh-cw"></i>Try again</button>
                         </div>
                     }
@@ -485,55 +485,17 @@ else
 
 @if (showCred && Phone.IsPhone)
 {
-    <BottomSheet Open="showCred" OpenChanged="v => showCred = v" Title="Manage sign-in" Class="m-files-sheet">
-        <div class="m-files-dialog">
-            <p class="m-files-note">One account, tried on every site. Your Synology permissions apply.</p>
-            <label>Sites<select @bind="credAllSites"><option value="true">All sites</option><option value="false">@credServer.ToUpperInvariant()</option></select></label>
-            <label>Synology username<input autocomplete="username" @bind="credUser" /></label>
-            <label>Password<input type="password" autocomplete="current-password" @bind="credPass" /></label>
-            @foreach (var site in Servers) { <p>@SiteLabel(site.Id) · @(SiteStatus(site.Id).Css switch { "on" => "Connected", "warn" => "Sign in again", "err" => "Unreachable", _ => "Not connected" })</p> }
-            @if (credError is not null) { <p role="alert">@credError</p> }
-            <button type="button" class="m-files-button" disabled="credBusy" @onclick="SaveCredential">@(credBusy ? "Connecting…" : credAllSites ? "Connect all sites" : "Save & connect")</button>
-            @if (!credAllSites) { <button type="button" class="m-files-button" disabled="credBusy" @onclick="ClearCredential">Disconnect</button> }
-        </div>
+    <BottomSheet Open="showCred" OpenChanged="v => showCred = v" Title="Manage sign-in" Size="SheetSize.Tall" Class="m-files-sheet">
+        <Trailing><button type="button" class="m-files-button" @onclick="() => showCred = false">Done</button></Trailing>
+        <ChildContent>@CredPanel(phone: true)</ChildContent>
     </BottomSheet>
 }
 else if (showCred)
 {
     <OverlayHook OnClose="() => showCred = false" />
     <div class="backdrop on" @onclick="() => showCred = false"></div>
-    <div class="drawer on" role="dialog" aria-label="Connect Synology">
-        <div class="tray"><div class="core" style="display:flex; flex-direction:column; height:100%">
-            <div class="drawer-head">@(credAllSites ? "Connect to all sites" : $"Connect {Servers.First(x => x.Id == credServer).Label}") <button class="drawer-close" @onclick="() => showCred = false"><i data-lucide="x"></i></button></div>
-            <div class="drawer-body" style="flex:1; overflow:auto">
-                @if (credential?.IsInvalid == true)
-                { <div class="note err"><i data-lucide="alert-triangle"></i><span>Stored credential was rejected - please re-enter it.</span></div> }
-                <div class="field" style="margin-top:12px"><label>Sign in to</label><div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px">
-                    <button class="admin-tab @(credAllSites ? "active" : "")" @onclick="() => credAllSites = true" style="padding:6px 12px; font-size:12px">All sites</button>
-                    @foreach (var s in Servers)
-                    { <button class="admin-tab @(!credAllSites && credServer == s.Id ? "active" : "")" @onclick="() => { credAllSites = false; credServer = s.Id; }" style="padding:6px 12px; font-size:12px">@s.Label</button> }
-                </div></div>
-                @if (credAllSites)
-                {
-                    <div class="files-site-status">
-                        @foreach (var s in Servers)
-                        {
-                            var st = SiteStatus(s.Id);
-                            <div class="files-site-row"><span class="files-site-dot @st.Css"></span><strong>@s.Label</strong><span class="files-site-text">@st.Text</span></div>
-                        }
-                    </div>
-                }
-                <div class="field"><label>Synology username</label><input placeholder="alice" @bind="credUser" /></div>
-                <div class="field"><label>Password</label><input type="password" placeholder="••••••••" @bind="credPass" /></div>
-                <div class="note"><i data-lucide="shield"></i><span>@(credAllSites ? "One account, tried on every site at once. Sites that reject it keep their own sign-in." : "Checked with the NAS before saving.") Stays signed in until you disconnect.</span></div>
-                @if (credError is not null) { <div class="note err"><i data-lucide="alert-circle"></i><span>@credError</span></div> }
-            </div>
-            <div style="padding:14px 18px; border-top:1px solid var(--line-soft); display:flex; gap:8px; background:var(--bg)">
-                <button class="btn" style="flex:1; margin:0" disabled="@credBusy" @onclick="SaveCredential">@(credBusy ? "Connecting…" : credAllSites ? "Connect all sites" : "Save & connect") <span class="orb"><i data-lucide="arrow-right"></i></span></button>
-                @if (!credAllSites)
-                { <button class="btn" style="width:auto; margin:0; background:var(--surface); color:var(--ink); border:1px solid var(--line)" @onclick="ClearCredential">Disconnect</button> }
-            </div>
-        </div></div>
+    <div class="drawer on nas-fit" role="dialog" aria-label="@CredTitle">
+        <div class="tray"><div class="core">@CredPanel(phone: false)</div></div>
     </div>
 }
 

@@ -70,7 +70,7 @@ public class FileAccessTests
         var m = Make();
         using var tdb = m.tdb; var svc = m.svc; var gw = m.gw;
         var user = tdb.AddUser("90002");
-        gw.OnAuth = (_, _, _, _) => throw new SynoException("bad", authFailure: true);
+        gw.OnAuth = (_, _, _, _) => throw new SynoException("bad", 400, authFailure: true);
         var (ok, _) = await svc.SetCredentialAsync(user.Id, "spj", "alice", "wrong", default);
         Assert.False(ok);
         var (found, _) = await svc.GetCredentialAsync(user.Id, "spj", default);
@@ -86,7 +86,7 @@ public class FileAccessTests
         gw.OnAuth = (_, _, _, _) => Task.FromResult("sid-ok");
         await svc.SetCredentialAsync(user.Id, "spj", "bob", "correct", default);
         svc.DropSession(user.Id, "spj");
-        gw.OnAuth = (_, _, _, _) => throw new SynoException("bad", authFailure: true);
+        gw.OnAuth = (_, _, _, _) => throw new SynoException("bad", 400, authFailure: true);
         await Assert.ThrowsAsync<SynoException>(() => svc.ListSharesAsync(user.Id, "spj", default));
         gw.OnAuth = (_, _, _, _) => Task.FromResult("sid-new");
         var ex = await Assert.ThrowsAsync<SynoException>(() => svc.ListSharesAsync(user.Id, "spj", default));
@@ -318,7 +318,7 @@ public class FileAccessTests
         var user = tdb.AddUser("90012");
         gw.OnAuth = (server, _, _, _) => server switch
         {
-            "jtb" => throw new SynoException("bad", authFailure: true),
+            "jtb" => throw new SynoException("bad", 400, authFailure: true),
             "smg" => throw new HttpRequestException("timeout"),
             _ => Task.FromResult("sid-" + server),
         };
@@ -340,7 +340,7 @@ public class FileAccessTests
         using var tdb = m.tdb; var svc = m.svc; var gw = m.gw;
         var user = tdb.AddUser("90013");
         await svc.SetCredentialAsync(user.Id, "jtb", "jtb-local", "other", default);
-        gw.OnAuth = (server, u, _, _) => server == "jtb" && u == "hana" ? throw new SynoException("bad", authFailure: true) : Task.FromResult("sid");
+        gw.OnAuth = (server, u, _, _) => server == "jtb" && u == "hana" ? throw new SynoException("bad", 400, authFailure: true) : Task.FromResult("sid");
 
         await svc.ConnectAllAsync(user.Id, "hana", "pw", default);
 
