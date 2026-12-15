@@ -1068,14 +1068,17 @@ window.ipop = {
     const onDrop = e => {
       depth = 0;
       const input = findInput();
-      const split = ipop.mailSplitDrop(e.dataTransfer);
-      if (!input || (!split.files.length && !split.folders.length)) return;
+      if (!input || !isFiles(e)) return;
+      let split = { files: [], folders: [] };
+      try { split = ipop.mailSplitDrop(e.dataTransfer); } catch (err) { console.warn("mail drop: the dropped items could not be read", err); }
       el.classList.remove("drag-over", "mi-drag-over");
       const inBody = e.target && e.target.closest && e.target.closest(".jodit-wysiwyg, [contenteditable='true']");
       // A dropped folder is refused by name (the browser says it is a directory); the files still attach.
+      // A drop that gave nothing readable says so too: silence looks like a broken button.
       ipop._mailRejected = split.folders.map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
+      if (!split.files.length && !split.folders.length) ipop._mailRejected.push({ name: "Dropped files", size: 0, error: "Couldn't read what was dropped. Attach the files with the paperclip instead." });
       const list = split.files;
-      if (inBody && list.every(isImage)) return; // the editor inserts these inline
+      if (inBody && list.length && list.every(isImage)) return; // the editor inserts these inline
       e.preventDefault();
       e.stopPropagation();
       const attach = inBody ? list.filter(f => !isImage(f)) : list;
@@ -1114,11 +1117,14 @@ window.ipop = {
     if (!items.length || !items.some(i => i.webkitGetAsEntry)) return { files: Array.from((dt && dt.files) || []), folders };
     for (const it of items) {
       if (it.kind !== "file") continue;
-      const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      let entry = null;
+      try { entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null; } catch { /* the file itself is still readable below */ }
       if (entry && entry.isDirectory) { folders.push(entry.name); continue; }
       const f = it.getAsFile();
       if (f) files.push(f);
     }
+    // Items that yielded nothing while the plain file list has entries: never lose the drop.
+    if (!files.length && !folders.length && dt.files && dt.files.length) return { files: Array.from(dt.files), folders };
     return { files, folders };
   },
   // Mail composer: the latest unsaved draft request, sent with keepalive if the tab closes
