@@ -80,7 +80,7 @@ public static class FileEndpoints
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
-            return Results.Ok(await svc.ConnectAllAsync(userId.Value, req.Username, req.Password, ct));
+            return Results.Ok(await svc.ConnectSitesAsync(userId.Value, req.Servers, req.Username, req.Password, ct));
         }).RequireRateLimiting(FileCredentialLimits.Policy);
 
         g.MapDelete("/credential", async (string? server, HttpContext http, IFileAccessService svc, CancellationToken ct) =>
@@ -713,7 +713,8 @@ public static class FileEndpoints
     }
 
     public record CredentialRequest(string Server, string Username, string Password);
-    public record ConnectAllRequest(string Username, string Password);
+    /// <summary><c>Servers</c>: only these sites (null = all four).</summary>
+    public record ConnectAllRequest(string Username, string Password, string[]? Servers = null);
     public record SearchStartRequest(string Server, string[]? Paths, string? Pattern);
     public record RenameFileRequest(string Server, string Path, string Name);
     public record CreateFolderRequest(string Server, string Path, string Name);

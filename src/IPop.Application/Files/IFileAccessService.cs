@@ -28,6 +28,12 @@ public interface IFileAccessService
     /// accepted. A site that rejects it keeps whatever credential it already had.
     /// </summary>
     Task<IReadOnlyList<SiteConnectResult>> ConnectAllAsync(Guid userId, string username, string password, CancellationToken ct);
+    /// <summary>
+    /// Same, but only on <paramref name="servers"/> (the page skips sites that are blocked or not answering,
+    /// BIGIS #55). Null or empty means every plant site.
+    /// </summary>
+    Task<IReadOnlyList<SiteConnectResult>> ConnectSitesAsync(Guid userId, IReadOnlyCollection<string>? servers, string username, string password, CancellationToken ct)
+        => ConnectAllAsync(userId, username, password, ct);
     Task<(bool Found, CredentialDto? Credential)> GetCredentialAsync(Guid userId, string server, CancellationToken ct);
     Task<IReadOnlyList<CredentialDto>> ListCredentialsAsync(Guid userId, CancellationToken ct);
     Task ClearCredentialAsync(Guid userId, string server, CancellationToken ct);

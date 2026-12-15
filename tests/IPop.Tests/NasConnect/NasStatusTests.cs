@@ -116,5 +116,17 @@ public class NasStatusTests
         Assert.Equal(("warn", "1 of 2 connected"), Pick(dash.NasDashboardStatus(rows, userId)));
     }
 
+    [Fact]
+    public async Task Connect_sites_only_tries_the_named_sites()
+    {
+        using var h = new NasHarness();
+        var user = h.Tdb.AddUser("97006");
+
+        var r = await h.Svc().ConnectSitesAsync(user.Id, ["smg", "jtb", "nope"], "alice", "pw", default);
+
+        Assert.Equal(["jtb", "smg"], r.Select(x => x.Server).OrderBy(x => x));
+        Assert.Equal(["jtb", "smg"], h.Gw.Logins.Select(l => l.Server).OrderBy(x => x));   // SPJ/KRW never touched
+    }
+
     private static (string, string) Pick(IPop.Application.Dashboard.DashboardStatusItem s) => (s.State, s.Note);
 }

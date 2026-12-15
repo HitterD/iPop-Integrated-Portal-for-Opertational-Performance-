@@ -48,15 +48,21 @@ public partial class FileAccessService(
 
     public static readonly string[] PlantServers = ["spj", "krw", "jtb", "smg"];
 
-    public async Task<IReadOnlyList<SiteConnectResult>> ConnectAllAsync(Guid userId, string username, string password, CancellationToken ct)
+    public Task<IReadOnlyList<SiteConnectResult>> ConnectAllAsync(Guid userId, string username, string password, CancellationToken ct)
+        => ConnectSitesAsync(userId, null, username, password, ct);
+
+    public async Task<IReadOnlyList<SiteConnectResult>> ConnectSitesAsync(Guid userId, IReadOnlyCollection<string>? servers, string username, string password, CancellationToken ct)
     {
+        var targets = servers is { Count: > 0 }
+            ? PlantServers.Where(s => servers.Contains(s, StringComparer.OrdinalIgnoreCase)).ToArray()
+            : PlantServers;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
-            return PlantServers.Select(s => new SiteConnectResult(s, "rejected", "Username and password are required.", "missing_fields")).ToList();
+            return targets.Select(s => new SiteConnectResult(s, "rejected", "Username and password are required.", "missing_fields")).ToList();
 
         // One attempt per NAS, in parallel (one slow plant link must not hold up the others);
         // the DbContext writes afterwards stay sequential.
         var user = username.Trim();
-        var attempts = await Task.WhenAll(PlantServers.Select(async server =>
+        var attempts = await Task.WhenAll(targets.Select(async server =>
         {
             try { return (server, sid: (string?)await Auth.LoginAsync(server, user, password, userId, SynologyAuth.Kind.Interactive, ct), failure: NasFailure.None); }
             catch (SynoException ex) when (ex.Failure != NasFailure.None) { return (server, sid: (string?)null, failure: ex.Failure); }
