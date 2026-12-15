@@ -67,6 +67,7 @@ public sealed class MailQuickReplyAuditTests
             cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
             cut.Find("button.mqr-in").Click();
             cut.Find("textarea#mail-quick-reply-text").Input("halo dulu");
+            cut.WaitForAssertion(() => Assert.NotEmpty(ctx.JSInterop.Invocations["ipopUserStore.set"]), TimeSpan.FromSeconds(3));   // debounced ~500 ms
             var set = ctx.JSInterop.Invocations["ipopUserStore.set"].Last();
             Assert.Equal(Me, set.Arguments[0]);
             Assert.Equal($"mail.quickreply.{d.Id:N}", set.Arguments[1]);
@@ -78,6 +79,20 @@ public sealed class MailQuickReplyAuditTests
         cut2.WaitForAssertion(() => Assert.Single(cut2.FindAll("span.mqr-draft")));
         cut2.Find("button.mqr-in").Click();
         Assert.Equal("halo dulu", cut2.Find("textarea#mail-quick-reply-text").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task Leaving_the_box_saves_the_draft_at_once_without_waiting_for_the_debounce()
+    {
+        var d = Mail();
+        using var ctx = await CtxAsync(_ => null);
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
+        cut.Find("button.mqr-in").Click();
+        var box = cut.Find("textarea#mail-quick-reply-text");
+        box.Input("cepat");
+        box.Blur();
+        Assert.Equal("cepat", ctx.JSInterop.Invocations["ipopUserStore.set"].Last().Arguments[2]);
     }
 
     [Fact]

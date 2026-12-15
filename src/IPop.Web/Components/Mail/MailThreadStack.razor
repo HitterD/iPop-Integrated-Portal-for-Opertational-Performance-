@@ -450,7 +450,7 @@
             if (forThread != loadedFor) return;   // another mail was opened meanwhile
             if (Body(stack[0].Id) is null)
             {
-                Toasts.Show("Couldn't load the latest message yet. Try again in a moment.", ToastKind.Warning);
+                Toasts.Show("Pesan terbaru belum bisa dimuat. Coba lagi sebentar lagi.", ToastKind.Warning);
                 return;
             }
         }
@@ -546,7 +546,11 @@
         await Icons();
     }
 
-    public void Dispose() => qrBridge?.Dispose();
+    public void Dispose()
+    {
+        qrBridge?.Dispose();
+        _ = FlushQuickDraftAsync();
+    }
 
     /// A reply needs something to say: typed text, or at least one attached file.
     private bool CanSendQuick => !string.IsNullOrWhiteSpace(qrText) || qrAtts.Count > 0;
@@ -611,7 +615,7 @@
                             <button type="button" class="mqr-x" title="Close (Esc)" aria-label="Close quick reply" @onclick="CollapseQuick"><i data-lucide="x"></i></button>
                         </div>
                         <textarea id="mail-quick-reply-text" rows="3" placeholder="Write a reply…" aria-label="Reply text" spellcheck="true"
-                                  @bind="qrText" @bind:event="oninput" @bind:after="OnQuickTextChanged"></textarea>
+                                  @bind="qrText" @bind:event="oninput" @bind:after="OnQuickTextChanged" @onblur="FlushQuickDraftAsync"></textarea>
                         @if (qrAtts.Count > 0 || qrUploading)
                         {
                             <div class="mqr-atts">

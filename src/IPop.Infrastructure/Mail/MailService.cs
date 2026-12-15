@@ -432,7 +432,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             // could repeat or drop a message between "Load more" pages.
             .ThenByDescending(r => r.MailId)
             .Skip(cursor is null ? (page - 1) * pageSize : 0)
-            .Take(pageSize)
+            .Take(pageSize + 1)   // one extra row only tells whether there is a next page
             .Select(r => new
             {
                 r.MailId, r.IsStarred, r.IsRead, r.IsPinned, r.IsMuted, r.Folder,
@@ -441,6 +441,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     r.Mail.ThreadCount, r.Mail.ThreadRootId, r.Mail.InReplyToId, r.Mail.Importance, r.Mail.ScheduledAt),
             })
             .ToListAsync(ct);
+        var hasMore = items.Count > pageSize;
+        if (hasMore) items.RemoveAt(pageSize);
 
         // Label per surat pada halaman ini (satu query untuk seluruh halaman).
         var mailIds = items.Select(r => r.MailId).ToList();
@@ -458,7 +460,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             Labels = labelByMail.TryGetValue(r.MailId, out var lbls) ? lbls : null,
             Folder = r.Folder,
         }).ToList();
-        var last = items.Count == pageSize ? items[^1] : null;
+        var last = hasMore ? items[^1] : null;
         var next = last is null ? null : new ListCursor(last.IsPinned, last.Row.SentAt ?? last.Row.CreatedAt, last.MailId).Encode();
         return new PagedResult<MailSummaryDto>(dtos, totalCount, page, pageSize, next);
     }

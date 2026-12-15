@@ -20,7 +20,7 @@ public partial class MailThreadStack
         if (qrDraftKey is not null)
         {
             if (qrAtts.Count > 0) qrAttDrafts[qrDraftKey] = qrAtts.ToList(); else qrAttDrafts.Remove(qrDraftKey);
-            await StoreDraftTextAsync(qrDraftKey, qrText);
+            await FlushQuickDraftAsync();
         }
         ResetQuickReply(keepText: false);
         var key = DraftKeyFor(Detail);
@@ -37,14 +37,30 @@ public partial class MailThreadStack
         else await Auth.SetUserSettingAsync(key, text.Length > MaxDraftChars ? text[..MaxDraftChars] : text);
     }
 
+    // Saved ~500 ms after the last keystroke, at once when the box loses focus or the mail is switched.
+    private CancellationTokenSource? qrSaveTimer;
+
     private async Task OnQuickTextChanged()
     {
+        qrSaveTimer?.Cancel();
+        var timer = qrSaveTimer = new CancellationTokenSource();
+        try { await Task.Delay(500, timer.Token); }
+        catch (OperationCanceledException) { return; }
+        if (qrSaveTimer == timer) await FlushQuickDraftAsync();
+    }
+
+    private async Task FlushQuickDraftAsync()
+    {
+        qrSaveTimer?.Cancel();
+        qrSaveTimer = null;
         if (qrDraftKey is { } key) await StoreDraftTextAsync(key, qrText);
     }
 
     /// The reply went out (or was handed to the full editor): its draft is done.
     private async Task ForgetQuickDraftAsync()
     {
+        qrSaveTimer?.Cancel();
+        qrSaveTimer = null;
         if (qrDraftKey is not { } key) return;
         qrAttDrafts.Remove(key);
         await Auth.RemoveUserSettingAsync(key);

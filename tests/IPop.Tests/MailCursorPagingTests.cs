@@ -97,4 +97,17 @@ public sealed class MailCursorPagingTests
         var p = await new MailService(t.Verify()).GetFolderAsync(b.Id, MailFolder.Inbox, 2, 2, new MailSearchRequest(After: "nope"), default);
         Assert.Equal(ids.Skip(2).ToList(), p.Items.Select(i => i.Id).ToList());
     }
+
+    [Fact]
+    public async Task Last_page_has_no_cursor_even_when_the_count_is_an_exact_multiple_of_the_page_size()
+    {
+        using var t = new TestDb();
+        var a = t.AddUser("A"); var b = t.AddUser("B");
+        Seed(t, a.Id, b.Id, 6, DateTime.UtcNow);
+        var first = await new MailService(t.Verify()).GetFolderAsync(b.Id, MailFolder.Inbox, 1, 3, null, default);
+        Assert.NotNull(first.NextCursor);
+        var second = await new MailService(t.Verify()).GetFolderAsync(b.Id, MailFolder.Inbox, 2, 3, new MailSearchRequest(After: first.NextCursor), default);
+        Assert.Equal(3, second.Items.Count);
+        Assert.Null(second.NextCursor);
+    }
 }
