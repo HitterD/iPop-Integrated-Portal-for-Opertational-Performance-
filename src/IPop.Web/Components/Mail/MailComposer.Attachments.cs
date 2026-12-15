@@ -38,4 +38,20 @@ public partial class MailComposer
         try { await Auth.SendAsync(HttpMethod.Delete, $"/api/mail/attachments/{a.Id}"); }
         catch { /* best-effort */ }
     }
+
+    /// People put in by code (the inline reply handing over what the person arranged).
+    public void SetToRows(List<MemberSearchRow> to)
+    {
+        toRows = to;
+        SchedulePreview();
+        StateHasChanged();
+    }
+
+    public void SetBccRows(List<MemberSearchRow> bcc)
+    {
+        bccRows = bcc;
+        showBcc = bccRows.Count > 0;
+        SchedulePreview();
+        StateHasChanged();
+    }
 }

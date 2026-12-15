@@ -38,3 +38,46 @@
 .mac-sum .lucide { width: 14px; height: 14px; flex: none; }
 .mac-sum span { flex: 1; min-width: 0; }
 .mac-sum button { border: 0; background: none; white-space: nowrap; font: inherit; font-weight: 650; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* ---------- toolbar: the button of the mode the inline reply is in ---------- */
+.mlx .mlx-pbtn.cur { box-shadow: inset 0 0 0 1.5px var(--t); background: color-mix(in srgb, var(--t) var(--t-bg-h), transparent); }
+.mlx .mlx-pact button.cur .ti { box-shadow: inset 0 0 0 1.5px var(--t); }
+
+/* ---------- inline reply: mode switch + recipients ---------- */
+.mqr-e { position: relative; }
+.mqr-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--mlx-fill-2); gap: 2px; flex: none; }
+.mqr-seg .mqr-mode { --t: var(--ink-3); height: 26px; padding: 0 10px; border-radius: 7px; background: transparent; color: var(--ink-3); font-size: 12.5px; font-weight: 600; gap: 5px; white-space: nowrap; }
+.mqr-seg .mqr-mode .lucide { width: 14px; height: 14px; }
+.mqr-seg .mqr-mode:hover:not(.on) { color: var(--ink); }
+.mqr-seg .mqr-mode.on { background: var(--mlx-card); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 .5px var(--mlx-hair); }
+.mqr-seg .mqr-mode.on .lucide { color: var(--mlx-green); }
+[data-theme="dark"] .mqr-seg .mqr-mode.on { background: var(--surface-3); }
+.mqr-h { padding: 8px 8px 6px 10px; }
+.mqr-flash { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--mlx-green); white-space: nowrap; animation: mqr-in .2s ease-out; }
+.mqr-flash .lucide { width: 14px; height: 14px; }
+@keyframes mqr-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+.mqr-rr { display: flex; align-items: flex-start; gap: 8px; padding: 3px 10px 3px 12px; min-height: 34px; border-top: .5px solid var(--mlx-hair); }
+.mqr-rl { flex: none; width: 24px; padding-top: 7px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.mqr-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 2px 0; }
+.mqr-chips .member-picker { flex: 1; min-width: 120px; }
+.mqr-chips .member-picker-input { border: 0; background: none; box-shadow: none; padding: 0; min-height: 26px; }
+.mqr-chips .member-picker-input > .lucide { display: none; }
+.mqr-chips .member-picker-input input { font-size: 12.5px; background: none; border: 0; outline: 0; box-shadow: none; padding: 0 4px; height: 26px; }
+.mqr-pc { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 3px; border-radius: 13px; max-width: 240px; background: var(--mlx-fill-2); box-shadow: inset 0 0 0 .5px var(--mlx-hair); font-size: 12.5px; font-weight: 550; color: var(--ink); transition: background .3s, box-shadow .3s; }
+.mqr-pc > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mqr-pc button { width: 20px; height: 20px; border: 0; border-radius: 10px; background: none; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; padding: 0; }
+.mqr-pc button:hover { background: var(--mlx-fill); color: var(--ink); }
+.mqr-pc button .lucide { width: 12px; height: 12px; }
+.mqr-pc.new { background: var(--mlx-green-soft); box-shadow: inset 0 0 0 1px rgba(46, 158, 91, .45); }
+.mqr-tog { flex: none; display: flex; gap: 2px; padding-top: 3px; }
+.mqr-tog button { height: 24px; padding: 0 7px; border: 0; border-radius: 7px; background: none; font-size: 12px; font-weight: 600; color: var(--ink-3); cursor: pointer; }
+.mqr-tog button:hover { background: var(--mlx-fill-2); color: var(--ink); }
+.mqr-e textarea { border-top: .5px solid var(--mlx-hair); padding-top: 10px; }
+.mqr-note { font-size: 12px; color: var(--ink-3); margin-right: 6px; white-space: nowrap; }
+.mqr-send:disabled { cursor: not-allowed; }
+@media (max-width: 1280px) { .mqr-seg .mqr-mode { padding: 0 8px; gap: 4px; } .mqr-pc { max-width: 190px; } }
+
+/* ---------- drop overlay (reading pane + inline reply + full editor) ---------- */
+.mlx-read.mi-drop-zone > .mi-drop-ov { inset: 8px; z-index: 60; backdrop-filter: blur(3px); }
+.mlx-read .mi-drop-ov small { display: block; max-width: 360px; margin: 2px auto 0; line-height: 1.4; }
+.mqr-e.mi-drop-zone > .mi-drop-ov { inset: 4px; border-radius: 12px; }

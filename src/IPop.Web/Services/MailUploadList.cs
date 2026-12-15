@@ -72,6 +72,13 @@ public sealed class MailUploadList
         Changed?.Invoke();
     }
 
+    /// The upload call itself broke: whatever was still going is failed, so Send is not stuck waiting.
+    public void FailUploading(string error)
+    {
+        foreach (var i in items.Where(i => i.State == MailUploadState.Uploading)) { i.State = MailUploadState.Failed; i.Error = error; }
+        Changed?.Invoke();
+    }
+
     public void Remove(MailUploadItem item)
     {
         if (items.Remove(item)) Changed?.Invoke();

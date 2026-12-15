@@ -364,9 +364,9 @@
                 <div class="mlx-rbar" role="toolbar" aria-label="Message actions">
                     @if (canReply)
                     {
-                        <button type="button" class="mlx-pbtn" title="Reply (R)" @onclick="() => ToolbarReply(false)"><i data-lucide="reply"></i><span class="mlx-lb">Reply</span></button>
-                        <button type="button" class="mlx-pbtn all" title="@(target.CanReplyAll ? "Reply all (A)" : "Reply all is turned off for mass mail")" @onclick="() => ToolbarReply(true)"><i data-lucide="reply-all"></i><span class="mlx-lb">Reply all</span></button>
-                        <button type="button" class="mlx-pbtn fwd" title="Forward (F)" @onclick="() => ForwardMessage(target)"><i data-lucide="forward"></i><span class="mlx-lb">Forward</span></button>
+                        <button type="button" class="mlx-pbtn @Cur(MailReplyMode.Reply)" title="Reply (R)" @onclick="() => ToolbarReply(false)"><i data-lucide="reply"></i><span class="mlx-lb">Reply</span></button>
+                        <button type="button" class="mlx-pbtn all @Cur(MailReplyMode.ReplyAll)" title="@(target.CanReplyAll ? "Reply all (A)" : "Reply all is turned off for mass mail")" @onclick="() => ToolbarReply(true)"><i data-lucide="reply-all"></i><span class="mlx-lb">Reply all</span></button>
+                        <button type="button" class="mlx-pbtn fwd @Cur(MailReplyMode.Forward)" title="Forward (F)" @onclick="() => ForwardOrSwitch(target)"><i data-lucide="forward"></i><span class="mlx-lb">Forward</span></button>
                         <span class="mlx-vsep"></span>
                     }
                     @if (DetailFolder == "trash")
@@ -547,6 +547,7 @@
                                          OnForward="ForwardMessage"
                                          QuickSend="SendQuickReply"
                                          OnOpenFull="OpenFullReply"
+                                         OnQuickMode="m => quickMode = m"
                                          OnNewest="OnThreadNewest" />
                     </div>
                 </div>
@@ -554,9 +555,9 @@
                 @if (canReply)
                 {
                     <nav class="mlx-pact" aria-label="Reply actions">
-                        <button type="button" class="r" @onclick="() => ToolbarReply(false)"><span class="ti"><i data-lucide="reply"></i></span>Reply</button>
-                        <button type="button" class="a" @onclick="() => ToolbarReply(true)"><span class="ti"><i data-lucide="reply-all"></i></span>Reply all</button>
-                        <button type="button" class="f" @onclick="() => ForwardMessage(target)"><span class="ti"><i data-lucide="forward"></i></span>Forward</button>
+                        <button type="button" class="r @Cur(MailReplyMode.Reply)" @onclick="() => ToolbarReply(false)"><span class="ti"><i data-lucide="reply"></i></span>Reply</button>
+                        <button type="button" class="a @Cur(MailReplyMode.ReplyAll)" @onclick="() => ToolbarReply(true)"><span class="ti"><i data-lucide="reply-all"></i></span>Reply all</button>
+                        <button type="button" class="f @Cur(MailReplyMode.Forward)" @onclick="() => ForwardOrSwitch(target)"><span class="ti"><i data-lucide="forward"></i></span>Forward</button>
                         <button type="button" class="m" @onclick="ToggleMoreMenu"><span class="ti"><i data-lucide="more-horizontal"></i></span>More</button>
                     </nav>
                 }
@@ -2273,67 +2274,6 @@
         var subj = d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}";
         var bodyQuote = MailForward.Body(d, Auth.Me?.Nik);
         WithComposer(c => c.OpenForward(d, subj, bodyQuote));
-    }
-
-    /// Quick reply from the thread (under the newest message): the typed text to exactly the message it answers.
-    private async Task<bool> SendQuickReply(MailReplyStart r)
-    {
-        var req = MailAddressing.QuickReply(r.Target, r.Text, Auth.Me?.Nik, r.All, r.Attachments.Select(a => a.Id).ToList());
-        // Reply all of a group / 50+ mail needs the full list and the "Send to N people?" check,
-        // which live in the full editor: open it there with the typed text (nothing is lost).
-        if (r.All && r.Target.CanReplyAll
-            && (r.Target.RecipientGroups.Count > 0 || r.Target.RecipientTotal > r.Target.Recipients.Count(x => x.RecipientType != "from")))
-        {
-            if (!await OpenFullReplyAsync(r)) return false; // the text stays in the quick-reply box
-            Toasts.Show("This reply goes to groups or many people — check the recipients, then send.", ToastKind.Info);
-            return true;
-        }
-        if (req.To.Count == 0)
-        {
-            Toasts.Show(MailAddressing.ForReply(r.Target, Auth.Me?.Nik, all: false).Notice
-                ?? "There is no one to send this reply to.", ToastKind.Warning);
-            return false;
-        }
-        try
-        {
-            var res = await MailSvc.SendAsync(req);
-            if (res?.Success == true)
-            {
-                Toasts.Show("Reply sent.", ToastKind.Success);
-                await ReloadDetail();
-                await ReloadAll();
-                if (threadStackRef is not null) await threadStackRef.ReloadAsync(expandLatest: true);
-                return true;
-            }
-            // The typed text stays in the box so nothing is lost.
-            Toasts.Show(res?.Error ?? "Couldn't send the reply. Try again.", ToastKind.Error);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Toasts.Show("Couldn't send the reply. Check your connection and try again.", ToastKind.Error);
-        }
-        return false;
-    }
-
-    /// "Open full editor": the composer opens as Reply / Reply all with what was typed above the quote.
-    private Task OpenFullReply(MailReplyStart r) => OpenFullReplyAsync(r);
-
-    private async Task<bool> OpenFullReplyAsync(MailReplyStart r)
-    {
-        var plan = await PlanReplyAsync(r.Target, r.All && r.Target.CanReplyAll);
-        var typed = string.IsNullOrWhiteSpace(r.Text) ? "<p><br/></p>" : MailAddressing.TypedHtml(r.Text);
-        var opened = WithComposer(c =>
-        {
-            c.OpenNew(r.Target.Id, r.Target.ThreadRootId ?? r.Target.Id, MailAddressing.ReplySubject(r.Target.Subject),
-                $"{typed}{QuoteOf(r.Target)}", plan.To);
-            if (plan.Cc.Count > 0) c.SetCcRows(plan.Cc);
-            if (plan.ToGroups.Count + plan.CcGroups.Count > 0) c.SetGroups(plan.ToGroups, plan.CcGroups);
-            if (r.Attachments.Count > 0) c.AddAttachments(r.Attachments);
-            // What was typed in the quick reply is unsaved work: closing must keep it in Drafts.
-            if (!string.IsNullOrWhiteSpace(r.Text) || r.Attachments.Count > 0) c.MarkDirty();
-        });
-        if (opened && plan.Notice is not null) Toasts.Show(plan.Notice, ToastKind.Warning);
-        return opened;
     }
 
     private static string QuoteOf(MailDetail d) => MailAddressing.QuoteOf(d);

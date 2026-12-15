@@ -62,7 +62,7 @@
         }
     </div>
 }
-<MailAttachmentPreview @ref="viewer" />
+@if (Files.Count > 0) { <MailAttachmentPreview @ref="viewer" /> }
 
 @code {
     [Parameter] public IReadOnlyList<MailAttachment> Files { get; set; } = [];
