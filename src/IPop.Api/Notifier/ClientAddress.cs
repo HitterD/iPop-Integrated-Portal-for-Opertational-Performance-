@@ -18,15 +18,21 @@ public static class ClientAddress
         var proxies = cfg.GetSection("Notifier:TrustedProxies").Get<string[]>() is { Length: > 0 } p ? p : DefaultProxies;
         if (!proxies.Any(x => IsProxy(x, peer))) return peer.ToString();
 
-        // NPM sets X-Real-IP to the address it saw; X-Forwarded-For's last hop is the same thing.
-        var real = http.Request.Headers["X-Real-IP"].ToString().Trim();
-        if (!IPAddress.TryParse(real, out var ip))
-        {
-            var xff = http.Request.Headers["X-Forwarded-For"].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (xff.Length == 0 || !IPAddress.TryParse(xff[^1], out ip)) return peer.ToString();
-        }
-        return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        // The browser's address = the right-most forwarded hop that is not itself a trusted proxy. A proxy that adds
+        // its own peer to the chain (Traefik appends Zoraxy: "browser, 192.168.2.2") or fills X-Real-IP with the address
+        // it saw (Traefik when Zoraxy sent none) must not become "the client". NPM's X-Real-IP is the browser itself.
+        // X-Real-IP first (what NPM/Zoraxy report), then the X-Forwarded-For chain from the right.
+        var candidates = new List<IPAddress>();
+        if (IPAddress.TryParse(http.Request.Headers["X-Real-IP"].ToString().Trim(), out var real)) candidates.Add(Normalize(real));
+        var chain = http.Request.Headers["X-Forwarded-For"].ToString().Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(h => IPAddress.TryParse(h, out var ip) ? Normalize(ip) : null).OfType<IPAddress>();
+        candidates.AddRange(chain.Reverse());
+        foreach (var hop in candidates)
+            if (!proxies.Any(x => IsProxy(x, hop))) return hop.ToString();
+        return peer.ToString();
     }
+
+    private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
     private static bool IsProxy(string entry, IPAddress peer) =>
         entry.Contains('/')

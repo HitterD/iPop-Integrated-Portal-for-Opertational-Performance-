@@ -48,4 +48,33 @@ public class ClientAddressTests
         // A direct caller cannot spoof the header: only a trusted proxy's forwarded address is believed.
         Assert.Equal("203.0.113.9", IPop.Api.Endpoints.AuthEndpoints.ClientIp(Request("203.0.113.9", "10.10.6.51"), cfg));
     }
+
+    private static HttpContext Chain(string peer, string? realIp, string? xff)
+    {
+        var http = Request(peer, realIp);
+        if (xff is not null) http.Request.Headers["X-Forwarded-For"] = xff;
+        return http;
+    }
+
+    [Fact]
+    public void Zoraxy_then_Traefik_chain_gives_the_browser_not_the_proxy_hop()
+    {
+        // k3s: browser → Zoraxy (192.168.2.2) → Traefik (hostNetwork) → API pod. Traefik appends Zoraxy's address.
+        var cfg = Proxies("10.42.0.0/16", "192.168.2.2", "192.168.2.3");
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", null, "10.10.6.51, 192.168.2.2"), cfg));
+        // Traefik fills X-Real-IP with the peer it saw (Zoraxy) when Zoraxy sent none: that is not the client.
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", "192.168.2.2", "10.10.6.51, 192.168.2.2"), cfg));
+        // Zoraxy sends X-Real-IP itself: believed.
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", "10.10.6.51", "10.10.6.51, 192.168.2.2"), cfg));
+    }
+
+    [Fact]
+    public void A_client_cannot_spoof_a_hop_past_the_trusted_proxies_and_all_proxy_chains_fall_back_to_the_peer()
+    {
+        var cfg = Proxies("10.42.0.0/16", "192.168.2.2");
+        // Spoofed leftmost entry: the right-most non-proxy hop (what Zoraxy actually saw) wins.
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", null, "1.2.3.4, 10.10.6.51, 192.168.2.2"), cfg));
+        Assert.Equal("10.42.1.1", ClientAddress.Of(Chain("10.42.1.1", null, "192.168.2.2"), cfg));
+        Assert.Equal("10.42.1.1", ClientAddress.Of(Request("10.42.1.1", null), cfg));
+    }
 }

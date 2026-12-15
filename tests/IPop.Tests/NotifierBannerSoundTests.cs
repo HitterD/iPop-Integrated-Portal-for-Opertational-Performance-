@@ -90,4 +90,24 @@ public class NotifierBannerSoundTests
         s.OnNotificationReceived(Mention());
         Assert.Equal(1, api.MeCalls);
     }
+
+    [Fact]
+    public void The_first_notification_after_page_load_waits_for_the_probe_so_it_does_not_double_the_sound()
+    {
+        var (ctx, s, _) = Make(thisPcOnline: true);
+        using var _ = ctx;
+        s.OnNotificationReceived(Mention()); // probe never ran yet
+        Assert.Single(s.ActiveBanners);       // the banner is not delayed
+        Thread.Sleep(1500);                   // longer than the 1 s wait
+        Assert.False(Sounded(ctx));           // the answer said "Notifier is here": silent
+    }
+
+    [Fact]
+    public void The_first_notification_still_sounds_once_the_probe_says_no_notifier()
+    {
+        var (ctx, s, _) = Make(thisPcOnline: false);
+        using var _ = ctx;
+        s.OnNotificationReceived(Mention());
+        Assert.True(SpinWait.SpinUntil(() => Sounded(ctx), TimeSpan.FromSeconds(3)));
+    }
 }

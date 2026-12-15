@@ -9,8 +9,23 @@ public sealed class NotifierHereProbe(AuthState auth)
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(30);
 
     public bool IsHere { get; private set; }
+    /// The first answer (or failure) of this sign-in has arrived: until then <see cref="IsHere"/> is only a guess.
+    public bool Settled => firstAnswer.Task.IsCompleted;
+    private TaskCompletionSource firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DateTime checkedAt = DateTime.MinValue;
     private int running;
+
+    /// Waits for the first answer, at most <paramref name="max"/> (the first sound after a page load must not play
+    /// while the Notifier — which plays it too — has not been asked yet).
+    public async Task<bool> IsHereAfterFirstAnswerAsync(TimeSpan max)
+    {
+        if (!Settled)
+        {
+            RefreshIfStale();
+            await Task.WhenAny(firstAnswer.Task, Task.Delay(max));
+        }
+        return IsHere;
+    }
 
     /// Called when a notification arrives: re-reads in the background when the answer is older than <see cref="MaxAge"/>.
     public void RefreshIfStale()
@@ -28,13 +43,14 @@ public sealed class NotifierHereProbe(AuthState auth)
             checkedAt = DateTime.UtcNow;
         }
         catch { IsHere = false; }
-        finally { Interlocked.Exchange(ref running, 0); }
+        finally { Interlocked.Exchange(ref running, 0); firstAnswer.TrySetResult(); }
     }
 
     public void Reset()
     {
         IsHere = false;
         checkedAt = DateTime.MinValue;
+        if (firstAnswer.Task.IsCompleted) firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed record NotifierMeDto(bool ThisPcOnline = false);
