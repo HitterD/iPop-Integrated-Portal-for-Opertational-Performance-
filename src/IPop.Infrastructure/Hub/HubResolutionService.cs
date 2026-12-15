@@ -13,6 +13,12 @@ namespace IPop.Infrastructure.Hub;
 public sealed partial class HubResolutionService(IPopDbContext db, HubCore core, HubTopicBuilder builder,
     IPop.Application.Projects.IProjectService projects) : IHubResolutionService
 {
+    /// The task lives in Projects, where people outside the topic can read it: never the topic's title or content.
+    public const string TaskDescription = "From a private Hub topic.";
+    /// While a task is being made for a point, TaskId holds this marker so a second click can't make another.
+    internal static readonly Guid Creating = Guid.Empty;
+    private static readonly TimeSpan ClaimTimeout = TimeSpan.FromMinutes(2);
+
     private sealed record Snapshot(string Kind, string Text, Guid? PicUserId, DateTime? DueDate, bool Deleted);
 
     public async Task<HubResult<HubTopicDto>> AddPointAsync(Guid me, Guid topicId, HubPointRequest req, CancellationToken ct)
@@ -42,7 +48,9 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
     {
         var (topic, point, fail) = await OpenPointAsync(me, topicId, pointId, ct);
         if (fail is not null) return fail;
-        if (req.Expected is { } exp && Math.Abs((point!.UpdatedAt - exp).TotalMilliseconds) > 1)
+        if (req.Expected is not { } exp)
+            return HubCore.Fail<HubTopicDto>("invalid", "Reload the topic and edit the point again (the version you started from is missing).");
+        if (Math.Abs((point!.UpdatedAt - exp).TotalMilliseconds) > 1)
             return HubCore.Fail<HubTopicDto>("conflict", $"{await core.NameAsync(point.UpdatedById, ct)} changed this point while you were editing. Check the latest text and try again.");
         var (kind, text, pic, due, error) = await ValidateAsync(topicId, req, ct);
         if (error is not null) return HubCore.Fail<HubTopicDto>("invalid", error);
@@ -83,7 +91,9 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
         if (point is null) return HubCore.Fail<HubTopicDto>("invalid", "That point isn't there any more.");
         var now = DateTime.UtcNow;
         var before = Snap(point);
-        point.Kind = snap.Kind; point.Text = snap.Text; point.PicUserId = snap.PicUserId; point.DueDate = snap.DueDate;
+        point.Kind = snap.Kind; point.Text = snap.Text; point.DueDate = snap.DueDate;
+        // The PIC of the old version may have left or been removed since: then the point comes back without one.
+        point.PicUserId = snap.PicUserId is { } pic && await db.HubMembers.AnyAsync(m => m.TopicId == topicId && m.UserId == pic, ct) ? pic : null;
         point.DeletedAt = snap.Deleted ? now : null;
         point.UpdatedById = me; point.UpdatedAt = now;
         Log(topicId, point.Id, me, now, "restored", $"restored an earlier version of “{Quote(point.Text)}”", before);
@@ -117,7 +127,7 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
         if (topic is null) return HubCore.NotFound<HubTopicDto>();
         var point = await db.HubResolutionPoints.FirstOrDefaultAsync(p => p.Id == pointId && p.TopicId == topicId && p.DeletedAt == null, ct);
         if (point is null || point.Kind != HubPointKinds.Action) return HubCore.Fail<HubTopicDto>("invalid", "Only an action item can become a task.");
-        if (point.TaskId is not null) return HubCore.Fail<HubTopicDto>("invalid", "This action item already has a task.");
+        if (point.TaskId is { } has && has != Creating) return HubCore.Fail<HubTopicDto>("invalid", "This action item already has a task.");
         var (ok, message) = await MakeTaskAsync(me, topic, point, projectId, ct);
         if (!ok) return HubCore.Fail<HubTopicDto>("invalid", message!);
         var now = DateTime.UtcNow;
@@ -130,18 +140,30 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
     /// (true, note) when the task exists but the PIC couldn't be assigned (not a member of that project).
     private async Task<(bool Ok, string? Message)> MakeTaskAsync(Guid me, HubTopic topic, HubResolutionPoint point, Guid projectId, CancellationToken ct)
     {
+        // Claim the point in one UPDATE first: two clicks at once (or two servers) can't both make a task.
+        var now = DateTime.UtcNow;
+        var stale = now - ClaimTimeout;
+        var claimed = await db.HubResolutionPoints
+            .Where(p => p.Id == point.Id && p.DeletedAt == null && (p.TaskId == null || (p.TaskId == Creating && p.UpdatedAt < stale)))
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.TaskId, (Guid?)Creating).SetProperty(p => p.UpdatedAt, now), ct);
+        if (claimed != 1) return (false, "A task is already being created for this action item.");
         var title = HubMentions.Plain(point.Text).Trim();
         if (title.Length > 300) title = title[..300];
         var created = await projects.CreateTaskAsync(me, new IPop.Application.Projects.CreateTaskRequest(projectId, null, title,
-            $"From The Hub topic “{topic.Title}”.", "todo", null, null, point.DueDate?.Date, null, null, "hub"), ct);
+            TaskDescription, "todo", null, null, point.DueDate?.Date, null, null, "hub"), ct);
         if (!created.Success)
+        {
+            await db.HubResolutionPoints.Where(p => p.Id == point.Id && p.TaskId == Creating)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.TaskId, (Guid?)null), ct);
             return (false, created.Error switch
             {
                 "forbidden" => "You can't add tasks to that project.",
                 "not_found" => "That project wasn't found.",
                 _ => $"Projects didn't accept the task: {created.Error}",
             });
+        }
         point.TaskId = created.Task!.Id;
+        point.UpdatedAt = now;
         point.ProjectId = projectId;
         string? note = null;
         if (point.PicUserId is { } pic)

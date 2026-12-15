@@ -11,6 +11,9 @@ namespace IPop.Infrastructure.Hub;
 /// the topic and how many people are in it, never its title or content.
 public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBuilder builder) : IHubPeopleService
 {
+    public static readonly TimeSpan RequestCooldown = TimeSpan.FromHours(24);
+    public const int MaxDeclinesNotified = 2;
+
     public async Task<HubDirectoryDto> DirectoryAsync(Guid me, string? q, CancellationToken ct)
     {
         var term = (q ?? "").Trim();
@@ -127,7 +130,8 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         var last = member ? null : await db.HubAccessRequests.AsNoTracking().Where(r => r.TopicId == topicId && r.UserId == me)
             .OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync(ct);
         var state = last switch { null => null, { Decision: null } => "waiting", { Decision: "declined" } => "declined", _ => null };
-        return HubResult<HubGateDto>.Ok(new HubGateDto(member, starter, count, state, state is null ? null : last!.CreatedAt));
+        DateTime? retry = last is { Decision: "declined", DecidedAt: { } d } && d + RequestCooldown > DateTime.UtcNow ? d + RequestCooldown : null;
+        return HubResult<HubGateDto>.Ok(new HubGateDto(member, starter, count, state, state is null ? null : last!.CreatedAt, retry));
     }
 
     public async Task<HubResult<HubGateDto>> RequestAccessAsync(Guid me, Guid topicId, HubAccessRequestBody req, CancellationToken ct)
@@ -136,15 +140,26 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         if (!gate.Success) return gate;
         if (gate.Value!.Member) return gate;
         if (gate.Value.MyRequest == "waiting") return gate;
+        // After a decline: one new request a day. After two declines the members aren't notified again
+        // (the request still shows in the topic, so anyone there can still let the person in).
+        if (gate.Value.RetryAfter is { } retry)
+            return HubCore.Fail<HubGateDto>("rate_limited", $"Your request was declined. You can ask again after {retry.ToLocalTime():ddd d MMM, HH:mm}.");
+        var earlier = await db.HubAccessRequests.AsNoTracking().Where(r => r.TopicId == topicId && r.UserId == me)
+            .Select(r => new { r.Decision, r.CreatedAt }).ToListAsync(ct);
+        var quiet = earlier.Count(r => r.Decision == "declined") >= MaxDeclinesNotified
+            || earlier.Any(r => r.CreatedAt > DateTime.UtcNow - RequestCooldown);   // asked, cancelled, asked again: tell them once
         var reason = (req.Reason ?? "").Trim();
         if (reason.Length > HubEvents.RequestReasonMax) reason = reason[..HubEvents.RequestReasonMax];
         var now = DateTime.UtcNow;
         db.HubAccessRequests.Add(new HubAccessRequest { Id = Guid.NewGuid(), TopicId = topicId, UserId = me, Reason = reason.Length > 0 ? reason : null, CreatedAt = now });
         await db.SaveChangesAsync(ct);
-        var name = await core.NameAsync(me, ct);
-        var title = await db.HubTopics.AsNoTracking().Where(t => t.Id == topicId).Select(t => t.Title).FirstAsync(ct);
-        await core.NotifyAsync(await core.MemberIdsAsync(topicId, ct), "hub.access_request", $"{name} asked to join a topic",
-            reason.Length > 0 ? $"{title} · “{HubCore.Preview(reason)}”" : title, topicId, "normal", ct);
+        if (!quiet)
+        {
+            var name = await core.NameAsync(me, ct);
+            var title = await db.HubTopics.AsNoTracking().Where(t => t.Id == topicId).Select(t => t.Title).FirstAsync(ct);
+            await core.NotifyAsync(await core.MemberIdsAsync(topicId, ct), "hub.access_request", $"{name} asked to join a topic",
+                reason.Length > 0 ? $"{title} · “{HubCore.Preview(reason)}”" : title, topicId, "normal", ct);
+        }
         await core.PushChangedAsync(topicId, ct);
         return await GateAsync(me, topicId, ct);
     }

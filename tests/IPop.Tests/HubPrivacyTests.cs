@@ -166,4 +166,68 @@ public class HubPrivacyTests
         Assert.Equal("not_found", (await w.Hub.GetAsync(w.Dedi.Id, topic.Id, false, default)).Error);
         Assert.Contains((await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Posts, p => p.Event == "left" && p.Body == "Dedi Prakoso left the topic");
     }
+
+    [Fact]
+    public async Task After_a_decline_one_request_a_day_and_silence_after_two_declines()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        int Asked() => w.Gw.Sent.Count(s => s.Type == "hub.access_request");
+        async Task DeclineLatest()
+        {
+            var req = (await w.Hub.GetAsync(w.Dedi.Id, topic.Id, false, default)).Value!.Requests.Single();
+            Assert.True((await w.People.DeclineAsync(w.Dedi.Id, topic.Id, req.Id, default)).Success);
+        }
+        void DayPasses()
+        {
+            using var db = w.T.Verify();
+            foreach (var r in db.HubAccessRequests) { r.CreatedAt = r.CreatedAt.AddDays(-2); r.DecidedAt = r.DecidedAt?.AddDays(-2); }
+            db.SaveChanges();
+            w.T.Db.ChangeTracker.Clear();
+        }
+
+        await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody("first"), default);
+        Assert.Equal(1, Asked());
+        await DeclineLatest();
+        var gate = (await w.People.GateAsync(w.Lina.Id, topic.Id, default)).Value!;
+        Assert.NotNull(gate.RetryAfter);
+        var tooSoon = await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody("again"), default);
+        Assert.Equal("rate_limited", tooSoon.Error);
+        Assert.Single(w.T.Verify().HubAccessRequests.Where(r => r.Decision == null || r.Decision == "declined"));
+
+        DayPasses();
+        Assert.True((await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody("second"), default)).Success);
+        Assert.Equal(2, Asked());
+        await DeclineLatest();
+
+        DayPasses();
+        var third = await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody("third"), default);
+        Assert.Equal("waiting", third.Value!.MyRequest);             // still recorded, still visible to the members…
+        Assert.Equal(2, Asked());                                     // …but nobody is pinged a third time
+        Assert.Single((await w.Hub.GetAsync(w.Dedi.Id, topic.Id, false, default)).Value!.Requests);
+    }
+
+    [Fact]
+    public async Task Ask_cancel_ask_pings_the_members_once()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody(null), default);
+        await w.People.CancelRequestAsync(w.Lina.Id, topic.Id, default);
+        await w.People.RequestAccessAsync(w.Lina.Id, topic.Id, new HubAccessRequestBody(null), default);
+        Assert.Single(w.Gw.Sent, s => s.Type == "hub.access_request");
+    }
+
+    [Fact]
+    public void Gate_and_requests_are_rate_limited_per_person()
+    {
+        var src = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../src/IPop.Api/Endpoints/HubPeopleEndpoints.cs"));
+        foreach (var route in new[] { "/gate\"", "/access\", (Guid id, HubAccessRequestBody", "MapDelete(\"/topics/{id:guid}/access\"" })
+        {
+            var at = src.IndexOf(route, StringComparison.Ordinal);
+            Assert.True(at > 0, route);
+            var next = src.IndexOf("g.Map", at, StringComparison.Ordinal);
+            Assert.Contains("RequireRateLimiting(AccessRateLimitPolicy)", src[at..(next < 0 ? src.Length : next)]);
+        }
+    }
 }

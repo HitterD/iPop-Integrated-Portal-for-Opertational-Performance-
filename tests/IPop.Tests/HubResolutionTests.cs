@@ -50,7 +50,7 @@ public class HubResolutionTests
         var w = HubWorld.Make();
         var topic = await w.StartAsync(w.Dedi.Id);
         var p = (await w.AddPointAsync(topic.Id, "Version one")).Resolution.Points.Single();
-        var v2 = await w.Res.EditPointAsync(w.Dedi.Id, topic.Id, p.Id, new HubPointRequest("dec", "Version two", null, null), default);
+        var v2 = await w.Res.EditPointAsync(w.Dedi.Id, topic.Id, p.Id, new HubPointRequest("dec", "Version two", null, null, Expected: p.UpdatedAt), default);
         var edit = v2.Value!.Resolution.LastChange!;
         Assert.True(edit.CanRestore);
         var back = await w.Res.RestoreAsync(w.Rina.Id, topic.Id, edit.Id, default);
@@ -181,5 +181,76 @@ public class HubResolutionTests
         Assert.Single(reopened.Value.Resolution.Points);
         Assert.NotEqual(HubStatus.Solved, reopened.Value.Status);
         Assert.Contains(w.Gw.Sent, s => s.Type == "hub.reopened" && s.Message.Contains("8%"));
+    }
+
+    // ── review fixes (PR #33) ──
+
+    [Fact]
+    public async Task Projects_task_never_carries_the_topic_title()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        var p = (await w.AddPointAsync(topic.Id, "Cancel PO-2611873", HubPointKinds.Action, pic: w.Dedi.Id)).Resolution.Points.Single();
+        await w.Res.CreateTaskAsync(w.Rina.Id, topic.Id, p.Id, Guid.NewGuid(), default);
+        var made = Assert.Single(w.Pj.Created);
+        Assert.Equal("From a private Hub topic.", made.Description);
+        Assert.DoesNotContain("Mocca", made.Description + made.Title);
+    }
+
+    [Fact]
+    public async Task Editing_a_point_needs_the_version_it_started_from()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        var p = (await w.AddPointAsync(topic.Id)).Resolution.Points.Single();
+        var blind = await w.Res.EditPointAsync(w.Dedi.Id, topic.Id, p.Id, new HubPointRequest("dec", "Overwrite blindly", null, null), default);
+        Assert.Equal("invalid", blind.Error);
+        Assert.Equal("Stop buying after the March PO.", w.T.Verify().HubResolutionPoints.Single().Text);
+    }
+
+    [Fact]
+    public async Task Restore_drops_a_pic_who_is_no_longer_in_the_topic()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id, w.Yuli.Id);
+        var p = (await w.AddPointAsync(topic.Id, "Count the stock", HubPointKinds.Action, pic: w.Yuli.Id)).Resolution.Points.Single();
+        var v2 = await w.Res.EditPointAsync(w.Rina.Id, topic.Id, p.Id, new HubPointRequest("act", "Count the stock", w.Dedi.Id, null, Expected: p.UpdatedAt), default);
+        await w.People.RemoveAsync(w.Rina.Id, topic.Id, w.Yuli.Id, default);
+        var back = await w.Res.RestoreAsync(w.Rina.Id, topic.Id, v2.Value!.Resolution.LastChange!.Id, default);
+        Assert.True(back.Success, back.Message);
+        Assert.Null(back.Value!.Resolution.Points.Single().Pic);
+    }
+
+    [Fact]
+    public async Task Two_create_task_clicks_at_once_make_one_task()
+    {
+        var w = HubWorld.Make();
+        var topic = await w.StartAsync(w.Dedi.Id);
+        var p = (await w.AddPointAsync(topic.Id, "Issue the PO", HubPointKinds.Action, pic: w.Dedi.Id)).Resolution.Points.Single();
+        // Another click (or server) has claimed the point a moment ago: this one is refused, no second task.
+        using (var other = w.T.Verify())
+        {
+            var row = other.HubResolutionPoints.Single();
+            row.TaskId = Guid.Empty; row.UpdatedAt = DateTime.UtcNow;
+            other.SaveChanges();
+        }
+        var second = await w.Res.CreateTaskAsync(w.Rina.Id, topic.Id, p.Id, Guid.NewGuid(), default);
+        Assert.Equal("invalid", second.Error);
+        Assert.Empty(w.Pj.Created);
+        Assert.Null((await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!.Resolution.Points.Single().TaskId);   // "being created" isn't shown as a task
+
+        // A claim left behind by a crash expires after two minutes.
+        using (var other = w.T.Verify()) { other.HubResolutionPoints.Single().UpdatedAt = DateTime.UtcNow.AddMinutes(-3); other.SaveChanges(); }
+        w.T.Db.ChangeTracker.Clear();
+        var later = await w.Res.CreateTaskAsync(w.Rina.Id, topic.Id, p.Id, Guid.NewGuid(), default);
+        Assert.True(later.Success, later.Message);
+        Assert.Single(w.Pj.Created);
+        Assert.NotEqual(Guid.Empty, w.T.Verify().HubResolutionPoints.Single().TaskId);
+
+        // A refused task gives the point back.
+        var q = (await w.AddPointAsync(topic.Id, "Second item", HubPointKinds.Action)).Resolution.Points.Last();
+        w.Pj.FailWith = "forbidden";
+        Assert.Equal("invalid", (await w.Res.CreateTaskAsync(w.Rina.Id, topic.Id, q.Id, Guid.NewGuid(), default)).Error);
+        Assert.Null(w.T.Verify().HubResolutionPoints.Single(x => x.Id == q.Id).TaskId);
     }
 }

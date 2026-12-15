@@ -8,7 +8,8 @@ public sealed record HubDepartmentDto(Guid Id, string Name, int Count);
 public sealed record HubDirectoryDto(IReadOnlyList<HubPersonDto> People, IReadOnlyList<HubDepartmentDto> Departments);
 
 /// What a non-member sees of a private topic: who started it and how many are in it. Never the title or content.
-public sealed record HubGateDto(bool Member, HubPersonDto StartedBy, int People, string? MyRequest, DateTime? RequestedAt);
+/// RetryAfter: after a decline, the earliest time a new request is accepted (one a day).
+public sealed record HubGateDto(bool Member, HubPersonDto StartedBy, int People, string? MyRequest, DateTime? RequestedAt, DateTime? RetryAfter = null);
 
 public sealed record HubAccessRequestDto(Guid Id, HubPersonDto Person, string? Reason, DateTime CreatedAt);
 

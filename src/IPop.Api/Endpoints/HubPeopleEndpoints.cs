@@ -9,6 +9,8 @@ namespace IPop.Api.Endpoints;
 /// The gate is the only thing a non-member can read about a topic: who started it and how many people are in it.
 public static class HubPeopleEndpoints
 {
+    public const string AccessRateLimitPolicy = "hub-access";
+
     public static IEndpointRouteBuilder MapHubPeople(this IEndpointRouteBuilder app)
     {
         var g = Group(app);
@@ -37,13 +39,13 @@ public static class HubPeopleEndpoints
             Run(http, async me => From(await svc.RemoveAsync(me, id, userId, ct))));
 
         g.MapGet("/topics/{id:guid}/gate", (Guid id, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
-            Run(http, async me => From(await svc.GateAsync(me, id, ct))));
+            Run(http, async me => From(await svc.GateAsync(me, id, ct)))).RequireRateLimiting(AccessRateLimitPolicy);
 
         g.MapPost("/topics/{id:guid}/access", (Guid id, HubAccessRequestBody req, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
-            Run(http, async me => From(await svc.RequestAccessAsync(me, id, req, ct))));
+            Run(http, async me => From(await svc.RequestAccessAsync(me, id, req, ct)))).RequireRateLimiting(AccessRateLimitPolicy);
 
         g.MapDelete("/topics/{id:guid}/access", (Guid id, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
-            Run(http, async me => From(await svc.CancelRequestAsync(me, id, ct))));
+            Run(http, async me => From(await svc.CancelRequestAsync(me, id, ct)))).RequireRateLimiting(AccessRateLimitPolicy);
 
         g.MapPost("/topics/{id:guid}/access/{requestId:guid}/let-in", (Guid id, Guid requestId, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
             Run(http, async me => From(await svc.LetInAsync(me, id, requestId, ct))));

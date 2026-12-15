@@ -26,6 +26,7 @@
             @if (tasks)
             {
                 <div class="hb-indent">
+                    <div class="hb-info warn tight"><i data-lucide="eye"></i><span>Everyone in the project will see the action items’ text. The topic’s title and replies stay private.</span></div>
                     @if (projects is null) { <span class="hb-sub">Loading your projects…</span> }
                     else if (projects.Count == 0) { <span class="hb-sub">You aren’t in a project you can add tasks to.</span> }
                     else

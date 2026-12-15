@@ -24,11 +24,12 @@
                     else if (S.IsMember)
                     {
                         <span class="hb-rel">
-                            <button type="button" class="hb-linkb @(busy ? "busy" : "")" @onclick="CreateTaskAsync" @onclick:stopPropagation="true"><i data-lucide="plus" class="s14"></i>Create task</button>
+                            <button type="button" class="hb-linkb @(busy ? "busy" : "")" data-tip="Everyone in the project will see this point’s text" @onclick="CreateTaskAsync" @onclick:stopPropagation="true"><i data-lucide="plus" class="s14"></i>Create task</button>
                             @if (S.Menu == $"task:{p.Id}")
                             {
                                 <div class="hb-pop hb-projpop" role="menu" @onclick:stopPropagation="true">
                                     <div class="hb-pop-t">Create the task in</div>
+                                    <div class="hb-info warn tight"><i data-lucide="eye"></i><span>Everyone in the project will see this point’s text. The topic’s title and replies stay private.</span></div>
                                     @if (projects is null) { <div class="hb-sub">Loading your projects…</div> }
                                     else if (projects.Count == 0) { <div class="hb-sub">You aren’t in a project you can add tasks to. Join one in Projects first.</div> }
                                     else
@@ -112,7 +113,7 @@
         busy = false;
         if (!r.Ok) { S.Toasts.Show(r.Message ?? "Projects didn't take the task.", ToastKind.Error); S.Notify(); return; }
         S.Topic = r.Value;
-        S.Toasts.Show(r.Message ?? $"Task created in Projects · {project.Name}", r.Message is null ? ToastKind.Success : ToastKind.Warning);
+        S.Toasts.Show(r.Message ?? $"Task created in Projects · {project.Name}. People in that project can see its text.", r.Message is null ? ToastKind.Success : ToastKind.Warning);
         S.Notify();
     }
 }

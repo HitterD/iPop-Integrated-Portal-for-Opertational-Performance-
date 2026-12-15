@@ -18,10 +18,11 @@
         }
         else
         {
-            @if (Gate.MyRequest == "declined") { <div class="hb-info warn"><i data-lucide="info"></i><span>Your last request wasn’t accepted. You can ask again if you still need it.</span></div> }
+            @if (Gate.RetryAfter is { } retry) { <div class="hb-info warn"><i data-lucide="info"></i><span>Your last request wasn’t accepted. You can ask again after @retry.ToLocalTime().ToString("ddd d MMM, HH:mm").</span></div> }
+            else if (Gate.MyRequest == "declined") { <div class="hb-info warn"><i data-lucide="info"></i><span>Your last request wasn’t accepted. You can ask again if you still need it.</span></div> }
             <div class="hb-field-l">Why do you need it? <span>Optional</span></div>
             <textarea class="hb-field" rows="2" maxlength="500" @bind="reason" @bind:event="oninput" aria-label="Why you need access"></textarea>
-            <button type="button" class="hb-btn pri wide hb-mt10 @(busy ? "busy" : "")" @onclick="RequestAsync"><i data-lucide="hand"></i>Request access</button>
+            <button type="button" class="hb-btn pri wide hb-mt10 @(busy ? "busy" : "")" disabled="@(Gate.RetryAfter is not null)" @onclick="RequestAsync"><i data-lucide="hand"></i>Request access</button>
         }
     </div>
 </div>

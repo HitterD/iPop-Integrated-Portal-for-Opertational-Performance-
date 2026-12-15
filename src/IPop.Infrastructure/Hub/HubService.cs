@@ -113,7 +113,7 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
         member.LastReadAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         await core.PushBadgeAsync([me], ct);
-        await core.PushChangedAsync(topicId, ct);   // "Seen by" changed for everyone else
+        await core.PushSeenAsync(topicId, ct);   // "Seen by" changed for everyone else (at most every few seconds)
         return HubResult<bool>.Ok(true);
     }
 

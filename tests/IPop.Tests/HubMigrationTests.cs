@@ -106,6 +106,33 @@ public class HubMigrationTests(ITestOutputHelper output)
             Assert.Equal(s.PostCount + 3, await db.HubPosts.CountAsync());
             Assert.Equal(4, await db.HubResolutionPoints.CountAsync());
             output.WriteLine($"Migrated {topics.Count} legacy topics on {name}: 3 opening posts, 4 resolution points, 4 history rows.");
+
+            // Rolling back (Down) with things hanging off an opening post: a file, a question, Noted, a reaction.
+            var opA = (await db.HubPosts.SingleAsync(p => p.Kind == "op" && p.TopicId == s.SolvedWithTasks)).Id;
+            var fileId = Guid.NewGuid();
+            db.Attachments.Add(new Attachment { Id = fileId, FileName = "plan.pdf", ContentType = "application/pdf", Size = 1, Sha256 = "x", StoragePath = "p", UploaderId = s.Rina, Area = "hub", CreatedAt = DateTime.UtcNow });
+            db.HubAttachments.Add(new HubAttachment { TopicId = s.SolvedWithTasks, AttachmentId = fileId, PostId = opA, UploaderId = s.Rina, CreatedAt = DateTime.UtcNow });
+            db.HubAsks.Add(new HubAsk { Id = Guid.NewGuid(), TopicId = s.SolvedWithTasks, PostId = opA, ToUserId = s.Dedi, AskedById = s.Rina, Question = "?", CreatedAt = DateTime.UtcNow });
+            db.HubNotes.Add(new HubNote { PostId = opA, UserId = s.Dedi, CreatedAt = DateTime.UtcNow });
+            db.HubReactions.Add(new HubReaction { PostId = opA, UserId = s.Dedi, Emoji = "👍", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await db.GetService<IMigrator>().MigrateAsync(Previous);
+            var conn = db.Database.GetDbConnection();
+            async Task<long> Count(string sql) { await using var c = conn.CreateCommand(); c.CommandText = sql; return (long)(await c.ExecuteScalarAsync())!; }
+            await db.Database.OpenConnectionAsync();
+            Assert.Equal(0, await Count("SELECT count(*) FROM \"HubPosts\" WHERE \"Kind\" = 'op'"));
+            Assert.Equal(s.PostCount, await Count("SELECT count(*) FROM \"HubPosts\""));                  // the old code sees exactly the old posts
+            Assert.Equal(0, await Count("SELECT count(*) FROM \"HubAsks\" a WHERE NOT EXISTS (SELECT 1 FROM \"HubPosts\" p WHERE p.\"Id\" = a.\"PostId\")"));
+            Assert.Equal(0, await Count("SELECT count(*) FROM \"HubNotes\" n WHERE NOT EXISTS (SELECT 1 FROM \"HubPosts\" p WHERE p.\"Id\" = n.\"PostId\")"));
+            Assert.Equal(0, await Count("SELECT count(*) FROM \"HubAttachments\" l WHERE l.\"PostId\" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \"HubPosts\" p WHERE p.\"Id\" = l.\"PostId\")"));
+            Assert.Equal(1, await Count($"SELECT count(*) FROM \"HubAttachments\" WHERE \"AttachmentId\" = '{fileId}' AND \"PostId\" IS NULL"));   // the file stays in the topic
+            Assert.Equal(s.Members, await Count("SELECT count(*) FROM \"HubMembers\""));
+            await db.Database.CloseConnectionAsync();
+            // …and forward again.
+            await db.GetService<IMigrator>().MigrateAsync();
+            Assert.Equal(3, await db.HubPosts.CountAsync(p => p.Kind == "op"));
+            output.WriteLine("Down: opening posts removed, no orphan asks/notes/file links, the file stayed in its topic; Up again re-created 3 opening posts.");
         }
         finally { await db.Database.EnsureDeletedAsync(); }
     }

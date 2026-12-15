@@ -307,8 +307,14 @@ namespace IPop.Infrastructure.Persistence.Migrations
             WHERE "Kind" = 'system' AND "Event" IS NULL;
             """;
 
-        /// Rolling back removes only what Up added (the opening posts); the new tables and columns are dropped by EF.
+        /// Rolling back removes only what Up added (the opening posts; the old code shows the Need itself and would show
+        /// an "op" row a second time as a reply), without leaving anything pointing at them: files on an opening post
+        /// stay in the topic (unlinked, listed under Details by the old code), questions asked in it go (the old code
+        /// had none there), Noted cascades. The new tables and columns are dropped by EF after this.
         public const string Down = """
+            UPDATE "HubAttachments" SET "PostId" = NULL WHERE "PostId" IN (SELECT "Id" FROM "HubPosts" WHERE "Kind" = 'op');
+            DELETE FROM "HubAsks" WHERE "PostId" IN (SELECT "Id" FROM "HubPosts" WHERE "Kind" = 'op');
+            UPDATE "HubTopics" SET "BestPostId" = NULL WHERE "BestPostId" IN (SELECT "Id" FROM "HubPosts" WHERE "Kind" = 'op');
             DELETE FROM "HubPosts" WHERE "Kind" = 'op';
             """;
     }

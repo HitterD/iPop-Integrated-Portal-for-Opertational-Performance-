@@ -101,7 +101,7 @@ public sealed class HubTopicBuilder(HubCore core)
         Dictionary<Guid, HubPersonDto> people, List<HubPost> posts, HubTopic t, CancellationToken ct)
     {
         var db = core.Db;
-        var taskIds = points.Where(p => p.TaskId != null).Select(p => p.TaskId!.Value).ToList();
+        var taskIds = points.Where(p => p.TaskId != null && p.TaskId != Guid.Empty).Select(p => p.TaskId!.Value).ToList();
         var taskRows = taskIds.Count == 0 ? [] : await (from k in db.ProjectTasks.IgnoreQueryFilters().AsNoTracking()
                                                          join pr in db.Projects.AsNoTracking() on k.ProjectId equals pr.Id
                                                          where taskIds.Contains(k.Id)
@@ -113,9 +113,10 @@ public sealed class HubTopicBuilder(HubCore core)
             if (p.SourcePostId is { } sp && byId.TryGetValue(sp, out var post))
                 source = t.BestPostId == sp ? "Pinned answer"
                     : post.AuthorId is { } a && people.TryGetValue(a, out var ap) ? $"From {PersonName.Short(ap.Name)}’s reply" : "From a reply";
-            var task = p.TaskId is { } tk ? taskRows.FirstOrDefault(r => r.Id == tk) : null;
-            return new HubPointDto(p.Id, p.Kind, p.Text, p.PicUserId is { } pic ? people[pic] : null, p.DueDate, p.TaskId, p.ProjectId,
-                p.TaskId is null ? null : task is null ? "Task in Projects" : $"Task in {task.Project}", p.SourcePostId, source,
+            var taskId = p.TaskId == Guid.Empty ? null : p.TaskId;   // Guid.Empty = being created right now
+            var task = taskId is { } tk ? taskRows.FirstOrDefault(r => r.Id == tk) : null;
+            return new HubPointDto(p.Id, p.Kind, p.Text, p.PicUserId is { } pic ? people[pic] : null, p.DueDate, taskId, p.ProjectId,
+                taskId is null ? null : task is null ? "Task in Projects" : $"Task in {task.Project}", p.SourcePostId, source,
                 people[p.UpdatedById], p.UpdatedAt);
         }).ToList();
         var history = changes.Select(c => new HubChangeDto(c.Id, c.PointId, people[c.UserId], c.At, c.Action, c.Summary,

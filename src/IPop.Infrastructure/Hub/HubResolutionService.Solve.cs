@@ -23,9 +23,10 @@ public sealed partial class HubResolutionService
         var now = DateTime.UtcNow;
         var made = 0;
         if (req.TaskProjectId is { } projectId)
-            foreach (var point in points.Where(p => p.Kind == HubPointKinds.Action && p.TaskId == null).OrderBy(p => p.Position))
+            foreach (var point in points.Where(p => p.Kind == HubPointKinds.Action && (p.TaskId == null || p.TaskId == Creating)).OrderBy(p => p.Position).ToList())
             {
                 var (ok, message) = await MakeTaskAsync(me, topic, point, projectId, ct);
+                if (!ok && message == "A task is already being created for this action item.") continue;   // someone else is on it
                 if (!ok) return HubCore.Fail<HubTopicDto>("invalid", message!);
                 Log(topicId, point.Id, me, now, "task", $"created a task in Projects for “{Quote(point.Text)}”", null);
                 made++;

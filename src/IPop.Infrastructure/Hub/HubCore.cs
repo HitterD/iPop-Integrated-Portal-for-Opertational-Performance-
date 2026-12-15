@@ -81,6 +81,20 @@ public sealed class HubCore(IPopDbContext db, INotificationGatewayService gatewa
         catch (Exception ex) { log.LogDebug(ex, "Hub realtime push failed"); }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> SeenPushed = new();
+    public static readonly TimeSpan SeenPushEvery = TimeSpan.FromSeconds(5);
+
+    /// "Seen by" moved: every member's screen re-reads the topic, so a burst of people opening it at once sends one
+    /// push per topic every few seconds instead of one each (the next real change carries the rest).
+    public Task PushSeenAsync(Guid topicId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (SeenPushed.TryGetValue(topicId, out var last) && now - last < SeenPushEvery) return Task.CompletedTask;
+        SeenPushed[topicId] = now;
+        if (SeenPushed.Count > 5000) foreach (var k in SeenPushed.Where(p => now - p.Value > SeenPushEvery).Select(p => p.Key).ToList()) SeenPushed.TryRemove(k, out _);
+        return PushChangedAsync(topicId, ct);
+    }
+
     public async Task PushToMembersAsync(Guid topicId, string evt, object payload, CancellationToken ct)
     {
         try
