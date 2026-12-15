@@ -92,7 +92,7 @@ public sealed class MailQuickReplyAuditTests
         var box = cut.Find("textarea#mail-quick-reply-text");
         box.Input("cepat");
         box.Blur();
-        Assert.Equal("cepat", ctx.JSInterop.Invocations["ipopUserStore.set"].Last().Arguments[2]);
+        cut.WaitForAssertion(() => Assert.Equal("cepat", ctx.JSInterop.Invocations["ipopUserStore.set"].Last().Arguments[2]), TimeSpan.FromSeconds(3));
     }
 
     [Fact]

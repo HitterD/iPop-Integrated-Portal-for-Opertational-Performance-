@@ -68,6 +68,8 @@ public partial class MailQuickReply
         {
             if (wanted == MailReplyMode.ReplyAll && !MailAddressing.ReplyAllReachesMore(t, MyNik))
                 Flash("Reply all: nobody else to add");
+            else if (wanted == MailReplyMode.ReplyAll && (t.RecipientGroups.Count > 0 || t.RecipientTotal > t.Recipients.Count(r => r.RecipientType != "from")))
+                Flash("Includes a group: the full list opens when you send");
             else if (added.Count > 0)
             {
                 fresh = added.Select(r => r.Nik).ToHashSet(StringComparer.OrdinalIgnoreCase);

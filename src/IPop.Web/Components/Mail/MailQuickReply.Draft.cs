@@ -38,11 +38,20 @@ public partial class MailQuickReply
         await OnModeChanged.InvokeAsync(null);
     }
 
-    private async Task StoreAsync(string key, string value)
+    // Writes to the browser store run in the order they were asked for: the box losing focus when Send is pressed
+    // saves its text, and the "reply is gone" removal that follows must not be overtaken by that save.
+    private readonly SemaphoreSlim storeLock = new(1, 1);
+
+    private async Task Serial(Func<Task> op)
     {
-        if (string.IsNullOrWhiteSpace(value)) await Auth.RemoveUserSettingAsync(key);
-        else await Auth.SetUserSettingAsync(key, value.Length > MaxDraftChars ? value[..MaxDraftChars] : value);
+        await storeLock.WaitAsync();
+        try { await op(); }
+        finally { storeLock.Release(); }
     }
+
+    private Task StoreAsync(string key, string value) => Serial(() =>
+        string.IsNullOrWhiteSpace(value) ? Auth.RemoveUserSettingAsync(key)
+            : Auth.SetUserSettingAsync(key, value.Length > MaxDraftChars ? value[..MaxDraftChars] : value));
 
     // Saved ~500 ms after the last keystroke, at once when the box loses focus or the mail is switched.
     private async Task OnTextChanged()
@@ -61,12 +70,13 @@ public partial class MailQuickReply
         if (draftKey is { } key) await StoreAsync(key, text);
     }
 
-    private async Task ForgetDraftAsync()
+    private Task ForgetDraftAsync()
     {
         saveTimer?.Cancel();
         saveTimer = null;
-        if (draftKey is not { } key) return;
+        if (draftKey is not { } key) return Task.CompletedTask;
         attDrafts.Remove(key);
-        await Auth.RemoveUserSettingAsync(key);
+        _ = Serial(() => Auth.RemoveUserSettingAsync(key));   // not awaited: the reply must not wait on the browser store
+        return Task.CompletedTask;
     }
 }
