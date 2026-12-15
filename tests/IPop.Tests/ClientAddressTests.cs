@@ -77,4 +77,17 @@ public class ClientAddressTests
         Assert.Equal("10.42.1.1", ClientAddress.Of(Chain("10.42.1.1", null, "192.168.2.2"), cfg));
         Assert.Equal("10.42.1.1", ClientAddress.Of(Request("10.42.1.1", null), cfg));
     }
+
+    [Fact]
+    public void A_client_sent_X_Real_IP_never_overrides_the_forwarded_chain()
+    {
+        // A proxy that does not overwrite X-Real-IP passes the client's own value on: the chain our proxies built wins.
+        var cfg = Proxies("10.42.0.0/16", "192.168.2.2");
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", "1.2.3.4", "10.10.6.51, 192.168.2.2"), cfg));
+        Assert.Equal("10.10.6.51", ClientAddress.Of(Chain("10.42.1.1", "1.2.3.4", "10.10.6.51"), cfg));
+        // Chain made only of proxies: the header is not believed either.
+        Assert.Equal("10.42.1.1", ClientAddress.Of(Chain("10.42.1.1", "1.2.3.4", "192.168.2.2"), cfg));
+        // A spoofed X-Real-IP that is itself a proxy address is ignored too.
+        Assert.Equal("10.42.1.1", ClientAddress.Of(Request("10.42.1.1", "192.168.2.2"), cfg));
+    }
 }

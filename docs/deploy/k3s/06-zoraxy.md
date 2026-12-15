@@ -76,9 +76,9 @@ Edit rule `ipop.santos.co.id` → Target kembali ke alamat lama (atau kembalikan
 
 Rantai: PC → Zoraxy (192.168.2.2) → Traefik (hostNetwork di tiap node, hanya mempercayai Zoraxy) → pod API.
 API memakai `ClientAddress` (`src/IPop.Api/Notifier/ClientAddress.cs`): bila peer-nya termasuk `Notifier__TrustedProxies__*`
-(`deploy/k8s/apps/ipop-base/config.yaml`: pod network `10.42.0.0/16`, Zoraxy, NPM lama, 3 node), alamat PC diambil dari
-`X-Real-IP` lalu `X-Forwarded-For` dari kanan, **melewati** hop yang sendiri termasuk proxy tepercaya (Traefik menambahkan
-alamat Zoraxy di ujung rantai, dan mengisi `X-Real-IP` dengan alamat Zoraxy bila Zoraxy tidak mengirimnya). Alamat ini dipakai
+(`deploy/k8s/apps/ipop-base/config.yaml`: pod network `10.42.0.0/16`, Zoraxy, NPM lama, 3 node), alamat PC = hop `X-Forwarded-For` paling kanan yang **bukan** proxy tepercaya (Traefik menambahkan alamat Zoraxy di ujung
+rantai; bagian kiri yang ditulis klien tidak pernah sampai). `X-Real-IP` hanya dipercaya bila rantai `X-Forwarded-For` kosong
+(gaya NPM) dan bukan alamat proxy, tidak pernah bila bertentangan dengan rantai (klien bisa mengirimnya sendiri). Alamat ini dipakai
 audit/sesi, daftar PC Notifier, dan deteksi "browser di PC yang sama dengan Notifier" (jeda Web Push + banner senyap).
 Tanda salah: semua orang tampak berasal dari 192.168.2.2 / 10.42.x.x di Admin → Sessions atau daftar Devices. Perbaikan: tambahkan
 alamat/CIDR peer pod API itu ke `Notifier__TrustedProxies__N`, jangan hardcode di kode.

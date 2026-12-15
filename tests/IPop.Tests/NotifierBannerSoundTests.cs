@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Bunit;
+using Microsoft.Extensions.Time.Testing;
 using IPop.Application.Chat;
 using IPop.Application.Notifications;
 using IPop.Web.Services;
@@ -12,29 +13,34 @@ namespace IPop.Tests;
 /// Notifier plays the sound); on any other PC, or when the Notifier is off, nothing changes.
 public class NotifierBannerSoundTests
 {
-    private sealed class Api(bool thisPcOnline) : HttpMessageHandler
+    /// The iPop API stand-in. With <paramref name="gated"/> the answer waits until <see cref="Release"/> is called, so a
+    /// test decides when the probe's answer arrives (no sleeping).
+    private sealed class Api(bool thisPcOnline, bool gated = false) : HttpMessageHandler
     {
+        private readonly TaskCompletionSource gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FirstCall { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int MeCalls { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        public void Release() => gate.TrySetResult();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
-            if (req.RequestUri!.AbsolutePath == "/api/notifier/me")
-            {
-                MeCalls++;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = JsonContent.Create(new { ictTools = false, onlinePcs = new[] { "LOGISTIC33" }, thisPcOnline }) });
-            }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            if (req.RequestUri!.AbsolutePath != "/api/notifier/me") return new HttpResponseMessage(HttpStatusCode.NotFound);
+            MeCalls++;
+            FirstCall.TrySetResult();
+            if (gated) await gate.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new { ictTools = false, onlinePcs = new[] { "LOGISTIC33" }, thisPcOnline }) };
         }
     }
 
-    private static (BunitContext Ctx, NotificationState State, Api Api) Make(bool thisPcOnline)
+    private static (BunitContext Ctx, NotificationState State, Api Api, FakeTimeProvider Time) Make(bool thisPcOnline, bool gated = false)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var api = new Api(thisPcOnline);
+        var api = new Api(thisPcOnline, gated);
+        var time = new FakeTimeProvider();
         var http = new HttpClient(api) { BaseAddress = new Uri("http://localhost/") };
         var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
-        return (ctx, new NotificationState(auth, http, new ToastService(), ctx.JSInterop.JSRuntime), api);
+        return (ctx, new NotificationState(auth, http, new ToastService(), ctx.JSInterop.JSRuntime, time), api, time);
     }
 
     private static NotificationDeliveryState Mention() => new(Guid.NewGuid(), Guid.NewGuid(), "delivered", "signalr", 1, DateTime.UtcNow,
@@ -54,7 +60,7 @@ public class NotifierBannerSoundTests
     [Fact]
     public async Task Notifier_on_this_pc_keeps_the_banner_but_not_the_sound()
     {
-        var (ctx, s, _) = Make(thisPcOnline: true);
+        var (ctx, s, _, _) = Make(thisPcOnline: true);
         using var _ = ctx;
         await s.RefreshNotifierPresenceAsync();
 
@@ -68,7 +74,7 @@ public class NotifierBannerSoundTests
     [Fact]
     public async Task No_notifier_on_this_pc_still_plays_the_sound()
     {
-        var (ctx, s, _) = Make(thisPcOnline: false);
+        var (ctx, s, _, _) = Make(thisPcOnline: false);
         using var _ = ctx;
         await s.RefreshNotifierPresenceAsync();
 
@@ -79,35 +85,57 @@ public class NotifierBannerSoundTests
     }
 
     [Fact]
-    public void A_fresh_answer_is_not_asked_again_at_once()
+    public async Task A_fresh_answer_is_not_asked_again_at_once_but_a_stale_one_is()
     {
-        var (ctx, s, api) = Make(thisPcOnline: true);
+        var (ctx, s, api, time) = Make(thisPcOnline: true);
         using var _ = ctx;
 
         s.OnNotificationReceived(Mention()); // never asked yet: asks in the background
-        SpinWait.SpinUntil(() => api.MeCalls == 1, TimeSpan.FromSeconds(5));
+        await api.FirstCall.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await s.PendingSound;
         s.OnNotificationReceived(Mention());
         s.OnNotificationReceived(Mention());
         Assert.Equal(1, api.MeCalls);
+
+        time.Advance(NotifierHereProbe.MaxAge + TimeSpan.FromSeconds(1));
+        await s.RefreshNotifierPresenceAsync();   // (the next notification would start exactly this read)
+        Assert.Equal(2, api.MeCalls);
     }
 
     [Fact]
-    public void The_first_notification_after_page_load_waits_for_the_probe_so_it_does_not_double_the_sound()
+    public async Task The_first_notification_after_page_load_waits_for_the_probe_so_it_does_not_double_the_sound()
     {
-        var (ctx, s, _) = Make(thisPcOnline: true);
+        var (ctx, s, api, _) = Make(thisPcOnline: true, gated: true);
         using var _ = ctx;
-        s.OnNotificationReceived(Mention()); // probe never ran yet
+        s.OnNotificationReceived(Mention()); // probe asked, answer not here yet
         Assert.Single(s.ActiveBanners);       // the banner is not delayed
-        Thread.Sleep(1500);                   // longer than the 1 s wait
-        Assert.False(Sounded(ctx));           // the answer said "Notifier is here": silent
+        Assert.False(Sounded(ctx));           // the sound is on hold
+        api.Release();                        // the answer: "the Notifier is here"
+        await s.PendingSound;
+        Assert.False(Sounded(ctx));
     }
 
     [Fact]
-    public void The_first_notification_still_sounds_once_the_probe_says_no_notifier()
+    public async Task The_first_notification_still_sounds_once_the_probe_says_no_notifier()
     {
-        var (ctx, s, _) = Make(thisPcOnline: false);
+        var (ctx, s, api, _) = Make(thisPcOnline: false, gated: true);
         using var _ = ctx;
         s.OnNotificationReceived(Mention());
-        Assert.True(SpinWait.SpinUntil(() => Sounded(ctx), TimeSpan.FromSeconds(3)));
+        Assert.False(Sounded(ctx));
+        api.Release();
+        await s.PendingSound;
+        Assert.True(Sounded(ctx));
+    }
+
+    [Fact]
+    public async Task A_probe_that_does_not_answer_within_one_second_lets_the_sound_play()
+    {
+        var (ctx, s, _, time) = Make(thisPcOnline: true, gated: true); // the answer never comes
+        using var _ = ctx;
+        s.OnNotificationReceived(Mention());
+        Assert.False(Sounded(ctx));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await s.PendingSound;
+        Assert.True(Sounded(ctx));
     }
 }

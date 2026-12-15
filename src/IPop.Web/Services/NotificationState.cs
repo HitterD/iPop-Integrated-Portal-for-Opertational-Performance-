@@ -76,13 +76,13 @@ public partial class NotificationState : IDisposable
     /// memuat ulang preferensi lokal (badge) tanpa menunggu remount.
     public event Action? PreferencesChanged;
 
-    public NotificationState(AuthState auth, HttpClient http, ToastService toasts, IJSRuntime js)
+    public NotificationState(AuthState auth, HttpClient http, ToastService toasts, IJSRuntime js, TimeProvider? time = null)
     {
         _auth = auth;
         _http = http;
 
         _js = js;
-        _notifier = new NotifierHereProbe(auth);
+        _notifier = new NotifierHereProbe(auth, time);
         _sounds = new SoundPrefsSync(auth, js);
         _auth.SignedOut += () => _ = SignOutResetAsync();
     }
@@ -280,8 +280,11 @@ public partial class NotificationState : IDisposable
         if (fn != "ipopSound.playFor") { Invoke(fn, args); return; }
         if (_notifier.Settled) { if (!_notifier.IsHere) Invoke(fn, args); return; }
         // First sound since the page loaded and the Notifier has not been asked yet: wait for the answer (max 1 s).
-        _ = PlayAfterProbeAsync(fn, args);
+        PendingSound = PlayAfterProbeAsync(fn, args);
     }
+
+    /// The sound that is waiting for the first Notifier probe (completed otherwise); tests await it instead of sleeping.
+    internal Task PendingSound { get; private set; } = Task.CompletedTask;
 
     private async Task PlayAfterProbeAsync(string fn, object?[] args)
     {
