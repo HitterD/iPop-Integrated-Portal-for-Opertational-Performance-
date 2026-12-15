@@ -5,8 +5,14 @@ window.ipopMailAttach = (() => {
   const hasFiles = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files"));
   let pending = null; // files dropped on the pane while no reply was open: handed over once it renders
 
-  function deliver(input, files, folders) {
-    ipop._mailRejected = (folders || []).map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." }));
+  // Folders are refused by name; a drop that gave nothing at all still says so (a silent drop reads as "it is broken").
+  const rejectedRows = (folders, unreadable) => [
+    ...(folders || []).map(name => ({ name, size: 0, error: "Folders can't be attached. Zip it, then attach the zip." })),
+    ...(unreadable ? [{ name: "Dropped files", size: 0, error: "Couldn't read what was dropped. Attach the files with the paperclip instead." }] : []),
+  ];
+
+  function deliver(input, files, folders, unreadable) {
+    ipop._mailRejected = rejectedRows(folders, unreadable);
     if (!input || (!files.length && !ipop._mailRejected.length)) return false;
     try {
       const dt = new DataTransfer();
@@ -43,10 +49,13 @@ window.ipopMailAttach = (() => {
         e.preventDefault();
         e.stopPropagation();
         pane.classList.remove("mi-drag-over");
-        const { files, folders } = ipop.mailSplitDrop(e.dataTransfer);
+        let split = null;
+        try { split = ipop.mailSplitDrop(e.dataTransfer); } catch (err) { console.warn("mail drop: the dropped items could not be read", err); }
+        const { files, folders } = split || { files: [], folders: [] };
+        const unreadable = !files.length && !folders.length;
         const input = pane.querySelector(".mqr-file-input");
-        if (input) { deliver(input, files, folders); return; }
-        pending = { files, folders };
+        if (input) { deliver(input, files, folders, unreadable); return; }
+        pending = { files, folders, unreadable };
         // If the page cannot open the reply, the files must not wait for some later reply to claim them.
         dotnet.invokeMethodAsync("OnPaneDrop").catch(() => { pending = null; });
         setTimeout(() => { pending = null; }, 15000);
@@ -69,9 +78,9 @@ window.ipopMailAttach = (() => {
       if (!pending) return false;
       const input = document.querySelector(".mqr-file-input");
       if (!input) return false;
-      const { files, folders } = pending;
+      const { files, folders, unreadable } = pending;
       pending = null;
-      return deliver(input, files, folders);
+      return deliver(input, files, folders, unreadable);
     },
     // A screenshot pasted into the reply becomes an attachment (text pastes stay text).
     bindPaste(el) {
