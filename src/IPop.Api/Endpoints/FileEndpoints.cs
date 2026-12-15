@@ -137,41 +137,7 @@ public static class FileEndpoints
             catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        // Word/PowerPoint -> PDF with the DevExpress Office File API (in-process; no LibreOffice install).
-        g.MapGet("/preview", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db,
-            IWordDocumentService word, IPresentationService slides, CancellationToken ct) =>
-        {
-            var userId = await UserIdAsync(http);
-            if (userId is null) return Results.Unauthorized();
-            if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { code = "path_required" });
-            var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-            if (ext is not (".docx" or ".doc" or ".rtf" or ".odt" or ".pptx"))
-                return Results.BadRequest(new { code = "unsupported", message = "Only Word and PowerPoint (.pptx) files can be previewed." });
-            try
-            {
-                await using var src = await svc.DownloadAsync(userId.Value, server, path.Trim(), ct);
-                await Audit(http, db, "files.preview", $"{server}:{path.Trim()}", ct);
-
-                using var buffer = new MemoryStream();
-                await src.CopyToAsync(buffer, ct);
-                buffer.Position = 0;
-                byte[] pdf;
-                try
-                {
-                    pdf = ext == ".pptx"
-                        ? await slides.ConvertToPdfAsync(buffer, ct)
-                        : await word.ConvertToPdfAsync(buffer, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    return Results.Json(new { code = "conversion_failed", message = "This document couldn't be rendered for preview. Download it to open locally." }, statusCode: 500);
-                }
-                pdf = IPop.Infrastructure.Documents.PdfTitle.Set(pdf, Path.GetFileName(path.Trim()));
-                return Results.File(pdf, "application/pdf", $"{Path.GetFileNameWithoutExtension(path)}.pdf");
-            }
-            catch (SynoException ex) when (ex.IsAuthFailure) { return FileErrors.Auth(ex); }
-            catch (SynoException ex) { return FileErrors.Nas(ex); }
-        });
+        g.MapPreview();
 
         g.MapPost("/upload", async (HttpContext http, IFileAccessService svc, FilePlacement placement, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {

@@ -17,7 +17,8 @@ namespace IPop.Web.Pages;
 
 public partial class Files
 {
-    private bool isSheetPreview => previewItem is not null && IsSheetPreviewable(previewItem.Name);
+    // .xls joins the sheet viewer once the API has converted it to .xlsx (previewSheetBytes set); otherwise it stays on SheetJS.
+    private bool isSheetPreview => previewItem is not null && (IsSheetPreviewable(previewItem.Name) || (GetFileExt(previewItem.Name) == ".xls" && previewSheetBytes is not null));
 
     private async Task Preview(SynoItemDto it)
     {
@@ -73,9 +74,19 @@ public partial class Files
         }
         if (GetFileExt(it.Name) == ".xls")
         {
-            // Legacy binary Excel - rendered client-side by SheetJS (ipop.renderOffice).
+            // Legacy binary Excel: the API converts it to .xlsx so the fixed spreadsheet viewer shows it
+            // (cached values, hidden sheets, images). If that fails, fall back to the text-only SheetJS table.
             try
             {
+                var conv = await Auth.SendAsync(HttpMethod.Get, $"/api/files/preview?server={server}&path={Uri.EscapeDataString(it.Path)}");
+                if (previewItem != it) return;
+                if (conv.IsSuccessStatusCode)
+                {
+                    previewSheetBytes = await conv.Content.ReadAsByteArrayAsync();
+                    previewLoading = false;
+                    StateHasChanged(); await JS.InvokeVoidAsync("ipop.icons");
+                    return;
+                }
                 var res2 = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={server}&path={Uri.EscapeDataString(it.Path)}");
                 if (!res2.IsSuccessStatusCode) { previewError = "Could not load preview."; return; }
                 var bytes2 = await res2.Content.ReadAsByteArrayAsync();
@@ -90,6 +101,13 @@ public partial class Files
             }
             catch { previewError = "Preview failed."; }
             finally { previewLoading = false; StateHasChanged(); await JS.InvokeVoidAsync("ipop.icons"); }
+            return;
+        }
+        if (GetFileExt(it.Name) == ".ppt")
+        {
+            // DevExpress cannot read the binary PowerPoint format: send people to the full view instead of a blank card.
+            previewError = "Older PowerPoint (.ppt) files can't be previewed here. Use Open full view to read it, or Download.";
+            previewLoading = false;
             return;
         }
         if (IsOfficePreviewable(it.Name))
@@ -178,6 +196,9 @@ public partial class Files
     }
 
     private static bool IsCoAuthorable(string name) => GetFileExt(name) is ".docx" or ".doc" or ".xlsx" or ".xls" or ".pptx" or ".ppt" or ".rtf";
+    /// Office files ONLYOFFICE can show read-only ("Open full view").
+    private static bool IsFullViewable(string name) => GetFileExt(name) is ".docx" or ".doc" or ".xlsx" or ".xls" or ".pptx" or ".ppt";
+    private string GetFullViewUrl(SynoItemDto it) => GetEditorUrl(it) + "&mode=view";
     private string GetEditorUrl(SynoItemDto it) => $"/files/editor?server={server}&path={Uri.EscapeDataString(it.Path)}";
 
     private async Task PrintPreview()
