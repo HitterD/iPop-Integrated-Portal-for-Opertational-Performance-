@@ -107,3 +107,31 @@ unset S
   unsigned requests. The rest of iPop is not affected.
 - Editors that are open at the switch close once (owner approved). Rotating the value later does the same:
   patch both namespaces with the same new value, then run the restart above.
+
+## Admin bootstrap (`ipop-admin-bootstrap`) — only for a brand-new database
+
+The migrate Job (`ipop-migrate`, Argo CD Sync hook) runs on every sync. It applies migrations and reference
+data (roles, permission codes, presets, project templates). It **never** changes an existing user: it does not
+reset the `ipopadmin` password, active flag, lockout or roles, and it does not grant roles to anyone. Demo data
+runs only when the API is in Development; the container is Production.
+
+The `ipopadmin` account is created only when it does **not** exist yet, with the password from Secret
+`ipop-admin-bootstrap` (key `password`, read as `Bootstrap__AdminPassword`) and "must change password" on. There is
+no built-in password. When the Secret is missing and the account is missing, the Job logs a warning, skips the
+account and still succeeds. Argo CD only references the Secret by name (`optional: true`); the value is never in git.
+
+On prod and staging `ipopadmin` already exists, so this Secret is not needed there. For a fresh install, before the
+first sync:
+
+```bash
+P="$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+kubectl -n <ns> create secret generic ipop-admin-bootstrap --from-literal=password="$P"
+echo "$P"   # store it in the password manager, then: unset P
+```
+
+- Sign in as `ipopadmin` with it once; iPop forces a new password.
+- After the account exists, delete the Secret: `kubectl -n <ns> delete secret ipop-admin-bootstrap`. Changing the
+  Secret later has no effect on an existing account; rotate the password in iPop (change password, or /admin ›
+  reset password by another Admin).
+- Local Development: set `$env:Bootstrap__AdminPassword` before the first start on an empty database. An existing
+  local `ipopadmin` keeps the password it has.

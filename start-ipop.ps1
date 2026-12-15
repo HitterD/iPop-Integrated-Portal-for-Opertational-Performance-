@@ -82,7 +82,7 @@ if (-not $NoBuild) {
 }
 
 # -- 5. Start both in their own console windows ------------------------------
-# Development mode: DevSeed runs on start (resets ipopadmin to its dev password).
+# Development mode: the dev seeds run on start. They never change an existing user (ipopadmin included).
 function Start-Server([string]$title, [string]$project, [string]$urls) {
     $cmd = "title $title && dotnet run --project $project --no-build --launch-profile http --urls `"$urls`""
     Start-Process cmd.exe -ArgumentList "/k $cmd" -WorkingDirectory $PSScriptRoot
