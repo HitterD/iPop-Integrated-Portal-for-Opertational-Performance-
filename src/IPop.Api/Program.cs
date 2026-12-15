@@ -602,6 +602,7 @@ app.MapRbac();
 app.MapDirectory();
 app.MapApproval();
 app.MapFiles();
+app.MapFileAdmin();
 app.MapOnlyOffice();
 app.MapChat();
 app.MapChatGroupSettings();
