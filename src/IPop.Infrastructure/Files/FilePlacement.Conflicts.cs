@@ -23,7 +23,8 @@ public sealed partial class FilePlacement
             incoming[FilePaths.ParentOf(t.Src)].TryGetValue(t.Name, out var arriving);
             var share = FilePaths.ShareOf(t.DestDir);
             if (!bins.TryGetValue(share, out var hasBin)) bins[share] = hasBin = await HasRecycleBinAsync(userId, server, share, ct);
-            var conflict = new PlacementConflict(t.Src, t.Name, t.DestDir, there.Name,
+            var keepName = FilePaths.UniqueName(t.Name, existing[FilePaths.Normalize(t.DestDir)].Keys, arriving?.IsDir ?? false);
+            var conflict = new PlacementConflict(t.Src, t.Name, t.DestDir, there.Name, keepName,
                 await SideAsync(userId, server, arriving, ct), await SideAsync(userId, server, there, ct), hasBin);
             if (!(hideNoOps && move && conflict.Self)) found.Add(conflict); // moving an item into its own folder changes nothing
         }
@@ -61,5 +62,30 @@ public sealed partial class FilePlacement
     {
         try { await files.ListFolderAsync(userId, server, FilePaths.Combine(share, FilePaths.Recycle), ct); return true; }
         catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None) { return false; }
+    }
+}
+
+public sealed partial class FilePlacement
+{
+    /// <summary>
+    /// Which of <paramref name="names"/> are already in <paramref name="destDir"/>: the upload check, where the
+    /// incoming files exist only in the browser. <c>Path</c> and <c>Name</c> of each conflict are the name; the page fills in the incoming size and date.
+    /// </summary>
+    public async Task<IReadOnlyList<PlacementConflict>> FindNameConflictsAsync(Guid userId, string server, string destDir, IReadOnlyList<string> names, CancellationToken ct)
+    {
+        var dir = FilePaths.Normalize(destDir);
+        if (dir == "/") throw new FilePlacementException("invalid_target", "Choose a folder inside a share.");
+        var there = await ListOrEmptyAsync(userId, server, dir, ct);
+        var byName = there.GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var hasBin = byName.Count > 0 && await HasRecycleBinAsync(userId, server, FilePaths.ShareOf(dir), ct);
+        var found = new List<PlacementConflict>();
+        foreach (var raw in names)
+        {
+            var name = Path.GetFileName(raw);
+            if (!byName.TryGetValue(name, out var item)) continue;
+            found.Add(new PlacementConflict(raw, name, dir, item.Name, FilePaths.UniqueName(name, byName.Keys, false),
+                new ConflictSide(false, 0, 0, null), await SideAsync(userId, server, item, ct), hasBin));
+        }
+        return found;
     }
 }

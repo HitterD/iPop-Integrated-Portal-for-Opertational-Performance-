@@ -377,4 +377,18 @@ public class FilePlacementTests
         Assert.Contains("secret.txt", ex.Message);
         Assert.Contains("permission", ex.Message);
     }
+
+    [Fact]
+    public async Task Upload_name_check_reports_only_taken_names_with_the_bin_flag()
+    {
+        var nas = new FakeNas().Share("sja", bin: true).File("/sja/d/a.txt", "123", 1000).File("/sja/d/B.TXT");
+        var (_, place, user, db) = FakeNas.Connect(nas); using var _d = db;
+
+        var c = await place.FindNameConflictsAsync(user, "spj", "/sja/d", ["a.txt", "b.txt", "new.txt"], default);
+
+        Assert.Equal(["a.txt", "b.txt"], c.Select(x => x.Name).ToArray()); // case-insensitive, like the NAS
+        Assert.True(c[0].RecycleBin);
+        Assert.Equal(3, c[0].Existing.Size);
+        Assert.Equal("a (2).txt", c[0].KeepBothName);
+    }
 }

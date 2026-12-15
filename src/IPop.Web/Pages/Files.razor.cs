@@ -268,7 +268,7 @@ public partial class Files
         {
             phoneAttached = true;
             mRef ??= DotNetObjectReference.Create(this);
-            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261017-w5-files");
+            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261215-b62-conflicts");
             if (_disposed) return;
             isMobile = await fx.InvokeAsync<bool>("attach", rootRef, mRef);
             await RestorePhoneDetail();
@@ -284,6 +284,7 @@ public partial class Files
     {
         UnwatchPhone();
         _disposed = true;
+        conflictAnswer?.TrySetResult(new ConflictDecision(ConflictChoice.Stop, false)); // a dialog left open must not hold an operation
         _filesSub?.Dispose();
         _opFinishedSub?.Dispose();
         Auth.HubReconnected -= OnHubReconnected;

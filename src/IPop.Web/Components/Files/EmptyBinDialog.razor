@@ -1,0 +1,49 @@
+@* Empty the Recycle Bin of ONE share (approved mockup, audit item 62, B-9): names the share and the count. *@
+@using IPop.Web.Components.Phone.Files
+
+<FilesDialog Phone="Phone" IsOpen="Open" IsOpenChanged="OnOpenChanged" CssClass="cf-dialog p62-confirm"
+             Title="@(Phone ? $"Empty “{Share}”?" : $"Empty the Recycle Bin of “{Share}”?")" Subtitle="@(Phone ? null : $"{Site} · share {Share}")">
+    <ChildContent>
+        <div class="p62-empty">
+            <span class="p62-art"><i data-lucide="trash-2"></i></span>
+            <div>
+                <p><b>@Items(Count)</b> in the Recycle Bin of <b>@Share</b> on @Site will be deleted for good. This can't be undone.</p>
+                <p>The bin is shared: it also holds items that other people deleted from @Share.</p>
+                <div class="p62-facts"><span>@Items(Count)</span>@if (Oldest > 0) { <span>Oldest: @DateTimeOffset.FromUnixTimeSeconds(Oldest).ToLocalTime().ToString("d MMM yyyy")</span> }</div>
+            </div>
+        </div>
+    </ChildContent>
+    <Footer>
+        <div class="p62-cf-foot @(Phone ? "p62-cf-stack" : "")">
+            @if (Phone)
+            {
+                <button type="button" class="fx-primary p62-danger" disabled="@Busy" @onclick="OnConfirm">@(Busy ? "Deleting…" : $"Delete {Items(Count)}")</button>
+                <button type="button" class="fx-secondary" disabled="@Busy" @onclick="OnCancel">Cancel</button>
+            }
+            else
+            {
+                <span></span>
+                <span class="grp">
+                    <button type="button" class="fx-secondary" disabled="@Busy" @onclick="OnCancel">Cancel</button>
+                    <button type="button" class="fx-primary p62-danger" disabled="@Busy" @onclick="OnConfirm">@(Busy ? "Deleting…" : $"Delete {Items(Count)}")</button>
+                </span>
+            }
+        </div>
+    </Footer>
+</FilesDialog>
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string Share { get; set; } = "";
+    [Parameter] public string Site { get; set; } = "";
+    [Parameter] public int Count { get; set; }
+    /// <summary>Unix seconds of the oldest item, 0 when unknown.</summary>
+    [Parameter] public long Oldest { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
+    private Task OnOpenChanged(bool open) => open || Busy ? Task.CompletedTask : OnCancel.InvokeAsync();
+}

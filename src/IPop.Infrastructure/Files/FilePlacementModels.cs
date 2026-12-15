@@ -10,9 +10,9 @@ public sealed record ConflictSide(bool IsDir, long Size, long Mtime, int? Items)
 /// <summary>
 /// A source item whose name is already taken in its destination folder. <c>RecycleBin</c> says whether the
 /// destination share has a Recycle Bin, i.e. whether "Replace" can be undone. <c>ExistingName</c> is the name as the
-/// destination spells it (a NAS may differ in letter case).
+/// destination spells it (a NAS may differ in letter case); <c>KeepBothName</c> is what "Keep both" would call the incoming item.
 /// </summary>
-public sealed record PlacementConflict(string Path, string Name, string DestDir, string ExistingName, ConflictSide Incoming, ConflictSide Existing, bool RecycleBin)
+public sealed record PlacementConflict(string Path, string Name, string DestDir, string ExistingName, string KeepBothName, ConflictSide Incoming, ConflictSide Existing, bool RecycleBin)
 {
     /// <summary>The item already sits in that folder (a copy into its own folder): only "keep both" makes sense.</summary>
     public bool Self => FilePaths.SamePath(FilePaths.ParentOf(Path), DestDir);

@@ -20,6 +20,9 @@ public static class FilePlacementEndpoints
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
                 return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
+            // Names only: an upload, where the incoming files exist only in the browser.
+            if (req.NamesOnly)
+                return await Run(async () => Results.Ok(new { conflicts = await placement.FindNameConflictsAsync(userId.Value, req.Server.Trim(), req.DestDir ?? "", req.Paths, ct) }));
             return await Run(async () =>
                 Results.Ok(new { conflicts = await placement.FindConflictsAsync(userId.Value, req.Server.Trim(), req.Paths, req.DestDir, req.Move, req.Restore, ct) }));
         });
@@ -101,8 +104,8 @@ public static class FilePlacementEndpoints
     public static IResult Refused(FilePlacementException ex) =>
         Results.Json(new { code = ex.Code, message = ex.Message }, statusCode: 400);
 
-    /// <summary><c>Move</c>/<c>Restore</c> say what the page is about to do; <c>DestDir</c> is ignored for a restore.</summary>
-    public record ConflictsRequest(string Server, string[] Paths, string? DestDir, bool Move = true, bool Restore = false);
+    /// <summary><c>Move</c>/<c>Restore</c> say what the page is about to do; <c>DestDir</c> is ignored for a restore. <c>NamesOnly</c>: <c>Paths</c> are file names to look for in <c>DestDir</c> (upload).</summary>
+    public record ConflictsRequest(string Server, string[] Paths, string? DestDir, bool Move = true, bool Restore = false, bool NamesOnly = false);
     /// <summary>
     /// <c>Replace</c> / <c>KeepBoth</c>: source paths the user decided on. <c>CleanupEmpty</c>: source folders merged into an
     /// existing one, removed after a move once empty. <c>Overwrite</c> is the old flag (true = replace every clash).
