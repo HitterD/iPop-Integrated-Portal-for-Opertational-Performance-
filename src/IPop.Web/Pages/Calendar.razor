@@ -576,7 +576,7 @@ else
         else if (editing)
         {
             <IPop.Web.Components.Calendar.CalendarEventDialog @key="@(form.Id?.ToString() ?? "new")" Title="@form.Title" TitleChanged="t => form.Title = t"
-                    Autofocus="@(form.Id is null && !Phone.IsPhone)" Saving="saving" FormError="formError" OnSave="SaveAsync" OnCancel="CancelEdit">
+                    Autofocus="@(form.Id is null && !Phone.IsPhone)" Saving="saving" FormError="@formError" OnSave="SaveAsync" OnCancel="CancelEdit">
                 <Header>
                     @if (prefillSource is not null)
                     {
@@ -624,8 +624,8 @@ else
                         </div>
                         @if (repeatOpen && form.Id is null)
                         {
-                            <IPop.Web.Components.Calendar.CalendarRepeatPicker StartDate="form.StartDate" Freq="repeatFreq" OnFreq="SetRepeatFreq" Days="repeatDays" OnToggleDay="ToggleRepeatDay"
-                                Monthly="repeatMonthly" MonthlyChanged="v => repeatMonthly = v" End="repeatEnd" EndChanged="v => repeatEnd = v"
+                            <IPop.Web.Components.Calendar.CalendarRepeatPicker StartDate="form.StartDate" Freq="@repeatFreq" OnFreq="SetRepeatFreq" Days="repeatDays" OnToggleDay="ToggleRepeatDay"
+                                Monthly="@repeatMonthly" MonthlyChanged="v => repeatMonthly = v" End="@repeatEnd" EndChanged="v => repeatEnd = v"
                                 Until="repeatUntil" UntilChanged="v => repeatUntil = v" Count="repeatCount" CountChanged="v => repeatCount = v"
                                 Label="@RepeatLabel" Occurrences="RepeatOccurrences" Unit="@(form.People.Count > 0 || form.RoomIdText != "" ? "meetings" : "events")"
                                 OnDone="() => repeatOpen = false" />

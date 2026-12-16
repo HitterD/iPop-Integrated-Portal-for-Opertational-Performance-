@@ -111,7 +111,7 @@
     </div>
     @if (m.ShowsRoleNote)
     {
-        <div class="note-s"><i data-lucide="info" aria-hidden="true"></i><span>Only <b>@m.OrganizerFirstName</b> can change or cancel this.@if (!string.IsNullOrEmpty(m.OrganizerKey)) { <text> <a href="@PLinks.Chat(m.OrganizerKey)">Message host</a> to ask.</text> }</span></div>
+        <div class="note-s"><i data-lucide="info" aria-hidden="true"></i><span>Only <b>@m.OrganizerFirstName</b> can change or cancel this. @if (!string.IsNullOrEmpty(m.OrganizerKey)) { <a href="@PLinks.Chat(m.OrganizerKey)">Message host</a><text> to ask.</text> }</span></div>
     }
 
     <div class="d-body">

@@ -35,7 +35,7 @@
     {
         <div class="cal-repeat-ends">
             <span class="cal-hint">Ends</span>
-            <label><input type="radio" name="cal-rep-end" checked="@(End == "never")" @onchange='() => EndChanged.InvokeAsync("never")' /> After a year@if (Freq is "D" or "W") { <span class="cal-hint"> (max 100)</span> }</label>
+            <label><input type="radio" name="cal-rep-end" checked="@(End == "never")" @onchange='() => EndChanged.InvokeAsync("never")' /> After a year @if (Freq is "D" or "W") { <span class="cal-hint">(max 100)</span> }</label>
             <label><input type="radio" name="cal-rep-end" checked="@(End == "until")" @onchange='() => EndChanged.InvokeAsync("until")' /> On <AppDatePicker Value="Until" ValueChanged="UntilChanged" AriaLabel="Repeat until" Compact="true" /></label>
             <label><input type="radio" name="cal-rep-end" checked="@(End == "count")" @onchange='() => EndChanged.InvokeAsync("count")' /> After <input class="cal-repeat-count" type="number" min="2" max="100" value="@Count" @onchange="CountInput" @onfocus='() => EndChanged.InvokeAsync("count")' aria-label="Number of times" /> times</label>
         </div>

@@ -227,7 +227,8 @@ public class MeetingEventKindTests
         var cut = ctx.Render<CalendarRepeatPicker>(p => p.Add(c => c.StartDate, friday).Add(c => c.Freq, "W")
             .Add(c => c.Days, new HashSet<int> { 1, 3 }).Add(c => c.Label, "Every Mon and Wed").Add(c => c.Occurrences, 104));
         Assert.Equal("First: Mon 21 Dec · Fri 18 Dec isn't one of the chosen days", cut.Find(".cal-repeat-note").TextContent.Trim());
-        Assert.Contains("(max 100)", cut.Find(".cal-repeat-ends").TextContent);
+        Assert.Contains("After a year (max 100)", System.Text.RegularExpressions.Regex.Replace(cut.Find(".cal-repeat-ends").TextContent, @"\s+", " "));
+        Assert.DoesNotContain("@if", cut.Markup);
 
         var includes = ctx.Render<CalendarRepeatPicker>(p => p.Add(c => c.StartDate, friday).Add(c => c.Freq, "W").Add(c => c.Days, new HashSet<int> { 5 }));
         Assert.Empty(includes.FindAll(".cal-repeat-note"));
@@ -308,7 +309,7 @@ public class MeetingEventKindTests
         using var ctx = Context();
         var start = DateTime.UtcNow.AddDays(1);
         var cut = Render(ctx, Detail("voice", link: null, chat: "Network", start: start), Me, start.AddMinutes(-30));
-        Assert.Contains("Only Yudi can change or cancel this.", cut.Find(".note-s").TextContent);
+        Assert.Contains("Only Yudi can change or cancel this. Message host to ask.", System.Text.RegularExpressions.Regex.Replace(cut.Find(".note-s").TextContent, @"\s+", " "));
         Assert.Contains("Message host", cut.Find(".note-s a").TextContent);
         var join = cut.Find(".joinbar .bigjoin");
         Assert.Equal($"Join opens at {(start.ToLocalTime() - TimeSpan.FromMinutes(10)):HH\\:mm}", join.QuerySelector("small")!.TextContent.Trim());
