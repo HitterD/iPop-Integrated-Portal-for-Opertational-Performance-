@@ -48,54 +48,62 @@ export function attach(el, dotnet, ignore) {
   };
   document.addEventListener("pointerdown", handler, true);
   // Quick reply opens above its smile button; the compose editor's popup opens below the toolbar's
-  // emoji button. Both are placed in viewport coordinates so the composer's overflow:hidden body
-  // cannot clip them.
+  // emoji button. Both are placed in viewport coordinates.
   const wrapper = el.closest('.quick-emoji-pop, .mrte-emoji-pop, [data-emoji-anchor]');
   const compose = !!wrapper && wrapper.classList.contains('mrte-emoji-pop');
+  // BIGIS 90: a position:fixed popup is only "in viewport coordinates" while no ancestor is a containing
+  // block (transform, animation, contain, container-type, filter...). Mail's reading pane and reply box
+  // are such ancestors from time to time, so the popup landed at the window's left edge, far from the button.
+  // The top layer ignores every ancestor: no containing block, no overflow clip, no z-index fight.
+  let topLayer = false;
+  if (wrapper && typeof wrapper.showPopover === 'function') {
+    const hadFocus = el.contains(document.activeElement);
+    try {
+      wrapper.setAttribute('popover', 'manual');
+      wrapper.showPopover();
+      topLayer = true;
+      // Becoming a popover blurs what was focused (the search box): give it back.
+      if (hadFocus) { const q = el.querySelector('input'); if (q) q.focus({ preventScroll: true }); }
+    } catch { wrapper.removeAttribute('popover'); }
+  }
   const place = () => {
     if (!wrapper || !wrapper.isConnected) return;
     const button = anchorOf(wrapper);
     const view = { width: innerWidth, height: innerHeight };
-    const want = button && placement(button.getBoundingClientRect(), el.getBoundingClientRect().height, view, compose ? 'compose' : 'quick');
+    const want = button && placement(button.getBoundingClientRect(), wrapper.getBoundingClientRect().height, view, compose ? 'compose' : 'quick');
     if (!want) {
       // Anchor not laid out yet (or scrolled away): stay hidden next to it, never at 0,0.
       wrapper.style.visibility = 'hidden';
       return;
     }
-    const css = (l, t) => `position:fixed;left:${l}px;top:${t}px;right:auto;bottom:auto;width:${want.width}px;z-index:125;visibility:visible`;
+    const css = (l, t) => `position:fixed;left:${l}px;top:${t}px;right:auto;bottom:auto;margin:0;padding:0;width:${want.width}px;z-index:125;visibility:visible`;
+    const now = wrapper.getBoundingClientRect();
+    if (wrapper.style.visibility === 'visible' && Math.abs(now.left - want.left) < 0.5 && Math.abs(now.top - want.top) < 0.5
+        && Math.abs(now.width - want.width) < 0.5) return;
     wrapper.style.cssText = css(want.left, want.top);
-    // A transformed ancestor (the maximized composer is centred with translate, a pressed button
-    // row scales) becomes the containing block for position:fixed; shift by whatever offset it adds.
+    if (topLayer) return;
+    // No Popover API: a transformed ancestor still becomes the containing block for position:fixed;
+    // shift by whatever offset it adds.
     const r = wrapper.getBoundingClientRect();
     if (Math.abs(r.left - want.left) > 0.5 || Math.abs(r.top - want.top) > 0.5) {
       const c = corrected(want, want, r);
       wrapper.style.cssText = css(c.left, c.top);
     }
   };
-  // Ancestors may still be animating (page enter, press feedback, composer slide): follow them
-  // for a moment, and again whenever an animation or transition ends anywhere above us.
-  let frames = 0, raf = 0;
-  const follow = () => { place(); if (++frames < 30) raf = requestAnimationFrame(follow); };
-  const settle = e => { if (!(e.target instanceof Node) || !el.contains(e.target)) place(); };
-  place();
-  raf = requestAnimationFrame(follow);
-  window.addEventListener('resize', place);
-  // Re-anchor when the page/thread scrolls, but not for scrolling inside the picker itself.
-  document.addEventListener('scroll', settle, true);
-  document.addEventListener('transitionend', settle, true);
-  document.addEventListener('animationend', settle, true);
-  active.set(el, { handler, place, settle, stop: () => cancelAnimationFrame(raf) });
+  // The anchor moves without telling us (reading pane scrolls or settles, content above grows, the page
+  // animates in, the emoji list arrives and the popup changes height): compare once per frame while open.
+  let raf = 0;
+  const follow = () => { place(); raf = requestAnimationFrame(follow); };
+  if (wrapper) follow(); // Chat and the call overlay place their own popup
+  active.set(el, { handler, wrapper, topLayer, stop: () => cancelAnimationFrame(raf) });
 }
 
 export function detach(el) {
   const state = active.get(el);
   if (state) {
     document.removeEventListener("pointerdown", state.handler, true);
-    window.removeEventListener('resize', state.place);
-    document.removeEventListener('scroll', state.settle, true);
-    document.removeEventListener('transitionend', state.settle, true);
-    document.removeEventListener('animationend', state.settle, true);
     state.stop();
+    if (state.topLayer && state.wrapper.isConnected) { try { state.wrapper.hidePopover(); } catch { /* already gone */ } }
   }
   active.delete(el);
 }
