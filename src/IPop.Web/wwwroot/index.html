@@ -13,6 +13,40 @@
     <meta name="apple-mobile-web-app-title" content="iPop" />
     <title>IPop</title>
     <base href="/" />
+    <!-- Splash cover (phones). While the splash is on screen the page itself is the splash green, so a viewport
+         shorter than the screen at cold launch (iPhone PWA) never shows a strip of the app background under it.
+         --boot-h = the physical screen height (portrait only), so the splash box reaches the bottom edge even then. -->
+    <style>
+        @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+            html.ipop-boot, html.ipop-boot body { background: #123528; }
+        }
+    </style>
+    <script>
+        (function () {
+            var d = document.documentElement;
+            d.classList.add("ipop-boot");
+            try {
+                if (matchMedia("(orientation: portrait)").matches && matchMedia("(display-mode: standalone)").matches)
+                    d.style.setProperty("--boot-h", Math.max(screen.width, screen.height) + "px");
+            } catch (e) { }
+            var seen = false;
+            function done() {
+                var a = document.getElementById("app");
+                if (!a) return false;
+                if (a.querySelector(":scope > .boot")) { seen = true; return false; }
+                if (!seen) return false; // #app is parsed before its splash child
+                d.classList.remove("ipop-boot");
+                return true;
+            }
+            var mo = new MutationObserver(function (_, o) { if (done()) o.disconnect(); });
+            mo.observe(d, { childList: true, subtree: true });
+            // Safety nets: never leave the page green when the splash is absent (a different document, a trimmed
+            // index.html) or never gets replaced (a hung start-up for two minutes; the error bar still shows on top).
+            function release() { d.classList.remove("ipop-boot"); mo.disconnect(); }
+            document.addEventListener("DOMContentLoaded", function () { if (!document.querySelector("#app > .boot")) release(); });
+            setTimeout(release, 120000);
+        })();
+    </script>
     <!-- The plain-http LAN address can't use Web Push / notifications (secure context only):
          send it to the public https host. localhost and other hosts are left alone. -->
     <script>
@@ -155,11 +189,20 @@
     <link rel="stylesheet" href="css/modules/chat/video-gallery.css?v=20261214-b50" />
     <link rel="stylesheet" href="css/core/micro.css?v=20261020-navbar" />
     <link rel="stylesheet" href="css/shell/christmas.css?v=20261214-b50" />
+    <!-- Phone safe area (installed iPhone app): header bars that replace the topbar, viewers, splash. After every other app stylesheet (tailwind utilities come after). -->
+    <link rel="stylesheet" href="css/mobile/safe-area.css?v=20261216-sa5" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <link rel="apple-touch-icon" href="img/brand/apple-touch-icon.png" />
-    <link rel="apple-touch-startup-image" href="img/brand/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3)" />
-    <link rel="apple-touch-startup-image" href="img/brand/splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3)" />
-    <link rel="apple-touch-startup-image" href="img/brand/splash-1080x2340.png" media="(device-width: 360px) and (device-height: 780px) and (-webkit-device-pixel-ratio: 3)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1080x2340.png" media="(device-width: 360px) and (device-height: 780px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="img/brand/splash-1260x2736.png" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="preload" as="image" href="img/brand/ipop-mark.webp" />
     <!-- Lucide icons: load local bundled UMD first (offline-ready for intranet), fallback to CDN if needed -->
