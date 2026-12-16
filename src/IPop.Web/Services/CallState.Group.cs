@@ -15,9 +15,6 @@ namespace IPop.Web.Services;
 public partial class CallState
 {
     private Guid? _groupMediaCallId;
-    private string? _groupInputDeviceId;
-    /// The microphone picked in a call (device picker); meeting rooms open the same one.
-    public string? InputDeviceId => _groupInputDeviceId;
     private readonly SemaphoreSlim _groupGate = new(1, 1);
     private CancellationTokenSource? _groupRingCts;
 
@@ -124,7 +121,7 @@ public partial class CallState
         _peerCallId = null;
         WebRtcState = "connecting";
         StateChanged?.Invoke();
-        try { await _js.InvokeVoidAsync("ipopAudio.endCall"); } catch (JSException) { }
+        try { await _js.InvokeVoidAsync("ipopAudio.endCall", true); } catch (JSException) { }   // same call: keep the devices
 
         var joined = room;
         if (string.IsNullOrEmpty(room.LiveKitToken))
@@ -149,7 +146,7 @@ public partial class CallState
         _selfRef ??= DotNetObjectReference.Create(this);
         try
         {
-            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef, _groupInputDeviceId);
+            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef);
             if (!ok) WebRtcState = "failed";
             else if (wasMuted) await _js.InvokeVoidAsync("ipopGroupCall.setMuted", true);
             StartHeartbeat(room.Id);
@@ -186,7 +183,7 @@ public partial class CallState
             TrackGroupCall(joined);
             _groupMediaCallId = joined.Id;
             _selfRef ??= DotNetObjectReference.Create(this);
-            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef, _groupInputDeviceId);
+            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", joined.LiveKitUrl, joined.LiveKitToken, _selfRef);
             StartHeartbeat(joined.Id);
             if (!ok) WebRtcState = "failed";
             else if (wasMuted)
@@ -297,7 +294,7 @@ public partial class CallState
                 _selfRef ??= DotNetObjectReference.Create(this);
                 WebRtcState = "connecting";
                 StateChanged?.Invoke();
-                var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", room.LiveKitUrl, room.LiveKitToken, _selfRef, _groupInputDeviceId);
+                var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", room.LiveKitUrl, room.LiveKitToken, _selfRef);
                 if (!ok) WebRtcState = "failed";
                 StartHeartbeat(room.Id);
             }

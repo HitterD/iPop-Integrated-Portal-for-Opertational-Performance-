@@ -104,7 +104,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
             try
             {
                 ok = await js.InvokeAsync<bool>("ipopRooms.join", dto.Url, dto.Token, selfRef,
-                    new { stageId = "mr-stage", stripId = "mr-strip", inputDeviceId = calls.InputDeviceId });
+                    new { stageId = "mr-stage", stripId = "mr-strip" });
             }
             catch (Exception e) when (e is JSException or TaskCanceledException or InvalidOperationException)
             {

@@ -10,7 +10,8 @@
     let mic = null;
     let dotnet = null;
     let audioHost = null;
-    let outputDeviceId = null;
+    // Which microphone/speaker is in use lives in call-devices.js, shared with 1:1 calls and Meeting Rooms.
+    const devices = () => window.ipopCallDevices;
     let reportTimer = null;
     let levelTimer = null;
     let lastReport = '';
@@ -18,6 +19,12 @@
     // finishes connecting after it was superseded disconnects its own Room instead of leaving a
     // second, orphaned connection (double audio) behind.
     let ticket = 0;
+
+    const pipe = {
+        input: id => setInputDevice(id),
+        output: id => setOutputDevice(id),
+        inputDead: () => !!mic && !!mic.mediaStreamTrack && mic.mediaStreamTrack.readyState === 'ended',
+    };
 
     function log(...a) { console.debug('[IPop GroupCall]', ...a); }
 
@@ -42,7 +49,8 @@
         const el = track.attach();
         el.dataset.identity = participant?.identity || '';
         el.autoplay = true;
-        if (outputDeviceId && typeof el.setSinkId === 'function') el.setSinkId(outputDeviceId).catch(() => { });
+        const out = devices().selected().output;
+        if (out && typeof el.setSinkId === 'function') el.setSinkId(out).catch(() => { });
         host().appendChild(el);
         schedule();
     }
@@ -102,7 +110,8 @@
         return 'The microphone can\'t be used: ' + (e?.message || n);
     }
 
-    async function leave() {
+    /// Drops the media of this room. The device choice survives (a rejoin keeps it).
+    async function teardown() {
         ticket++;
         clearTimeout(reportTimer); reportTimer = null;
         clearInterval(levelTimer); levelTimer = null;
@@ -114,8 +123,15 @@
         if (audioHost) { audioHost.querySelectorAll('audio').forEach(a => a.remove()); }
     }
 
-    async function join(url, token, dotnetRef, inputDeviceId) {
-        await leave();
+    /// The call is over: also forget the device choice and let the screen sleep again.
+    async function leave() {
+        await teardown();
+        devices().detach(pipe, false);
+    }
+
+    async function join(url, token, dotnetRef) {
+        await teardown();
+        const inputDeviceId = devices().selected().input;
         const mine = ++ticket;
         dotnet = dotnetRef;
         const lk = LK();
@@ -144,7 +160,8 @@
             .on(E.Disconnected, reason => {
                 if (room !== next) return;
                 log('disconnected', reason);
-                void leave();
+                void teardown();
+                devices().detach(pipe, true);   // the host may rejoin: keep the choice
                 state('disconnected');
             });
 
@@ -176,6 +193,7 @@
             mic = null;
             error(micError(e));
         }
+        devices().attach(pipe);   // also when listen-only: the speaker can still change
         // audioLevel changes without events: poll it for the speaking meters.
         levelTimer = setInterval(schedule, 200);
         schedule();
@@ -188,19 +206,24 @@
         schedule();
     }
 
+    // Called by call-devices.js (picker, headset hot-swap): true = applied, false = the device couldn't be used.
     async function setInputDevice(id) {
         if (!room) return true;
-        try { await room.switchActiveDevice('audioinput', id || 'default'); return true; } catch { return false; }
+        try { return (await room.switchActiveDevice('audioinput', id || 'default')) !== false; }
+        catch (e) { log('input switch failed', e); return false; }
     }
 
     async function setOutputDevice(id) {
-        outputDeviceId = id || null;
-        if (room) { try { await room.switchActiveDevice('audiooutput', id || 'default'); } catch { } }
-        if (audioHost) audioHost.querySelectorAll('audio').forEach(a => { if (a.setSinkId) a.setSinkId(id || '').catch(() => { }); });
-        return true;
+        if (!room) return true;
+        try {
+            if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
+            const els = audioHost ? [...audioHost.querySelectorAll('audio')] : [];
+            await Promise.all(els.filter(a => a.setSinkId).map(a => a.setSinkId(id || '')));
+            return true;
+        } catch (e) { log('output switch failed', e); return false; }
     }
 
     function isConnected() { return !!room; }
 
-    window.ipopGroupCall = { join, leave, setMuted, setInputDevice, setOutputDevice, isConnected, resolveUrl };
+    window.ipopGroupCall = { join, leave, setMuted, isConnected, resolveUrl };
 })();
