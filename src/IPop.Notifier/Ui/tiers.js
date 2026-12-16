@@ -1,3 +1,4 @@
+/* global module -- CommonJS export for the node tests, guarded by typeof */
 // Priority tiers (Notifier 1.5.0, docs/notifier/PRIORITY-150.md): the JS twin of NotifierSettings.KindOf /
 // DefaultTier / AlwaysAct / TierFor (src/IPop.Application/Notifier/NotifierSettings.cs). Both are checked against the
 // same table, tests/notifier-tier-cases.json (tests/notifier-tiers.test.cjs and NotifierTierTests.cs).

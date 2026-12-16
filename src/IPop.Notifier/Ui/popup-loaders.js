@@ -2,34 +2,36 @@
 // person, chips, body, files, reply, the footer tools and the full layout's data (view.src / view.extras / view.fa).
 // make(ctx) is called once per notice; ctx carries the notice, the view and the shared actions of popup.js.
 (function () {
-    // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply).
-    function replyPlan(d, all, nik) {
-      const me = (nik || '').toLowerCase(), isMe = n => (n || '').toLowerCase() === me;
-      const seen = new Set([me]), to = [], cc = [];
-      const of = t => (d.recipients || []).filter(r => r.recipientType === t && !isMe(r.nik));
-      let notice = null;
-      if (isMe(d.senderNik)) {
-        const toP = of('to'), primary = toP.length ? toP : of('cc');
-        primary.forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
-        if (all && toP.length) of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
-        return { to, cc, count: to.length + cc.length, notice: to.length ? null : 'This mail has no other recipients to reply to.' };
-      }
-      if (d.senderIsActive) { seen.add((d.senderNik || '').toLowerCase()); to.push(d.senderNik); }
-      else notice = `${d.senderName} doesn't have an active iPop account, so a reply can't reach them. Reply in iPop and add who should get it.`;
-      if (all && d.canReplyAll) {
-        of('to').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
-        of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
-      }
-      return { to, cc, count: to.length + cc.length, notice };
-    }
-    function quoteOf(d) {
-      const stamp = d.sentAt ? new Date(d.sentAt).toLocaleString([], { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'earlier';
-      return `<details class="mail-quote"><summary class="mail-quote-toggle" title="Show quoted message">⋯</summary><div class="mail-quote-inner"><div class="mail-quote-attr">On ${esc(stamp)}, ${esc(d.senderName)} wrote:</div><blockquote>${d.body}</blockquote></div></details>`;
-    }
+  const { esc } = window.app;
 
-  function make(c) {
-    const { N, view, NIK, ME, api, image, esc, post, snack, id, G, openIPop, markRead, openTool, readTool, snoozeTool,
-      closeOut, finish, okSnack, failSnack, departmentOf, saveRead } = c;
+  // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply).
+  function replyPlan(d, all, nik) {
+    const me = (nik || '').toLowerCase(), isMe = n => (n || '').toLowerCase() === me;
+    const seen = new Set([me]), to = [], cc = [];
+    const of = t => (d.recipients || []).filter(r => r.recipientType === t && !isMe(r.nik));
+    let notice = null;
+    if (isMe(d.senderNik)) {
+      const toP = of('to'), primary = toP.length ? toP : of('cc');
+      primary.forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
+      if (all && toP.length) of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
+      return { to, cc, count: to.length + cc.length, notice: to.length ? null : 'This mail has no other recipients to reply to.' };
+    }
+    if (d.senderIsActive) { seen.add((d.senderNik || '').toLowerCase()); to.push(d.senderNik); }
+    else notice = `${d.senderName} doesn't have an active iPop account, so a reply can't reach them. Reply in iPop and add who should get it.`;
+    if (all && d.canReplyAll) {
+      of('to').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
+      of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
+    }
+    return { to, cc, count: to.length + cc.length, notice };
+  }
+  function quoteOf(d) {
+    const stamp = d.sentAt ? new Date(d.sentAt).toLocaleString([], { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'earlier';
+    return `<details class="mail-quote"><summary class="mail-quote-toggle" title="Show quoted message">⋯</summary><div class="mail-quote-inner"><div class="mail-quote-attr">On ${esc(stamp)}, ${esc(d.senderName)} wrote:</div><blockquote>${d.body}</blockquote></div></details>`;
+  }
+
+  function make(ctx) {
+    const { N, view, NIK, ME, api, image, post, snack, id, G, openIPop, markRead, openTool, readTool, snoozeTool,
+      closeOut, finish, okSnack, failSnack, departmentOf, saveRead } = ctx;
     const plan = (d, all) => replyPlan(d, all, NIK);
 
     async function mail() {
@@ -72,11 +74,11 @@
         { label: IC('check') + 'Mark as read', run: async b => saveRead(b, async () => [await api('POST', `api/mail/${mid}/read`), await markRead()]) },
       ];
       view.send = async (html, attIds) => {
-        const plan = plan(d, view.replyAll);
-        if (!plan.to.length) return plan.notice || 'There is no one to send this reply to.';
+        const rp = plan(d, view.replyAll);
+        if (!rp.to.length) return rp.notice || 'There is no one to send this reply to.';
         const res = await api('POST', 'api/mail/send', {
           subject: /^re:/i.test(d.subject || '') ? d.subject : `Re: ${d.subject || ''}`,
-          body: html + quoteOf(d), to: plan.to, cc: plan.cc, bcc: [], attachmentIds: attIds.length ? attIds : null,
+          body: html + quoteOf(d), to: rp.to, cc: rp.cc, bcc: [], attachmentIds: attIds.length ? attIds : null,
           inReplyToId: d.id, threadRootId: d.threadRootId || d.id,
         });
         if (res.ok && res.json?.success !== false) { await api('POST', `api/mail/${mid}/read`); await markRead(); return null; }
@@ -123,19 +125,19 @@
 
     async function tickets() {
       const x = ticketText();
-      const chat = N.eventType === 'ticket.message_created';
+      const isChat = N.eventType === 'ticket.message_created';
       const agentTid = id(new RegExp('^/idesk/tickets/' + G));
       if (agentTid) {
         // Technician side: the reporter, what happened, the number. No iPop copy of the ticket to fetch.
         view.title = x.title;
         view.who = x.who;
         view.chips = [x.number && { t: x.number }, x.legacy && { t: x.legacy }].filter(Boolean);
-        const c = chat && chatOf(x.sentence);
+        const c = isChat && chatOf(x.sentence);
         view.body = `<div class="tk">${c ? tkChat(x.who?.name || c.from, false, N.at, c.text) : tkEvent(N.eventType, x.sentence)}</div>`;
         ticketReply(agentTid);
         view.src = { kind: 'ticket', t: null, x, c };
         view.fa = { idesk: openIdesk(null).run };
-        const replyFirst = chat || /^Reopened/.test(x.sentence);
+        const replyFirst = isChat || /^Reopened/.test(x.sentence);
         const open = { ...openIdesk(null), cls: replyFirst ? '' : 'p' };
         const reply = { label: IC('reply') + 'Reply', cls: replyFirst ? 'p' : '', reply: true };
         view.tools = replyFirst ? [reply, open, readAll] : [open, reply, readAll];
@@ -158,7 +160,7 @@
       view.chips = [t.ticketNumber && { t: '#' + t.ticketNumber }, t.priority && { t: human(t.priority) },
         t.visit && { t: 'Visit ' + new Date(t.visit.start).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }].filter(Boolean);
       const chats = msgs.slice(-3).map(y => tkChat(y.mine ? (ME || 'You') : y.sender, y.mine, y.createdAt, y.content)).join('');
-      const sentence = chat ? '' : x.sentence;
+      const sentence = isChat ? '' : x.sentence;
       view.body = `<div class="tk">${tkProg(tkStep(t.status))}${tkEvent(N.eventType, sentence)}`
         + (chats ? `<div class="tk-chats">${chats}</div>` : !sentence ? `<p class="txt sel">${esc(t.description || x.sentence)}</p>` : '')
         + `</div>`;
@@ -170,7 +172,7 @@
       view.src = { kind: 'ticket', t, msgs, x, confirm: !!confirm };
       view.fa = { idesk: openIdesk(url).run, confirm: openIdesk(url).run };
       view.tools = confirm ? [confirm, ...reply, { ...openIdesk(url), label: IC('arrow-up-right') + 'Open' }, readAll]
-        : chat && view.reply ? [{ ...reply[0], cls: 'p' }, openIdesk(url), readAll]
+        : isChat && view.reply ? [{ ...reply[0], cls: 'p' }, openIdesk(url), readAll]
         : [{ ...openIdesk(url), cls: 'p' }, ...reply, readAll];
     }
 
@@ -194,8 +196,8 @@
           // Where: Location ("SJA Hall · Kalosi", "Ruang Rapat Lt. 2"). MeetingDto.RoomName is the LiveKit room id, never shown.
           src.location && { t: src.location },
           src.attendees?.length && { t: `${src.attendees.length} people` }].filter(Boolean);
-        const notes = mt?.description || mt?.agenda || ev?.notes;
-        view.body = `<p class="txt sel">${esc(notes || N.body)}</p>`;
+        const about = mt?.description || mt?.agenda || ev?.notes;
+        view.body = `<p class="txt sel">${esc(about || N.body)}</p>`;
         view.who = src.ownerName || mt?.organizerName ? { name: src.ownerName || mt.organizerName, sub: 'Organizer' } : null;
       }
       const key = joinKey || mt?.roomKey || ev?.roomKey;

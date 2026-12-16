@@ -26,10 +26,10 @@
   // v5: the next message of the same conversation redraws the window; what the person was typing (and attached,
   // and where the keyboard was) stays until it is sent or Esc clears it.
   const threadOf = n => n ? (n.targetUrl || n.id) : null;
-  let keep = null;
+  let kept = null;
   function render(prev) {
     const same = prev && threadOf(prev) === threadOf(N);
-    keep = same && root ? { ed: root.querySelector('.ed')?.innerHTML || '', replying: !!root.firstElementChild?.classList.contains('replying'),
+    kept = same && root ? { ed: root.querySelector('.ed')?.innerHTML || '', replying: !!root.firstElementChild?.classList.contains('replying'),
       att: chipsOf(root), focus: !!document.activeElement?.matches?.('.ed,[data-reply]') } : null;
     if (!same) { fullDraft = ''; fullAtt = ''; }
     // A system notice is iPop's own even when it links elsewhere ("Your EPop history is in iPop Mail" → /mail).
@@ -75,9 +75,9 @@
     const chips = view.chips.length ? `<div class="chips">${view.chips.map(c => `<span class="chip ${c.st ? 'st' : ''}">${esc(c.t)}</span>`).join('')}</div>` : '';
     const reply = view.reply ? replyBox() : '';
     const done = `<div class="done"><span class="ck">${ICON.check}</span><span id="doneText">${esc(view.done)}</span></div>`;
-    const wasReplying = root.firstElementChild?.classList.contains('replying') || !!keep?.replying;
-    const draft = root.querySelector('.ed')?.innerHTML || keep?.ed;
-    const att = chipsOf(root) || keep?.att || '';
+    const wasReplying = root.firstElementChild?.classList.contains('replying') || !!kept?.replying;
+    const draft = root.querySelector('.ed')?.innerHTML || kept?.ed;
+    const att = chipsOf(root) || kept?.att || '';
     // Normal view: a long message is cut with "Read full message" (maximises into the full layout).
     const more = view.more ? `<a class="more-link" data-full role="button" tabindex="0" hidden>${IC('maximize-2')}${esc(view.more === true ? 'Read full message' : view.more)}</a>` : '';
     const card = `<div class="mcard sel"><div class="clip">${view.body}</div>${more}${view.extra || ''}</div>`;
@@ -108,8 +108,8 @@
     if (wasReplying && view.reply) {
       box.classList.add('replying'); const ed = box.querySelector('.ed'); if (ed && draft) ed.innerHTML = draft;
       const q = box.querySelector('.att'); if (q && att) q.innerHTML = att;
-      if (ed && keep?.focus) setTimeout(() => ed.focus(), 0);
-      if (loaded) keep = null;
+      if (ed && kept?.focus) setTimeout(() => ed.focus(), 0);
+      if (loaded) kept = null;
     }
     wire(box);
     if (filesHtml) window.files.wire(box, view.files);
@@ -132,8 +132,8 @@
     const env = { N, view, me: ME, nik: NIK, files: window.files, loaded };
     const draft = fullDraft;
     // Theme / Text size / details loaded redraw the window: uploaded attachments and the keyboard stay.
-    fullAtt = chipsOf(root) || fullAtt || keep?.att || '';
-    const focused = !!document.activeElement?.matches?.('[data-reply]') || !!keep?.focus;
+    fullAtt = chipsOf(root) || fullAtt || kept?.att || '';
+    const focused = !!document.activeElement?.matches?.('[data-reply]') || !!kept?.focus;
     root.innerHTML = `<div class="win full">
       <div class="ttl" data-drag><span class="ic">${appr ? IC('stamp') : modIcon()}</span><b>${esc(name)}</b><small>· ${esc(F.when(N.at))}</small>${F.tierChip(N)}<span class="sp"></span>`
       + `<button class="wc" data-min title="Minimize">${ICON.min}</button><button class="wc" data-max title="Restore"></button><button class="wc x" data-close title="Close">${ICON.x}</button></div>
@@ -148,7 +148,7 @@
     if (draft && inp) { inp.value = draft; inp.dispatchEvent(new Event('input')); }
     const q = box.querySelector('.attq'); if (q && fullAtt) q.innerHTML = fullAtt;
     if (inp && focused) setTimeout(() => inp.focus(), 0);
-    if (loaded) keep = null;
+    if (loaded) kept = null;
     hydrate(box);
     if (loaded && !extrasRun && view.extras) runExtras().then(changed => { if (changed && isMax()) shell(); });
   }
@@ -234,7 +234,9 @@
     btn.classList.add('busy'); btn.disabled = true; inp.disabled = true;
     const ids = [...box.querySelectorAll('.attq span[data-id]')].map(s => s.dataset.id);
     const html = '<p>' + esc(text).replace(/\n/g, '<br/>') + '</p>';
-    const fail = await (view.reply?.rich ? view.send(html, ids) : view.send(text));
+    let fail;
+    try { fail = await (view.reply?.rich ? view.send(html, ids) : view.send(text)); }
+    catch { fail = "Couldn't send the reply. Try again."; }
     btn.classList.remove('busy'); inp.disabled = false;
     if (fail) { btn.disabled = false; failSnack(fail); inp.focus(); return; }
     inp.value = ''; fullDraft = ''; fullAtt = ''; btn.disabled = true;
@@ -584,8 +586,12 @@
     if (!text) { ed.focus(); return; }
     btn.disabled = true; btn.textContent = 'Sending…'; err.hidden = true;
     const ids = [...box.querySelectorAll('.att span[data-id]')].map(s => s.dataset.id);
-    const fail = await (view.reply.rich ? view.send(clean(ed), ids) : view.send(text));
-    btn.disabled = false; btn.textContent = 'Send';
+    // A thrown error (bug, lost bridge) must never leave the button stuck at "Sending…".
+    let fail;
+    try { fail = await (view.reply.rich ? view.send(clean(ed), ids) : view.send(text)); }
+    catch { fail = "Couldn't send the reply. Try again."; }
+    btn.disabled = false; btn.innerHTML = IC('send') + 'Send';
+    if (fail) snack(fail);
     if (fail) { err.textContent = fail; err.hidden = false; size(); return; }
     finish(view.done, 'reply');
   }

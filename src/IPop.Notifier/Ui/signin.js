@@ -107,11 +107,11 @@
   });
   $('#f').onsubmit = e => {
     e.preventDefault();
-    const nik = $('#nik').value.trim(), pw = $('#pw').value;
+    const nik = $('#nik').value.trim(), password = $('#pw').value;
     if (!nik) return $('#nik').focus();
-    if (!pw) return $('#pw').focus();
+    if (!password) return $('#pw').focus();
     setErr(''); $('#go').disabled = true; $('#go').textContent = 'Signing in…';
-    app.post({ type: 'signIn', nik, password: pw, server: $('#server').value.trim(), autostart: $('#auto').classList.contains('on') });
+    app.post({ type: 'signIn', nik, password, server: $('#server').value.trim(), autostart: $('#auto').classList.contains('on') });
   };
   app.ready();
 })();

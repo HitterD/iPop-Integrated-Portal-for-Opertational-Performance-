@@ -26,7 +26,7 @@
 
   // v5: loading, failed, stale and empty states each say what happened and offer a way forward.
   const hhmm = d => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(':', '.');
-  const retryBtn = (label = 'Retry') => `<button class="dbtn" data-retry>${IC('refresh-cw')}<span>${label}</span></button>`;
+  const retryBtn = (text = 'Retry') => `<button class="dbtn" data-retry>${IC('refresh-cw')}<span>${text}</span></button>`;
   let goodAt = null, goodQ = null;
   $('#devs').innerHTML = `<div class="dload" aria-busy="true" aria-label="Loading computers">${Array.from({ length: 6 }, () => `<div class="dev"><span class="dsk pc"></span><span class="m"><span class="dsk" style="width:58%"></span><span class="dsk" style="width:82%"></span></span></div>`).join('')}</div>`;
   $('#cnt').textContent = 'Loading computers…';
