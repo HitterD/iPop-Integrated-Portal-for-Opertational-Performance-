@@ -119,7 +119,7 @@
             <CalendarMeetingLegend />
             <div class="cal-sources">
                 <div class="cal-rail-title cal-src-head">
-                    <button type="button" class="cal-src-toggle" aria-expanded="@(Host.sourcesOpen ? "true" : "false")" @onclick="Host.CbAsync(Host.ToggleSourcesOpenAsync)"><i data-lucide="@(Host.sourcesOpen ? "chevron-down" : "chevron-right")"></i> Show on my calendar</button>
+                    <button type="button" class="cal-src-toggle" aria-expanded="@(Host.sourcesOpen ? "true" : "false")" @onclick="Host.CbAsync(Host.ToggleSourcesOpenAsync)"><i data-lucide="@(Host.sourcesOpen ? "chevron-down" : "chevron-right")"></i> <span>Show on my calendar</span>@if (!Host.sourcesOpen && Host.ConnectedNeedsReconnect) { <span class="cal-recon-dot" title="A connected calendar needs reconnecting" aria-label="A connected calendar needs reconnecting"></span> }</button>
                     @if (Host.hidden.Count > 0) { <button type="button" class="cal-src-all" @onclick="Host.CbAsync(Host.ShowAllSourcesAsync)">Show all</button> }
                 </div>
                 @if (Host.sourcesOpen)
@@ -137,6 +137,26 @@
                             @if (!on) { <span class="cal-source-count hidden-tag">Hidden</span> }
                             else if (count > 0) { <span class="cal-source-count">@count</span> }
                         </label>
+                    }
+                    @if (Host.managing is null && Host.connected.Count > 0)
+                    {
+                        @* #110 s7: one toggle per picked calendar of a connected account, in the source colour with an M/G badge. *@
+                        <div class="cal-conn-title">Connected</div>
+                        @foreach (var c in Host.connected)
+                        {
+                            var row = c;
+                            var on = !Host.hidden.Contains(row.Key);
+                            var count = on && !row.Reconnect ? Host.ExtCount(row.Key) : 0;
+                            <label class="cal-source src-ext-@row.Provider @(on ? "" : "off")">
+                                <input type="checkbox" checked="@on" aria-label="Show @row.Label" @onchange="Host.CbAsync<ChangeEventArgs>(_ => Host.ToggleSourceAsync(row.Key))" />
+                                <span class="cal-check" aria-hidden="true">@if (on) { <i data-lucide="check"></i> }</span>
+                                <span class="cal-xs" aria-hidden="true">@row.Letter</span>
+                                <span class="cal-source-name">@row.Label</span>
+                                @if (row.Reconnect) { <button type="button" class="cal-recon" @onclick="Host.Cb(() => Host.OpenSettings())" @onclick:preventDefault="true">Reconnect</button> }
+                                else if (!on) { <span class="cal-source-count hidden-tag">Hidden</span> }
+                                else if (count > 0) { <span class="cal-source-count">@count</span> }
+                            </label>
+                        }
                     }
                 }
             </div>

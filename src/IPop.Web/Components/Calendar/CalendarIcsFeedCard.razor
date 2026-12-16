@@ -1,0 +1,147 @@
+@using System.Net.Http.Json
+@using IPop.Web.Models
+@using IPop.Web.Services
+@inject AuthState Auth
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+@inject IJSRuntime JS
+
+@* #110 s9 — Calendar feed (ICS · LAN only): a private address for Outlook Classic / MDaemon WorldClient inside the office
+   network. The full address is shown only right after Create/Regenerate (the server keeps only a hash); later a masked
+   preview. Busy only (default) or Details; Private events and events from connected calendars are never included. *@
+<div class="cs-group feed">
+    <div class="cs-row">
+        <span class="cs-gi" aria-hidden="true"><i data-lucide="rss"></i></span>
+        <span class="cs-t"><b>Calendar feed (ICS)<span class="lan">Internal URL</span></b><small>For Outlook Classic or MDaemon WorldClient. Internal network URL (ipop.santos.co.id) · Anyone with this secret link can read it; revoke or regenerate if leaked.</small></span>
+    </div>
+    <div class="feed-body">
+        @if (status is null)
+        {
+            <small class="cs-hint">@(failed ? "Couldn't load the calendar feed." : "Loading…")</small>
+        }
+        else if (!status.Exists)
+        {
+            <div class="acct-acts"><button type="button" class="cal-btn" disabled="@busy" @onclick="CreateAsync"><i data-lucide="link"></i> Create feed address</button></div>
+            <small class="cs-hint">Private events and events from connected calendars are never included.</small>
+        }
+        else
+        {
+            <div class="urlbox">
+                @if (fullUrl is not null)
+                {
+                    <input class="urlbox-in" readonly value="@fullUrl" aria-label="Calendar feed address" @onfocus="SelectUrlAsync" id="cal-ics-url" />
+                    <button type="button" class="cal-btn" @onclick="CopyAsync"><i data-lucide="copy"></i> Copy URL</button>
+                }
+                else
+                {
+                    <span title="The full address is shown once. Regenerate to get a new one.">@status.MaskedUrl</span>
+                    <button type="button" class="cal-btn" title="The full address is shown once; Regenerate makes a new one" @onclick="RegenerateAsync"><i data-lucide="copy"></i> Copy URL</button>
+                }
+            </div>
+            @if (fullUrl is not null) { <small class="cs-hint feed-once"><i data-lucide="info" aria-hidden="true"></i>Copy it now: iPop shows the full address only once.</small> }
+            <div class="xvis">Include
+                <div class="cal-seg sm" role="group" aria-label="Include">
+                    <button type="button" class="cal-seg-item @(!status.IncludeDetails ? "on" : "")" aria-pressed="@(!status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(false)">Busy only</button>
+                    <button type="button" class="cal-seg-item @(status.IncludeDetails ? "on" : "")" aria-pressed="@(status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(true)">Details</button>
+                </div>
+            </div>
+            <small class="cs-hint">Private events and events from connected calendars are never included.</small>
+            <div class="feed-meta">@(status.LastFetchedAt is { } lf ? $"Last fetched {Fetched(lf)}" : "Not fetched yet")
+                <div class="acct-acts">
+                    <button type="button" class="cal-btn" disabled="@busy" @onclick="RegenerateAsync"><i data-lucide="refresh-ccw"></i> Regenerate</button>
+                    <button type="button" class="cal-btn dangerghost" disabled="@busy" @onclick="RevokeAsync">Revoke</button>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private IcsFeedStatus? status;
+    private string? fullUrl;
+    private bool busy, failed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { status = await Auth.GetAsync<IcsFeedStatus>("/api/calendar/external/ics"); failed = status is null; }
+        catch { failed = true; }
+    }
+
+    private static string Fetched(DateTime utc)
+    {
+        var local = utc.ToLocalTime();
+        return local.Date == DateTime.Today ? $"{local:HH:mm} today" : local.ToString("d MMM HH:mm");
+    }
+
+    private async Task CreateAsync()
+    {
+        busy = true;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/calendar/external/ics");
+            if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<IcsFeedCreated>() is not { } made)
+            { Toasts.Show("Couldn't create the feed address. Try again.", ToastKind.Error); return; }
+            fullUrl = made.Url;
+            status = new IcsFeedStatus(true, made.IncludeDetails, null, DateTime.UtcNow, made.MaskedUrl);
+        }
+        catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
+        finally { busy = false; }
+    }
+
+    private async Task RegenerateAsync()
+    {
+        if (!await Confirm.AskAsync("Make a new feed address?", "The current address stops working. Calendars subscribed to it need the new one.", "Regenerate", danger: false)) return;
+        await CreateAsync();
+    }
+
+    private async Task RevokeAsync()
+    {
+        if (!await Confirm.AskAsync("Turn off the calendar feed?", "The address stops working at once. You can make a new one later.", "Revoke")) return;
+        busy = true;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Delete, "/api/calendar/external/ics");
+            if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't revoke. Try again.", ToastKind.Error); return; }
+            status = new IcsFeedStatus(false, false, null, null, null);
+            fullUrl = null;
+            Toasts.Show("Calendar feed turned off", ToastKind.Success);
+        }
+        catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
+        finally { busy = false; }
+    }
+
+    private async Task SetDetailsAsync(bool details)
+    {
+        if (status is null || status.IncludeDetails == details) return;
+        busy = true;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Patch, "/api/calendar/external/ics", new { includeDetails = details });
+            if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't save. Try again.", ToastKind.Error); return; }
+            status = status with { IncludeDetails = details };
+            Toasts.Show(details ? "The feed shows titles and places" : "The feed shows Busy only", ToastKind.Success);
+        }
+        catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
+        finally { busy = false; }
+    }
+
+    private async Task CopyAsync()
+    {
+        if (fullUrl is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", fullUrl);
+            Toasts.Show("Feed address copied", ToastKind.Success);
+        }
+        catch
+        {
+            await SelectUrlAsync();
+            Toasts.Show("Press Ctrl+C to copy the selected address.", ToastKind.Info);
+        }
+    }
+
+    private async Task SelectUrlAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipop.calendar.selectText", "cal-ics-url"); } catch { }
+    }
+}

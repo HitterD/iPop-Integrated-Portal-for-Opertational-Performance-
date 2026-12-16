@@ -1,0 +1,104 @@
+/* #110 — Connected calendars (approved mockup ipop-calendar-109 s6–s10): MDaemon / Google source colours and M/G badges on
+   chips, cards, the rail's CONNECTED group and the read-only detail; Settings › Connected calendars and the ICS feed card.
+   Loaded after calendar-settings.css; calendar.css (799 lines) stays untouched. */
+
+.src-ext-mdaemon { --src: #ae3ec9; }
+.src-ext-google { --src: #5c940d; }
+:root[data-theme="dark"] .src-ext-mdaemon { --src: #da77f2; }
+:root[data-theme="dark"] .src-ext-google { --src: #94d82d; }
+
+/* Source letter badge: M (MDaemon) / G (Google) */
+.cal-xs { display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 4px; background: var(--src, var(--accent)); color: #fff; font-size: 8.5px; font-weight: 800; line-height: 1; flex: none; font-style: normal; }
+:root[data-theme="dark"] .cal-xs { color: #111; }
+.cal-xs.big { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
+.cal-xs.lg { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; }
+.cal-event-title .cal-xs, .cal-chip .cal-xs, .cal-agenda-item > .cal-xs { margin-right: 4px; }
+.m-calendar-event-copy small .cal-xs { width: 14px; height: 14px; font-size: 9px; margin-right: 4px; vertical-align: -2px; }
+
+/* Rail: CONNECTED group inside "Show on my calendar" */
+.cal-conn-title { margin: 10px 0 2px; padding: 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.cal-source .cal-xs { margin-right: 2px; }
+.cal-recon { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 11px; font-weight: 650; color: var(--warn-ink, #b25e00); cursor: pointer; }
+.cal-recon::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn, #f08c00); }
+.cal-recon:hover { text-decoration: underline; }
+.cal-recon-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--warn, #f08c00); vertical-align: 1px; }
+
+/* Detail drawer: read-only header, note and Visibility */
+.cal-ext-ro { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cal-ext-ro b { font-size: 13px; font-weight: 650; color: var(--ink); }
+.cal-ro { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--fill); color: var(--ink-2); font-size: 10.5px; font-weight: 700; }
+.cal-ext-note { display: flex; gap: 8px; margin: 10px 0 8px; padding: 9px 11px; border-radius: 11px; background: color-mix(in srgb, var(--fill) 60%, var(--surface)); color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.cal-ext-note svg.lucide { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--ink-3); }
+.cal-ext-vis { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.cal-ext-vis svg.lucide { width: 15px; height: 15px; color: var(--ink-3); }
+.cal-ext-vis .cal-seg { margin-left: auto; }
+.cal-ext-vis-hint { display: block; margin: 4px 0 6px 23px; font-size: 11.5px; color: var(--ink-3); }
+
+/* Settings › Connected calendars */
+.cs-conn .acct { border-top: 1px solid var(--line-soft); }
+.cs-conn .cs-group > .acct:first-child { border-top: 0; }
+.cs-conn .acct .cs-row { border-top: 0; }
+.acct-sub { display: grid; gap: 6px; padding: 0 12px 10px 53px; }
+.acct-sub .ck { position: relative; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.acct-sub .ck input[type="checkbox"] { position: absolute; opacity: 0; width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.acct-sub .ck .cal-check { width: 15px; height: 15px; }
+.acct-sub .ck input:checked + .cal-check { background: var(--src); }
+.acct-sub .ck input:focus-visible + .cal-check { outline: 2px solid var(--accent); outline-offset: 1px; }
+.acct-sub .ck.dis { opacity: .5; cursor: default; }
+.acct-sub .ck small { margin-left: auto; font-size: 11.5px; color: var(--ink-3); }
+.acct-sub .acct-priv { margin-top: 4px; cursor: default; }
+.acct-sub .acct-priv .cs-t { display: grid; gap: 1px; }
+.acct-sub .acct-priv .cs-t b { font-size: 12.5px; }
+.acct-sub .acct-priv .cs-t small { margin-left: 0; }
+.acct-sub .acct-priv .cs-switch { margin-left: auto; flex: none; }
+.acct-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.acct-acts.end { justify-content: flex-end; }
+.acct-acts .cal-btn { height: 30px; font-size: 12.5px; }
+.cal-btn.dangerghost { border-color: transparent; background: none; color: var(--danger, #e03131); }
+.cal-btn.dangerghost:hover:not(:disabled) { background: color-mix(in srgb, var(--danger, #e03131) 10%, transparent); }
+.st-ok, .st-warn { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; font-weight: 600; color: var(--success, #2f9e44); }
+.st-ok::before, .st-warn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.st-warn { color: var(--warn-ink, #b25e00); }
+.st-bad { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn-ink, #b25e00); font-size: 11.5px; font-weight: 650; }
+.st-bad svg.lucide { width: 13px; height: 13px; }
+.xwarn { display: flex; gap: 8px; margin: 0 12px 10px 53px; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--ink-2); font-size: 12px; line-height: 1.4; }
+.xwarn svg.lucide { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--warn, #f08c00); }
+.conn-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.conn-add .cal-btn { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
+.conn-add .cal-btn[aria-disabled="true"] { opacity: .55; }
+.conn-hint { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.conn-hint svg.lucide { width: 13px; height: 13px; }
+
+/* Connect MDaemon form */
+.cs-form-body { display: grid; gap: 12px; padding: 12px; }
+.cs-fld { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.cs-fld small { font-weight: 400; color: var(--ink-3); font-size: 11.5px; line-height: 1.4; }
+.cs-in { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 400; }
+.cs-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cs-in[readonly] { background: color-mix(in srgb, var(--fill) 50%, var(--surface)); color: var(--ink-2); }
+.cs-form-err { display: flex; align-items: center; gap: 6px; color: var(--danger, #e03131); font-size: 12.5px; }
+.cs-form-err svg.lucide { width: 14px; height: 14px; }
+
+/* Calendar feed (ICS · LAN only) */
+.cs-group.feed { margin-top: 12px; }
+.cs-group.feed .cs-row { align-items: flex-start; border-top: 0; }
+.cs-gi { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 9px; background: var(--fill); color: var(--ink-2); }
+.cs-gi svg.lucide { width: 16px; height: 16px; }
+.lan { margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: var(--info-soft); color: var(--info, #1c7ed6); font-size: 10.5px; font-weight: 700; }
+.feed-body { display: grid; gap: 8px; padding: 0 12px 12px; }
+.urlbox { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px 0 10px; border: 1px solid var(--line); border-radius: 9px; background: color-mix(in srgb, var(--fill) 40%, var(--surface)); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--ink-2); }
+.urlbox > span, .urlbox-in { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.urlbox-in { height: 28px; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
+.urlbox .cal-btn { height: 24px; padding: 0 9px; font-family: inherit; font-size: 12px; }
+.feed-body .xvis { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); }
+.feed-body .cs-hint { margin: 0; }
+.feed-once { display: flex; align-items: center; gap: 6px; color: var(--warn-ink, #b25e00) !important; }
+.feed-once svg.lucide { width: 13px; height: 13px; }
+.feed-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.feed-meta .acct-acts { margin-left: auto; padding: 0; }
+
+@media (max-width: 760px) {
+  .acct-sub { padding-left: 12px; }
+  .xwarn { margin-left: 12px; }
+  .feed-meta .acct-acts { margin-left: 0; }
+}

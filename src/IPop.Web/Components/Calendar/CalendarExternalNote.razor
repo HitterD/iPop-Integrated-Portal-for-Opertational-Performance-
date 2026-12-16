@@ -1,0 +1,46 @@
+@* #110 s6/s8: an event imported from MDaemon or Google is read-only in iPop. Header "MDaemon · Calendar · Read-only",
+   a note on where to change it, and the one thing the owner may pick here: Private | Normal. No Edit or Delete. *@
+
+@if (Header)
+{
+    <div class="cal-ext-ro src-@SourceClass">
+        <span class="cal-xs big" aria-hidden="true">@Letter</span>
+        <b>@Label</b>
+        <span class="cal-ro">Read-only</span>
+    </div>
+}
+else
+{
+    <div class="cal-ext-note" role="note"><i data-lucide="info" aria-hidden="true"></i><span>From @Provider · Read-only. Change it in @Provider; iPop updates on the next sync.</span></div>
+    @if (CanSetPrivacy)
+    {
+        <div class="cal-ext-vis">
+            <i data-lucide="lock" aria-hidden="true"></i><span>Visibility</span>
+            <div class="cal-seg sm" role="group" aria-label="Visibility">
+                <button type="button" class="cal-seg-item @(IsPrivate ? "on" : "")" aria-pressed="@(IsPrivate ? "true" : "false")" @onclick="() => OnVisibility.InvokeAsync(PrivateValue)">Private</button>
+                <button type="button" class="cal-seg-item @(!IsPrivate ? "on" : "")" aria-pressed="@(!IsPrivate ? "true" : "false")" @onclick="() => OnVisibility.InvokeAsync(NormalValue)">Normal</button>
+            </div>
+        </div>
+        <small class="cal-ext-vis-hint">@(IsPrivate ? "Others see Busy, without the title." : "Others see what your sharing settings allow.")</small>
+    }
+}
+
+@code {
+    public const string PrivateValue = "private";
+    public const string NormalValue = "busy";
+
+    /// "mdaemon" | "google" (the event's Source).
+    [Parameter, EditorRequired] public string Source { get; set; } = "";
+    /// "MDaemon · Calendar".
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string Visibility { get; set; } = NormalValue;
+    [Parameter] public bool CanSetPrivacy { get; set; }
+    /// True = the header line above the title; false = the note and the Visibility switch.
+    [Parameter] public bool Header { get; set; }
+    [Parameter] public EventCallback<string> OnVisibility { get; set; }
+
+    private bool IsPrivate => Visibility == PrivateValue;
+    private string Provider => Source == "google" ? "Google" : "MDaemon";
+    private string Letter => Source == "google" ? "G" : "M";
+    private string SourceClass => Source == "google" ? "ext-google" : "ext-mdaemon";
+}

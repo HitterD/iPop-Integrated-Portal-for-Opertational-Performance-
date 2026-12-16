@@ -104,12 +104,9 @@ public static partial class CalendarEndpoints
                 if (sActed is { } seriesActor) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, seriesLog, sOwner, seriesActor, "changed", changed.Title, ct);
                 return Results.Ok(await LoadDetailAsync(db, firstId, userId.Value, ct));
             }
-            if (await ExternalOwnerAsync(db, id, ct) is { } ext)
+            if (await SetExternalVisibilityAsync(db, id, userId.Value, req.Visibility, ct) is { } extResult)
             {
-                // Booked in iDesk: times and details come from there; only Normal/Private is the owner's to pick.
-                if (ext != userId.Value) return Error(SaveResult.Forbidden);
-                if (!CalendarVisibility.IsEventLevel(req.Visibility)) return Error(SaveResult.External);
-                await db.CalendarEvents.Where(e => e.Id == id).ExecuteUpdateAsync(s => s.SetProperty(e => e.Visibility, req.Visibility!), ct);
+                if (extResult != SaveResult.Ok) return Error(extResult);
                 await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, [userId.Value], ct);
                 return Results.Ok(await LoadDetailAsync(db, id, userId.Value, ct));
             }
@@ -189,7 +186,7 @@ public static partial class CalendarEndpoints
         var items = await IPop.Infrastructure.Calendar.CalendarFeedService.BuildAsync(db, userId, from, to,
             new IPop.Application.Calendar.CalendarFeedAccess(access.Projects, access.Mail, access.Chat, access.News, access.Tickets, access.Notes), ct);
         return items.Select(i => new CalendarFeedItem(i.Id, i.Source, i.Kind, i.Title, i.StartAt, i.EndAt, i.AllDay,
-            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey)).ToList();
+            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey, i.ExtKey)).ToList();
     }
 
     // ── Event CRUD ────────────────────────────────────────────────────────────
@@ -206,7 +203,18 @@ public static partial class CalendarEndpoints
         public DateOnly? Date { get; set; }
     }
 
-    /// The owner of an event mirrored from another system (iDesk), or null for events made in iPop.
+    /// A mirrored event (iDesk, MDaemon, Google): times and details come from the other system; only Normal/Private
+    /// is the owner's to pick. Null = not a mirrored event (the normal update runs).
+    public static async Task<SaveResult?> SetExternalVisibilityAsync(IPopDbContext db, Guid id, Guid userId, string? visibility, CancellationToken ct)
+    {
+        if (await ExternalOwnerAsync(db, id, ct) is not { } owner) return null;
+        if (owner != userId) return SaveResult.Forbidden;
+        if (!CalendarVisibility.IsEventLevel(visibility)) return SaveResult.External;
+        await db.CalendarEvents.Where(e => e.Id == id).ExecuteUpdateAsync(s => s.SetProperty(e => e.Visibility, visibility!), ct);
+        return SaveResult.Ok;
+    }
+
+    /// The owner of an event mirrored from another system (iDesk, MDaemon, Google), or null for events made in iPop.
     private static Task<Guid?> ExternalOwnerAsync(IPopDbContext db, Guid id, CancellationToken ct) =>
         db.CalendarEvents.AsNoTracking().Where(e => e.Id == id && e.Source != null).Select(e => (Guid?)e.OwnerId).FirstOrDefaultAsync(ct);
 
@@ -228,7 +236,7 @@ public static partial class CalendarEndpoints
         SaveResult.InvalidTitle => Results.Json(new { code = "invalid_title", message = "Title is required (max 200 characters)." }, statusCode: 422),
         SaveResult.InvalidRange => Results.Json(new { code = "invalid_range", message = "End must be after start." }, statusCode: 422),
         SaveResult.Cancelled => Results.Json(new { code = "cancelled", message = "This meeting was cancelled." }, statusCode: 409),
-        SaveResult.External => Results.Json(new { code = "external", message = "This was booked in iDesk. Change or cancel it there." }, statusCode: 409),
+        SaveResult.External => Results.Json(new { code = "external", message = "This comes from another calendar (iDesk, MDaemon or Google). Change or cancel it there." }, statusCode: 409),
         SaveResult.RoomBooked => Results.Json(new { code = "room_booked", message = "That meeting room is already booked at this time." }, statusCode: 409),
         SaveResult.NothingToSave => Results.Json(new { code = "nothing_to_save", message = "Every date is skipped. Keep at least one." }, statusCode: 400),
         SaveResult.InvalidKind => MeetingKindRules.KindError(MeetingKindRules.KindResult.InvalidKind),
@@ -355,6 +363,7 @@ public static partial class CalendarEndpoints
         var ev = await db.CalendarEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (ev is null) return (SaveResult.NotFound, null, []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, null, []);
+        if (ev.Source is not null) return (SaveResult.External, null, []);   // mirrored: details come from the other system
         var (r, title, start, end) = Normalize(req);
         if (r != SaveResult.Ok) return (r, null, []);
         if (CheckKind(req) is var kr && kr != SaveResult.Ok) return (kr, null, []);
@@ -436,6 +445,7 @@ public static partial class CalendarEndpoints
         var ev = await db.CalendarEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (ev is null) return (SaveResult.NotFound, "", []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, "", []);
+        if (ev.Source is not null) return (SaveResult.External, "", []);
         IReadOnlyList<Guid> attendees = [];
         if (ev.MeetingId is { } meetingId)
         {
@@ -549,10 +559,14 @@ public static partial class CalendarEndpoints
         var names = await db.Users.AsNoTracking().Where(u => nameIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => new { u.Name, u.Nik }, ct);
         string? NameOf(Guid? id) => id is { } x ? names.GetValueOrDefault(x)?.Name : null;
         var canEdit = ev.Source is null && (ev.OwnerId == viewerId || (delegateFor == ev.OwnerId && DelegateLevel.CanEdit(delegateLevel)));
-        var external = ev.Source is null ? null : new ExternalDto(ev.Source, IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(ev.ExternalUrl),
-            IPop.Infrastructure.Tickets.IdeskCalendarSync.People(ev.ExternalPeople)
-                .Select(p => new ExternalPersonDto(p.Name, p.UserId, p.Booker, p.UserId == viewerId)).ToList(),
-            ev.OwnerId == viewerId);
+        var external = ev.Source is null ? null
+            : CalendarSources.IsConnected(ev.Source)
+                ? new ExternalDto(ev.Source, null, [], ev.OwnerId == viewerId,
+                    $"{ExternalCalendarProviders.Label(ev.Source)} · {ev.ExternalCalendarName ?? "Calendar"}")
+                : new ExternalDto(ev.Source, IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(ev.ExternalUrl),
+                    IPop.Infrastructure.Tickets.IdeskCalendarSync.People(ev.ExternalPeople)
+                        .Select(p => new ExternalPersonDto(p.Name, p.UserId, p.Booker, p.UserId == viewerId)).ToList(),
+                    ev.OwnerId == viewerId);
         return new CalendarEventDetailDto(ev.Id, ev.Title, ev.StartAt, ev.EndAt, ev.AllDay, ev.Location, ev.Link, ev.Notes,
             ev.ReminderMinutes, ev.RoomId, roomName, ev.MeetingId, status, NameOf(ev.OwnerId) ?? "", canEdit, people, visibility,
             names.GetValueOrDefault(ev.OwnerId)?.Nik, NameOf(ev.CreatedById), NameOf(sentById), NameOf(ev.UpdatedById), delegateLevel,
@@ -581,7 +595,7 @@ public static partial class CalendarEndpoints
     /// Kind = sub-type for icon/colour. Url = where clicking goes (null → open the event drawer).
     public record CalendarFeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null);
+        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null);
     /// Kind (v3 §1): voice | room | inperson, or null = infer from the place (a personal event stays personal).
     public record SaveEventRequest(string? Title, DateTime StartAt, DateTime EndAt, bool AllDay = false, string? Location = null,
         string? Link = null, string? Notes = null, int? ReminderMinutes = null, IReadOnlyList<Guid>? AttendeeIds = null,
@@ -610,6 +624,7 @@ public static partial class CalendarEndpoints
         ExternalDto? External = null, string? MeetingKind = null, string? RoomKey = null);
     /// An entry mirrored from iDesk: where to manage it and who is in it (names; user id when they use iPop).
     /// CanSetPrivacy = the owner may still switch it between Normal and Private.
-    public record ExternalDto(string Source, string? Url, IReadOnlyList<ExternalPersonDto> People, bool CanSetPrivacy);
+    /// Label: "MDaemon · Calendar" / "Google · Personal" for connected calendars (#110), null for iDesk.
+    public record ExternalDto(string Source, string? Url, IReadOnlyList<ExternalPersonDto> People, bool CanSetPrivacy, string? Label = null);
     public record ExternalPersonDto(string Name, Guid? UserId, bool Booker, bool Me);
 }

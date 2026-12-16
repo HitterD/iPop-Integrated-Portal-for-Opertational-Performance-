@@ -115,6 +115,7 @@ public partial class Calendar
         await LoadDisplayAsync(applyView: false);
         await LoadSharingAsync();
         await LoadManagedAsync();
+        await LoadConnectedAsync();
     }
 
     internal async Task OpenFromQueryAsync()

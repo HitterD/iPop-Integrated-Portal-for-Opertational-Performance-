@@ -201,4 +201,10 @@
     const body = l.closest('.cs-body');
     if (body && !l._followScroll) { l._followScroll = true; body.addEventListener('scroll', place, { passive: true }); }
   };
+
+  // #110: the ICS feed address, shown once — select it so Ctrl+C works where the Clipboard API is unavailable.
+  cal.selectText = function (id) {
+    const el = document.getElementById(id);
+    if (el && el.select) { el.focus(); el.select(); }
+  };
 })();

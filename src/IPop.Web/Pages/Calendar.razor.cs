@@ -24,7 +24,7 @@ public partial class Calendar
     // ── Client-side mirrors of the API records (Web does not reference IPop.Api) ──
     public record FeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null)
+        string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null)
     {
         /// Timed items are shown in local time; all-day items are calendar dates (stored as UTC midnight).
         public DateTime Start => AllDay ? StartAt.Date : StartAt.ToLocalTime();
@@ -38,7 +38,8 @@ public partial class Calendar
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
         ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null);
     /// Booked in iDesk (Zoom or an ICT visit): read-only here; Url manages it there. People by name only.
-    public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy);
+    /// Label: "MDaemon · Calendar" for connected calendars (#110), null for iDesk.
+    public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy, string? Label = null);
     public record ExternalPerson(string Name, Guid? UserId, bool Booker, bool Me);
 
     internal sealed record SourceDef(string Key, string Label, string Icon);
@@ -103,7 +104,7 @@ public partial class Calendar
         if (DateTime.TryParseExact(DateQuery, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) anchor = d.Date;
         miniMonth = new(anchor.Year, anchor.Month, 1);
         await LoadPrefsAsync();
-        await Task.WhenAll(LoadSharingAsync(), LoadManagedAsync(), LoadIntroAsync(), LoadPersonAsync());
+        await Task.WhenAll(LoadSharingAsync(), LoadManagedAsync(), LoadIntroAsync(), LoadPersonAsync(), LoadConnectedAsync());
         if (PLinks.Nik(ManageQuery) is { } mq && managed.FirstOrDefault(m => m.Nik == mq) is { } mc) managing = mc;
         await LoadAsync();
         // Now line and "Awaiting reply" drift with the clock; refresh every minute.
@@ -159,6 +160,7 @@ public partial class Calendar
     internal async Task ApplyAddressQueryAsync()
     {
         await OpenFromQueryAsync();
+        ApplySettingsQuery();
         if (!PersonMode && pendingInvite is { } pi)
         {
             pendingInvite = null; await MeetWithAsync(pi.Nik, pi.Name, pi.Start);
@@ -480,7 +482,7 @@ public partial class Calendar
     /// On someone's calendar page my own items only show (faintly) when "Show my calendar too" is on.
     internal IEnumerable<FeedItem> Visible => PersonMode
         ? (showMineBehind ? items.Where(i => i.Source is "personal" or "meetings" or "chat") : [])
-        : items.Where(i => !hidden.Contains(i.Source));
+        : items.Where(i => !hidden.Contains(i.Source) && (i.ExtKey is null || !hidden.Contains(i.ExtKey)));
 
     internal static bool IsAllDayLike(FeedItem i) => i.AllDay || (i.End - i.Start).TotalHours >= 24;
 
@@ -517,7 +519,7 @@ public partial class Calendar
     }
 
     /// Sources switched off in "Show on my calendar" (the Agenda empty state offers "Show all").
-    internal int HiddenSourceCount => PersonMode ? 0 : Sources.Count(s => hidden.Contains(s.Key));
+    internal int HiddenSourceCount => PersonMode ? 0 : Sources.Count(s => hidden.Contains(s.Key)) + connected.Count(c => hidden.Contains(c.Key));
 
     internal async Task ShowAllSourcesAsync()
     {
