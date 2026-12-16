@@ -3,6 +3,7 @@
 // (ChatMessageRow.razor / MessageBubble.razor). Bug on main: the bar sat 5px off the bubble and was shown by :hover alone, so a
 // cursor on its way from the bubble to a button crossed the gap, :hover dropped and the bar vanished; the reply quote's native
 // title tooltip then covered the bar. Moves are Playwright mouse.move with steps (never dispatchEvent).
+// CHAT_TOOLBAR_ONLY=<text> runs only the cases whose name contains it (stress loops under a CPU burner).
 // CHAT_TOOLBAR_WWW points at another wwwroot (a checkout of main) to prove the suite goes red there; PW_CHROME picks a local Chrome.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -42,6 +43,13 @@ const visibleBars = (page) => page.evaluate(() => [...document.querySelectorAll(
   .filter(t => { const c = getComputedStyle(t); return c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0.05; })
   .map(t => t.closest('.msg').dataset.msgId));
 const barOpacity = (page, id) => page.evaluate(i => { const c = getComputedStyle(document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`)); return c.visibility === 'hidden' || c.display === 'none' ? 0 : +c.opacity; }, id);
+// The fade-in is 120ms. 1s is ~8x that, so a loaded runner passes, but a slowed-down fade-in (e.g. 2s) still turns the suite red.
+const FADE_IN_LIMIT_MS = 1000;
+/** Waits until the bar is fully open (the 120ms fade-in is over). Asserting "never drops" while it is still fading in reads a rising opacity as a drop. */
+const fullyOpen = (page, id) => page.waitForFunction(i => {
+  const bar = document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`), c = getComputedStyle(bar);
+  return c.visibility === 'visible' && +c.opacity === 1 && !bar.getAnimations().some(a => a.playState === 'running');
+}, id, { timeout: FADE_IN_LIMIT_MS, polling: 20 });
 const tipOn = (page) => page.evaluate(() => { const t = document.querySelector('.mi-tip-host'); return t && t.classList.contains('on') ? { text: t.textContent, r: t.getBoundingClientRect().toJSON() } : null; });
 const hit = (page, p) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.act-btn')?.getAttribute('aria-label') || null, p);
 
@@ -56,7 +64,7 @@ async function travel(page, a, b, steps, each) {
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PW_CHROME || undefined });
   const failures = [];
-  const run = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { failures.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n')[0]); } };
+  const run = async (name, fn) => { if (process.env.CHAT_TOOLBAR_ONLY && !name.includes(process.env.CHAT_TOOLBAR_ONLY)) return; try { await fn(); console.log('ok  ', name); } catch (e) { failures.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n')[0]); } };
   const open = async (size, { dark = false, touch = false } = {}) => {
     const ctx = await browser.newContext({ viewport: size, colorScheme: dark ? 'dark' : 'light', ...(touch ? { hasTouch: true, isMobile: true } : {}) });
     const page = await ctx.newPage();
@@ -86,7 +94,9 @@ async function travel(page, a, b, steps, each) {
         for (const [id, what] of [['m1', 'incoming'], ['m2', 'sent'], ['m3', 'reply'], ['m4', 'photo'], ['m5', 'sent 2']]) {
           await page.locator(bubble(id)).scrollIntoViewIfNeeded();
           const b = await box(page, bubble(id)); const from = mid(b);
-          await page.mouse.move(from.x, from.y, { steps: 4 }); await wait(page, 80);
+          await page.mouse.move(from.x, from.y, { steps: 4 });
+          // No fixed sleep: wait for the end of the fade-in, then the walk starts from a bar that is fully open.
+          await fullyOpen(page, id).catch(() => { throw new Error(`${what}: toolbar not fully open ${FADE_IN_LIMIT_MS}ms after hover, the fade-in should take 120ms (${JSON.stringify(b)})`); });
           assert.deepEqual(await visibleBars(page), [id], `${what}: toolbar not shown on hover (${JSON.stringify(b)})`);
           const target = mid(await box(page, replyBtn(id)));
           // 40 events over the whole path, ~1.5px apart: the 5/6px gap is crossed by at least three of them.
@@ -132,9 +142,11 @@ async function travel(page, a, b, steps, each) {
   await run('leaving: the bar stays ~300ms, then fades; coming back inside that window keeps it', async () => {
     const { ctx, page } = await open({ width: 1366, height: 768 });
     await page.evaluate(() => {
+      // Polled with setTimeout, not rAF: while only the opacity transition runs, headless Chromium can skip frames for 300-400ms,
+      // so an rAF poll saw the bar gone 650-780ms after leaving although it was already below 5% at ~360ms.
       const el = document.querySelector('[data-msg-id="m1"]'), bar = el.querySelector('.v6-msg-tools');
       window.__leave = null; window.__gone = null;
-      el.addEventListener('mouseleave', () => { window.__leave = performance.now(); window.__gone = null; (function poll() { const c = getComputedStyle(bar); if (c.visibility === 'hidden' || +c.opacity < 0.05) window.__gone = performance.now(); else requestAnimationFrame(poll); })(); });
+      el.addEventListener('mouseleave', () => { window.__leave = performance.now(); window.__gone = null; (function poll() { const c = getComputedStyle(bar); if (c.visibility === 'hidden' || +c.opacity < 0.05) window.__gone = performance.now(); else setTimeout(poll, 8); })(); });
     });
     const b = await box(page, bubble('m1')), c = mid(b);
     await page.mouse.move(c.x, c.y, { steps: 3 }); await wait(page, 100);
