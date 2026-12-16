@@ -25,10 +25,16 @@ public static class ExternalCalendarSetup
         // The anonymous ICS feed: 30 fetches a minute per client address (Outlook polls every few minutes).
         services.AddRateLimiter(o => o.AddPolicy(CalendarIcsEndpoints.RateLimitPolicy, http =>
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
-                http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                IcsPartitionKey(http),
                 _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) })));
         return services;
     }
+
+    /// The browser's own address behind Zoraxy + Traefik (Notifier:TrustedProxies, same rule as Program.cs), so the
+    /// whole company never shares one bucket; falls back to the peer address.
+    public static string IcsPartitionKey(HttpContext http) =>
+        IPop.Api.Notifier.ClientAddress.Of(http, http.RequestServices.GetRequiredService<IConfiguration>())
+        ?? http.Connection.RemoteIpAddress?.ToString() ?? "anon";
 
     public static IEndpointRouteBuilder MapExternalCalendar(this IEndpointRouteBuilder app)
     {

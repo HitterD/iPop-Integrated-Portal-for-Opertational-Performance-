@@ -95,7 +95,7 @@ public static class GoogleCalendarConnectEndpoints
     {
         var primary = calendars.FirstOrDefault(c => c.Primary);
         if (primary is null) return null;
-        var email = primary.Id.Length > 320 ? primary.Id[..320] : primary.Id;
+        var email = (primary.Id.Length > 320 ? primary.Id[..320] : primary.Id).Trim().ToLowerInvariant();
         var account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.UserId == userId && a.Provider == ExternalCalendarProviders.Google
             && a.AccountEmail == email, ct);
         var previous = account is null ? [] : ExternalCalendarSync.Calendars(account);

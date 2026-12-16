@@ -131,7 +131,7 @@ public static class ExternalCalendarEndpoints
         email = email?.Trim();
         if (string.IsNullOrEmpty(email) || email.Length > 320 || !MailAddress.TryCreate(email, out var addr) || string.IsNullOrEmpty(appPassword) || appPassword.Length > 256)
             return (ConnectResult.InvalidInput, null);
-        email = addr.Address;   // "Name <a@b.id>" → "a@b.id"
+        email = addr.Address.Trim().ToLowerInvariant();   // one row per mailbox whatever the casing (unique index)   // "Name <a@b.id>" → "a@b.id"
         if (caldav.BaseUrl is null) return (ConnectResult.NotConfigured, null);
         IReadOnlyList<CalDavCollection> found;
         try { found = await caldav.DiscoverAsync(email, appPassword, ct); }

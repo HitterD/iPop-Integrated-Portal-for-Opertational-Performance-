@@ -6,6 +6,8 @@ using IPop.Infrastructure.Calendar.External;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace IPop.Tests;
@@ -589,7 +591,10 @@ public class ExternalCalendarTests
         var me = t.AddUser("100");
         var (ok, acc) = await ExternalCalendarEndpoints.ConnectMdaemonAsync(t.Db, new FakeCalDav(), Secrets(), me.Id, "Bagas Tyo <Bagas@kapalapi.co.id>", "pw", default);
         Assert.Equal(ExternalCalendarEndpoints.ConnectResult.Ok, ok);
-        Assert.Equal("Bagas@kapalapi.co.id", acc!.AccountEmail);
+        Assert.Equal("bagas@kapalapi.co.id", acc!.AccountEmail);
+        var (again, same) = await ExternalCalendarEndpoints.ConnectMdaemonAsync(t.Db, new FakeCalDav(), Secrets(), me.Id, " BAGAS@KAPALAPI.CO.ID ", "pw2", default);
+        Assert.Equal(acc.Id, same!.Id);   // reconnect with other casing updates the same account
+        Assert.Equal(1, await t.Db.ExternalCalendarAccounts.CountAsync());
 
         var many = Enumerable.Range(0, 400).Select(i => new ExternalCalendarEntry($"cal-{i}-{new string('x', 60)}@group.calendar.google.com", $"Calendar {i}", i is 0 or 399)).ToList();
         var json = ExternalCalendarSync.CalendarsToJson(many);
@@ -597,5 +602,25 @@ public class ExternalCalendarTests
         var kept = ExternalCalendarSync.Calendars(new ExternalCalendarAccount { Provider = "google", AccountEmail = "x", ProtectedSecret = "", CalendarsJson = json });
         Assert.Contains(kept, c => c.Name == "Calendar 399" && c.Selected);
         Assert.Contains(kept, c => c.Name == "Calendar 0");
+    }
+    [Fact]
+    public void Ics_rate_limit_partitions_by_the_client_behind_trusted_proxies()
+    {
+        var cfg = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Notifier:TrustedProxies:0"] = "10.42.0.0/16", ["Notifier:TrustedProxies:1"] = "192.168.2.2" })
+            .Build();
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(cfg).BuildServiceProvider();
+        Microsoft.AspNetCore.Http.DefaultHttpContext Req(string peer, string? xff)
+        {
+            var h = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+            h.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(peer);
+            if (xff is not null) h.Request.Headers["X-Forwarded-For"] = xff;
+            return h;
+        }
+        // Two PCs behind Zoraxy -> Traefik get their own buckets; a direct caller is keyed by its own address.
+        Assert.Equal("192.168.5.10", ExternalCalendarSetup.IcsPartitionKey(Req("10.42.0.7", "192.168.5.10, 192.168.2.2")));
+        Assert.Equal("192.168.5.11", ExternalCalendarSetup.IcsPartitionKey(Req("10.42.0.7", "192.168.5.11, 192.168.2.2")));
+        Assert.Equal("192.168.9.9", ExternalCalendarSetup.IcsPartitionKey(Req("192.168.9.9", "1.2.3.4")));
     }
 }
