@@ -511,4 +511,91 @@ public class ExternalCalendarTests
         Assert.Equal("MDaemon · Calendar · Read-only · Lobby", IPop.Web.Components.Calendar.CalendarLayout.AgendaSub(item));
         Assert.Equal("M", IPop.Web.Pages.Calendar.ExtLetter(item));
     }
+    // ── Review fixes: bad events, races, input hygiene ──
+
+    [Fact]
+    public async Task Extreme_or_broken_events_are_skipped_and_valid_ones_still_sync()
+    {
+        string E(string uid, string body) => $"BEGIN:VEVENT\r\nUID:{uid}\r\n{body}SUMMARY:{uid}\r\nEND:VEVENT\r\n";
+        var ok = Today.AddDays(1).AddHours(2);
+        var ics = "BEGIN:VCALENDAR\r\n"
+            + E("max-date", "DTSTART;VALUE=DATE:99991231\r\n")
+            + E("max-time", "DTSTART:99991231T235959Z\r\nDURATION:P99999999W\r\n")
+            + E("huge-dur", $"DTSTART:{Ics(ok)}\r\nDURATION:P99999999999999999999D\r\n")
+            + E("min-time", "DTSTART:00010101T000000\r\nDTEND:00010101T010000\r\n")
+            + E("good", $"DTSTART:{Ics(ok)}\r\nDTEND:{Ics(ok.AddHours(1))}\r\n")
+            + "END:VCALENDAR\r\n";
+        var read = ICalendarReader.Read(ics, Email);
+        Assert.Contains(read, e => e.Uid == "good");
+        Assert.DoesNotContain(read, e => e.Uid is "max-date" or "max-time" or "min-time");
+        Assert.True(read.Single(e => e.Uid == "huge-dur").EndUtc - ok <= ICalendarReader.MaxDuration);
+        Assert.Equal(ICalendarReader.MaxDuration, ICalendarReader.ParseDuration("P9999999999W"));
+
+        using var t = new TestDb();
+        var me = t.AddUser("100");
+        var a = AddAccount(t, me.Id);
+        Assert.Equal(ExternalSyncOutcome.Synced, await Sync(t, new FakeCalDav { Resources = [ics] }).SyncAsync(a.Id, default));
+        var titles = await t.Verify().CalendarEvents.Where(e => e.ExternalAccountId == a.Id).Select(e => e.Title).ToListAsync();
+        Assert.Contains("good", titles);
+        Assert.Contains("huge-dur", titles);
+        Assert.Equal(2, titles.Count);
+    }
+
+    private sealed class FailOnceInterceptor : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public int Failures;
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData e, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (Failures == 0 && e.Context!.ChangeTracker.Entries<CalendarEvent>().Any(x => x.State == EntityState.Added))
+            {
+                Failures++;
+                throw new DbUpdateException("simulated unique (OwnerId, Source, ExternalId) clash");
+            }
+            return base.SavingChangesAsync(e, result, ct);
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_conflict_is_retried_once_and_syncs_are_serialised_per_account()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("100");
+        var a = AddAccount(t, me.Id);
+        var s1 = Today.AddDays(1).AddHours(2);
+        var interceptor = new FailOnceInterceptor();
+        using var db = new IPop.Infrastructure.Persistence.IPopDbContext(
+            new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>(t.Options).AddInterceptors(interceptor).Options);
+        var caldav = new FakeCalDav { Resources = [VEvent("u1", "DTSTART:" + Ics(s1), "DTEND:" + Ics(s1.AddHours(1)))] };
+        Assert.Equal(ExternalSyncOutcome.Synced, await new ExternalCalendarSync(db, caldav, new FakeGoogle(), Secrets()).SyncAsync(a.Id, default));
+        Assert.Equal(1, interceptor.Failures);
+        Assert.Equal(1, await t.Verify().CalendarEvents.CountAsync(e => e.ExternalAccountId == a.Id));
+
+        Assert.Same(ExternalCalendarSync.LockFor(a.Id), ExternalCalendarSync.LockFor(a.Id));
+        Assert.NotSame(ExternalCalendarSync.LockFor(a.Id), ExternalCalendarSync.LockFor(Guid.NewGuid()));
+        var gate = ExternalCalendarSync.LockFor(a.Id);
+        await gate.WaitAsync();
+        var pending = Sync(t, caldav).SyncAsync(a.Id, default);   // waits for the sync already running
+        await Task.Delay(100);
+        Assert.False(pending.IsCompleted);
+        gate.Release();
+        Assert.Equal(ExternalSyncOutcome.Synced, await pending);
+    }
+
+    [Fact]
+    public async Task Connect_keeps_only_the_address_and_calendars_json_fits_the_column()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("100");
+        var (ok, acc) = await ExternalCalendarEndpoints.ConnectMdaemonAsync(t.Db, new FakeCalDav(), Secrets(), me.Id, "Bagas Tyo <Bagas@kapalapi.co.id>", "pw", default);
+        Assert.Equal(ExternalCalendarEndpoints.ConnectResult.Ok, ok);
+        Assert.Equal("Bagas@kapalapi.co.id", acc!.AccountEmail);
+
+        var many = Enumerable.Range(0, 400).Select(i => new ExternalCalendarEntry($"cal-{i}-{new string('x', 60)}@group.calendar.google.com", $"Calendar {i}", i is 0 or 399)).ToList();
+        var json = ExternalCalendarSync.CalendarsToJson(many);
+        Assert.True(json.Length <= ExternalCalendarSync.MaxCalendarsJson);
+        var kept = ExternalCalendarSync.Calendars(new ExternalCalendarAccount { Provider = "google", AccountEmail = "x", ProtectedSecret = "", CalendarsJson = json });
+        Assert.Contains(kept, c => c.Name == "Calendar 399" && c.Selected);
+        Assert.Contains(kept, c => c.Name == "Calendar 0");
+    }
 }

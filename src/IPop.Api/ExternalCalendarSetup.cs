@@ -22,6 +22,11 @@ public static class ExternalCalendarSetup
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ExternalCalendarSync>();
         if (outboundWorkers) services.AddHostedService<ExternalCalendarSyncWorker>();
+        // The anonymous ICS feed: 30 fetches a minute per client address (Outlook polls every few minutes).
+        services.AddRateLimiter(o => o.AddPolicy(CalendarIcsEndpoints.RateLimitPolicy, http =>
+            System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+                http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) })));
         return services;
     }
 

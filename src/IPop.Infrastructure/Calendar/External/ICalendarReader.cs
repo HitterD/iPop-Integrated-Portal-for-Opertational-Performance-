@@ -47,7 +47,7 @@ public static class ICalendarReader
                 var comp = stack.Count > 0 ? stack.Pop() : "";
                 if (comp == "VEVENT" && current is not null && stack.Count == 1)
                 {
-                    if (Build(current, myEmail, vtzOffsets) is { } ev) events.Add(ev);
+                    if (TryBuild(current, myEmail, vtzOffsets) is { } ev) events.Add(ev);
                     current = null;
                 }
                 if (comp == "VTIMEZONE") vtzId = null;
@@ -62,6 +62,13 @@ public static class ICalendarReader
         return events;
     }
 
+    /// One broken or extreme VEVENT (dates near 9999-12-31, absurd durations) is skipped, never failing the whole account.
+    private static ICalEvent? TryBuild(List<ContentLine> props, string? myEmail, IReadOnlyDictionary<string, TimeSpan> vtz)
+    {
+        try { return Build(props, myEmail, vtz); }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException or FormatException or InvalidTimeZoneException) { return null; }
+    }
+
     private static ICalEvent? Build(List<ContentLine> props, string? myEmail, IReadOnlyDictionary<string, TimeSpan> vtz)
     {
         ContentLine? Get(string name) => props.FirstOrDefault(p => p.Name == name);
@@ -73,7 +80,8 @@ public static class ICalendarReader
         var (startUtc, allDay) = start.Value;
         DateTime endUtc;
         if (Get("DTEND") is { } dtEnd && ParseDate(dtEnd, vtz) is { } end) endUtc = end.Utc;
-        else if (Get("DURATION") is { } dur && ParseDuration(dur.Value) is { } span) endUtc = startUtc + span;
+        else if (Get("DURATION") is { } dur && ParseDuration(dur.Value) is { } span)
+            endUtc = DateTime.MaxValue - startUtc < span ? throw new ArgumentOutOfRangeException(nameof(span)) : startUtc + span;
         else endUtc = allDay ? startUtc.AddDays(1) : startUtc;
         if (endUtc < startUtc) endUtc = startUtc;
         if (allDay && endUtc <= startUtc) endUtc = startUtc.AddDays(1);
@@ -186,7 +194,10 @@ public static class ICalendarReader
         return null;
     }
 
-    /// RFC 5545 DURATION, e.g. PT1H30M, P1D, P2W, -PT15M (a negative duration counts as zero).
+    /// Longest DURATION taken as is; anything longer is cut to this (no event spans years).
+    public static readonly TimeSpan MaxDuration = TimeSpan.FromDays(3660);
+
+    /// RFC 5545 DURATION, e.g. PT1H30M, P1D, P2W, -PT15M (a negative duration counts as zero; huge ones are clamped).
     internal static TimeSpan? ParseDuration(string value)
     {
         var v = value.Trim().ToUpperInvariant();
@@ -195,23 +206,25 @@ public static class ICalendarReader
         if (!v.StartsWith('P')) return null;
         var total = TimeSpan.Zero;
         var inTime = false;
-        var num = 0;
+        long num = 0;
         var hasNum = false;
         foreach (var c in v[1..])
         {
             if (c == 'T') { inTime = true; continue; }
-            if (char.IsAsciiDigit(c)) { num = checked(num * 10 + (c - '0')); hasNum = true; continue; }
+            if (char.IsAsciiDigit(c)) { num = Math.Min(num * 10 + (c - '0'), 100_000_000L); hasNum = true; continue; }
             if (!hasNum) return null;
+            var n = Math.Min(num, 100_000_000L);
             total += c switch
             {
-                'W' when !inTime => TimeSpan.FromDays(7 * num),
-                'D' when !inTime => TimeSpan.FromDays(num),
-                'H' when inTime => TimeSpan.FromHours(num),
-                'M' when inTime => TimeSpan.FromMinutes(num),
-                'S' when inTime => TimeSpan.FromSeconds(num),
+                'W' when !inTime => TimeSpan.FromDays(Math.Min(7 * n, MaxDuration.Days)),
+                'D' when !inTime => TimeSpan.FromDays(Math.Min(n, MaxDuration.Days)),
+                'H' when inTime => TimeSpan.FromHours(Math.Min(n, MaxDuration.TotalHours)),
+                'M' when inTime => TimeSpan.FromMinutes(Math.Min(n, MaxDuration.TotalMinutes)),
+                'S' when inTime => TimeSpan.FromSeconds(Math.Min(n, MaxDuration.TotalSeconds)),
                 _ => TimeSpan.MinValue,
             };
             if (total < TimeSpan.Zero) return null;
+            if (total > MaxDuration) total = MaxDuration;
             num = 0; hasNum = false;
         }
         return hasNum ? null : total;

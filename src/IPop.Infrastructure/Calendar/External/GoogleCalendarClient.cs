@@ -113,11 +113,18 @@ public sealed class HttpGoogleCalendarClient(HttpClient http, ExternalCalendarOp
                 + "&timeMax=" + Uri.EscapeDataString(toUtc.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))
                 + (page is null ? "" : "&pageToken=" + Uri.EscapeDataString(page));
             using var doc = await GetAsync(url, accessToken, ct);
-            list.AddRange(Items(doc.RootElement).Select(ParseEvent).OfType<ICalEvent>());
+            list.AddRange(Items(doc.RootElement).Select(TryParseEvent).OfType<ICalEvent>());
             page = Str(doc.RootElement, "nextPageToken");
             if (page is null) break;
         }
         return list;
+    }
+
+    /// A malformed item is skipped instead of failing the whole calendar.
+    private static ICalEvent? TryParseEvent(JsonElement e)
+    {
+        try { return ParseEvent(e); }
+        catch (Exception ex) when (ex is ArgumentException or OverflowException or FormatException or InvalidOperationException) { return null; }
     }
 
     /// One events.list item → the shared event shape (Uid = the instance id, already unique per occurrence).

@@ -8,11 +8,13 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Api.Endpoints;
 
 /// Calendar feed (ICS · LAN only, #110): a tokenised read-only URL of my own iPop calendar for Outlook Classic or
-/// MDaemon WorldClient inside the office network. The raw token (256-bit CSPRNG) is returned once, on create/regenerate;
+/// MDaemon WorldClient inside the office network. "LAN only" comes from ipop.santos.co.id resolving only in internal DNS;
+/// the server does not check client addresses, so the secret token is the credential (rate limited per client address). The raw token (256-bit CSPRNG) is returned once, on create/regenerate;
 /// the database keeps only its SHA-256. Private events and imported/mirrored events are never in the feed.
 public static class CalendarIcsEndpoints
 {
     public const string FeedPath = "/api/calendar/ics/";
+    public const string RateLimitPolicy = "calendar-ics";
 
     public record IcsStatusDto(bool Exists, bool IncludeDetails, DateTime? LastFetchedAt, DateTime? CreatedAt, string? MaskedUrl);
     public record IcsCreatedDto(string Url, bool IncludeDetails, string MaskedUrl);
@@ -62,7 +64,7 @@ public static class CalendarIcsEndpoints
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["X-Robots-Tag"] = "noindex";
             return Results.Text(body, "text/calendar; charset=utf-8");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting(RateLimitPolicy);
         return app;
     }
 

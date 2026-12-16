@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -41,7 +42,22 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
         catch (JsonException) { return []; }
     }
 
-    public static string CalendarsToJson(IEnumerable<ExternalCalendarEntry> list) => JsonSerializer.Serialize(list, Json);
+    /// The CalendarsJson column limit (an account with hundreds of Google calendars must not fail to save).
+    public const int MaxCalendarsJson = 16000;
+
+    /// Serialised calendars that always fit the column: unpicked calendars are dropped from the end first, then picked ones.
+    public static string CalendarsToJson(IEnumerable<ExternalCalendarEntry> list)
+    {
+        var items = list.Where(c => c.Id.Length <= 1000).ToList();
+        var json = JsonSerializer.Serialize(items, Json);
+        while (json.Length > MaxCalendarsJson && items.Count > 0)
+        {
+            var drop = items.FindLastIndex(c => !c.Selected);
+            items.RemoveAt(drop >= 0 ? drop : items.Count - 1);
+            json = JsonSerializer.Serialize(items, Json);
+        }
+        return json;
+    }
 
     /// Stable per (calendar, UID, occurrence): readable when it fits the column, else a SHA-256 of it.
     public static string ExternalIdFor(string calendarId, string uid, string? recurrenceId)
@@ -56,7 +72,19 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
 
     public static string Sha256Hex(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 
+    /// One sync per account at a time (the 10-minute worker and "Sync now" can meet); the API runs as one replica.
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> Locks = new();
+    internal static SemaphoreSlim LockFor(Guid accountId) => Locks.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+
     public async Task<ExternalSyncOutcome> SyncAsync(Guid accountId, CancellationToken ct)
+    {
+        var gate = LockFor(accountId);
+        await gate.WaitAsync(ct);
+        try { return await SyncLockedAsync(accountId, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<ExternalSyncOutcome> SyncLockedAsync(Guid accountId, CancellationToken ct)
     {
         var account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.Id == accountId, ct);
         if (account is null || account.IsInvalid) return ExternalSyncOutcome.Skipped;
@@ -99,7 +127,22 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
             await db.SaveChangesAsync(ct);
             return ExternalSyncOutcome.Failed;
         }
-        await ReconcileAsync(account, selected, fetched, from, to, ct);
+        try { await ReconcileAsync(account, selected, fetched, from, to, ct); }
+        catch (DbUpdateException ex)
+        {
+            // Someone else wrote the same mirror key meanwhile (unique OwnerId/Source/ExternalId): start over once from the database.
+            _log.LogInformation("External calendar account {Account}: reconcile conflict, retrying once ({Error})", accountId, ex.GetType().Name);
+            db.ChangeTracker.Clear();
+            account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.Id == accountId, ct);
+            if (account is null || account.IsInvalid) return ExternalSyncOutcome.Skipped;
+            try { await ReconcileAsync(account, selected, fetched, from, to, ct); }
+            catch (DbUpdateException again)
+            {
+                _log.LogWarning("External calendar account {Account}: reconcile failed twice ({Error}); next pass retries", accountId, again.GetType().Name);
+                db.ChangeTracker.Clear();
+                return ExternalSyncOutcome.Failed;
+            }
+        }
         return ExternalSyncOutcome.Synced;
     }
 

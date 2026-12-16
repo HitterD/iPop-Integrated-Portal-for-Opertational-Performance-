@@ -129,8 +129,9 @@ public static class ExternalCalendarEndpoints
         ExternalCalendarSecrets secrets, Guid userId, string? email, string? appPassword, CancellationToken ct)
     {
         email = email?.Trim();
-        if (string.IsNullOrEmpty(email) || email.Length > 320 || !MailAddress.TryCreate(email, out _) || string.IsNullOrEmpty(appPassword) || appPassword.Length > 256)
+        if (string.IsNullOrEmpty(email) || email.Length > 320 || !MailAddress.TryCreate(email, out var addr) || string.IsNullOrEmpty(appPassword) || appPassword.Length > 256)
             return (ConnectResult.InvalidInput, null);
+        email = addr.Address;   // "Name <a@b.id>" → "a@b.id"
         if (caldav.BaseUrl is null) return (ConnectResult.NotConfigured, null);
         IReadOnlyList<CalDavCollection> found;
         try { found = await caldav.DiscoverAsync(email, appPassword, ct); }
