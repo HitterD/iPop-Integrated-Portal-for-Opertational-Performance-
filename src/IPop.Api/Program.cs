@@ -685,6 +685,7 @@ app.MapHub<IPop.Api.Notifications.NotificationHub>("/hubs/notification").Require
 app.MapMe();
 app.MapUiPrefs();
 app.MapNotifier();
+app.MapNotifierApprovals();
 app.MapRemote();
 app.MapRemoteMachines();
 app.MapRemoteAdmin();

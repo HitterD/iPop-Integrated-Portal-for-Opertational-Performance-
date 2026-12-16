@@ -4,12 +4,36 @@
   $('[data-min]').innerHTML = ICON.min; $('[data-close]').innerHTML = ICON.x;
   $('[data-min]').onclick = () => app.post({ type: 'minimize' });
   $('[data-close]').onclick = () => app.post({ type: 'close' });
-  $('#auto').onclick = e => { e.preventDefault(); $('#auto').classList.toggle('on'); };
-  $('#adv').onclick = () => document.body.classList.toggle('showsrv');
-  app.on('init', m => { $('#server').value = m.server; if (m.autostart === false) $('#auto').classList.remove('on'); });
+  // "Start with Windows" is a real switch (Tab + Space/Enter); "Server…" is a button.
+  const syncAuto = () => $('#chk').setAttribute('aria-checked', String($('#auto').classList.contains('on')));
+  const toggleAuto = () => { $('#auto').classList.toggle('on'); syncAuto(); };
+  $('#chk').onclick = e => { e.preventDefault(); toggleAuto(); };
+  $('#chk').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleAuto(); } };
+  const toggleServer = () => { document.body.classList.toggle('showsrv'); if (document.body.classList.contains('showsrv')) $('#server').focus(); };
+  $('#adv').onclick = toggleServer;
+  $('#adv').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleServer(); } };
+  app.on('init', m => { $('#server').value = m.server; if (m.autostart === false) $('#auto').classList.remove('on'); syncAuto(); });
+  // Show / hide password.
+  const pw = $('#pw'), eye = $('#eye');
+  eye.innerHTML = IC('eye');
+  eye.onclick = () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    eye.innerHTML = IC(show ? 'eye-off' : 'eye');
+    pw.focus();
+  };
+  // Caps Lock notice while typing the password; an error clears as soon as the person types again.
+  $('#capsIc').innerHTML = IC('arrow-big-up');
+  const capsOn = on => document.body.classList.toggle('capson', on);
+  const onKey = e => capsOn(!!(e.getModifierState && e.getModifierState('CapsLock')));
+  pw.addEventListener('keydown', onKey); pw.addEventListener('keyup', onKey);
+  pw.addEventListener('blur', () => capsOn(false));
+  const setErr = text => { $('#err').textContent = text; pw.setAttribute('aria-invalid', text ? 'true' : 'false'); };
+  pw.addEventListener('input', () => { if ($('#err').textContent) setErr(''); });
   app.on('error', m => {
     $('#go').disabled = false; $('#go').textContent = 'Sign in';
-    const e = $('#err'); e.textContent = m.message || 'Couldn\'t sign in.'; e.classList.remove('shake'); void e.offsetWidth; e.classList.add('shake');
+    setErr(m.message || 'Couldn\'t sign in.'); const e = $('#err'); e.classList.remove('shake'); void e.offsetWidth; e.classList.add('shake');
     $('#pw').select();
   });
   // "Sign in with browser" (1.4.3, OAuth loopback): the app opens ONE tab with "iPop Notifier wants to connect";
@@ -22,6 +46,8 @@
   };
   const DEFAULT_HINT = $('#hint').textContent;
   let againTimer = 0;
+  // The employee-ID part steps aside while the browser is pending (.wait), so Paste code fits.
+  const syncWait = () => document.body.classList.toggle('wait', $('#browser').disabled);
   const showPaste = on => {
     document.body.classList.toggle('pasting', on);
     $('#pasteLink').hidden = on || !$('#browser').disabled;
@@ -36,6 +62,7 @@
     $('#pasteLink').hidden = true;
     $('#pcode').value = '';
     $('#hint').textContent = note || DEFAULT_HINT;
+    syncWait();
   };
   const waiting = () => {
     const b = $('#browser');
@@ -44,7 +71,10 @@
     if (!document.body.classList.contains('pasting')) $('#pasteLink').hidden = false;
     clearTimeout(againTimer);
     againTimer = setTimeout(() => { $('#again').hidden = false; }, 20000);
+    syncWait();
   };
+  // "Use employee ID instead": back to the NIK form; the app stops listening on 127.0.0.1.
+  $('#back').onclick = () => { app.post({ type: 'cancelBrowser' }); idle(); $('#perr').textContent = ''; $('#nik').focus(); };
   $('#browser').onclick = () => {
     if ($('#browser').disabled) return;
     waiting();
@@ -80,7 +110,7 @@
     const nik = $('#nik').value.trim(), pw = $('#pw').value;
     if (!nik) return $('#nik').focus();
     if (!pw) return $('#pw').focus();
-    $('#err').textContent = ''; $('#go').disabled = true; $('#go').textContent = 'Signing in…';
+    setErr(''); $('#go').disabled = true; $('#go').textContent = 'Signing in…';
     app.post({ type: 'signIn', nik, password: pw, server: $('#server').value.trim(), autostart: $('#auto').classList.contains('on') });
   };
   app.ready();
