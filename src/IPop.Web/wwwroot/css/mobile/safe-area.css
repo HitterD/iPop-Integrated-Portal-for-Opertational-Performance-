@@ -1,0 +1,54 @@
+/* Phone safe area (BIGIS 105). Linked after every other app stylesheet (only the tailwind utility build follows),
+   so it wins ties with every module file before it.
+
+   Installed iPhone app: apple-mobile-web-app-status-bar-style=black-translucent + viewport-fit=cover put the page
+   under the status bar and the home indicator. --m-safe-t / --m-safe-b (css/mobile/shell.css) are env(safe-area-inset-*),
+   which is 0 in a browser tab, in Chrome, on Android (the native app's WebView absorbs the insets) and on desktop,
+   so every rule here collapses to the old size there.
+
+   The regular topbar already carries the top inset. These are the bars that REPLACE it, or float over the whole
+   screen, and used to start at y = 0 (under the clock and battery): the open chat's header, the chat side panels and
+   global drawer, the image/video viewers, the Hub viewer and the Notes full-screen board. Bars on the page-coloured
+   surface get a forest-green band in the inset (white status text stays readable on every iOS version, same trick as
+   the topbar in phone-kit.css); dark viewers simply grow. Bottom bars are covered by --m-safe-b in their own files. */
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  /* ---------- Splash: covers the whole screen, no strip underneath ----------
+     brand.css gives .boot min-height 100vh. 100lvh is the tallest viewport, --boot-h the physical screen height
+     (set by the inline script in index.html in the installed app, portrait). A value the browser does not know drops
+     the whole declaration and the 100vh above stays. */
+  #app > .boot { min-height: max(100vh, 100lvh, var(--boot-h, 0px)); }
+
+  /* ---------- Chat: header bars that sit at the very top of the screen ---------- */
+  .chat-area .conv-header,
+  .chat-area .cgd-header,
+  .chat-area .panel-header {
+    box-sizing: border-box; padding-top: var(--m-safe-t);
+    background-image: linear-gradient(var(--ph-frame), var(--ph-frame));
+    background-repeat: no-repeat; background-position: 0 0; background-size: 100% var(--m-safe-t);
+  }
+  .chat-area .conv-header, .chat-area .cgd-header, .chat-area .panel-header { height: calc(56px + var(--m-safe-t)); }
+
+  /* ---------- Viewers (dark bars): grow by the inset ---------- */
+  .att-viewer .av-bar { padding-top: calc(12px + var(--m-safe-t)); }
+  .att-viewer.wa-gallery .av-bar { height: calc(58px + var(--m-safe-t)); padding-top: var(--m-safe-t); }
+  .att-viewer .lb-filmstrip { height: calc(76px + var(--m-safe-b)); padding-bottom: calc(12px + var(--m-safe-b)); }
+  .photo-viewer { padding-top: calc(64px + var(--m-safe-t)); padding-bottom: calc(24px + var(--m-safe-b)); }
+  .photo-viewer .photo-viewer-bar { top: calc(14px + var(--m-safe-t)); }
+  .hubx .hb-vtop { padding-top: calc(12px + var(--m-safe-t)); }
+  .hubx .hb-film { padding-bottom: calc(12px + var(--m-safe-b)); }
+
+  /* ---------- Notes: full-screen board and drawing ---------- */
+  .nt-board.nt-board-fs { box-sizing: border-box; padding: var(--m-safe-t) 0 var(--m-safe-b); background: var(--surface); }
+  .nt-draw-fs-stage { top: var(--m-safe-t); bottom: var(--m-safe-b); }
+
+  /* ---------- Minimised call / meeting pill ----------
+     The pill sits under the status bar and pages get padding-top: 64px (calls.css), so the strip behind the clock
+     is bare page. Paint it the pill's green, down to the pill's own top edge plus 12px so its rounded corners sit on
+     green too. clamp(0, inset * 1000, inset + 12px) is 0 where the inset is 0 (Android, Chrome, desktop). */
+  body:has(.callx-pill.m-call-pill, .mr-pill)::before {
+    content: ''; position: fixed; z-index: 1149; top: 0; left: 0; right: 0;
+    height: clamp(0px, calc(var(--m-safe-t) * 1000), calc(var(--m-safe-t) + 12px));
+    background: var(--ph-frame); pointer-events: none;
+  }
+}
