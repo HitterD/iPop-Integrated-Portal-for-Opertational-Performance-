@@ -283,7 +283,8 @@ public class FilesSpeedTests
 
     // ── F-3: audit rows are queued and saved in batches ─────────────────────
 
-    private static (FileAuditQueue Queue, FileAuditWriter Writer, TestDb Db, Func<int> Opened) AuditSetup(Func<int, bool>? failOn = null)
+    private static (FileAuditQueue Queue, FileAuditWriter Writer, TestDb Db, Func<int> Opened) AuditSetup(
+        Func<int, bool>? failOn = null, TimeProvider? time = null, Action? onSaveScopeClosed = null)
     {
         var tdb = new TestDb();
         var opened = 0;
@@ -295,8 +296,10 @@ public class FilesSpeedTests
             return new IPopDbContext(tdb.Options);
         });
         var q = new FileAuditQueue();
-        var w = new FileAuditWriter(q, services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), NullLogger<FileAuditWriter>.Instance)
-        { RetryDelay = TimeSpan.FromMilliseconds(5) };
+        var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        if (onSaveScopeClosed is not null) scopes = new ClosingScopeFactory(scopes, onSaveScopeClosed);
+        var w = new FileAuditWriter(q, scopes, NullLogger<FileAuditWriter>.Instance)
+        { RetryDelay = TimeSpan.FromMilliseconds(5), Time = time ?? TimeProvider.System };
         return (q, w, tdb, () => opened);
     }
 
@@ -329,14 +332,46 @@ public class FilesSpeedTests
         Assert.Equal(3, opened());
     }
 
+    /// <summary>Fake clock that tells the test when the worker has started waiting out the batch window.</summary>
+    private sealed class TimerSignalClock(SemaphoreSlim timerCreated) : Microsoft.Extensions.Time.Testing.FakeTimeProvider
+    {
+        public override System.Threading.ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            timerCreated.Release();
+            return timer;
+        }
+    }
+
+    /// <summary>Scope factory that tells the test each time a save scope is closed, i.e. the save is finished.</summary>
+    private sealed class ClosingScopeFactory(IServiceScopeFactory inner, Action closed) : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => new Scope(inner.CreateScope(), closed);
+
+        private sealed class Scope(IServiceScope inner, Action closed) : IServiceScope
+        {
+            public IServiceProvider ServiceProvider => inner.ServiceProvider;
+            public void Dispose() { inner.Dispose(); closed(); }
+        }
+    }
+
     [Fact]
     public async Task A_worker_that_runs_saves_queued_rows_and_flushes_the_rest_on_stop()
     {
-        var (queue, writer, tdb, _) = AuditSetup();
+        // No wall-clock wait: the batch window runs on a fake clock and the test waits for explicit signals.
+        // The 30 s limit below is only a hang guard; it never decides the outcome.
+        var guard = TimeSpan.FromSeconds(30);
+        var timerCreated = new SemaphoreSlim(0);
+        var saveClosed = new SemaphoreSlim(0);
+        var clock = new TimerSignalClock(timerCreated);
+        var (queue, writer, tdb, _) = AuditSetup(time: clock, onSaveScopeClosed: () => saveClosed.Release());
         using var _tdb = tdb;
         await writer.StartAsync(default);
         for (var i = 0; i < 10; i++) queue.Enqueue(Row(i));
-        await Task.Delay(FileAuditWriter.BatchWindow + TimeSpan.FromMilliseconds(600));
+
+        Assert.True(await timerCreated.WaitAsync(guard), "the worker never started its batch window");
+        clock.Advance(FileAuditWriter.BatchWindow);
+        Assert.True(await saveClosed.WaitAsync(guard), "the worker never finished saving the batch");
         Assert.Equal(10, tdb.Verify().AuditLogs.Count());
 
         for (var i = 10; i < 15; i++) queue.Enqueue(Row(i));
