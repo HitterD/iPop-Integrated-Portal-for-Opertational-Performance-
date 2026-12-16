@@ -141,18 +141,20 @@ internal object Updater {
         val keys = keys(a)
         Http.bg("update-check") {
             try {
-                // Only the signed manifest counts. 404 = nothing published (silent); there is deliberately no
-                // fallback to the unsigned /api/app/android/latest (that feed stays for apps <= 2.1.0 only).
+                // Only the signed manifest counts; deliberately no fallback to the unsigned /api/app/android/latest.
                 val r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token, maxBytes = 16 * 1024)
-                if (!r.ok && r.code != 404 && r.code != Http.TOO_LARGE) return@bg // network / server trouble: retry next resume
-                p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
-                val result: Verdict? = when {
-                    r.code == Http.TOO_LARGE -> Verdict.Rejected(Reason.MALFORMED, "answer over 16 KB")
-                    !r.ok -> null
-                    else -> UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
+                val result: Verdict? = when (UpdateManifest.answerKind(r.code, r.truncated)) {
+                    UpdateManifest.Answer.RETRY -> return@bg // 5xx / proxy page / big error page: silent, retry next resume
+                    UpdateManifest.Answer.NONE -> null
+                    UpdateManifest.Answer.TOO_LARGE -> Verdict.Rejected(Reason.MALFORMED, "answer over 16 KB")
+                    UpdateManifest.Answer.VERIFY -> UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
                 }
-                // The activity may have been recreated meanwhile: answer to the current one, or drop it.
-                main.post { current()?.let { cur -> onAnswer(cur, result, if (result is Verdict.Ok) r.body else null) } }
+                // Answer the current activity (may be recreated meanwhile); stamp 6 h only once the answer was applied.
+                main.post {
+                    val cur = current() ?: return@post
+                    onAnswer(cur, result, if (result is Verdict.Ok) r.body else null)
+                    p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
+                }
             } finally { main.post { inFlight = false } }
         }
     }

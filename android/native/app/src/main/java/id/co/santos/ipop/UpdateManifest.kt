@@ -77,6 +77,24 @@ internal object UpdateManifest {
         }
     }
 
+    /** What to do with the HTTP answer of /release (before any parsing). */
+    enum class Answer {
+        /** 2xx within the size limit: verify it. */
+        VERIFY,
+        /** 2xx but longer than the limit: "Update can't be verified". */
+        TOO_LARGE,
+        /** 404: nothing published, silent (counts as a successful check). */
+        NONE,
+        /** Anything else (5xx, proxy page, network): silent, no throttle stamp, retry on the next resume. */
+        RETRY,
+    }
+
+    fun answerKind(code: Int, truncated: Boolean): Answer = when {
+        code in 200..299 -> if (truncated) Answer.TOO_LARGE else Answer.VERIFY
+        code == 404 -> Answer.NONE
+        else -> Answer.RETRY
+    }
+
     /** Body of GET /api/app/android/release -> verdict. Order: signature, shape, package, expiry, url, version. */
     fun verify(body: String, keys: List<PublicKey>, nowMs: Long, currentCode: Int): Verdict {
         val env = try { UpdateJson.parse(body) as? Map<*, *> } catch (_: UpdateJson.Malformed) { null }

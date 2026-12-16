@@ -33,6 +33,7 @@ class Bridge(private val a: MainActivity) {
         ChatStore.clearAll(a)
         a.getSystemService(NotificationManager::class.java).cancelAll()
         OngoingCallService.stop(a)
+        Updater.onCallEnded() // signed out: no call any more, a mandatory block may return
     }
 
     @JavascriptInterface fun openSettings(kind: String?) {

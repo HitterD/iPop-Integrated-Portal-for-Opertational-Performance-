@@ -23,11 +23,13 @@ class OngoingCallService : Service() {
         private const val TAG = "ongoing_call"
         private const val ID = 2
 
-        /** Between start() and stop(): a call is up (read by Updater to keep a mandatory block aside). */
+        /**
+         * The foreground service really runs (set after startForeground succeeded, cleared in stop/onDestroy).
+         * Read by Updater: only then does a call survive a new MainActivity with a mandatory block aside.
+         */
         @Volatile var active = false; private set
 
         fun start(c: Context, name: String) {
-            active = true
             val i = Intent(c, OngoingCallService::class.java).putExtra("name", name)
             try {
                 if (!Perms.granted(c, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("mic not granted")
@@ -79,12 +81,18 @@ class OngoingCallService : Service() {
             } else {
                 startForeground(ID, n)
             }
+            active = true
         } catch (e: Exception) {
             Log.w(Ipop.TAG, "startForeground failed: ${e.message}")
             try { getSystemService(NotificationManager::class.java).notify(TAG, ID, n) } catch (_: SecurityException) { }
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        active = false
+        super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

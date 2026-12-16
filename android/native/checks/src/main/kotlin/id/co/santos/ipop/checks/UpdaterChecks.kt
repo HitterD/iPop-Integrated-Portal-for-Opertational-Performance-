@@ -151,6 +151,15 @@ fun main(args: Array<String>) {
         yes(!(verify(payload(min = 4)) as Verdict.Ok).m.mandatoryFor(CURRENT))
     }
 
+    t("/release answer: only an oversized 2xx is 'can't be verified'; 404 silent; big error pages retry") {
+        eq(UpdateManifest.Answer.VERIFY, UpdateManifest.answerKind(200, false))
+        eq(UpdateManifest.Answer.TOO_LARGE, UpdateManifest.answerKind(200, true))
+        eq(UpdateManifest.Answer.NONE, UpdateManifest.answerKind(404, false))
+        eq(UpdateManifest.Answer.NONE, UpdateManifest.answerKind(404, true))
+        for (code in listOf(500, 502, 503, 403, 302, 0, -1)) for (tr in listOf(false, true))
+            eq(UpdateManifest.Answer.RETRY, UpdateManifest.answerKind(code, tr))
+    }
+
     // ── JSON reader ──
     t("json: escapes, nesting, numbers") {
         val o = UpdateJson.parse("""{"a":"x\"y\\zA","b":[1,-2,3.5,true,null],"c":{}}""") as Map<*, *>

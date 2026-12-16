@@ -186,6 +186,7 @@ class MainActivity : Activity() {
                 // Renderer crashed or was killed for memory: rebuild the activity rather than crash the app.
                 // The page (and any call in it) is gone, so it will never send callEnded.
                 OngoingCallService.stop(this@MainActivity)
+                resetAudio() // as Bridge.callEnded: give the audio route/mode back
                 Updater.onCallEnded()
                 recreate()
                 return true

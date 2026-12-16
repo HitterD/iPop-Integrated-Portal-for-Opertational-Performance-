@@ -111,10 +111,8 @@ object ChatStore {
 
 /** Tiny HttpURLConnection helper. TLS uses the app's network security config (system CAs + SJA root). */
 object Http {
-    class Res(val code: Int, val body: String) { val ok get() = code in 200..299 }
-
-    /** Res.code when the body is longer than maxBytes (the body is not returned). */
-    const val TOO_LARGE = -2
+    /** [truncated] = the body was longer than maxBytes; [body] is then empty and must not be used. */
+    class Res(val code: Int, val body: String, val truncated: Boolean = false) { val ok get() = code in 200..299 }
 
     fun request(method: String, url: String, json: String? = null, bearer: String? = null, timeoutMs: Int = 15_000,
                 maxBytes: Int = Int.MAX_VALUE): Res {
@@ -140,7 +138,7 @@ object Http {
                 while (true) {
                     val n = input.read(buf); if (n < 0) break
                     bytes.write(buf, 0, n)
-                    if (bytes.size() > maxBytes) return Res(TOO_LARGE, "")
+                    if (bytes.size() > maxBytes) return Res(code, "", truncated = true)
                 }
             }
             return Res(code, bytes.toString("UTF-8"))

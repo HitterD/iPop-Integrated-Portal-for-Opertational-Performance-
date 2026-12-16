@@ -138,7 +138,9 @@ SHA-256, certificate comparison), `UpdateDownloader.kt`, `UpdateInstaller.kt` (P
 `reports/android-updater/mockup`).
 
 Order of checks; any failure deletes the file and shows an error card:
-0. The `/release` answer is read only up to 16 KB (longer = "Update can't be verified"); the JSON reader is strict
+0. The `/release` answer is read only up to 16 KB: a longer 2xx = "Update can't be verified"; 404 = no update (silent);
+   any other status (5xx, a large proxy error page) = silent, retried on the next resume without the 6 h stamp, which
+   is written only after an answer was applied to the live activity. The JSON reader is strict
    (no duplicate keys, `\u` = exactly 4 hex digits, ASCII JSON numbers only).
 1. `sig` = ECDSA P-256 / SHA-256 (DER, base64) over the exact UTF-8 bytes of `payload`, against
    `res/raw/update_pub.der` or `res/raw/update_pub_next.der` (rotation). Only then is the payload parsed.
