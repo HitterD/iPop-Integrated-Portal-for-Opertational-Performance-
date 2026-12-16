@@ -29,17 +29,46 @@
   }
   .chat-area .conv-header, .chat-area .cgd-header, .chat-area .panel-header { height: calc(56px + var(--m-safe-t)); }
 
-  /* ---------- Viewers (dark bars): grow by the inset ---------- */
-  .att-viewer .av-bar { padding-top: calc(12px + var(--m-safe-t)); }
+  /* ---------- Viewers (dark bars): grow by the inset, add to the phone sizes that already apply ----------
+     Every value below equals the one it sits on when the inset is 0, so Android/Chrome/desktop do not move a pixel.
+     Plain bar: components.css has max(8px, env(top)) but chat.css, linked after it, resets padding to 8px. Gallery bar: fixed 58px. */
+  /* mobile/chat.css (loaded after components.css) resets the plain bar to padding: 8px; give back components.css's top inset. */
+  .att-viewer .av-bar { padding-top: max(8px, var(--m-safe-t)); }
   .att-viewer.wa-gallery .av-bar { height: calc(58px + var(--m-safe-t)); padding-top: var(--m-safe-t); }
-  .att-viewer .lb-filmstrip { height: calc(76px + var(--m-safe-b)); padding-bottom: calc(12px + var(--m-safe-b)); }
+  .att-viewer { padding-bottom: var(--m-safe-b); } /* keeps the filmstrip / px pill above the home indicator, whatever height they have */
   .photo-viewer { padding-top: calc(64px + var(--m-safe-t)); padding-bottom: calc(24px + var(--m-safe-b)); }
+  .photo-viewer .photo-viewer-foot { bottom: calc(22px + var(--m-safe-b)); }
   .photo-viewer .photo-viewer-bar { top: calc(14px + var(--m-safe-t)); }
   .hubx .hb-vtop { padding-top: calc(12px + var(--m-safe-t)); }
   .hubx .hb-film { padding-bottom: calc(12px + var(--m-safe-b)); }
+  .mail-preview-overlay .mail-preview-bar { height: calc(52px + var(--m-safe-t)); padding-top: var(--m-safe-t); }
+  .mail-preview-overlay .mail-preview-stage { padding-bottom: calc(24px + var(--m-safe-b)); }
+  .nt-lbx .x { top: calc(16px + var(--m-safe-t)); }
+  .nt-lbx .ft { bottom: calc(16px + var(--m-safe-b)); }
+  /* v6/notes.css moves the arrows and the caption up at <= 600px; add the inset to those values there. */
+  @media (max-width: 600px) {
+    .nt-lbx .ar { bottom: calc(12px + var(--m-safe-b)); }
+    .nt-lbx .ft { bottom: calc(70px + var(--m-safe-b)); }
+  }
+
+  /* ---------- Full-screen sheets and pages whose own header was under the status bar ----------
+     Only padding and a background-image band: the surface colour of each (background-color, dark tokens) is untouched. */
+  .modal-backdrop:has(.mtg-form) .modal-card {
+    padding-top: var(--m-safe-t); /* the footer already pads for --m-safe-b (mobile/calls.css) */
+    background-image: linear-gradient(var(--ph-frame), var(--ph-frame));
+    background-repeat: no-repeat; background-position: 0 0; background-size: 100% var(--m-safe-t);
+  }
+  .proj-workspace.pv2-ws.proj-fs, .nt-draw-fs {
+    background-image: linear-gradient(var(--ph-frame), var(--ph-frame));
+    background-repeat: no-repeat; background-position: 0 0; background-size: 100% var(--m-safe-t);
+  }
 
   /* ---------- Notes: full-screen board and drawing ---------- */
-  .nt-board.nt-board-fs { box-sizing: border-box; padding: var(--m-safe-t) 0 var(--m-safe-b); background: var(--surface); }
+  /* .nt-board carries its own background-image (dot grid) and colour: the band is an inset shadow, not a background. */
+  .nt-board.nt-board-fs {
+    padding-top: var(--m-safe-t); padding-bottom: var(--m-safe-b);
+    box-shadow: inset 0 var(--m-safe-t) 0 0 var(--ph-frame);
+  }
   .nt-draw-fs-stage { top: var(--m-safe-t); bottom: var(--m-safe-b); }
 
   /* ---------- Minimised call / meeting pill ----------

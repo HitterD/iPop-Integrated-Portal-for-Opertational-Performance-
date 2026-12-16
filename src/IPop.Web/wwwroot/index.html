@@ -38,7 +38,13 @@
                 d.classList.remove("ipop-boot");
                 return true;
             }
-            new MutationObserver(function (_, o) { if (done()) o.disconnect(); }).observe(d, { childList: true, subtree: true });
+            var mo = new MutationObserver(function (_, o) { if (done()) o.disconnect(); });
+            mo.observe(d, { childList: true, subtree: true });
+            // Safety nets: never leave the page green when the splash is absent (a different document, a trimmed
+            // index.html) or never gets replaced (a hung start-up for two minutes; the error bar still shows on top).
+            function release() { d.classList.remove("ipop-boot"); mo.disconnect(); }
+            document.addEventListener("DOMContentLoaded", function () { if (!document.querySelector("#app > .boot")) release(); });
+            setTimeout(release, 120000);
         })();
     </script>
     <!-- The plain-http LAN address can't use Web Push / notifications (secure context only):
@@ -184,7 +190,7 @@
     <link rel="stylesheet" href="css/core/micro.css?v=20261020-navbar" />
     <link rel="stylesheet" href="css/shell/christmas.css?v=20261214-b50" />
     <!-- Phone safe area (installed iPhone app): header bars that replace the topbar, viewers, splash. After every other app stylesheet (tailwind utilities come after). -->
-    <link rel="stylesheet" href="css/mobile/safe-area.css?v=20261216-sa2" />
+    <link rel="stylesheet" href="css/mobile/safe-area.css?v=20261216-sa5" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <link rel="apple-touch-icon" href="img/brand/apple-touch-icon.png" />
     <link rel="apple-touch-startup-image" href="img/brand/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
