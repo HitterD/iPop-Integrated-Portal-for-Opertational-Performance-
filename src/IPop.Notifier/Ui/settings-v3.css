@@ -7,3 +7,79 @@
 .tag{font-size:10.5px}
 .box{margin-bottom:18px}
 .row .t svg{vertical-align:-3px;margin-right:4px}
+
+/* v5 (BIGIS 71): keyboard focus, readable helper text, VIP list, Remote load lock, reset confirm, Large text, 150 % fit */
+/* visible keyboard focus (keyboard only, never on mouse click) */
+#nav a:focus-visible, .sw:focus-visible, .main button:focus-visible, .main select:focus-visible,
+.main input[type=range]:focus-visible, .main [role=button]:focus-visible, .dlg button:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px;
+}
+.sw:focus-visible { border-radius: 13px; }
+#nav a:focus-visible { outline-offset: -2px; }
+.pill3 button:focus-visible, .tseg button:focus-visible { outline-offset: -1px; }
+
+/* pale grey text: same grey family, one step darker so 12-13 px helper text is readable */
+html:not(.dark) { --ink-3: #5E5E64; }
+html.dark { --ink-3: #A9A9AF; }
+.rm { color: var(--ink-3); }
+
+/* VIP suggestions: a closed list is really closed (not reachable with Tab, not read out) */
+.sugg:not(.on) { visibility: hidden; transition: opacity .2s, transform .3s var(--spring), visibility 0s linear .3s; }
+.sugg.on { visibility: visible; }
+
+/* Remote: preferences that failed to load are locked, not shown as real defaults */
+.rlock { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; padding: 12px 14px; border-radius: 12px;
+  background: var(--danger-soft); color: var(--ink); font-size: 14px; }
+.rlock svg.lucide { color: var(--danger); }
+.rlock .t { flex: 1; min-width: 0; }
+.rlock .t small { display: block; color: var(--ink-2); font-size: 13px; margin-top: 2px; }
+.rlock .btn { flex: none; display: inline-flex; align-items: center; gap: 6px; background: var(--surface); box-shadow: 0 0 0 1px var(--sep); }
+.rlock .btn svg.lucide { width: 14px; height: 14px; color: currentColor; }
+.box.locked, .lbl.locked { opacity: .5; filter: grayscale(1); pointer-events: none; }
+.rlock.busy .btn svg.lucide { animation: spin 1s linear infinite; }
+
+/* confirm dialog (same .dlg as Devices, from remote-v3.css); fixed so it covers the scrolled page */
+.dlg.kdlg { position: fixed; }
+.dlg.kdlg .dlgbox { animation: kdlgIn .2s ease-out; }
+@keyframes kdlgIn { from { opacity: 0; transform: translateY(6px) scale(.98); } }
+
+/* Large text: the "Bigger text and buttons" promise also holds in Settings (fixed px before) */
+html.large body { font-size: 16.5px; }
+html.large .side a { font-size: 15.5px; }
+html.large h3 { font-size: 24px; }
+html.large .lead { font-size: 16px; }
+html.large .lbl { font-size: 13.5px; }
+html.large .row .t { font-size: 16.5px; }
+html.large .row .t small, html.large .srow .t2, html.large .sty small, html.large .th small { font-size: 14.5px; }
+html.large .srow .t1, html.large .bh { font-size: 16px; }
+html.large .bh span, html.large .tier p, html.large .srow .none { font-size: 14.5px; }
+html.large .tier h5 { font-size: 16.5px; }
+html.large .tier .how span, html.large .auto, html.large .tier h5 .kinds { font-size: 13.5px; }
+html.large .pill3 button { height: 38px; font-size: 14.5px; }
+html.large .tseg button { height: 36px; font-size: 14px; }
+html.large .btn, html.large .resetl { height: 38px; font-size: 14.5px; }
+html.large .kv, html.large .search { font-size: 15px; }
+html.large select { height: 36px; font-size: 14.5px; }
+html.large .search { height: 40px; }
+
+/* 1366x768 at 150 % (886x461): tighter vertical rhythm so more fits above the fold; nothing moves */
+@media (max-height: 520px) {
+  .main { padding: 14px 22px; }
+  h3 { font-size: 20px; margin-bottom: 10px; }
+  .lead { margin: -4px 0 12px; }
+  .side { padding: 8px 8px; }
+  .side a { padding: 7px 10px; }
+  .pv { height: 80px; }
+  .styles { padding: 10px; gap: 10px; }
+  .thp { height: 60px; }
+  .thm { padding: 12px; gap: 10px; }
+  .tiers { gap: 8px; margin-bottom: 16px; }
+  .tier { padding: 10px 14px; }
+  .tier .how { margin-top: 6px; }
+  .row { min-height: 50px; padding: 8px 16px; }
+  .grp2 { margin-bottom: 14px; }
+  html.large h3 { font-size: 22px; }
+}
+
+/* motion off with Animations: Reduced */
+html.reduce-motion .dlg.kdlg .dlgbox { animation: none; }

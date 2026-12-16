@@ -267,6 +267,7 @@ public sealed partial class NotifierApp : ApplicationContext
         signIn.SignedIn += () => Post(() => { EndBrowserSignIn(); _ = StartSessionAsync(); tray.ShowBalloonTip(3000, "iPop Notifier", "You're signed in. Notifications will appear here.", ToolTipIcon.Info); });
         signIn.WithBrowser += (again, server) => Post(() => { if (!api.IsSignedIn) api.SignInServer = server; OpenBrowserSignIn(again); });
         signIn.PastedCode += code => Post(() => OnPastedCode(code));
+        signIn.BrowserCancelled += () => Post(() => { if (browser is not null) Log.Info("signin", "browser: cancelled, back to employee ID"); EndBrowserSignIn(); });
         signIn.Show();
         signIn.Activate();
     }
@@ -474,7 +475,7 @@ public sealed partial class NotifierApp : ApplicationContext
         if (devices is { IsDisposed: false }) { devices.Activate(); return; }
         devices = new DevicesWindow(api);
         devices.RemoteRequested += (id, mode) => _ = StartRemoteAsync(id, mode);
-        devices.OpenRemoteRequested += ShowRemoteBook;
+        devices.OpenRemoteRequested += () => { if (device.CanRemote) ShowRemoteBook(); };
         devices.Show();
     }
 
@@ -517,10 +518,10 @@ public sealed partial class NotifierApp : ApplicationContext
             case "inbox": ShowInbox(); break;
             case "settings": ShowSettings(); break;
             case "devices": ShowDevices(); break;
-            case "remote" when device.IctTools && q["device"] is null: ShowRemoteBook(); break;
+            case "remote" when device.CanRemote && q["device"] is null: ShowRemoteBook(); break;
             // ipop-notifier://remote?device=<id>&mode=view — same as Devices → Remote help (the server still checks
             // the ICT role, and the user still has to allow it).
-            case "remote" when device.IctTools && Guid.TryParse(q["device"], out var dev):
+            case "remote" when device.CanRemote && Guid.TryParse(q["device"], out var dev):
                 _ = StartRemoteAsync(dev, q["mode"] == "view" ? "view" : "control");
                 break;
         }

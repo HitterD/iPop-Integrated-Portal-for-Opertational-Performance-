@@ -107,9 +107,12 @@ public partial class Files
     private async Task ExecuteMoveCopy()
     {
         showMoveCopyModal = false;
+        // Paste can bring items from another site (Ctrl+X on SPJ, Ctrl+V on JTB): the source is the clipboard's site then.
+        var source = moveCopySource ?? server;
+        moveCopySource = null;
         if (moveCopyPaths.Count == 0 || string.IsNullOrWhiteSpace(targetDestDir)) return;
 
-        if (targetServer.Equals(server, StringComparison.OrdinalIgnoreCase))
+        if (targetServer.Equals(source, StringComparison.OrdinalIgnoreCase) && source == server)
         {
             // Nothing is overwritten silently: every name that is already taken is asked about first (B-4).
             var verb = moveCopyMode == "move" ? ConflictVerb.Move : ConflictVerb.Copy;
@@ -125,7 +128,7 @@ public partial class Files
         }
         else
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = server, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = source, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
             if (res.IsSuccessStatusCode)
             {
                 Toasts.ShowDetailed("Transfer Started", "Cross-server file transfer queued.", ToastKind.Success, "upload-cloud");
@@ -281,12 +284,13 @@ public partial class Files
         if (selectedPaths.Count == 0) return;
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/bulk-download", new { server, paths = selectedPaths.ToArray() });
+            // The API builds the zip and answers with a signed URL; the browser downloads it itself (no byte[] or base64 in the tab).
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/bulk-download-ticket", new { server, paths = selectedPaths.ToArray() });
             if (res.IsSuccessStatusCode)
             {
-                var bytes = await res.Content.ReadAsByteArrayAsync();
-                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
-                await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"files_{server}_{stamp}.zip");
+                var ticket = await res.Content.ReadFromJsonAsync<FileLinks.Ticket>();
+                if (ticket?.Url is not { Length: > 0 } url) { Toasts.Show("Could not create the ZIP archive.", ToastKind.Error); return; }
+                await FileLinks.SaveAsync(JS, new Uri(Http.BaseAddress!, url).ToString(), "");
                 Toasts.ShowDetailed("Download Ready", "ZIP archive downloaded.", ToastKind.Success, "download");
             }
             else

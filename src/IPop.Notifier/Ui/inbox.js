@@ -3,7 +3,7 @@
 // sorted into tiers with tiers.js + the app's context. Small = the tray flyout; html.max = three panes + Table view.
 (function () {
   const { api, esc, post } = window.app;
-  const M = window.inboxModel, F = window.files;
+  const M = window.inboxModel, F = window.files, T = window.inboxTicket;
   const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
   const rm = () => window.reducedMotion(); // Settings › Animations "Reduced" (html.reduce-motion)
   const reflow = el => void el.offsetWidth;
@@ -151,7 +151,7 @@
     if (t.assigned) s += `<span class="chip act">${IC('user-check')}Assigned to you</span>`;
     if (t.soon) s += `<span class="chip act">${IC('alarm-clock')}Starts soon</span>`;
     if (t.unread && (ctx.held || []).some(id => t.ids.includes(id))) s += `<span class="chip miss">Missed</span>`;
-    if (t.items.length > 1) s += `<span class="chip thr" data-x>${t.items.length} updates${IC('chevron-down')}</span>`;
+    if (t.items.length > 1) s += `<span class="chip thr" data-x role="button" tabindex="0" aria-expanded="false">${t.items.length} updates${IC('chevron-down')}</span>`;
     if (t.status) s += `<span class="tchip ${t.status}"><i></i>${TSTATUS[t.status]}</span>`;
     if (t.line.tag) s += `<span class="chip mod">${esc(t.line.tag)}</span>`;
     return s ? `<div class="chipsr">${s}</div>` : '';
@@ -160,7 +160,7 @@
     const info = t.tier === 'info', who = t.line.who ? `<b>${esc(t.line.who)}</b> · ` : '';
     const anim = o.fresh && t.ids.some(id => o.fresh.includes(id)) ? 'new' : o.still ? 'still' : '';
     const xp = t.items.length > 1 ? `<div class="xp"><div>${t.items.slice(1, 8).map(x => `<div><b>${esc(timeShort(x.at))}</b> ${esc(M.lineOf(x).text || x.title)}</div>`).join('')}${t.items.length > 8 ? `<div>+${t.items.length - 8} more</div>` : ''}</div></div>` : '';
-    return `<div class="it m-${t.mod} t-${t.tier} ${t.unread ? '' : 'read'} ${info ? 'info' : ''} ${o.sel === t.key ? 'sel' : ''} ${anim}" data-k="${esc(t.key)}" style="--i:${i}" tabindex="-1">
+    return `<div class="it m-${t.mod} t-${t.tier} ${t.unread ? '' : 'read'} ${info ? 'info' : ''} ${o.sel === t.key ? 'sel' : ''} ${anim}" data-k="${esc(t.key)}" style="--i:${i}" tabindex="0" aria-label="${esc(t.head.title)}">
       <span class="dot"></span><div class="ico ${info && t.mod !== 'tickets' ? 'muted' : ''}">${modIcon(t.mod)}</div>
       <div class="main"><div class="l1"><div class="tl">${esc(t.head.title)}</div><div class="tm" title="${esc(new Date(t.at).toLocaleString())}">${esc(M.relTime(t.at))}</div></div><div class="who">${who}${esc(t.line.text)}</div>${info && !t.items[1] ? '' : chipsFor(t)}${xp}</div>
       <div class="qa"><button data-a="read" title="${t.unread ? 'Mark as read' : 'Mark as unread'}">${IC(t.unread ? 'check' : 'mail')}</button><button data-a="snooze" title="Snooze 1 hour">${IC('alarm-clock')}</button></div></div>`;
@@ -171,7 +171,15 @@
     const h = Array.from({ length: 6 }, () => '<div class="skrow"><span class="skel"></span><span style="flex:1"><span class="skel" style="display:block;height:12px;width:60%;margin:4px 0 8px"></span><span class="skel" style="display:block;height:10px;width:85%"></span></span></div>').join('');
     $('#smallList').innerHTML = h; $('#wideList').innerHTML = h;
   }
-  function failHtml() { return emptyHtml("Can't load notifications", "Check the connection — they'll appear when iPop is reachable.", true); }
+  // v5: Retry right in the message (no need to close and open the Inbox).
+  function failHtml() { return emptyHtml("Can't load notifications", "Check the connection — they'll appear when iPop is reachable.", true).replace(/<\/div>$/, `<button class="btn s retry" data-retry>${IC('rotate-cw')}Retry</button></div>`); }
+  // Search covers only what is loaded: say so, and offer the older pages instead of a false "No matches".
+  const older = () => Math.max(0, total - rows.length);
+  const noMatchHtml = q => older()
+    ? emptyHtml(`No match in the ${rows.length} most recent`, `${older()} older notifications aren't searched yet.`).replace(/<\/div>$/, `${scopeBtn()}</div>`)
+    : emptyHtml('No matches', q ? `Nothing contains “${q}”.` : 'Try another word.');
+  const scopeBtn = () => `<div class="more"><button data-more>${IC('history')}Search older too</button></div>`;
+  const scopeHtml = () => older() ? `<div class="scope"><span>Searched the ${rows.length} most recent · ${older()} older not searched yet</span>${scopeBtn()}</div>` : '';
 
   function drawAll(o) {
     o = o || {};
@@ -212,7 +220,8 @@
     if ((f === 'all' || f === 'act') && act.length) h += `<div class="grp act">${IC('zap')}Needs action<span class="ln"></span></div><div class="pinbox">${act.map(R).join('')}</div>`;
     const rest = xs.filter(t => !M.needsAction(t) && (f === 'all' || (f !== 'act' && f === t.tier)));
     h += byDay(rest, R);
-    if (!h) h = st.q ? emptyHtml('No matches', `Nothing contains “${st.q}”.`) : emptyHtml('You’re all caught up', f === 'all' ? 'New notifications from iPop and iDesk appear here.' : 'Nothing waiting in this category.');
+    if (!h) h = st.q ? noMatchHtml(st.q) : emptyHtml('You’re all caught up', f === 'all' ? 'New notifications from iPop and iDesk appear here.' : 'Nothing waiting in this category.');
+    else if (st.q) h += scopeHtml();
     if (!st.q) h += moreHtml();
     el.innerHTML = h;
   }
@@ -231,8 +240,11 @@
   });
   (() => {
     const box = $('#sbox'), inp = $('#sq'), head = $('#ihead');
-    const open = () => { box.classList.add('open'); head.classList.add('searching'); setTimeout(() => inp.focus(), 120); };
-    const close = () => { box.classList.remove('open'); head.classList.remove('searching'); inp.value = ''; if (st.q) { st.q = ''; drawSmall({ still: true }); window.icons(); } inp.blur(); };
+    // Closed, the field and ✕ are only transparent: keep them out of the Tab order until it opens.
+    const tabbable = on => { inp.tabIndex = on ? 0 : -1; box.querySelector('.sx').tabIndex = on ? 0 : -1; };
+    tabbable(false);
+    const open = () => { box.classList.add('open'); head.classList.add('searching'); tabbable(true); setTimeout(() => inp.focus(), 120); };
+    const close = () => { box.classList.remove('open'); head.classList.remove('searching'); tabbable(false); inp.value = ''; if (st.q) { st.q = ''; drawSmall({ still: true }); window.icons(); } inp.blur(); };
     box.querySelector('.sbtn').onclick = () => box.classList.contains('open') ? inp.focus() : open();
     box.querySelector('.sx').onclick = close;
     inp.addEventListener('input', () => { st.q = inp.value.trim(); drawSmall({ still: true }); window.icons(); });
@@ -244,17 +256,35 @@
   function bindRows(el, where) {
     el.addEventListener('click', e => {
       if (e.target.closest('[data-more]')) { e.target.closest('[data-more]').innerHTML = '<span class="spin"></span>'; load(true); return; }
+      if (e.target.closest('[data-retry]')) { retry(e.target.closest('[data-retry]')); return; }
       const r = e.target.closest('.it'); if (!r) return;
       const t = byKey(r.dataset.k); if (!t) return;
       const a = e.target.closest('[data-a]');
       if (a) { e.stopPropagation(); if (a.dataset.a === 'read') toggleRead(t); else snooze(t); return; }
-      if (e.target.closest('[data-x]')) { r.classList.toggle('open'); return; }
+      const x = e.target.closest('[data-x]');
+      if (x) { r.classList.toggle('open'); x.setAttribute('aria-expanded', String(r.classList.contains('open'))); return; }
       if (where === 'wide') select(t.key);
       else post({ type: 'openNotice', notice: plain(t.head) }); // the notification opens again as its own window
     });
   }
   bindRows($('#smallList'), 'small');
   bindRows($('#wideList'), 'wide');
+  function retry(b) {
+    b.classList.add('loading'); b.innerHTML = '<span class="spin"></span>Retrying…';
+    loaded = false; load(false);
+  }
+  // Keyboard: Enter / Space open a row (the row itself, not its buttons); focus stays on the same row, button or
+  // header after the list is drawn again (read, sort, collapse).
+  const keyOf = el => el.matches('.it, tr.r') ? `${el.matches('tr') ? 'tr.r' : '.it'}[data-k="${CSS.escape(el.dataset.k)}"]`
+    : el.matches('tr.g') ? `tr.g[data-g="${el.dataset.g}"]` : el.id === 'tsort' ? '#tsort'
+    : el.matches('[data-x]') && el.closest('.it') ? `.it[data-k="${CSS.escape(el.closest('.it').dataset.k)}"] [data-x]` : null;
+  ['#smallList', '#wideList', '#ntable'].forEach(s => {
+    kbd.keepFocus($(s), keyOf);
+    $(s).addEventListener('keydown', e => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.matches('.it, tr.r, tr.g, #tsort')) return;
+      e.preventDefault(); e.target.click();
+    });
+  });
   const plain = i => ({ id: i.id, type: i.type, title: i.title, body: i.body, source: i.source, at: i.at, isRead: i.isRead, priority: i.priority,
     targetUrl: i.targetUrl, snoozedUntil: i.snoozedUntil, actorId: i.actorId, actorName: i.actorName, eventType: i.eventType });
 
@@ -270,7 +300,7 @@
     else if (st.view === 'table') drawTable({ still: true });
     else { drawList({ still: true }); markSel(); }
     const rb = $('#rpane [data-ra="read"]');
-    if (rb && st.sel === t.key) rb.innerHTML = IC(t.unread ? 'check' : 'mail') + (t.unread ? 'Mark as read' : 'Mark as unread');
+    if (rb && st.sel === t.key) { rb.innerHTML = IC(t.unread ? 'check' : 'mail') + (t.unread ? 'Mark as read' : 'Mark as unread'); rb.setAttribute('aria-label', t.unread ? 'Mark as read' : 'Mark as unread'); }
     counts(); window.icons();
   }
   async function setRead(t, read, quiet) {
@@ -376,7 +406,7 @@
     // All: unread Needs action first, then Messages / For your info (a read act thread goes with Messages).
     if (st.wf === 'all') ['act', 'msg', 'info'].forEach(tr => { const g = xs.filter(t => M.groupOf(t) === tr); if (g.length) h += `<div class="grp ${tr === 'act' ? 'act' : ''}">${TIER[tr][0]}<span class="ln"></span></div>` + g.map(R).join(''); });
     else h += byDay(xs, R);
-    el.innerHTML = (h || emptyHtml(st.wq ? 'No matches' : 'You’re all caught up', st.wq ? 'Try another word.' : 'Nothing here right now.')) + (st.wq ? '' : moreHtml());
+    el.innerHTML = (h ? h + (st.wq ? scopeHtml() : '') : st.wq ? noMatchHtml(st.wq) : emptyHtml('You’re all caught up', 'Nothing here right now.')) + (st.wq ? '' : moreHtml());
   }
   function ensureSel() {
     const xs = wideItems();
@@ -481,6 +511,10 @@
         const msgs = (m.ok && m.json?.messages) || [];
         if (msgs.length) d.conv = msgs.slice(-20).map(x => ({ name: x.mine ? 'You' : x.sender || 'ICT', me: x.mine, text: x.content, at: x.createdAt, atts: x.attachments || [] }));
       }
+      if (ref) {
+        const f = await api('GET', `api/idesk/tickets/${ref}`);
+        if (f.ok && f.json) d.facts = f.json;
+      }
       if (ref) d.reply = {
         to: t.line.who || 'the ticket chat',
         send: async text => { const res = await api('POST', `api/tickets/${ref}/reply`, { content: text }); return res.ok ? null : (res.json?.message || "Couldn't send — open the ticket in iDesk to try again"); },
@@ -499,16 +533,22 @@
       html += `<div class="rbody"><iframe data-mail sandbox="allow-same-origin" title="Message"></iframe></div>`;
       d.mailHtml = m.isHtml ? m.body : `<p style="white-space:pre-wrap">${esc(m.bodyText || m.body)}</p>`;
       if (m.signature) d.mailHtml += `<div style="margin-top:12px;color:#6e6e73">${m.signature}</div>`;
+    } else if (d.facts) {
+      // Facts instead of the raw notification text (it repeats the header); the description below.
+      html += T.descHtml(d.facts) || (d.conv ? '' : `<div class="rbody sel"><p>${esc(t.line.text)}</p></div>`);
     } else if (d.ticket && !d.conv) {
       html += `<div class="rbody sel"><p>${esc(d.ticket.description || t.line.text)}</p></div>`;
     } else if (!d.conv) {
       html += `<div class="rbody sel">${String(h.body || '').split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join('')}</div>`;
     }
     if (d.conv && d.conv.length) html += `<div class="sect">${IC('messages-square')}Conversation · <span id="hcount">${d.conv.length}</span> messages</div><div class="hist" id="hist">${d.conv.map(bubble).join('')}</div>`;
-    else if (d.conv) html += `<div class="rbody sel"><p>${esc(t.line.text)}</p></div><div class="hist" id="hist"></div>`;
+    else if (d.conv && !d.facts) html += `<div class="rbody sel"><p>${esc(t.line.text)}</p></div><div class="hist" id="hist"></div>`;
+    else if (d.conv) html += `<div class="hist" id="hist"></div>`;
     if (t.items.length > 1 && !d.conv) html += `<div class="sect">${IC('history')}Updates · ${t.items.length}</div><div class="upd">${t.items.map(x => `<div><small>${esc(timeShort(x.at))}</small>${esc(x.title)} — ${esc(M.lineOf(x).text)}</div>`).join('')}</div>`;
+    if (d.facts && !(d.conv && d.conv.length) && !(t.items.length > 1)) html += T.commentHtml(d.facts, bubble);
     if (d.files.length) html += `<div class="sect">${IC('paperclip')}Files · ${d.files.length}${d.files.length > 1 ? `<button class="lnk" data-dlall>${IC('download')}Download all</button>` : ''}</div><div class="files">${d.files.map(F.card).join('')}</div>`;
     box.innerHTML = html;
+    if (d.facts) box.insertAdjacentHTML('beforebegin', T.factsHtml(d.facts));
     const frame = box.querySelector('iframe[data-mail]'); if (frame) mailFrame(frame, d.mailHtml);
     F.thumbs(box);
     box.onclick = e => {
@@ -530,8 +570,8 @@
     const bar = $('#ract'); if (!bar) return;
     const h = t.head;
     const openLabel = d.open || 'Open in iPop';
-    const readBtn = `<button class="btn" data-ra="read">${IC(t.unread ? 'check' : 'mail')}${t.unread ? 'Mark as read' : 'Mark as unread'}</button>`;
-    const snz = `<button class="btn" data-ra="snooze" title="Snooze 1 hour">${IC('alarm-clock')}Snooze</button>`;
+    const readBtn = `<button class="btn" data-ra="read" aria-label="${t.unread ? 'Mark as read' : 'Mark as unread'}">${IC(t.unread ? 'check' : 'mail')}${t.unread ? 'Mark as read' : 'Mark as unread'}</button>`;
+    const snz = `<button class="btn" data-ra="snooze" title="Snooze 1 hour" aria-label="Snooze 1 hour">${IC('alarm-clock')}Snooze</button>`;
     let html;
     if (d.reply) html = `<div class="composer"><input id="rinp" placeholder="Reply to ${esc(String(d.reply.to).split(' ')[0])}…" aria-label="Reply"><button class="btn p" id="rsend" disabled>${IC('send')}Send</button></div><button class="btn" data-ra="open">${IC('arrow-up-right')}${esc(openLabel)}</button>${readBtn}${snz}`;
     else if (d.primary) html = `<button class="btn p" data-ra="primary">${IC(d.primary.icon)}${esc(d.primary.label)}</button><button class="btn" data-ra="open">${IC('arrow-up-right')}${esc(openLabel)}</button><span class="sp"></span>${readBtn}${snz}`;
@@ -616,10 +656,10 @@
   function drawTable(o) {
     o = o || {};
     const xs = tableItems();
-    let h = `<thead><tr><th style="width:26px"></th><th>Priority</th><th>From</th><th style="width:42%">Subject</th><th>Module</th><th><span class="s ${st.tsort === 'asc' ? 'asc' : ''}" id="tsort" title="Sort by time">Time ${IC('arrow-down')}</span></th><th>Status</th><th></th></tr></thead><tbody>`;
+    let h = `<thead><tr><th style="width:26px"></th><th>Priority</th><th>From</th><th style="width:42%">Subject</th><th>Module</th><th><span class="s ${st.tsort === 'asc' ? 'asc' : ''}" id="tsort" role="button" tabindex="0" aria-label="Sort by time, ${st.tsort === 'asc' ? 'oldest' : 'newest'} first">Time ${IC('arrow-down')}</span></th><th>Status</th><th></th></tr></thead><tbody>`;
     ['act', 'msg', 'info'].forEach(tr => {
       const g = xs.filter(t => M.groupOf(t) === tr); if (!g.length) return;
-      h += `<tr class="g ${tr === 'act' ? 'act' : ''} ${st.col[tr] ? 'col' : ''}" data-g="${tr}"><td colspan="8"><span class="gi"><i data-lucide="chevron-down" class="chev"></i><span class="tierdot" style="background:${TIER[tr][1]}"></span>${TIER[tr][0]} <span class="badge g">${g.length}</span></span></td></tr>`;
+      h += `<tr class="g ${tr === 'act' ? 'act' : ''} ${st.col[tr] ? 'col' : ''}" data-g="${tr}" role="button" tabindex="0" aria-expanded="${!st.col[tr]}"><td colspan="8"><span class="gi"><i data-lucide="chevron-down" class="chev"></i><span class="tierdot" style="background:${TIER[tr][1]}"></span>${TIER[tr][0]} <span class="badge g">${g.length}</span></span></td></tr>`;
       if (st.col[tr]) return;
       h += g.map(t => {
         const person = t.head.actorName || t.line.who || (t.mod === 'chat' ? t.head.title : null);
@@ -627,7 +667,7 @@
         const from = person ? `${avatar(person)}${esc(person)}` : `<span class="mc m-${t.mod}"><span class="sq">${modIcon(t.mod)}</span>${esc(modName(t.mod))}</span>`;
         const pr = t.approval ? 'Approval' : t.leader ? (t.leader === 'VIP' ? 'VIP' : 'Leader') : TIER[tr][2];
         const fresh = o.fresh && t.ids.some(id => o.fresh.includes(id));
-        return `<tr class="r ${t.unread ? 'unread' : ''} ${fresh ? 'new' : ''}" data-k="${esc(t.key)}"><td>${t.unread ? '<span class="dot"></span>' : ''}</td>
+        return `<tr class="r ${t.unread ? 'unread' : ''} ${fresh ? 'new' : ''}" data-k="${esc(t.key)}" tabindex="0" aria-label="${esc(t.head.title)}"><td>${t.unread ? '<span class="dot"></span>' : ''}</td>
           <td><span class="pr" style="color:${TIER[tr][1]}"><i style="background:${TIER[tr][1]}"></i>${pr}</span></td>
           <td><span class="from">${from}</span></td>
           <td class="subj">${esc(t.head.title)}${t.items.length > 1 ? ` <span class="chip thr">${t.items.length}</span>` : ''}<span style="color:var(--ink-3);font-weight:400"> — ${esc(t.line.text)}</span></td>
@@ -636,13 +676,16 @@
           <td class="qa2"><button data-a="read" title="${t.unread ? 'Mark as read' : 'Mark as unread'}">${IC(t.unread ? 'check' : 'mail')}</button><button data-a="snooze" title="Snooze 1 hour">${IC('alarm-clock')}</button></td></tr>`;
       }).join('');
     });
-    if (!xs.length) h += `<tr><td colspan="8" style="border:0">${emptyHtml(st.wq ? 'No matches' : 'You’re all caught up', st.wq ? 'Try another word.' : 'Nothing here right now.')}</td></tr>`;
+    if (failed && !rows.length) h += `<tr><td colspan="8" style="border:0">${failHtml()}</td></tr>`;
+    else if (!xs.length) h += `<tr><td colspan="8" style="border:0">${st.wq ? noMatchHtml(st.wq) : emptyHtml('You’re all caught up', 'Nothing here right now.')}</td></tr>`;
+    else if (st.wq && older()) h += `<tr><td colspan="8" style="border:0">${scopeHtml()}</td></tr>`;
     else if (rows.length < total && !st.wq) h += `<tr><td colspan="8" style="border:0">${moreHtml()}</td></tr>`;
     $('#ntable').innerHTML = h + '</tbody>';
     window.icons();
   }
   $('#ntable').addEventListener('click', e => {
-    if (e.target.closest('[data-more]')) { load(true); return; }
+    if (e.target.closest('[data-more]')) { e.target.closest('[data-more]').innerHTML = '<span class="spin"></span>'; load(true); return; }
+    if (e.target.closest('[data-retry]')) { retry(e.target.closest('[data-retry]')); return; }
     if (e.target.closest('#tsort')) { st.tsort = st.tsort === 'desc' ? 'asc' : 'desc'; drawTable(); return; }
     const g = e.target.closest('tr.g'); if (g) { st.col[g.dataset.g] = !st.col[g.dataset.g]; drawTable(); return; }
     const r = e.target.closest('tr.r'); if (!r) return;
@@ -671,12 +714,14 @@
     setOn(s, b); setTimeout(() => setView(b.dataset.v), rm() ? 0 : 180);
   }));
 
-  // ── keyboard (maximized list): ↑↓ / j k move, E read/unread, S snooze ─────
+  // ── keyboard (maximized list): ↑↓ / j k move, E read/unread, S snooze (no hint line on screen, owner rule) ─────
   document.addEventListener('keydown', e => {
     if (!isMax() || st.view !== 'list' || e.target.matches('input,textarea') || e.ctrlKey || e.altKey || e.metaKey) return;
     const ks = $$('#wideList .it').map(r => r.dataset.k), i = ks.indexOf(st.sel);
-    if (e.key === 'ArrowDown' || e.key === 'j') { select(ks[Math.min(ks.length - 1, i + 1)]); e.preventDefault(); }
-    else if (e.key === 'ArrowUp' || e.key === 'k') { select(ks[Math.max(0, i - 1)]); e.preventDefault(); }
+    // A focused row moves the keyboard focus along with the selection.
+    const go = k => { select(k); if (document.activeElement && document.activeElement.matches('#wideList .it')) { const r = $(`#wideList .it[data-k="${CSS.escape(k || '')}"]`); if (r) r.focus({ preventScroll: true }); } };
+    if (e.key === 'ArrowDown' || e.key === 'j') { go(ks[Math.min(ks.length - 1, i + 1)]); e.preventDefault(); }
+    else if (e.key === 'ArrowUp' || e.key === 'k') { go(ks[Math.max(0, i - 1)]); e.preventDefault(); }
     else if ((e.key === 'e' || e.key === 'E') && byKey(st.sel)) toggleRead(byKey(st.sel));
     else if ((e.key === 's' || e.key === 'S') && byKey(st.sel)) snooze(byKey(st.sel));
   });

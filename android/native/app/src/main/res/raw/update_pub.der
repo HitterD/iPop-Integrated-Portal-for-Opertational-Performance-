@@ -1,0 +1,1 @@
+PLACEHOLDER - NOT A KEY. Replace with the real update-manifest public key (X.509 SubjectPublicKeyInfo DER, ECDSA P-256) before shipping; see android/native/README.md "Self-update". While this placeholder is here every release manifest fails verification and the app shows "Update can't be verified".

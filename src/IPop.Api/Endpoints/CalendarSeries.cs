@@ -86,7 +86,7 @@ public static partial class CalendarEndpoints
         var rule = CalendarRecurrence.Parse(req.Recurrence);
         if (rule is null) return ("invalid_recurrence", null);
         var (start, end) = (AsUtc(req.StartAt), AsUtc(req.EndAt));
-        if (await MeetingEndpoints.RoomRangeAsync(db, userId, start, end, false, ct) is { } bad) return (bad, null);
+        if (await MeetingKindRules.RoomRangeAsync(db, userId, start, end, false, ct) is { } bad) return (bad, null);
         var tz = await ZoneOfAsync(db, userId, ct);
         var occurrences = Occurrences(rule, start, TimeZoneInfo.ConvertTimeFromUtc(end, tz) - TimeZoneInfo.ConvertTimeFromUtc(start, tz), tz);
         if (occurrences.Count > MaxPreviewOccurrences) return ("too_many", null);

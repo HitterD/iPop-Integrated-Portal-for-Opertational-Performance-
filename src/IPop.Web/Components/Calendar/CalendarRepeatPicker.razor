@@ -1,0 +1,103 @@
+@* The Repeat popover of the New event form (calendar everywhere): how often, which weekdays, the monthly pattern, how it
+   ends and the plain-words summary. Weekly: when the start date is not one of the chosen days the first meeting is a later
+   date, so a note says so instead of silently dropping the start date. Weekday names are English whatever the browser
+   culture (DatePickerMath). State stays on the page; this only draws it. *@
+<div class="cal-repeat-pop" role="dialog" aria-label="Repeat">
+    <div class="cal-seg sm" role="radiogroup" aria-label="How often">
+        @foreach (var (k, l) in new[] { ("", "Never"), ("D", "Daily"), ("W", "Weekly"), ("M", "Monthly") })
+        {
+            var kk = k;
+            <button type="button" role="radio" aria-checked="@(Freq == kk ? "true" : "false")" class="cal-seg-item @(Freq == kk ? "on" : "")" @onclick="() => OnFreq.InvokeAsync(kk)">@l</button>
+        }
+    </div>
+    @if (Freq == "W")
+    {
+        <div class="cal-repeat-days" role="group" aria-label="On these days">
+            @foreach (var (iso, s) in WeekDays)
+            {
+                var d = iso;
+                <button type="button" class="@(Days.Contains(d) ? "on" : "")" aria-pressed="@(Days.Contains(d) ? "true" : "false")" aria-label="@DatePickerMath.WeekdayLong[d - 1]" @onclick="() => OnToggleDay.InvokeAsync(d)">@s</button>
+            }
+        </div>
+        @if (FirstNote is { } note) { <div class="cal-repeat-note" role="note"><i data-lucide="info" aria-hidden="true"></i>@note</div> }
+    }
+    @if (Freq == "M")
+    {
+        var nth = (StartDate.Day - 1) / 7 + 1;
+        var wd = DatePickerMath.WeekdayLong[DatePickerMath.MondayIndex(StartDate.DayOfWeek)];
+        <div class="cal-repeat-monthly" role="radiogroup" aria-label="Monthly pattern">
+            <label><input type="radio" name="cal-rep-month" checked='@(Monthly == "date")' @onchange='() => MonthlyChanged.InvokeAsync("date")' /> On the @StartDate.Day@Ord(StartDate.Day)</label>
+            <label><input type="radio" name="cal-rep-month" checked='@(Monthly == "weekday")' @onchange='() => MonthlyChanged.InvokeAsync("weekday")' /> On the @nth@Ord(nth) @wd</label>
+            <label><input type="radio" name="cal-rep-month" checked='@(Monthly == "last")' @onchange='() => MonthlyChanged.InvokeAsync("last")' /> On the last @wd</label>
+        </div>
+    }
+    @if (Freq != "")
+    {
+        <div class="cal-repeat-ends">
+            <span class="cal-hint">Ends</span>
+            <label><input type="radio" name="cal-rep-end" checked="@(End == "never")" @onchange='() => EndChanged.InvokeAsync("never")' /> After a year @if (Freq is "D" or "W") { <span class="cal-hint">(max 100)</span> }</label>
+            <label><input type="radio" name="cal-rep-end" checked="@(End == "until")" @onchange='() => EndChanged.InvokeAsync("until")' /> On <AppDatePicker Value="Until" ValueChanged="UntilChanged" AriaLabel="Repeat until" Compact="true" /></label>
+            <label><input type="radio" name="cal-rep-end" checked="@(End == "count")" @onchange='() => EndChanged.InvokeAsync("count")' /> After <input class="cal-repeat-count" type="number" min="2" max="100" value="@Count" @onchange="CountInput" @onfocus='() => EndChanged.InvokeAsync("count")' aria-label="Number of times" /> times</label>
+        </div>
+        <div class="cal-repeat-sum" @key="Label + Occurrences">@Label · @Occurrences @Unit</div>
+    }
+    <div class="cal-repeat-foot"><button type="button" class="cal-btn primary" @onclick="OnDone">Done</button></div>
+</div>
+
+@code {
+    [Parameter] public DateTime StartDate { get; set; }
+    /// "" (never), D, W, M.
+    [Parameter] public string Freq { get; set; } = "";
+    [Parameter] public EventCallback<string> OnFreq { get; set; }
+    /// ISO weekdays (1 = Mon … 7 = Sun) of a weekly repeat.
+    [Parameter] public IReadOnlySet<int> Days { get; set; } = new HashSet<int>();
+    [Parameter] public EventCallback<int> OnToggleDay { get; set; }
+    /// date | weekday | last.
+    [Parameter] public string Monthly { get; set; } = "date";
+    [Parameter] public EventCallback<string> MonthlyChanged { get; set; }
+    /// never | until | count.
+    [Parameter] public string End { get; set; } = "never";
+    [Parameter] public EventCallback<string> EndChanged { get; set; }
+    [Parameter] public DateTime Until { get; set; }
+    [Parameter] public EventCallback<DateTime> UntilChanged { get; set; }
+    [Parameter] public int Count { get; set; } = 10;
+    [Parameter] public EventCallback<int> CountChanged { get; set; }
+    /// The rule in plain words, how many it makes, and what they are called ("meetings" / "events").
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public int Occurrences { get; set; }
+    [Parameter] public string Unit { get; set; } = "events";
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private static readonly (int Iso, string Short)[] WeekDays = [(1, "M"), (2, "T"), (3, "W"), (4, "T"), (5, "F"), (6, "S"), (7, "S")];
+
+    private string? FirstNote => FirstOccurrenceNote(StartDate, Days);
+
+    private async Task CountInput(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var n)) await CountChanged.InvokeAsync(n);
+    }
+
+    public static string Ord(int d) => d is 11 or 12 or 13 ? "th" : (d % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
+
+    /// "Mon 21 Dec": English, whatever the browser culture.
+    public static string Short(DateTime d) =>
+        $"{DatePickerMath.WeekdayShort[DatePickerMath.MondayIndex(d.DayOfWeek)]} {d.Day} {DatePickerMath.MonthShort[d.Month - 1]}";
+
+    /// The first weekly date on or after the start (ISO weekdays), null when there is none (no days chosen).
+    public static DateTime? FirstWeekly(DateTime start, IReadOnlySet<int> days)
+    {
+        if (days.Count == 0) return null;
+        for (var i = 0; i < 7; i++)
+        {
+            var d = start.Date.AddDays(i);
+            if (days.Contains(d.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)d.DayOfWeek)) return d;
+        }
+        return null;
+    }
+
+    /// "First: Mon 21 Dec · Fri 18 Dec isn't one of the chosen days" when the start date is not a chosen day, else null.
+    public static string? FirstOccurrenceNote(DateTime start, IReadOnlySet<int> days) =>
+        FirstWeekly(start, days) is { } first && first.Date != start.Date
+            ? $"First: {Short(first)} · {Short(start)} isn't one of the chosen days"
+            : null;
+}

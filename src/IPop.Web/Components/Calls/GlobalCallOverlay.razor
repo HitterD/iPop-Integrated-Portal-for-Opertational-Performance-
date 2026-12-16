@@ -8,7 +8,7 @@
 
 @* One call UI for the whole app (styles: css/v6/calls.css):
    incoming ring (Accept / Decline / Decline & message), outgoing ring and the in-call
-   window (timer, connection badge, level meters, mute, devices), a minimized pill,
+   window (timer, connection badge, level meters, mute, audio), a minimized pill,
    and a short "call ended" toast. The Calls page only lists history.
    The window and pill are draggable (and the window resizable) by js/call-drag.js, which
    owns their inline style: never render a style attribute on the @ref="dragEl" elements. *@
@@ -77,7 +77,7 @@ else if (CallSvc.IsInGroupCall)
     }
     else
     {
-        <div @ref="dragEl" class="callx-window callx-group-window@(Phone.IsPhone ? " m-call-full" : "")" role="dialog" aria-label="Group call @CallSvc.GroupName">
+        <div @ref="dragEl" class="callx-window callx-group-window@(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")" role="dialog" aria-label="Group call @CallSvc.GroupName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, CallSvc.GroupName ?? "Group call", $"Group call · {(alone ? "Calling…" : FormattedElapsed)}")
             @WaitingBanner()
             <div class="callx-body callx-group-body">
@@ -119,17 +119,6 @@ else if (CallSvc.IsInGroupCall)
             {
                 <CallAddPerson OnClose="CloseAddPerson" />
             }
-            @if (showDevices)
-            {
-                <div class="callx-devices">
-                    <label>Microphone
-                        <AppSelect Value="@inputId" ValueChanged="OnInputChanged" Options="InputOptions" Label="Microphone" Block="true" />
-                    </label>
-                    <label>Speaker
-                        <AppSelect Value="@outputId" ValueChanged="OnOutputChanged" Options="OutputOptions" Label="Speaker" Block="true" Disabled="@(CallSvc.Support?.OutputSelect != true)" />
-                    </label>
-                </div>
-            }
             <div class="callx-controls">
                 <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
                     <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
@@ -138,12 +127,11 @@ else if (CallSvc.IsInGroupCall)
                 {
                     @AddPersonButton()
                 }
-                <button type="button" class="callx-ctrl @(showDevices ? "on" : "")" @onclick="ToggleDevices" aria-expanded="@(showDevices ? "true" : "false")">
-                    <span><i data-lucide="settings-2"></i></span>Devices
-                </button>
+                <CallAudioButton Open="showAudio" OnClick="ToggleAudio" />
                 <button type="button" class="callx-ctrl hangup" @onclick="EndCall">
                     <span><i data-lucide="phone-off"></i></span>Leave
                 </button>
+                <CallAudioPanel Open="showAudio" OpenChanged="SetAudioOpen" />
             </div>
         </div>
     }
@@ -212,7 +200,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
     }
     else
     {
-        <div @ref="dragEl" class="callx-window@(Phone.IsPhone ? " m-call-full" : "")" role="dialog" aria-label="Voice call with @peerName">
+        <div @ref="dragEl" class="callx-window@(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")" role="dialog" aria-label="Voice call with @peerName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"Voice call · {FormattedElapsed}")
             @WaitingBanner()
 
@@ -244,10 +232,6 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                 {
                     <p class="callx-weak @(CallSvc.Quality)" role="status"><i data-lucide="@(CallSvc.Quality == "poor" ? "wifi-off" : "wifi")"></i> @(CallSvc.Quality == "poor" ? "Weak connection. The other person may sound choppy." : "Connection is a little unstable.")</p>
                 }
-                @if (!string.IsNullOrEmpty(CallSvc.DeviceNotice))
-                {
-                    <p class="callx-note" role="status"><i data-lucide="headphones"></i> @CallSvc.DeviceNotice</p>
-                }
                 @if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "failed")
                 {
                     <button type="button" class="callx-reconnect" disabled="@busy" @onclick="ReconnectAudio"><i data-lucide="refresh-cw"></i> Reconnect audio</button>
@@ -258,19 +242,6 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
             {
                 <CallAddPerson OnClose="CloseAddPerson" />
             }
-            @if (showDevices)
-            {
-                <div class="callx-devices">
-                    <label>Microphone
-                        <AppSelect Value="@inputId" ValueChanged="OnInputChanged" Options="InputOptions" Label="Microphone" Block="true" />
-                    </label>
-                    <label>Speaker
-                        <AppSelect Value="@outputId" ValueChanged="OnOutputChanged" Options="OutputOptions" Label="Speaker" Block="true" Disabled="@(CallSvc.Support?.OutputSelect != true)" />
-                    </label>
-                    @if (CallSvc.Support?.OutputSelect != true) { <small>This browser uses the system default speaker.</small> }
-                </div>
-            }
-
             <div class="callx-controls">
                 @if (CallSvc.IsActiveCall)
                 {
@@ -282,12 +253,11 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                 {
                     @AddPersonButton()
                 }
-                <button type="button" class="callx-ctrl @(showDevices ? "on" : "")" @onclick="ToggleDevices" aria-expanded="@(showDevices ? "true" : "false")">
-                    <span><i data-lucide="settings-2"></i></span>Devices
-                </button>
+                <CallAudioButton Open="showAudio" OnClick="ToggleAudio" />
                 <button type="button" class="callx-ctrl hangup" @onclick="EndCall">
                     <span><i data-lucide="phone-off"></i></span>@(isOutgoing ? "Cancel" : "End")
                 </button>
+                <CallAudioPanel Open="showAudio" OpenChanged="SetAudioOpen" />
             </div>
         </div>
     }
@@ -334,13 +304,10 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         }
     };
     private bool showReplies;
-    private bool showDevices;
+    private bool showAudio;
     private bool showAddPerson;
     private bool busy;
     private string customReply = "";
-    private AudioDevices devices = new([], []);
-    private string inputId = "";
-    private string outputId = "";
     private System.Threading.Timer? ticker;
     private System.Threading.CancellationTokenSource? endReasonCts;
     private Guid? lastCallId;
@@ -365,6 +332,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     {
         try
         {
+            if (firstRender) await CallSvc.WatchDeviceSwitchesAsync();
             if (renderedDragKind is null)
             {
                 if (attachedDragId is null) return;
@@ -419,6 +387,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     protected override void OnInitialized()
     {
         CallSvc.StateChanged += OnStateChanged;
+        CallSvc.DeviceSwitched += OnDeviceSwitched;
         Phone.Changed += OnPhoneChanged;
     }
 
@@ -433,12 +402,11 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
             lastCallId = id;
             isMinimized = false;
             showReplies = false;
-            showDevices = false;
+            showAudio = false;
             showAddPerson = false;
             customReply = "";
         }
         UpdateTicker();
-
         if (!string.IsNullOrEmpty(CallSvc.LastEndReason) && !CallSvc.HasLiveCall)
         {
             endReasonCts?.Cancel();
@@ -579,7 +547,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private void ToggleAddPerson()
     {
         showAddPerson = !showAddPerson;
-        if (showAddPerson) showDevices = false;
+        if (showAddPerson) showAudio = false;
     }
 
     private void CloseAddPerson() => showAddPerson = false;
@@ -623,31 +591,28 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
 
     private Task ToggleMute() => CallSvc.ToggleMuteAudioAsync();
 
-    private async Task ToggleDevices()
+    /// The sheet (phone) or dropdown (desktop) is open; only the dropdown needs the window to let it spill out.
+    private bool AudioPopOpen => showAudio && !Phone.IsPhone;
+
+    private void ToggleAudio() => SetAudioOpen(!showAudio);
+
+    private void SetAudioOpen(bool open)
     {
-        showDevices = !showDevices;
-        if (showDevices) showAddPerson = false;
-        if (showDevices) devices = await CallSvc.ListDevicesAsync();
+        showAudio = open;
+        if (open) showAddPerson = false;
     }
 
-    private List<AppOption> InputOptions => devices.Inputs.Count == 0
-        ? [new AppOption("", "No microphone")]
-        : devices.Inputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
-
-    private List<AppOption> OutputOptions => devices.Outputs.Count == 0
-        ? [new AppOption("", "System default")]
-        : devices.Outputs.Select(d => new AppOption(d.Id, d.Label)).ToList();
-
-    private async Task OnInputChanged(string? v)
+    /// "Switched to X" (headset plugged/pulled): a normal toast, with Undo while the old device is still there.
+    private void OnDeviceSwitched(string message, bool canUndo) => _ = InvokeAsync(() =>
     {
-        inputId = v ?? "";
-        if (!await CallSvc.SetInputDeviceAsync(inputId)) Toasts.Show("That microphone can't be used.", ToastKind.Error);
-    }
+        var icon = AudioPanel.ToastIcon(message);
+        if (canUndo) Toasts.ShowUndo(message, UndoDeviceSwitch, "Undo", 8000, icon);
+        else Toasts.ShowDetailed(null, message, ToastKind.Info, icon);
+    });
 
-    private async Task OnOutputChanged(string? v)
+    private async Task UndoDeviceSwitch()
     {
-        outputId = v ?? "";
-        await CallSvc.SetOutputDeviceAsync(outputId);
+        if (!await CallSvc.UndoDeviceSwitchAsync()) Toasts.Show("Couldn't switch back to the previous device.", ToastKind.Error);
     }
 
     private static string Initials(string name) =>
@@ -669,6 +634,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     public void Dispose()
     {
         CallSvc.StateChanged -= OnStateChanged;
+        CallSvc.DeviceSwitched -= OnDeviceSwitched;
         Phone.Changed -= OnPhoneChanged;
         if (attachedDragId is not null)
         {

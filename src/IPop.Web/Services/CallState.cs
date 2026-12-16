@@ -190,7 +190,7 @@ public partial class CallState : IAsyncDisposable
                     if (_rejoinSentFor == signal.CallId && string.CompareOrdinal(_tabId, StripTab(signal.From)) < 0)
                     {
                         _rejoinSentFor = null;
-                        await _js.InvokeVoidAsync("ipopAudio.endCall");
+                        await _js.InvokeVoidAsync("ipopAudio.endCall", true);   // same call: keep the devices
                         await _js.InvokeVoidAsync("ipopAudio.initCall", signal.CallId, true, _selfRef, _iceServers);
                         if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
                         return;
@@ -489,9 +489,9 @@ public partial class CallState : IAsyncDisposable
             {
                 await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
                 await _js.InvokeVoidAsync("ipopAudio.endCall");
-                await _js.InvokeVoidAsync("ipopNative.callEnded");
             }
             catch (JSException) { }
+            try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
             LastEndReason = isCaller ? "Call continued on another device" : "Call answered on another device";
             StateChanged?.Invoke();
         }
@@ -564,7 +564,7 @@ public partial class CallState : IAsyncDisposable
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
-            await _js.InvokeVoidAsync("ipopAudio.endCall");   // a dead peer connection from before the drop
+            await _js.InvokeVoidAsync("ipopAudio.endCall", true);   // a dead peer connection from before the drop; same call, keep the devices
             await EnsureFreshConfigAsync();
             // Tell the peer first, so it drops its dead connection and waits for our offer.
             _rejoinSentFor = room.Id;
@@ -619,9 +619,9 @@ public partial class CallState : IAsyncDisposable
         {
             await _js.InvokeVoidAsync("ipopAudio.endCall");
             if (hadCall) await _js.InvokeVoidAsync("ipopAudio.playEndTone");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
+        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
         StateChanged?.Invoke();
         if (hadCall) CallEnded?.Invoke();
         await PromoteWaitingAsync();
@@ -807,9 +807,9 @@ public partial class CallState : IAsyncDisposable
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
+        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
         StateChanged?.Invoke();
         CallEnded?.Invoke();
         await PromoteWaitingAsync();
@@ -905,25 +905,6 @@ public partial class CallState : IAsyncDisposable
         return await SignalAsync(Current.Id, "end");
     }
 
-    // ── Devices (overlay picker + "Tes perangkat" dialog) ──
-
-    public Task<AudioDevices> ListDevicesAsync() => _js.InvokeAsync<AudioDevices>("ipopAudio.listDevices").AsTask();
-
-    public async Task<bool> SetInputDeviceAsync(string? deviceId)
-    {
-        _groupInputDeviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
-        if (IsGroup) return await _js.InvokeAsync<bool>("ipopGroupCall.setInputDevice", deviceId ?? "");
-        var r = await _js.InvokeAsync<MicCheck>("ipopAudio.setInputDevice", deviceId ?? "");
-        return r.Ok;
-    }
-
-    public async Task<bool> SetOutputDeviceAsync(string? deviceId)
-    {
-        // Both paths learn the choice, so a later group/1:1 call uses the same speaker.
-        await _js.InvokeAsync<bool>("ipopGroupCall.setOutputDevice", deviceId ?? "");
-        return await _js.InvokeAsync<bool>("ipopAudio.setOutputDevice", deviceId ?? "");
-    }
-
     public async Task ToggleMuteAudioAsync()
     {
         if (Current is null) return;
@@ -1006,17 +987,6 @@ public partial class CallState : IAsyncDisposable
         StateChanged?.Invoke();
     }
 
-    /// The headset in use was unplugged: the call moved to the default microphone.
-    [JSInvokable]
-    public void OnDeviceFallback(string why)
-    {
-        DeviceNotice = why == "unplugged" ? "Headset unplugged. Using the default microphone." : null;
-        StateChanged?.Invoke();
-    }
-
-    /// One-line notice under the call (device fell back), cleared on the next call.
-    public string? DeviceNotice { get; private set; }
-
     /// "Reconnect audio" on a failed 1:1 call: a fresh ICE round, or a full rejoin if that can't run.
     public async Task ReconnectAudioAsync()
     {
@@ -1055,7 +1025,6 @@ public partial class CallState : IAsyncDisposable
         _beatCts = null;
         _beatCallId = null;
         _pendingQuality = null;
-        DeviceNotice = null;
     }
 
     private async Task BeatLoopAsync(Guid callId, CancellationToken ct)
@@ -1123,5 +1092,5 @@ public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds);
 public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect);
 public record MicCheck(bool Ok, string? Code, string? Message, string? Label = null);
 public record AudioDevice(string Id, string Label);
-public record AudioDevices(List<AudioDevice> Inputs, List<AudioDevice> Outputs);
+public record AudioDevices(List<AudioDevice> Inputs, List<AudioDevice> Outputs, string? InputId = null, string? OutputId = null);
 internal record IdOnly(Guid Id);

@@ -70,6 +70,7 @@
       if (topic === 'chat') addMsg(m.text, false);
       if (m.t === 'pc') viewerRecon.hint(m.state);
       if (m.t === 'monchange') viewerTools.monChange(m.count);
+      if (m.t === 'swap') swapState(m);
       if (topic === 'clip' && clipOn) post({ type: 'setClipboard', kind: m.kind, text: m.text, data: m.data });
       if (m.t === 'screen') $('#res').textContent = `${m.w}×${m.h} · H.264`;
       if (m.t === 'bye') m.reason === 'revoked' ? showRevoked() : showEnded('Remote help ended', 'The user ended the session.');
@@ -89,7 +90,13 @@
     // LiveKit gave up its own short reconnect: rejoin with fresh tokens until the policy's window runs out.
     R.onDisconnected = () => { if (!ended) reconnect('network'); };
     // The user's PC left the room: it is reconnecting (network, sleep, crash) unless it said bye.
-    R.onPeer = (p, joined) => { if (p.identity.startsWith('host:') && !ended) { if (!joined) hostGone = setTimeout(() => reconnect(), 4000); else clearTimeout(hostGone); } };
+    // While the user's PC swaps its host page (monitor switch, same identity), the host briefly leaves and comes back:
+    // keep the picture, no "reconnecting" unless it stays away past the swap window.
+    R.onPeer = (p, joined) => {
+      if (!p.identity.startsWith('host:') || ended) return;
+      clearTimeout(hostGone);
+      if (!joined) hostGone = setTimeout(() => reconnect(), swapping() ? SWAP_MS : 4000);
+    };
     try { await R.join(r.json); log('connected; peers ' + R.room.remoteParticipants.size); } catch (e) { log('connect failed ' + (e.name + ': ' + e.message)); return showEnded('Couldn\'t connect', String(e.message || e)); }
     // Hotfix 1.8.1: "Connecting…" is never endless. No picture within a minute → say so and end the session.
     noScreen = setTimeout(async () => {
@@ -134,6 +141,17 @@
   }
 
   function live(text, cls) { $('#liveTxt').textContent = text; $('#live').className = 'live ' + (cls || ''); }
+
+  // ── monitor switch (1.8.3) ───────────────────────────────────────────
+  const SWAP_MS = 20000;
+  let swapUntil = 0;
+  const swapping = () => Date.now() < swapUntil;
+  function swapState(m) {
+    if (m.on) { swapUntil = Date.now() + SWAP_MS; snack('Switching to Monitor ' + (m.index + 1) + '…'); return; }
+    swapUntil = 0;
+    if (m.failed !== undefined && m.failed !== null) snack('Couldn\'t switch to Monitor ' + (m.failed + 1) + '. Still showing the same monitor.');
+  }
+  window.viewerSwap = { state: swapState, active: swapping }; // QA
 
   // ── reconnect (BIGIS #8 v3) ───────────────────────────────────────────
   let hostGone = null, info = {};
@@ -193,12 +211,13 @@
     R.sendReliable({ t: 'quality', preset: b.dataset.q });
   };
 
-  // Position inside the video picture (letterboxed), normalised 0..1.
+  // Position inside the PICTURE, normalised 0..1 (hotfix 1.8.3). The element is bigger than the picture whenever
+  // the window's shape differs from the user's screen (object-fit contain = black bars; cover = cropped), so 1.8.1
+  // dividing by the element rect put the cursor up to ~100 px off, growing towards the edges.
   function norm(e) {
     if (!video) return null;
-    const r = video.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    return x < 0 || y < 0 || x > 1 || y > 1 ? null : { x: +x.toFixed(5), y: +y.toFixed(5) };
+    const p = viewerMap.toPicture(video.getBoundingClientRect(), video.videoWidth, video.videoHeight, getComputedStyle(video).objectFit, e.clientX, e.clientY);
+    return p && { x: +p.x.toFixed(5), y: +p.y.toFixed(5) };
   }
   let lastMove = 0, pending = null;
   stage.addEventListener('mousemove', e => {

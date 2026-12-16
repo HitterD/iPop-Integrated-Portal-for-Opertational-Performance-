@@ -13,7 +13,7 @@
   <div class="ihead" id="ihead" data-drag>
     <span class="logo"><img src="ipop-mark.png" alt=""></span>
     <div class="ht"><h3>Notifications</h3><div class="s" data-unread-text>…</div></div>
-    <div class="sbox" id="sbox" data-nodrag><button class="sbtn" title="Search"><i data-lucide="search"></i></button><input id="sq" placeholder="Search notifications" aria-label="Search notifications"><button class="sx" title="Close search"><i data-lucide="x"></i></button></div>
+    <div class="sbox" id="sbox" data-nodrag><button class="sbtn" title="Search"><i data-lucide="search"></i></button><input id="sq" placeholder="Search notifications" aria-label="Search notifications"><button class="sx" title="Close search" aria-label="Close search"><i data-lucide="x"></i></button></div>
     <!-- 1.6.0 (docs/mockups/ipop-apple/notifications-v3.html): one tool group; Full screen is a visible button, no ⋯ menu
          (Devices moved to Settings › Account). A double-click on the header still switches to full screen. -->
     <div class="tools tgrp" data-nodrag>
@@ -26,9 +26,9 @@
   <div class="strip" data-conn><i></i><span>Reconnecting to iPop… your notifications are safe</span></div>
   <!-- Three plain counters (no sparkle): click one to filter. -->
   <div class="fsum" id="summary">
-    <button class="t-act" data-jump="act"><b data-sum="act">0</b><span>need you<br>to act</span></button>
-    <button class="t-msg" data-jump="msg"><b data-sum="msg">0</b><span>new<br>messages</span></button>
-    <button class="t-info" data-jump="info"><b data-sum="info">0</b><span>for your<br>info</span></button>
+    <button class="t-act" data-jump="act"><b data-sum="act">0</b><span>need you <br>to act</span></button>
+    <button class="t-msg" data-jump="msg"><b data-sum="msg">0</b><span>new <br>messages</span></button>
+    <button class="t-info" data-jump="info"><b data-sum="info">0</b><span>for your <br>info</span></button>
   </div>
   <div class="chips fseg slider" id="chips"><span class="thumb"></span>
     <button class="on" data-f="all">All <em data-count="all"></em></button>
@@ -37,7 +37,7 @@
     <button data-f="info">Info <em data-count="info"></em></button>
   </div>
   <div class="ilist" id="smallList"></div>
-  <div class="ifoot"><span class="sw" data-pt title="Popups"></span><span class="lbl" data-pt-label>Popups on</span><button class="btn g s" data-open><i data-lucide="arrow-up-right"></i>Open iPop</button></div>
+  <div class="ifoot"><span class="sw" data-pt title="Popups" aria-label="Popups"></span><span class="lbl" data-pt-label>Popups on</span><button class="btn g s" data-open><i data-lucide="arrow-up-right"></i>Open iPop</button></div>
 </div>
 
 <!-- Maximized (html.max): screen 2, three panes -->
@@ -50,7 +50,7 @@
     <aside class="side">
       <div class="brand"><img src="ipop-mark.png" alt=""><div><b>Notifications</b><span data-unread-text>…</span></div></div>
       <div class="navlist slider" id="navlist"><span class="thumb"></span></div>
-      <div class="foot"><span class="sw" data-pt title="Popups"></span><span data-pt-label>Popups on</span></div>
+      <div class="foot"><span class="sw" data-pt title="Popups" aria-label="Popups"></span><span data-pt-label>Popups on</span></div>
     </aside>
     <div class="lpane" id="lpane">
       <div class="ltool"><label class="search"><i data-lucide="search"></i><input id="wq" placeholder="Search notifications" aria-label="Search notifications"></label>
@@ -58,22 +58,24 @@
       <div class="strip" data-conn><i></i><span>Reconnecting to iPop… your notifications are safe</span></div>
       <div class="lhead"><h4 id="lTitle">Needs action</h4><span class="c" id="lCount"></span><button class="mk" data-all><i data-lucide="check-check"></i>Mark all read</button></div>
       <div class="ilist" id="wideList"></div>
-      <div class="khint"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>E</kbd> read · <kbd>S</kbd> snooze</div>
     </div>
     <div class="rpane" id="rpane"></div>
     <div class="tpane" id="tpane" hidden>
       <div class="ltool"><label class="search" style="max-width:420px"><i data-lucide="search"></i><input id="tq" placeholder="Search notifications" aria-label="Search notifications"></label><span style="flex:1"></span>
         <button class="mk" data-all><i data-lucide="check-check"></i>Mark all read</button>
         <div class="seg slider" data-seg><span class="thumb"></span><button data-v="list"><i data-lucide="rows-3"></i>List</button><button class="on" data-v="table"><i data-lucide="table-2"></i>Table</button></div></div>
+      <div class="strip" data-conn><i></i><span>Reconnecting to iPop… your notifications are safe</span></div>
       <div class="tscroll"><table id="ntable"></table></div>
     </div>
   </div>
 </div>
 <script src="lucide.min.js"></script>
 <script src="bridge.js"></script>
+<script src="kbd.js"></script>
 <script src="tiers.js"></script>
 <script src="inbox-model.js"></script>
 <script src="files.js"></script>
+<script src="inbox-ticket.js"></script>
 <script src="inbox.js"></script>
 </body>
 </html>

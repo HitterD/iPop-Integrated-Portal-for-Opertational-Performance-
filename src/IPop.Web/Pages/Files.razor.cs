@@ -159,6 +159,18 @@ public partial class Files
         return list;
     }
 
+    /// <summary>The header path's first crumb: the site, or the place being shown.</summary>
+    private string CrumbRoot => isStarredView ? "Starred" : isRecentView ? "Recent" : isRecycleBin ? $"Recycle Bin · {serverLabel}" : serverLabel;
+
+    private string CrumbTitle(List<BreadcrumbSegment> crumbs) => isStarredView || isRecentView || crumbs.Count == 0 ? CrumbRoot : crumbs[^1].Name;
+
+    private async Task CrumbNavigate(string path)
+    {
+        if (isStarredView || isRecentView) return;
+        if (path == "/" && !isRecycleBin) { await GoTo(server, "/"); return; }
+        await Navigate(path);
+    }
+
     private async Task CopyCurrentPath()
     {
         try
@@ -217,7 +229,8 @@ public partial class Files
         {
             if (FileStateService.TryGetCachedItems(server, currentPath, out var iCached))
             {
-                items = iCached;
+                // First chunk only: Reload (next) fills in the rest, so the first paint is not 5,000 rows.
+                items = iCached.Count > 500 ? iCached.GetRange(0, 500) : iCached;
                 loading = false;
             }
         }
@@ -226,6 +239,10 @@ public partial class Files
     protected override async Task OnInitializedAsync()
     {
         gridView = await JS.InvokeAsync<string?>("localStorage.getItem", ViewKey) == "grid";
+        await LoadViewPrefsAsync();
+        // After a reload this page can start before the shell has read who is signed in; the last-seen folder and the
+        // saved listings are both kept per account, so wait for it (instant when it is already known).
+        if (Auth.Me is null) { try { await Auth.LoadMeAsync(); } catch { /* signed out: the shell redirects */ } }
 
         // Pulihkan persistent last-seen dari localStorage (jika browser di-refresh / tab baru)
         // A deep link wins over the last-seen folder (and becomes the new last-seen).
@@ -243,7 +260,7 @@ public partial class Files
             }
             if (currentPath != "/" && FileStateService.TryGetCachedItems(server, currentPath, out var iCached))
             {
-                items = iCached;
+                items = iCached.Count > 500 ? iCached.GetRange(0, 500) : iCached;
                 loading = false;
                 StateHasChanged();
             }
@@ -268,11 +285,12 @@ public partial class Files
         {
             phoneAttached = true;
             mRef ??= DotNetObjectReference.Create(this);
-            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261215-b62-conflicts");
+            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261216-g6-r4");
             if (_disposed) return;
             isMobile = await fx.InvokeAsync<bool>("attach", rootRef, mRef);
             await RestorePhoneDetail();
         }
+        await SyncScrollAsync();
         if (ctxAt is { } at && ctxMenu is not null)
         {
             ctxAt = null;
@@ -291,6 +309,7 @@ public partial class Files
         _liveCts?.Cancel();
         _liveCts?.Dispose();
         searchCts?.Cancel();
+        thumbCts?.Cancel();
         if (fx is not null) _ = fx.InvokeVoidAsync("detach").AsTask().ContinueWith(_ => fx.DisposeAsync());
         _ = JS.InvokeVoidAsync("ipop.revokePreview");
         if (mRef is not null)

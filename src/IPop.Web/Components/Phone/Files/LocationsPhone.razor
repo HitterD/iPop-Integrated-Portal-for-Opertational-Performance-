@@ -12,16 +12,25 @@
             @foreach (var site in Sites)
             {
                 var v = Views.GetValueOrDefault(site.Id) ?? NasSiteView.For("none", site.Id.ToUpperInvariant(), null);
-                @* BIGIS #55: every site shows its real state, why, and the one action that fixes it. *@
-                <button type="button" class="m-files-place st-@v.Tone" data-site="@site.Id" @onclick="() => Open(site.Id, v)">
-                    <i data-lucide="server" class="m-files-server"></i>
-                    <span>@site.Name
-                        <small class="nas-m-state"><i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i>@v.Title@(v.IsOk && v.Why.Length > 0 ? " " + v.Why : "") · @site.Id.ToUpperInvariant()</small>
-                        @if (!v.IsOk && v.Side.Length > 0) { <small class="nas-m-why">@v.Side</small> }
-                    </span>
-                    @if (v.IsOk) { <i data-lucide="chevron-right"></i> }
-                    else if (v.Action is { } act) { <small class="nas-m-act">@act</small> }
-                </button>
+                @* U-1 (item 62): one line per site. A working site shows its code; a site with a problem shows its status icon
+                   (never colour alone), the title and the check time, and its one action as a separate pill. *@
+                <div class="m-files-place p62-m-site st-@v.Tone" data-site-row="@site.Id">
+                    <button type="button" class="p62-m-main" data-site="@site.Id" @onclick="() => OnSite.InvokeAsync(site.Id)">
+                        <i data-lucide="server" class="m-files-server"></i>
+                        <span>@site.Name
+                            @if (v.IsOk) { <small class="p62-m-stat">@site.Id.ToUpperInvariant()</small> }
+                            else
+                            {
+                                <small class="p62-m-stat"><span class="p62-stat st-@v.Tone" aria-hidden="true"><i data-lucide="@v.Icon" class="@(v.IsChecking ? "nas-spin" : "")"></i></span><b>@v.Title</b>@(v.CheckedAtUtc is { } t ? $" · checked {t.ToLocalTime():HH:mm}" : "")</small>
+                            }
+                        </span>
+                        @if (v.IsOk || v.Action is null) { <i data-lucide="chevron-right"></i> }
+                    </button>
+                    @if (!v.IsOk && v.Action is { } act)
+                    {
+                        <button type="button" class="p62-m-act" aria-label="@($"{act} for {site.Name}")" @onclick="() => OnAction.InvokeAsync((v.ActionKind!, site.Id))">@act</button>
+                    }
+                </div>
             }
         </div>
         <div class="m-files-group m-files-space">
@@ -35,17 +44,12 @@
     private static readonly (string Id, string Name)[] Sites = [("spj", "SJA Sepanjang"), ("krw", "SJA Karawang"), ("smg", "SJA Semarang"), ("jtb", "Jatibening")];
     [Parameter] public Dictionary<string, NasSiteView> Views { get; set; } = new();
     [Parameter] public int ProblemCount { get; set; }
-    /// (kind, site) for a site whose row shows an action: signin | ict | retry.
+    /// (kind, site) from a site's action pill: signin | ict | retry. Tapping the row itself opens the site, whose screen
+    /// gives the full explanation.
     [Parameter] public EventCallback<(string Kind, string Site)> OnAction { get; set; }
     [Parameter] public int StarCount { get; set; }
     [Parameter] public RenderFragment? Search { get; set; }
     [Parameter] public EventCallback<string> OnFavorite { get; set; }
     [Parameter] public EventCallback<string> OnSite { get; set; }
     [Parameter] public EventCallback OnSignIn { get; set; }
-
-    /// A working site opens its folders; a site with a problem opens its screen, which names the cause,
-    /// except "Sign in" and "Contact ICT", which act straight away.
-    private Task Open(string id, NasSiteView v) => v.ActionKind is "signin" or "ict"
-        ? OnAction.InvokeAsync((v.ActionKind, id))
-        : OnSite.InvokeAsync(id);
 }

@@ -11,7 +11,7 @@ using WebMail = IPop.Web.Services;
 namespace IPop.Tests;
 
 /// Mail audit 2026-12 (#4, #5, #10): the quick reply keeps its text per conversation, may go out with files only,
-/// and the toolbar Reply always answers the newest message.
+/// and the toolbar Reply answers the message that is on top (the selected one, BIGIS 104).
 public sealed class MailQuickReplyAuditTests
 {
     private const string Me = "ME01";
@@ -119,7 +119,7 @@ public sealed class MailQuickReplyAuditTests
     }
 
     [Fact]
-    public async Task Toolbar_reply_answers_the_newest_message_even_when_an_older_one_was_opened()
+    public async Task Toolbar_reply_answers_the_selected_message_not_a_newer_reply()
     {
         var root = Mail("S1") with { ThreadCount = 2 };
         var newest = Mail("S2", root.Id) with { InReplyToId = root.Id, SentAt = DateTime.UtcNow.AddMinutes(5) };
@@ -130,11 +130,12 @@ public sealed class MailQuickReplyAuditTests
         MailReplyStart? sent = null;
         var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, root).Add(c => c.MyNik, Me)
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
-        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".thr-msg.newest.open .mrd-body")));
+        Assert.Single(cut.FindAll(".thr-msg"));   // the newer reply is not shown
 
         await cut.InvokeAsync(() => cut.Instance.OpenQuickReplyAsync(null, false));
         cut.Find("textarea#mail-quick-reply-text").Input("ok");
         cut.Find("button.mqr-send").Click();
-        cut.WaitForAssertion(() => Assert.Equal(newest.Id, sent?.Target.Id));
+        cut.WaitForAssertion(() => Assert.Equal(root.Id, sent?.Target.Id));
     }
 }

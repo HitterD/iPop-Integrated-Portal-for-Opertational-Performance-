@@ -100,11 +100,12 @@ public sealed class MeetingRoomState : IAsyncDisposable
             MicOn = CamOn = Sharing = RecordingPc = false; RecordingServer = null; People = []; ConnectionState = "connecting";
             MeetingTitle = null;
             Raise();
+            await NativeCallAsync(dto.Name);   // the Android app's call mode: without it the Audio menu cannot move the sound
             bool ok;
             try
             {
                 ok = await js.InvokeAsync<bool>("ipopRooms.join", dto.Url, dto.Token, selfRef,
-                    new { stageId = "mr-stage", stripId = "mr-strip", inputDeviceId = calls.InputDeviceId });
+                    new { stageId = "mr-stage", stripId = "mr-strip" });
             }
             catch (Exception e) when (e is JSException or TaskCanceledException or InvalidOperationException)
             {
@@ -116,6 +117,7 @@ public sealed class MeetingRoomState : IAsyncDisposable
                 try { await js.InvokeVoidAsync("ipopRooms.leave"); }
                 catch (Exception e) when (e is JSException or TaskCanceledException or InvalidOperationException) { }
                 finally { leaving = false; }
+                await NativeCallAsync(null);
                 Clear();
                 Raise();
                 return ("connect_failed", []);
@@ -169,10 +171,25 @@ public sealed class MeetingRoomState : IAsyncDisposable
         finally
         {
             leaving = false;
+            await NativeCallAsync(null);   // after the media is closed, like CallState
             // Whatever the browser did, the old room must not linger (JoinAsync's room switch relies on it).
             Clear();
             Raise();
         }
+    }
+
+    /// Native Android app (no-op in a browser: ipopNative is missing or does nothing): a Meeting Room is a call to the phone,
+    /// so audio routing (earpiece / speaker / Bluetooth) and the "on a call" notification follow it. name = null ends it.
+    /// A live 1:1 / group call owns that state: it ends the room first (MediaStarting), so a room never ends someone else's call.
+    private async Task NativeCallAsync(string? name)
+    {
+        if (name is null && calls.HasLiveCall) return;
+        try
+        {
+            if (name is not null) await js.InvokeVoidAsync("ipopNative.callStarted", name);
+            else await js.InvokeVoidAsync("ipopNative.callEnded");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException or InvalidOperationException) { }
     }
 
     private void Clear()

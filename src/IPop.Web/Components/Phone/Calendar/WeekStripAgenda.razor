@@ -18,7 +18,7 @@
             @if (!nowShown && Anchor.Date == DateTime.Today && item.Start > DateTime.Now) { nowShown = true; <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
             <button type="button" class="m-calendar-event src-@item.Source @(item.RoomKey is null ? "" : $"r-{item.RoomKey}")" @onclick="() => OnOpen.InvokeAsync(item)">
                 <span class="m-calendar-time">@(item.AllDay ? "All day" : item.Start.ToString("HH:mm"))<small>@(item.AllDay ? "" : item.End.ToString("HH:mm"))</small></span>
-                <span class="m-calendar-event-copy"><b>@item.Title</b>@if (!string.IsNullOrWhiteSpace(item.Subtitle)) { <small>@item.Subtitle</small> }<small>@(item.MeetingKind switch { "room" => "Meeting room", "inperson" => "In person", "voice" => "Voice call", _ => item.Source == "busy" ? "" : item.Kind })</small></span>
+                <span class="m-calendar-event-copy"><b>@item.Title</b>@if (!string.IsNullOrWhiteSpace(item.Subtitle)) { <small>@item.Subtitle</small> }<small>@(item.MeetingKind switch { "room" => "Meeting room", "inperson" => "In person", "voice" => "Voice call", "event" => "Event", _ => item.Source == "busy" ? "" : item.Kind })</small></span>
                 <i data-lucide="chevron-right"></i>
             </button>
         }

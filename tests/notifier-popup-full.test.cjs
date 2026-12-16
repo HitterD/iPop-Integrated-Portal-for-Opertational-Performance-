@@ -85,7 +85,7 @@ const mt = { id: "m1", title: "Budget", startAt: "2026-11-21T15:58:00Z", endAt: 
 const meet = F.render({ loaded: true, nik: "0001", files, N: N({ module: "calendar", kind: "calendar", eventType: "meeting.invited" }), view: { src: { kind: "meeting", mt, invited: true } } });
 assert.match(meet, /Ruang Rapat Lt\. 2/);
 assert.doesNotMatch(meet, /meeting-53f0/, "no LiveKit room id as the place");
-const popupJs = fs.readFileSync(path.join(ui, "popup.js"), "utf8");
+const popupJs = fs.readFileSync(path.join(ui, "popup.js"), "utf8") + fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8");
 // Projects: task stages are todo | doing | review | done (the API rejects "in_progress"); "doing" reads In progress.
 const task = F.render({ loaded: true, nik: "0001", files, N: N({ module: "projects", kind: "projects", eventType: "project.task_assigned" }), view: { src: { kind: "project",
   t: { id: "t1", title: "Switch", status: "doing", priority: "high", assignees: [] }, subs: [], comments: [] } } });

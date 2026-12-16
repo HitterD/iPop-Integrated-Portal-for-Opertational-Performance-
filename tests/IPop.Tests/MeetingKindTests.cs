@@ -37,11 +37,13 @@ public class MeetingKindTests
     [InlineData("voice", true)]
     [InlineData("room", true)]
     [InlineData("inperson", true)]
+    [InlineData("event", true)]
+    [InlineData("Event", false)]
     [InlineData("Voice", false)]
     [InlineData("video", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void IsValid_accepts_only_the_three_kinds(string? kind, bool ok) => Assert.Equal(ok, MeetingKind.IsValid(kind));
+    public void IsValid_accepts_only_the_four_kinds(string? kind, bool ok) => Assert.Equal(ok, MeetingKind.IsValid(kind));
 
     // ---------------------------------------------------------------- /api/meetings create + update
 

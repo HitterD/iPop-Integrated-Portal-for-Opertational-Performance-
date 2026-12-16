@@ -71,6 +71,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<PushJob> PushJobs => Set<PushJob>();
     public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
+    public DbSet<AppReleasePilot> AppReleasePilots => Set<AppReleasePilot>();
     // Kalender & Rapat
     public DbSet<Meeting> Meetings => Set<Meeting>();
     public DbSet<MeetingAttendee> MeetingAttendees => Set<MeetingAttendee>();
@@ -213,6 +214,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     {
         // "Sign in with iPop" (OpenIddict): applications, authorizations, scopes, tokens.
         b.UseOpenIddict(); RemoteModelConfiguration.Apply(b); // remote help v3 parts live in RemoteModelConfiguration.cs
+        b.ApplyConfiguration(new AppReleasePilotConfiguration());
         b.Entity<HallRoom>(e =>
         {
             e.HasIndex(x => x.Key).IsUnique();

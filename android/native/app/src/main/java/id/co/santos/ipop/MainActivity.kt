@@ -62,7 +62,14 @@ class MainActivity : Activity() {
     }
 
     lateinit var web: WebView
-    private lateinit var root: FrameLayout
+    private val audioLazy = lazy { AudioRouter(this) }
+    /** Call audio route (earpiece / speaker / Bluetooth / headset), see AudioRouter. */
+    val audio: AudioRouter by audioLazy
+    fun resetAudio() { if (audioLazy.isInitialized()) audio.reset() }
+    /** Activity visible and focused (a permission dialog can only be shown now). */
+    @Volatile var inFront = false
+    /** Content root; the mandatory update block (UpdateBlock) is laid over the WebView here. */
+    lateinit var root: FrameLayout
     private var offline: View? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -106,13 +113,8 @@ class MainActivity : Activity() {
 
         watchNetwork()
         Push.refreshConfig(this) // refresh FCM config + token; registration waits for onSignedIn
-        Updater.checkOnStart(this)
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) {
-            // QA only: preview the update sheet without a published release.
-            Updater.show(this, Updater.Latest(3, "2.1.0", 3_100_000, "/download/ipop.apk",
-                listOf("Telepon tetap berdering saat HP terkunci", "Balas chat langsung dari notifikasi"),
-                intent.getIntExtra("debug_min_supported", 0)))
-        }
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) UpdateDebug.preview(this, intent)
+        else Updater.onCreate(this, intent)
         maybeFirstRun()
     }
 
@@ -182,6 +184,10 @@ class MainActivity : Activity() {
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 // Renderer crashed or was killed for memory: rebuild the activity rather than crash the app.
+                // The page (and any call in it) is gone, so it will never send callEnded.
+                OngoingCallService.stop(this@MainActivity)
+                resetAudio() // as Bridge.callEnded: give the audio route/mode back
+                Updater.onCallEnded()
                 recreate()
                 return true
             }
@@ -208,6 +214,7 @@ class MainActivity : Activity() {
     // ── navigation from notifications / deep links ──
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        Updater.noteIntent(intent)
         setIntent(intent)
         val abs = Ipop.absolute(intent.urlExtra()) ?: return
         navigate(abs)
@@ -337,6 +344,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MEDIA) pendingMedia?.let { grantMedia(it); pendingMedia = null }
+        if (requestCode == AudioRouter.REQ_BLUETOOTH) {
+            Perms.markAsked(this, Manifest.permission.BLUETOOTH_CONNECT)
+            audio.onBluetoothPermission()
+        }
     }
 
     // ── offline screen (mockup frame 6) ──
@@ -448,6 +459,7 @@ class MainActivity : Activity() {
     // ── lifecycle ──
     @Deprecated("Framework Activity back handling; WebView history first, then finish.")
     override fun onBackPressed() {
+        if (Updater.blocking()) { moveTaskToBack(true); return } // mandatory update: Back leaves, never reveals the app
         if (offline?.visibility == View.VISIBLE) { finish(); return }
         if (web.canGoBack()) web.goBack() else {
             @Suppress("DEPRECATION") super.onBackPressed()
@@ -456,15 +468,24 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         web.onResume()
+        if (audioLazy.isInitialized()) audio.onForeground()
+        Updater.onResume(this)
         // A token refresh may have happened while we were away; register if one is waiting.
         if (Push.hasPendingRegistration(this)) withPageToken { t -> if (t != null) Push.register(this, t) }
     }
 
     override fun onPause() {
+        inFront = false
         web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        UpdateBlock.render(this) // portrait one column <-> landscape two columns
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -475,6 +496,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) { } }
         if (current?.get() === this) current = null
+        UpdateUi.dismissSheet() // the sheet Dialog must not outlive this window
+        resetAudio()
         root.removeView(web)
         web.destroy()
         super.onDestroy()

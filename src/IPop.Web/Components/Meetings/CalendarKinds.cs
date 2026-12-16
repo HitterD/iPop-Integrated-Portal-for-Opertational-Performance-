@@ -11,8 +11,11 @@ public static class CalendarKinds
     public const string Event = "";
 
     /// (Location, Link, Kind) the form posts. Voice → the online place, no link; room → the hall place; in person → the
-    /// typed place; Event → the typed place and no kind (the server infers one only when people are invited).
-    public static (string? Location, string? Link, string? Kind) SavePlace(string kind, string? roomKey, string? location, string? link)
+    /// typed place; Event → the typed place and link, and kind "event" when it is a meeting (people, a chat group, or an
+    /// existing meeting: <paramref name="asMeeting"/>) so the server never guesses voice or in person; a personal event
+    /// (nobody invited) sends no kind.
+    public static (string? Location, string? Link, string? Kind) SavePlace(string kind, string? roomKey, string? location, string? link,
+        bool asMeeting = false)
     {
         string? Clean(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         return kind switch
@@ -20,7 +23,7 @@ public static class CalendarKinds
             MeetingKinds.Voice => (CallsSchedule.OnlineLocation, null, MeetingKinds.Voice),
             MeetingKinds.Room => (MeetingKinds.RoomName(roomKey) is { } n ? HallBooking.Location(n) : null, null, MeetingKinds.Room),
             MeetingKinds.InPerson => (Clean(location), Clean(link), MeetingKinds.InPerson),
-            _ => (Clean(location), Clean(link), null),
+            _ => (Clean(location), Clean(link), asMeeting ? MeetingKinds.Event : null),
         };
     }
 
@@ -53,6 +56,32 @@ public static class CalendarKinds
         MeetingKinds.Room when MeetingKinds.RoomName(room) is not null => (MeetingKinds.Room, room),
         MeetingKinds.Voice or MeetingKinds.InPerson => (kind, null),
         _ => (null, null),
+    };
+
+    /// A new event's first start (local): the next full hour today (also after 23:00, when it is tomorrow 00:00 and not an
+    /// hour that has already passed), or 09:00 on another day.
+    public static DateTime DefaultStart(DateTime now, DateTime baseDay)
+    {
+        if (baseDay.Date != now.Date) return baseDay.Date.AddHours(9);
+        var next = now.AddHours(1);
+        return new DateTime(next.Year, next.Month, next.Day, next.Hour, 0, 0);
+    }
+
+    /// All day is not for a meeting room: a booking is 8 h at most (the toggle is off with that reason, and turns off on moving to Room).
+    public static bool AllDayAllowed(string kind) => kind != MeetingKinds.Room;
+
+    /// The last End date the pill offers: a room booking is 8 h at most and within one day (00:00 ends it), so its end date
+    /// is the start date or the day after; other kinds are open.
+    public static DateTime? EndDateMax(string kind, DateTime startDate) =>
+        kind == MeetingKinds.Room ? startDate.Date.AddDays(1) : null;
+
+    /// The toast after a create names what was saved ("Event created — invitations sent.", "Voice call created — …").
+    public static string CreatedToast(string? kind, bool isMeeting) => !isMeeting ? "Event created." : kind switch
+    {
+        MeetingKinds.Voice => "Voice call created — invitations sent.",
+        MeetingKinds.Room => "Meeting room booked — invitations sent.",
+        MeetingKinds.InPerson => "In-person meeting created — invitations sent.",
+        _ => "Event created — invitations sent.",
     };
 
     // ---------------------------------------------------------------- date/time pills (v3 gaps, mockup screen 6)

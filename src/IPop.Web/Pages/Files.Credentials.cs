@@ -30,6 +30,7 @@ public partial class Files
             var res = await Auth.SendAsync(HttpMethod.Put, "/api/files/credential", new { server = credServer, username = credUser, password = credPass });
             if (!res.IsSuccessStatusCode) { credError = await CredentialErrorAsync(res); await LoadSiteStates(); return; }
             showCred = false; credUser = ""; credPass = "";
+            await FileStateService.ClearPersistedServerAsync(JS, credServer);   // listings of the previous NAS account
             await LoadSiteCredentials();
             if (server != credServer) await SwitchServer(credServer); else await Reload(bypassCache: true);
         }
@@ -53,6 +54,7 @@ public partial class Files
             var results = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<SiteConnectResultDto>>() : null;
             if (results is null) { credError = "Could not reach iPop, try again."; return; }
             lastConnect = results.ToDictionary(r => r.Server);
+            foreach (var r in results.Where(r => r.Status == "connected")) await FileStateService.ClearPersistedServerAsync(JS, r.Server);
             await LoadSiteCredentials();
             var signedIn = results.Where(r => r.Status == "connected").Select(r => SiteLabel(r.Server)).ToList();
             // Sites this attempt failed on say why from the attempt itself (a typo doesn't change their stored
@@ -74,7 +76,7 @@ public partial class Files
         var listTask = Auth.GetAsync<List<CredentialStatusDto>>("/api/files/credentials");
         var statusTask = LoadSiteStates();
         var list = await listTask;
-        if (list is not null) siteCreds = list.Where(c => c.Server is not null).ToDictionary(c => c.Server!);
+        if (list is not null) { siteCreds = list.Where(c => c.Server is not null).ToDictionary(c => c.Server!); siteCredsLoaded = true; }
         await statusTask;
         UpdateSiteSubtitle();
     }
@@ -108,6 +110,7 @@ public partial class Files
     {
         await Auth.SendAsync(HttpMethod.Delete, $"/api/files/credential?server={credServer}", null);
         showCred = false;
+        await FileStateService.ClearPersistedServerAsync(JS, credServer);
         await LoadSiteCredentials();
         await Reload(bypassCache: true);
     }

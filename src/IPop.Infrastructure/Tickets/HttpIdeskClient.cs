@@ -314,7 +314,8 @@ public sealed class HttpIdeskClient : IIdeskClient
             PublicLink(Str(t, "url")),
             ParseVisit(t),
             assigneeEl.ValueKind == JsonValueKind.Object ? Str(assigneeEl, "nik") : null,
-            Date(t, "resolutionDeadlineAt"));
+            Date(t, "resolutionDeadlineAt"),
+            Str(t, "description"));
     }
 
     private static IdeskVisit? ParseVisit(JsonElement t)

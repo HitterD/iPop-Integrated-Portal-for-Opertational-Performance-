@@ -144,6 +144,72 @@ public class MeetingRoomOverlayTests
         Assert.Equal(2, ctx.JSInterop.Invocations["ipopRooms.join"].Count);
     }
 
+    // Native Android app: a Meeting Room is a call to the phone (AudioRouter only routes sound while one is active, so the Audio
+    // menu's Speaker rows said "can't be used" in a room). ipopNative is missing in a browser: that must never break a join.
+
+    [Fact]
+    public async Task Joining_a_room_tells_the_native_app_a_call_started_and_leaving_ends_it_after_the_media_is_closed()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
+        var leave = ctx.JSInterop.SetupVoid("ipopRooms.leave");
+
+        var (error, _) = await state.JoinAsync("arabika");
+
+        Assert.Null(error);
+        Assert.Equal("Arabika", Assert.Single(ctx.JSInterop.Invocations["ipopNative.callStarted"]).Arguments[0]);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+
+        var leaving = state.LeaveAsync();
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);   // the stream is still closing
+        leave.SetVoidResult();
+        await leaving;
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+        Assert.Null(state.Room);
+    }
+
+    [Fact]
+    public async Task A_join_that_fails_in_the_browser_ends_the_native_call_it_started()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(false);
+
+        var (error, _) = await state.JoinAsync("arabika");
+
+        Assert.Equal("connect_failed", error);
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callStarted"]);
+        Assert.Single(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+    }
+
+    [Fact]
+    public async Task Without_the_native_app_a_join_still_works()
+    {
+        using var ctx = Context(out var state, out _, JoinOk);
+        ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
+        ctx.JSInterop.SetupVoid("ipopNative.callStarted").SetException(new JSException("ipopNative is not defined"));
+        ctx.JSInterop.SetupVoid("ipopNative.callEnded").SetException(new JSException("ipopNative is not defined"));
+
+        Assert.Null((await state.JoinAsync("arabika")).Error);
+        await state.LeaveAsync();
+        Assert.Null(state.Room);
+    }
+
+    [Fact]
+    public async Task Leaving_a_room_does_not_end_the_native_call_of_a_live_1to1_call()
+    {
+        // A 1:1 / group call ends the room first (MediaStarting) and owns the phone's call state from then on.
+        using var ctx = Context(out var state, out var calls);
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, new CallRoomDto(
+            Guid.NewGuid(), CallKind.User, CallStatus.Active, null, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, null, null,
+            [new CallParticipantDto(Guid.NewGuid(), "200", "Budi Santoso", CallParticipantStatus.Accepted, false, false, null)]));
+
+        await state.LeaveAsync();
+
+        Assert.Null(state.Room);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopNative.callEnded"]);
+    }
+
     [Fact]
     public async Task Switching_rooms_clears_the_old_room_even_if_the_browser_leave_throws()
     {

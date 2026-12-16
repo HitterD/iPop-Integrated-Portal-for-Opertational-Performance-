@@ -70,7 +70,7 @@ public partial class CallState
 
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
             _selfRef ??= DotNetObjectReference.Create(this);
-            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", join.LiveKitUrl, join.LiveKitToken, _selfRef, _groupInputDeviceId);
+            var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", join.LiveKitUrl, join.LiveKitToken, _selfRef);
             if (!ok) WebRtcState = "failed";
             StateChanged?.Invoke();
             return ok;

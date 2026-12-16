@@ -17,6 +17,9 @@ public static class FileEndpoints
     {
         var g = app.MapGroup("/api/files").RequireAuthorization().RequirePermission("files.read");
         g.AddEndpointFilter(FileErrors.TransportFilter);
+        g.AddEndpointFilter(FilePageEndpoints.InvalidateAfterWrite);
+        FilePageEndpoints.Map(g);
+        app.MapFileTickets();
 
         g.MapGet("/servers", () => Results.Ok(new[]
         {
@@ -122,11 +125,14 @@ public static class FileEndpoints
             catch (SynoException ex) { return FileErrors.Nas(ex); }
         });
 
-        g.MapGet("/download", async (string server, string path, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        // mtime + size (from the listing the page already holds) key the ETag: a file that did not change answers 304
+        // without a NAS call, so reopening a spreadsheet no longer downloads it again (audit item 62, F-7).
+        g.MapGet("/download", async (string server, string path, long? mtime, long? size, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(path)) return Results.BadRequest(new { code = "path_required" });
+            if (FileHttpCache.NotModified(http, mtime, size)) return Results.StatusCode(StatusCodes.Status304NotModified);
             try
             {
                 var stream = await svc.DownloadAsync(userId.Value, server, path.Trim(), ct);
@@ -476,46 +482,27 @@ public static class FileEndpoints
         });
 
         // ── Bulk Download (Streamed Zip) ───────────────────────────────────────
-        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, CancellationToken ct) =>
+        g.MapPost("/bulk-download", async (BulkDownloadRequest req, HttpContext http, IFileAccessService svc, IPopDbContext db, BulkZipStore zips, CancellationToken ct) =>
         {
             var userId = await UserIdAsync(http);
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Server) || req.Paths is not { Length: > 0 })
                 return Results.BadRequest(new { code = "invalid_request", message = "Server and paths are required." });
 
-            if (req.Paths.Length > MaxBulkDownloadItems)
-                return Results.BadRequest(new { code = "too_many_items", message = $"Select at most {MaxBulkDownloadItems} files." });
+            using var slot = zips.TryBegin(userId.Value, out var why);   // same limits as the ticket flow
+            if (slot is null) return FileBulkZip.Refusal(why);
 
             // Spool to a temp file (deleted on close) rather than a MemoryStream: the archive
             // never sits in API memory, and the total is capped so one request can't fill the disk.
             var tmp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None,
                 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
-            BulkZip.Outcome outcome;
-            try
-            {
-                outcome = await BulkZip.BuildAsync(svc, userId.Value, req.Server.Trim(), req.Paths, tmp, MaxBulkDownloadBytes, ct);
-            }
-            catch (Exception ex)
-            {
-                await tmp.DisposeAsync();
-                // An item that could not be read fails the download; it is never left out of the zip unnoticed (B-8).
-                if (ex is BulkZipException zipEx) return Results.Json(new { code = "synology_error", message = zipEx.Message }, statusCode: 502);
-                if (ex is SynoException { IsAuthFailure: true } auth) return FileErrors.Auth(auth);
-                if (ex is OperationCanceledException && !ct.IsCancellationRequested)
-                    return Results.Json(new { code = "synology_error", message = "The NAS took too long to send a file. Try fewer files." }, statusCode: 504);
-                if (ex is IOException or HttpRequestException)
-                    return Results.Json(new { code = "synology_error", message = "The connection to the NAS dropped while building the zip. Try again." }, statusCode: 502);
-                throw;
-            }
-
-            if (outcome.TooLarge)
-            {
-                await tmp.DisposeAsync();
-                return Results.Json(new { code = "zip_too_large", message = $"The selection is larger than {MaxBulkDownloadBytes / (1024 * 1024)} MB. Download fewer files at a time." }, statusCode: 413);
-            }
+            IResult? error; int added;
+            try { (error, added) = await FileBulkZip.BuildAsync(svc, userId.Value, req.Server.Trim(), req.Paths, tmp, ct); }
+            catch { await tmp.DisposeAsync(); throw; }
+            if (error is not null) { await tmp.DisposeAsync(); return error; }
 
             tmp.Position = 0;
-            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{outcome.Added} items", ct);
+            await Audit(http, db, "files.bulk-download", $"{req.Server.Trim()}:{added} items", ct);
             return Results.File(tmp, "application/zip", $"ipop_{req.Server.Trim()}_{DateTime.UtcNow:yyyyMMdd-HHmm}.zip");
         });
 
@@ -541,16 +528,29 @@ public static class FileEndpoints
 
     private static string PrefsKey(Guid userId) => $"files.prefs:{userId:N}";
 
-    // The browser holds the whole zip in WASM memory before saving it, so keep it modest.
-    private const int MaxBulkDownloadItems = 200;
-    private const long MaxBulkDownloadBytes = 500L * 1024 * 1024;
+    // Bulk zip limits live in FileBulkZip (200 items, 500 MB).
 
     // Matches the page's 100 MB per-file limit, plus room for the multipart envelope.
     private const long MaxUploadRequestBytes = 100L * 1024 * 1024 + 1024 * 1024;
 
-    internal static async Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct)
+    /// <summary>
+    /// The audit line is queued and saved in a batch a moment later (audit item 62, F-3): it never sits in the request's
+    /// own path. Who, what and when are read here, while the request still exists. When the queue is full the row is saved
+    /// here instead, so nothing is dropped. The <paramref name="db"/> parameter stays for the callers.
+    /// </summary>
+    internal static Task Audit(HttpContext http, IPopDbContext db, string action, string path, CancellationToken ct) =>
+        QueueAudit(http, action, path, ct);
+
+    internal static async Task QueueAudit(HttpContext http, string action, string path, CancellationToken ct = default)
     {
-        db.AuditLogs.Add(new AuditLog { ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path, IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow });
+        var row = new AuditLog
+        {
+            ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "File", EntityId = path,
+            IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow,
+        };
+        if (http.RequestServices.GetRequiredService<FileAuditQueue>().TryEnqueue(row)) return;
+        var db = http.RequestServices.GetRequiredService<IPopDbContext>();
+        db.AuditLogs.Add(row);
         await db.SaveChangesAsync(ct);
     }
 

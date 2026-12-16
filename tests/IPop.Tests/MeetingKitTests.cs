@@ -192,7 +192,7 @@ public class MeetingKitTests
         var join = early.Find(".joinbar .bigjoin");
         Assert.True(join.HasAttribute("disabled"));
         Assert.Contains("Join Kalosi", join.TextContent);
-        Assert.Equal("Join opens 10 min before", join.QuerySelector("small")!.TextContent.Trim());
+        Assert.Matches(@"^Join opens at \d{2}:\d{2}$", join.QuerySelector("small")!.TextContent.Trim());
 
         var open = Detail(ctx, Meeting("room", start), start.AddMinutes(-9));
         var link = open.Find("a.bigjoin");

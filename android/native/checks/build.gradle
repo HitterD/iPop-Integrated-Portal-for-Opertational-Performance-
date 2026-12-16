@@ -1,0 +1,35 @@
+// JVM checks for the pure self-update rules. Compiles UpdateJson/UpdateManifest/UpdateFile straight from :app
+// (no android.* in them) together with checks/src. No test library: main() prints ok/FAIL and exits 1 on a failure.
+//   .\gradlew.bat :checks:updaterChecks      (also runs with `check`)
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+}
+
+def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt']
+
+sourceSets {
+    main {
+        kotlin {
+            srcDir '../app/src/main/java'
+            include 'id/co/santos/ipop/checks/**'
+            pure.each { include "id/co/santos/ipop/$it" }
+        }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+kotlin {
+    compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
+}
+
+def updaterChecks = tasks.register('updaterChecks', JavaExec) {
+    group = 'verification'
+    description = 'Runs the updater manifest / hash / certificate checks on the JVM.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'id.co.santos.ipop.checks.UpdaterChecksKt'
+    args file('../app/src/main/res/raw/update_pub.der').absolutePath
+}
+tasks.named('check') { dependsOn updaterChecks }

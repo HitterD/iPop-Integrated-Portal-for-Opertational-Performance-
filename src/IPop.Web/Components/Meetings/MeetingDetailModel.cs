@@ -17,10 +17,16 @@ public sealed record MeetingDetailModel
     /// UTC.
     public required DateTime StartAt { get; init; }
     public required DateTime EndAt { get; init; }
-    /// voice | room | inperson | null (plain event).
+    /// voice | room | inperson | event (a plain event with people: RSVP, no call) | null.
     public string? Kind { get; init; }
     public string? RoomKey { get; init; }
     public string? Location { get; init; }
+    /// The external meeting link the organizer typed (Zoom, Teams…), as typed; use <see cref="ExternalLink"/> to open it.
+    public string? Link { get; init; }
+    /// The chat group the meeting is posted in (Calendar only), else null.
+    public string? ChatGroupName { get; init; }
+    /// Normal | Private (the Calendar event's "who can see it"); null = not known here (Calls list), no row.
+    public string? Visibility { get; init; }
     public bool Cancelled { get; init; }
     public string? OrganizerKey { get; init; }
     public required string OrganizerName { get; init; }
@@ -40,6 +46,40 @@ public sealed record MeetingDetailModel
     public IReadOnlyList<RecordingChipInfo> Recordings { get; init; } = [];
 
     public string? RoomName => MeetingKinds.RoomName(RoomKey);
+
+    /// The typed link as an absolute http(s) address that is safe to open ("zoom.us/j/1" gets https://), else null.
+    public string? ExternalLink => ExternalUrl(Link);
+
+    public static string? ExternalUrl(string? link)
+    {
+        var l = link?.Trim();
+        if (string.IsNullOrEmpty(l)) return null;
+        if (!l.Contains("://")) l = "https://" + l;
+        return Uri.TryCreate(l, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && !string.IsNullOrEmpty(u.Host) ? u.ToString() : null;
+    }
+
+    /// A meeting with no call: In person and Event (the answer sits in the header; there is no Join).
+    public bool NoCall => Kind is MeetingKinds.InPerson or MeetingKinds.Event;
+
+    /// Someone who may only answer: the organizer (or a delegate) manages, everyone else is told who to ask.
+    public bool ShowsRoleNote => !CanManage && !OrganizerIsMe && !Cancelled;
+
+    /// "Yudi" from "YUDI ARTA TRIRENSILA": the first name, capitalised, for "Let Yudi know".
+    public string OrganizerFirstName => FirstName(OrganizerName);
+
+    public static string FirstName(string name)
+    {
+        var f = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+        return f.Length == 0 ? f : char.ToUpperInvariant(f[0]) + f[1..].ToLowerInvariant();
+    }
+
+    /// "Join opens at 08:50": the Join window opens <see cref="CallsSchedule.JoinLead"/> before the start, in local time.
+    public string JoinOpensText => $"Join opens at {(StartAt.ToLocalTime() - CallsSchedule.JoinLead):HH\\:mm}";
+
+    /// The Reminder row is shown only while the reminder is still ahead: once it is due it has fired, and a meeting made
+    /// less than its reminder lead before the start never got one. Not for someone who answered Can't go (no reminder).
+    public bool ShowsReminder(DateTime nowUtc) =>
+        ReminderMinutes is > 0 && MyResponse != "decline" && nowUtc < StartAt.AddMinutes(-ReminderMinutes.Value);
 
     /// The password box (CalendarRoomPassword) is asked for only on a room meeting that is not cancelled, and only by
     /// its organizer or a non-declined invitee — the API returns the password to nobody else.
@@ -68,6 +108,7 @@ public sealed record MeetingDetailModel
             Kind = kind,
             RoomKey = kind == MeetingKinds.Room ? m.RoomKey ?? HallBooking.RoomKey(m.Location) : null,
             Location = m.Location,
+            Link = m.Link,
             Cancelled = m.Status == "cancelled",
             OrganizerKey = m.OrganizerNik,
             OrganizerName = m.OrganizerName,
@@ -101,6 +142,9 @@ public sealed record MeetingDetailModel
             Kind = kind,
             RoomKey = kind == MeetingKinds.Room ? e.RoomKey ?? HallBooking.RoomKey(e.Location) : null,
             Location = e.Location,
+            Link = e.Link,
+            ChatGroupName = e.RoomName,
+            Visibility = e.Visibility == "private" ? "Private" : "Normal",
             Cancelled = e.MeetingStatus == "cancelled",
             OrganizerKey = e.OwnerNik,
             OrganizerName = e.OwnerName,

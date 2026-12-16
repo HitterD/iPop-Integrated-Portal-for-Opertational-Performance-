@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using IPop.Api.Rbac;
 using IPop.Application.Files;
+using IPop.Application.Realtime;
+using IPop.Infrastructure.Files;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -96,7 +98,7 @@ public static class OnlyOfficeEndpoints
         // 3. Save callback from the Document Server. Only accepted with the docserver's JWT (B-2); the file is
         //    written with the credential of a session member the NAS lets write it, never blindly the opener (B-3).
         g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, HttpContext http, IConfiguration cfg,
-            IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, ILoggerFactory loggerFactory, CancellationToken ct) =>
+            IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, IRealtime realtime, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("OnlyOfficeEndpoints");
             if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token))
@@ -163,6 +165,9 @@ public static class OnlyOfficeEndpoints
                     var dir = Path.GetDirectoryName(cleanPath)?.Replace('\\', '/') ?? "/";
                     if (string.IsNullOrWhiteSpace(dir)) dir = "/";
                     await svc.UploadAsync(saver.Value, server, dir, Path.GetFileName(cleanPath), fileStream, ct);
+                    // This save is a write outside the /api/files group: drop the cached listings of the folder (size and
+                    // mtime changed) and tell open Files pages, like every other write does.
+                    await FilesRealtime.PushAsync(realtime, server, [dir]);
 
                     var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == saver.Value, ct);
                     db.AuditLogs.Add(new AuditLog

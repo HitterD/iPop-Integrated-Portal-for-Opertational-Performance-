@@ -49,9 +49,22 @@ public class NotifierWindowFitTests
         Assert.DoesNotContain("* scale)", remote.Substring(0, remote.IndexOf("class ViewerWindow", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData(96, 1920, 1040, 480, 680)]    // 100 %: the standard size
+    [InlineData(120, 1366, 728, 600, 698)]    // 1366x768 at 125 %: capped to the work area minus the margin
+    [InlineData(144, 1366, 728, 720, 692)]    // 1366x768 at 150 %: ~461 logical px tall, the page's smallest tier
+    public void Sign_in_window_fits_480x680_to_the_work_area(int dpi, int aw, int ah, int w, int h) =>
+        Assert.Equal((w, h), WindowFit.Standard(480, 680, dpi, aw, ah));
+
     [Fact]
-    public void Sign_in_window_is_left_alone_until_its_mockup_is_approved()
+    public void Sign_in_window_uses_the_shared_fit_and_can_cancel_the_browser_wait()
     {
-        Assert.Contains("base(\"signin.html\", new Size(480, 760))", Src(Path.Combine("Windows", "PanelWindows.cs")));
+        var panels = Src(Path.Combine("Windows", "PanelWindows.cs"));
+        Assert.Contains("SignInSize = new(480, 680)", panels);
+        Assert.Contains("FitStandardSize(SignInSize)", panels);
+        Assert.DoesNotContain("new Size(480, 760)", panels);
+        Assert.Contains("\"cancelBrowser\"", panels);
+        Assert.Contains("BrowserCancelled +=", Src(Path.Combine("Windows", "NotifierApp.cs")));
+        Assert.Contains("base(\"update.html\", UpdateSize, noActivate: true)", panels);
     }
 }

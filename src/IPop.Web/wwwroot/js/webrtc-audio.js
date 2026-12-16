@@ -19,8 +19,19 @@
     let restartAttempts = 0;
     let restartTimer = null;
 
-    let inputDeviceId = null;
-    let outputDeviceId = null;
+    // Which microphone/speaker the call uses lives in call-devices.js (shared with group calls and
+    // Meeting Rooms); this file only applies it.
+    // If call-devices.js failed to load the call still works, on the system default devices.
+    const NO_DEVICES = {
+        reset() { }, attach() { }, detach() { }, selected: () => ({ input: null, output: null }),
+        outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+    };
+    const devices = () => window.ipopCallDevices || NO_DEVICES;
+    const pipe = {
+        input: async id => (await switchInput(id)).ok,
+        output: id => switchOutput(id),
+        inputDead: () => { const t = localStream && localStream.getAudioTracks()[0]; return !!t && t.readyState === 'ended'; }
+    };
 
     const analysers = { local: null, remote: null, test: null };
     // The MediaStreamSource feeding each analyser: disconnected when replaced (device switch,
@@ -92,14 +103,15 @@
 
     const insecureMessage = 'Calls need HTTPS: browsers only allow the microphone on https or localhost pages.';
 
-    async function openMic(deviceId) {
+    // strict: a device the user picked must not silently become the default one.
+    async function openMic(deviceId, strict) {
         const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
         const audio = deviceId ? { ...base, deviceId: { exact: deviceId } } : base;
         try {
             return await navigator.mediaDevices.getUserMedia({ audio, video: false });
         } catch (e) {
             // A remembered device may have been unplugged — fall back to the default one.
-            if (deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+            if (!strict && deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
                 return await navigator.mediaDevices.getUserMedia({ audio: base, video: false });
             }
             throw e;
@@ -109,23 +121,26 @@
     /// Pre-call check: asks for the microphone before we ring anyone, so a denied
     /// permission is reported to the caller instead of producing a silent call.
     async function prepareMic(deviceId) {
-        if (deviceId !== undefined) inputDeviceId = deviceId || null;
+        // null = a call is being placed: it starts on the system default devices.
+        if (deviceId === null) devices().reset();
         const support = checkSupport();
         if (!support.mediaDevices) {
             return { ok: false, code: support.secure ? 'unsupported' : 'insecure', message: support.secure ? 'This browser doesn\'t support the microphone.' : insecureMessage };
         }
         if (localStream && localStream.getAudioTracks().some(t => t.readyState === 'live')) {
+            devices().attach(pipe);
             return { ok: true };
         }
         try {
             const gen = generation;
-            const stream = await openMic(inputDeviceId);
+            const stream = await openMic(devices().selected().input);
             if (gen !== generation) {
                 // endCall ran while the prompt was open (hung up, or the call ended): release it.
                 stream.getTracks().forEach(t => t.stop());
                 return { ok: false, code: 'ended', message: 'The call ended.' };
             }
             localStream = stream;
+            devices().attach(pipe);
             return { ok: true };
         } catch (e) {
             const err = micErrorMessage(e);
@@ -218,22 +233,14 @@
     }
 
     // ── Devices ──────────────────────────────────────────────────────────────
-
-    async function listDevices() {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return { inputs: [], outputs: [] };
-        const all = await navigator.mediaDevices.enumerateDevices();
-        const map = (kind, fallback) => all
-            .filter(d => d.kind === kind && d.deviceId !== 'communications')
-            .map((d, i) => ({ id: d.deviceId === 'default' ? '' : d.deviceId, label: d.label || `${fallback} ${i + 1}` }));
-        return { inputs: map('audioinput', 'Microphone'), outputs: map('audiooutput', 'Speaker') };
-    }
+    // The picker and the headset hot-swap go through window.ipopCallDevices, which calls these two
+    // through `pipe`. They report failure (never throw) and leave the choice untouched when they fail.
 
     /// Switch microphone mid-call without renegotiating (replaceTrack on the audio sender).
-    async function setInputDevice(deviceId) {
-        inputDeviceId = deviceId || null;
+    async function switchInput(deviceId) {
         if (!localStream && !peerConnection) return { ok: true };
         try {
-            const fresh = await openMic(inputDeviceId);
+            const fresh = await openMic(deviceId || null, true);
             const track = fresh.getAudioTracks()[0];
             const wasMuted = localStream ? !localStream.getAudioTracks().some(t => t.enabled) : false;
             track.enabled = !wasMuted;
@@ -248,18 +255,16 @@
             return { ok: true };
         } catch (e) {
             const err = micErrorMessage(e);
-            reportError(err.message);
+            console.warn('[IPop Calls] microphone switch failed:', err.message);
             return { ok: false, code: err.code, message: err.message };
         }
     }
 
-    async function setOutputDevice(deviceId) {
-        outputDeviceId = deviceId || null;
-        if (remoteAudioEl && remoteAudioEl.setSinkId) {
-            try { await remoteAudioEl.setSinkId(outputDeviceId || ''); }
-            catch (e) { reportError('Couldn\'t select the speaker: ' + e.message); return false; }
-        }
-        return true;
+    async function switchOutput(deviceId) {
+        if (!devices().outputSupported()) return false;
+        if (!remoteAudioEl) return true;   // applied when the other side's audio arrives (ensureRemoteAudio)
+        try { await remoteAudioEl.setSinkId(deviceId || ''); return true; }
+        catch (e) { console.warn('[IPop Calls] speaker switch failed:', e && e.message); return false; }
     }
 
     // ── Device test (no call needed) ─────────────────────────────────────────
@@ -349,7 +354,8 @@
         remoteAudioEl.srcObject = stream;
         remoteAudioEl.volume = 1.0;
         remoteAudioEl.muted = false;
-        if (outputDeviceId && remoteAudioEl.setSinkId) remoteAudioEl.setSinkId(outputDeviceId).catch(() => { });
+        // Always set it: the element outlives the call, so without this the speaker of the last call sticks.
+        if (remoteAudioEl.setSinkId) remoteAudioEl.setSinkId(devices().selected().output || '').catch(() => { });
 
         const playPromise = remoteAudioEl.play();
         if (playPromise !== undefined) {
@@ -482,6 +488,7 @@
 
                 const mic = await prepareMic();
                 if (gen !== generation) return { success: false, error: 'ended' };   // hung up meanwhile
+                devices().attach(pipe);   // listen-only calls too: the speaker can still change
                 if (!mic.ok) {
                     // Keep the call alive in listen-only mode; tell the user why they can't be heard.
                     reportError(mic.message + ' (You can still listen.)');
@@ -579,7 +586,8 @@
         if (localStream) localStream.getAudioTracks().forEach(track => { track.enabled = !isMuted; });
     }
 
-    function endCall() {
+    /// keep = true while the same call carries on (media rebuilt, call upgraded to a group call).
+    function endCall(keep) {
         generation++;
         stopAudioTones();
         clearConnectTimer();
@@ -597,6 +605,7 @@
         levels.remote = 0;
         document.querySelectorAll('.avatar-local-speaker, .avatar-remote-speaker').forEach(el => el.classList.remove('speaking'));
         currentCallId = null;
+        devices().detach(pipe, !!keep);
     }
 
     // ── Link quality (getStats every 5 s) ────────────────────────────────────
@@ -644,28 +653,6 @@
         return 'good';
     }
 
-    // ── Headset plugged / unplugged mid-call ─────────────────────────────────
-    // The mic in use disappeared (USB headset pulled): fall back to the default microphone
-    // without renegotiating (replaceTrack), and tell the user once.
-    async function onDeviceChange() {
-        if (!peerConnection || !localStream) return;
-        const track = localStream.getAudioTracks()[0];
-        const ended = !track || track.readyState === 'ended';
-        let present = true;
-        if (inputDeviceId) {
-            try {
-                const all = await navigator.mediaDevices.enumerateDevices();
-                present = all.some(d => d.kind === 'audioinput' && d.deviceId === inputDeviceId);
-            } catch { }
-        }
-        if (!ended && present) return;
-        const r = await setInputDevice(present ? inputDeviceId : '');
-        if (r.ok) notify('OnDeviceFallback', present ? 'restarted' : 'unplugged');
-    }
-    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange', () => { onDeviceChange().catch(() => { }); });
-    }
-
     /// "Reconnect audio" after a failure: fresh ICE over the same peer connection, attempts reset.
     function reconnect() {
         if (!peerConnection) return false;
@@ -699,9 +686,6 @@
         setMute,
         endCall,
         getLevels,
-        listDevices,
-        setInputDevice,
-        setOutputDevice,
         startMicTest,
         stopMicTest,
         playTestTone

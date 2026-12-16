@@ -1,5 +1,5 @@
 // Spreadsheet previews (.xls / .xlsx / .csv) drawn with SheetJS (lib/sheetjs, loaded on demand by lazy.js).
-//   ipop.renderOffice(b64, ext)    Files Quick Look (#office-preview)
+//   ipop.renderOffice(b64|url, ext) Files Quick Look (#office-preview)
 //   ipop.renderXls(hostId, blobUrl) chat/mail AttachmentViewer
 // Everything that comes from the workbook (sheet names, cell text, link targets) reaches the page as
 // text nodes or checked attributes, never as HTML: a sheet named <img src=x onerror=…> used to run
@@ -135,16 +135,23 @@
     host.replaceChildren(box);
   }
 
-  function renderOffice(b64, ext) {
+  // `source` is base64 (older callers) or an absolute https?:// URL: Files passes a signed /api/files/get/... URL so the
+  // workbook is fetched by the browser and never travels through the WASM heap as base64 (audit item 62, B-6).
+  // A URL makes this return a Promise<boolean>; base64 stays synchronous.
+  function renderOffice(source, ext) {
     const doc = root.document;
     const host = doc.getElementById('office-preview');
     if (!host) return false;
     if (ext !== 'xlsx' && ext !== 'xls' && ext !== 'csv') return false;
     if (!root.XLSX) return false;
-    try {
-      const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      renderWorkbook(doc, root.XLSX, root.XLSX.read(bin, { type: 'array' }), host, 'files');
-    } catch { failNote(doc, host); }
+    const draw = bin => renderWorkbook(doc, root.XLSX, root.XLSX.read(bin, { type: 'array' }), host, 'files');
+    if (/^https?:\/\//i.test(source)) {
+      return fetch(source)
+        .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.arrayBuffer(); })
+        .then(buf => { draw(new Uint8Array(buf)); return true; })
+        .catch(() => { failNote(doc, host); return true; });
+    }
+    try { draw(Uint8Array.from(atob(source), c => c.charCodeAt(0))); } catch { failNote(doc, host); }
     return true;
   }
 

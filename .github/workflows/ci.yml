@@ -115,12 +115,75 @@ jobs:
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
           sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
           grep -rl 'packages\.microsoft\.com' /etc/apt 2>/dev/null || echo "no packages.microsoft.com source left"
-      - name: Mail upload admission + real-file drop in Chromium (synthetic origin, single browser)
+      - name: Mail upload admission, real-file drop, emoji picker placement, chat toolbar hover and Files list real input in Chromium (synthetic origin, single browser)
         run: |
           npm install --prefix "$RUNNER_TEMP/upload-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/upload-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-upload-admission.browser.cjs
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-drop.browser.cjs
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/emoji-picker.browser.cjs
+          # Chat message toolbar: real mouse from bubble to button never drops the bar; 32px buttons; app tooltips (BIGIS 97).
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-toolbar.browser.cjs
+          # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
+
+  android-publish:
+    name: Android publish tooling (PowerShell 7)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Throwaway key + fake apksigner/aapt2; the signature is checked by Java (SHA256withECDSA DER) and openssl.
+      - name: Publish scripts
+        shell: pwsh
+        run: ./tests/android-publish.Tests.ps1
+
+  shell-browser:
+    name: Shell sidebar in Chromium (serves the Web app, API mocked)
+    runs-on: ubuntu-24.04
+    env:
+      DOTNET_NOLOGO: "1"
+      DevExpress_License: ${{ secrets.DEVEXPRESS_LICENSE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: DevExpress package feed
+        env:
+          DX_FEED: ${{ secrets.DEVEXPRESS_NUGET_FEED }}
+        run: |
+          if [ -z "$DX_FEED" ]; then echo "::error::Secret DEVEXPRESS_NUGET_FEED is not set (see docs/deploy/k3s/03-github-secrets.md)"; exit 1; fi
+          dotnet nuget add source "$DX_FEED" -n devexpress
+      - name: Build and serve the Web app
+        run: |
+          dotnet build src/IPop.WebHost/IPop.WebHost.csproj -c Release -o "$RUNNER_TEMP/webhost"
+          cd "$RUNNER_TEMP/webhost"
+          ASPNETCORE_URLS=http://127.0.0.1:5173 ASPNETCORE_ENVIRONMENT=Production nohup dotnet IPop.WebHost.dll > "$RUNNER_TEMP/webhost.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5173/js/micro.js && break; sleep 1; done
+          curl -fsS -o /dev/null http://127.0.0.1:5173/js/micro.js
+      - name: Drop the Microsoft apt source (flaky 403, not needed)
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
+      - name: Sidebar tab, labels and account menu (real clicks, light/dark, Christmas on/off)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/shell-browser" --no-save --package-lock=false playwright@1.56.1
+          "$RUNNER_TEMP/shell-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/shell-sidebar-pill.browser.cjs
+      - name: Mail reading pane follows the picked message (real clicks, two unread messages in one thread, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/mail-thread-selected.browser.cjs
+      - name: Web host log
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true
 
   draw-editor:
     name: Drawing bundle tests (whiteboard canvas + old Excalidraw)

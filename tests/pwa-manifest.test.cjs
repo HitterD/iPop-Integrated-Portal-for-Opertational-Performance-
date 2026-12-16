@@ -40,14 +40,22 @@ test('shortcuts for Chat, Mail and Calendar', () => {
   for (const s of manifest.shortcuts) for (const i of s.icons) assert.ok(fs.existsSync(path.join(WEB, i.src)), i.src);
 });
 
-test('iOS startup images exist at the sizes index.html links', () => {
+test('iOS startup images exist at the sizes index.html links, and each media query matches its file', () => {
   const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
-  const links = [...html.matchAll(/rel="apple-touch-startup-image" href="([^"]+)"/g)].map(m => m[1]);
-  assert.equal(links.length, 3);
-  for (const l of links) {
+  const links = [...html.matchAll(/rel="apple-touch-startup-image" href="([^"]+)" media="([^"]+)"/g)].map(m => [m[1], m[2]]);
+  assert.ok(links.length >= 10, 'one startup image per iPhone size');
+  for (const [l, media] of links) {
     const [w, h] = l.match(/(\d+)x(\d+)/).slice(1).map(Number);
     assert.deepEqual(pngSize(path.join(WEB, l)), [w, h], l);
+    const [cw, ch, dpr] = [/device-width: (\d+)px/, /device-height: (\d+)px/, /pixel-ratio: (\d+)/].map(r => Number(media.match(r)[1]));
+    assert.deepEqual([cw * dpr, ch * dpr], [w, h], `${l}: media query is ${cw}x${ch}@${dpr}`);
   }
+});
+
+test('BIGIS 105: iPhone 16/17 Pro (402x874) and Pro Max (440x956) have a startup image', () => {
+  const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
+  for (const [w, h] of [[402, 874], [440, 956], [393, 852]])
+    assert.match(html, new RegExp(`device-width: ${w}px\\) and \\(device-height: ${h}px\\)`), `${w}x${h}`);
 });
 
 test('desktop keeps its grey theme colour; phones get forest green', () => {

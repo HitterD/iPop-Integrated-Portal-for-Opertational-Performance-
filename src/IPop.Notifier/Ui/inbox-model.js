@@ -1,3 +1,4 @@
+/* global require, module -- CommonJS export for the node tests, guarded by typeof */
 // Inbox model (Notifier 1.5.0, docs/notifier/PRIORITY-150.md "Inbox small/maximized"): pure helpers, no DOM, so
 // tests/notifier-inbox-model.test.cjs can check them. Rows = GET api/notifications/v1/inbox items
 // ({id, type, eventType, title, body, at, isRead, priority, targetUrl, actorId, actorName…}); ctx = the app's context.

@@ -88,7 +88,7 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
             var shares = await ListSharesAsync(server, sid, ct);
             return shares.Select(p => new SynoItem(p.TrimStart('/'), p, true, 0, 0)).ToList();
         }
-        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional=[\"real_path\",\"size\",\"time\"]";
+        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.List&version=2&method=list&folder_path={Uri.EscapeDataString(path)}&_sid={Uri.EscapeDataString(sid)}&additional={ListAdditional}";
         using var res = await GetShortAsync(url, ct);
         var json = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
@@ -101,7 +101,7 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
             throw new SynoException($"Synology error {code}", code);
         }
         var body = System.Text.Json.JsonSerializer.Deserialize<FileListResp>(json, _jsonOpts);
-        return body?.Data?.Files?.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList() ?? [];
+        return body?.Data?.Files?.Select(f => f.ToItem()).ToList() ?? [];
     }
 
     /// A DSM sign-in answers in well under a second on a healthy link; one that has not answered in 20 s is
@@ -405,10 +405,10 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
 
     public async Task<SynoSearchPage> SearchListAsync(string server, string sid, string taskId, int offset, int limit, CancellationToken ct)
     {
-        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Search&version=2&method=list&taskid={Uri.EscapeDataString(taskId)}&offset={offset}&limit={limit}&additional=[\"size\",\"time\"]&_sid={Uri.EscapeDataString(sid)}";
+        var url = $"{BaseFor(server)}/webapi/entry.cgi?api=SYNO.FileStation.Search&version=2&method=list&taskid={Uri.EscapeDataString(taskId)}&offset={offset}&limit={limit}&additional={ListAdditional}&_sid={Uri.EscapeDataString(sid)}";
         var json = await GetCheckedAsync(url, ct);
         var data = System.Text.Json.JsonSerializer.Deserialize<SearchListResp>(json, _jsonOpts)?.Data;
-        var items = data?.Files?.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList() ?? [];
+        var items = data?.Files?.Select(f => f.ToItem()).ToList() ?? [];
         return new SynoSearchPage(items, data?.Total ?? items.Count, data?.Finished ?? true);
     }
 
@@ -470,13 +470,18 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
     private record ShareDto(string Path, string Name);
     private record FileListResp(bool Success, FileListData? Data);
     private record FileListData([property: JsonPropertyName("files")] List<FileDto> Files);
-    private record FileDto(string Name, string Path, [property: JsonPropertyName("isdir")] bool IsDir, AdditionalDto? Additional);
-    // FileStation nests timestamps: additional.time = { mtime, crtime, atime, ctime } (unix seconds).
-    private record AdditionalDto(long Size, TimeDto? Time)
+    private record FileDto(string Name, string Path, [property: JsonPropertyName("isdir")] bool IsDir, AdditionalDto? Additional)
+    {
+        public SynoItem ToItem() => new(Name, Path, IsDir, Additional?.Size ?? 0, Additional?.Mtime ?? 0, Additional?.Time?.Crtime ?? 0,
+            Additional?.Owner?.User is { Length: > 0 } u ? u : null);
+    }
+    // FileStation nests timestamps: additional.time = { mtime, crtime, atime, ctime } (unix seconds); additional.owner = { user, group, … }.
+    private record AdditionalDto(long Size, TimeDto? Time, OwnerDto? Owner)
     {
         public long Mtime => Time?.Mtime ?? 0;
     }
-    private record TimeDto(long Mtime);
+    private record TimeDto(long Mtime, long Crtime);
+    private record OwnerDto([property: JsonPropertyName("user")] string? User);
     private record ErrorProbe(bool Success, ErrorObj? Error);
     private record SearchStartResp(bool Success, SearchStartData? Data);
     private record SearchStartData([property: JsonPropertyName("taskid")] string TaskId);

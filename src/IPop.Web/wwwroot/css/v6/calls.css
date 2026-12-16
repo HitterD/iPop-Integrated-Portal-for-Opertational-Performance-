@@ -781,11 +781,10 @@ html.callx-resizing, html.callx-resizing * { cursor:nwse-resize !important; }
 .callx-waiting .callx-btn.sm { flex: 1 1 0; }
 .callx-btn.sm { height: 32px; padding: 0 10px; border-radius: 9px; font-size: 12px; flex: none; }
 .callx-btn.sm .lucide { width: 14px; height: 14px; }
-.callx-weak, .callx-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.4; text-align: left; }
+.callx-weak { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.4; text-align: left; }
 .callx-weak { background: var(--warn-soft); color: var(--warn-ink); }
 .callx-weak.poor { background: var(--danger-soft); color: var(--danger-ink); }
-.callx-note { background: var(--tray); color: var(--ink-2); }
-.callx-weak .lucide, .callx-note .lucide { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.callx-weak .lucide { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 .callx-reconnect {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; margin-top: 6px;
   border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;

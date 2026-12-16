@@ -105,26 +105,7 @@ else
 
         @if (showIntro && !PersonMode)
         {
-            <div class="cal-intro mi-rise" role="note">
-                <span class="cal-intro-ic"><i data-lucide="shield-check"></i></span>
-                <b>Your calendar now shows only busy times</b>
-                <p>To protect important schedules, people no longer see your event titles unless you share them.@if (introFollowers.Count > 0) { <text> <b>@introFollowers.Count @(introFollowers.Count == 1 ? "person follows" : "people follow")</b> your calendar.</text> }</p>
-                @if (introFollowers.Count > 0)
-                {
-                    <div class="cal-intro-faces">
-                        @foreach (var f in introFollowers.Take(5)) { <PersonAvatar Nik="@f.Nik" Name="@f.Name" Size="22" Decorative="true" /> }
-                        @if (introFollowers.Count > 5) { <span class="more">+@(introFollowers.Count - 5)</span> }
-                    </div>
-                }
-                <div class="cal-intro-actions">
-                    @if (introFollowers.Count > 0)
-                    {
-                        <button class="cal-btn primary" disabled="@introBusy" @onclick="IntroShareTitlesAsync">@(introBusy ? "Sharing…" : "Let them see titles")</button>
-                    }
-                    <button class="cal-btn" @onclick="IntroChooseAsync">Choose people…</button>
-                    <button class="cal-btn ghost" @onclick="DismissIntroAsync">Keep busy only</button>
-                </div>
-            </div>
+            <IPop.Web.Components.Calendar.CalendarIntroCard Followers="introFollowers" Busy="introBusy" OnShare="IntroShareTitlesAsync" OnChoose="IntroChooseAsync" OnDismiss="DismissIntroAsync" />
         }
 
         @if (UpcomingPending.Count > 0 && !PersonMode)
@@ -442,11 +423,6 @@ else
         {
         <header class="cal-drawer-head">
             <h3>@(editing ? (form.Id is null ? "New event" : "Edit event") : "Event")</h3>
-            @if (!editing && detail is { CanEdit: true })
-            {
-                <button class="cal-icon" title="Edit" aria-label="Edit" @onclick="StartEdit"><i data-lucide="pencil"></i></button>
-                <button class="cal-icon danger" title="@(detail.MeetingId is null ? "Delete" : "Cancel meeting")" aria-label="Delete" @onclick="DeleteAsync"><i data-lucide="trash-2"></i></button>
-            }
             <button class="cal-icon" title="Close" aria-label="Close" @onclick="CloseDrawer"><i data-lucide="x"></i></button>
         </header>
         }
@@ -481,7 +457,7 @@ else
                     </div>
                 }
                 @if (d.RoomId is not null) { <a class="cal-btn" href="/chat/@d.RoomId"><i data-lucide="message-circle"></i> Open in Chat · @d.RoomName</a> }
-                else { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
+                else if (d.MeetingKind != MeetingKinds.Event) { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
             </div>
         }
         else if (!editing && detail is not null)
@@ -492,6 +468,14 @@ else
                     <span class="cal-idesk-badge"><i data-lucide="life-buoy"></i>iDesk · @(ext.Source == "idesk-visit" ? "ICT visit" : "Zoom")</span>
                 }
                 <div class="cal-detail-title"><span class="cal-dot src-@(detail.External is not null ? "idesk" : detail.RoomId is not null ? "chat" : detail.MeetingId is not null ? "meetings" : "personal")"></span>@detail.Title</div>
+                @if (detail.CanEdit)
+                {
+                    @* Edit and Delete as the same labelled action row the meeting detail has; the header only closes. *@
+                    <div class="mk-detail cal-pacts"><div class="acts">
+                        <button type="button" class="act edit" @onclick="StartEdit"><i><i data-lucide="pencil"></i></i>Edit</button>
+                        <button type="button" class="act cancel red" @onclick="DeleteAsync"><i><i data-lucide="trash-2"></i></i>@(detail.MeetingId is null ? "Delete" : "Cancel meeting")</button>
+                    </div></div>
+                }
                 <div class="cal-detail-row"><i data-lucide="clock"></i><span>@DetailWhen(detail)</span></div>
                 @if (detail.RecurrenceText is { } rt) { <div class="cal-detail-row"><i data-lucide="repeat"></i><span>@rt</span></div> }
                 @if (detail.MeetingStatus is "cancelled") { <div class="cal-detail-row warn"><i data-lucide="ban"></i><span>This meeting was cancelled.</span></div> }
@@ -591,22 +575,30 @@ else
         }
         else if (editing)
         {
-            <div class="cal-drawer-body cal-form">
-                @if (prefillSource is not null)
-                {
-                    <div class="cal-prefill" role="status"><i data-lucide="sparkles"></i><span>@prefillSource</span>
-                        <button type="button" class="cal-icon sm" title="Clear what was filled in" aria-label="Clear what was filled in" @onclick="ClearPrefill"><i data-lucide="x"></i></button></div>
-                }
-                <input class="cal-title-input" placeholder="Event title" @bind="form.Title" @bind:event="oninput" maxlength="200" aria-label="Title" />
+            <IPop.Web.Components.Calendar.CalendarEventDialog @key="@(form.Id?.ToString() ?? "new")" Title="@form.Title" TitleChanged="t => form.Title = t"
+                    Autofocus="@(form.Id is null && !Phone.IsPhone)" Saving="saving" FormError="@formError" OnSave="SaveAsync" OnCancel="CancelEdit">
+                <Header>
+                    @if (prefillSource is not null)
+                    {
+                        <div class="cal-prefill" role="status"><i data-lucide="sparkles"></i><span>@prefillSource</span>
+                            <button type="button" class="cal-icon sm" title="Clear what was filled in" aria-label="Clear what was filled in" @onclick="ClearPrefill"><i data-lucide="x"></i></button></div>
+                    }
+                </Header>
+                <ChildContent>
                 <MeetingKindPicker Kind="@form.Kind" KindChanged="SetFormKind" RoomKey="@form.RoomKey" RoomKeyChanged="k => { form.RoomKey = k; roomCheck = null; formError = null; }"
                                    Location="@form.Location" LocationChanged="v => form.Location = v"
                                    Start="FormStartUtc" End="FormEndUtc" OnTimesChanged="SetFormTimes" ExceptMeeting="form.MeetingId" />
+                @if (form.Kind == CalendarKinds.Event && (form.People.Count > 0 || !string.IsNullOrEmpty(form.RoomIdText)))
+                {
+                    <div class="cal-kind-chip" role="status"><span class="mk-kt k-event" aria-hidden="true"><i data-lucide="calendar"></i></span><b>Event with people</b><span>· Becomes a meeting with RSVP · no call link</span></div>
+                }
 
                 @* ── When ── *@
                 <div class="cal-group">
-                    <label class="cal-row cal-switch-row">
+                    <label class="cal-row cal-switch-row @(CalendarKinds.AllDayAllowed(form.Kind) ? "" : "off")">
                         <i data-lucide="sun"></i><span class="cal-row-label">All day</span>
-                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" />
+                        @if (!CalendarKinds.AllDayAllowed(form.Kind)) { <span class="cal-row-note">Not for meeting rooms · a booking is 8 h max</span> }
+                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" disabled="@(!CalendarKinds.AllDayAllowed(form.Kind))" />
                     </label>
                     <div class="cal-row">
                         <i data-lucide="clock"></i><span class="cal-row-label">Starts</span>
@@ -614,7 +606,7 @@ else
                     </div>
                     <div class="cal-row">
                         <i data-lucide="clock-4"></i><span class="cal-row-label">Ends</span>
-                        <div class="cal-row-ctl cal-pills"><AppDatePicker @bind-Value="form.EndDate" Min="form.StartDate" Pill="true" Compact="true" AriaLabel="End date" />@if (!form.AllDay) { <AppTimePicker TValue="TimeOnly" Value="form.EndTime" ValueChanged="SetFormEndTime" Pill="true" IsTimeDisabled="FormEndDisabled" AriaLabel="End time" /> }</div>
+                        <div class="cal-row-ctl cal-pills"><AppDatePicker @bind-Value="form.EndDate" Min="form.StartDate" Max="CalendarKinds.EndDateMax(form.Kind, form.StartDate)" Pill="true" Compact="true" AriaLabel="End date" />@if (!form.AllDay) { <AppTimePicker TValue="TimeOnly" Value="form.EndTime" ValueChanged="SetFormEndTime" Pill="true" IsTimeDisabled="FormEndDisabled" AriaLabel="End time" /> }</div>
                     </div>
                     <div class="cal-row cal-repeat-row">
                         <i data-lucide="repeat"></i><span class="cal-row-label">Repeat</span>
@@ -632,44 +624,11 @@ else
                         </div>
                         @if (repeatOpen && form.Id is null)
                         {
-                            <div class="cal-repeat-pop" role="dialog" aria-label="Repeat">
-                                <div class="cal-seg sm" role="radiogroup" aria-label="How often">
-                                    @foreach (var (k, l) in new[] { ("", "Never"), ("D", "Daily"), ("W", "Weekly"), ("M", "Monthly") })
-                                    {
-                                        var kk = k;
-                                        <button type="button" role="radio" aria-checked="@(repeatFreq == kk ? "true" : "false")" class="cal-seg-item @(repeatFreq == kk ? "on" : "")" @onclick="() => SetRepeatFreq(kk)">@l</button>
-                                    }
-                                </div>
-                                @if (repeatFreq == "W")
-                                {
-                                    <div class="cal-repeat-days" role="group" aria-label="On these days">
-                                        @foreach (var (iso, s) in WeekDays)
-                                        {
-                                            var d = iso;
-                                            <button type="button" class="@(repeatDays.Contains(d) ? "on" : "")" aria-pressed="@(repeatDays.Contains(d) ? "true" : "false")" aria-label="@DayNames[d]" @onclick="() => ToggleRepeatDay(d)">@s</button>
-                                        }
-                                    </div>
-                                }
-                                @if (repeatFreq == "M")
-                                {
-                                    <div class="cal-repeat-monthly" role="radiogroup" aria-label="Monthly pattern">
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "date")' @onchange='() => repeatMonthly = "date"' /> On the @form.StartDate.Day@Ord(form.StartDate.Day)</label>
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "weekday")' @onchange='() => repeatMonthly = "weekday"' /> On the @(((form.StartDate.Day - 1) / 7 + 1).ToString() + Ord((form.StartDate.Day - 1) / 7 + 1)) @form.StartDate.ToString("dddd")</label>
-                                        <label><input type="radio" name="cal-rep-month" checked='@(repeatMonthly == "last")' @onchange='() => repeatMonthly = "last"' /> On the last @form.StartDate.ToString("dddd")</label>
-                                    </div>
-                                }
-                                @if (repeatFreq != "")
-                                {
-                                    <div class="cal-repeat-ends">
-                                        <span class="cal-hint">Ends</span>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "never")" @onchange='() => repeatEnd = "never"' /> After a year</label>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "until")" @onchange='() => repeatEnd = "until"' /> On <AppDatePicker @bind-Value="repeatUntil" AriaLabel="Repeat until" Compact="true" /></label>
-                                        <label><input type="radio" name="cal-rep-end" checked="@(repeatEnd == "count")" @onchange='() => repeatEnd = "count"' /> After <input class="cal-repeat-count" type="number" min="2" max="100" @bind="repeatCount" @onfocus='() => repeatEnd = "count"' aria-label="Number of times" /> times</label>
-                                    </div>
-                                    <div class="cal-repeat-sum" @key="RepeatLabel + RepeatOccurrences">@RepeatLabel · @RepeatOccurrences @(form.People.Count > 0 || form.RoomIdText != "" ? "meetings" : "events")</div>
-                                }
-                                <div class="cal-repeat-foot"><button type="button" class="cal-btn primary" @onclick="() => repeatOpen = false">Done</button></div>
-                            </div>
+                            <IPop.Web.Components.Calendar.CalendarRepeatPicker StartDate="form.StartDate" Freq="@repeatFreq" OnFreq="SetRepeatFreq" Days="repeatDays" OnToggleDay="ToggleRepeatDay"
+                                Monthly="@repeatMonthly" MonthlyChanged="v => repeatMonthly = v" End="@repeatEnd" EndChanged="v => repeatEnd = v"
+                                Until="repeatUntil" UntilChanged="v => repeatUntil = v" Count="repeatCount" CountChanged="v => repeatCount = v"
+                                Label="@RepeatLabel" Occurrences="RepeatOccurrences" Unit="@(form.People.Count > 0 || form.RoomIdText != "" ? "meetings" : "events")"
+                                OnDone="() => repeatOpen = false" />
                         }
                     </div>
                     <div class="cal-row">
@@ -708,7 +667,7 @@ else
                                           ExceptMeeting="form.MeetingId" OnFindTime="() => LoadFreeBusyAsync()" />
                             <button type="button" class="cal-book" title="Address book" aria-label="Address book" @onclick="OpenAddressBookAsync"><i data-lucide="book-user"></i></button>
                         </div>
-                        <small>Inviting people or a group turns this into a meeting with RSVP.</small>
+                        <small>Invited people get Going / Maybe / Can't go.@if (form.Kind == CalendarKinds.Event) { <text> No call link is added; choose <b>Voice call</b> for that.</text> }</small>
                     </div>
                     @if (ShowFindATime)
                     {
@@ -782,46 +741,10 @@ else
                 </div>
                 @if (roomCheck is { Booked: > 0 } rcheck)
                 {
-                    <div class="cal-rcheck" role="group" aria-label="Repeat check">
-                        <div class="cal-rcheck-h"><i data-lucide="triangle-alert"></i><span><b>@rcheck.Booked of @rcheck.Total dates are booked</b><span>Skip them or move them to a free room, then Save.</span></span></div>
-                        @foreach (var o in rcheck.Occurrences.Where(o => !o.Free))
-                        {
-                            var occ = o;
-                            var pick = RoomChoice(occ.Date);
-                            <div class="cal-rcheck-row">
-                                <span><b>@occ.Date.ToDateTime(TimeOnly.MinValue).ToString("ddd d MMM")</b><small>@IPop.Web.Components.Meetings.MeetingKinds.BookedByText(occ.BookedBy)</small></span>
-                                <span class="cal-seg sm" role="radiogroup" aria-label="@($"What to do on {occ.Date:ddd d MMM}")">
-                                    <button type="button" role="radio" aria-checked="@(pick is null ? "true" : "false")" class="cal-seg-item @(pick is null ? "on" : "")" @onclick="() => { SetRoomChoice(occ.Date, null); roomMoveMenu = null; }">Skip</button>
-                                    @if (occ.FreeRooms.Count > 0)
-                                    {
-                                        @* v3 gaps: every room free on that date, from a small menu with the room colours. *@
-                                        <button type="button" role="radio" aria-checked="@(pick is not null ? "true" : "false")" aria-haspopup="menu" aria-expanded="@(roomMoveMenu == occ.Date ? "true" : "false")"
-                                                class="cal-seg-item cal-move @(pick is not null ? "on" : "")" @onclick="() => ToggleRoomMoveMenu(occ.Date)">
-                                            @if (pick is not null) { <i class="@($"mk-sw r-{pick}")"></i><text>Move to @MeetingKinds.RoomName(pick)</text> } else { <text>Move to…</text> }<i data-lucide="chevron-down"></i>
-                                        </button>
-                                    }
-                                </span>
-                                @if (roomMoveMenu == occ.Date)
-                                {
-                                    <div class="cal-move-menu" role="menu" aria-label="@($"Move {occ.Date:ddd d MMM} to")" @onkeydown="RoomMoveKey" @onkeydown:stopPropagation="true">
-                                        <div class="cal-move-h">Free at @occ.StartAt.ToLocalTime().ToString("HH:mm")–@occ.EndAt.ToLocalTime().ToString("HH:mm")</div>
-                                        @foreach (var room in occ.FreeRooms)
-                                        {
-                                            var rk = room;
-                                            <button type="button" role="menuitemradio" aria-checked="@(pick == rk ? "true" : "false")" class="cal-move-opt" @onclick="() => { SetRoomChoice(occ.Date, rk); roomMoveMenu = null; }"><i class="@($"mk-sw r-{rk}")"></i>@MeetingKinds.RoomName(rk)@if (pick == rk) {<i data-lucide="check" class="cal-move-ok"></i>}</button>
-                                        }
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
+                    <IPop.Web.Components.Calendar.CalendarRoomCheck Check="rcheck" Choices="roomChoices" OnChoice="SetRoomChoice" />
                 }
-                @if (formError is not null) { <div class="cal-form-error" role="alert">@formError</div> }
-            </div>
-            <footer class="cal-drawer-foot">
-                <button class="cal-btn" @onclick="CancelEdit">Cancel</button>
-                <button class="cal-btn primary" disabled="@(saving || string.IsNullOrWhiteSpace(form.Title))" @onclick="SaveAsync">@(saving ? "Saving…" : "Save")</button>
-            </footer>
+                </ChildContent>
+            </IPop.Web.Components.Calendar.CalendarEventDialog>
         }
         else
         {

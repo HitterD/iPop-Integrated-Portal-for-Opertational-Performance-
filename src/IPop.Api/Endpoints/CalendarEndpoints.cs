@@ -66,7 +66,7 @@ public static partial class CalendarEndpoints
                 var rule = CalendarRecurrence.Parse(req.Recurrence);
                 var zone = await ZoneOfAsync(db, ownerId, ct);
                 if (rule is null || rule.Expand(req.StartAt.ToUniversalTime(), zone).Count == 0)
-                    return Results.Json(new { code = "invalid_recurrence", message = "Choose a valid repeat rule, count (1�100), or an end date on or after the first matching occurrence." }, statusCode: 422);
+                    return Results.Json(new { code = "invalid_recurrence", message = "Choose a valid repeat rule, count (1–100), or an end date on or after the first matching occurrence." }, statusCode: 422);
             }
             var issue = new SaveIssue();
             var (result, ev, invited) = await CreateSeriesAsync(db, ownerId, req, ct, actedBy, issue);
@@ -231,8 +231,8 @@ public static partial class CalendarEndpoints
         SaveResult.External => Results.Json(new { code = "external", message = "This was booked in iDesk. Change or cancel it there." }, statusCode: 409),
         SaveResult.RoomBooked => Results.Json(new { code = "room_booked", message = "That meeting room is already booked at this time." }, statusCode: 409),
         SaveResult.NothingToSave => Results.Json(new { code = "nothing_to_save", message = "Every date is skipped. Keep at least one." }, statusCode: 400),
-        SaveResult.InvalidKind => MeetingEndpoints.KindError(MeetingEndpoints.KindResult.InvalidKind),
-        SaveResult.RoomRequired => MeetingEndpoints.KindError(MeetingEndpoints.KindResult.RoomRequired),
+        SaveResult.InvalidKind => MeetingKindRules.KindError(MeetingKindRules.KindResult.InvalidKind),
+        SaveResult.RoomRequired => MeetingKindRules.KindError(MeetingKindRules.KindResult.RoomRequired),
         _ => Results.StatusCode(500),
     };
 
@@ -278,17 +278,17 @@ public static partial class CalendarEndpoints
     private static SaveResult CheckKind(SaveEventRequest req)
     {
         var place = IPop.Application.Hall.HallBooking.Normalize(Clean(req.Location, 300));
-        return MeetingEndpoints.ResolveKind(req.Kind, place, Clean(req.Link, 1000), hasAttendees: true).Result switch
+        return MeetingKindRules.ResolveKind(req.Kind, place, Clean(req.Link, 1000), hasAttendees: true).Result switch
         {
-            MeetingEndpoints.KindResult.InvalidKind => SaveResult.InvalidKind,
-            MeetingEndpoints.KindResult.RoomRequired => SaveResult.RoomRequired,
+            MeetingKindRules.KindResult.InvalidKind => SaveResult.InvalidKind,
+            MeetingKindRules.KindResult.RoomRequired => SaveResult.RoomRequired,
             _ => SaveResult.Ok,
         };
     }
 
     /// The kind a new meeting row gets from its (already applied) place.
     private static string? NewMeetingKind(SaveEventRequest req, string? location, string? link) =>
-        MeetingEndpoints.ResolveKind(req.Kind, location, link, hasAttendees: true).Kind;
+        MeetingKindRules.ResolveKind(req.Kind, location, link, hasAttendees: true).Kind;
 
     /// Creates a personal event, or — with attendees or a chat group — a Meeting (RSVP + reminders)
     /// linked to the organizer's calendar row. Returns the users newly invited.
@@ -303,7 +303,7 @@ public static partial class CalendarEndpoints
         // (with or without invitees) so the Meeting Rooms card and "Join room" can see it.
         var hallRoom = req.Kind != MeetingKind.Voice && IPop.Application.Hall.HallBooking.RoomKey(req.Location) is not null;
         // limitsFrom: a later date of a series is checked as if booked on its first date (60 days count from the first date).
-        if (hallRoom && await MeetingEndpoints.RoomRangeAsync(db, userId, start, end, false, ct, seriesFirstUtc: limitsFrom) is { } bad)
+        if (hallRoom && await MeetingKindRules.RoomRangeAsync(db, userId, start, end, false, ct, seriesFirstUtc: limitsFrom) is { } bad)
         {
             if (issue is not null) issue.Reason = bad;
             return (SaveResult.InvalidRoomRange, null, []);
@@ -373,7 +373,7 @@ public static partial class CalendarEndpoints
                 niks = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct);
                 niks.AddRange(req.AttendeeNiks ?? []);
             }
-            // No kind in the form = the place decides (MeetingKind.Infer), as for every other meeting write.
+            // No kind in the form = the place decides (MeetingKind.Infer); "event" stays event.
             var upd = new MeetingEndpoints.UpdateMeetingRequest(title, start, end, req.Location, req.Link, req.Notes, niks, req.ReminderMinutes ?? 0, req.Kind);
             var (res, added, _) = await MeetingEndpoints.ApplyUpdateAsync(db, meetingId, userId, upd, ct, issue: issue, seriesFirstUtc: seriesFirstUtc);
             if (res == MeetingEndpoints.UpdateResult.RoomBooked) return (SaveResult.RoomBooked, null, []);
@@ -390,7 +390,7 @@ public static partial class CalendarEndpoints
         else
         {
             var hallRoom = req.Kind != MeetingKind.Voice && IPop.Application.Hall.HallBooking.RoomKey(req.Location) is not null;
-            if (hallRoom && await MeetingEndpoints.RoomRangeAsync(db, userId, start, end, false, ct, seriesFirstUtc: seriesFirstUtc) is { } bad)
+            if (hallRoom && await MeetingKindRules.RoomRangeAsync(db, userId, start, end, false, ct, seriesFirstUtc: seriesFirstUtc) is { } bad)
             {
                 if (issue is not null) issue.Reason = bad;
                 return (SaveResult.InvalidRoomRange, null, []);
@@ -522,8 +522,8 @@ public static partial class CalendarEndpoints
             if (meta is not null)
             {
                 visibility = meta.Visibility; sentById = meta.SentById;
-                meetingKind = MeetingEndpoints.KindOf(meta.Kind, meta.Location, people.Count > 0);
-                roomKey = MeetingEndpoints.RoomKeyOf(meta.Kind, meta.Location, people.Count > 0);
+                meetingKind = MeetingKindRules.KindOf(meta.Kind, meta.Location, people.Count > 0);
+                roomKey = MeetingKindRules.RoomKeyOf(meta.Kind, meta.Location, people.Count > 0);
             }
         }
         // The details are the ORGANIZER's to share: someone given "See all details" or more by the event's owner opens

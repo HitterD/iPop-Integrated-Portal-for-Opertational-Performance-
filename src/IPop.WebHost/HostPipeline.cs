@@ -78,6 +78,8 @@ public static class HostPipeline
             return Results.File(Path.GetFullPath(apk), "application/vnd.android.package-archive", "ipop.apk", enableRangeProcessing: true);
         });
 
+        AndroidDownload.Map(app);   // /download/android/ipop-<code>.apk (signed-manifest self-update)
+
         // Company root CA (SJA-ROOT-CA, public certificate only). Domain PCs trust it through GPO, but
         // phones do not: without it Android refuses the https site's service worker, so the app gets
         // no push notifications at all. /app links here with install steps. Served over http too.

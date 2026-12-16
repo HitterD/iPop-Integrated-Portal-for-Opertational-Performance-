@@ -165,6 +165,11 @@ public class ProjectGanttV2Tests
         }
     }
 
+    // A click (or the toggle's JS-interop save) can be followed by a render that lands a moment later, and the first
+    // render can still be in flight on a loaded CI runner. So every assertion on the result of an interaction waits
+    // for it instead of reading the markup right after Click(); the generous timeout only matters when it is slow.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
     private static BunitContext Ctx(GanttV2Dto dto)
     {
         var ctx = new BunitContext();
@@ -184,7 +189,7 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         Assert.Equal(3, cut.FindAll(".pv2g-row.g").Count);
         Assert.Equal(3, cut.FindAll(".pv2g-bar").Count);
         Assert.Single(cut.FindAll(".pv2g-ms"));
@@ -198,13 +203,13 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
-        Assert.Equal(2, cut.FindAll(".pv2g-bar.crit").Count);
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".pv2g-bar.crit").Count), Wait);
         Assert.Contains("WBS", cut.Find(".pv2g-row.h").TextContent);
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Critical")).Click();
-        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-bar.crit")));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-bar.crit")), Wait);
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("WBS")).Click();
-        cut.WaitForAssertion(() => Assert.DoesNotContain("WBS", cut.Find(".pv2g-row.h").TextContent));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("WBS", cut.Find(".pv2g-row.h").TextContent), Wait);
     }
 
     [Fact]
@@ -212,10 +217,10 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
-        Assert.Single(cut.FindAll(".pv2g-slack:not(.off)"));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".pv2g-slack:not(.off)")), Wait);
         cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Slack")).Click();
-        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-slack:not(.off)")));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-slack:not(.off)")), Wait);
     }
 
     [Fact]
@@ -223,11 +228,14 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         Assert.Empty(cut.FindAll(".pv2g-bar.hid"));
         cut.Find(".pv2g-row.g").Click();
-        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".pv2g-bar.hid").Count));
-        Assert.Contains("col", cut.Find(".pv2g-row.g").ClassList);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(2, cut.FindAll(".pv2g-bar.hid").Count);
+            Assert.Contains("col", cut.Find(".pv2g-row.g").ClassList);
+        }, Wait);
     }
 
     [Fact]
@@ -235,7 +243,7 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx, ro: true, manage: false);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         Assert.Empty(cut.FindAll(".pv2g-rs"));
         Assert.Empty(cut.FindAll(".pv2g-hand"));
         Assert.DoesNotContain("Set baseline", cut.Markup);
@@ -248,7 +256,7 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx, search: "design");
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         Assert.Single(cut.FindAll(".pv2g-bar"));
         Assert.Single(cut.FindAll(".pv2g-rs"));
         Assert.Single(cut.FindAll(".pv2g-hand"));
@@ -259,7 +267,7 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto(false) with { Milestones = [] });
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.Contains("Add dates to your tasks to see them here", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("Add dates to your tasks to see them here", cut.Markup), Wait);
         Assert.Contains("Open Table", cut.Markup);
     }
 
@@ -268,7 +276,7 @@ public class ProjectGanttV2Tests
     {
         using var ctx = Ctx(Dto());
         var cut = Render(ctx);
-        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-legend")));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-legend")), Wait);
         var t = cut.Find(".pv2g-legend").TextContent;
         foreach (var s in new[] { "Critical path: a delay here delays go-live", "Baseline", "Slack: days a task can slip", "Milestone", "Deadline", "Date constraint", "Drag a bar" })
             Assert.Contains(s, t);

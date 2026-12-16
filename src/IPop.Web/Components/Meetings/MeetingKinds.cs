@@ -5,12 +5,12 @@ namespace IPop.Web.Components.Meetings;
 
 /// Meeting scheduling v3 §1: one colour, icon and label per meeting kind, used by the badge, the detail header,
 /// Calendar chips and the legend. Room kind = the room's own roast colour (r-{key}); voice = indigo; in person = teal;
-/// no kind = a plain event (blue).
+/// event (explicit "event" kind, a plain event with people) and no kind = a plain event (blue).
 public static class MeetingKinds
 {
-    public const string Voice = "voice", Room = "room", InPerson = "inperson";
+    public const string Voice = "voice", Room = "room", InPerson = "inperson", Event = "event";
 
-    public static bool IsKnown(string? kind) => kind is Voice or Room or InPerson;
+    public static bool IsKnown(string? kind) => kind is Voice or Room or InPerson or Event;
 
     /// Who holds a clashing date: "Booked by “title”", or "Already booked" when the title is hidden from the viewer
     /// (the server sends the placeholder "Booked").

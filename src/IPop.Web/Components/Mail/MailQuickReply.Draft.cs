@@ -9,6 +9,7 @@ public partial class MailQuickReply
 {
     private const int MaxDraftChars = 20_000;
     private string? draftKey;
+    private Guid pickedId;   // the message the pane is on: the box answers it unless a ↩ names another
     private readonly Dictionary<string, List<MailAttachment>> attDrafts = [];
     private CancellationTokenSource? saveTimer;
 
@@ -17,7 +18,17 @@ public partial class MailQuickReply
     protected override async Task OnParametersSetAsync()
     {
         var key = KeyFor(Detail);
-        if (key == draftKey) return;
+        if (key == draftKey)
+        {
+            // Another message of the same conversation was picked: the box (text and files stay) answers that one, not the earlier pick.
+            if (pickedId != Detail.Id)
+            {
+                target = null;
+                if (open) { ResetRecipients(); await ApplyModeAsync(mode, announce: false); }
+            }
+            pickedId = Detail.Id;
+            return;
+        }
         // Another conversation: the box leaves with its text safely stored, and that conversation's own draft returns.
         if (draftKey is not null)
         {
@@ -31,6 +42,7 @@ public partial class MailQuickReply
         ResetRecipients();
         mode = MailReplyMode.Reply;
         draftKey = key;
+        pickedId = Detail.Id;
         if (attDrafts.TryGetValue(key, out var kept)) up.AddAttached(kept);
         var saved = await Auth.GetUserSettingAsync(key);
         if (draftKey != key) return;   // yet another mail was opened while the store was read

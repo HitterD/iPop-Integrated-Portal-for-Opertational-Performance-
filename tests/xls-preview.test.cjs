@@ -130,6 +130,32 @@ test('renderOffice (Files Quick Look) uses the same text-only path', () => {
   }
 });
 
+test('renderOffice fetches a signed URL itself (no base64 through WASM) and still draws text only', async () => {
+  htmlWrites.length = 0;
+  const host = new FakeElement('div');
+  globalThis.document = fakeDoc({ 'office-preview': host });
+  globalThis.XLSX = XLSX;
+  const bytes = XLSX.write(maliciousWorkbook(), { bookType: 'biff8', type: 'buffer' });
+  const asked = [];
+  globalThis.fetch = async url => { asked.push(url); return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }; };
+  try {
+    assert.equal(await xp.renderOffice('https://ipop.example/api/files/get/T/a.xls', 'xls'), true);
+    assert.deepEqual(asked, ['https://ipop.example/api/files/get/T/a.xls']);
+    assert.equal(host.all('BUTTON')[0].textContent, PAYLOAD);
+    assert.deepEqual(htmlWrites, []);
+    // A refused or failed fetch shows the failure note, never a blank pane.
+    globalThis.fetch = async () => ({ ok: false, status: 401 });
+    const bad = new FakeElement('div');
+    globalThis.document = fakeDoc({ 'office-preview': bad });
+    assert.equal(await xp.renderOffice('https://ipop.example/x', 'xls'), true);
+    assert.equal(bad.all('SPAN')[0].textContent, 'Preview failed - use Download.');
+  } finally {
+    delete globalThis.document;
+    delete globalThis.XLSX;
+    delete globalThis.fetch;
+  }
+});
+
 test('ipop.js no longer builds sheet markup from workbook strings', () => {
   const src = fs.readFileSync(path.join(web, 'js', 'ipop.js'), 'utf8');
   assert.doesNotMatch(src, /sheet_to_html/);

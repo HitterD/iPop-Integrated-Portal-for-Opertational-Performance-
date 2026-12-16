@@ -17,7 +17,6 @@
 .auth-wrap .auth-card .field label { font-size:12px; font-weight:500; color:var(--ink); }
 .auth-wrap .auth-card .field input { box-sizing:border-box; height:46px; border:1px solid var(--line); border-radius:12px; padding:0 14px; background:var(--surface); font-size:13px; }
 .auth-wrap .auth-card .field input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(46,158,91,.12); }
-.auth-wrap .auth-card .auth-password-field input { padding-right:45px; }
 .auth-wrap .auth-card .auth-remember { margin:0; font-size:12px; }
 .auth-wrap .auth-card .auth-remember input { accent-color:var(--accent); }
 .auth-wrap .auth-card form { display:flex; flex-direction:column; }
