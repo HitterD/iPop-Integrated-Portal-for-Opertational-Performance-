@@ -428,6 +428,7 @@ builder.Services.AddScoped<IPop.Application.Tickets.ITicketService>(sp => new IP
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketOutboxWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketReconcileWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.IdeskCalendarWorker>();
+builder.Services.AddExternalCalendar(builder.Configuration, outboundWorkers); // MDaemon/Google + ICS feed (#110)
 
 // The Hub — private cross-department topics (docs/superpowers/specs/2026-11-21-the-hub-design.md, BIGIS 68).
 builder.Services.AddScoped<IPop.Infrastructure.Hub.HubCore>();
@@ -656,6 +657,7 @@ app.MapCalendarSharing();
 app.MapCalendarDelegates();
 app.MapCalendarGroupShares();
 app.MapCalendarHolidays();
+app.MapExternalCalendar();
 app.MapNews();
 app.MapNewsComposer();
 app.MapNewsComposerMedia();

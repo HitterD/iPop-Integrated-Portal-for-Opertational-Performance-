@@ -13,6 +13,16 @@ public sealed record CalendarNewsViewer(string Nik, string? DepartmentCode, IRea
 /// Shared calendar aggregation, including module and news-target visibility.
 public static class CalendarFeedService
 {
+    /// A mirrored MDaemon/Google event: Source "ext-mdaemon" | "ext-google", subtitle "MDaemon · Calendar · Read-only".
+    public static CalendarFeedItem ConnectedItem(CalendarEvent e)
+    {
+        var provider = e.Source == CalendarSources.Google ? ExternalCalendarProviders.Google : ExternalCalendarProviders.Mdaemon;
+        var calendar = e.ExternalCalendarName ?? "Calendar";
+        return new CalendarFeedItem($"event:{e.Id}", "ext-" + provider, provider, e.Title, e.StartAt, e.EndAt, e.AllDay,
+            null, $"{ExternalCalendarProviders.Label(provider)} · {calendar} · Read-only", e.Id, null, null, false, e.Location, null, e.Visibility,
+            ExtKey: $"ext:{e.ExternalAccountId}:{calendar}");
+    }
+
     public static async Task<List<CalendarFeedItem>> BuildAsync(IPopDbContext db, Guid userId, DateTime from, DateTime to, CalendarFeedAccess access, CancellationToken ct,
         CalendarNewsViewer? viewer = null)
     {
@@ -32,6 +42,8 @@ public static class CalendarFeedService
                 null, e.Location, e.Id, null, null, false, e.Location, e.Link, e.Visibility),
             CalendarSources.IdeskVisit => new CalendarFeedItem($"event:{e.Id}", "idesk", "idesk-visit", e.Title, e.StartAt, e.EndAt, e.AllDay,
                 null, "ICT visit", e.Id, null, null, false, e.Location, null, e.Visibility),
+            // Imported from a connected calendar (#110): read-only, its own colour and toggle per account calendar.
+            CalendarSources.Mdaemon or CalendarSources.Google => ConnectedItem(e),
             _ => new CalendarFeedItem($"event:{e.Id}", "personal", e.Type == "rapat" ? "meeting" : "event", e.Title, e.StartAt, e.EndAt, e.AllDay,
                 null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility),
         }));

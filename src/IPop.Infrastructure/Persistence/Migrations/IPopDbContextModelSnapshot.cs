@@ -347,9 +347,16 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("EndAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ExternalAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExternalCalendarName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("ExternalId")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
 
                     b.Property<string>("ExternalPeople")
                         .HasMaxLength(8000)
@@ -394,8 +401,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("Source")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)");
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
 
                     b.Property<DateTime>("StartAt")
                         .HasColumnType("timestamp with time zone");
@@ -421,6 +428,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasDefaultValue("busy");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ExternalAccountId");
 
                     b.HasIndex("MeetingId");
 
@@ -475,6 +484,42 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("CalendarGroupShares");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarIcsFeed", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IncludeDetails")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastFetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("CalendarIcsFeeds");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarSettings", b =>
@@ -1389,6 +1434,69 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("SentAt", "NextAttemptAt");
 
                     b.ToTable("EmailOutbox", (string)null);
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ExternalCalendarAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<string>("CalendarsJson")
+                        .IsRequired()
+                        .HasMaxLength(16000)
+                        .HasColumnType("character varying(16000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("DefaultPrivate")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTime?>("InvalidatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsInvalid")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime?>("LastSyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProtectedSecret")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("UserId", "Provider", "AccountEmail")
+                        .IsUnique();
+
+                    b.ToTable("ExternalCalendarAccounts");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.FileOperation", b =>
@@ -7180,6 +7288,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarEvent", b =>
                 {
+                    b.HasOne("IPop.Core.Entities.ExternalCalendarAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ExternalAccountId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("IPop.Core.Entities.Meeting", "Meeting")
                         .WithMany()
                         .HasForeignKey("MeetingId")
@@ -7219,6 +7332,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Owner");
 
                     b.Navigation("Room");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarIcsFeed", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarSettings", b =>
@@ -7595,6 +7719,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Head");
 
                     b.Navigation("Site");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.ExternalCalendarAccount", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.FileOperation", b =>

@@ -137,6 +137,10 @@ public class CalendarEvent
     public string? ExternalUrl { get; set; }
     /// Attendee names of a mirrored entry (JSON array of { name, userId? }); names only, never NIKs.
     public string? ExternalPeople { get; set; }
+    /// The connected account (MDaemon / Google, #110) this mirror came from; its rows go when the account goes.
+    public Guid? ExternalAccountId { get; set; }
+    /// The account's calendar the mirror came from, e.g. "Calendar", "Tasks", "Personal".
+    public string? ExternalCalendarName { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public User Owner { get; set; } = default!;
@@ -150,6 +154,13 @@ public static class CalendarSources
     public const string IdeskZoom = "idesk-zoom";
     /// An ICT installation visit of an iDesk ticket; ExternalId = iDesk ticketId.
     public const string IdeskVisit = "idesk-visit";
+    /// An event imported from MDaemon over CalDAV (#110); ExternalId = calendar key + UID + recurrence start.
+    public const string Mdaemon = "mdaemon";
+    /// An event imported from Google Calendar (#110); ExternalId = calendar key + event id.
+    public const string Google = "google";
+
+    /// Imported from a connected calendar account (MDaemon/Google), as opposed to iDesk.
+    public static bool IsConnected(string? source) => source is Mdaemon or Google;
 
     public static bool IsExternal(string? source) => !string.IsNullOrEmpty(source);
 }

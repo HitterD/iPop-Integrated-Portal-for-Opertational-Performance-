@@ -82,6 +82,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<CalendarDelegate> CalendarDelegates => Set<CalendarDelegate>();
     public DbSet<CalendarGroupShare> CalendarGroupShares => Set<CalendarGroupShare>();
     public DbSet<CompanyHoliday> CompanyHolidays => Set<CompanyHoliday>();
+    public DbSet<ExternalCalendarAccount> ExternalCalendarAccounts => Set<ExternalCalendarAccount>();
+    public DbSet<CalendarIcsFeed> CalendarIcsFeeds => Set<CalendarIcsFeed>();
 
     // Mail entities (use fully-qualified name to avoid shadowing by sibling namespace IPop.Infrastructure.Mail)
     public DbSet<IPop.Core.Entities.Mail> Mails => Set<IPop.Core.Entities.Mail>();
@@ -215,6 +217,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         // "Sign in with iPop" (OpenIddict): applications, authorizations, scopes, tokens.
         b.UseOpenIddict(); RemoteModelConfiguration.Apply(b); // remote help v3 parts live in RemoteModelConfiguration.cs
         b.ApplyConfiguration(new AppReleasePilotConfiguration());
+        ExternalCalendarModelConfiguration.Apply(b); // connected calendars + ICS feed (#110)
         b.Entity<HallRoom>(e =>
         {
             e.HasIndex(x => x.Key).IsUnique();
@@ -1148,8 +1151,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Visibility).HasMaxLength(8).HasDefaultValue(CalendarVisibility.Busy);
             e.Property(x => x.Recurrence).HasMaxLength(120);
             e.HasIndex(x => x.SeriesId);
-            e.Property(x => x.Source).HasMaxLength(16);
-            e.Property(x => x.ExternalId).HasMaxLength(64);
+            e.Property(x => x.Source).HasMaxLength(32);
+            e.Property(x => x.ExternalId).HasMaxLength(512);
             e.Property(x => x.ExternalUrl).HasMaxLength(500);
             e.Property(x => x.ExternalPeople).HasMaxLength(8000);
             e.HasIndex(x => new { x.Source, x.ExternalId, x.OwnerId }).IsUnique().HasFilter("\"Source\" IS NOT NULL");
