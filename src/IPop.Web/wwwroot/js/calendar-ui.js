@@ -16,7 +16,7 @@
 
   // ── Keyboard shortcuts ──
   let keyHandler = null;
-  const typing = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('[role="textbox"], [role="combobox"], [contenteditable="true"]'));
+  const typing = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('[role="textbox"], [role="combobox"], [role="slider"], [contenteditable="true"]'));
 
   cal.shortcutsOff = function () {
     if (keyHandler) document.removeEventListener('keydown', keyHandler);
@@ -52,6 +52,8 @@
     const d = drags.get(id);
     if (!d) return;
     d.el.removeEventListener('pointerdown', d.down);
+    d.el.removeEventListener('focusin', d.focusin);
+    d.el.removeEventListener('keydown', d.nav);
     d.cancel();
     drags.delete(id);
   };
@@ -79,6 +81,7 @@
     const end = () => {
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', end);
       document.removeEventListener('keydown', esc, true);
       document.body.classList.remove('cal-dragging');
       if (st && st.sel) st.sel.remove();
@@ -115,10 +118,43 @@
       st = { col, start: s, cur: s, moved: false, y0: e.clientY, sel: null };
       document.addEventListener('pointermove', move);
       document.addEventListener('pointerup', up);
+      document.addEventListener('pointercancel', end); // the browser took the gesture (scroll, rotation): drop the selection
       document.addEventListener('keydown', esc, true);
     };
+    // Roving tabindex: one slot is a tab stop (the one last focused); arrows move focus between slots and days.
+    const focusin = (e) => {
+      const t = e.target;
+      if (!t.classList || !t.classList.contains('cal-slot')) return;
+      el.querySelectorAll('.cal-slot[tabindex="0"]').forEach((o) => { if (o !== t) o.setAttribute('tabindex', '-1'); });
+      t.setAttribute('tabindex', '0');
+    };
+    const nav = (e) => {
+      const t = e.target;
+      if (!t.classList || !t.classList.contains('cal-slot') || e.altKey || e.ctrlKey || e.metaKey) return;
+      const col = t.parentElement;
+      const inCol = col.querySelectorAll('.cal-slot');
+      const idx = Array.prototype.indexOf.call(inCol, t);
+      let next = null;
+      if (e.key === 'ArrowDown') next = inCol[Math.min(idx + 1, inCol.length - 1)];
+      else if (e.key === 'ArrowUp') next = inCol[Math.max(idx - 1, 0)];
+      else if (e.key === 'Home') next = inCol[0];
+      else if (e.key === 'End') next = inCol[inCol.length - 1];
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const cols = Array.from(el.querySelectorAll('.cal-day-col'));
+        const target = cols[cols.indexOf(col) + (e.key === 'ArrowRight' ? 1 : -1)];
+        if (!target) return; // past the first / last day: the page shifts the period
+        next = target.querySelectorAll('.cal-slot')[idx];
+      }
+      if (!next) return;
+      e.preventDefault();
+      e.stopPropagation();
+      next.focus();
+      next.scrollIntoView({ block: 'nearest' });
+    };
     el.addEventListener('pointerdown', down);
-    drags.set(id, { el, down, cancel: end });
+    el.addEventListener('focusin', focusin);
+    el.addEventListener('keydown', nav);
+    drags.set(id, { el, down, focusin, nav, cancel: end });
   };
 
   // ── Month cell height ──

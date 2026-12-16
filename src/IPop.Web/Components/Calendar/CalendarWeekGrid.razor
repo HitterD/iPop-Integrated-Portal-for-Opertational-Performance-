@@ -63,8 +63,10 @@
                 @for (var h = 0; h < 24; h++) { <div class="cal-hour-label">@d.HourLabel(h)</div> }
                 @if (showNow) { <div class="cal-now-badge" style="top:@CalendarPage.Px((now - DateTime.Today).TotalHours * CalendarLayout.HourPx)">@d.Time(now)</div> }
             </div>
+            @{ var colIdx = -1; }
             @foreach (var (c, layout) in rows)
             {
+                colIdx++;
                 var dd = c.Day; var col = c;
                 var canDrag = !c.Split && !Host.PersonMode && c.Person is null && Host.CanCreate;
                 var mine = Host.PersonMode && !c.Split ? Host.ItemsOn(dd).Where(i => i.OwnerNik is null && !CalendarPage.IsAllDayLike(i)).ToList() : [];
@@ -75,7 +77,7 @@
                         var past = CalendarLayout.IsPast(dd, hf, now);
                         var label = CalendarLayout.SlotLabel(hf);
                         var cls = "cal-slot " + (hf % 2 == 0 ? "hour" : "half") + (past && !Host.PersonMode && c.Person is null ? " past" : "");
-                        var tab = hf % 2 == 0 ? 0 : -1;
+                        var tab = colIdx == 0 && hf == 18 ? 0 : -1; // roving tabindex: calendar-ui.js moves the single tab stop (arrow keys move focus)
                         if (col.Person is { } who)
                         {
                             <div class="@cls" role="button" tabindex="@tab" data-label="New meeting with @who.Name · @label" aria-label="New meeting with @who.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(who.Nik, who.Name, dd.AddMinutes(hf * 30)))"></div>

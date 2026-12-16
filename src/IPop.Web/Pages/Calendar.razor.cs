@@ -321,7 +321,7 @@ public partial class Calendar
     {
         var saved = CalendarDisplay.Parse(await Auth.GetUserSettingAsync(CalendarDisplay.Key));
         display = saved ?? CalendarDisplay.Default;
-        if (saved is not null && applyView) view = saved.DefaultView;
+        if (saved?.DefaultView is { } v && applyView) view = v; // only a view the user chose replaces the last-used one
     }
 
     internal bool sourcesOpen = true;

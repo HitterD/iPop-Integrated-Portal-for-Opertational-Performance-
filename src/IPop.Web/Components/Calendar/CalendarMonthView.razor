@@ -12,7 +12,7 @@
         var dd = day;
         var dayItems = Host.ItemsOn(dd, true).ToList();
         var shown = dayItems.Count > cap ? dayItems.Take(cap).ToList() : dayItems;
-        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "")" @ondblclick="Host.Cb(() => Host.OpenCreate(dd.AddHours(9)))">
+        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
             <button class="cal-month-num" @onclick="Host.CbAsync(() => Host.PickDayView(dd))" aria-label="Open @dd.ToString("d MMMM")" aria-current="@(dd == DateTime.Today ? "date" : null)">@dd.Day</button>
             @if (Host.CanCreate && !Host.PersonMode)
             {
@@ -43,7 +43,7 @@
     var list = Host.ItemsOn(md, true).ToList();
     <OverlayHook OnClose="CloseMore" />
     <div class="cal-pop-backdrop" @onclick="CloseMore"></div>
-    <div class="cal-pop cal-morepop" style="--px:@(moreX)px;--py:@(moreY)px" role="dialog" aria-label="Events on @md.ToString("dddd d MMMM")">
+    <div class="cal-pop cal-morepop" style="--px:@CalendarPage.Px(moreX);--py:@CalendarPage.Px(moreY)" role="dialog" aria-label="Events on @md.ToString("dddd d MMMM")">
         <header class="cal-morepop-h"><b>@md.ToString("dddd d MMMM")</b><small>@list.Count events</small>
             <button type="button" class="cal-icon sm" title="Close" aria-label="Close" @onclick="CloseMore"><i data-lucide="x"></i></button></header>
         <div class="cal-morepop-list">
@@ -77,7 +77,7 @@
             self = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("ipop.calendar.observeMonth", root, self);
         }
-        if (moreDay is not null) await JS.InvokeVoidAsync("ipop.icons");
+        await JS.InvokeVoidAsync("ipop.icons"); // chips that appear after a resize (CellHeight) need their icons too
     }
 
     /// calendar-ui.js: a Month cell is this tall now (window resize, sidebar, view switch).

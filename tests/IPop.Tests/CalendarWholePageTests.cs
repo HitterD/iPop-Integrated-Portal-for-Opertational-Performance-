@@ -133,13 +133,62 @@ public class CalendarWholePageTests
         Assert.False(CalendarPage.NavigatesOut(Item("Mine", 10, 0, 60)));
     }
 
+    // ---------------------------------------------------------------- drag, new event start, week label
+
+    [Fact]
+    public void Dragging_to_the_last_slot_ends_at_23_59_of_the_same_day()
+    {
+        var now = Day.AddHours(8);
+        var day = Day.AddDays(2);
+        var (start, end) = CalendarLayout.DragRange(day, 22 * 60 + 30, 1440, now); // 22:30 -> the end of the 23:30 slot = midnight
+        Assert.Equal(day.AddHours(22).AddMinutes(30), start);
+        Assert.Equal(day.AddHours(23).AddMinutes(59), end);
+        Assert.Equal(start.Date, end.Date);
+        var (s2, e2) = CalendarLayout.DragRange(day, 11 * 60, 13 * 60, now);
+        Assert.Equal((day.AddHours(11), day.AddHours(13)), (s2, e2));
+        var (s3, e3) = CalendarLayout.DragRange(day, 23 * 60 + 30, 1440, now); // a single 23:30 slot
+        Assert.Equal(day.AddHours(23).AddMinutes(30), s3);
+        Assert.Equal(day.AddHours(23).AddMinutes(59), e3);
+    }
+
+    [Fact]
+    public void Dragging_in_the_past_opens_at_the_next_hour_on_one_day()
+    {
+        var now = Day.AddHours(15).AddMinutes(41);
+        var (start, end) = CalendarLayout.DragRange(Day, 9 * 60, 11 * 60, now);
+        Assert.Equal(Day.AddHours(16), start);
+        Assert.Equal(Day.AddHours(18), end);
+        var late = Day.AddHours(23).AddMinutes(30);
+        var (s2, e2) = CalendarLayout.DragRange(Day, 9 * 60, 10 * 60, late); // next hour is tomorrow 00:00
+        Assert.Equal(s2.Date, e2.Date);
+        Assert.True(e2 > s2 || e2.TimeOfDay == new TimeSpan(23, 59, 0));
+    }
+
+    [Fact]
+    public void New_event_start_is_never_in_the_past()
+    {
+        var now = Day.AddHours(15).AddMinutes(41);
+        Assert.Equal(Day.AddHours(16), CalendarLayout.NewEventStart(now, Day));                    // today: next hour
+        Assert.Equal(Day.AddDays(3).AddHours(9), CalendarLayout.NewEventStart(now, Day.AddDays(3))); // another day ahead: 09:00
+        Assert.Equal(Day.AddHours(16), CalendarLayout.NewEventStart(now, Day.AddDays(-7)));        // a past week: back to the next hour
+    }
+
+    [Fact]
+    public void Week_label_uses_the_middle_of_the_range_so_a_sunday_week_gets_the_right_number()
+    {
+        var sunWeek = new CalendarDisplay(WeekStartsSunday: true).StartOfWeek(new DateTime(2026, 12, 22)); // Sun 20 Dec
+        Assert.Equal(new DateTime(2026, 12, 20), sunWeek);
+        Assert.Equal(51, CalendarLayout.WeekNumber(sunWeek));                      // the Sunday still belongs to ISO week 51
+        Assert.Equal(52, CalendarLayout.WeekNumber(sunWeek.AddDays(3)));           // Wed 23 Dec: the week as people read it
+    }
+
     // ---------------------------------------------------------------- Display prefs (K4)
 
     [Fact]
     public void Display_defaults_are_a_08_to_17_week_starting_monday_in_24_hours()
     {
         var d = CalendarDisplay.Default;
-        Assert.Equal(("week", false, 480, 1020, true, true), (d.DefaultView, d.WeekStartsSunday, d.WorkStartMin, d.WorkEndMin, d.ShowWeekends, d.Hour24));
+        Assert.Equal((null, false, 480, 1020, true, true), (d.DefaultView, d.WeekStartsSunday, d.WorkStartMin, d.WorkEndMin, d.ShowWeekends, d.Hour24));
         Assert.Null(CalendarDisplay.Parse(null));
         Assert.Null(CalendarDisplay.Parse("not json"));
     }
@@ -147,10 +196,11 @@ public class CalendarWholePageTests
     [Fact]
     public void Display_round_trips_and_repairs_bad_values()
     {
+        Assert.Null(new CalendarDisplay(WorkStartMin: 7 * 60).Sanitized().DefaultView); // changing only the hours never picks a view
         var saved = new CalendarDisplay("agenda", true, 7 * 60 + 30, 18 * 60, false, false);
         Assert.Equal(saved, CalendarDisplay.Parse(saved.ToJson()));
         var bad = new CalendarDisplay("sideways", false, 22 * 60 + 40, 10, true, true).Sanitized();
-        Assert.Equal("week", bad.DefaultView);
+        Assert.Null(bad.DefaultView); // an unknown view is dropped: the last-used view stays
         Assert.Equal(22 * 60 + 30, bad.WorkStartMin);
         Assert.True(bad.WorkEndMin >= bad.WorkStartMin + 60);
         Assert.Equal(22 * 60 + 30 + 60, bad.WorkEndMin);

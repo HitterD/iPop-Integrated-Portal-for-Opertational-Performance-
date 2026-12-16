@@ -77,8 +77,18 @@ public static class CalendarGroupShareEndpoints
             return me is null ? Results.Unauthorized() : Results.Ok(await FollowersWithoutAccessAsync(db, me.Value, ct));
         });
 
+        // GET /api/calendar/all-followers — everyone who follows my calendar, with the access I gave them (Calendar settings).
+        // /followers stays "no access only" for the one-time card.
+        g.MapGet("/all-followers", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            var me = await GetUserIdAsync(http, db, ct);
+            return me is null ? Results.Unauthorized() : Results.Ok(await AllFollowersAsync(db, me.Value, ct));
+        });
+
         return app;
     }
+
+    public record FollowerAccessDto(string Nik, string Name, string? Department, string? Level);
 
     public record GroupShareDto(Guid Id, string Kind, Guid TargetId, string Name, int Members, string Level);
     public record SetGroupShareRequest(Guid? DepartmentId, Guid? RoomId, string? Level);
@@ -146,6 +156,20 @@ public static class CalendarGroupShareEndpoints
         var result = new List<FollowerDto>();
         foreach (var f in followers)
             if (await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct) is null) result.Add(new FollowerDto(f.Nik, f.Name, f.Dept));
+        return result;
+    }
+
+    /// Every active follower of my calendar with the level they have (null = busy times only).
+    public static async Task<List<FollowerAccessDto>> AllFollowersAsync(IPopDbContext db, Guid ownerId, CancellationToken ct)
+    {
+        var followers = await db.CalendarSubscriptions.AsNoTracking()
+            .Where(s => s.TargetUserId == ownerId && s.User.IsActive)
+            .OrderBy(s => s.User.Name)
+            .Select(s => new { s.UserId, s.User.Nik, s.User.Name, Dept = s.User.Department != null ? s.User.Department.Name : null })
+            .ToListAsync(ct);
+        var result = new List<FollowerAccessDto>();
+        foreach (var f in followers)
+            result.Add(new FollowerAccessDto(f.Nik, f.Name, f.Dept, await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct)));
         return result;
     }
 

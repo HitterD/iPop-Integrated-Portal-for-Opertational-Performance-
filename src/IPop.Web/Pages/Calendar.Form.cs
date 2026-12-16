@@ -2,6 +2,7 @@
 // _Imports.razor only reaches .razor files, so usings are restated here.
 using System.Net.Http.Json;
 using IPop.Web.Components;
+using IPop.Web.Components.Calendar;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components;
 
@@ -104,7 +105,7 @@ public partial class Calendar
     /// New event from the rail button, the phone FAB or "N": the next free hour today, or 09:00 of the day being looked at
     /// when the screen is on another day / week / month (so "New event" never lands in the past or off screen).
     internal DateTime DefaultStart() =>
-        IPop.Web.Components.Meetings.CalendarKinds.DefaultStart(DateTime.Now, view is "day" || !TodayInRange ? anchor : DateTime.Today);
+        CalendarLayout.NewEventStart(DateTime.Now, view is "day" || !TodayInRange ? anchor : DateTime.Today);
 
     internal void OpenCreate(DateTime start, bool allDay = false)
     {

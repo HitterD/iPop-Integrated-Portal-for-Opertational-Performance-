@@ -9,7 +9,7 @@
             <button type="button" aria-label="Next month" @onclick="() => OnMonth.InvokeAsync(1)"><i data-lucide="chevron-right"></i></button>
         </span>
     </div>
-    <div class="m-cal-picker-grid" role="grid">
+    <div class="m-cal-picker-grid">
         @foreach (var d in Dow) { <span class="dow">@d</span> }
         @foreach (var day in Cells)
         {

@@ -90,6 +90,24 @@ public static class CalendarLayout
         return start < now ? Meetings.CalendarKinds.DefaultStart(now, now.Date) : start;
     }
 
+    /// The form's range after a drag from startMin to endMin (minutes from midnight; the last slot ends at 1440). One day only:
+    /// a range reaching midnight ends at 23:59 of the same day, like every other new event.
+    public static (DateTime Start, DateTime End) DragRange(DateTime day, int startMin, int endMin, DateTime now)
+    {
+        var start = day.Date.AddMinutes(startMin);
+        var end = day.Date.AddMinutes(endMin);
+        if (start < now) { start = SlotStart(day, startMin / 30, now); end = start.AddMinutes(Math.Max(30, endMin - startMin)); }
+        if (end.Date != start.Date) end = start.Date.AddHours(23).AddMinutes(59);
+        return (start, end);
+    }
+
+    /// "New event" / N / the phone button: the next free hour today, 09:00 of the day being looked at, and never in the past.
+    public static DateTime NewEventStart(DateTime now, DateTime baseDay)
+    {
+        var start = Meetings.CalendarKinds.DefaultStart(now, baseDay);
+        return start < now ? Meetings.CalendarKinds.DefaultStart(now, now.Date) : start;
+    }
+
     public static bool IsPast(DateTime day, int half, DateTime now) => day.Date.AddMinutes(half * 30 + 30) <= now;
 
     /// "09:30" ghost / label of a slot.

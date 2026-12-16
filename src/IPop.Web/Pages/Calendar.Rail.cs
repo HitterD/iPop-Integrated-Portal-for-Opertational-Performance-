@@ -92,11 +92,9 @@ public partial class Calendar
         if (!CanCreate || PersonMode || endMin <= startMin) return;
         await InvokeAsync(() =>
         {
-            var start = day.Date.AddMinutes(startMin);
-            var end = day.Date.AddMinutes(endMin);
-            if (start < DateTime.Now) { start = CalendarLayout.SlotStart(day, startMin / 30, DateTime.Now); end = start.AddMinutes(Math.Max(30, endMin - startMin)); }
+            var (start, end) = CalendarLayout.DragRange(day, startMin, endMin, DateTime.Now);
             OpenCreate(start);
-            form.EndDate = end.Date; form.EndTime = end.Date == start.Date ? TimeOnly.FromDateTime(end) : new TimeOnly(23, 59);
+            form.EndDate = end.Date; form.EndTime = TimeOnly.FromDateTime(end);
             StateHasChanged();
         });
     }

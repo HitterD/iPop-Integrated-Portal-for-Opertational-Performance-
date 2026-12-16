@@ -7,7 +7,7 @@ namespace IPop.Web.Components.Calendar;
 /// Calendar settings › Display (#109 K4): how the calendar opens and how the day grid looks.
 /// Stored per user in the same user-settings store as the view and hidden sources (no database column).
 public sealed record CalendarDisplay(
-    string DefaultView = "week", bool WeekStartsSunday = false,
+    string? DefaultView = null, bool WeekStartsSunday = false,
     int WorkStartMin = 8 * 60, int WorkEndMin = 17 * 60, bool ShowWeekends = true, bool Hour24 = true)
 {
     public const string Key = "ipop.calendar.display";
@@ -25,12 +25,12 @@ public sealed record CalendarDisplay(
 
     public string ToJson() => JsonSerializer.Serialize(Sanitized(), Json);
 
-    /// Working hours snap to 30 minutes and always leave at least an hour; unknown views fall back to Week.
+    /// Working hours snap to 30 minutes and always leave at least an hour; an unknown default view is dropped.
     public CalendarDisplay Sanitized()
     {
         var start = Math.Clamp(WorkStartMin / 30 * 30, 0, 23 * 60);
         var end = Math.Clamp(WorkEndMin / 30 * 30, start + 60, 24 * 60);
-        var view = DefaultView is "day" or "week" or "month" or "agenda" ? DefaultView : "week";
+        var view = DefaultView is "day" or "week" or "month" or "agenda" ? DefaultView : null; // null = keep the last-used view
         return this with { DefaultView = view, WorkStartMin = start, WorkEndMin = end };
     }
 

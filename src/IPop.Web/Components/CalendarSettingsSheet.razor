@@ -159,12 +159,12 @@
 
             <section class="cs-sec" aria-label="Display">
                 <h3><i data-lucide="layout-grid"></i> Display</h3>
-                <p>How your calendar opens and where the day starts.</p>
+                <p>How your calendar opens and where the day starts. <span class="cs-hint-inline">Applies to this browser only.</span></p>
                 <div class="cs-group">
                     <div class="cs-row">
-                        <span class="cs-t"><b>Default view</b><small>Used when you open Calendar</small></span>
+                        <span class="cs-t"><b>Default view</b><small>@(display.DefaultView is null ? "Opens in the view you used last" : "Used when you open Calendar")</small></span>
                         <div class="cal-seg sm" role="group" aria-label="Default view">
-                            @foreach (var (key, label) in DisplayViews) { var vk = key; <button type="button" class="cal-seg-item @(display.DefaultView == vk ? "on" : "")" aria-pressed="@(display.DefaultView == vk ? "true" : "false")" @onclick="() => SaveDisplayAsync(display with { DefaultView = vk })">@label</button> }
+                            @foreach (var (key, label) in DisplayViews) { var vk = key; <button type="button" class="cal-seg-item @(display.DefaultView == vk ? "on" : "")" aria-pressed="@(display.DefaultView == vk ? "true" : "false")" @onclick="() => SaveDisplayAsync(display with { DefaultView = display.DefaultView == vk ? null : vk })">@label</button> }
                         </div>
                     </div>
                     <div class="cs-row">
@@ -255,7 +255,7 @@
     private string addKind = "person", groupQ = "";
     private List<Target> targets = [];
     private List<PreviewItem>? preview;
-    public record FollowerRow(string Nik, string Name, string? Department);
+    public record FollowerRow(string Nik, string Name, string? Department, string? Level = null);
     private List<FollowerRow>? followers;
     private CalendarDisplay display = CalendarDisplay.Default;
     private static readonly (string, string)[] DisplayViews = [("day", "Day"), ("week", "Week"), ("month", "Month"), ("agenda", "Agenda")];
@@ -311,7 +311,7 @@
 
     private async Task LoadFollowersAsync()
     {
-        try { followers = await Auth.GetAsync<List<FollowerRow>>("/api/calendar/followers") ?? []; }
+        try { followers = await Auth.GetAsync<List<FollowerRow>>("/api/calendar/all-followers") ?? []; }
         catch { followers = []; }
     }
 

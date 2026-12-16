@@ -104,7 +104,7 @@ else
                 <button class="cal-icon" title="Previous" aria-label="Previous" @onclick="() => ShiftAsync(-1)"><i data-lucide="chevron-left"></i></button>
                 <button class="cal-icon" title="Next" aria-label="Next" @onclick="() => ShiftAsync(1)"><i data-lucide="chevron-right"></i></button>
             </div>
-            <h2 class="cal-range">@RangeLabel@if (view == "week") { <small class="cal-wk" title="Week @CalendarLayout.WeekNumber(ViewRange().From)">W@(CalendarLayout.WeekNumber(ViewRange().From))</small> }</h2>
+            <h2 class="cal-range">@RangeLabel@if (view == "week") { <small class="cal-wk" title="Week @CalendarLayout.WeekNumber(ViewRange().From.AddDays(3))">W@(CalendarLayout.WeekNumber(ViewRange().From.AddDays(3)))</small> }</h2>
             @if (PersonMode)
             {
                 <label class="cal-mine-toggle"><button type="button" role="switch" aria-checked="@(showMineBehind ? "true" : "false")" class="cs-switch sm @(showMineBehind ? "on" : "")" @onclick="() => showMineBehind = !showMineBehind" aria-label="Show my calendar too"></button> Show my calendar too</label>
