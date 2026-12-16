@@ -127,6 +127,16 @@ jobs:
           # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
 
+  android-publish:
+    name: Android publish tooling (PowerShell 7)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Throwaway key + fake apksigner/aapt2; the signature is checked by Java (SHA256withECDSA DER) and openssl.
+      - name: Publish scripts
+        shell: pwsh
+        run: ./tests/android-publish.Tests.ps1
+
   shell-browser:
     name: Shell sidebar in Chromium (serves the Web app, API mocked)
     runs-on: ubuntu-24.04
