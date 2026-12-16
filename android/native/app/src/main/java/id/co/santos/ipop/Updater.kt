@@ -133,30 +133,26 @@ internal object Updater {
         val keys = keys(a)
         Http.bg("update-check") {
             try {
-                var r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token)
-                var legacy = false
-                if (r.code == 404) { r = Http.request("GET", "${Ipop.BASE}/api/app/android/latest"); legacy = true }
+                // Only the signed manifest counts. 404 = nothing published (silent); there is deliberately no
+                // fallback to the unsigned /api/app/android/latest (that feed stays for apps <= 2.1.0 only).
+                val r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token)
                 if (!r.ok && r.code != 404) return@bg // network / server trouble: no throttle stamp, retry next resume
                 p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
-                val result: Any? = when {
-                    !r.ok -> null // 404 on both: nothing published
-                    legacy -> UpdateManifest.parseLegacy(r.body, BuildConfig.VERSION_CODE)
-                    else -> UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
-                }
-                main.post { onAnswer(a, result, if (!legacy && result is Verdict.Ok) r.body else null) }
+                val result: Verdict? = if (!r.ok) null
+                    else UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
+                main.post { onAnswer(a, result, if (result is Verdict.Ok) r.body else null) }
             } finally { main.post { inFlight = false } }
         }
     }
 
-    private fun onAnswer(a: MainActivity, result: Any?, body: String?) {
+    private fun onAnswer(a: MainActivity, result: Verdict?, body: String?) {
         val p = Ipop.prefs(a)
         val fresh: Manifest = when (result) {
-            is Manifest -> result
             is Verdict.Ok -> result.m
             is Verdict.Rejected -> { onRejected(a, result); return }
-            else -> { p.edit().remove(K_BODY).apply(); drop(a); return }
+            null -> { p.edit().remove(K_BODY).apply(); drop(a); return }
         }
-        if (body != null) p.edit().putString(K_BODY, body).apply() else p.edit().remove(K_BODY).apply()
+        if (body != null) p.edit().putString(K_BODY, body).apply()
         // Same build as on screen: keep the flow (a verified file, Ready, an error card); a new build starts over.
         val same = manifest?.versionCode == fresh.versionCode
         if (busy() && !same) return
@@ -278,7 +274,7 @@ internal object Updater {
         if (st == "success") { UpdateUi.showSuccess(a, BuildConfig.VERSION_NAME, notes); return }
         manifest = Manifest(UpdateManifest.PACKAGE, if (i.getBooleanExtra("debug_pilot", false)) "pilot" else "stable",
             BuildConfig.VERSION_CODE + 1, "2.1.1", "0".repeat(64), 4_200_000, "/download/android/ipop-0.apk",
-            i.getBooleanExtra("debug_mandatory", false), 0, notes, Long.MAX_VALUE, signed = true)
+            i.getBooleanExtra("debug_mandatory", false), 0, notes, Long.MAX_VALUE)
         state = when (st) {
             "permission" -> State.Permission
             "downloading" -> State.Downloading(1_800_000, 4_200_000, i.getBooleanExtra("debug_perm_done", false))

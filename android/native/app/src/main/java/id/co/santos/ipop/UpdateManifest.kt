@@ -26,19 +26,18 @@ internal object UpdateManifest {
         val channel: String,
         val versionCode: Int,
         val versionName: String,
-        /** Lower-case hex; null only for the unsigned legacy /latest feed. */
-        val sha256: String?,
+        /** Lower-case hex. */
+        val sha256: String,
         val sizeBytes: Long,
         val url: String,
         val mandatoryFlag: Boolean,
         val minSupported: Int,
         val notes: List<String>,
         val expiresAtMs: Long,
-        val signed: Boolean,
     ) {
         val pilot get() = channel == "pilot"
-        /** Mandatory = `mandatory: true` OR the installed build is below minSupported. Never for unsigned feeds. */
-        fun mandatoryFor(currentCode: Int) = signed && (mandatoryFlag || currentCode < minSupported)
+        /** Mandatory = `mandatory: true` OR the installed build is below minSupported. */
+        fun mandatoryFor(currentCode: Int) = mandatoryFlag || currentCode < minSupported
     }
 
     enum class Reason {
@@ -121,24 +120,8 @@ internal object UpdateManifest {
         return Manifest(
             pkg = str("package"), channel = channel, versionCode = code.toInt(), versionName = str("versionName"),
             sha256 = sha, sizeBytes = size, url = str("url"), mandatoryFlag = bool("mandatory"),
-            minSupported = min.toInt(), notes = notes, expiresAtMs = isoMs(str("expiresAt")), signed = true,
+            minSupported = min.toInt(), notes = notes, expiresAtMs = isoMs(str("expiresAt")),
         )
-    }
-
-    /**
-     * Unsigned legacy feed GET /api/app/android/latest, used only when /release answers 404 (server without a
-     * release.json). Never mandatory and without a hash: only the APK certificate/package/version checks and the
-     * size protect it, which is still stricter than 2.1.0 and older (they checked nothing).
-     */
-    fun parseLegacy(body: String, currentCode: Int): Manifest? {
-        val o = try { UpdateJson.parse(body) as? Map<*, *> } catch (_: UpdateJson.Malformed) { null } ?: return null
-        val code = (o["versionCode"] as? Long)?.takeIf { it in 1..Int.MAX_VALUE }?.toInt() ?: return null
-        if (code <= currentCode) return null
-        val url = o["url"] as? String ?: "/download/ipop.apk"
-        if (!urlAllowed(url)) return null
-        val notes = (o["notes"] as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotBlank() } ?: emptyList()
-        return Manifest(PACKAGE, "stable", code, o["versionName"] as? String ?: "$code", null,
-            (o["sizeBytes"] as? Long)?.coerceAtLeast(0) ?: 0, url, false, 0, notes, Long.MAX_VALUE, signed = false)
     }
 
     /** Relative path or an absolute https://ipop.santos.co.id/ URL; nothing that could leave the host. */

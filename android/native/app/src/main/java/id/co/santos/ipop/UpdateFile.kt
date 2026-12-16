@@ -21,11 +21,11 @@ internal object UpdateFile {
 
     fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    /** Size first (cheap, catches a cut connection), then the hash. A null hash (legacy feed) checks size only when known. */
-    fun check(f: File, sha256: String?, sizeBytes: Long): FileVerdict {
+    /** Size first (cheap, catches a cut connection), then the hash. */
+    fun check(f: File, sha256: String, sizeBytes: Long): FileVerdict {
         if (!f.isFile) return FileVerdict.SIZE_MISMATCH
-        if (sizeBytes > 0 && f.length() != sizeBytes) return FileVerdict.SIZE_MISMATCH
-        if (sha256 != null && sha256Hex(f) != sha256) return FileVerdict.HASH_MISMATCH
+        if (f.length() != sizeBytes) return FileVerdict.SIZE_MISMATCH
+        if (sha256Hex(f) != sha256) return FileVerdict.HASH_MISMATCH
         return FileVerdict.OK
     }
 

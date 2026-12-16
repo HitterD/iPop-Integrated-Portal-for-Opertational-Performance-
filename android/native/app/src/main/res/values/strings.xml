@@ -77,7 +77,6 @@
     <string name="up_verifying_btn">Verifying…</string>
     <string name="up_ready">Ready to install</string>
     <string name="up_ready_sub">Both checks passed.</string>
-    <string name="up_ready_sub_legacy">Signed by the same publisher as your iPop.</string>
     <string name="up_confirm">Android will ask you to confirm. This app cannot install silently.</string>
     <string name="up_install">Install</string>
     <string name="up_installing_btn">Installing…</string>

@@ -65,7 +65,7 @@ fun main(args: Array<String>) {
     t("valid manifest is accepted and parsed") {
         val v = verify(payload(channel = "pilot")) as Verdict.Ok
         eq(5, v.m.versionCode); eq("2.1.1", v.m.versionName); eq(4_200_000L, v.m.sizeBytes); yes(v.m.pilot)
-        eq(listOf("Chat opens faster", "Fixes a crash"), v.m.notes); yes(v.m.signed); yes(!v.m.mandatoryFor(CURRENT))
+        eq(listOf("Chat opens faster", "Fixes a crash"), v.m.notes); yes(!v.m.mandatoryFor(CURRENT))
     }
     t("payload changed after signing -> BAD_SIGNATURE") {
         val p = payload(); val sig = sign(kp, p)
@@ -103,6 +103,11 @@ fun main(args: Array<String>) {
         eq(Reason.BAD_SIGNATURE, reason(UpdateManifest.verify("{\"payload\":\"{}\"}", keys, NOW, CURRENT)))
         eq(Reason.BAD_SIGNATURE, reason(UpdateManifest.verify("[]", keys, NOW, CURRENT)))
     }
+    t("unsigned legacy /latest body is never accepted") {
+        val legacy = """{"versionCode":5,"versionName":"2.1.1","sizeBytes":100,"url":"/download/ipop.apk","notes":["a"],"minSupported":9}"""
+        eq(Reason.BAD_SIGNATURE, reason(UpdateManifest.verify(legacy, keys, NOW, CURRENT)))
+        eq(Reason.BAD_SIGNATURE, reason(UpdateManifest.verify(envelope(legacy, ""), keys, NOW, CURRENT)))
+    }
     t("openssl-signed fixture (DER ECDSA, \\u escapes in notes) verifies") {
         val p = String(res("openssl_payload.json"), Charsets.UTF_8)
         val k = UpdateManifest.loadKeys(listOf(res("openssl_pub.der")))
@@ -139,17 +144,6 @@ fun main(args: Array<String>) {
         yes(!(verify(payload(min = 4)) as Verdict.Ok).m.mandatoryFor(CURRENT))
     }
 
-    // ── legacy /latest (404 fallback) ──
-    t("legacy feed: newer -> unsigned manifest, never mandatory") {
-        val m = UpdateManifest.parseLegacy("""{"versionCode":5,"versionName":"2.1.1","sizeBytes":100,"url":"/download/ipop.apk","notes":["a"],"minSupported":9}""", CURRENT)!!
-        yes(!m.signed); eq(null, m.sha256); yes(!m.mandatoryFor(CURRENT)); eq(100L, m.sizeBytes)
-    }
-    t("legacy feed: not newer / foreign url / junk -> null") {
-        eq(null, UpdateManifest.parseLegacy("""{"versionCode":4}""", CURRENT))
-        eq(null, UpdateManifest.parseLegacy("""{"versionCode":5,"url":"https://evil.example/a.apk"}""", CURRENT))
-        eq(null, UpdateManifest.parseLegacy("not json", CURRENT))
-    }
-
     // ── JSON reader ──
     t("json: escapes, nesting, numbers") {
         val o = UpdateJson.parse("""{"a":"x\"y\\zA","b":[1,-2,3.5,true,null],"c":{}}""") as Map<*, *>
@@ -176,12 +170,6 @@ fun main(args: Array<String>) {
             eq(UpdateFile.FileVerdict.HASH_MISMATCH, UpdateFile.check(f, m.sha256, m.sizeBytes))
             f.delete()
             eq(UpdateFile.FileVerdict.SIZE_MISMATCH, UpdateFile.check(f, m.sha256, m.sizeBytes))
-        }
-        t("legacy: size checked when known, no hash") {
-            val f = File(dir, "legacy.apk").apply { writeBytes(ByteArray(10)) }
-            eq(UpdateFile.FileVerdict.OK, UpdateFile.check(f, null, 10))
-            eq(UpdateFile.FileVerdict.SIZE_MISMATCH, UpdateFile.check(f, null, 11))
-            eq(UpdateFile.FileVerdict.OK, UpdateFile.check(f, null, 0))
         }
     } finally { dir.deleteRecursively() }
 

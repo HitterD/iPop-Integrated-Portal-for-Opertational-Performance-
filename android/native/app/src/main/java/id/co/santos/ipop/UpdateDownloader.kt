@@ -47,9 +47,9 @@ internal object UpdateDownloader {
             conn.setRequestProperty("User-Agent", "iPopAndroid/${BuildConfig.VERSION_NAME}")
             try {
                 if (conn.responseCode !in 200..299) { out.delete(); return Result.Failed(Failure.DAMAGED) }
-                val total = if (m.sizeBytes > 0) m.sizeBytes else conn.contentLengthLong
-                // A signed manifest says exactly how big the file is; never write more than that.
-                val cap = if (m.sizeBytes > 0) m.sizeBytes else 512L * 1024 * 1024
+                val total = m.sizeBytes
+                // The signed manifest says exactly how big the file is; never write more than that.
+                val cap = m.sizeBytes
                 var read = 0L; var lastTick = 0L
                 conn.inputStream.use { input ->
                     out.outputStream().use { o ->
@@ -77,7 +77,7 @@ internal object UpdateDownloader {
         }
     }
 
-    /** Step 1 of "Verifying download…": size + SHA-256 (size only for the unsigned legacy feed). */
+    /** Step 1 of "Verifying download…": size + SHA-256 . */
     fun checkFile(f: File, m: UpdateManifest.Manifest): Failure? {
         val v = UpdateFile.check(f, m.sha256, m.sizeBytes)
         if (v == UpdateFile.FileVerdict.OK) return null

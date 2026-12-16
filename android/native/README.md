@@ -42,8 +42,7 @@ All on `https://ipop.santos.co.id`.
 | POST | `/api/chat/rooms/{roomId}/read` | Bearer (stored session) | notification "Tandai dibaca", body `{}` |
 | POST | `/api/push/native/receipt` | none (server-issued `deliveryId` is the capability) | delivery receipt per push: `{"deliveryId","kind","outcome","detail","appVersion","model","sdk"}`; 5 s timeout, queued (max 50) on network failure, 4xx dropped |
 | POST | `/api/push/test` | Bearer (page token) | `window.iPopAndroid.sendTestNotification()` |
-| GET | `/api/app/android/release` | Bearer when a session is stored (server picks stable / pilot per NIK) | `{"payload","sig"}` signed manifest, see "Self-update"; every 6 h after a successful answer, every resume while a mandatory update is pending |
-| GET | `/api/app/android/latest` | none | legacy unsigned feed, only when `/release` answers 404 |
+| GET | `/api/app/android/release` | Bearer when a session is stored (server picks stable / pilot per NIK) | `{"payload","sig"}` signed manifest, see "Self-update"; 404 = no update (silent); every 6 h after a successful answer, every resume while a mandatory update is pending |
 | GET | `url` from the manifest (`/download/android/ipop-<versionCode>.apk`) | none | APK download into app cache, verified, then a PackageInstaller session |
 
 Notes for the server side:
@@ -152,8 +151,8 @@ Order of checks; any failure deletes the file and shows an error card:
 Mandatory = `mandatory: true` or installed `versionCode < minSupported`: a full-screen block over the app
 (onCreate and onResume, also from the last verified manifest before the network answers), no Later, Back leaves
 the app. Pushes and the call screen keep working; answering a call (`/calls?answer=`) lets the call page through
-until `callEnded()`, then the block returns. The legacy `/latest` fallback is never mandatory and has no hash
-(certificate/package/version checks only). "iPop updated to X" shows once on the first start of the new build.
+until `callEnded()`, then the block returns. Only the signed manifest is used: there is no fallback to the unsigned
+`/api/app/android/latest` (that feed stays for apps ≤ 2.1.0 without the updater). "iPop updated to X" shows once on the first start of the new build.
 Pilot builds (`channel: "pilot"`) get a Pilot badge and note. TLS pinning: none (the host serves a Let's Encrypt
 chain on some networks and the bundled SJA root on others, so a pin would cut off the native API).
 

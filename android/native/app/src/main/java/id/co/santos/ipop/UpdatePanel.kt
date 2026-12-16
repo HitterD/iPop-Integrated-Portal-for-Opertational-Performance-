@@ -103,7 +103,7 @@ internal object UpdatePanel {
                 ready.addView(tick(a, 28), Ui.lp(dp(a, 28), dp(a, 28)).apply { marginEnd = dp(a, 10) })
                 val t = Ui.vertical(a)
                 t.addView(Ui.text(a, a.getString(R.string.up_ready), 14f, p.ink, bold = true))
-                t.addView(Ui.text(a, a.getString(if (m?.signed == false) R.string.up_ready_sub_legacy else R.string.up_ready_sub), 12f, p.ink3))
+                t.addView(Ui.text(a, a.getString(R.string.up_ready_sub), 12f, p.ink3))
                 ready.addView(t, Ui.lp(0, Ui.WRAP, 1f))
                 col.addView(ready, lpTop(a, 12))
                 col.addView(iconCard(a, p, R.drawable.ic_info, a.getString(R.string.up_confirm)), lpTop(a, 8))
