@@ -35,6 +35,7 @@
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\IncomingFiles.cs" Link="Notifier\IncomingFiles.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemoteRejoin.cs" Link="Notifier\RemoteRejoin.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Remote\MonitorSwitch.cs" Link="Notifier\MonitorSwitch.cs" />
   </ItemGroup>
 
 </Project>
