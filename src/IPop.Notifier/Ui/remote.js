@@ -41,6 +41,9 @@
     room.registerByteStreamHandler('clip-data', async (reader, from) => (R.onClipData || (() => { }))(reader, from));
     await room.connect(info.url, info.token, { autoSubscribe: true });
     R.connected = true;
+    // 1.8.4: the app learns when this page has entered the room (it replaced the page that was sharing), so a failed
+    // monitor switch rejoins the old page only when it really was replaced.
+    if (R.role === 'host') post({ type: 'connected' });
     if (R.role === 'host') { R.preferHardwareH264(); }
     if (R.role === 'host') await R.publishScreen(quality || R.preset || 'auto', screen);
     return room;

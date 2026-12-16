@@ -75,14 +75,14 @@ public sealed partial class RemoteHost
     {
         displaySettle?.Stop();
         if (sessionId is null) return;
+        // A monitor switch is running: handle the display change once it has finished (1.8.4).
+        if (sw.Active) { displaySettle?.Start(); return; }
         var count = System.Windows.Forms.Screen.AllScreens.Length;
-        if (monitor != Monitors.All && monitor >= count) monitor = 0;
-        if (count < 2 && monitor == Monitors.All) monitor = 0;
+        sw.Clamp(count);
         input.ReleaseAll();
         page?.Send(new { type = "send", topic = "ctl", msg = new { t = "monchange", count } });
         // The capture source names change with the monitor count ("Entire screen" ↔ "Screen 1"): re-share the same
         // monitor (or the main one if it went away) in the matching environment.
-        if (monitor == Monitors.All) monitor = 0;
         SwitchMonitor(Math.Min(monitor, count - 1), force: true);
         Log.Info("remote", $"displays changed → {count} monitor(s), sharing {monitor}");
     });

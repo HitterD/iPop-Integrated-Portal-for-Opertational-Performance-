@@ -38,7 +38,7 @@ public sealed partial class RemoteHost
         {
             if (sessionId != id || !ReferenceEquals(p, page)) return;
             // A monitor switch that can't even make its page falls back to the monitor being shared.
-            if (switching is not null) { SwitchFailed("WebView2: " + failure.Message, connected: false); return; }
+            if (sw.Active && ReferenceEquals(p, sw.NewPage)) { SwitchFailed("WebView2: " + failure.Message, connected: false); return; }
             balloon("Remote help", "Your screen couldn't be shared. ICT has been told.", ToolTipIcon.Warning);
             _ = EndAsync("error");
         });
@@ -47,9 +47,6 @@ public sealed partial class RemoteHost
         return p;
     }
 
-    /// A monitor switch in progress: the monitor asked for. `monitor` changes only when its page shares (Shared).
-    private int? switching;
-    private int switchRun;
     internal static readonly TimeSpan SwitchDeadline = TimeSpan.FromSeconds(15);
 
     /// The helper picked Monitor 1 / Monitor 2 (no "All" yet): a host page for that screen captures it, joins the room
@@ -58,10 +55,8 @@ public sealed partial class RemoteHost
     {
         var count = System.Windows.Forms.Screen.AllScreens.Length;
         if (sessionId is not { } id || lastJoin is null || page is null) return;
-        var next = Math.Clamp(index == Monitors.All ? 0 : index, 0, Math.Max(0, count - 1));
-        if (switching is not null || (!force && (count < 2 || next == monitor))) { SendMonitors(); return; }
-        switching = next;
-        var run = ++switchRun;
+        if (sw.Begin(index == Monitors.All ? 0 : index, count, force) is not { } next) { SendMonitors(); return; }
+        var run = sw.Run;
         input.ReleaseAll();
         Log.Info("remote", $"monitor switch {monitor} → {next} ({SourceFor(next)}) {Monitors.Bounds(next)}");
         // The viewer holds its picture and doesn't show "reconnecting" while the host page is swapped.
@@ -77,27 +72,37 @@ public sealed partial class RemoteHost
         catch (Exception ex) { Log.Warn("remote", "monitor switch: join failed " + ex.GetType().Name); }
         Post(() =>
         {
-            if (sessionId != id || run != switchRun) return;
+            if (sessionId != id || !sw.IsRun(run)) return;
             if (join is null) { SwitchFailed("no session token", connected: false); return; }
             lastJoin = join;
             try { leaving?.Dispose(); } catch { }
             leaving = page;
             page = NewPage(id, p => p.Send(new { type = "join", info = join, quality = preset, screen = Screen() }), next);
+            sw.PageCreated(page);
+            // The page says "connected" when it has entered the room: only then does a fallback need a rejoin.
             _ = Task.Delay(SwitchDeadline).ContinueWith(_ => Post(() =>
             {
-                if (sessionId == id && run == switchRun && switching is not null) SwitchFailed($"not sharing within {SwitchDeadline.TotalSeconds:0} s", connected: true);
+                if (sessionId == id && sw.IsRun(run)) SwitchFailed($"not sharing within {SwitchDeadline.TotalSeconds:0} s", connected: sw.NewPageConnected);
             }));
         });
     }
 
-    /// The current page shares its screen: a pending switch is done, input + frame go there, the previous page leaves.
-    private void Shared(JsonNode? joined)
+    /// A host page shares its screen. Only the switch's NEW page commits the switch; the old page rejoining in the
+    /// middle of a switch still shares the old monitor (1.8.4).
+    private void Shared(HostPage from, JsonNode? joined)
     {
-        if (switching is { } to) { monitor = to; switching = null; switchRun++; }
+        var outcome = sw.Shared(from);
         input.Monitor = Monitors.Bounds(monitor);
         if (frame is not null) frame.Bounds = input.Monitor;
+        if (outcome == MonitorSwitch.Outcome.NotTheNewPage)
+        {
+            Log.Info("remote", $"sharing monitor {monitor} again (switch to {sw.Target} still running)");
+            return;
+        }
         Retire(leaving);
-        page?.Send(new { type = "send", topic = "ctl", msg = new { t = "swap", on = false } });
+        if (outcome == MonitorSwitch.Outcome.Committed) page?.Send(new { type = "send", topic = "ctl", msg = new { t = "swap", on = false } });
+        // A failure that happened while this page was rejoining: tell the helper now (the first message was lost).
+        if (sw.TakeUntoldFailure() is { } untold) page?.Send(new { type = "send", topic = "ctl", msg = new { t = "swap", on = false, failed = untold } });
         Log.Info("remote", $"sharing monitor {monitor} {input.Monitor} picture {joined?["w"]}x{joined?["h"]}@{joined?["fps"]}");
     }
 
@@ -105,10 +110,8 @@ public sealed partial class RemoteHost
     /// already connected and replaced it, then it rejoins). The session goes on; the helper is told.
     private void SwitchFailed(string why, bool connected)
     {
-        var to = switching ?? monitor;
+        var to = sw.Fail(oldPageRejoins: connected);
         Log.Warn("remote", $"monitor switch to {to} failed ({why}); staying on {monitor}");
-        switching = null;
-        switchRun++;
         var failed = page;
         if (leaving is { IsDisposed: false } back) { page = back; leaving = null; }
         if (failed is not null && !ReferenceEquals(failed, page))

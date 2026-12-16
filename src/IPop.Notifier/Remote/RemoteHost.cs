@@ -18,7 +18,9 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
     private bool clipSync = true;
     private string helper = "ICT";
     private RemotePermissions perms = RemotePermissions.All;
-    private int monitor;
+    private readonly MonitorSwitch sw = new();
+    /// The monitor being shared (index into Monitors.List()).
+    private int monitor => sw.Current;
     private readonly List<string> files = [];
     private ClipWatcher? clip;
     private System.Windows.Forms.Timer? stat, alive;
@@ -100,7 +102,7 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
         sessionId = id;
         files.Clear();
         ActiveChanged?.Invoke(true);
-        monitor = 0;
+        sw.Reset();
         preset = "auto";
         var bounds = Monitors.Bounds(monitor);
         input.Monitor = bounds;
@@ -154,10 +156,13 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
         if (type is not ("data" or "file")) Log.Info("remote", "host page: " + type + " " + (m?.ToJsonString() is { } j ? j[..Math.Min(300, j.Length)] : ""));
         switch (type)
         {
+            case "connected":
+                sw.PageConnected(from);
+                break;
             case "joined":
                 JoinResult(true);
                 sharing = true;
-                Shared(m);
+                Shared(from, m);
                 // The helper learns what may be used and which monitors exist.
                 page?.Send(new { type = "send", topic = "ctl", msg = new { t = "perms", list = perms.ToList(), mode } });
                 SendMonitors();
@@ -170,7 +175,7 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
                 break;
             case "failed":
                 if (pendingJoin is not null) { JoinResult(false); break; }
-                if (switching is not null) { SwitchFailed(m?["message"]?.GetValue<string>() ?? "", m?["connected"]?.GetValue<bool>() == true); break; }
+                if (sw.Active && ReferenceEquals(from, sw.NewPage)) { SwitchFailed(m?["message"]?.GetValue<string>() ?? "", m?["connected"]?.GetValue<bool>() == true); break; }
                 Log.Error("remote", "share failed: " + (m?["message"]?.GetValue<string>() ?? ""));
                 balloon("Remote help", "The screen couldn't be shared: " + (m?["message"]?.GetValue<string>() ?? ""), ToolTipIcon.Warning);
                 _ = EndAsync("error");
@@ -266,7 +271,7 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
         try { page?.Send(new { type = "leave" }); } catch { }
         var p = page; page = null;
         _ = Task.Delay(1500).ContinueWith(_ => Post(() => p?.Dispose()));
-        switching = null; switchRun++;
+        sw.Reset(sw.Current);
         Retire(leaving);
         clip?.Dispose(); clip = null;
         stat?.Dispose(); stat = null;

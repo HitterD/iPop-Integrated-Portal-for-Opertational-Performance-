@@ -46,36 +46,37 @@ async function hostJoin({ captureFails }) {
   assert.ok(!bad.order.includes("connect"), "…before connecting, so the page that is sharing is not replaced");
   assert.equal(bad.connected, false);
 
-  // ── host app: fallback instead of ending the session ──
+  // ── host app wiring (the switch state itself: tests/IPop.Tests/MonitorSwitchTests.cs) ──
   const mon = read("Remote/RemoteHost.Monitor.cs");
   const host = read("Remote/RemoteHost.cs");
-  const sw = mon.slice(mon.indexOf("private void SwitchMonitor"), mon.indexOf("private async Task SwitchPageAsync"));
-  assert.doesNotMatch(sw, /\bmonitor = next\b/, "SwitchMonitor doesn't change `monitor` before the new page shares");
-  assert.match(mon, /if \(switching is \{ \} to\) \{ monitor = to;/, "Shared commits the switch");
+  assert.match(host, /private int monitor => sw\.Current;/, "`monitor` is the switch's committed monitor, never set ahead");
+  assert.match(mon, /var outcome = sw\.Shared\(from\);/, "Shared passes the page that shares (1.8.4: only the new page commits)");
+  assert.match(host, /Shared\(from, m\);/);
+  assert.match(host, /case "connected":\s*sw\.PageConnected\(from\);/);
+  assert.match(host, /if \(sw\.Active && ReferenceEquals\(from, sw\.NewPage\)\) \{ SwitchFailed\(/, "the new page failing falls back, not EndAsync");
   assert.match(mon, /if \(join is null\) \{ SwitchFailed\(/, "a /join failure during the switch falls back");
-  assert.match(mon, /SwitchDeadline = TimeSpan\.FromSeconds\(15\)/);
-  assert.match(mon, /SwitchFailed\(\$"not sharing within/, "no picture within the deadline falls back");
-  assert.match(mon, /if \(switching is not null\) \{ SwitchFailed\("WebView2: "/, "a WebView2 failure on the new page falls back");
-  assert.match(host, /if \(switching is not null\) \{ SwitchFailed\(m\?\["message"\]/, "a host page \"failed\" during a switch falls back, not EndAsync");
+  assert.match(mon, /SwitchFailed\(\$"not sharing within[^;]*connected: sw\.NewPageConnected\)/, "the deadline rejoins only if the new page had entered the room");
   const failed = mon.slice(mon.indexOf("private void SwitchFailed"), mon.indexOf("private void Retire"));
   assert.doesNotMatch(failed, /EndAsync/, "the session never ends on a failed switch");
-  assert.match(failed, /page = back;/, "the old page becomes current again");
-  assert.match(failed, /failed = to/, "the viewer is told which monitor failed");
-  assert.match(failed, /SendMonitors\(\)/, "the viewer's monitor list goes back");
-  assert.match(failed, /if \(connected\) _ = RejoinAsync/, "rejoin only if the new page had already replaced the old one");
+  assert.match(failed, /page = back;/);
+  assert.match(failed, /SendMonitors\(\)/);
+  assert.match(mon, /TakeUntoldFailure\(\) is \{ \} untold/, "a failure lost during the rejoin is told again");
   assert.match(read("Ui/remote-host.js"), /connected: !!R\.connected/);
+  assert.match(read("Ui/remote.js"), /if \(R\.role === 'host'\) post\(\{ type: 'connected' \}\)/);
 
   // ── display changes are settled into one switch ──
   const rec = read("Remote/RemoteHost.Reconnect.cs");
   assert.match(rec, /DisplaySettleMs = 1500/);
   const onChanged = rec.slice(rec.indexOf("private void OnDisplayChanged"), rec.indexOf("internal const int DisplaySettleMs"));
   assert.doesNotMatch(onChanged, /SwitchMonitor/, "a DisplaySettingsChanged burst only restarts the timer");
-  assert.match(rec.slice(rec.indexOf("private void DisplaySettled")), /SwitchMonitor\(/);
+  const settled = rec.slice(rec.indexOf("private void DisplaySettled"));
+  assert.match(settled, /SwitchMonitor\(/);
+  assert.match(settled, /if \(sw\.Active\) \{ displaySettle\?\.Start\(\); return; \}/, "a display change during a switch waits for it");
 
   // ── viewer: no "reconnecting" while the host page is swapped ──
   const viewer = read("Ui/remote-viewer.js");
   assert.match(viewer, /if \(m\.t === 'swap'\) swapState\(m\)/);
   assert.match(viewer, /hostGone = setTimeout\(\(\) => reconnect\(\), swapping\(\) \? SWAP_MS : 4000\)/);
   assert.match(viewer, /Couldn\\'t switch to Monitor ' \+ \(m\.failed \+ 1\)/);
-  console.log("notifier remote monitor switch (1.8.3 review): ok");
+  console.log("notifier remote monitor switch (1.8.4): ok");
 })().catch(e => { console.error(e); process.exit(1); });
