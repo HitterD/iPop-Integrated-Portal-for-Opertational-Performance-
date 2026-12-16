@@ -173,6 +173,26 @@ public class Verify { public static void main(String[] a) throws Exception {
   Assert ((Sha (Join-Path $stage 'ipop-4.apk')) -eq (Sha $apk4)) 'old APK must stay'
   Assert (-not (Get-ChildItem $stage -Filter '*.tmp')) 'tmp files left behind'
   Reject { & $publisher -Release @common } 'No pilot'
+  # timestamps are invariant ISO-8601 whatever the operator's culture (id-ID prints '09.16.00', th-TH the year 2569)
+  $oldCulture = [Globalization.CultureInfo]::CurrentCulture
+  try {
+    foreach ($name in 'id-ID', 'th-TH', 'ar-SA') {
+      [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo($name)
+      $dir = Join-Path $root "culture-$name"
+      $c2 = $common.Clone(); $c2.OutDir = $dir
+      $null = & $publisher -ApkPath (MakeApk "c-$name.apk" 7 '3.0.0') -Channel stable @c2
+      $payload = (Get-Content (Join-Path $dir 'release.json') -Raw | ConvertFrom-Json).stable.payload
+      Assert ($payload -match '"signedAt":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)","expiresAt":"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"\}$') "[$name] timestamps are not ISO-8601"
+      $signedAt = [DateTime]::ParseExact($Matches[1], "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal,AdjustToUniversal')
+      $expiresAt = [DateTime]::ParseExact($Matches[2], "yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal,AdjustToUniversal')
+      Assert ([Math]::Abs(([DateTime]::UtcNow - $signedAt).TotalMinutes) -lt 5) "[$name] signedAt is not now (calendar/year)"
+      Assert (($expiresAt - $signedAt).TotalDays -eq 365) "[$name] expiresAt is not +365 days"
+    }
+  } finally { [Globalization.CultureInfo]::CurrentCulture = $oldCulture }
+  # cmd.exe metacharacters never reach apksigner.bat
+  foreach ($bad in 'a&b.apk', 'a|b.apk', 'a^b.apk', 'a%b.apk', 'a<b.apk', 'a>b.apk', 'a"b.apk') {
+    Reject { & $publisher -ApkPath (Join-Path $root $bad) @common } 'cmd\.exe'
+  }
   Write-Host "android-publish tests: $passed checks passed"
 } finally {
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

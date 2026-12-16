@@ -45,6 +45,8 @@ function Restrict-ToCurrentUser([string]$Path) {
   }
 }
 function Read-NewPassphrase {
+  Write-Host 'Type the passphrase yourself. It is stored nowhere (not in a file, argument or environment variable) and cannot be recovered:'
+  Write-Host 'write it down / put it in your password vault NOW, separately from the key file. Without it the key is useless.'
   $a = Read-Host -AsSecureString 'Passphrase for the private key (min 12 chars)'
   $b = Read-Host -AsSecureString 'Repeat passphrase'
   if ([Net.NetworkCredential]::new('', $a).Password -cne [Net.NetworkCredential]::new('', $b).Password) { throw 'Passphrases differ.' }
@@ -88,3 +90,4 @@ $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($
 "Public key SPKI DER base64:"
 [Convert]::ToBase64String($spki)
 "Public key SHA-256 fingerprint: $fingerprint"
+"Back up now, offline and separately: the key file AND the passphrase you typed (neither can be regenerated)."

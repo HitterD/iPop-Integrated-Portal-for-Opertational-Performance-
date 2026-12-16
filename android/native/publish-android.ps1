@@ -68,7 +68,7 @@ function Json-Str([string]$s) {
   foreach ($c in $s.ToCharArray()) {
     switch ($c) {
       '"' { $null = $sb.Append('\"') } '\' { $null = $sb.Append('\\') }
-      default { if ([int]$c -lt 0x20 -or [int]$c -gt 0x7e) { $null = $sb.Append('\u{0:x4}' -f [int]$c) } else { $null = $sb.Append($c) } }
+      default { if ([int]$c -lt 0x20 -or [int]$c -gt 0x7e) { $null = $sb.Append('\u').Append(([int]$c).ToString('x4', [Globalization.CultureInfo]::InvariantCulture)) } else { $null = $sb.Append($c) } }
     }
   }
   return $sb.Append('"').ToString()
@@ -110,12 +110,19 @@ function Get-ApkInfo([string]$Apk) {
   if ($name -notmatch '^\d+\.\d+\.\d+$') { throw "versionName '$name' must look like x.y.z." }
   return @{ versionCode = [int]$code; versionName = $name }
 }
-function Put-File([string]$Source, [string]$Dest) {
-  # Same-folder tmp file, then rename over the target: readers see the old or the new complete file, never a mix.
+function Put-File([string]$Source, [string]$Dest, [string]$Sha) {
+  # Same-folder tmp file, hashed BEFORE the rename (the bytes that go live are the bytes that were signed),
+  # then rename over the target: readers see the old or the new complete file, never a mix.
   $tmp = "$Dest.tmp"
-  Copy-Item -LiteralPath $Source -Destination $tmp -Force
+  [IO.File]::Copy($Source, $tmp, $true)
+  if ((File-Sha $tmp) -ne $Sha) { [IO.File]::Delete($tmp); throw "The copy of $Source changed while publishing; nothing was released." }
   [IO.File]::Move($tmp, $Dest, $true)
 }
+function Assert-SafeArg([string]$Path, [string]$What) {
+  # apksigner is a .bat on Windows, so the path passes through cmd.exe.
+  if ($Path -match '[&|^%<>"]') { throw "$What contains a character that cmd.exe would interpret (& | ^ % < > `"): rename it." }
+}
+$IsoUtc = 'yyyy-MM-dd\THH\:mm\:ss\Z'   # always formatted with the invariant culture (id-ID uses '.', th-TH the year 2569)
 function Put-Text([string]$Text, [string]$Dest) {
   $tmp = "$Dest.tmp"
   [IO.File]::WriteAllText($tmp, $Text, $utf8)
@@ -129,6 +136,7 @@ if ($Release -and ($ApkPath -or $Mandatory -or $Notes.Count -or $MinSupported -o
   throw '-Release promotes the existing pilot unchanged; do not combine it with -ApkPath, -Channel, -Mandatory, -MinSupported or -Notes.'
 }
 if (-not $Release -and -not $ApkPath) { throw '-ApkPath is required (or use -Release to promote the pilot).' }
+if (-not $Release) { Assert-SafeArg $ApkPath '-ApkPath' }
 if (-not $Release -and -not (Test-Path -LiteralPath $ApkPath -PathType Leaf)) { throw "APK not found: $ApkPath" }
 if ($Notes.Count -gt 20 -or @($Notes | Where-Object { $_.Length -gt 300 -or -not $_.Trim() }).Count) { throw 'At most 20 notes, each 1..300 characters.' }
 $expectedCert = ("$ExpectedCertSha256" -replace '[:\s]', '').ToLowerInvariant()
@@ -145,6 +153,7 @@ $apply = $PSCmdlet.ShouldProcess($OutDir, $(if ($Release) { 'promote pilot to st
 if (-not $KeyPassphrase) { $KeyPassphrase = Read-Host -AsSecureString 'Passphrase of the manifest signing key' }
 $ec = [Security.Cryptography.ECDsa]::Create()
 $lock = $null
+$snapshot = $null
 try {
   try { $ec.ImportFromEncryptedPem([IO.File]::ReadAllText($KeyPath), [Net.NetworkCredential]::new('', $KeyPassphrase).Password) }
   catch { throw 'Cannot open the signing key (wrong passphrase or not an encrypted PKCS#8 PEM).' }
@@ -164,7 +173,7 @@ try {
   $stableCode = Entry-Code $state.stable
   $pilotCode = Entry-Code $state.pilot
   $now = [DateTime]::UtcNow
-  $m = @{ signedAt = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); expiresAt = $now.AddDays($ExpiresInDays).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+  $m = @{ signedAt = $now.ToString($IsoUtc, [Globalization.CultureInfo]::InvariantCulture); expiresAt = $now.AddDays($ExpiresInDays).ToString($IsoUtc, [Globalization.CultureInfo]::InvariantCulture) }
 
   if ($Release) {
     if (-not $state.pilot) { throw 'No pilot release to promote.' }
@@ -180,18 +189,23 @@ try {
              mandatory = [bool]$p.mandatory; minSupported = [int]$p.minSupported; notes = @($p.notes) }
     $src = $apkOut
   } else {
-    Assert-ApkCert $ApkPath
-    $info = Get-ApkInfo $ApkPath
+    # Work on a private copy: the certificate, versionCode, hash and size are all read from the same bytes
+    # that are later published, even if the build output is replaced meanwhile.
+    $snapshot = Join-Path ([IO.Path]::GetTempPath()) "ipop-publish-$([guid]::NewGuid().ToString('N')).apk"
+    Assert-SafeArg $snapshot 'the temp folder path'
+    [IO.File]::Copy($ApkPath, $snapshot)   # not Copy-Item: -WhatIf would skip it
+    Assert-ApkCert $snapshot
+    $info = Get-ApkInfo $snapshot
     $newest = [Math]::Max($stableCode, $pilotCode)
     if ($info.versionCode -le $newest) { throw "versionCode $($info.versionCode) is not newer than the published $newest. Bump it; versions never repeat." }
     if ($Channel -eq 'pilot' -and -not $state.stable) { throw 'No stable release yet (the server needs one): bootstrap with -Channel stable first.' }
     if ($MinSupported -gt $info.versionCode) { throw "-MinSupported $MinSupported is above this build ($($info.versionCode))." }
     $apkOut = Join-Path $OutDir "ipop-$($info.versionCode).apk"
-    $sha = File-Sha $ApkPath
+    $sha = File-Sha $snapshot
     if ((Test-Path -LiteralPath $apkOut) -and (File-Sha $apkOut) -ne $sha) { throw "Refusing to overwrite $apkOut with different bytes (published APKs are immutable)." }
-    $m += @{ channel = $Channel; versionCode = $info.versionCode; versionName = $info.versionName; sha256 = $sha; sizeBytes = (Get-Item -LiteralPath $ApkPath).Length
+    $m += @{ channel = $Channel; versionCode = $info.versionCode; versionName = $info.versionName; sha256 = $sha; sizeBytes = (Get-Item -LiteralPath $snapshot).Length
              mandatory = [bool]$Mandatory; minSupported = $MinSupported; notes = @($Notes) }
-    $src = $ApkPath
+    $src = $snapshot
   }
   $signed = Sign-Payload (New-Payload $m)
   $toStable = $Release -or $Channel -eq 'stable'
@@ -202,9 +216,9 @@ try {
   if (-not $apply) { $signed.payload; return }
 
   # ---- write: APK first, legacy files for stable, release.json LAST ----
-  if (-not (Test-Path -LiteralPath $apkOut)) { Put-File $src $apkOut }
+  if (-not (Test-Path -LiteralPath $apkOut)) { Put-File $src $apkOut $m.sha256 }
   if ($toStable) {
-    Put-File $apkOut (Join-Path $OutDir 'ipop.apk')
+    Put-File $apkOut (Join-Path $OutDir 'ipop.apk') $m.sha256
     $legacyNotes = ($m.notes | ForEach-Object { Json-Str $_ }) -join ','
     Put-Text ('{"versionCode":' + $m.versionCode + ',"versionName":' + (Json-Str $m.versionName) + ',"sizeBytes":' + $m.sizeBytes +
       ',"url":"/download/ipop.apk","notes":[' + $legacyNotes + '],"minSupported":' + $m.minSupported + '}') (Join-Path $OutDir 'latest.json')
@@ -213,5 +227,6 @@ try {
   "Wrote $releasePath. Copy the folder contents to the PVC (/data/android) to go live."
 } finally {
   if ($lock) { $lock.Dispose() }
+  if ($snapshot) { [IO.File]::Delete($snapshot) }
   $ec.Dispose()
 }
