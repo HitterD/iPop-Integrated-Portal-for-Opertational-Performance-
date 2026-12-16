@@ -43,8 +43,8 @@ public class StartupSeedTests
         admin.UpdatedAt = stamp;
         await t.Db.SaveChangesAsync();
 
-        await Run(t.Db, "secret-from-k8s", Production);
-        await Run(t.Verify(), "secret-from-k8s", Production);   // a second sync
+        await Run(t.Db, "secret-from-k8s-store", Production);
+        await Run(t.Verify(), "secret-from-k8s-store", Production);   // a second sync
 
         var db = t.Verify();
         var after = await db.Users.SingleAsync(u => u.Nik == "ipopadmin");
@@ -84,19 +84,19 @@ public class StartupSeedTests
     public async Task Admin_is_created_only_when_missing_and_only_with_the_configured_password()
     {
         using var t = new TestDb();
-        await Run(t.Db, "first-install-secret", Production);
+        await Run(t.Db, "first-install-secret-1", Production);
 
         var db = t.Verify();
         var admin = await db.Users.SingleAsync(u => u.Nik == "ipopadmin");
-        Assert.Equal("h:first-install-secret", admin.PasswordHash);
+        Assert.Equal("h:first-install-secret-1", admin.PasswordHash);
         Assert.True(admin.MustChangePassword);
         Assert.True(admin.IsActive);
         var adminRole = await db.Roles.SingleAsync(r => r.Name == "Admin");
         Assert.True(await db.UserRoles.AnyAsync(ur => ur.UserId == admin.Id && ur.RoleId == adminRole.Id));
 
         // A later sync with a different (or rotated) secret changes nothing.
-        await Run(t.Verify(), "another-secret", Production);
-        Assert.Equal("h:first-install-secret", (await t.Verify().Users.SingleAsync(u => u.Nik == "ipopadmin")).PasswordHash);
+        await Run(t.Verify(), "another-secret-value-2", Production);
+        Assert.Equal("h:first-install-secret-1", (await t.Verify().Users.SingleAsync(u => u.Nik == "ipopadmin")).PasswordHash);
         Assert.Equal(1, await t.Verify().Users.CountAsync(u => u.Nik == "ipopadmin"));
     }
 
@@ -115,14 +115,44 @@ public class StartupSeedTests
     }
 
     [Theory]
+    [InlineData("tiny-pw")]
+    [InlineData("fifteen-chars!!")]      // 15: one short of the minimum
+    public async Task Bootstrap_password_shorter_than_16_is_refused_with_a_warning(string password)
+    {
+        using var t = new TestDb();
+        var log = new ListLogger();
+        await Run(t.Db, password, Production, log);
+
+        Assert.False(await t.Verify().Users.AnyAsync(u => u.Nik == "ipopadmin"));
+        Assert.Contains(log.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("ipopadmin") && e.Message.Contains("16"));
+        Assert.DoesNotContain(password, log.Entries.Select(e => e.Message).Aggregate("", (a, m) => a + m));
+    }
+
+    [Fact]
+    public async Task Bootstrap_password_of_exactly_16_is_accepted()
+    {
+        using var t = new TestDb();
+        Assert.Equal(AdminBootstrap.Result.Created, await AdminBootstrap.EnsureAsync(
+            Seeded(t), new FakeHasher(), "sixteen-chars-ok", new ListLogger()));
+        Assert.Equal("h:sixteen-chars-ok", (await t.Verify().Users.SingleAsync(u => u.Nik == "ipopadmin")).PasswordHash);
+    }
+
+    private static IPopDbContext Seeded(TestDb t)
+    {
+        t.Db.Roles.Add(new Role { Id = Guid.NewGuid(), Name = "Admin" });
+        t.Db.SaveChanges();
+        return t.Db;
+    }
+
+    [Theory]
     [InlineData(Production)]
     [InlineData(Development)]
     public async Task The_CTO_NIK_is_never_granted_Admin(bool isDevelopment)
     {
         using var t = new TestDb();
         var cto = t.AddUser("20080115");
-        await Run(t.Db, "secret", isDevelopment);
-        await Run(t.Verify(), "secret", isDevelopment);
+        await Run(t.Db, "cto-check-secret-16+", isDevelopment);
+        await Run(t.Verify(), "cto-check-secret-16+", isDevelopment);
 
         var db = t.Verify();
         Assert.False(await db.UserRoles.AnyAsync(ur => ur.UserId == cto.Id));
@@ -143,9 +173,9 @@ public class StartupSeedTests
 
         // Development with a bootstrap password: admin created from it, demo user skipped (users exist).
         using var t2 = new TestDb();
-        await Run(t2.Db, "dev-secret", Development);
+        await Run(t2.Db, "dev-secret-long-enough", Development);
         var db2 = t2.Verify();
-        Assert.Equal("h:dev-secret", (await db2.Users.SingleAsync(u => u.Nik == "ipopadmin")).PasswordHash);
+        Assert.Equal("h:dev-secret-long-enough", (await db2.Users.SingleAsync(u => u.Nik == "ipopadmin")).PasswordHash);
         Assert.False(await db2.Users.AnyAsync(u => u.Nik == "20140312"));
     }
 
@@ -154,7 +184,7 @@ public class StartupSeedTests
     {
         using var t = new TestDb();
         var admin = t.AddUser("ipopadmin", active: false, passwordHash: "h:mine", mustChange: false);
-        await Run(t.Db, "dev-secret", Development);
+        await Run(t.Db, "dev-secret-long-enough", Development);
 
         var after = await t.Verify().Users.SingleAsync(u => u.Id == admin.Id);
         Assert.Equal("h:mine", after.PasswordHash);

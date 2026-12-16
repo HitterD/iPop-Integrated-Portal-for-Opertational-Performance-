@@ -26,7 +26,7 @@
                 </div>
                 <div class="field">
                     <label for="pwd">Password</label>
-                    <div class="auth-password-field"><input id="pwd" type="@(showPassword ? "text" : "password")" placeholder="Your password" autocomplete="current-password" @bind="password" disabled="@(locked || busy)" /><button type="button" title="@(showPassword ? "Hide password" : "Show password")" aria-label="@(showPassword ? "Hide password" : "Show password")" @onclick="() => showPassword = !showPassword"><i data-lucide="@(showPassword ? "eye-off" : "eye")"></i></button></div>
+                    <PasswordInput id="pwd" placeholder="Your password" autocomplete="current-password" @bind-Value="password" CommitOnChange="true" disabled="@(locked || busy)" />
                 </div>
                 <div class="auth-options">
                     <label class="auth-remember"><input type="checkbox" @bind="keepSignedIn" /> Keep me signed in</label>
@@ -61,7 +61,7 @@
     private string noteText = "First time? Sign in with the default password 1234, then set your own.";
     private string noteIcon = "info";
     private bool isError, isSuccess, locked, busy, success;
-    private bool showPassword, keepSignedIn = true;
+    private bool keepSignedIn = true;
     private ElementReference cardRef;
 
     // Set / reset password sign the user out and land here with ?changed=1.

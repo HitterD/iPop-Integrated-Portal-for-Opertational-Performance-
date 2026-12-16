@@ -78,6 +78,7 @@ a.acct-install-btn { display:inline-flex; align-items:center; text-decoration:no
 .acct-field input { flex:1; min-width:0; height:28px; padding:0; border:none; background:none; outline:none;
   font:inherit; font-size:13.5px; color:var(--ink); text-align:right; }
 .acct-field input::placeholder { color:var(--ink-3); }
+.acct-field .pw-field { --pw-eye:26px; --pw-gap:6px; --pw-right:-4px; }
 .acct-field:focus-within { background:color-mix(in srgb, var(--accent) 5%, transparent); }
 
 .acct-note { margin:6px 14px 0; font-size:11.5px; line-height:1.45; color:var(--ink-3); }
@@ -86,7 +87,6 @@ a.acct-install-btn { display:inline-flex; align-items:center; text-decoration:no
 .acct-err .lucide { width:14px; height:14px; flex:none; }
 
 /* Change password pane */
-.acct-show { display:flex; align-items:center; gap:6px; margin:10px 14px 0; font-size:12.5px; color:var(--ink-2); cursor:pointer; width:fit-content; }
 .acct-req { list-style:none; margin:14px 0 0; padding:12px 14px; display:flex; flex-direction:column; gap:7px;
   background:var(--surface); border:1px solid var(--line-soft); border-radius:12px; }
 .acct-req li { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-3); transition:color .2s; }

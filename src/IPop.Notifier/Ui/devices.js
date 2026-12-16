@@ -68,7 +68,9 @@
   }
 
   app.ready();
-  api('GET', 'api/notifier/me').then(r => { if (r.ok) me = r.json; load(); });
+  // Remote only for people the server says may help (ICT/Admin, not blocked by the policy).
+  $('#openRemote').hidden = true;
+  api('GET', 'api/notifier/me').then(r => { if (r.ok) me = r.json; $('#openRemote').hidden = !me.canRemote; load(); });
   api('GET', 'api/notifier/remote/policy').then(r => { if (r.ok) devicesAdmin.setPolicy(r.json.policy); });
   setInterval(load, 30000);
 })();

@@ -339,7 +339,7 @@ public static class AdminEndpoints
             return Results.Ok();
         });
 
-        // Reset returns the account to the default flow and forces re-login everywhere.
+        // Reset returns the account to the default flow and forces re-login everywhere, SSO apps (iDesk) included.
         g.MapPost("/{nik}/reset-password", async Task<IResult> (string nik, IPopDbContext db,
             HttpContext http, CancellationToken ct) =>
         {
@@ -352,6 +352,7 @@ public static class AdminEndpoints
             user.LockedUntil = null;
             user.UpdatedAt = now;
             await RevokeSessions(db, user.Id, now, ct);
+            await IPop.Infrastructure.Auth.SsoGrants.RevokeForUserAsync(db, user.Id, ct);
             Audit(db, CallerNik(http), "admin.user.reset-password", nik, now);
             await db.SaveChangesAsync(ct);
             return Results.Ok();

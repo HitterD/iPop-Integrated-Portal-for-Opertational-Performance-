@@ -64,7 +64,7 @@ Data model:
 
 **Sync honors manual edits.** `HrisSyncService` skips profile overwrites on rows where `IsManuallyEdited` is set. New column on `User`, one migration.
 
-**Admin account seed.** `DevSeed` gains a user `ipopadmin` / Argon2 hash of `ipopadmin123`, granted the Admin role, `MustChangePassword = true` so the weak seed password is replaced on first login. Seeded idempotently (only when absent).
+**Admin account seed.** *(Superseded, 2026-12: there is no built-in admin password any more.)* `AdminBootstrap` creates `ipopadmin` with the Admin role and `MustChangePassword = true`, only when the account does not exist, and only from the configured secret `Bootstrap:AdminPassword` (Secret `ipop-admin-bootstrap` on k3s, at least 16 characters; shorter or missing means a warning and no account). An existing account is never modified by a deploy. See `docs/deploy/k3s/03-secrets.md`.
 
 **Web — Administration page** (new route, visible only when `Me` carries the Admin role):
 
@@ -93,5 +93,5 @@ Good tests assert external behavior (HTTP surface, persisted state), not interna
 
 ## Further Notes
 
-- The admin seed password is weak by request; `MustChangePassword` forces its replacement on first login, so the weak value never survives first use.
+- *(Superseded, 2026-12.)* The admin bootstrap password comes from a secret, must be at least 16 characters, and `MustChangePassword` forces its replacement on first login.
 - Departments surviving in the DB as dormant rows is deliberate: zero migration risk, and a future module that wants HRIS codes can re-enable the read path without a backfill.

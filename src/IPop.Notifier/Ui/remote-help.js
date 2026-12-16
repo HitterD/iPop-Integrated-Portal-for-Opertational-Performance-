@@ -79,8 +79,13 @@
   // Chat: kept while the session lasts (never stored). A message from ICT opens the chat and beeps once.
   let chatOn = false;
   const openChat = on => { chatOn = on; $('#chat').classList.toggle('on', on); if (on) $('#tdot').hidden = true; };
-  function addMsg(text, me) { const d = document.createElement('div'); d.className = 'msg ' + (me ? 'me' : 'them'); d.textContent = text; $('#msgs').appendChild(d); d.scrollIntoView({ block: 'end' }); }
-  app.on('chat', m => { addMsg(m.text, false); if (!chatOn) { $('#tdot').hidden = false; openChat(true); } });
+  // from = another ICT person in the room (not the one helping): their name goes above the message.
+  function addMsg(text, me, from) {
+    const d = document.createElement('div'); d.className = 'msg ' + (me ? 'me' : 'them');
+    if (from) { const b = document.createElement('b'); b.className = 'who'; b.textContent = from; d.appendChild(b); d.appendChild(document.createElement('br')); }
+    d.appendChild(document.createTextNode(text)); $('#msgs').appendChild(d); d.scrollIntoView({ block: 'end' });
+  }
+  app.on('chat', m => { addMsg(m.text, false, m.from); if (!chatOn) { $('#tdot').hidden = false; openChat(true); } });
   $('#chatBtn').onclick = () => { openChat(!chatOn); if (chatOn) $('#chatIn').focus(); };
   $('#chatX').onclick = () => openChat(false);
   const send = () => { const v = $('#chatIn').value.trim(); if (!v) return; post({ type: 'chatSend', text: v }); addMsg(v, true); $('#chatIn').value = ''; };

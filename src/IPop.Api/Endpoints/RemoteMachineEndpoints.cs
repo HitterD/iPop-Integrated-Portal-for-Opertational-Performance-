@@ -34,7 +34,8 @@ public static class RemoteMachineEndpoints
         {
             var me = await RemoteEndpoints.Me(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            if (!await NotifierEndpoints.IsIctOrAdminAsync(db, me.Value.Id, http.User.IsInRole("Admin"), ct)) return Results.Forbid();
+            // Like history: an ICT person an Administrator blocked from Remote help can't read the PC book either.
+            if (!await RemoteEndpoints.CanHelpAsync(db, me.Value.Id, http.User.IsInRole("Admin"), ct)) return Results.Forbid();
             return Results.Ok(await BookAsync(db, me.Value.Id, DateTime.UtcNow, ct));
         });
 
@@ -42,7 +43,8 @@ public static class RemoteMachineEndpoints
         {
             var me = await RemoteEndpoints.Me(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            if (!await NotifierEndpoints.IsIctOrAdminAsync(db, me.Value.Id, http.User.IsInRole("Admin"), ct)) return Results.Forbid();
+            // Like history: an ICT person an Administrator blocked from Remote help can't read the PC book either.
+            if (!await RemoteEndpoints.CanHelpAsync(db, me.Value.Id, http.User.IsInRole("Admin"), ct)) return Results.Forbid();
             return Results.StatusCode(await SetFavouriteAsync(db, me.Value.Id, id, req.On, DateTime.UtcNow, ct));
         });
 
