@@ -107,9 +107,12 @@ public partial class Files
     private async Task ExecuteMoveCopy()
     {
         showMoveCopyModal = false;
+        // Paste can bring items from another site (Ctrl+X on SPJ, Ctrl+V on JTB): the source is the clipboard's site then.
+        var source = moveCopySource ?? server;
+        moveCopySource = null;
         if (moveCopyPaths.Count == 0 || string.IsNullOrWhiteSpace(targetDestDir)) return;
 
-        if (targetServer.Equals(server, StringComparison.OrdinalIgnoreCase))
+        if (targetServer.Equals(source, StringComparison.OrdinalIgnoreCase) && source == server)
         {
             // Nothing is overwritten silently: every name that is already taken is asked about first (B-4).
             var verb = moveCopyMode == "move" ? ConflictVerb.Move : ConflictVerb.Copy;
@@ -125,7 +128,7 @@ public partial class Files
         }
         else
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = server, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/files/transfer", new { sourceServer = source, paths = moveCopyPaths, destServer = targetServer, destDir = targetDestDir, mode = moveCopyMode });
             if (res.IsSuccessStatusCode)
             {
                 Toasts.ShowDetailed("Transfer Started", "Cross-server file transfer queued.", ToastKind.Success, "upload-cloud");

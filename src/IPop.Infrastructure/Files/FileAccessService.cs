@@ -141,6 +141,9 @@ public partial class FileAccessService(
     public Task<Stream> DownloadAsync(Guid userId, string server, string path, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.DownloadAsync(server, sid, path, c), ct);
 
+    public Task<SynoThumb?> ThumbAsync(Guid userId, string server, string path, CancellationToken ct)
+        => WithSid(server, userId, (sid, c) => gateway.GetThumbAsync(server, sid, path, c), ct);
+
     public Task RenameAsync(Guid userId, string server, string path, string name, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.RenameAsync(server, sid, path, name, c), ct);
 

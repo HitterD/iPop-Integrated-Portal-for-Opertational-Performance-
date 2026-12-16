@@ -1,6 +1,6 @@
 namespace IPop.Web.Services;
 
-public record SynoItemDto(string Name, string Path, bool IsDir, long Size, long Mtime);
+public record SynoItemDto(string Name, string Path, bool IsDir, long Size, long Mtime, long Crtime = 0, string? Owner = null);
 public record CredentialStatusDto(bool HasCredential, bool IsInvalid, string? Username, string? Server);
 public record SiteConnectResultDto(string Server, string Status, string? Error, string? Code = null);
 /// <summary>GET /api/files/status row (BIGIS #55 F).</summary>

@@ -1,0 +1,40 @@
+@using IPop.Web.Services
+@* U-1: the reason behind a site's status dot, when it was checked, and the fix. The wording is NasSiteView's (BIGIS #55):
+   the same honest titles and causes the sign-in dialog and the centre pane use. Fixed to the viewport, beside the dot. *@
+
+<div class="p62-pop-scrim" @onclick="OnClose"></div>
+<div class="p62-pop st-@View.Tone" role="dialog" aria-label="@($"{Site} status")" style="left:@Px(At[2] + 10)px;top:@Px(Top)px" @onkeydown="Key">
+    <div class="p62-pop-h">
+        <span class="p62-stat st-@View.Tone" aria-hidden="true"><i data-lucide="@View.Icon" class="@(View.IsChecking ? "nas-spin" : "")"></i></span>
+        <span>@View.Title</span><small>@Site</small>
+    </div>
+    <p>@View.Why</p>
+    @if ((Checked ?? View.CheckedAtUtc) is { } t)
+    {
+        <div class="p62-meta"><i data-lucide="clock"></i>Checked @t.ToLocalTime().ToString("HH:mm")</div>
+    }
+    <div class="p62-pop-acts">
+        @if (View.Action is { } act)
+        {
+            <button type="button" class="fx-primary" @onclick="() => OnAction.InvokeAsync(View.ActionKind!)"><i data-lucide="@ActIcon"></i>@act</button>
+        }
+        <button type="button" class="fx-secondary" @onclick='() => OnAction.InvokeAsync("open")'>Open @Site</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public NasSiteView View { get; set; } = default!;
+    [Parameter, EditorRequired] public string Site { get; set; } = "";
+    /// The dot's box on screen: left, top, right, bottom (and the window height).
+    [Parameter] public double[] At { get; set; } = [0, 0, 0, 0];
+    [Parameter] public DateTime? Checked { get; set; }
+    /// signin | ict | retry (the fix), or open (show the site's full explanation in the main pane).
+    [Parameter] public EventCallback<string> OnAction { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string ActIcon => View.ActionKind switch { "retry" => "refresh-cw", "ict" => "life-buoy", _ => "key-round" };
+    /// Beside the dot, but never past the bottom of the window (the popover is about 200 px tall).
+    private double Top => At.Length > 4 && At[4] > 0 ? Math.Min(At[1] - 10, At[4] - 220) : At[1] - 10;
+    private static string Px(double v) => Math.Max(8, v).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+}

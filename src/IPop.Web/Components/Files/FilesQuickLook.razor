@@ -1,0 +1,85 @@
+@using IPop.Web.Services
+@* Quick Look: one quiet header (icon, name, kind · size, "View only", Open full view next to Open to edit, icon actions),
+   the document fills the rest. Esc or Space closes it (files.js). *@
+
+<div class="fx-ql-scrim" @onclick="OnClose"></div>
+<div class="fx-ql" role="dialog" aria-modal="true" aria-label="@($"Quick Look: {Item?.Name}")">
+    <header class="fx-ql-head">
+        @if (Item is not null)
+        {
+            <span class="fx-icon fk-@FileKinds.Kind(Item.Name)"><i data-lucide="@FileKinds.Icon(Item.Name)"></i></span>
+            <div class="fx-ql-title">
+                <strong title="@Item.Name">@Item.Name</strong>
+                <small>@FileKinds.Label(Item.Name)@(Item.Size > 0 ? " · " + FileKinds.Size(Item.Size) : "")@(Item.Mtime > 0 ? " · " + FileKinds.When(Item.Mtime) : "")</small>
+            </div>
+        }
+        <div class="fx-ql-acts">
+            <span class="p62-viewonly"><i data-lucide="eye"></i>View only</span>
+            @if (FullViewUrl is not null) { <a href="@FullViewUrl" target="_blank" class="fx-ql-open p62-full" title="See it exactly as in Office, read-only (new tab)"><i data-lucide="maximize-2"></i><span>Open full view</span></a> }
+            @if (EditUrl is not null) { <a href="@EditUrl" target="_blank" class="fx-ql-open" title="Edit together in ONLYOFFICE (new tab)"><i data-lucide="users"></i><span>Open to edit</span></a> }
+            <button type="button" class="fx-tb" aria-label="Show in File Explorer" @onclick="OnExplorer"><i data-lucide="folder-open"></i></button>
+            <button type="button" class="fx-tb" aria-label="Print" @onclick="OnPrint"><i data-lucide="printer"></i></button>
+            <button type="button" class="fx-tb" aria-label="Download" @onclick="OnDownload"><i data-lucide="download"></i></button>
+            <span class="fx-tb-sep"></span>
+            <button type="button" class="fx-tb" aria-label="Close" @onclick="OnClose"><i data-lucide="x"></i></button>
+        </div>
+    </header>
+    <div class="fx-ql-body @(IsSheet && Error is null ? "is-sheet" : "")">
+        @if (Loading)
+        { <div class="fx-ql-msg"><i data-lucide="loader-circle" class="spin"></i><span>Loading preview…</span></div> }
+        else if (Error is not null)
+        {
+            <div class="fx-empty">
+                <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
+                <h2>Can't preview this file</h2>
+                <p>@Error</p>
+                @if (FullViewUrl is not null) { <a href="@FullViewUrl" target="_blank" class="fx-secondary"><i data-lucide="maximize-2"></i>Open full view</a> }
+                <button type="button" class="fx-secondary" @onclick="OnDownload"><i data-lucide="download"></i>Download</button>
+            </div>
+        }
+        else if (IsSheet && SheetBytes is not null)
+        {
+            <ExcelViewer FileName="@Item?.Name" Bytes="@SheetBytes" Compact="true" Height="100%" />
+        }
+        else if (LegacyXls)
+        {
+            <div id="office-preview" style="width:100%"></div>
+        }
+        else if (Url is not null && Mime is not null)
+        {
+            @if (Mime.StartsWith("image/"))
+            { <img class="fx-ql-img" src="@Url" alt="@Item?.Name" /> }
+            else if (Mime == "application/pdf")
+            { <iframe id="preview-frame" class="fx-ql-frame" src="@Url" title="@Item?.Name"></iframe> }
+            else if (Mime == "video/stream")
+            { <video class="fx-ql-video" src="@Url" controls autoplay playsinline @onerror="OnMediaError"></video> }
+            else
+            {
+                <div class="fx-empty">
+                    <div class="fx-empty-art"><i data-lucide="file"></i></div>
+                    <h2>No preview for this kind of file</h2>
+                    <p>Download it to open on your computer.</p>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public SynoItemDto? Item { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public bool IsSheet { get; set; }
+    [Parameter] public byte[]? SheetBytes { get; set; }
+    /// A legacy .xls the server could not convert: SheetJS draws it into #office-preview.
+    [Parameter] public bool LegacyXls { get; set; }
+    [Parameter] public string? Url { get; set; }
+    [Parameter] public string? Mime { get; set; }
+    [Parameter] public string? EditUrl { get; set; }
+    [Parameter] public string? FullViewUrl { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnExplorer { get; set; }
+    [Parameter] public EventCallback OnPrint { get; set; }
+    [Parameter] public EventCallback OnDownload { get; set; }
+    [Parameter] public EventCallback OnMediaError { get; set; }
+}

@@ -36,12 +36,7 @@ public partial class Files
             try { await fx.InvokeVoidAsync("zoomPreview", server + ":" + it.Path); } catch (JSException) { }
         mRef ??= DotNetObjectReference.Create(this);
         try { mPreviewPushed = await JS.InvokeAsync<bool>("ipop.mobile.pushDetail", mRef, nameof(CloseMobilePreview)); } catch (JSException) { }
-        // Phone Office previews use the existing permission-checked ONLYOFFICE editor route.
-        if (Phone.IsPhone && IsCoAuthorable(it.Name))
-        {
-            previewLoading = false;
-            return;
-        }
+        // Phone (U-7): a glance is the same quick server render as Quick Look; "Open full view" opens ONLYOFFICE in the app.
         if (IsVideoPreviewable(it.Name))
         {
             // Streamed: the player seeks with Range; Download stays in the toolbar. The NAS file is copied to the

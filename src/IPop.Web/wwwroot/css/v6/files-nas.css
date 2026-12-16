@@ -63,12 +63,6 @@
 
 /* ---------- Files sidebar: honest per-site state ---------- */
 .fx-dot.wait { background: transparent; opacity: 1; border: 1.5px solid var(--ink-3); border-top-color: transparent; width: 8px; height: 8px; box-sizing: border-box; animation: nas-spin 1s linear infinite; }
-.nas-side-state { display: flex; flex-direction: column; gap: 3px; margin: 1px 4px 6px 24px; padding: 7px 9px 8px; border-radius: 8px; background: var(--st-soft); font-size: 11.5px; line-height: 1.4; color: var(--ink-2); }
-.nas-side-state b { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--st); }
-.st-wait.nas-side-state b { color: var(--ink-2); }
-.nas-side-state b .lucide { width: 13px; height: 13px; }
-.nas-side-state .nas-linkbtn { font-size: 12px; margin-top: 2px; color: var(--fx-sel); }
-.nas-side-state .nas-linkbtn .lucide { width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
 .fx-site-main .nas-sub { font-size: 11px; color: var(--ink-3); flex: none; }
 .fx-connect .nas-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; box-sizing: border-box; }
 .fx-connect.nas-attn { color: var(--ink); font-weight: 600; }
@@ -83,12 +77,6 @@
 
 /* ---------- Phone ---------- */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
-  .nas-m-state { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--st); }
-  .st-on .nas-m-state, .st-wait .nas-m-state { color: var(--ink-3); font-weight: 500; }
-  .nas-m-state .lucide { width: 13px; height: 13px; }
-  .m-files-place .nas-m-why { display: block; font-size: 12px; color: var(--ink-3); margin-top: 3px; line-height: 1.4; font-weight: 400; }
-  .m-files-place .nas-m-act { flex: none; min-height: 34px; padding: 0 12px; border-radius: 999px; background: var(--st-soft); color: var(--st); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; }
-  .m-files-place.st-on .nas-m-act { display: none; }
   .nas-m-sheet { padding: 4px 16px 24px; }
   .nas-m-sheet .files-site-status.nas .files-site-row { grid-template-columns: 28px 38px minmax(0, 1fr); }
   .nas-m-sheet .files-site-status.nas .nas-act { grid-column: 3; justify-self: start; margin-top: 4px; }
@@ -110,15 +98,10 @@
   [data-theme="dark"] .nas-m-empty .nas-m-btn:not(.sec) { color: #0e0d0b; }
 }
 .nas-linkbtn { display: inline-flex; align-items: center; gap: 4px; }
-.nas-side-state .nas-linkbtn .lucide { margin-right: 0; vertical-align: 0; }
 .nas-form-h .nas-hint { margin-top: 3px; }
 .drawer.nas-fit { width: 470px; }
 .files-site-status.nas .files-site-row { padding: 6px 8px; }
 .nas-summary { margin-bottom: 12px; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
-  .m-files-place small.nas-m-state { display: flex; }
-  .m-files-place small.nas-m-state .lucide { width: 13px; height: 13px; flex: none; }
-}
 .fx-empty .nas-steps li { list-style: decimal; }
 .nas-toolbar-sub { color: var(--ink-3); }
 .ph-sheet .nas-m-sheet .nas-summary ul, .nas-summary ul { margin: 4px 0 0; padding-left: 18px; }
