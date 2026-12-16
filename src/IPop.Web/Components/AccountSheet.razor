@@ -73,21 +73,17 @@
                     <div class="acct-group">
                         <label class="acct-row acct-field">
                             <span class="acct-k">Current</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="current-password" placeholder="Required"
-                                   @bind="currentPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="current-password" placeholder="Required" @bind-Value="currentPw" disabled="@busyPw" />
                         </label>
                         <label class="acct-row acct-field">
                             <span class="acct-k">New</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="new-password" placeholder="Enter password"
-                                   @bind="newPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="new-password" placeholder="Enter password" @bind-Value="newPw" disabled="@busyPw" />
                         </label>
                         <label class="acct-row acct-field">
                             <span class="acct-k">Verify</span>
-                            <input type="@(showPw ? "text" : "password")" autocomplete="new-password" placeholder="Re-enter password"
-                                   @bind="confirmPw" @bind:event="oninput" disabled="@busyPw" />
+                            <PasswordInput autocomplete="new-password" placeholder="Re-enter password" @bind-Value="confirmPw" disabled="@busyPw" />
                         </label>
                     </div>
-                    <label class="acct-show"><input type="checkbox" @bind="showPw" /> Show passwords</label>
 
                     <ul class="acct-req">
                         <li class="@(R1 ? "ok" : "")"><i data-lucide="@Tick(R1)"></i>At least 8 characters</li>
@@ -282,7 +278,7 @@
     private bool ExtDirty => !string.Equals(ext.Trim(), me?.Extension ?? "", StringComparison.Ordinal);
     private string email = "";
     private string? preview, photoError, emailError, pwError;
-    private bool busyPhoto, busyEmail, busyPw, editingEmail, focusEmail, showPw;
+    private bool busyPhoto, busyEmail, busyPw, editingEmail, focusEmail;
     private string currentPw = "", newPw = "", confirmPw = "";
 
     private bool HasPhoto => AvatarPhotos.Url(me?.Nik) is not null;
@@ -361,7 +357,7 @@
 
     private void ResetForms()
     {
-        editingEmail = false; showPw = false; editingExt = false; extError = null;
+        editingEmail = false; editingExt = false; extError = null;
         preview = photoError = emailError = pwError = null;
         currentPw = newPw = confirmPw = "";
     }

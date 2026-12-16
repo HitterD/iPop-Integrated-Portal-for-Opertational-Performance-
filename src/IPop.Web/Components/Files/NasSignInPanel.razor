@@ -18,7 +18,7 @@
             <input id="nas-m-user" autocomplete="username" value="@Username" @onchange="e => UsernameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
             @Hint
             <label for="nas-m-pass">Password</label>
-            <input id="nas-m-pass" type="password" autocomplete="current-password" value="@Password" @onchange="e => PasswordChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
+            <PasswordInput id="nas-m-pass" autocomplete="current-password" Value="@Password" CommitOnChange="true" ValueChanged="v => PasswordChanged.InvokeAsync(v ?? string.Empty)" />
             @if (Error is not null) { <p class="nas-hint" role="alert">@Error</p> }
             <button type="button" class="nas-m-btn" disabled="@Busy" @onclick="OnSubmit">@SubmitLabel</button>
             @if (SelectedView is { IsOk: true }) { <button type="button" class="nas-m-btn sec" disabled="@Busy" @onclick="OnDisconnect">Disconnect</button> }
@@ -51,7 +51,7 @@ else
                 @if (SkipHint is { } skip) { <span class="nas-hint">@skip</span> }
             </div>
             <div class="field"><label for="nas-user">Synology username</label><input id="nas-user" autocomplete="username" value="@Username" @onchange="e => UsernameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />@Hint</div>
-            <div class="field"><label for="nas-pass">Password</label><input id="nas-pass" type="password" autocomplete="current-password" value="@Password" @onchange="e => PasswordChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" /></div>
+            <div class="field"><label for="nas-pass">Password</label><PasswordInput id="nas-pass" autocomplete="current-password" Value="@Password" CommitOnChange="true" ValueChanged="v => PasswordChanged.InvokeAsync(v ?? string.Empty)" /></div>
             @if (Selected is not null) { <div class="nas-note"><i data-lucide="shield"></i><span>Checked with the NAS before saving. Same permissions as File Explorer.</span></div> }
             @if (Error is not null) { <div class="note err" role="alert"><i data-lucide="alert-circle"></i><span>@Error</span></div> }
         }
