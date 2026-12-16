@@ -37,7 +37,7 @@
                             @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))">
                         <span class="cal-agenda-time">@(CalendarPage.IsAllDayLike(item) ? "All day" : Host.TimeRange(item))@if (CalendarLayout.DurationLabel(item) is { } dur) { <small>@dur</small> }</span>
                         <span class="cal-agenda-bar"></span>
-                        <i data-lucide="@CalendarPage.IconFor(item)"></i>
+                        @if (CalendarPage.ExtLetter(item) is { } xl) { <span class="cal-xs" title="@item.Subtitle">@xl</span> } else { <i data-lucide="@CalendarPage.IconFor(item)"></i> }
                         <span class="cal-agenda-body">
                             <span class="cal-agenda-title">@item.Title@if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }</span>
                             <span class="cal-agenda-sub">@CalendarLayout.AgendaSub(item)</span>

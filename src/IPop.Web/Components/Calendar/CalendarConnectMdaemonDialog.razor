@@ -1,0 +1,64 @@
+@using System.Net.Http.Json
+@using IPop.Web.Models
+@using IPop.Web.Services
+@inject AuthState Auth
+
+@* #110 s9 "Connect MDaemon": office email + an App Password (never the mailbox password). The server checks it
+   against MDaemon at once and stores it encrypted; the password is never shown or sent back. *@
+<section class="cs-sec cs-conn-form" aria-label="Connect MDaemon">
+    <h3><i data-lucide="plug"></i> @(Reconnect ? "Reconnect MDaemon" : "Connect MDaemon")</h3>
+    <p>Use an App Password, not your mailbox password. iPop stores it encrypted.</p>
+    <form class="cs-group" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+        <div class="cs-form-body">
+            <label class="cs-fld">Email
+                <input type="email" class="cs-in" autocomplete="username" maxlength="320" required @bind="email" @bind:event="oninput" readonly="@Reconnect" />
+            </label>
+            <label class="cs-fld">App Password
+                <input type="password" class="cs-in" autocomplete="new-password" maxlength="256" required @bind="password" @bind:event="oninput" />
+                <small>Create one in MDaemon Webmail → Options → Security → App Passwords, then paste it here.</small>
+            </label>
+            @if (error is not null) { <div class="cs-form-err" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i>@error</div> }
+            <div class="acct-acts end">
+                <button type="button" class="cal-btn ghost" @onclick="() => OnCancel.InvokeAsync()" disabled="@busy">Cancel</button>
+                <button type="submit" class="cal-btn primary" disabled="@(busy || string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))">@(busy ? "Checking…" : "Connect")</button>
+            </div>
+        </div>
+    </form>
+</section>
+
+@code {
+    private record Problem(string? Code, string? Message);
+
+    /// Prefilled (and locked) when reconnecting an account whose App Password was rejected.
+    [Parameter] public string? Email { get; set; }
+    [Parameter] public bool Reconnect { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback<ExtAccountInfo?> OnConnected { get; set; }
+
+    private string email = "", password = "";
+    private string? error;
+    private bool busy;
+
+    protected override void OnInitialized() => email = Email ?? Auth.Me?.Email ?? "";
+
+    private async Task SubmitAsync()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/calendar/external/mdaemon", new { email = email.Trim(), appPassword = password });
+            if (res.IsSuccessStatusCode)
+            {
+                password = "";
+                await OnConnected.InvokeAsync(await res.Content.ReadFromJsonAsync<ExtAccountInfo>());
+                return;
+            }
+            Problem? p = null;
+            try { p = await res.Content.ReadFromJsonAsync<Problem>(); } catch { }
+            error = p?.Message ?? "Couldn't connect MDaemon. Try again.";
+        }
+        catch { error = "Couldn't reach iPop. Check your connection."; }
+        finally { busy = false; }
+    }
+}

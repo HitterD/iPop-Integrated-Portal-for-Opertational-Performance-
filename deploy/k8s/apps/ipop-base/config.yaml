@@ -36,6 +36,12 @@ data:
   Oidc__WebBase: "https://ipop.santos.co.id"
   Cors__WebOrigins__0: "https://ipop.santos.co.id"
   Cors__WebOrigins__1: "http://192.168.2.89"
+  # Connected calendars (#110). CalDAV host is fixed here (users never type a URL); https only.
+  CalDav__BaseUrl: "https://mail.kapalapi.co.id"
+  # Google Calendar OAuth client (GCP project ipop-santos). Empty = "not configured" in Settings; the secret
+  # GoogleCalendar__ClientSecret lives in ipop-api-integrations (bootstrap/secrets-integrations.sh).
+  # Redirect URI defaults to {App__PublicWebUrl}/api/calendar/connect/google/callback.
+  GoogleCalendar__ClientId: ""
   # Who may tell the API the browser's address (ClientAddress: the right-most forwarded hop that is NOT one of these).
   # Chain: browser -> Zoraxy 192.168.2.2 -> Traefik (hostNetwork on the nodes, trusts only Zoraxy) -> API pod.
   # 10.42.0.0/16 = the pod network: Traefik reaches the pod from the node's flannel/cni0 address (10.42.N.0/.1);

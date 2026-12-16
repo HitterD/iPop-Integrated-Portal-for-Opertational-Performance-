@@ -23,7 +23,8 @@
                 <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @Host.OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
                         title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
                     @if (item.Start.Date < dd) { <i data-lucide="chevron-left" class="cal-cont" aria-label="Continued"></i> }
-                    @if (CalendarKinds.ItemIcon(item) is { } mi) { <i data-lucide="@mi"></i> }
+                    @if (CalendarPage.ExtLetter(item) is { } xl) { <span class="cal-xs" title="@item.Subtitle">@xl</span> }
+                    else if (CalendarKinds.ItemIcon(item) is { } mi) { <i data-lucide="@mi"></i> }
                     @if (!CalendarPage.IsAllDayLike(item) && item.Start.Date == dd) { <span class="cal-chip-time">@Host.display.Time(item.Start)</span> }
                     <span>@item.Title</span>
                     @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }

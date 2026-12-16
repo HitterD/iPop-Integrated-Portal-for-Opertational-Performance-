@@ -185,11 +185,15 @@ else
         else if (!editing && detail is not null)
         {
             <div class="cal-drawer-body">
-                @if (detail.External is { } ext)
+                @if (detail.External is { Label: not null } cx)
+                {
+                    <CalendarExternalNote Header="true" Source="@cx.Source" Label="@cx.Label" />
+                }
+                else if (detail.External is { } ext)
                 {
                     <span class="cal-idesk-badge"><i data-lucide="life-buoy"></i>iDesk · @(ext.Source == "idesk-visit" ? "ICT visit" : "Zoom")</span>
                 }
-                <div class="cal-detail-title"><span class="cal-dot src-@(detail.External is not null ? "idesk" : detail.RoomId is not null ? "chat" : detail.MeetingId is not null ? "meetings" : "personal")"></span>@detail.Title</div>
+                <div class="cal-detail-title"><span class="cal-dot src-@(detail.External is { Label: not null } ? "ext-" + detail.External.Source : detail.External is not null ? "idesk" : detail.RoomId is not null ? "chat" : detail.MeetingId is not null ? "meetings" : "personal")"></span>@detail.Title</div>
                 @if (detail.CanEdit)
                 {
                     @* Edit and Delete as the same labelled action row the meeting detail has; the header only closes. *@
@@ -228,7 +232,11 @@ else
                 }
                 @if (detail.CanEdit) { <div class="cal-detail-row"><i data-lucide="@VisIcon(detail.Visibility)"></i><span>@VisLabel(detail.Visibility)</span></div> }
                 @if (detail.Notes is not null) { <div class="cal-detail-notes">@detail.Notes</div> }
-                @if (detail.External is { } ex)
+                @if (detail.External is { Label: not null } cn)
+                {
+                    <CalendarExternalNote Source="@cn.Source" Visibility="@detail.Visibility" CanSetPrivacy="cn.CanSetPrivacy" OnVisibility="SetExternalVisibilityAsync" />
+                }
+                else if (detail.External is { } ex)
                 {
                     @if (ex.People.Count > 0)
                     {
@@ -491,7 +499,7 @@ else
                          OnOpenMine="@(PopMine is not null ? EventCallback.Factory.Create(this, OpenPopMineAsync) : default)" />
 }
 
-<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" DisplayChanged="OnDisplayChangedAsync" AllowFor="allowFor" />
+<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" DisplayChanged="OnDisplayChangedAsync" ConnectedChanged="OnConnectedChangedAsync" AllowFor="allowFor" />
 
 @if (scopeTcs is not null)
 {

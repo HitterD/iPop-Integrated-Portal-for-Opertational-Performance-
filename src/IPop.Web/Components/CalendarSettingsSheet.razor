@@ -196,6 +196,8 @@
                 </div>
             </section>
 
+            <CalendarConnectedSection Changed="() => ConnectedChanged.InvokeAsync()" />
+
             <section class="cs-sec">
                 <h3><i data-lucide="bell"></i> Notifications</h3>
                 <div class="cs-group">
@@ -246,6 +248,8 @@
     [Parameter] public EventCallback Changed { get; set; }
     /// Fired after a Display setting was saved (the page re-reads them).
     [Parameter] public EventCallback DisplayChanged { get; set; }
+    /// Fired after a connected calendar (#110) was added, changed, synced or removed (rail rows + feed reload).
+    [Parameter] public EventCallback ConnectedChanged { get; set; }
     /// Open straight into "Share with…" for this person at this level (from an Allow link).
     [Parameter] public (string Nik, string Name)? AllowFor { get; set; }
 

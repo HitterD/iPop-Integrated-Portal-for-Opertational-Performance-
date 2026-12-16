@@ -22,7 +22,7 @@
             @if (!nowShown && Anchor.Date == DateTime.Today && item.Start > DateTime.Now) { nowShown = true; <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
             <button type="button" class="m-calendar-event src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @(item.OwnerNik is null ? "" : "busy")" @onclick="() => OnOpen.InvokeAsync(item)">
                 <span class="m-calendar-time">@(item.AllDay ? "All day" : item.Start.ToString("HH:mm"))<small>@(item.AllDay ? "" : item.End.ToString("HH:mm"))</small></span>
-                <span class="m-calendar-event-copy"><b>@item.Title</b><small><i data-lucide="@CalendarPage.IconFor(item)"></i>@CalendarLayout.AgendaSub(item)</small></span>
+                <span class="m-calendar-event-copy"><b>@item.Title</b><small>@if (CalendarPage.ExtLetter(item) is { } xl) { <span class="cal-xs" title="@item.Subtitle">@xl</span> } else { <i data-lucide="@CalendarPage.IconFor(item)"></i> }@CalendarLayout.AgendaSub(item)</small></span>
                 @if (item.Rsvp == "pending") { <span class="m-calendar-badge reply">Reply</span> }
                 else if (item.Rsvp == "maybe") { <span class="m-calendar-badge">Maybe</span> }
                 else if (item.Rsvp == "decline") { <span class="m-calendar-badge">Declined</span> }

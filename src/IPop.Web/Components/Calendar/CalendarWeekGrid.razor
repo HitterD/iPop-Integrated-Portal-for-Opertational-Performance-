@@ -49,7 +49,7 @@
                 {
                     <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @Host.OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
                             title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
-                        <i data-lucide="@CalendarPage.IconFor(item)"></i><span>@item.Title</span>
+                        @if (CalendarPage.ExtLetter(item) is { } xl) { <span class="cal-xs" title="@item.Subtitle">@xl</span> } else { <i data-lucide="@CalendarPage.IconFor(item)"></i> }<span>@item.Title</span>
                         @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }
                         @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
                     </button>
@@ -108,7 +108,7 @@
                                 style="top:@CalendarPage.Px(p.Top);height:@CalendarPage.Px(p.Height);left:calc(@CalendarPage.Pct(p.Col, p.Cols) + 2px);width:calc(@CalendarPage.Pct(1, p.Cols) - 4px)"
                                 title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true">
                             @if (one) { <span class="cal-event-time">@d.Time(item.Start)</span> }
-                            <span class="cal-event-title"><i data-lucide="@CalendarPage.IconFor(item)"></i><span class="t">@item.Title</span>
+                            <span class="cal-event-title">@if (CalendarPage.ExtLetter(item) is { } xl) { <span class="cal-xs" title="@item.Subtitle">@xl</span> } else { <i data-lucide="@CalendarPage.IconFor(item)"></i> }<span class="t">@item.Title</span>
                                 @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }
                                 @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
                                 @if (!one && item.Rsvp == "pending") { <span class="cal-event-badge">Reply</span> }
