@@ -1,7 +1,7 @@
 # CHECKPOINT — BIGIS #8 (`feat/notifier-native-capture`)
 
 - **Branch:** `feat/notifier-native-capture` (dari `main` `7555609`, tidak menyentuh `hotfix/notifier-remote-182`)
-- **Tahap:** SPIKE + DESAIN selesai. Siap review owner sebelum coding integrasi ke `src/IPop.Notifier/`.
+- **Status:** **TAHAN / ON HOLD (2026-12-16)** — SPIKE + DESAIN selesai (base spike SHA `ee62fe8a24ce66dbd5adebb6e2bd1ac73f1e34d5`). Owner sedang menimbang alternatif RustDesk (uji 1-2 hari). Fase 0/1 belum dimulai, `src/IPop.Notifier/` belum disentuh, dan PR belum dibuka sampai ada keputusan lanjutan atau pembatalan dari BIGIS.
 
 ## Yang Sudah Selesai Dikerjakan
 1. **Prototipe terisolasi (`spikes/notifier-native-capture/`):**
