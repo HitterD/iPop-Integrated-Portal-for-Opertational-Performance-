@@ -16,21 +16,21 @@ public partial class Calendar
     [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "share")] public int? ShareQuery { get; set; }
     [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "allow")] public string? AllowQuery { get; set; }
 
-    private bool settingsOpen, showIntro, introBusy;
-    private (string Nik, string Name)? allowFor;
-    private List<Follower> introFollowers = [];
-    private readonly HashSet<string> askedFor = [];
+    internal bool settingsOpen, showIntro, introBusy;
+    internal (string Nik, string Name)? allowFor;
+    internal List<Follower> introFollowers = [];
+    internal readonly HashSet<string> askedFor = [];
 
     // ── Someone's calendar ──
-    private PersonInfo? person;
-    private bool showMineBehind = true;
-    private string? loadedPersonNik;
+    internal PersonInfo? person;
+    internal bool showMineBehind = true;
+    internal string? loadedPersonNik;
 
-    private bool PersonMode => !string.IsNullOrEmpty(PersonNik);
+    internal bool PersonMode => !string.IsNullOrEmpty(PersonNik);
     /// /calendar/person/{token}: links carry a per-tab token, not the NIK (office policy); old NIK links still work.
-    private string? PersonKey => PLinks.Nik(PersonNik);
+    internal string? PersonKey => PLinks.Nik(PersonNik);
 
-    private async Task LoadPersonAsync()
+    internal async Task LoadPersonAsync()
     {
         if (!PersonMode) { person = null; loadedPersonNik = null; return; }
         if (loadedPersonNik == PersonNik && person is not null) return;
@@ -48,9 +48,9 @@ public partial class Calendar
     }
 
     /// Items shown on the person page: their blocks, plus mine faintly behind when asked.
-    private IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerNik == person?.Nik);
+    internal IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerNik == person?.Nik);
 
-    private async Task FollowPersonAsync()
+    internal async Task FollowPersonAsync()
     {
         if (person is null) return;
         if (person.Following)
@@ -67,9 +67,9 @@ public partial class Calendar
         Toasts.Show($"{person.Name} is in your Calendars list.", ToastKind.Success);
     }
 
-    private bool followPop;
+    internal bool followPop;
 
-    private string PersonPronounBusy => person?.Access switch
+    internal string PersonPronounBusy => person?.Access switch
     {
         "titles" => "You can see event titles",
         "view" => "You can see all details",
@@ -78,12 +78,12 @@ public partial class Calendar
         _ => "You can see when they're busy",
     };
 
-    private string PersonAccessIcon => person?.Access switch
+    internal string PersonAccessIcon => person?.Access switch
     {
         "titles" => "text", "view" => "file-text", "edit" => "pencil", "full" => "user-cog", _ => "clock",
     };
 
-    private string? FreeLine(PersonInfo p)
+    internal string? FreeLine(PersonInfo p)
     {
         var now = DateTime.UtcNow;
         if (p.NowBusyUntil is { } until && until > now) return $"Busy until {until.ToLocalTime():HH:mm}";
@@ -93,20 +93,31 @@ public partial class Calendar
 
     // ── Settings sheet ──
 
-    private void OpenSettings(string? allowNik = null, string? allowName = null)
+    internal void OpenSettings(string? allowNik = null, string? allowName = null)
     {
         allowFor = allowNik is null ? null : (allowNik, allowName ?? allowNik);
         settingsOpen = true;
     }
 
-    private async Task OnSettingsChangedAsync()
+    /// A Display setting changed in the sheet: working hours, week start, weekends and time format apply at once.
+    internal async Task OnDisplayChangedAsync()
+    {
+        await LoadDisplayAsync(applyView: false);
+        miniMonth = new(anchor.Year, anchor.Month, 1);
+        scrollPending = true;
+        await EnsureLoadedAsync();
+        StateHasChanged();
+    }
+
+    internal async Task OnSettingsChangedAsync()
     {
         introFollowers = [];
+        await LoadDisplayAsync(applyView: false);
         await LoadSharingAsync();
         await LoadManagedAsync();
     }
 
-    private async Task OpenFromQueryAsync()
+    internal async Task OpenFromQueryAsync()
     {
         if (PLinks.Nik(AllowQuery) is { } allowNik)
         {
@@ -118,7 +129,7 @@ public partial class Calendar
 
     // ── One-time card ──
 
-    private async Task LoadIntroAsync()
+    internal async Task LoadIntroAsync()
     {
         try
         {
@@ -130,7 +141,7 @@ public partial class Calendar
         catch { showIntro = false; }
     }
 
-    private async Task IntroShareTitlesAsync()
+    internal async Task IntroShareTitlesAsync()
     {
         introBusy = true;
         try
@@ -147,13 +158,13 @@ public partial class Calendar
         finally { introBusy = false; }
     }
 
-    private async Task IntroChooseAsync()
+    internal async Task IntroChooseAsync()
     {
         await DismissIntroAsync();
         OpenSettings();
     }
 
-    private async Task DismissIntroAsync()
+    internal async Task DismissIntroAsync()
     {
         showIntro = false;
         try { using var _ = await Auth.SendAsync(HttpMethod.Put, "/api/calendar/settings", new { sharingIntroSeen = true }); } catch { }
@@ -161,7 +172,7 @@ public partial class Calendar
 
     // ── Ask to see details ──
 
-    private async Task AskForDetailsAsync(string nik, string name)
+    internal async Task AskForDetailsAsync(string nik, string name)
     {
         var res = await Auth.SendAsync(HttpMethod.Post, $"/api/calendar/people/{Uri.EscapeDataString(nik)}/ask");
         if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
@@ -171,7 +182,7 @@ public partial class Calendar
     }
 
     /// Why someone's block shows no title — shown in the Busy popover.
-    private static string WhyBusy(FeedItem po, string name) => po.Visibility switch
+    internal static string WhyBusy(FeedItem po, string name) => po.Visibility switch
     {
         "private" => $"{name} marked this event Private.",
         _ => $"{name} only shares when they're busy. Ask if you need to see what it is.",

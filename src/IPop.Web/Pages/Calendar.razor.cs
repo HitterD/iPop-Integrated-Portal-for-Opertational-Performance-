@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Net.Http.Json;
 using IPop.Web.Components;
+using IPop.Web.Components.Calendar;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -40,8 +41,8 @@ public partial class Calendar
     public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy);
     public record ExternalPerson(string Name, Guid? UserId, bool Booker, bool Me);
 
-    private sealed record SourceDef(string Key, string Label, string Icon);
-    private static readonly SourceDef[] Sources =
+    internal sealed record SourceDef(string Key, string Label, string Icon);
+    internal static readonly SourceDef[] Sources =
     [
         new("personal", "My events", "calendar"),
         new("meetings", "Meetings", "video"),
@@ -51,47 +52,49 @@ public partial class Calendar
         new("news", "News & Memos", "newspaper"),
         new("tickets", "Tickets", "life-buoy"),
         new("notes", "Notes to-dos", "square-check"),
-        new("idesk", "iDesk bookings", "video"),
+        new("idesk", "iDesk bookings", "headset"),
         new("holidays", "Holidays", "party-popper"),
     ];
-    private static readonly (string, string)[] Views = [("day", "Day"), ("week", "Week"), ("month", "Month"), ("agenda", "Agenda")];
-    private static readonly (string, string)[] RsvpOptions = [("accept", "Yes"), ("maybe", "Maybe"), ("decline", "No")];
+    internal static readonly (string, string)[] Views = [("day", "Day"), ("week", "Week"), ("month", "Month"), ("agenda", "Agenda")];
+    internal static readonly (string, string)[] RsvpOptions = [("accept", "Yes"), ("maybe", "Maybe"), ("decline", "No")];
     // Built on first use: a static initializer here would run before ReminderOptions below is set.
-    private static List<AppOption>? reminderSelect;
-    private static List<AppOption> ReminderSelect => reminderSelect ??= ReminderOptions.Select(r => new AppOption(r.Item1.ToString(), r.Item2)).ToList();
+    internal static List<AppOption>? reminderSelect;
+    internal static List<AppOption> ReminderSelect => reminderSelect ??= ReminderOptions.Select(r => new AppOption(r.Item1.ToString(), r.Item2)).ToList();
 
-    private List<AppOption> ChatGroupSelect =>
+    internal List<AppOption> ChatGroupSelect =>
         [new("", "None", "Just you, or invite people below", "user"),
          .. ChatSvc.GroupRooms.Select(r => new AppOption(r.Id.ToString(), r.Name ?? "Group", "Everyone in the group is invited", "message-circle"))];
 
-    private static readonly (int, string)[] ReminderOptions =
+    internal static readonly (int, string)[] ReminderOptions =
         [(0, "None"), (5, "5 minutes before"), (10, "10 minutes before"), (15, "15 minutes before"), (30, "30 minutes before"),
          (60, "1 hour before"), (120, "2 hours before"), (1440, "1 day before")];
-    private static readonly string[] WeekdayShort = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    private const double HourPx = 48;
-    private const string PrefsKey = "ipop.calendar.prefs";
+    internal string[] WeekdayShort => display.WeekdayShort;
+    internal const double HourPx = CalendarLayout.HourPx;
+    internal const string PrefsKey = "ipop.calendar.prefs";
 
-    private string view = "week";
-    private DateTime anchor = DateTime.Today;
-    private DateTime miniMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private List<FeedItem> items = [];
-    private HashSet<string> hidden = [];
-    private bool loadingFeed, loadError, scrollPending = true;
-    private DateTime loadedFrom, loadedTo;
-    private CancellationTokenSource? loadCts;
-    private System.Threading.Timer? nowTimer;
+    internal string view = "week";
+    /// Calendar settings › Display (working hours, week start, weekends, time format); see CalendarDisplay.
+    internal CalendarDisplay display = CalendarDisplay.Default;
+    internal DateTime anchor = DateTime.Today;
+    internal DateTime miniMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    internal List<FeedItem> items = [];
+    internal HashSet<string> hidden = [];
+    internal bool loadingFeed, loadError, scrollPending = true;
+    internal DateTime loadedFrom, loadedTo;
+    internal CancellationTokenSource? loadCts;
+    internal System.Threading.Timer? nowTimer;
 
     // Drawer state
-    private bool drawerOpen, editing, saving;
+    internal bool drawerOpen, editing, saving;
     // Exit animation: the drawer markup stays for DrawerExitMs after closing (micro-interactions #4).
-    private const int DrawerExitMs = 180;
-    private bool drawerClosing;
-    private CancellationTokenSource? drawerExitCts;
+    internal const int DrawerExitMs = 180;
+    internal bool drawerClosing;
+    internal CancellationTokenSource? drawerExitCts;
     // #10: the event just saved pops onto the grid once.
-    private Guid? justSavedId;
-    private EventDetail? detail;
-    private EventForm form = new();
-    private string? formError;
+    internal Guid? justSavedId;
+    internal EventDetail? detail;
+    internal EventForm form = new();
+    internal string? formError;
 
     protected override async Task OnInitializedAsync()
     {
@@ -114,15 +117,15 @@ public partial class Calendar
     }
 
     /// "Invite to meeting" from a person's calendar: the form opens on the main calendar.
-    private static (string Nik, string Name, DateTime? Start)? pendingInvite;
+    internal static (string Nik, string Name, DateTime? Start)? pendingInvite;
 
-    private string? lastPersonNik;
+    internal string? lastPersonNik;
 
     /// Clock for the meeting detail's countdown and Join window (the minute timer refreshes it).
-    private DateTime clockNow = DateTime.UtcNow;
+    internal DateTime clockNow = DateTime.UtcNow;
 
-    private string? lastCalendarAddress;
-    private string? mobilePersonAddress;
+    internal string? lastCalendarAddress;
+    internal string? mobilePersonAddress;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -150,10 +153,10 @@ public partial class Calendar
         await ApplyAddressQueryAsync();
     }
 
-    private bool initialized;
+    internal bool initialized;
 
     /// Opens whatever the address asks for: an event, a person to invite, or a prefilled new meeting.
-    private async Task ApplyAddressQueryAsync()
+    internal async Task ApplyAddressQueryAsync()
     {
         await OpenFromQueryAsync();
         if (!PersonMode && pendingInvite is { } pi)
@@ -177,10 +180,10 @@ public partial class Calendar
     // Someone created/moved/cancelled an event I own or attend. Re-fetch the loaded window
     // quietly (no spinner, no scroll reset); an open drawer keeps its state, and a read-only
     // drawer re-reads its event. Debounced so a burst triggers one reload.
-    private IDisposable? calendarSub;
-    private CancellationTokenSource? liveCts;
+    internal IDisposable? calendarSub;
+    internal CancellationTokenSource? liveCts;
 
-    private void OnCalendarChanged()
+    internal void OnCalendarChanged()
     {
         liveCts?.Cancel(); liveCts?.Dispose();
         var t = new CancellationTokenSource(); liveCts = t;
@@ -191,7 +194,7 @@ public partial class Calendar
         });
     }
 
-    private async Task LiveRefreshAsync()
+    internal async Task LiveRefreshAsync()
     {
         if (loadingFeed || items.Count == 0 && loadError) return;
         var from = loadedFrom; var to = loadedTo;
@@ -236,13 +239,35 @@ public partial class Calendar
                 StateHasChanged();
             }
         }
+        if (firstRender) { shortcutsRef = DotNetObjectReference.Create(this); await JS.InvokeVoidAsync("ipop.calendar.shortcuts", shortcutsRef); }
         if (scrollPending && view is "day" or "week" && !loadingFeed)
         {
             scrollPending = false;
-            // Start the hour grid at 07:00 so the working day is in view.
-            const int hour = 7;
-            await JS.InvokeVoidAsync("eval", $"(function(){{var el=document.getElementById('cal-grid-scroll');if(el)el.scrollTop={hour * HourPx};}})()");
+            // Start the hour grid 30 minutes before the working day (07:30 -> label 07:00 whole), or near "now" outside it.
+            var px = CalendarLayout.InitialScrollPx(display, VisibleDays().Contains(DateTime.Today), DateTime.Now);
+            await JS.InvokeVoidAsync("ipop.calendar.scrollGrid", "cal-grid-scroll", px);
         }
+    }
+
+    internal DotNetObjectReference<Calendar>? shortcutsRef;
+
+    /// Keyboard shortcuts (T today, ←/→ period, D/W/M/A view, N new event). Deliberately not shown anywhere in the UI.
+    [JSInvokable]
+    public async Task OnShortcut(string key)
+    {
+        if (drawerOpen || settingsOpen || scopeTcs is not null || Phone.IsPhone) return;
+        switch (key)
+        {
+            case "t": await GoToday(); break;
+            case "ArrowLeft": await ShiftAsync(-1); break;
+            case "ArrowRight": await ShiftAsync(1); break;
+            case "d": await SetViewAsync("day"); break;
+            case "w": await SetViewAsync("week"); break;
+            case "m": await SetViewAsync("month"); break;
+            case "a" when !PersonMode: await SetViewAsync("agenda"); break;
+            case "n" when CanCreate && !PersonMode: OpenCreate(DefaultStart()); break;
+        }
+        StateHasChanged();
     }
 
     public void Dispose()
@@ -250,6 +275,7 @@ public partial class Calendar
         Phone.Changed -= PhoneChanged;
         if (phoneChromeHidden) _ = JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false);
         nowTimer?.Dispose();
+        if (shortcutsRef is not null) { _ = JS.InvokeVoidAsync("ipop.calendar.shortcutsOff").AsTask().ContinueWith(_ => { }); shortcutsRef.Dispose(); }
         loadCts?.Cancel();
         loadCts?.Dispose();
         calendarSub?.Dispose();
@@ -261,33 +287,52 @@ public partial class Calendar
 
     // ── Preferences (view + hidden sources) in localStorage ──
 
-    private sealed class Prefs { public string? View { get; set; } public List<string>? Hidden { get; set; } public bool SideBySide { get; set; } }
+    internal sealed class Prefs { public string? View { get; set; } public List<string>? Hidden { get; set; } public bool SideBySide { get; set; } public bool? SourcesOpen { get; set; } }
 
-    private async Task LoadPrefsAsync()
+    internal async Task LoadPrefsAsync()
     {
         try
         {
+            await LoadDisplayAsync();
             var json = await Auth.GetUserSettingAsync(PrefsKey);
             if (string.IsNullOrEmpty(json)) return;
             var p = System.Text.Json.JsonSerializer.Deserialize<Prefs>(json);
             if (p?.View is "day" or "week" or "month" or "agenda") view = p.View;
             if (p?.Hidden is not null) hidden = p.Hidden.ToHashSet();
             sideBySide = p?.SideBySide ?? false;
+            sourcesOpen = p?.SourcesOpen ?? true;
         }
         catch { /* corrupt prefs: keep defaults */ }
     }
 
-    private async Task SavePrefsAsync()
+    internal async Task SavePrefsAsync()
     {
         try
         {
-            var json = System.Text.Json.JsonSerializer.Serialize(new Prefs { View = view, Hidden = hidden.ToList(), SideBySide = sideBySide });
+            var json = System.Text.Json.JsonSerializer.Serialize(new Prefs { View = view, Hidden = hidden.ToList(), SideBySide = sideBySide, SourcesOpen = sourcesOpen });
             await Auth.SetUserSettingAsync(PrefsKey, json);
         }
         catch { }
     }
 
-    private async Task ToggleSourceAsync(string key)
+    /// Settings › Display: read at start and again whenever the settings sheet reports a change.
+    /// Only once the user has saved a Display setting does its Default view replace the last-used view.
+    internal async Task LoadDisplayAsync(bool applyView = true)
+    {
+        var saved = CalendarDisplay.Parse(await Auth.GetUserSettingAsync(CalendarDisplay.Key));
+        display = saved ?? CalendarDisplay.Default;
+        if (saved?.DefaultView is { } v && applyView) view = v; // only a view the user chose replaces the last-used one
+    }
+
+    internal bool sourcesOpen = true;
+
+    internal async Task ToggleSourcesOpenAsync()
+    {
+        sourcesOpen = !sourcesOpen;
+        await SavePrefsAsync();
+    }
+
+    internal async Task ToggleSourceAsync(string key)
     {
         if (!hidden.Remove(key)) hidden.Add(key);
         await SavePrefsAsync();
@@ -295,9 +340,9 @@ public partial class Calendar
 
     // ── Ranges & navigation ──
 
-    private static DateTime StartOfWeek(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+    internal DateTime StartOfWeek(DateTime d) => display.StartOfWeek(d);
 
-    private (DateTime From, DateTime To) ViewRange() => Phone.IsPhone && !phoneGrid
+    internal (DateTime From, DateTime To) ViewRange() => Phone.IsPhone && !phoneGrid
         ? (StartOfWeek(anchor), StartOfWeek(anchor).AddDays(7))
         : view switch
     {
@@ -307,22 +352,25 @@ public partial class Calendar
         _ => (anchor, anchor.AddDays(30)),
     };
 
-    private IEnumerable<DateTime> VisibleDays()
+    internal IEnumerable<DateTime> VisibleDays()
     {
         var (from, to) = ViewRange();
-        for (var d = from; d < to; d = d.AddDays(1)) yield return d;
+        // "Show weekends" off only trims the Week grid; Day, Month and the phone strip keep every day.
+        var trim = !display.ShowWeekends && view == "week" && !(Phone.IsPhone && !phoneGrid);
+        for (var d = from; d < to; d = d.AddDays(1))
+            if (!trim || d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) yield return d;
     }
 
-    private static List<DateTime> MonthCells(DateTime month)
+    internal List<DateTime> MonthCells(DateTime month)
     {
         var first = new DateTime(month.Year, month.Month, 1);
         var start = StartOfWeek(first);
         return Enumerable.Range(0, 42).Select(i => start.AddDays(i)).ToList();
     }
 
-    private bool InRange(DateTime d) { var (f, t) = ViewRange(); return view != "agenda" && d >= f && d < t; }
+    internal bool InRange(DateTime d) { var (f, t) = ViewRange(); return view != "agenda" && d >= f && d < t; }
 
-    private string RangeLabel
+    internal string RangeLabel
     {
         get
         {
@@ -339,20 +387,20 @@ public partial class Calendar
         }
     }
 
-    private async Task ShiftAsync(int dir)
+    internal async Task ShiftAsync(int dir)
     {
         anchor = view switch
         {
             "day" => anchor.AddDays(dir),
             "week" => anchor.AddDays(7 * dir),
             "month" => new DateTime(anchor.Year, anchor.Month, 1).AddMonths(dir),
-            _ => anchor.AddDays(30 * dir),
+            _ => anchor.AddDays(7 * dir),
         };
         miniMonth = new(anchor.Year, anchor.Month, 1);
         await EnsureLoadedAsync();
     }
 
-    private async Task GoToday()
+    internal async Task GoToday()
     {
         anchor = DateTime.Today;
         miniMonth = new(anchor.Year, anchor.Month, 1);
@@ -360,7 +408,7 @@ public partial class Calendar
         await EnsureLoadedAsync();
     }
 
-    private async Task SetViewAsync(string v)
+    internal async Task SetViewAsync(string v)
     {
         view = v;
         scrollPending = true;
@@ -368,20 +416,20 @@ public partial class Calendar
         await EnsureLoadedAsync();
     }
 
-    private async Task PickDate(DateTime d)
+    internal async Task PickDate(DateTime d)
     {
         anchor = d;
         if (view == "month" && d.Month != miniMonth.Month) miniMonth = new(d.Year, d.Month, 1);
         await EnsureLoadedAsync();
     }
 
-    private async Task ShowAgendaAsync(DateTime d)
+    internal async Task ShowAgendaAsync(DateTime d)
     {
         anchor = d;
         await SetViewAsync("agenda");
     }
 
-    private async Task PickDayView(DateTime d)
+    internal async Task PickDayView(DateTime d)
     {
         anchor = d;
         await SetViewAsync("day");
@@ -391,7 +439,7 @@ public partial class Calendar
 
     /// Loads the visible range padded to whole months so the mini calendar dots and quick
     /// navigation reuse one fetch; refetches only when the view leaves the loaded window.
-    private async Task EnsureLoadedAsync()
+    internal async Task EnsureLoadedAsync()
     {
         var (from, to) = ViewRange();
         var miniFrom = MonthCells(miniMonth).First();
@@ -400,7 +448,7 @@ public partial class Calendar
         await LoadAsync();
     }
 
-    private async Task LoadAsync()
+    internal async Task LoadAsync()
     {
         var (from, to) = ViewRange();
         var windowFrom = new[] { from, MonthCells(miniMonth).First(), MonthCells(anchor).First() }.Min();
@@ -430,109 +478,80 @@ public partial class Calendar
     // ── Item queries ──
 
     /// On someone's calendar page my own items only show (faintly) when "Show my calendar too" is on.
-    private IEnumerable<FeedItem> Visible => PersonMode
+    internal IEnumerable<FeedItem> Visible => PersonMode
         ? (showMineBehind ? items.Where(i => i.Source is "personal" or "meetings" or "chat") : [])
         : items.Where(i => !hidden.Contains(i.Source));
 
-    private static bool IsAllDayLike(FeedItem i) => i.AllDay || (i.End - i.Start).TotalHours >= 24;
+    internal static bool IsAllDayLike(FeedItem i) => i.AllDay || (i.End - i.Start).TotalHours >= 24;
 
     /// withOthers adds the checked people's busy blocks (day/week/month grids only); col narrows to
     /// one person's column in Day "Side by side".
-    private IEnumerable<FeedItem> ItemsOn(DateTime day, bool withOthers = false, GridCol? col = null) =>
+    internal IEnumerable<FeedItem> ItemsOn(DateTime day, bool withOthers = false, GridCol? col = null) =>
         (withOthers ? Visible.Concat(OverlayItems) : Visible)
         .Where(i => InCol(col, i))
         .Where(i => i.Start < day.AddDays(1) && (i.End > day || (i.End == i.Start && i.Start.Date == day)))
         .OrderBy(i => IsAllDayLike(i) ? 0 : 1).ThenBy(i => i.Start).ThenBy(i => i.Title);
 
-    private IEnumerable<FeedItem> AllDayOn(DateTime day, GridCol? col = null) => ItemsOn(day, true, col).Where(IsAllDayLike);
+    internal IEnumerable<FeedItem> AllDayOn(DateTime day, GridCol? col = null) => ItemsOn(day, true, col).Where(IsAllDayLike);
 
-    private bool HasItems(DateTime day) => day >= loadedFrom && day < loadedTo && ItemsOn(day).Any();
+    internal bool HasItems(DateTime day) => day >= loadedFrom && day < loadedTo && ItemsOn(day).Any();
 
-    private List<FeedItem> UpcomingPending => items
+    internal List<FeedItem> UpcomingPending => items
         .Where(i => i.Rsvp == "pending" && i.End > DateTime.Now)
         .OrderBy(i => i.Start).Take(5).ToList();
 
-    /// Item is null for the "+N more" marker that stands in for columns beyond MaxCols.
-    private sealed record Placed(FeedItem? Item, double Top, double Height, int Col, int Cols, int Hidden = 0);
-    private const int MaxCols = 3;
+    internal int MaxCols => CalendarLayout.MaxCols(view);
 
-    /// Timed items for one day, clipped to the day, laid out in side-by-side columns per overlap cluster.
-    private List<Placed> LayoutDay(DateTime day, GridCol? gridCol = null)
-    {
-        var dayEnd = day.AddDays(1);
-        var timed = ItemsOn(day, true, gridCol).Where(i => !IsAllDayLike(i))
-            .Select(i => (Item: i, S: i.Start < day ? day : i.Start, E: i.End > dayEnd ? dayEnd : (i.End <= i.Start ? i.Start.AddMinutes(30) : i.End)))
-            .OrderBy(x => x.S).ThenByDescending(x => x.E).ToList();
-        var placed = new List<Placed>();
-        var cluster = new List<(FeedItem Item, DateTime S, DateTime E, int Col)>();
-        var clusterEnd = DateTime.MinValue;
+    /// Timed items for one day laid out in side-by-side columns (rules in CalendarLayout).
+    internal List<Placed> LayoutDay(DateTime day, GridCol? gridCol = null) =>
+        CalendarLayout.Place(ItemsOn(day, true, gridCol).Where(i => !IsAllDayLike(i)), day, MaxCols);
 
-        void Flush()
-        {
-            var cols = cluster.Count == 0 ? 1 : cluster.Max(c => c.Col) + 1;
-            var overflow = cols > MaxCols;
-            var shown = overflow ? MaxCols : cols;
-            foreach (var c in cluster)
-            {
-                if (overflow && c.Col >= MaxCols - 1) continue;
-                var top = (c.S - day).TotalHours * HourPx;
-                var height = Math.Max((c.E - c.S).TotalHours * HourPx, 20);
-                placed.Add(new Placed(c.Item, top, height - 2, c.Col, shown));
-            }
-            if (overflow)
-            {
-                // Too many parallel items to read: collapse the rest into one marker spanning the cluster.
-                var rest = cluster.Where(c => c.Col >= MaxCols - 1).ToList();
-                var s = rest.Min(c => c.S); var e = rest.Max(c => c.E);
-                placed.Add(new Placed(null, (s - day).TotalHours * HourPx, Math.Max((e - s).TotalHours * HourPx, 20) - 2, MaxCols - 1, shown, rest.Count));
-            }
-            cluster.Clear();
-        }
-
-        foreach (var x in timed)
-        {
-            if (cluster.Count > 0 && x.S >= clusterEnd) Flush();
-            var used = cluster.Where(c => c.E > x.S).Select(c => c.Col).ToHashSet();
-            var col = 0;
-            while (used.Contains(col)) col++;
-            cluster.Add((x.Item, x.S, x.E, col));
-            if (x.E > clusterEnd || cluster.Count == 1) clusterEnd = cluster.Max(c => c.E);
-        }
-        Flush();
-        return placed;
-    }
-
-    private IEnumerable<(DateTime Day, List<FeedItem> Items)> AgendaDays()
+    /// Agenda groups for 30 days from the anchor: followed calendars included, and today always has a row.
+    internal IEnumerable<(DateTime Day, List<FeedItem> Items)> AgendaDays()
     {
         for (var d = anchor; d < anchor.AddDays(30); d = d.AddDays(1))
         {
-            var list = ItemsOn(d).ToList();
-            if (list.Count > 0) yield return (d, list);
+            var list = ItemsOn(d, true).ToList();
+            if (list.Count > 0 || d == DateTime.Today) yield return (d, list);
         }
     }
 
+    /// Sources switched off in "Show on my calendar" (the Agenda empty state offers "Show all").
+    internal int HiddenSourceCount => PersonMode ? 0 : Sources.Count(s => hidden.Contains(s.Key));
+
+    internal async Task ShowAllSourcesAsync()
+    {
+        if (hidden.Count == 0) return;
+        hidden.Clear();
+        await SavePrefsAsync();
+    }
+
+    /// Does the range on screen hold today? Then "Today" has nothing to do (ghost).
+    internal bool TodayInRange { get { var (f, t) = ViewRange(); return DateTime.Today >= f && DateTime.Today < t; } }
+
     // ── Formatting ──
 
-    private static string Px(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + "px";
-    private static string Pct(int n, int of) => (100.0 * n / of).ToString("0.###", CultureInfo.InvariantCulture) + "%";
+    internal static string Px(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + "px";
+    internal static string Pct(int n, int of) => (100.0 * n / of).ToString("0.###", CultureInfo.InvariantCulture) + "%";
 
-    private static string TimeRange(FeedItem i) => i.End <= i.Start || i.Source is "mail" or "news"
-        ? i.Start.ToString("HH:mm")
-        : $"{i.Start:HH:mm} – {i.End:HH:mm}";
+    internal string TimeRange(FeedItem i) => i.End <= i.Start || i.Source is "mail" or "news"
+        ? display.Time(i.Start)
+        : $"{display.Time(i.Start)} – {display.Time(i.End)}";
 
-    private static string When(FeedItem i) => IsAllDayLike(i) ? i.Start.ToString("ddd d MMM") : i.Start.ToString("ddd d MMM, HH:mm");
+    internal string When(FeedItem i) => IsAllDayLike(i) ? i.Start.ToString("ddd d MMM") : $"{i.Start:ddd d MMM}, {display.Time(i.Start)}";
 
-    private static string Tooltip(FeedItem i) =>
-        $"{i.Title}\n{(IsAllDayLike(i) ? "All day" : TimeRange(i))} · {(i.OwnerNik is null ? SourceLabel(i.Source) : i.Subtitle)}{(i.Subtitle is null ? "" : $"\n{i.Subtitle}")}";
+    internal string Tooltip(FeedItem i) =>
+        $"{i.Title}\n{(IsAllDayLike(i) ? "All day" : TimeRange(i))} · {(i.OwnerNik is null ? SourceLabel(i.Source) : i.Subtitle)}{(i.Subtitle is null ? "" : $"\n{i.Subtitle}")}" +
+        (i.Rsvp == "decline" ? "\nDeclined" : i.Rsvp == "pending" ? "\nAwaiting your reply" : "");
 
-    private static string SourceLabel(string source) => Sources.FirstOrDefault(s => s.Key == source)?.Label ?? source;
+    internal static string SourceLabel(string source) => Sources.FirstOrDefault(s => s.Key == source)?.Label ?? source;
 
     /// Meeting items open the shared meeting detail (v3 §6); iDesk bookings keep their own panel.
-    private bool ShowsMeetingDetail => !editing && detail is { MeetingId: not null, External: null };
+    internal bool ShowsMeetingDetail => !editing && detail is { MeetingId: not null, External: null };
 
-    private bool SelectedItem(FeedItem i) => drawerOpen && detail is { } d && i.EventId == d.Id;
+    internal bool SelectedItem(FeedItem i) => drawerOpen && detail is { } d && i.EventId == d.Id;
 
-    private static string IconFor(FeedItem i) => IPop.Web.Components.Meetings.CalendarKinds.ItemIcon(i) ?? i.Kind switch
+    internal static string IconFor(FeedItem i) => IPop.Web.Components.Meetings.CalendarKinds.ItemIcon(i) ?? i.Kind switch
     {
         "meeting" => i.Source == "chat" ? "message-circle" : "video",
         "task" => "circle-check",
@@ -552,7 +571,7 @@ public partial class Calendar
         _ => "calendar",
     };
 
-    private static string DetailWhen(EventDetail d)
+    internal static string DetailWhen(EventDetail d)
     {
         if (d.AllDay)
         {
@@ -564,20 +583,20 @@ public partial class Calendar
         return s.Date == e.Date ? $"{s:dddd, d MMMM yyyy} · {s:HH:mm} – {e:HH:mm}" : $"{s:d MMM HH:mm} – {e:d MMM yyyy HH:mm}";
     }
 
-    private static string ReminderLabel(int minutes) => minutes switch
+    internal static string ReminderLabel(int minutes) => minutes switch
     {
         >= 1440 when minutes % 1440 == 0 => $"{minutes / 1440} day{(minutes == 1440 ? "" : "s")}",
         >= 60 when minutes % 60 == 0 => $"{minutes / 60} hour{(minutes == 60 ? "" : "s")}",
         _ => $"{minutes} minutes",
     };
 
-    private static string RsvpLabel(string r) => r switch { "accept" => "Going", "maybe" => "Maybe", "decline" => "Declined", _ => "Invited" };
+    internal static string RsvpLabel(string r) => r switch { "accept" => "Going", "maybe" => "Maybe", "decline" => "Declined", _ => "Invited" };
 
-    private string? MyRsvp => detail?.Attendees.FirstOrDefault(a => a.Nik == Auth.Me?.Nik)?.Rsvp;
+    internal string? MyRsvp => detail?.Attendees.FirstOrDefault(a => a.Nik == Auth.Me?.Nik)?.Rsvp;
 
     // ── Opening items ──
 
-    private async Task OpenItemAsync(FeedItem item, MouseEventArgs? e = null)
+    internal async Task OpenItemAsync(FeedItem item, MouseEventArgs? e = null)
     {
         if (item.OwnerNik is not null) { OpenPopover(item, e); return; }
         // Own/invited events open in the drawer; everything else deep-links into its module.
@@ -586,7 +605,7 @@ public partial class Calendar
     }
 
     /// iDesk entries keep their times and details from iDesk; only Normal/Private is the owner's choice.
-    private async Task ToggleExternalPrivacyAsync()
+    internal async Task ToggleExternalPrivacyAsync()
     {
         if (detail is not { External: not null } d) return;
         var next = d.Visibility == "private" ? "busy" : "private";
@@ -598,13 +617,13 @@ public partial class Calendar
         await LoadAsync();
     }
 
-    private static string Initials(string name)
+    internal static string Initials(string name)
     {
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length == 0 ? "?" : parts.Length == 1 ? parts[0][..1].ToUpperInvariant() : $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}";
     }
 
-    private async Task OpenEventAsync(Guid id)
+    internal async Task OpenEventAsync(Guid id)
     {
         CancelDrawerExit();
         drawerOpen = true; editing = false; detail = null; formError = null;
@@ -620,14 +639,14 @@ public partial class Calendar
         if (detail.MeetingId is { } mid) _ = Notifs.MarkReadByTargetAsync("meeting", mid);
     }
 
-    private void CloseDrawer()
+    internal void CloseDrawer()
     {
         if (!drawerOpen) { editing = false; detail = null; return; }
         drawerOpen = false;
         _ = PlayDrawerExitAsync();
     }
 
-    private async Task PlayDrawerExitAsync()
+    internal async Task PlayDrawerExitAsync()
     {
         drawerExitCts?.Cancel();
         var cts = drawerExitCts = new CancellationTokenSource();
@@ -640,11 +659,11 @@ public partial class Calendar
     }
 
     /// Opening (or re-opening mid-exit) cancels a pending exit.
-    private void CancelDrawerExit() { drawerExitCts?.Cancel(); drawerClosing = false; }
+    internal void CancelDrawerExit() { drawerExitCts?.Cancel(); drawerClosing = false; }
 
-    private string JustSaved(FeedItem i) => justSavedId is { } id && i.EventId == id ? "cal-evpop" : "";
+    internal string JustSaved(FeedItem i) => justSavedId is { } id && i.EventId == id ? "cal-evpop" : "";
 
-    private async Task PopSavedAsync(Guid id)
+    internal async Task PopSavedAsync(Guid id)
     {
         justSavedId = id;
         StateHasChanged();
@@ -652,7 +671,7 @@ public partial class Calendar
         if (justSavedId == id) { justSavedId = null; StateHasChanged(); }
     }
 
-    private async Task RsvpAsync(string response, string? onBehalfOf = null)
+    internal async Task RsvpAsync(string response, string? onBehalfOf = null)
     {
         if (detail?.MeetingId is not { } mid) return;
         var res = await Auth.SendAsync(HttpMethod.Post, $"/api/meetings/{mid}/rsvp", new { response, onBehalfOf });
@@ -661,7 +680,7 @@ public partial class Calendar
         await LoadAsync();
     }
 
-    private async Task DeleteAsync()
+    internal async Task DeleteAsync()
     {
         if (detail is null) return;
         var meeting = detail.MeetingId is not null;
@@ -686,7 +705,7 @@ public partial class Calendar
         await LoadAsync();
     }
 
-    private static async Task<string> ErrorAsync(HttpResponseMessage res)
+    internal static async Task<string> ErrorAsync(HttpResponseMessage res)
     {
         try
         {

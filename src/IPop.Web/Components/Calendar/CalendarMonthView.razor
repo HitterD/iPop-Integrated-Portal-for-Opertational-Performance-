@@ -1,0 +1,115 @@
+@using CalendarPage = IPop.Web.Pages.Calendar
+@using Microsoft.AspNetCore.Components.Web
+@using IPop.Web.Components.Meetings
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@* Month grid (#109 PR-2, mockup s8b): the number of chips follows the real cell height (calendar-ui.js reports it), "+N more"
+   opens a popover with that day's list and an "Open day" button, continued multi-day chips carry a chevron, a small + shows on hover. *@
+<div class="cal-month" id="cal-month" @ref="root">
+    @foreach (var dow in Host.WeekdayShort) { <div class="cal-month-dow">@dow</div> }
+    @foreach (var day in Host.MonthCells(Host.anchor))
+    {
+        var dd = day;
+        var dayItems = Host.ItemsOn(dd, true).ToList();
+        var shown = dayItems.Count > cap ? dayItems.Take(cap).ToList() : dayItems;
+        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
+            <button class="cal-month-num" @onclick="Host.CbAsync(() => Host.PickDayView(dd))" aria-label="Open @dd.ToString("d MMMM")" aria-current="@(dd == DateTime.Today ? "date" : null)">@dd.Day</button>
+            @if (Host.CanCreate && !Host.PersonMode)
+            {
+                <button type="button" class="cal-month-add" title="New event" aria-label="New event on @dd.ToString("d MMMM")" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)))" @ondblclick:stopPropagation="true"><i data-lucide="plus"></i></button>
+            }
+            @foreach (var item in shown)
+            {
+                <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @Host.OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
+                        title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
+                    @if (item.Start.Date < dd) { <i data-lucide="chevron-left" class="cal-cont" aria-label="Continued"></i> }
+                    @if (CalendarKinds.ItemIcon(item) is { } mi) { <i data-lucide="@mi"></i> }
+                    @if (!CalendarPage.IsAllDayLike(item) && item.Start.Date == dd) { <span class="cal-chip-time">@Host.display.Time(item.Start)</span> }
+                    <span>@item.Title</span>
+                    @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }
+                    @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
+                </button>
+            }
+            @if (dayItems.Count > shown.Count)
+            {
+                <button class="cal-more" @onclick="e => OpenMore(dd, e)" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">+@(dayItems.Count - shown.Count) more</button>
+            }
+        </div>
+    }
+</div>
+
+@if (moreDay is { } md)
+{
+    var list = Host.ItemsOn(md, true).ToList();
+    <OverlayHook OnClose="CloseMore" />
+    <div class="cal-pop-backdrop" @onclick="CloseMore"></div>
+    <div class="cal-pop cal-morepop" style="--px:@CalendarPage.Px(moreX);--py:@CalendarPage.Px(moreY)" role="dialog" aria-label="Events on @md.ToString("dddd d MMMM")">
+        <header class="cal-morepop-h"><b>@md.ToString("dddd d MMMM")</b><small>@list.Count events</small>
+            <button type="button" class="cal-icon sm" title="Close" aria-label="Close" @onclick="CloseMore"><i data-lucide="x"></i></button></header>
+        <div class="cal-morepop-list">
+            @foreach (var item in list)
+            {
+                var it = item;
+                <button type="button" class="cal-morepop-item src-@it.Source @CalendarKinds.ItemClass(it) @Host.OtherClass(it) @(it.Rsvp == "decline" ? "declined" : "")" @onclick="e => OpenFromMore(it, e)">
+                    <span class="cal-morepop-t">@(CalendarPage.IsAllDayLike(it) ? "All day" : Host.display.Time(it.Start))</span>
+                    <span class="cal-morepop-bar"></span>
+                    <span class="cal-morepop-n">@it.Title</span>
+                    @if (it.Rsvp == "pending") { <span class="cal-badge">Reply</span> }
+                </button>
+            }
+        </div>
+        <button type="button" class="cal-btn cal-morepop-open" @onclick="() => OpenDay(md)"><i data-lucide="calendar-days"></i> Open day</button>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public CalendarPage Host { get; set; } = default!;
+    private ElementReference root;
+    private DotNetObjectReference<CalendarMonthView>? self;
+    private int cap = 3;
+    private DateTime? moreDay;
+    private double moreX, moreY;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("ipop.calendar.observeMonth", root, self);
+        }
+        await JS.InvokeVoidAsync("ipop.icons"); // chips that appear after a resize (CellHeight) need their icons too
+    }
+
+    /// calendar-ui.js: a Month cell is this tall now (window resize, sidebar, view switch).
+    [JSInvokable]
+    public void CellHeight(double px)
+    {
+        var next = CalendarLayout.MonthChipCap(px);
+        if (next == cap) return;
+        cap = next;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OpenMore(DateTime day, MouseEventArgs e) { moreDay = day; moreX = e.ClientX; moreY = e.ClientY; }
+    private void CloseMore() => moreDay = null;
+
+    private async Task OpenFromMore(CalendarPage.FeedItem item, MouseEventArgs e)
+    {
+        moreDay = null;
+        await Host.CbAsync<MouseEventArgs>(x => Host.OpenItemAsync(item, x)).InvokeAsync(e);
+    }
+
+    private async Task OpenDay(DateTime day)
+    {
+        moreDay = null;
+        await Host.CbAsync(() => Host.PickDayView(day)).InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipop.calendar.observeMonthOff", root); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        self?.Dispose();
+    }
+}

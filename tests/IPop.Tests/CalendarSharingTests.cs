@@ -155,6 +155,24 @@ public class CalendarSharingTests
     }
 
     [Fact]
+    public async Task All_followers_lists_granted_ones_with_their_level_while_the_intro_list_stays_unchanged()
+    {
+        using var t = new TestDb();
+        var owner = t.AddUser("S1"); var a = t.AddUser("S2"); var b = t.AddUser("S3"); t.AddUser("S4");
+        await AddOtherAsync(t.Db, a.Id, "S1", default);
+        await AddOtherAsync(t.Db, b.Id, "S1", default);
+        await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S3", DelegateLevel.View, owner.Id, default);
+        var all = await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, owner.Id, default);
+        Assert.Equal(["S2", "S3"], all.Select(f => f.Nik));
+        Assert.Null(all.Single(f => f.Nik == "S2").Level);
+        Assert.Equal(DelegateLevel.View, all.Single(f => f.Nik == "S3").Level);
+        // the one-time card still offers only the follower without access
+        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default)).Select(f => f.Nik));
+        // only the caller's own followers
+        Assert.Empty(await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, a.Id, default));
+    }
+
+    [Fact]
     public async Task Invitees_see_the_meeting_whatever_its_visibility()
     {
         using var t = new TestDb();

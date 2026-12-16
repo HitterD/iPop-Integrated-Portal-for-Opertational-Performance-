@@ -1,0 +1,44 @@
+@* Phone (#109 K6): tapping the month title in the week strip opens this "Go to date" sheet, so jumping to another month
+   no longer goes through Options › Month view. Content of a BottomSheet; the page owns the sheet and the loading. *@
+<div class="m-cal-picker">
+    <div class="m-cal-picker-head">
+        <button type="button" class="m-cal-picker-month" @onclick="() => OnToday.InvokeAsync()">Today</button>
+        <b>@Month.ToString("MMMM yyyy")</b>
+        <span>
+            <button type="button" aria-label="Previous month" @onclick="() => OnMonth.InvokeAsync(-1)"><i data-lucide="chevron-left"></i></button>
+            <button type="button" aria-label="Next month" @onclick="() => OnMonth.InvokeAsync(1)"><i data-lucide="chevron-right"></i></button>
+        </span>
+    </div>
+    <div class="m-cal-picker-grid">
+        @foreach (var d in Dow) { <span class="dow">@d</span> }
+        @foreach (var day in Cells)
+        {
+            var dd = day;
+            <button type="button" class="m-cal-picker-day @(dd.Month != Month.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "") @(InWeek(dd) ? "in-week" : "") @(dd == Anchor.Date ? "sel" : "")"
+                    aria-label="@dd.ToString("dddd d MMMM yyyy")" aria-current="@(dd == DateTime.Today ? "date" : null)" @onclick="() => OnPick.InvokeAsync(dd)">
+                @dd.Day@if (HasItems(dd)) { <span class="dot" aria-hidden="true"></span> }
+            </button>
+        }
+    </div>
+</div>
+@code {
+    [Parameter] public DateTime Month { get; set; } = DateTime.Today;
+    [Parameter] public DateTime Anchor { get; set; } = DateTime.Today;
+    [Parameter] public bool WeekStartsSunday { get; set; }
+    [Parameter] public Func<DateTime, bool> HasItems { get; set; } = _ => false;
+    [Parameter] public EventCallback<int> OnMonth { get; set; }
+    [Parameter] public EventCallback OnToday { get; set; }
+    [Parameter] public EventCallback<DateTime> OnPick { get; set; }
+    private string[] Dow => WeekStartsSunday ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    private IEnumerable<DateTime> Cells
+    {
+        get
+        {
+            var first = new DateTime(Month.Year, Month.Month, 1);
+            var start = first.AddDays(-(((int)first.DayOfWeek - (WeekStartsSunday ? 0 : 1) + 7) % 7));
+            return Enumerable.Range(0, 42).Select(i => start.AddDays(i));
+        }
+    }
+    private bool InWeek(DateTime d) => d >= WeekStart(Anchor) && d < WeekStart(Anchor).AddDays(7);
+    private DateTime WeekStart(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek - (WeekStartsSunday ? 0 : 1) + 7) % 7));
+}

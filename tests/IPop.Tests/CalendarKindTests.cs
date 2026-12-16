@@ -163,19 +163,24 @@ public class CalendarKindTests
     }
 
     [Fact]
-    public void Legend_lists_the_three_meeting_kinds_with_room_swatches()
+    public void Legend_lists_the_event_types_with_room_swatches_and_a_key()
     {
         using var ctx = Context(new Api());
         var cut = ctx.Render<CalendarMeetingLegend>();
-        Assert.Equal("Meetings", cut.Find(".cal-lg-t").TextContent.Trim());
+        // #109 S5: "Event types" (not "Meetings", which is also a source), Event first, plus a Key line.
+        Assert.Equal("Event types", cut.Find(".cal-lg-t").TextContent.Trim());
         var rows = cut.FindAll(".cal-lg-row");
-        Assert.Equal(3, rows.Count);
-        Assert.Contains("Meeting room", rows[0].TextContent);
-        Assert.Contains("Colour of the room", rows[0].TextContent);
-        Assert.Equal(["r-robusta", "r-arabika", "r-kalosi", "r-kapal-api", "r-toraja"], rows[0].QuerySelectorAll(".cal-lg-sws i").Select(i => i.ClassName).ToArray());
-        Assert.Contains("Voice call", rows[1].TextContent); Assert.Contains("Audio only", rows[1].TextContent);
-        Assert.Contains("k-voice", rows[1].ClassList);
-        Assert.Contains("In person", rows[2].TextContent); Assert.Contains("Place, no call link", rows[2].TextContent);
+        Assert.Equal(4, rows.Count);
+        Assert.Contains("Event", rows[0].TextContent); Assert.Contains("Just a time on the calendar", rows[0].TextContent);
+        Assert.Contains("k-event", rows[0].ClassList);
+        Assert.Contains("Meeting room", rows[1].TextContent);
+        Assert.Contains("Colour of the room", rows[1].TextContent);
+        Assert.Equal(["r-robusta", "r-arabika", "r-kalosi", "r-kapal-api", "r-toraja"], rows[1].QuerySelectorAll(".cal-lg-sws i").Select(i => i.ClassName).ToArray());
+        Assert.Contains("Voice call", rows[2].TextContent); Assert.Contains("Audio only", rows[2].TextContent);
+        Assert.Contains("k-voice", rows[2].ClassList);
+        Assert.Contains("In person", rows[3].TextContent); Assert.Contains("Place, no call link", rows[3].TextContent);
+        var key = cut.Find(".cal-lg-key").TextContent;
+        Assert.Contains("Awaiting your reply", key); Assert.Contains("Tentative", key); Assert.Contains("Busy", key);
     }
 
     // ---------------------------------------------------------------- busy popover

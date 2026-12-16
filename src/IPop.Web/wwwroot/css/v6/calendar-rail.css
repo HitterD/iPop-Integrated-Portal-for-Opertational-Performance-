@@ -1,0 +1,63 @@
+/* #109 PR-2 — Calendar rail: mini calendar, CALENDARS + find, Event types key, collapsible "Show on my calendar", unique source colours (K5).
+   Loaded after calendar.css (which is left untouched); mobile/calendar.css comes later and still wins on phones. */
+
+/* K5: Tickets, Notes to-dos and Holidays get their own hue (they used to repeat My events, Meetings and Projects). */
+.src-tickets { --src: #d6336c; }
+.src-notes { --src: #0ca678; }
+.src-holidays { --src: #f08c00; }
+:root[data-theme="dark"] .src-tickets { --src: #f783ac; }
+:root[data-theme="dark"] .src-notes { --src: #38d9a9; }
+:root[data-theme="dark"] .src-holidays { --src: #ffc04d; }
+
+/* Mini calendar (S4) */
+.cal-mini-title { flex: 1; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.cal-mini-title:hover { background: var(--fill); }
+.cal-mini-grid { gap: 1px 0; }
+.cal-mini-day { border-radius: 9px; }
+.cal-mini-day.out { opacity: .75; }
+.cal-mini-day.in-range { border-radius: 0; }
+.cal-mini-day.in-range.band-start { border-radius: 9px 0 0 9px; }
+.cal-mini-day.in-range.band-end { border-radius: 0 9px 9px 0; }
+.cal-mini-day.in-range.band-start.band-end { border-radius: 9px; }
+.cal-mini-day.today:not(.sel) { font-weight: 700; color: var(--accent); }
+.cal-mini-day.today:not(.sel)::before { content: ""; position: absolute; inset: 1px 3px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--accent); pointer-events: none; }
+.cal-mini-day.sel { border-radius: 9px; }
+.cal-mini-dots { position: absolute; left: 0; right: 0; bottom: 2px; display: flex; justify-content: center; gap: 2px; pointer-events: none; }
+.cal-mini-dots .cal-mini-dot { position: static; margin: 0; width: 5px; height: 5px; opacity: 1; background: var(--accent); }
+.cal-mini-day.in-range .cal-mini-dot { background: var(--accent-ink, var(--accent)); }
+.cal-mini-day.sel .cal-mini-dot { background: #fff; }
+
+/* CALENDARS (K1, K2) */
+.cal-find { position: relative; display: grid; gap: 6px; margin: 0 0 4px; }
+.cal-find .member-picker-input input { height: 34px; font-size: 13px; }
+.cal-find-card { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 6px 9px; align-items: center; padding: 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-soft); box-shadow: 0 8px 22px -10px rgba(0,0,0,.25); }
+.cal-find-t { display: grid; min-width: 0; }
+.cal-find-t b { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-find-t small { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-find-acts { grid-column: 1 / -1; display: flex; gap: 6px; }
+.cal-find-acts .cal-btn { flex: 1; justify-content: center; height: 30px; }
+.cal-others-hint { margin: 2px 8px 4px; font-size: 12px; color: var(--ink-3); line-height: 1.4; }
+
+/* Event types + Key (S5) */
+.cal-lg-key { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 6px 0; font-size: 11px; color: var(--ink-3); }
+.cal-lg-key span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 16px; height: 10px; border-radius: 3px; flex: none; }
+.sw.pending { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 38%, transparent) 0 3px, transparent 3px 6px); box-shadow: inset 0 0 0 1px var(--line); }
+.sw.tentative { outline: 1.5px dashed var(--ink-3); outline-offset: -1.5px; }
+.sw.busy { background: repeating-linear-gradient(135deg, #8e8e93 0 3px, color-mix(in srgb, #8e8e93 30%, transparent) 3px 6px); }
+.sw.mine { background: var(--fill); opacity: .7; box-shadow: inset 0 0 0 1px var(--line); }
+
+/* SHOW ON MY CALENDAR (S3): collapsible, counts of the visible range only */
+.cal-src-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cal-src-toggle { flex: 1; display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; text-align: left; }
+.cal-src-toggle svg.lucide { width: 12px !important; height: 12px !important; }
+.cal-src-all { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11.5px; font-weight: 600; text-transform: none; letter-spacing: 0; cursor: pointer; }
+.cal-source.off { opacity: .62; }
+.cal-source.off .cal-source-name { color: var(--ink-3); }
+.cal-source-count.hidden-tag { font-size: 11px; }
+.cal-check, .cal-check svg.lucide { transition: none; }
+
+/* Key swatches reused by the person page legend */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .cal-rail.m-open .cal-rail-title.cal-src-head { display: flex; }
+}
