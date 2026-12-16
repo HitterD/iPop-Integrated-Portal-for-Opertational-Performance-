@@ -43,11 +43,13 @@ const visibleBars = (page) => page.evaluate(() => [...document.querySelectorAll(
   .filter(t => { const c = getComputedStyle(t); return c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0.05; })
   .map(t => t.closest('.msg').dataset.msgId));
 const barOpacity = (page, id) => page.evaluate(i => { const c = getComputedStyle(document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`)); return c.visibility === 'hidden' || c.display === 'none' ? 0 : +c.opacity; }, id);
+// The fade-in is 120ms. 1s is ~8x that, so a loaded runner passes, but a slowed-down fade-in (e.g. 2s) still turns the suite red.
+const FADE_IN_LIMIT_MS = 1000;
 /** Waits until the bar is fully open (the 120ms fade-in is over). Asserting "never drops" while it is still fading in reads a rising opacity as a drop. */
 const fullyOpen = (page, id) => page.waitForFunction(i => {
   const bar = document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`), c = getComputedStyle(bar);
   return c.visibility === 'visible' && +c.opacity === 1 && !bar.getAnimations().some(a => a.playState === 'running');
-}, id, { timeout: 5000 });
+}, id, { timeout: FADE_IN_LIMIT_MS, polling: 20 });
 const tipOn = (page) => page.evaluate(() => { const t = document.querySelector('.mi-tip-host'); return t && t.classList.contains('on') ? { text: t.textContent, r: t.getBoundingClientRect().toJSON() } : null; });
 const hit = (page, p) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.act-btn')?.getAttribute('aria-label') || null, p);
 
@@ -94,7 +96,7 @@ async function travel(page, a, b, steps, each) {
           const b = await box(page, bubble(id)); const from = mid(b);
           await page.mouse.move(from.x, from.y, { steps: 4 });
           // No fixed sleep: wait for the end of the fade-in, then the walk starts from a bar that is fully open.
-          await fullyOpen(page, id).catch(() => { throw new Error(`${what}: toolbar not fully open after hover (${JSON.stringify(b)})`); });
+          await fullyOpen(page, id).catch(() => { throw new Error(`${what}: toolbar not fully open ${FADE_IN_LIMIT_MS}ms after hover, the fade-in should take 120ms (${JSON.stringify(b)})`); });
           assert.deepEqual(await visibleBars(page), [id], `${what}: toolbar not shown on hover (${JSON.stringify(b)})`);
           const target = mid(await box(page, replyBtn(id)));
           // 40 events over the whole path, ~1.5px apart: the 5/6px gap is crossed by at least three of them.
