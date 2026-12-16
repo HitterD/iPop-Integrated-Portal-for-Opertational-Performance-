@@ -27,6 +27,32 @@ cd android\native
 - Gradle 8.11.1 (wrapper), AGP 8.9.1, Kotlin 2.1.21, compileSdk 36, targetSdk 35, minSdk 26.
   No AppCompat / Material / Compose: framework `Activity` + programmatic views.
 
+## Publish & channels
+
+The app's self-update trusts a **signed manifest**, not the server. Two PowerShell 7 scripts in this folder (tests:
+`tests/android-publish.Tests.ps1`); neither touches the NAS, the cluster or prod, they only fill a stage folder.
+
+1. **Key (once, owner, separate machine/account from the APK keystore).**
+   `.\keygen-manifest-key.ps1 -OutDir D:\secure\ipop-manifest-key` makes an ECDSA P-256 pair. The private key is an encrypted
+   PKCS#8 PEM (your passphrase, prompted), readable by that user only, and is never printed. Only the public key is printed and
+   written as `update_pub.der` (X.509 SPKI): commit that file to `app/src/main/res/raw/` in the app PR. The script refuses a
+   folder inside any git checkout. Never put the private key, passphrase or keystore secret in the repo, the PVC, CI or a build machine.
+2. **Pilot.** Build `assembleRelease`, then (cert = the SHA-256 in *Build* above, also via env `IPOP_ANDROID_CERT_SHA256`):
+   `.\publish-android.ps1 -ApkPath app\build\outputs\apk\release\app-release.apk -KeyPath D:\secure\ipop-manifest-key\manifest-signing.key.pem -ExpectedCertSha256 d13ea89e...d111 -Notes 'What changed' [-Mandatory] [-MinSupported <code>]`
+   It checks the APK certificate (`apksigner`), reads package/versionCode/versionName (`aapt2`), hashes the file, signs the
+   canonical payload (SHA256withECDSA, DER, base64), writes `ipop-<code>.apk` (immutable, never overwritten with different bytes) and
+   then `release.json` last (tmp file + atomic rename, under a lock). The versionCode must be higher than everything published.
+   Only the **pilot** entry changes. Add `-WhatIf` to validate and sign without writing. `-OutDir` defaults to `C:/ipop-ops/android`.
+3. **Promote (owner's decision).** `.\publish-android.ps1 -Release -KeyPath ...` re-verifies the pilot signature, APK hash and
+   certificate, copies the pilot manifest to stable with `channel=stable` and a fresh signature, clears the pilot, and updates
+   `latest.json` + `ipop.apk` (what apps <= 2.1.0 read). The first release has no stable yet: bootstrap with `-Channel stable`
+   (same as a direct, no-pilot release afterwards).
+4. **Go live.** Copy the stage folder to the PVC `/data/android` (separate, manual step; copy `release.json` last).
+5. **Rotation.** Ship an app that carries the new public key as `update_pub_next.der` (max two keys), then sign with the new key.
+   Manifests expire (`-ExpiresInDays`, default 365): publish again before that.
+6. **Backup.** Keep `ipop-release.keystore` (+ its secret) and the manifest private key (+ passphrase) as separate offline,
+   encrypted copies. Losing the keystore means no in-place update ever again (users would have to uninstall and lose data).
+
 ## Server endpoints the app calls
 
 All on `https://ipop.santos.co.id`.
