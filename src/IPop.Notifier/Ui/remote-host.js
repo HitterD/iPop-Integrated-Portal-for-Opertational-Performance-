@@ -53,6 +53,8 @@
 
   R.onData = (m, topic, p) => {
     if (topic !== 'chat' && !fromHelper(p)) return drop(topic, p);
+    // Chat from someone else in the room (a second ICT watching) shows who wrote it.
+    if (topic === 'chat' && !fromHelper(p)) m = Object.assign({}, m, { from: (p && (p.name || p.identity)) || 'ICT' });
     if (topic === 'xfer') return xfer.onPeer(m);
     post({ type: 'data', topic, msg: m });
   };
@@ -60,7 +62,10 @@
   R.onDisconnected = reason => post({ type: 'disconnected', reason: String(reason ?? '') });
   R.onReconnecting = on => post({ type: 'reconnecting', on });
   // Files from ICT: streamed to the app in batches; it writes them to disk and enforces the limit again.
-  const refuse = (reader, from, what) => { drop(what, from); try { reader.cancel && reader.cancel(); } catch { } };
+  // A refused stream is read to the end and thrown away chunk by chunk: LiveKit's ByteStreamReader has no cancel(),
+  // and a stream nobody reads keeps every chunk it receives in the page's memory.
+  const discard = async reader => { try { for await (const chunk of reader) { void chunk; } } catch { } };
+  const refuse = (reader, from, what) => { drop(what, from); return discard(reader); };
   const receive = topic => (reader, from) => fromHelper(from) ? xfer.receive(reader, { max: R.maxFileBytes || 0, topic, from: from?.identity || '' }) : refuse(reader, from, topic);
   R.onFile = receive('file');
   R.onClipFile = receive('clip-file');

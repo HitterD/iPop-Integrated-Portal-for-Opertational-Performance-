@@ -45,17 +45,28 @@ function hostPage() {
   assert.equal(h.received.length, 0);
   assert.ok(h.posts.some(p => p.type === "log" && /dropped in from helper:2222/.test(p.text)), "logged once");
 
-  h.R.onData({ text: "hello" }, "chat", { identity: other });
+  h.R.onData({ text: "hello" }, "chat", { identity: other, name: "Second ICT" });
   assert.deepEqual(data(), ["in", "ctl", "chat"], "chat from another ICT in the room still shows");
+  assert.equal(h.posts.filter(p => p.type === "data").at(-1).msg.from, "Second ICT", "…with who wrote it");
+  h.R.onData({ text: "hi" }, "chat", { identity: me, name: "Helper" });
+  assert.equal(h.posts.filter(p => p.type === "data").at(-1).msg.from, undefined, "the session's helper needs no label");
 
-  // Files and clipboard byte streams.
-  let cancel = 0;
-  const reader = { cancel: () => { cancel++; }, info: { mimeType: "text/plain" } };
-  h.R.onFile(reader, { identity: other });
-  h.R.onClipFile(reader, { identity: other });
-  await h.R.onClipData(reader, { identity: other });
-  assert.equal(cancel, 3, "streams from anyone else are cancelled");
+  // Files and clipboard byte streams. Like LiveKit's ByteStreamReader: async-iterable, withAbortSignal, readAll — and NO
+  // cancel(). A refused stream must be read to the end (chunks thrown away), or it piles up in the page's memory.
+  const stream = (n = 5) => {
+    const r = { info: { mimeType: "text/plain" }, read: 0,
+      withAbortSignal() { return this; }, async readAll() { return new Uint8Array(0); },
+      async *[Symbol.asyncIterator]() { for (let i = 0; i < n; i++) { r.read++; yield new Uint8Array(1024); } } };
+    return r;
+  };
+  const refused = [stream(), stream(), stream()];
+  await h.R.onFile(refused[0], { identity: other });
+  await h.R.onClipFile(refused[1], { identity: other });
+  await h.R.onClipData(refused[2], { identity: other });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(refused.map(r => r.read), [5, 5, 5], "streams from anyone else are drained and dropped");
   assert.equal(h.received.length, 0);
+  const reader = stream();
   h.R.onFile(reader, { identity: me });
   assert.deepEqual(h.received, [["file", me]]);
   await h.R.onClipData(reader, { identity: me });
@@ -72,6 +83,9 @@ function hostPage() {
   old.R.onData({ t: "m" }, "in", { identity: other });
   old.R.onData({ t: "m" }, "in", { identity: "host:x" });
   assert.deepEqual(old.posts.filter(p => p.type === "data").map(p => p.topic), ["in"]);
+
+  assert.match(read("Remote/RemoteHost.Data.cs"), /type = "chat", text = [^;]*from = msg\["from"\]/);
+  assert.match(read("Ui/remote-help.js"), /addMsg\(m\.text, false, m\.from\)/);
 
   // ── no remote entry point without canRemote (server-computed in /api/notifier/me) ──
   const app = read("Windows/NotifierApp.cs");

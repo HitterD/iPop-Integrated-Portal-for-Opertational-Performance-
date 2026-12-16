@@ -93,6 +93,20 @@ public class RemoteAuthorizationTests
         Assert.Equal(HttpStatusCode.OK, (await w.Host.Send(HttpMethod.Get, "/api/notifier/devices", w.Ict.Nik)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/notifier/remote/book")]
+    [InlineData("PUT", "/api/notifier/remote/machines/{m}/favourite")]
+    [InlineData("GET", "/api/notifier/remote/history")]
+    [InlineData("POST", "/api/notifier/remote/sessions")]
+    public async Task An_ICT_person_an_Administrator_blocked_is_refused_the_PC_book_too(string method, string path)
+    {
+        await using var w = await SeedAsync();
+        Assert.NotEqual(HttpStatusCode.Forbidden, (await w.Host.Send(new HttpMethod(method), Fill(path, w), w.Ict.Nik, body: BodyFor(path))).StatusCode);
+        w.T.Db.RemoteHelperBlocks.Add(new RemoteHelperBlock { UserId = w.Ict.Id, SetById = w.Ict.Id, CreatedAt = DateTime.UtcNow });
+        await w.T.Db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await w.Host.Send(new HttpMethod(method), Fill(path, w), w.Ict.Nik, body: BodyFor(path))).StatusCode);
+    }
+
     [Fact]
     public async Task Me_says_a_regular_user_has_no_remote_tools()
     {
