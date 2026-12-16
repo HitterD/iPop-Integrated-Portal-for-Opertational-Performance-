@@ -18,7 +18,8 @@ namespace IPop.Api.Endpoints;
 /// Now it asks for a short-lived signed URL (access is checked with its token, the NAS credential is the person's own) and
 /// the browser's own download manager or viewer reads <c>/api/files/get/{ticket}/{name}</c> directly, the same pattern as
 /// <c>/api/media/view-ticket</c>. Kinds: <c>download</c> (attachment, any file), <c>inline</c> (pictures and PDF shown in
-/// place) and <c>preview</c> (Word/PowerPoint as PDF, from the same converted-and-cached file <see cref="FilePreviewEndpoint"/> serves).
+/// place), <c>preview</c> (Word/PowerPoint as PDF, from the same converted-and-cached file <see cref="FilePreviewEndpoint"/> serves)
+/// and <c>thumb</c> (the preview pane's first page of a picture, PDF or workbook; no audit row, see below).
 /// </summary>
 public static class FileTicketEndpoints
 {
@@ -46,13 +47,14 @@ public static class FileTicketEndpoints
             var path = req.Path.Trim();
             var name = System.IO.Path.GetFileName(path.TrimEnd('/'));
             if (name.Length == 0) return Results.BadRequest(new { code = "path_required" });
-            var kind = (req.Kind ?? "download").ToLowerInvariant() switch { "download" => 'd', "inline" => 'i', "preview" => 'p', _ => '\0' };
+            var kind = (req.Kind ?? "download").ToLowerInvariant() switch { "download" => 'd', "inline" => 'i', "preview" => 'p', "thumb" => 't', _ => '\0' };
             if (kind == '\0') return Results.BadRequest(new { code = "invalid_kind" });
 
             var mime = kind switch
             {
                 'd' => "application/octet-stream",
                 'i' => InlineMime(name),
+                't' => ThumbMime(name),
                 _ => IsConvertible(name) ? "application/pdf" : null,
             };
             if (mime is null)
@@ -68,7 +70,10 @@ public static class FileTicketEndpoints
                 await ok.FileStream.DisposeAsync();
             }
 
-            await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
+            // 't' is the preview pane's first page of a picture, PDF or workbook, drawn because a row was selected: a glance like the
+            // listing itself, not an open, so it writes no audit row (PR #39 review). Quick Look and downloads still do.
+            if (kind != 't')
+                await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
             var ticket = Protect(dp, grant);
             return Results.Ok(new TicketResponse($"/api/files/get/{ticket}/{Uri.EscapeDataString(SafeName(kind == 'p' ? PdfName(name) : name))}",
                 mime, DateTime.UtcNow.Add(Lifetime)));
@@ -122,12 +127,12 @@ public static class FileTicketEndpoints
             }
 
             var fileName = System.IO.Path.GetFileName(grant.Path.TrimEnd('/'));
-            var mime = grant.Kind switch { 'd' => "application/octet-stream", 'i' => InlineMime(fileName) ?? "application/octet-stream", _ => "application/pdf" };
+            var mime = grant.Kind switch { 'd' => "application/octet-stream", 'i' => InlineMime(fileName) ?? "application/octet-stream", 't' => ThumbMime(fileName) ?? "application/octet-stream", _ => "application/pdf" };
             var h = http.Response.Headers;
             h["X-Content-Type-Options"] = "nosniff";
             h["Referrer-Policy"] = "no-referrer";
             // Pictures and PDFs only ever run inside the browser's own viewer; nothing from a file may run as page script.
-            if (grant.Kind == 'i' && mime != "application/pdf") h["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+            if (grant.Kind is 'i' or 't' && mime != "application/pdf") h["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
             h.ContentDisposition = Disposition(grant.Kind == 'd' ? "attachment" : "inline", grant.Kind == 'p' ? PdfName(fileName) : fileName);
             if (FileHttpCache.NotModified(http, grant.Mtime, grant.Size)) return Results.StatusCode(StatusCodes.Status304NotModified);
 
@@ -187,6 +192,11 @@ public static class FileTicketEndpoints
         _ => null,
     };
 
+    /// <summary>What the preview pane may fetch for its first page: pictures and PDF (shown by the browser) and workbooks
+    /// (read by the page's own spreadsheet viewer, so sent as plain bytes).</summary>
+    internal static string? ThumbMime(string name) => InlineMime(name)
+        ?? (System.IO.Path.GetExtension(name).ToLowerInvariant() is ".xlsx" or ".xls" or ".csv" ? "application/octet-stream" : null);
+
     // ── Tickets ──────────────────────────────────────────────────────────────
 
     private static ITimeLimitedDataProtector Protector(IDataProtectionProvider dp) => dp.CreateProtector(Purpose).ToTimeLimitedDataProtector();
@@ -200,7 +210,7 @@ public static class FileTicketEndpoints
         try
         {
             var p = Protector(dp).Unprotect(ticket).Split('\n', 6);
-            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p' or 'z') || !Guid.TryParseExact(p[1], "N", out var uid)
+            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p' or 't' or 'z') || !Guid.TryParseExact(p[1], "N", out var uid)
                 || !long.TryParse(p[3], out var size) || !long.TryParse(p[4], out var mtime)) return null;
             return new Grant(p[0][0], uid, p[2], p[5], size, mtime);
         }

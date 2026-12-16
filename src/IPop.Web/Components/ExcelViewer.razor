@@ -23,12 +23,23 @@
     }
     else
     {
+        @if (ChipTabs && Workbook.Sheets.Count > 1)
+        {
+            @* Phone glance (item 62 U-7): sheets as chips above the page, not tabs that wrap under it. *@
+            <div class="excel-chips" role="tablist" aria-label="Sheets">
+                @for (var i = 0; i < Workbook.Sheets.Count; i++)
+                {
+                    var at = i;
+                    <button type="button" role="tab" class="@(selectedSheet == at ? "on" : "")" aria-selected="@(selectedSheet == at ? "true" : "false")" @onclick="() => selectedSheet = at">@Workbook.Sheets[at].Name</button>
+                }
+            </div>
+        }
         <RadzenSpreadsheet Workbook="@Workbook"
                            @bind-SelectedSheetIndex="selectedSheet"
                            ReadOnly="true"
                            ShowToolbar="@(!Compact)"
                            ShowFormulaBar="@(!Compact)"
-                           ShowSheetTabs="true"
+                           ShowSheetTabs="@(!ChipTabs)"
                            AllowEditing="false"
                            AllowCharts="false"
                            AllowImages="false"
@@ -45,6 +56,8 @@
     /// Read-only glance (Quick Look): no toolbar or formula bar, just the grid and sheet tabs.
     [Parameter] public bool Compact { get; set; }
     [Parameter] public string Height { get; set; } = "calc(100dvh - 180px)";
+    /// Sheets as a row of chips above the grid instead of Radzen's tabs below it (the phone glance).
+    [Parameter] public bool ChipTabs { get; set; }
 
     private Workbook? Workbook { get; set; }
     private string? loadError;

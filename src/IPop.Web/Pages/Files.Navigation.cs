@@ -45,7 +45,9 @@ public partial class Files
         bool Superseded() => _disposed || pathAtStart != currentPath || serverAtStart != server || gen != _loadGen;
         loadError = null;
         loadErrorDetail = null;
-        if (_itemsFor != serverAtStart + ":" + pathAtStart) PaneFor(null);   // another folder: the pane shows nothing until something is picked
+        if (_itemsFor != serverAtStart + ":" + pathAtStart) PaneFor(null);
+        // Remember where the folder on screen was scrolled to before anything redraws (WASM interop runs at once).
+        if (fx is not null && _shownKey is not null && _shownKey != ScrollKey) { _ = fx.InvokeVoidAsync("folderLeaving"); }   // another folder: the pane shows nothing until something is picked
 
         bool hasCachedData = false;
         // Selalu pastikan shares di-resolve dari cache terlebih dahulu
@@ -259,7 +261,18 @@ public partial class Files
         if (IsPreviewable(it.Name)) return Preview(it);
         return Download(it);
     }
-    private void GoUp() { PushHistory(); var p = currentPath.TrimEnd('/'); var idx = p.LastIndexOf('/'); currentPath = idx <= 0 ? "/" : p[..idx]; _ = Reload(); }
+    private void GoUp()
+    {
+        PushHistory();
+        var p = currentPath.TrimEnd('/');
+        var idx = p.LastIndexOf('/');
+        currentPath = idx <= 0 ? "/" : p[..idx];
+        // Up lands on the folder you came out of, where the list was left (like Finder).
+        focusKey = anchorKey = server + ":" + p;
+        selectedPaths = [p];
+        _restoreScroll = true;
+        _ = Reload();
+    }
     private async Task Navigate(string path)
     {
         if (path == currentPath) return; // clicking the current crumb is a no-op
@@ -268,6 +281,7 @@ public partial class Files
     private void GoBack()
     {
         if (backStack.Count == 0) return;
+        _restoreScroll = true;
         forwardStack.Add(currentPath);
         currentPath = backStack[^1];
         backStack.RemoveAt(backStack.Count - 1);
@@ -280,6 +294,7 @@ public partial class Files
     private void GoForward()
     {
         if (forwardStack.Count == 0) return;
+        _restoreScroll = true;
         backStack.Add(currentPath);
         currentPath = forwardStack[^1];
         forwardStack.RemoveAt(forwardStack.Count - 1);

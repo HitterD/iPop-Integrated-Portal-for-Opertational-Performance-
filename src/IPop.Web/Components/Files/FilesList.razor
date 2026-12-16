@@ -83,7 +83,7 @@ else
     private RenderFragment Head(string key, string text, string css, string? grip = null) => __builder =>
     {
         <span class="@css" role="columnheader" aria-sort="@AriaSort(key)" data-col="@grip">
-            <button type="button" @onclick="() => OnSort.InvokeAsync(key)">@text<i data-lucide="@SortIcon(key)"></i></button>
+            <button type="button" @onclick="() => OnSort.InvokeAsync(key)">@text@if (SortIcon(key) is { Length: > 0 } si) { <i @key="si" data-lucide="@si"></i> }</button>
             @if (grip is not null) { <span class="fx-grip" data-grip="@grip" aria-hidden="true"></span> }
         </span>
     };

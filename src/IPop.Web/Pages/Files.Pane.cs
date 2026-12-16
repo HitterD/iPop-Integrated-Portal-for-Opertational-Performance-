@@ -15,7 +15,7 @@ public partial class Files
 {
     private const string PaneKey = "ipop.files.pane", ColumnsKey = "ipop.files.columns";
     /// Bigger files are not fetched just to draw a thumbnail.
-    private const long MaxPaneImage = 25L * 1024 * 1024, MaxPaneSheet = 5L * 1024 * 1024;
+    private const long MaxPaneImage = 8L * 1024 * 1024, MaxPanePdf = 20L * 1024 * 1024, MaxPaneSheet = 5L * 1024 * 1024;
 
     private bool showPane, colOwner, colCreated;
     private FileRow? paneRow;
@@ -89,20 +89,30 @@ public partial class Files
         var key = r is null || r.Item.IsDir ? null : r.Key + "@" + r.Item.Mtime;
         if (key == thumbKey) return;
         thumbCts?.Cancel();
-        thumbKey = key; thumbUrl = null; thumbKind = null; thumbSheet = null; thumbLoading = key is not null;
+        thumbKey = key; thumbUrl = null; thumbKind = null; thumbSheet = null;
+        thumbLoading = r is not null && !r.Item.IsDir && ThumbKindFor(r.Item) is "image" or "pdf";
         if (key is null || r is null) return;
         var cts = thumbCts = new CancellationTokenSource();
         _ = LoadThumbAsync(r, cts.Token);
     }
 
+    /// <summary>
+    /// What the pane may draw by itself on a mere selection: a picture or a PDF's first page, both fetched with a "thumb"
+    /// ticket (no audit row, the browser shows them). A workbook ("sheet") or an Office document ("office") is offered
+    /// with a "Show first page" button instead: selecting one never downloads or converts it (PR #39 review).
+    /// </summary>
     private static string? ThumbKindFor(SynoItemDto it) => FileKinds.Kind(it.Name) switch
     {
         "image" when it.Size <= MaxPaneImage && GetFileExt(it.Name) != ".svg" => "image",
-        "pdf" => "pdf",
+        "pdf" when it.Size <= MaxPanePdf => "pdf",
         _ when GetFileExt(it.Name) is ".docx" or ".doc" or ".rtf" or ".odt" or ".pptx" => "office",
-        _ when GetFileExt(it.Name) is ".xlsx" or ".csv" or ".xls" && it.Size <= MaxPaneSheet => "sheet",
+        _ when GetFileExt(it.Name) is ".xlsx" or ".csv" && it.Size <= MaxPaneSheet => "sheet",
         _ => null,
     };
+
+    /// <summary>The pane offers a button for this item's first page (a workbook or an Office document).</summary>
+    private string? ThumbOffer => paneRow is { Item.IsDir: false } r && thumbKind is null && !thumbLoading
+        && ThumbKindFor(r.Item) is "sheet" or "office" ? ThumbKindFor(r.Item) : null;
 
     private async Task LoadThumbAsync(FileRow r, CancellationToken ct)
     {
@@ -111,27 +121,14 @@ public partial class Files
         {
             await Task.Delay(250, ct);
             var kind = ThumbKindFor(it);
-            if (kind is null) return;
-            if (kind == "sheet")
-            {
-                var url = GetFileExt(it.Name) == ".xls"
-                    ? $"/api/files/preview?server={r.Server}&path={Uri.EscapeDataString(it.Path)}"
-                    : $"/api/files/download?server={r.Server}&path={Uri.EscapeDataString(it.Path)}&mtime={it.Mtime}&size={it.Size}";
-                var res = await Auth.SendAsync(HttpMethod.Get, url, null, ct);
-                if (!res.IsSuccessStatusCode || ct.IsCancellationRequested) return;
-                var bytes = await res.Content.ReadAsByteArrayAsync(ct);
-                if (ct.IsCancellationRequested) return;
-                thumbSheet = bytes;
-                thumbKind = kind;
-                return;
-            }
-            var link = await FileLinks.GetAsync(Auth, Http, r.Server, it.Path, kind == "office" ? FileLinks.Preview : FileLinks.Inline, it.Size, it.Mtime);
+            if (kind is not ("image" or "pdf")) return;
+            var link = await FileLinks.GetAsync(Auth, Http, r.Server, it.Path, FileLinks.Thumb, it.Size, it.Mtime, ct);
             if (ct.IsCancellationRequested || link.Url is null) return;
             thumbUrl = kind == "image" ? link.Url : link.Url + "#toolbar=0&navpanes=0&scrollbar=0&view=Fit";
-            thumbKind = kind == "image" ? "image" : "pdf";
+            thumbKind = kind;
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is HttpRequestException or JSException or TaskCanceledException) { }
+        catch (Exception ex) when (ex is HttpRequestException or JSException) { }
         finally
         {
             if (!ct.IsCancellationRequested)
@@ -139,6 +136,43 @@ public partial class Files
                 thumbLoading = false;
                 await InvokeAsync(StateHasChanged);
             }
+        }
+    }
+
+    /// <summary>"Show first page" in the pane: the first sheet (thumb ticket, read by ExcelViewer) or the server's page.</summary>
+    private async Task ShowPanePageAsync()
+    {
+        if (paneRow is not { } r) return;
+        var kind = ThumbKindFor(r.Item);
+        if (kind is not ("sheet" or "office")) return;
+        thumbCts?.Cancel();
+        var cts = thumbCts = new CancellationTokenSource();
+        var ct = cts.Token;
+        thumbLoading = true;
+        StateHasChanged();
+        try
+        {
+            var link = await FileLinks.GetAsync(Auth, Http, r.Server, r.Item.Path, kind == "sheet" ? FileLinks.Thumb : FileLinks.Preview, r.Item.Size, r.Item.Mtime, ct);
+            if (ct.IsCancellationRequested) return;
+            if (link.Url is null) { Toasts.Show(link.Message ?? "Couldn't show this page.", ToastKind.Error); return; }
+            if (kind == "sheet")
+            {
+                var bytes = await Http.GetByteArrayAsync(link.Url, ct);
+                if (ct.IsCancellationRequested) return;
+                thumbSheet = bytes;
+                thumbKind = "sheet";
+            }
+            else
+            {
+                thumbUrl = link.Url + "#toolbar=0&navpanes=0&scrollbar=0&view=Fit";
+                thumbKind = "pdf";
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (HttpRequestException) { Toasts.Show("Couldn't show this page.", ToastKind.Error); }
+        finally
+        {
+            if (!ct.IsCancellationRequested) { thumbLoading = false; StateHasChanged(); }
         }
     }
 
@@ -180,10 +214,28 @@ public partial class Files
     }
 
     /// "sja › SJA SPJ › KPI ICT › 2026": the folder an item is in (for the Recycle Bin, the folder it came from).
-    private string PaneWhere(FileRow r) => isRecycleBin ? OriginalLocation(r.Item.Path) : Pretty(ParentOf(r.Item.Path));
+    /// The list's Where column and the pane both show it; the list puts the site beside it in bold.
+    private string FolderOf(FileRow r) => isRecycleBin ? OriginalLocation(r.Item.Path) : Pretty(ParentOf(r.Item.Path));
 
-    /// The list's Where column: the folder only, the site sits beside it in bold.
-    private string ListWhere(FileRow r) => isRecycleBin ? OriginalLocation(r.Item.Path) : Pretty(ParentOf(r.Item.Path));
+
+    // ── Scroll per folder (Back / Forward / Up restore it) ──────────────────────
+
+    private string? _shownKey;
+    private bool _restoreScroll;
+
+    private string ScrollKey => isStarredView ? "starred" : isRecentView ? "recent" : (isRecycleBin ? "bin:" : "") + server + ":" + currentPath;
+
+    /// <summary>Once the new folder's rows are on screen, tell files.js: it keeps each folder's scroll position.</summary>
+    private async Task SyncScrollAsync()
+    {
+        if (fx is null || Phone.IsPhone || staleRows || (loading && items.Count == 0 && !IsRoot)) return;
+        var key = ScrollKey;
+        if (key == _shownKey) return;
+        _shownKey = key;
+        var restore = _restoreScroll;
+        _restoreScroll = false;
+        try { await fx.InvokeVoidAsync("folderShown", key, restore); } catch (JSException) { }
+    }
 
     // ── Site status popover (U-1) ──────────────────────────────────────────────
 
@@ -193,6 +245,8 @@ public partial class Files
         if (fx is not null)
             try { statusAt = await fx.InvokeAsync<double[]>("statusRect", site); } catch (JSException) { }
         statusPop = site;
+        StateHasChanged();
+        if (fx is not null) try { await fx.InvokeVoidAsync("focusPopover"); } catch (JSException) { }
     }
 
     private async Task StatusAction(string kind)

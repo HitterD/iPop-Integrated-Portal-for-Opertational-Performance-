@@ -95,7 +95,7 @@
                             <div class="m-files-row" @key="row.Key">
                                 <button type="button" class="m-files-open p62-dense" @onclick="() => PhoneOpen(row)" aria-label="@(phoneSelecting ? $"Select {item.Name}" : item.Name)">
                                     @if (phoneSelecting && CanAct(row)) { <span role="checkbox" aria-checked="@(IsSelected(row) ? "true" : "false")"><i data-lucide="@(IsSelected(row) ? "square-check" : "square")"></i></span> }
-                                    <span class="m-files-icon m-files-kind-@FileKinds.Kind(item.Name, item.IsDir)"><i data-lucide="@FileKinds.Icon(item.Name, item.IsDir)"></i>@if (!item.IsDir) { <small>@FileKinds.Label(item.Name)</small> }</span>
+                                    <span class="m-files-icon m-files-kind-@FileKinds.Kind(item.Name, item.IsDir)"><i data-lucide="@FileKinds.Icon(item.Name, item.IsDir)"></i></span>
                                     <span class="m-files-name"><strong>@PhoneName(item.Name)</strong><small>@(ShowLocation ? $"{SiteLabel(row.Server)} · {Pretty(ParentOf(item.Path))}" : isRecycleBin ? "From " + OriginalLocation(item.Path) : (item.IsDir ? "Folder" : FileKinds.Size(item.Size)) + (item.Mtime > 0 ? " · " + FileKinds.When(item.Mtime) : ""))</small></span>
                                 </button>
                                 <button type="button" class="m-files-more" aria-label="@($"Actions for {item.Name}")" @onclick="() => phoneAction = row"><i data-lucide="ellipsis"></i></button>
@@ -230,7 +230,7 @@ else
                         <FilesList Entries="Entries()" Grid="gridView" Cols="gridCols" Label="@CrumbTitle(crumbs)" Columns="Columns" SortKey="@sortBy"
                                    Bin="isRecycleBin" Recent="isRecentView" Shares="IsRoot" Stale="staleRows" Site="@server" FocusKey="@focusKey"
                                    Highlight="@(SearchMode ? search.Trim() : null)" IsSelected="IsSelected" IsStarred="IsStarred" IsCut="IsCut" CanAct="CanAct"
-                                   Where="ListWhere" SiteLabel="SiteLabel"
+                                   Where="FolderOf" SiteLabel="SiteLabel"
                                    OnClick="a => OnRowClick(a.Row, a.Args)" OnOpen="OpenRow" OnMenu="a => OpenItemMenu(a.Row, a.Args)" OnSort="SortBy"
                                    OnColumns="OpenColumnMenu" OnShowMore="ShowMoreResults" />
                     }
@@ -239,10 +239,10 @@ else
                 @if (showPane)
                 {
                     var pr = selectedPaths.Count > 1 ? null : paneRow;
-                    <FilesPreviewPane Row="pr" Selected="SelectedRows()" ThumbKind="@(pr is not null && thumbKey?.StartsWith(pr.Key + "@") == true ? thumbKind : null)" ThumbUrl="@thumbUrl" SheetBytes="thumbSheet" ThumbLoading="thumbLoading"
+                    <FilesPreviewPane Row="pr" Selected="SelectedRows()" ThumbKind="@(pr is not null && thumbKey?.StartsWith(pr.Key + "@") == true ? thumbKind : null)" ThumbUrl="@thumbUrl" SheetBytes="thumbSheet" ThumbLoading="thumbLoading" Offer="@ThumbOffer" OnShowPage="ShowPanePageAsync"
                                       Previewable="@(pr is not null && IsPreviewable(pr.Item.Name))" FullView="@(pr is not null && IsFullViewable(pr.Item.Name) && pr.Server == server)"
                                       CoAuthor="@(pr is not null && !pr.Item.IsDir && IsCoAuthorable(pr.Item.Name) && pr.Server == server)" Starred="@(pr is not null && IsStarred(pr))"
-                                      Bin="isRecycleBin" Recent="isRecentView" CanAct="CanAct" WhereText="PaneWhere" SiteLabel="SiteLabel"
+                                      Bin="isRecycleBin" Recent="isRecentView" CanAct="CanAct" WhereText="FolderOf" SiteLabel="SiteLabel"
                                       OnAction="PaneAction" OnMore="e => { if (paneRow is not null) OpenItemMenu(paneRow, e); }" OnClose="TogglePane" />
                 }
             </div>

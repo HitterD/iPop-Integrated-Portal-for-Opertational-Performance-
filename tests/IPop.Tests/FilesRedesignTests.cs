@@ -272,4 +272,43 @@ public class FilesRedesignTests
         Assert.Contains("\"time\"", v);
         Assert.DoesNotContain("real_path", v);
     }
+
+    // ── PR #39 review fixes ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Pane_thumbnails_use_a_thumb_ticket_for_pictures_pdf_and_workbooks_only()
+    {
+        Assert.Equal("application/pdf", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.pdf"));
+        Assert.Equal("image/png", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.PNG"));
+        Assert.Equal("application/octet-stream", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("KPI.xlsx"));
+        Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.docx"));   // Office pages need a conversion: only on request
+        Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.html"));
+        Assert.Equal("thumb", FileLinks.Thumb);
+        // A thumb ticket must survive its own round trip (the live check caught a 401 here).
+        var dp = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
+        var grant = new IPop.Api.Endpoints.FileTicketEndpoints.Grant('t', Guid.NewGuid(), "spj", "/s/KPI.xlsx", 9103, 1_767_000_000);
+        Assert.Equal(grant, IPop.Api.Endpoints.FileTicketEndpoints.Unprotect(dp, IPop.Api.Endpoints.FileTicketEndpoints.Protect(dp, grant)));
+    }
+
+    [Fact]
+    public void Selecting_a_workbook_offers_its_first_sheet_instead_of_fetching_it()
+    {
+        using var ctx = Context();
+        var asked = 0;
+        var cut = ctx.Render<FilesPreviewPane>(p => p.Add(x => x.Row, Row("KPI.xlsx")).Add(x => x.Offer, "sheet").Add(x => x.Previewable, true)
+            .Add(x => x.OnShowPage, EventCallback.Factory.Create(this, () => asked++)));
+        Assert.Empty(cut.FindAll(".p62-sheet-thumb"));
+        cut.Find("button.p62-showpage").Click();
+        Assert.Equal(1, asked);
+        Assert.Contains("Show first sheet", cut.Markup);
+    }
+
+    [Fact]
+    public void Column_header_has_no_empty_icon_placeholder_for_unsorted_columns()
+    {
+        using var ctx = Context();
+        var cut = ctx.Render<FilesList>(p => p.Add(x => x.Entries, Entries(Row("a.pdf"))).Add(x => x.SortKey, "name"));
+        Assert.Single(cut.FindAll(".fx-head [role=columnheader] > button:not(.p62-colbtn) i[data-lucide]"));   // only Name (sorted) carries a chevron
+        Assert.Empty(cut.FindAll(".fx-head i[data-lucide='']"));
+    }
 }

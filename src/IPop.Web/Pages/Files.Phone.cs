@@ -112,6 +112,7 @@ public partial class Files
         b.AddAttribute(2, "Bytes", previewSheetBytes);
         b.AddAttribute(3, "Compact", true);
         b.AddAttribute(4, "Height", "100%");
+        b.AddAttribute(5, "ChipTabs", true);
         b.CloseComponent();
     };
 

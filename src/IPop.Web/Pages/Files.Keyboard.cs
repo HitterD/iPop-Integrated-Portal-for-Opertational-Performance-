@@ -175,7 +175,7 @@ public partial class Files
     }
 
     [JSInvokable]
-    public void OnLassoEnd(bool moved)
+    public void OnLassoEnd()
     {
         // files.js swallows the click that ends the drag, so it neither clears nor replaces what the lasso picked.
         var sel = VisibleRows().Where(IsSelected).ToList();
@@ -188,7 +188,10 @@ public partial class Files
     private void CopyToClip(bool cut)
     {
         if (isRecycleBin || IsRoot || needsCredential || selectedPaths.Count == 0) return;
-        var from = GetBreadcrumbs().LastOrDefault()?.Name ?? serverLabel;
+        // Named after the folder the items are in (Starred, Recent and search mix folders: the first item's folder).
+        var first = selectedPaths.First();
+        var parent = ParentOf(first);
+        var from = parent == "/" ? serverLabel : parent[(parent.LastIndexOf('/') + 1)..];
         clip = new Clip(server, [.. selectedPaths], cut, from);   // the paste bar at the bottom shows it; no toast
     }
 

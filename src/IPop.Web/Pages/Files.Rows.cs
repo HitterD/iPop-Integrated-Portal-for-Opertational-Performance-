@@ -44,7 +44,6 @@ public partial class Files
         return i <= 0 ? "/" : p[..i];
     }
     private static string SiteLabel(string id) => Servers.FirstOrDefault(s => s.Id == id)?.Label ?? id.ToUpperInvariant();
-    private static string Where(FileRow r) => $"{SiteLabel(r.Server)} · {ParentOf(r.Item.Path)}";
     /// "sja › SJA SPJ › KPI ICT" for a folder path, as in the mockup.
     private static string Pretty(string folder) => folder == "/" ? "/" : string.Join(" › ", folder.Split('/', StringSplitOptions.RemoveEmptyEntries));
 

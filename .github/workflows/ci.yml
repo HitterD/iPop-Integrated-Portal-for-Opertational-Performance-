@@ -115,12 +115,14 @@ jobs:
           sudo find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*microsoft*' -o -name '*packages-microsoft*' \) -print -delete
           sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
           grep -rl 'packages\.microsoft\.com' /etc/apt 2>/dev/null || echo "no packages.microsoft.com source left"
-      - name: Mail upload admission + real-file drop in Chromium (synthetic origin, single browser)
+      - name: Mail upload/drop + Files list real input in Chromium (synthetic origin, single browser)
         run: |
           npm install --prefix "$RUNNER_TEMP/upload-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/upload-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-upload-admission.browser.cjs
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/mail-drop.browser.cjs
+          # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
 
   draw-editor:
     name: Drawing bundle tests (whiteboard canvas + old Excalidraw)

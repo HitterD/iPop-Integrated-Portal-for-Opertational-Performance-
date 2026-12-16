@@ -129,10 +129,6 @@
 .fx-search-busy { width:14px; height:14px; right:8px; }
 
 .fx-scope { display:flex; align-items:center; gap:6px; padding:8px 14px; border-bottom:1px solid var(--line-soft); font-size:12.5px; color:var(--ink-2); flex:none; flex-wrap:wrap; }
-.fx-scope > button { height:24px; padding:0 10px; border:0; border-radius:12px; background:var(--fill); color:var(--ink); font:inherit; font-size:12px; cursor:pointer; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.fx-scope > button.on { background:var(--fx-sel); color:#fff; }
-.fx-scope-status { margin-left:auto; color:var(--ink-3); }
-.fx-scope > .fx-scope-stop { background:none; color:var(--fx-sel); padding:0 4px; }
 
 
 

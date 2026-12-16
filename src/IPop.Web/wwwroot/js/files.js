@@ -9,7 +9,11 @@ const INTERNAL = "application/x-ipop-files";
 let s = null;
 
 const typing = el => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-const overlayOpen = () => !!document.querySelector(".modal-backdrop, .ctx-menu-backdrop, .drawer.on");
+// The site status popover counts as an overlay too: keys must not act on the list behind it.
+const overlayOpen = () => !!document.querySelector(".modal-backdrop, .ctx-menu-backdrop, .drawer.on, .p62-pop");
+// Letters select by name unless the focus is on a control outside Files (the shell's nav, a menu, a dialog). The shell
+// focuses the page heading after a navigation; that is not a control, so typing still works there.
+const onFiles = t => !t || (s && s.root.contains(t)) || !t.closest?.("button, a[href], select, [role=button], [role=menuitem], [role=tab], [role=dialog], [role=menu], summary");
 const previewOpen = () => !!document.querySelector(".fx-ql");
 
 export function attach(root, dotnet) {
@@ -39,7 +43,7 @@ export function attach(root, dotnet) {
     const isBack = e.altKey && k === "ArrowLeft";
     const isFwd = e.altKey && k === "ArrowRight";
     // Type-to-select: letters typed quickly jump to the first name that starts with them.
-    if (!mod && !e.altKey && k.length === 1 && (k !== " " || s.typed)) {
+    if (!mod && !e.altKey && k.length === 1 && (k !== " " || s.typed) && onFiles(e.target)) {
       e.preventDefault();
       clearTimeout(s.typeTimer);
       s.typed = (s.typed || "") + k;
@@ -123,6 +127,7 @@ export function attach(root, dotnet) {
   root.addEventListener("mousedown", s.onDown);
   applyWidths();
   watchGrid();
+  watchIcons();
   root.addEventListener("dragenter", s.onDragEnterCap, true);
   root.addEventListener("dragstart", s.onDragStart);
   root.addEventListener("dragend", s.onDragEnd);
@@ -140,6 +145,7 @@ export function detach() {
   s.root.removeEventListener("mousedown", s.onGrip, true);
   s.root.removeEventListener("mousedown", s.onDown);
   s.gridObs?.disconnect();
+  s.iconObs?.disconnect();
   endLasso(false);
   s.root.removeEventListener("dragenter", s.onDragEnterCap, true);
   s.root.removeEventListener("dragstart", s.onDragStart);
@@ -177,6 +183,50 @@ export function revealIndex(index, cols) {
   else if (top + h > box.scrollTop + box.clientHeight) box.scrollTop = top + h - box.clientHeight;
 }
 
+// ── Scroll per folder: Back, Forward and Up return to where the list was (PR #39 review) ──────
+
+const scrollBox = () => s?.root.querySelector("[data-fx-content]");
+
+/**
+ * The page now shows folder `key`. Remember where the previous folder was scrolled to; then either return to where this
+ * folder was last left (`restore`, after Back/Forward/Up) or start at the top. Virtualize may need a frame or two to make
+ * the list tall enough, so the restore retries for a moment.
+ */
+export function folderLeaving() {
+  if (!s?.shownKey || s.left) return;
+  s.scrolls ??= new Map();
+  const box = scrollBox();
+  if (box) s.scrolls.set(s.shownKey, box.scrollTop);
+  s.left = true;
+}
+
+export function folderShown(key, restore) {
+  if (!s) return;
+  s.scrolls ??= new Map();
+  folderLeaving();
+  s.left = false;
+  s.shownKey = key;
+  const box = scrollBox();
+  if (!box) return;
+  const want = restore ? (s.scrolls.get(key) || 0) : 0;
+  const t0 = performance.now();
+  // Hold the position for a moment while Virtualize settles (rows still arriving, spacers resized), unless the
+  // person scrolls or presses a key meanwhile.
+  let touched = false;
+  const stop = () => { touched = true; };
+  window.addEventListener("wheel", stop, { once: true, passive: true });
+  window.addEventListener("keydown", stop, { once: true });
+  window.addEventListener("mousedown", stop, { once: true });
+  const go = () => {
+    const b = scrollBox();
+    if (!b || s?.shownKey !== key || touched) return;
+    if (Math.abs(b.scrollTop - want) > 2) b.scrollTop = want;
+    if (performance.now() - t0 < 1200) requestAnimationFrame(go);
+    else { window.removeEventListener("wheel", stop); window.removeEventListener("keydown", stop); window.removeEventListener("mousedown", stop); }
+  };
+  go();
+}
+
 /** The focused control's box [left, top, right, bottom]: menus opened from the keyboard sit under it. */
 export function activeRect() {
   const r = (document.activeElement || document.body).getBoundingClientRect();
@@ -187,7 +237,12 @@ export function activeRect() {
 export function statusRect(site) {
   const el = s?.root.querySelector(`[data-stat="${CSS.escape(site)}"]`);
   const r = el ? el.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0 };
-  return [r.left, r.top, r.right, r.bottom];
+  return [r.left, r.top, r.right, r.bottom, window.innerHeight];
+}
+
+/** The status popover takes the focus when it opens (its first button), so Esc and Tab work inside it. */
+export function focusPopover() {
+  requestAnimationFrame(() => document.querySelector(".p62-pop button")?.focus());
 }
 
 export function cancelUpload() {
@@ -298,7 +353,7 @@ function endLasso(fire) {
   const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
   window.addEventListener("click", eat, { capture: true, once: true });
   setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
-  s.dotnet.invokeMethodAsync("OnLassoEnd", false);
+  s.dotnet.invokeMethodAsync("OnLassoEnd");
 }
 
 const isMobileNow = () => !!window.ipop?.mobile?.isMobile?.() || window.matchMedia("(pointer: coarse)").matches;
@@ -333,6 +388,25 @@ function gripDown(e) {
     setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
   };
   window.addEventListener("mousemove", move, true); window.addEventListener("mouseup", up, true);
+}
+
+// Virtualize draws rows on its own (on scroll) without a page render, and reuses row elements: a reused <i> gets a
+// new data-lucide name, a new line brings new <i>s. Lucide must draw those too, or a PDF row keeps the folder icon it
+// had before (PR #39 review). Watch the Files root and redraw icons in the next frame. ipop.icons() skips icons that
+// are already right, and the SVGs it adds sit inside an <i>, which this ignores.
+function watchIcons() {
+  if (!("MutationObserver" in window) || !window.ipop?.icons) return;
+  let queued = false;
+  const run = () => { queued = false; if (s) window.ipop.icons(s.root); };
+  s.iconObs = new MutationObserver(list => {
+    if (queued) return;
+    for (const m of list) {
+      if (m.type === "attributes" || [...m.addedNodes].some(n => n.nodeType === 1 && !n.closest?.("i[data-lucide]") && (n.matches?.("i[data-lucide]") || n.querySelector?.("i[data-lucide]")))) {
+        queued = true; requestAnimationFrame(run); return;
+      }
+    }
+  });
+  s.iconObs.observe(s.root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-lucide"] });
 }
 
 // Icon view is virtualised by line: the page needs to know how many tiles fit across.
