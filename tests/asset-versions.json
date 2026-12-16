@@ -157,7 +157,7 @@
   "js/mail-seen.js": ["20261014-receipts","45ec1f4a8fd98273"],
   "js/meeting-room.js": ["20261002-sounds","65203eedf7abb93a"],
   "js/meeting-rooms.js": ["20261012-roomsv2","36a1ef4d994930b6"],
-  "js/micro.js": ["20261216-pill","3f68a8b4f90588bf"],
+  "js/micro.js": ["20261216-pill2","56aa3fd18dd7aff3"],
   "js/mobile.js": ["20261018-fix2","d418ff6174ce5a24"],
   "js/native-app.js": ["20261020-native","43beb5bc8a1a04ab"],
   "js/news-compose.js": ["20261004-micro","7104ecd26cdbc40e"],

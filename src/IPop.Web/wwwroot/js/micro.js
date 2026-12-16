@@ -191,7 +191,7 @@ window.ipopMicro = (() => {
   function revealNavItem(item, smooth) {
     const scroller = item.closest('.nav-scroll');
     if (!scroller || scroller.scrollHeight <= scroller.clientHeight) return;
-    const room = 26, top = item.offsetTop, bottom = top + item.offsetHeight;
+    const room = 26, top = offsetIn(item, scroller).top, bottom = top + item.offsetHeight;
     let to = null;
     if (top - room < scroller.scrollTop) to = top - room;
     else if (bottom + room > scroller.scrollTop + scroller.clientHeight) to = bottom + room - scroller.clientHeight;

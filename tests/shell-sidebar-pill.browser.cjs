@@ -201,6 +201,30 @@ async function scenario(browser, { theme, xmas }) {
   } finally { await ctx.close(); }
   assert.deepEqual(errors, [], `${name}: no page errors`);
 
+  // Short window: the menu scrolls, and opening on a lower page must scroll the active link into view (the scroll
+  // target was measured the same wrong way as the tab: from the Christmas group instead of the menu).
+  if (theme === 'light') {
+    for (const [label, route] of [['Files', '/files'], ['Calendar', '/calendar'], ['Admin settings', '/admin']]) {
+      const { ctx: c3, page: p3 } = await newPage(browser, { theme, width: 1280, height: 520 });
+      try {
+        await p3.goto(BASE + route);
+        await p3.waitForSelector('.sidebar .nav-item.active', { timeout: 90000 });
+        await p3.evaluate(x => window.ipopSeasonal && ipopSeasonal.setOptOut(!x), xmas);
+        await settle(p3, route);
+        await p3.waitForFunction(() => { const s = document.querySelector('.sidebar .nav-scroll'); return s.scrollHeight > s.clientHeight; });
+        await p3.waitForTimeout(500); // a smooth scroll may still be running
+        const r = await p3.evaluate(() => {
+          const s = document.querySelector('.sidebar .nav-scroll').getBoundingClientRect(), a = document.querySelector('.sidebar .nav-item.active').getBoundingClientRect();
+          return { scrollTop: document.querySelector('.sidebar .nav-scroll').scrollTop, top: a.top - s.top, bottom: s.bottom - a.bottom };
+        });
+        assert.ok(r.scrollTop > 0, `${name} short window ${label}: the menu scrolled (scrollTop ${r.scrollTop})`);
+        assert.ok(r.top >= 0 && r.bottom >= 0, `${name} short window ${label}: active link fully in view (${JSON.stringify(r)})`);
+        check(await measure(p3), `${name} short window ${label}`);
+        await shot(p3, `${name}-short-${route.slice(1)}`);
+      } finally { await c3.close(); }
+    }
+  }
+
   // Deep links: a cold load straight onto each route (the tab is placed before anything has been clicked).
   for (const [label, route] of ROUTES) {
     const { ctx: c2, page: p2, errors: e2 } = await newPage(browser, { theme });
