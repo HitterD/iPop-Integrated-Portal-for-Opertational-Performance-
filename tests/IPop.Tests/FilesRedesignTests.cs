@@ -276,17 +276,17 @@ public class FilesRedesignTests
     // ── PR #39 review fixes ───────────────────────────────────────────────────
 
     [Fact]
-    public void Pane_thumbnails_use_a_thumb_ticket_for_pictures_pdf_and_workbooks_only()
+    public void Pane_thumbnails_use_a_thumb_ticket_for_pictures_and_pdf_only()
     {
-        Assert.Equal("application/pdf", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.pdf"));
-        Assert.Equal("image/png", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.PNG"));
-        Assert.Equal("application/octet-stream", IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("KPI.xlsx"));
-        Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.docx"));   // Office pages need a conversion: only on request
+        Assert.NotNull(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.pdf"));
+        Assert.NotNull(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.PNG"));
+        Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("KPI.xlsx"));   // workbooks: "Show first sheet", audited
+        Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.docx"));
         Assert.Null(IPop.Api.Endpoints.FileTicketEndpoints.ThumbMime("a.html"));
         Assert.Equal("thumb", FileLinks.Thumb);
-        // A thumb ticket must survive its own round trip (the live check caught a 401 here).
+        // A thumb ticket must survive its own round trip.
         var dp = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
-        var grant = new IPop.Api.Endpoints.FileTicketEndpoints.Grant('t', Guid.NewGuid(), "spj", "/s/KPI.xlsx", 9103, 1_767_000_000);
+        var grant = new IPop.Api.Endpoints.FileTicketEndpoints.Grant('t', Guid.NewGuid(), "spj", "/s/Rack.jpg", 9103, 1_767_000_000);
         Assert.Equal(grant, IPop.Api.Endpoints.FileTicketEndpoints.Unprotect(dp, IPop.Api.Endpoints.FileTicketEndpoints.Protect(dp, grant)));
     }
 

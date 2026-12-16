@@ -165,6 +165,15 @@ const calls = [];
     let was = -1;   // smooth wheel scrolling settles: wait until the position stops moving
     for (let now = await scrollTop(); now !== was; now = await scrollTop()) { was = now; await page.waitForTimeout(200); }
     assert.ok(was > 5000);
+    // Opening a folder: the page itself scrolls the list (a reveal, Virtualize spacers) before it reports leaving it.
+    // That scroll must not become the saved position (PR #39 re-review: Back landed one screen too high).
+    const visible = await page.evaluate(() => {
+      const box = document.querySelector('[data-fx-content]').getBoundingClientRect();
+      return [...document.querySelectorAll('.fx-item')].find(r => { const b = r.getBoundingClientRect(); return b.top > box.top + 40 && b.bottom < box.bottom - 10; }).dataset.fxIdx;
+    });
+    await page.locator(`.fx-item[data-fx-idx="${visible}"] .fx-name`).dblclick();   // real double-click: opening starts
+    await page.evaluate(() => { const b = document.querySelector('[data-fx-content]'); b.scrollTop -= b.clientHeight; });
+    await page.waitForTimeout(50);
     await page.evaluate(() => window.fx.folderLeaving());
     await page.evaluate(() => window.fx.folderShown('spj:/s/Folder 00009', false));
     assert.equal(await scrollTop(), 0, 'a folder opened for the first time starts at the top');

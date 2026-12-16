@@ -36,7 +36,7 @@
         var kind = FileKinds.Kind(it.Name, it.IsDir);
         var office = !it.IsDir && FullView;
         <div class="p62-thumb @(it.IsDir ? "is-folder" : "") @(ThumbKind is null ? "is-icon" : "")">
-            @if (ThumbKind == "image" && ThumbUrl is not null) { <img src="@ThumbUrl" alt="" /> }
+            @if (ThumbKind == "image" && ThumbUrl is not null) { <img src="@ThumbUrl" alt="" @onerror="OnThumbError" /> }
             else if (ThumbKind == "pdf" && ThumbUrl is not null) { <iframe src="@ThumbUrl" title="@($"First page of {it.Name}")" tabindex="-1"></iframe> }
             else if (ThumbKind == "sheet" && SheetBytes is not null) { <div class="p62-sheet-thumb" aria-hidden="true"><ExcelViewer FileName="@it.Name" Bytes="@SheetBytes" Compact="true" Height="570px" /></div> }
             else
@@ -99,6 +99,8 @@
     /// "sheet" or "office": the first page is shown only when asked (selecting never downloads or converts the file).
     [Parameter] public string? Offer { get; set; }
     [Parameter] public EventCallback OnShowPage { get; set; }
+    /// The NAS had no thumbnail (404) or it did not load: the pane falls back to the type icon.
+    [Parameter] public EventCallback OnThumbError { get; set; }
     [Parameter] public bool Previewable { get; set; }
     /// ONLYOFFICE can show it read-only ("Open full view").
     [Parameter] public bool FullView { get; set; }

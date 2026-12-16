@@ -15,7 +15,7 @@ public partial class Files
 {
     private const string PaneKey = "ipop.files.pane", ColumnsKey = "ipop.files.columns";
     /// Bigger files are not fetched just to draw a thumbnail.
-    private const long MaxPaneImage = 8L * 1024 * 1024, MaxPanePdf = 20L * 1024 * 1024, MaxPaneSheet = 5L * 1024 * 1024;
+    private const long MaxPaneSheet = 5L * 1024 * 1024;
 
     private bool showPane, colOwner, colCreated;
     private FileRow? paneRow;
@@ -90,21 +90,20 @@ public partial class Files
         if (key == thumbKey) return;
         thumbCts?.Cancel();
         thumbKey = key; thumbUrl = null; thumbKind = null; thumbSheet = null;
-        thumbLoading = r is not null && !r.Item.IsDir && ThumbKindFor(r.Item) is "image" or "pdf";
+        thumbLoading = r is not null && !r.Item.IsDir && ThumbKindFor(r.Item) == "image";
         if (key is null || r is null) return;
         var cts = thumbCts = new CancellationTokenSource();
         _ = LoadThumbAsync(r, cts.Token);
     }
 
     /// <summary>
-    /// What the pane may draw by itself on a mere selection: a picture or a PDF's first page, both fetched with a "thumb"
-    /// ticket (no audit row, the browser shows them). A workbook ("sheet") or an Office document ("office") is offered
-    /// with a "Show first page" button instead: selecting one never downloads or converts it (PR #39 review).
+    /// What the pane may draw by itself on a mere selection: DSM's small thumbnail of a picture or a PDF ("image", a "thumb"
+    /// ticket: never the file, no audit row; the type icon when the NAS has none). A workbook ("sheet") or an Office
+    /// document ("office") gets a "Show first sheet/page" button: that is a real preview, audited like Quick Look.
     /// </summary>
     private static string? ThumbKindFor(SynoItemDto it) => FileKinds.Kind(it.Name) switch
     {
-        "image" when it.Size <= MaxPaneImage && GetFileExt(it.Name) != ".svg" => "image",
-        "pdf" when it.Size <= MaxPanePdf => "pdf",
+        "image" or "pdf" when GetFileExt(it.Name) != ".svg" => "image",
         _ when GetFileExt(it.Name) is ".docx" or ".doc" or ".rtf" or ".odt" or ".pptx" => "office",
         _ when GetFileExt(it.Name) is ".xlsx" or ".csv" && it.Size <= MaxPaneSheet => "sheet",
         _ => null,
@@ -120,12 +119,11 @@ public partial class Files
         try
         {
             await Task.Delay(250, ct);
-            var kind = ThumbKindFor(it);
-            if (kind is not ("image" or "pdf")) return;
+            if (ThumbKindFor(it) != "image") return;
             var link = await FileLinks.GetAsync(Auth, Http, r.Server, it.Path, FileLinks.Thumb, it.Size, it.Mtime, ct);
             if (ct.IsCancellationRequested || link.Url is null) return;
-            thumbUrl = kind == "image" ? link.Url : link.Url + "#toolbar=0&navpanes=0&scrollbar=0&view=Fit";
-            thumbKind = kind;
+            thumbUrl = link.Url;
+            thumbKind = "image";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is HttpRequestException or JSException) { }
@@ -139,7 +137,19 @@ public partial class Files
         }
     }
 
-    /// <summary>"Show first page" in the pane: the first sheet (thumb ticket, read by ExcelViewer) or the server's page.</summary>
+    /// <summary>The NAS had no thumbnail for this picture or PDF (or it failed to load): show the type icon.</summary>
+    private void OnThumbError()
+    {
+        if (thumbKind != "image") return;
+        thumbKind = null;
+        thumbUrl = null;
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// "Show first sheet / page" in the pane: a real preview, fetched and audited exactly like Quick Look (the workbook
+    /// through /api/files/download, an Office document through the converted "preview" ticket).
+    /// </summary>
     private async Task ShowPanePageAsync()
     {
         if (paneRow is not { } r) return;
@@ -152,18 +162,20 @@ public partial class Files
         StateHasChanged();
         try
         {
-            var link = await FileLinks.GetAsync(Auth, Http, r.Server, r.Item.Path, kind == "sheet" ? FileLinks.Thumb : FileLinks.Preview, r.Item.Size, r.Item.Mtime, ct);
-            if (ct.IsCancellationRequested) return;
-            if (link.Url is null) { Toasts.Show(link.Message ?? "Couldn't show this page.", ToastKind.Error); return; }
             if (kind == "sheet")
             {
-                var bytes = await Http.GetByteArrayAsync(link.Url, ct);
+                var res = await Auth.SendAsync(HttpMethod.Get, $"/api/files/download?server={r.Server}&path={Uri.EscapeDataString(r.Item.Path)}&mtime={r.Item.Mtime}&size={r.Item.Size}", null, ct);
                 if (ct.IsCancellationRequested) return;
-                thumbSheet = bytes;
+                if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't show this sheet.", ToastKind.Error); return; }
+                thumbSheet = await res.Content.ReadAsByteArrayAsync(ct);
+                if (ct.IsCancellationRequested) return;
                 thumbKind = "sheet";
             }
             else
             {
+                var link = await FileLinks.GetAsync(Auth, Http, r.Server, r.Item.Path, FileLinks.Preview, r.Item.Size, r.Item.Mtime, ct);
+                if (ct.IsCancellationRequested) return;
+                if (link.Url is null) { Toasts.Show(link.Message ?? "Couldn't show this page.", ToastKind.Error); return; }
                 thumbUrl = link.Url + "#toolbar=0&navpanes=0&scrollbar=0&view=Fit";
                 thumbKind = "pdf";
             }

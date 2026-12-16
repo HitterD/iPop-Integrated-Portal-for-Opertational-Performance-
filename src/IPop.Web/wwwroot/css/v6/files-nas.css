@@ -102,8 +102,6 @@
 .drawer.nas-fit { width: 470px; }
 .files-site-status.nas .files-site-row { padding: 6px 8px; }
 .nas-summary { margin-bottom: 12px; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
-}
 .fx-empty .nas-steps li { list-style: decimal; }
 .nas-toolbar-sub { color: var(--ink-3); }
 .ph-sheet .nas-m-sheet .nas-summary ul, .nas-summary ul { margin: 4px 0 0; padding-left: 18px; }

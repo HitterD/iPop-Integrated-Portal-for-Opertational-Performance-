@@ -285,7 +285,7 @@ public partial class Files
         {
             phoneAttached = true;
             mRef ??= DotNetObjectReference.Create(this);
-            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261216-g6-r3");
+            fx ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/files.js?v=20261216-g6-r4");
             if (_disposed) return;
             isMobile = await fx.InvokeAsync<bool>("attach", rootRef, mRef);
             await RestorePhoneDetail();

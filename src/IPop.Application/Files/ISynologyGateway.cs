@@ -8,6 +8,8 @@ public record SynoShareLink(string Id, string Url, string Path, DateTime? DateEx
 /// (null when DSM did not report it).
 /// </summary>
 public record SynoFileInfo(string Path, long Size, long Mtime, bool? AclWrite);
+/// <summary>A small picture DSM made of a file (SYNO.FileStation.Thumb), never the file itself.</summary>
+public record SynoThumb(byte[] Bytes, string Mime);
 public record SynoStorageInfo(string Server, long UsedBytes, long TotalBytes, long FreeBytes);
 /// <summary>One page of a running FileStation search; <c>Finished</c> once the NAS has walked the whole tree.</summary>
 public record SynoSearchPage(IReadOnlyList<SynoItem> Items, int Total, bool Finished);
@@ -44,6 +46,8 @@ public interface ISynologyGateway
     Task<IReadOnlyList<string>> ListSharesAsync(string server, string sid, CancellationToken ct);
     Task<IReadOnlyList<SynoItem>> ListFolderAsync(string server, string sid, string path, CancellationToken ct);
     Task<Stream> DownloadAsync(string server, string sid, string path, CancellationToken ct);
+    /// <summary>DSM's own thumbnail of a picture (or a PDF's first page where the NAS makes one); null when it has none.</summary>
+    Task<SynoThumb?> GetThumbAsync(string server, string sid, string path, CancellationToken ct) => Task.FromResult<SynoThumb?>(null);
     Task UploadAsync(string server, string sid, string dir, string filename, Stream content, CancellationToken ct);
     Task DeleteAsync(string server, string sid, string path, CancellationToken ct);
 

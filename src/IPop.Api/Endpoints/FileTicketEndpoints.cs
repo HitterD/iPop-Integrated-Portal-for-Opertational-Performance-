@@ -19,7 +19,7 @@ namespace IPop.Api.Endpoints;
 /// the browser's own download manager or viewer reads <c>/api/files/get/{ticket}/{name}</c> directly, the same pattern as
 /// <c>/api/media/view-ticket</c>. Kinds: <c>download</c> (attachment, any file), <c>inline</c> (pictures and PDF shown in
 /// place), <c>preview</c> (Word/PowerPoint as PDF, from the same converted-and-cached file <see cref="FilePreviewEndpoint"/> serves)
-/// and <c>thumb</c> (the preview pane's first page of a picture, PDF or workbook; no audit row, see below).
+/// and <c>thumb</c> (DSM's small thumbnail of a picture or PDF for the preview pane, never the file; no audit row).
 /// </summary>
 public static class FileTicketEndpoints
 {
@@ -70,8 +70,9 @@ public static class FileTicketEndpoints
                 await ok.FileStream.DisposeAsync();
             }
 
-            // 't' is the preview pane's first page of a picture, PDF or workbook, drawn because a row was selected: a glance like the
-            // listing itself, not an open, so it writes no audit row (PR #39 review). Quick Look and downloads still do.
+            // 't' is the preview pane's thumbnail of a picture or PDF, shown because a row was selected. It is DSM's own small
+            // thumbnail, never the file (see ServeThumbAsync), so like the listing itself it writes no audit row. Quick Look,
+            // "Show first page" and downloads are audited as before.
             if (kind != 't')
                 await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
             var ticket = Protect(dp, grant);
@@ -127,17 +128,18 @@ public static class FileTicketEndpoints
             }
 
             var fileName = System.IO.Path.GetFileName(grant.Path.TrimEnd('/'));
-            var mime = grant.Kind switch { 'd' => "application/octet-stream", 'i' => InlineMime(fileName) ?? "application/octet-stream", 't' => ThumbMime(fileName) ?? "application/octet-stream", _ => "application/pdf" };
+            var mime = grant.Kind switch { 'd' => "application/octet-stream", 'i' => InlineMime(fileName) ?? "application/octet-stream", _ => "application/pdf" };
             var h = http.Response.Headers;
             h["X-Content-Type-Options"] = "nosniff";
             h["Referrer-Policy"] = "no-referrer";
             // Pictures and PDFs only ever run inside the browser's own viewer; nothing from a file may run as page script.
-            if (grant.Kind is 'i' or 't' && mime != "application/pdf") h["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+            if (grant.Kind == 'i' && mime != "application/pdf") h["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
             h.ContentDisposition = Disposition(grant.Kind == 'd' ? "attachment" : "inline", grant.Kind == 'p' ? PdfName(fileName) : fileName);
             if (FileHttpCache.NotModified(http, grant.Mtime, grant.Size)) return Results.StatusCode(StatusCodes.Status304NotModified);
 
             try
             {
+                if (grant.Kind == 't') return await ServeThumbAsync(svc, grant, http, ct);
                 if (grant.Kind == 'p')
                 {
                     var rendered = await FilePreviewEndpoint.RenderAsync(grant.UserId, grant.Server, grant.Path, svc, previews, word, slides, sheets, _ => Task.CompletedTask, ct);
@@ -192,10 +194,27 @@ public static class FileTicketEndpoints
         _ => null,
     };
 
-    /// <summary>What the preview pane may fetch for its first page: pictures and PDF (shown by the browser) and workbooks
-    /// (read by the page's own spreadsheet viewer, so sent as plain bytes).</summary>
-    internal static string? ThumbMime(string name) => InlineMime(name)
-        ?? (System.IO.Path.GetExtension(name).ToLowerInvariant() is ".xlsx" or ".xls" or ".csv" ? "application/octet-stream" : null);
+    /// <summary>
+    /// Files the preview pane may ask a thumbnail of: pictures and PDF only. The type comes from the server's own reading of
+    /// the path; nothing the client sends (size, mime) is used.
+    /// </summary>
+    internal static string? ThumbMime(string name) =>
+        System.IO.Path.GetExtension(name).ToLowerInvariant() is ".pdf" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic" or ".tif" or ".tiff"
+            ? "image/jpeg" : null;
+
+    /// <summary>
+    /// A "thumb" ticket returns DSM's thumbnail (a small image the NAS makes; at most 512 KB) and never the original file.
+    /// No thumbnail on the NAS: 404, and the pane shows the type icon instead.
+    /// </summary>
+    internal static async Task<IResult> ServeThumbAsync(IFileAccessService svc, Grant grant, HttpContext http, CancellationToken ct)
+    {
+        if (ThumbMime(grant.Path) is null) return Results.NotFound(new { code = "no_thumbnail" });
+        var thumb = await svc.ThumbAsync(grant.UserId, grant.Server, grant.Path, ct);
+        if (thumb is null) return Results.NotFound(new { code = "no_thumbnail" });
+        http.Response.Headers.ContentDisposition = "inline";
+        http.Response.Headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
+        return Results.File(thumb.Bytes, thumb.Mime);
+    }
 
     // ── Tickets ──────────────────────────────────────────────────────────────
 

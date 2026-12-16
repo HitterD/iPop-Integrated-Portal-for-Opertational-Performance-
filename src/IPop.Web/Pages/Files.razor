@@ -239,7 +239,7 @@ else
                 @if (showPane)
                 {
                     var pr = selectedPaths.Count > 1 ? null : paneRow;
-                    <FilesPreviewPane Row="pr" Selected="SelectedRows()" ThumbKind="@(pr is not null && thumbKey?.StartsWith(pr.Key + "@") == true ? thumbKind : null)" ThumbUrl="@thumbUrl" SheetBytes="thumbSheet" ThumbLoading="thumbLoading" Offer="@ThumbOffer" OnShowPage="ShowPanePageAsync"
+                    <FilesPreviewPane Row="pr" Selected="SelectedRows()" ThumbKind="@(pr is not null && thumbKey?.StartsWith(pr.Key + "@") == true ? thumbKind : null)" ThumbUrl="@thumbUrl" SheetBytes="thumbSheet" ThumbLoading="thumbLoading" Offer="@ThumbOffer" OnShowPage="ShowPanePageAsync" OnThumbError="OnThumbError"
                                       Previewable="@(pr is not null && IsPreviewable(pr.Item.Name))" FullView="@(pr is not null && IsFullViewable(pr.Item.Name) && pr.Server == server)"
                                       CoAuthor="@(pr is not null && !pr.Item.IsDir && IsCoAuthorable(pr.Item.Name) && pr.Server == server)" Starred="@(pr is not null && IsStarred(pr))"
                                       Bin="isRecycleBin" Recent="isRecentView" CanAct="CanAct" WhereText="FolderOf" SiteLabel="SiteLabel"

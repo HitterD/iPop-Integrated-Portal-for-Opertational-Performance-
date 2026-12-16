@@ -9,7 +9,7 @@ namespace IPop.Web.Services;
 /// </summary>
 public static class FileLinks
 {
-    /// <summary><c>Thumb</c>: the preview pane's first page (picture, PDF or workbook). The API writes no audit row for it.</summary>
+    /// <summary><c>Thumb</c>: DSM's small thumbnail of a picture or PDF for the preview pane (never the file; no audit row).</summary>
     public const string Download = "download", Inline = "inline", Preview = "preview", Thumb = "thumb";
 
     /// <summary><c>Url</c> is absolute; when it is null, <c>Message</c> says why in words the page can show.</summary>

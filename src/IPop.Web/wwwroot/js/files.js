@@ -123,6 +123,8 @@ export function attach(root, dotnet) {
   s.onDown = e => lassoDown(e);
   s.onGrip = e => gripDown(e);
   document.addEventListener("keydown", s.onKey);
+  s.onNav = e => navigating(e);
+  for (const t of ["dblclick", "keydown", "click"]) document.addEventListener(t, s.onNav, { capture: true, passive: true });
   root.addEventListener("mousedown", s.onGrip, true);
   root.addEventListener("mousedown", s.onDown);
   applyWidths();
@@ -142,6 +144,9 @@ export function attach(root, dotnet) {
 export function detach() {
   if (!s) return;
   document.removeEventListener("keydown", s.onKey);
+  for (const t of ["dblclick", "keydown", "click"]) document.removeEventListener(t, s.onNav, { capture: true });
+  clearTimeout(s.unfreeze);
+  s.trackedBox?.removeEventListener("scroll", s.onScrolled);
   s.root.removeEventListener("mousedown", s.onGrip, true);
   s.root.removeEventListener("mousedown", s.onDown);
   s.gridObs?.disconnect();
@@ -192,11 +197,36 @@ const scrollBox = () => s?.root.querySelector("[data-fx-content]");
  * folder was last left (`restore`, after Back/Forward/Up) or start at the top. Virtualize may need a frame or two to make
  * the list tall enough, so the restore retries for a moment.
  */
+// Where the person left the list. Every scroll of the list is noted, until something starts opening another folder
+// (a double-click, Enter, Backspace, Alt+arrow, a click on a breadcrumb, a share or Back/Forward). From then on the
+// page's own scrolls (a reveal, Virtualize resizing its spacers) are ignored, so they never become the saved spot:
+// they used to land Back about one screen too high (PR #39 re-review: 9,600 restored as 8,909).
+function trackScroll() {
+  const box = scrollBox();
+  if (!box || box === s.trackedBox) return;
+  s.trackedBox?.removeEventListener("scroll", s.onScrolled);
+  s.trackedBox = box;
+  s.onScrolled = () => { if (s && !s.left && !s.frozen) s.userTop = box.scrollTop; };
+  box.addEventListener("scroll", s.onScrolled, { passive: true });
+}
+function navigating(e) {
+  if (!s) return;
+  const leaving = e.type === "dblclick" ? s.root.contains(e.target)
+    : e.type === "keydown" ? e.key === "Enter" || e.key === "Backspace" || (e.altKey && e.key.startsWith("Arrow"))
+    : !!e.target.closest?.(".p62-crumbs button, .fx-nav button, .fx-side button, .ctx-menu button");
+  if (!leaving) return;
+  trackScroll();
+  s.frozen = true;
+  clearTimeout(s.unfreeze);
+  // Nothing opened after all (Enter on a file opens Quick Look): note scrolls again.
+  s.unfreeze = setTimeout(() => { if (s) s.frozen = false; }, 3000);
+}
+
 export function folderLeaving() {
   if (!s?.shownKey || s.left) return;
   s.scrolls ??= new Map();
-  const box = scrollBox();
-  if (box) s.scrolls.set(s.shownKey, box.scrollTop);
+  trackScroll();
+  s.scrolls.set(s.shownKey, s.userTop ?? scrollBox()?.scrollTop ?? 0);
   s.left = true;
 }
 
@@ -205,10 +235,14 @@ export function folderShown(key, restore) {
   s.scrolls ??= new Map();
   folderLeaving();
   s.left = false;
+  s.frozen = false;
+  clearTimeout(s.unfreeze);
   s.shownKey = key;
+  trackScroll();
   const box = scrollBox();
   if (!box) return;
   const want = restore ? (s.scrolls.get(key) || 0) : 0;
+  s.userTop = want;
   const t0 = performance.now();
   // Hold the position for a moment while Virtualize settles (rows still arriving, spacers resized), unless the
   // person scrolls or presses a key meanwhile.
