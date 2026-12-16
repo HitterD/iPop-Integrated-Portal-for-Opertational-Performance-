@@ -361,11 +361,11 @@
 .chat-area .msg .reactions .pill { min-height: 24px; padding: 1px 7px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 11px; }
 .chat-area .msg .reactions .pill.mine { background: #E4F4EA; border-color: #A9D7BB; color: #1C7A44; }
 [data-theme="dark"] .chat-area .msg .reactions .pill.mine { background: #1B3828; border-color: #316B48; color: #9BE0B5; }
-.chat-area .v6-msg-tools { top: 50%; left: auto; right: calc(100% + 5px); transform: translateY(-50%); border-radius: 10px; padding: 3px; gap: 1px; box-shadow: 0 3px 12px rgba(0,0,0,.14); }
-.chat-area .msg.recv > .v6-msg-tools { left: calc(100% + 5px); right: auto; }
-.chat-area .msg.sent > .v6-msg-tools { right: calc(100% + 5px); }
+.chat-area .v6-msg-tools { top: 50%; left: auto; right: calc(100% + 6px); transform: translateY(-50%); border-radius: 10px; padding: 3px; gap: 1px; box-shadow: 0 3px 12px rgba(0,0,0,.14); }
+.chat-area .msg.recv > .v6-msg-tools { left: calc(100% + 6px); right: auto; }
+.chat-area .msg.sent > .v6-msg-tools { right: calc(100% + 6px); }
 .chat-area .msg:hover > .v6-msg-tools, .chat-area .msg:focus-within > .v6-msg-tools, .chat-area .v6-msg-tools.keep { opacity: 1; visibility: visible; transform: translateY(-50%); }
-.chat-area .v6-msg-tools .act-btn { width: 28px; height: 28px; border-radius: 7px; }
+.chat-area .v6-msg-tools .act-btn { width: 32px; height: 32px; border-radius: 8px; }
 .chat-area .v6-msg-tools .act-btn.pinned { color: #B25E00; }
 .chat-area .v6-react-pop { position: absolute; left: 0; bottom: calc(100% + 6px); display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg); }
 .chat-area .v6-react-pop button { border: 0; background: none; width: 27px; height: 28px; border-radius: 6px; cursor: pointer; font-size: 17px; }

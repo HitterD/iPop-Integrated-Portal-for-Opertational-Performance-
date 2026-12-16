@@ -56,7 +56,7 @@
                 @if (Message.ReplyToId is { } replyTo && OnReplyOpen.HasDelegate)
                 {
                     @* stopPropagation: the row's own click toggles the mobile tools. *@
-                    <button type="button" class="reply-quote rq-link" title="Go to the original message"
+                    <button type="button" class="reply-quote rq-link" data-mi-tip="Go to the original message" data-mi-tip-delay="500" aria-description="Go to the original message"
                             @onclick="() => OnReplyOpen.InvokeAsync(replyTo)" @onclick:stopPropagation="true">
                         <span class="rq-name">@IPop.Application.PersonName.Display(Message.ReplyPreview.SenderName)</span>@Message.ReplyPreview.Content
                     </button>
