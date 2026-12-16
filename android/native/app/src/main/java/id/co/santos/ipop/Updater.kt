@@ -27,6 +27,8 @@ internal object Updater {
     private const val INTERVAL_MS = 6 * 60 * 60 * 1000L
     private const val RETRY_GAP_MS = 30_000L
     private const val ANSWER_PASS_MS = 90_000L
+    /** Safety net: a call that never reports callEnded (page gone without it) stops lifting the block after this. */
+    private const val CALL_MAX_MS = 4 * 60 * 60 * 1000L
     private const val K_CHECKED = "update_checked"
     private const val K_BODY = "update_body"
     private const val K_TARGET = "update_target"
@@ -54,7 +56,8 @@ internal object Updater {
     private var inFlight = false
     private var lastAttempt = 0L
     private var confirmingSince = 0L
-    @Volatile private var callActive = false
+    /** elapsedRealtime of callStarted while a call runs, 0 = no call. */
+    @Volatile private var callSince = 0L
     private var answerUntil = 0L
     private var preview = false
 
@@ -62,6 +65,9 @@ internal object Updater {
 
     fun onCreate(a: MainActivity, intent: Intent?) {
         activity = WeakReference(a)
+        // A new activity (cold start, renderer crash, recreate) has a new page: a call it never ended is over,
+        // unless the ongoing-call service is still up for it.
+        if (!OngoingCallService.active) callSince = 0
         noteIntent(intent)
         UpdateInstaller.listener = ::onInstallOutcome
         restoreStored(a)
@@ -73,11 +79,9 @@ internal object Updater {
         activity = WeakReference(a)
         if (showSuccessOnce(a)) return
         if (state == State.Permission && a.packageManager.canRequestPackageInstalls()) startDownload(permJustGranted = true)
-        (state as? State.Error)?.takeIf { it.failure == Failure.STORAGE }?.let { _ ->
-            // Back from Storage settings: re-check free space (enough -> offer again, else the new numbers).
-            val m = manifest
-            val short = m?.let { UpdateDownloader.storageShortfall(a, it) }
-            state = if (m == null || short == null) State.Offer else State.Error(Failure.STORAGE, short.needBytes, short.freeBytes)
+        if ((state as? State.Error)?.failure == Failure.STORAGE) { // back from Storage settings: re-check free space
+            val short = manifest?.let { UpdateDownloader.storageShortfall(a, it) }
+            state = if (short == null) State.Offer else State.Error(Failure.STORAGE, short.needBytes, short.freeBytes)
         }
         if (state == State.Installing && confirmingSince > 0) {
             // Back from Android's dialog without a status broadcast (some versions never send ABORTED).
@@ -92,12 +96,16 @@ internal object Updater {
         if (url.startsWith("/calls?answer=")) {
             // Answering a call from the call screen: let the call page through until callStarted arrives.
             answerUntil = SystemClock.elapsedRealtime() + ANSWER_PASS_MS
-            main.postDelayed({ activity?.get()?.let { refresh(it) } }, ANSWER_PASS_MS + 500)
+            current()?.let { refresh(it) } // a blocked activity in front gets the intent: step aside now
+            main.postDelayed({ current()?.let { refresh(it) } }, ANSWER_PASS_MS + 500)
         }
     }
 
-    fun onCallStarted() { main.post { callActive = true; answerUntil = 0; activity?.get()?.let { refresh(it) } } }
-    fun onCallEnded() { main.post { callActive = false; activity?.get()?.let { refresh(it) } } }
+    fun onCallStarted() { main.post { callSince = SystemClock.elapsedRealtime(); answerUntil = 0; current()?.let { refresh(it) } } }
+    fun onCallEnded() { main.post { callSince = 0; current()?.let { refresh(it) } } }
+
+    /** The live MainActivity, or null once it is finishing / destroyed (never touch an old one). */
+    private fun current(): MainActivity? = activity?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
     /** The mandatory block is up: Back leaves the app instead of revealing it. */
     fun blocking(): Boolean = activity?.get()?.let { UpdateBlock.isShown(it) } == true
@@ -135,12 +143,16 @@ internal object Updater {
             try {
                 // Only the signed manifest counts. 404 = nothing published (silent); there is deliberately no
                 // fallback to the unsigned /api/app/android/latest (that feed stays for apps <= 2.1.0 only).
-                val r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token)
-                if (!r.ok && r.code != 404) return@bg // network / server trouble: no throttle stamp, retry next resume
+                val r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token, maxBytes = 16 * 1024)
+                if (!r.ok && r.code != 404 && r.code != Http.TOO_LARGE) return@bg // network / server trouble: retry next resume
                 p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
-                val result: Verdict? = if (!r.ok) null
-                    else UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
-                main.post { onAnswer(a, result, if (result is Verdict.Ok) r.body else null) }
+                val result: Verdict? = when {
+                    r.code == Http.TOO_LARGE -> Verdict.Rejected(Reason.MALFORMED, "answer over 16 KB")
+                    !r.ok -> null
+                    else -> UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
+                }
+                // The activity may have been recreated meanwhile: answer to the current one, or drop it.
+                main.post { current()?.let { cur -> onAnswer(cur, result, if (result is Verdict.Ok) r.body else null) } }
             } finally { main.post { inFlight = false } }
         }
     }
@@ -184,15 +196,13 @@ internal object Updater {
 
     /** Shows or hides the mandatory block and redraws the sheet/block for the current state. */
     fun refresh(a: MainActivity) {
-        val passing = callActive || SystemClock.elapsedRealtime() < answerUntil
+        val now = SystemClock.elapsedRealtime()
+        val passing = (callSince > 0 && now - callSince < CALL_MAX_MS) || now < answerUntil
         if (mandatory && !passing) UpdateBlock.show(a) else UpdateBlock.hide(a)
         UpdateUi.render(a)
     }
 
-    private fun set(s: State) {
-        state = s
-        activity?.get()?.let { UpdateUi.render(it) }
-    }
+    private fun set(s: State) { state = s; current()?.let { UpdateUi.render(it) } }
 
     // ── actions from the sheet / block ──
 
@@ -209,10 +219,7 @@ internal object Updater {
         catch (e: Exception) { Log.w(Ipop.TAG, "unknown sources settings: ${e.message}") }
     }
 
-    fun openStorageSettings() {
-        val a = activity?.get() ?: return
-        try { a.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) } catch (_: Exception) { }
-    }
+    fun openStorageSettings() { try { current()?.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) } catch (_: Exception) { } }
 
     /** Later / Not now (optional only): close; the next check offers it again. */
     fun later() { if (!busy()) state = State.Offer; UpdateUi.dismissSheet() }
@@ -253,7 +260,7 @@ internal object Updater {
         confirmingSince = 0
         set(State.Installing)
         val app = a.applicationContext
-        Http.bg("update-install") { UpdateInstaller.install(app, f) }
+        Http.bg("update-install") { UpdateInstaller.install(app, f, m.sha256) }
     }
 
     private fun onInstallOutcome(o: UpdateInstaller.Outcome) {
@@ -265,27 +272,10 @@ internal object Updater {
         }
     }
 
-    /** Debug builds only (MainActivity extras, see README): any updater screen without a published release. */
-    fun debugPreview(a: MainActivity, i: Intent) {
+    /** Debug previews (UpdateDebug): a made-up manifest/state on screen, no network check, no install. */
+    fun debugShow(a: MainActivity, m: Manifest?, st: State) {
         activity = WeakReference(a); preview = true
-        UpdateInstaller.listener = ::onInstallOutcome
-        val notes = listOf("Chat opens faster on weak Wi-Fi", "Fixes a crash when joining a meeting from a notification")
-        val st = i.getStringExtra("debug_state") ?: "offer"
-        if (st == "success") { UpdateUi.showSuccess(a, BuildConfig.VERSION_NAME, notes); return }
-        manifest = Manifest(UpdateManifest.PACKAGE, if (i.getBooleanExtra("debug_pilot", false)) "pilot" else "stable",
-            BuildConfig.VERSION_CODE + 1, "2.1.1", "0".repeat(64), 4_200_000, "/download/android/ipop-0.apk",
-            i.getBooleanExtra("debug_mandatory", false), 0, notes, Long.MAX_VALUE)
-        state = when (st) {
-            "permission" -> State.Permission
-            "downloading" -> State.Downloading(1_800_000, 4_200_000, i.getBooleanExtra("debug_perm_done", false))
-            "verifying" -> State.Verifying(fileOk = true)
-            "ready" -> State.Ready
-            "damaged" -> State.Error(Failure.DAMAGED)
-            "unverified" -> State.Error(Failure.UNVERIFIED)
-            "storage" -> State.Error(Failure.STORAGE, 12_600_000, 3_000_000)
-            else -> State.Offer
-        }
-        if (st == "unverified-manifest") { manifest = null; state = State.Error(Failure.UNVERIFIED) }
+        manifest = m; state = st
         if (!mandatory) UpdateUi.showSheet(a)
         refresh(a)
     }

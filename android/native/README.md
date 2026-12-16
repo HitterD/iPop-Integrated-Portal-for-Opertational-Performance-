@@ -138,20 +138,25 @@ SHA-256, certificate comparison), `UpdateDownloader.kt`, `UpdateInstaller.kt` (P
 `reports/android-updater/mockup`).
 
 Order of checks; any failure deletes the file and shows an error card:
+0. The `/release` answer is read only up to 16 KB (longer = "Update can't be verified"); the JSON reader is strict
+   (no duplicate keys, `\u` = exactly 4 hex digits, ASCII JSON numbers only).
 1. `sig` = ECDSA P-256 / SHA-256 (DER, base64) over the exact UTF-8 bytes of `payload`, against
    `res/raw/update_pub.der` or `res/raw/update_pub_next.der` (rotation). Only then is the payload parsed.
-2. `package` = `id.co.santos.ipop`, `expiresAt` not passed, `url` on `https://ipop.santos.co.id`,
+2. `package` = `id.co.santos.ipop`, `expiresAt` not passed, `url` exactly `/download/android/ipop-<versionCode>.apk`
+   (relative or on `https://ipop.santos.co.id`),
    `versionCode` > installed (anti-downgrade). Expired / not newer = silent; anything else = "Update can't be verified".
 3. Free space ≥ 3 × `sizeBytes`, download (never more than `sizeBytes`), then size + SHA-256 ("Download is damaged").
 4. `getPackageArchiveInfo` (API 28+ `GET_SIGNING_CERTIFICATES`, 26–27 `GET_SIGNATURES`): packageName and
    versionCode equal the manifest and the signer certificates equal the installed app's ("Update can't be verified").
-5. PackageInstaller session + status receiver. Android always asks the user to confirm; there is no silent install.
+5. PackageInstaller session + status receiver; the bytes written into the session are hashed again and the session
+   is abandoned before commit if they differ from the manifest's SHA-256. Android always asks the user to confirm; there is no silent install.
    "Allow installs from iPop" (`REQUEST_INSTALL_PACKAGES`) is asked before the download.
 
 Mandatory = `mandatory: true` or installed `versionCode < minSupported`: a full-screen block over the app
 (onCreate and onResume, also from the last verified manifest before the network answers), no Later, Back leaves
 the app. Pushes and the call screen keep working; answering a call (`/calls?answer=`) lets the call page through
-until `callEnded()`, then the block returns. Only the signed manifest is used: there is no fallback to the unsigned
+until `callEnded()`, then the block returns. A new MainActivity (cold start, renderer crash, recreate) forgets a
+call the page never ended unless the ongoing-call service still runs, and a call lifts the block for at most 4 h. Only the signed manifest is used: there is no fallback to the unsigned
 `/api/app/android/latest` (that feed stays for apps ≤ 2.1.0 without the updater). "iPop updated to X" shows once on the first start of the new build.
 Pilot builds (`channel: "pilot"`) get a Pilot badge and note. TLS pinning: none (the host serves a Let's Encrypt
 chain on some networks and the bundled SJA root on others, so a pin would cut off the native API).

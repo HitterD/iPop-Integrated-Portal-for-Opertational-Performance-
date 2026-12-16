@@ -90,8 +90,9 @@ internal object UpdateJson {
                             'b' -> b.append('\b'); 'f' -> b.append('\u000C'); 'n' -> b.append('\n')
                             'r' -> b.append('\r'); 't' -> b.append('\t')
                             'u' -> {
-                                if (i + 4 > s.length) throw Malformed("bad \\u escape")
-                                b.append(s.substring(i, i + 4).toIntOrNull(16)?.toChar() ?: throw Malformed("bad \\u escape"))
+                                val h = if (i + 4 <= s.length) s.substring(i, i + 4) else ""
+                                if (h.length != 4 || !h.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) throw Malformed("bad \\u escape")
+                                b.append(h.toInt(16).toChar())
                                 i += 4
                             }
                             else -> throw Malformed("bad escape \\$e")
@@ -106,9 +107,10 @@ internal object UpdateJson {
         fun num(): Any {
             val start = i
             if (i < s.length && s[i] == '-') i++
-            while (i < s.length && (s[i].isDigit() || s[i] in ".eE+-")) i++
+            while (i < s.length && (s[i] in '0'..'9' || s[i] in ".eE+-")) i++
             val t = s.substring(start, i)
-            if (t.isEmpty() || t == "-") throw Malformed("value expected at $start")
+            // ASCII digits only (toLong/toDouble alone would take other Unicode digits and a leading '+').
+            if (!Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?").matches(t)) throw Malformed("bad number at $start")
             val isInt = t.none { it in ".eE" }
             return if (isInt) t.toLongOrNull() ?: throw Malformed("bad number $t")
             else t.toDoubleOrNull() ?: throw Malformed("bad number $t")

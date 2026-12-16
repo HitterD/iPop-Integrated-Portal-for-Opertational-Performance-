@@ -113,7 +113,7 @@ class MainActivity : Activity() {
 
         watchNetwork()
         Push.refreshConfig(this) // refresh FCM config + token; registration waits for onSignedIn
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) Updater.debugPreview(this, intent)
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) UpdateDebug.preview(this, intent)
         else Updater.onCreate(this, intent)
         maybeFirstRun()
     }
@@ -184,6 +184,9 @@ class MainActivity : Activity() {
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 // Renderer crashed or was killed for memory: rebuild the activity rather than crash the app.
+                // The page (and any call in it) is gone, so it will never send callEnded.
+                OngoingCallService.stop(this@MainActivity)
+                Updater.onCallEnded()
                 recreate()
                 return true
             }

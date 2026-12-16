@@ -45,7 +45,7 @@ private const val CURRENT = 4
 
 private fun payload(
     pkg: String = "id.co.santos.ipop", channel: String = "stable", code: Int = 5, sha: String = "a".repeat(64),
-    size: Long = 4_200_000, url: String = "/download/android/ipop-5.apk", mandatory: Boolean = false, min: Int = 0,
+    size: Long = 4_200_000, url: String = "/download/android/ipop-$code.apk", mandatory: Boolean = false, min: Int = 0,
     expires: String = "2026-12-30T00:00:00Z", extra: String = "",
 ) = """{"package":"$pkg","channel":"$channel","versionCode":$code,"versionName":"2.1.1","sha256":"$sha","sizeBytes":$size,""" +
     """"url":"$url","mandatory":$mandatory,"minSupported":$min,"notes":["Chat opens faster","Fixes a crash"],""" +
@@ -130,6 +130,13 @@ fun main(args: Array<String>) {
         eq(Reason.BAD_URL, reason(verify(payload(url = "https://ipop.santos.co.id@evil.example/x.apk"))))
         yes(verify(payload(url = "https://ipop.santos.co.id/download/android/ipop-5.apk")) is Verdict.Ok)
     }
+    t("url must be exactly /download/android/ipop-<versionCode>.apk") {
+        eq(Reason.BAD_URL, reason(verify(payload(code = 5, url = "/download/android/ipop-6.apk"))))
+        eq(Reason.BAD_URL, reason(verify(payload(url = "/download/ipop.apk"))))
+        eq(Reason.BAD_URL, reason(verify(payload(url = "/download/android/ipop-5.apk?x=1"))))
+        eq(Reason.BAD_URL, reason(verify(payload(url = "/download/android/../android/ipop-5.apk"))))
+        yes(UpdateManifest.urlAllowed("/download/android/ipop-7.apk", 7))
+    }
     t("signed but malformed payload -> MALFORMED") {
         eq(Reason.MALFORMED, reason(verify(payload(sha = "A".repeat(64)))))
         eq(Reason.MALFORMED, reason(verify(payload(sha = "abc"))))
@@ -148,6 +155,13 @@ fun main(args: Array<String>) {
     t("json: escapes, nesting, numbers") {
         val o = UpdateJson.parse("""{"a":"x\"y\\zA","b":[1,-2,3.5,true,null],"c":{}}""") as Map<*, *>
         eq("x\"y\\zA", o["a"]); eq(listOf(1L, -2L, 3.5, true, null), o["b"]); eq(emptyMap<String, Any>(), o["c"])
+    }
+    t("json: \\u needs exactly 4 hex digits; numbers are ASCII JSON numbers only") {
+        eq("A\u00e9", (UpdateJson.parse("\"\\u0041\\u00E9\"")))
+        for (bad in listOf("\"\\u+041\"", "\"\\u04G1\"", "\"\\u041\"", "[+1]", "[\u0661]", "[01]", "[1.]", "[.5]", "[1e]", "[--1]")) {
+            try { UpdateJson.parse(bad); throw AssertionError("accepted $bad") } catch (_: UpdateJson.Malformed) { }
+        }
+        eq(listOf(-0L, 10L, 1.5, 2e3), UpdateJson.parse("[-0,10,1.5,2e3]"))
     }
     t("json: duplicate key / trailing data / raw control char are rejected") {
         for (bad in listOf("""{"a":1,"a":2}""", """{"a":1} x""", "{\"a\":\"\n\"}", """{"a":}""", """[1,]""")) {

@@ -19,7 +19,7 @@ import java.util.Base64
  */
 internal object UpdateManifest {
     const val PACKAGE = "id.co.santos.ipop"
-    private const val HOST_PREFIX = "https://ipop.santos.co.id/"
+    private const val HOST = "https://ipop.santos.co.id"
 
     data class Manifest(
         val pkg: String,
@@ -94,7 +94,7 @@ internal object UpdateManifest {
     fun check(m: Manifest, nowMs: Long, currentCode: Int): Verdict = when {
         m.pkg != PACKAGE -> Verdict.Rejected(Reason.WRONG_PACKAGE, m.pkg)
         m.expiresAtMs <= nowMs -> Verdict.Rejected(Reason.EXPIRED)
-        !urlAllowed(m.url) -> Verdict.Rejected(Reason.BAD_URL, m.url)
+        !urlAllowed(m.url, m.versionCode) -> Verdict.Rejected(Reason.BAD_URL, m.url)
         m.versionCode <= currentCode -> Verdict.Rejected(Reason.NOT_NEWER, "${m.versionCode}")
         else -> Verdict.Ok(m)
     }
@@ -124,11 +124,10 @@ internal object UpdateManifest {
         )
     }
 
-    /** Relative path or an absolute https://ipop.santos.co.id/ URL; nothing that could leave the host. */
-    fun urlAllowed(url: String): Boolean {
-        if (url.any { it == '\\' || it == '@' || it.isWhitespace() } || url.contains("..")) return false
-        if (url.startsWith("/")) return !url.startsWith("//")
-        return url.startsWith(HOST_PREFIX)
+    /** Exactly the contract's download path for this build: `/download/android/ipop-<versionCode>.apk` (relative or on the iPop host). */
+    fun urlAllowed(url: String, versionCode: Int): Boolean {
+        val path = "/download/android/ipop-$versionCode.apk"
+        return url == path || url == HOST + path
     }
 
     fun isoMs(s: String): Long = try { Instant.parse(s).toEpochMilli() } catch (_: Exception) {

@@ -23,7 +23,11 @@ class OngoingCallService : Service() {
         private const val TAG = "ongoing_call"
         private const val ID = 2
 
+        /** Between start() and stop(): a call is up (read by Updater to keep a mandatory block aside). */
+        @Volatile var active = false; private set
+
         fun start(c: Context, name: String) {
+            active = true
             val i = Intent(c, OngoingCallService::class.java).putExtra("name", name)
             try {
                 if (!Perms.granted(c, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("mic not granted")
@@ -35,6 +39,7 @@ class OngoingCallService : Service() {
         }
 
         fun stop(c: Context) {
+            active = false
             c.stopService(Intent(c, OngoingCallService::class.java))
             c.getSystemService(NotificationManager::class.java).cancel(TAG, ID)
         }

@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Log
 import id.co.santos.ipop.UpdateFile.Failure
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Installs the verified APK through a PackageInstaller session (replaces the deprecated ACTION_VIEW of an APK).
@@ -35,7 +36,10 @@ internal object UpdateInstaller {
     fun post(o: Outcome) { main.post { listener?.invoke(o) } }
 
     /** Background thread. Writes the APK into a new session and commits it; the result arrives in [StatusReceiver]. */
-    fun install(c: Context, f: File) {
+    /** Thrown when the bytes written into the session are not the verified APK (changed after verification). */
+    private class ChangedOnDisk : Exception("APK changed after verification")
+
+    fun install(c: Context, f: File, sha256: String) {
         val pi = c.packageManager.packageInstaller
         // Drop sessions an earlier attempt left behind (they hold a copy of the APK).
         pi.mySessions.forEach { s -> try { pi.abandonSession(s.sessionId) } catch (_: Exception) { } }
@@ -48,10 +52,16 @@ internal object UpdateInstaller {
         try {
             id = pi.createSession(params)
             pi.openSession(id).use { s ->
+                // Hash exactly the bytes handed to Android and compare with the manifest before commit.
+                val md = MessageDigest.getInstance("SHA-256")
                 s.openWrite("ipop.apk", 0, f.length()).use { out ->
-                    f.inputStream().use { it.copyTo(out, 64 * 1024) }
+                    f.inputStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n); out.write(buf, 0, n) }
+                    }
                     s.fsync(out)
                 }
+                if (UpdateFile.hex(md.digest()) != sha256) throw ChangedOnDisk()
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                 val status = PendingIntent.getBroadcast(c, id,
                     Intent(c, StatusReceiver::class.java).setAction(ACTION).setPackage(c.packageName), flags)
@@ -61,7 +71,7 @@ internal object UpdateInstaller {
             Log.w(Ipop.TAG, "install session failed: ${e.javaClass.simpleName}: ${e.message}")
             if (id >= 0) try { pi.abandonSession(id) } catch (_: Exception) { }
             val storage = e.message?.contains("space", ignoreCase = true) == true || e.message?.contains("ENOSPC") == true
-            post(Outcome.Failed(if (storage) Failure.STORAGE else Failure.DAMAGED))
+            post(Outcome.Failed(if (storage && e !is ChangedOnDisk) Failure.STORAGE else Failure.DAMAGED))
         }
     }
 
