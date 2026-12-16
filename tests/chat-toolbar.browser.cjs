@@ -140,9 +140,11 @@ async function travel(page, a, b, steps, each) {
   await run('leaving: the bar stays ~300ms, then fades; coming back inside that window keeps it', async () => {
     const { ctx, page } = await open({ width: 1366, height: 768 });
     await page.evaluate(() => {
+      // Polled with setTimeout, not rAF: while only the opacity transition runs, headless Chromium can skip frames for 300-400ms,
+      // so an rAF poll saw the bar gone 650-780ms after leaving although it was already below 5% at ~360ms.
       const el = document.querySelector('[data-msg-id="m1"]'), bar = el.querySelector('.v6-msg-tools');
       window.__leave = null; window.__gone = null;
-      el.addEventListener('mouseleave', () => { window.__leave = performance.now(); window.__gone = null; (function poll() { const c = getComputedStyle(bar); if (c.visibility === 'hidden' || +c.opacity < 0.05) window.__gone = performance.now(); else requestAnimationFrame(poll); })(); });
+      el.addEventListener('mouseleave', () => { window.__leave = performance.now(); window.__gone = null; (function poll() { const c = getComputedStyle(bar); if (c.visibility === 'hidden' || +c.opacity < 0.05) window.__gone = performance.now(); else setTimeout(poll, 8); })(); });
     });
     const b = await box(page, bubble('m1')), c = mid(b);
     await page.mouse.move(c.x, c.y, { steps: 3 }); await wait(page, 100);
