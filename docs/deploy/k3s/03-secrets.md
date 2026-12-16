@@ -118,7 +118,7 @@ runs only when the API is in Development; the container is Production.
 The `ipopadmin` account is created only when it does **not** exist yet, with the password from Secret
 `ipop-admin-bootstrap` (key `password`, read as `Bootstrap__AdminPassword`) and "must change password" on. There is
 no built-in password. When the Secret is missing and the account is missing, the Job logs a warning, skips the
-account and still succeeds. Argo CD only references the Secret by name (`optional: true`); the value is never in git.
+account and still succeeds. A password shorter than 16 characters is treated the same way: warning, account skipped. Argo CD only references the Secret by name (`optional: true`); the value is never in git.
 
 On prod and staging `ipopadmin` already exists, so this Secret is not needed there. For a fresh install, before the
 first sync:
