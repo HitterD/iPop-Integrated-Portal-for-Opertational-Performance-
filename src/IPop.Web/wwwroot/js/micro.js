@@ -266,7 +266,8 @@ window.ipopMicro = (() => {
     hideTip();
     if (!btn || matchMedia('(hover: none)').matches) return;
     tipFor = btn;
-    tipTimer = setTimeout(() => { if (tipFor === btn && btn.isConnected) showTip(btn); }, 420);
+    // data-mi-tip-delay overrides the 400ms default (the reply quote waits 500ms: it is text you read, not a control).
+    tipTimer = setTimeout(() => { if (tipFor === btn && btn.isConnected) showTip(btn); }, +btn.getAttribute('data-mi-tip-delay') || 400);
   }
 
   // ── 22. Page enter on module switch ──

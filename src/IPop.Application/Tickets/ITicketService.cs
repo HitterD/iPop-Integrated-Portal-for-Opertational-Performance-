@@ -26,6 +26,7 @@ public sealed record TicketReplyOutcome(TicketReplyKind Kind, string? Message);
 
 public enum IdeskPreviewKind { Ok, NotFound, NotConfigured, Unreachable }
 public sealed record IdeskPreviewOutcome(IdeskPreviewKind Kind, IdeskTicketPreviewDto? Preview = null, string? Message = null);
+public sealed record IdeskDetailOutcome(IdeskPreviewKind Kind, IdeskTicketDetailDto? Detail = null, string? Message = null);
 
 public interface ITicketService
 {
@@ -53,4 +54,7 @@ public interface ITicketService
     Task<int> ReconcileAsync(CancellationToken ct = default);
     /// Assigned agent's live preview (ticket facts + public messages) for /idesk/tickets/{id}.
     Task<IdeskPreviewOutcome> GetIdeskPreviewAsync(Guid userId, Guid ideskTicketId, CancellationToken ct = default);
+    /// Ticket facts for the Notifier reading pane (GET api/idesk/tickets/{id}): id = my ticket's iPop id, or an iDesk
+    /// ticket id I am the requester or assignee of, or was notified about. NotFound for anyone else.
+    Task<IdeskDetailOutcome> GetIdeskDetailAsync(Guid userId, Guid id, CancellationToken ct = default);
 }

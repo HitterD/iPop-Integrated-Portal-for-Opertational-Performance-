@@ -1,0 +1,37 @@
+/* BIGIS 97: message action toolbar (React / Reply / Pin / More) beside a hovered bubble.
+   The toolbar sits 6px off the message (v6/chat.css). Before this file the bar was shown by .msg:hover only, so the
+   cursor crossed that gap, :hover dropped and the bar vanished before it could be clicked.
+   - ::before is a transparent bridge over the gap: it belongs to the toolbar, so hovering it keeps the message hovered.
+   - Leaving the message keeps the bar for 300ms, then fades it over 120ms; coming back inside that window cancels it.
+   - The moment the cursor is on another message the old bar goes at once, so there is never a second toolbar.
+   Desktop only: on a phone the bar is tap-driven (.m-tools) and docked above the bubble (mobile/chat.css). */
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+  .chat-area .messages > .msg > .v6-msg-tools {
+    display: flex; gap: 2px; opacity: 0; visibility: hidden;
+    transition: opacity .12s var(--ease) .3s, visibility 0s linear .42s;
+  }
+  .chat-area .messages > .msg:hover > .v6-msg-tools,
+  .chat-area .messages > .msg:focus-within > .v6-msg-tools,
+  .chat-area .messages > .msg > .v6-msg-tools.keep {
+    opacity: 1; visibility: visible; transition: opacity .12s var(--ease), visibility 0s;
+  }
+  /* The 6px gap between bubble and bar, plus 2px laid over the bubble, so no pixel on the way is outside the message. */
+  .chat-area .messages > .msg > .v6-msg-tools::before {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 9px;
+  }
+  .chat-area .messages > .msg.recv > .v6-msg-tools::before { right: 100%; }
+  .chat-area .messages > .msg.sent > .v6-msg-tools::before { left: 100%; }
+  /* Another message is under the cursor: this bar leaves immediately, no linger. */
+  .chat-area .messages:has(> .msg:hover) > .msg:not(:hover) > .v6-msg-tools:not(.keep) {
+    opacity: 0; visibility: hidden; transition: none;
+  }
+
+  /* Buttons: the hover is a tint, not a zoom; press dips to 94%. */
+  .chat-area .v6-msg-tools .act-btn:hover { transform: none; background: var(--tray); color: var(--ink); }
+  .chat-area .v6-msg-tools .act-btn:active { transform: scale(.94); background: var(--line); color: var(--ink); }
+  .chat-area .v6-msg-tools .act-btn .lucide { width: 16px; height: 16px; }
+  .chat-area .v6-msg-tools .act-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-area .messages > .msg > .v6-msg-tools { transition-duration: 0.01ms; }
+}

@@ -1,0 +1,54 @@
+@using IPop.Web.Services
+@* Background work, bottom right: uploads with byte progress and cross-site transfers. *@
+
+@if (Uploading || Transfers.Count > 0)
+{
+    <div class="fx-tasks" role="status" aria-live="polite">
+        @if (Uploading)
+        {
+            var done = Uploads.Count(u => u.Ok is not null);
+            var failed = Uploads.Count(u => u.Ok == false);
+            var running = Uploads.Any(u => u.Ok is null) && !Cancelled;
+            <div class="fx-task @(running ? "is-running" : failed == 0 && !Cancelled ? "is-done" : "")">
+                <div class="fx-task-head">
+                    @* @key swaps the icon element when the state changes, so the finished tick pops in fresh (#13). *@
+                    <i @key="@(running ? "up" : failed > 0 ? "err" : "ok")" data-lucide="@(running ? "cloud-upload" : failed > 0 ? "circle-alert" : "check")" class="@(failed > 0 && !running ? "err" : "")"></i>
+                    <strong>@(running ? $"Uploading {Math.Min(done + 1, Uploads.Count)} of {Uploads.Count}" : failed > 0 ? $"{failed} upload{(failed == 1 ? "" : "s")} failed" : Cancelled ? "Upload stopped" : "Uploaded")</strong>
+                    <span>@FileKinds.Size(Sent) / @FileKinds.Size(Total)</span>
+                    @if (running) { <button type="button" class="fx-task-x" aria-label="Cancel upload" @onclick="OnCancel"><i data-lucide="x"></i></button> }
+                    else { <button type="button" class="fx-task-x" aria-label="Dismiss" @onclick="OnDismiss"><i data-lucide="x"></i></button> }
+                </div>
+                <div class="fx-meter"><span style="width:@(Percent)%"></span></div>
+                @if (!running && failed > 0)
+                {
+                    <ul class="fx-task-errs">
+                        @foreach (var u in Uploads.Where(u => u.Ok == false)) { <li><span>@u.Name</span><em>@u.Error</em></li> }
+                    </ul>
+                }
+            </div>
+        }
+        @foreach (var t in Transfers)
+        {
+            <div class="fx-task">
+                <div class="fx-task-head">
+                    <i data-lucide="arrow-right-left"></i>
+                    <strong>@(t.Kind == "move" ? "Moving" : "Copying") to @t.Site</strong>
+                    <span>@t.Done / @t.Total</span>
+                </div>
+                <div class="fx-meter"><span style="width:@(t.Total > 0 ? t.Done * 100 / t.Total : 0)%"></span></div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<(string Name, bool? Ok, string? Error)> Uploads { get; set; } = [];
+    [Parameter] public bool Uploading { get; set; }
+    [Parameter] public bool Cancelled { get; set; }
+    [Parameter] public long Sent { get; set; }
+    [Parameter] public long Total { get; set; }
+    [Parameter] public int Percent { get; set; }
+    [Parameter] public IReadOnlyList<(string Kind, string Site, int Done, int Total)> Transfers { get; set; } = [];
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback OnDismiss { get; set; }
+}

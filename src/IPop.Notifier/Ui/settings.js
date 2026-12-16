@@ -15,6 +15,8 @@
     thumb($('#nav'));
     if (a.dataset.s === 'categories') requestAnimationFrame(() => document.querySelectorAll('#modrows .tseg').forEach(sg => thumb(sg, true)));
   };
+  // Real tabs: Tab reaches the current section, ↑/↓/Home/End move and open, Enter/Space open.
+  kbd.tabs($('#nav'), 'a');
   // Which sound each module plays is picked in iPop (Settings → Notifications → Sounds) and follows the account.
   const SOUNDS = [['mail', 'Mail'], ['tickets', 'iDesk'], ['meeting', 'Meeting'], ['dm', 'Chat'], ['group', 'Group chat'],
     ['mention', 'Mention'], ['project', 'Projects'], ['announce', 'News'], ['notes', 'Notes'], ['system', 'System']];
@@ -264,7 +266,7 @@
   let hl = 0, found = [], searching = false, qSeq = 0, qT;
   const q = $('#vipq'), sugg = $('#sugg');
   function drawSugg() {
-    if (q.value.trim().length < 2) { sugg.classList.remove('on'); return; }
+    if (q.value.trim().length < 2) { sugg.classList.remove('on'); syncSuggAria(); return; }
     hl = Math.min(hl, Math.max(0, found.length - 1));
     const full = (S.vips || []).length >= 50;
     sugg.innerHTML = found.length ? found.map((p, i) => {
@@ -273,6 +275,15 @@
       return `<button data-add="${esc(p.id)}" class="${i === hl ? 'hl' : ''}" ${lead || vip || full ? 'disabled' : ''} role="option">${avatar(p.name)}<div><div class="t1">${esc(p.name)}</div><div class="t2">${esc(why)}</div></div></button>`;
     }).join('') : `<div class="none">${searching ? 'Searching…' : 'No one found'}</div>`;
     sugg.classList.add('on');
+    syncSuggAria();
+  }
+  // Screen readers hear the highlighted person; a closed list is really closed (CSS: visibility).
+  function syncSuggAria() {
+    const open = sugg.classList.contains('on');
+    q.setAttribute('aria-expanded', String(open));
+    sugg.querySelectorAll('button').forEach((b, i) => { b.id = 'sg' + i; b.tabIndex = -1; b.setAttribute('aria-selected', String(b.classList.contains('hl'))); });
+    const h = open && sugg.querySelector('button.hl');
+    if (h) q.setAttribute('aria-activedescendant', h.id); else q.removeAttribute('aria-activedescendant');
   }
   q.addEventListener('input', () => {
     hl = 0; clearTimeout(qT);
@@ -291,7 +302,8 @@
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { hl = Math.min(found.length - 1, hl + 1); drawSugg(); e.preventDefault(); }
     if (e.key === 'ArrowUp') { hl = Math.max(0, hl - 1); drawSugg(); e.preventDefault(); }
-    if (e.key === 'Enter') { const b = sugg.querySelector('button.hl:not([disabled])') || sugg.querySelector('button:not([disabled])'); if (b) addVip(b.dataset.add); e.preventDefault(); }
+    // Enter adds exactly the highlighted person; a highlighted "Already a VIP" row (disabled) adds no one else.
+    if (e.key === 'Enter') { e.preventDefault(); const b = sugg.classList.contains('on') && sugg.querySelector('button.hl'); if (b && !b.disabled) addVip(b.dataset.add); }
     // Esc closes the suggestions, not the window.
     if (e.key === 'Escape' && sugg.classList.contains('on')) { e.stopPropagation(); sugg.classList.remove('on'); }
   });

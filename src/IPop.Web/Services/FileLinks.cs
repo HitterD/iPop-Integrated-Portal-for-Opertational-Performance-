@@ -9,7 +9,8 @@ namespace IPop.Web.Services;
 /// </summary>
 public static class FileLinks
 {
-    public const string Download = "download", Inline = "inline", Preview = "preview";
+    /// <summary><c>Thumb</c>: DSM's small thumbnail of a picture or PDF for the preview pane (never the file; no audit row).</summary>
+    public const string Download = "download", Inline = "inline", Preview = "preview", Thumb = "thumb";
 
     /// <summary><c>Url</c> is absolute; when it is null, <c>Message</c> says why in words the page can show.</summary>
     public sealed record Link(string? Url, string? Message, int Status);
@@ -17,11 +18,12 @@ public static class FileLinks
     public sealed record Ticket(string Url, string Mime, DateTime ExpiresAt);
     private sealed record ErrorBody(string? Code, string? Message);
 
-    public static async Task<Link> GetAsync(AuthState auth, HttpClient http, string server, string path, string kind, long size = 0, long mtime = 0)
+    public static async Task<Link> GetAsync(AuthState auth, HttpClient http, string server, string path, string kind, long size = 0, long mtime = 0,
+        CancellationToken ct = default)
     {
         try
         {
-            var res = await auth.SendAsync(HttpMethod.Post, "/api/files/download-ticket", new { server, path, kind, size, mtime });
+            var res = await auth.SendAsync(HttpMethod.Post, "/api/files/download-ticket", new { server, path, kind, size, mtime }, ct);
             if (!res.IsSuccessStatusCode)
             {
                 string? message = null;

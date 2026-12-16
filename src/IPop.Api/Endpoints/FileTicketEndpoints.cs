@@ -18,7 +18,8 @@ namespace IPop.Api.Endpoints;
 /// Now it asks for a short-lived signed URL (access is checked with its token, the NAS credential is the person's own) and
 /// the browser's own download manager or viewer reads <c>/api/files/get/{ticket}/{name}</c> directly, the same pattern as
 /// <c>/api/media/view-ticket</c>. Kinds: <c>download</c> (attachment, any file), <c>inline</c> (pictures and PDF shown in
-/// place) and <c>preview</c> (Word/PowerPoint as PDF, from the same converted-and-cached file <see cref="FilePreviewEndpoint"/> serves).
+/// place), <c>preview</c> (Word/PowerPoint as PDF, from the same converted-and-cached file <see cref="FilePreviewEndpoint"/> serves)
+/// and <c>thumb</c> (DSM's small thumbnail of a picture or PDF for the preview pane, never the file; no audit row).
 /// </summary>
 public static class FileTicketEndpoints
 {
@@ -46,13 +47,14 @@ public static class FileTicketEndpoints
             var path = req.Path.Trim();
             var name = System.IO.Path.GetFileName(path.TrimEnd('/'));
             if (name.Length == 0) return Results.BadRequest(new { code = "path_required" });
-            var kind = (req.Kind ?? "download").ToLowerInvariant() switch { "download" => 'd', "inline" => 'i', "preview" => 'p', _ => '\0' };
+            var kind = (req.Kind ?? "download").ToLowerInvariant() switch { "download" => 'd', "inline" => 'i', "preview" => 'p', "thumb" => 't', _ => '\0' };
             if (kind == '\0') return Results.BadRequest(new { code = "invalid_kind" });
 
             var mime = kind switch
             {
                 'd' => "application/octet-stream",
                 'i' => InlineMime(name),
+                't' => ThumbMime(name),
                 _ => IsConvertible(name) ? "application/pdf" : null,
             };
             if (mime is null)
@@ -68,7 +70,11 @@ public static class FileTicketEndpoints
                 await ok.FileStream.DisposeAsync();
             }
 
-            await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
+            // 't' is the preview pane's thumbnail of a picture or PDF, shown because a row was selected. It is DSM's own small
+            // thumbnail, never the file (see ServeThumbAsync), so like the listing itself it writes no audit row. Quick Look,
+            // "Show first page" and downloads are audited as before.
+            if (kind != 't')
+                await FileEndpoints.QueueAudit(http, kind == 'd' ? "files.download" : "files.preview", $"{grant.Server}:{grant.Path}", ct);
             var ticket = Protect(dp, grant);
             return Results.Ok(new TicketResponse($"/api/files/get/{ticket}/{Uri.EscapeDataString(SafeName(kind == 'p' ? PdfName(name) : name))}",
                 mime, DateTime.UtcNow.Add(Lifetime)));
@@ -133,6 +139,7 @@ public static class FileTicketEndpoints
 
             try
             {
+                if (grant.Kind == 't') return await ServeThumbAsync(svc, grant, http, ct);
                 if (grant.Kind == 'p')
                 {
                     var rendered = await FilePreviewEndpoint.RenderAsync(grant.UserId, grant.Server, grant.Path, svc, previews, word, slides, sheets, _ => Task.CompletedTask, ct);
@@ -187,6 +194,28 @@ public static class FileTicketEndpoints
         _ => null,
     };
 
+    /// <summary>
+    /// Files the preview pane may ask a thumbnail of: pictures and PDF only. The type comes from the server's own reading of
+    /// the path; nothing the client sends (size, mime) is used.
+    /// </summary>
+    internal static string? ThumbMime(string name) =>
+        System.IO.Path.GetExtension(name).ToLowerInvariant() is ".pdf" or ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".heic" or ".tif" or ".tiff"
+            ? "image/jpeg" : null;
+
+    /// <summary>
+    /// A "thumb" ticket returns DSM's thumbnail (a small image the NAS makes; at most 512 KB) and never the original file.
+    /// No thumbnail on the NAS: 404, and the pane shows the type icon instead.
+    /// </summary>
+    internal static async Task<IResult> ServeThumbAsync(IFileAccessService svc, Grant grant, HttpContext http, CancellationToken ct)
+    {
+        if (ThumbMime(grant.Path) is null) return Results.NotFound(new { code = "no_thumbnail" });
+        var thumb = await svc.ThumbAsync(grant.UserId, grant.Server, grant.Path, ct);
+        if (thumb is null) return Results.NotFound(new { code = "no_thumbnail" });
+        http.Response.Headers.ContentDisposition = "inline";
+        http.Response.Headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
+        return Results.File(thumb.Bytes, thumb.Mime);
+    }
+
     // ── Tickets ──────────────────────────────────────────────────────────────
 
     private static ITimeLimitedDataProtector Protector(IDataProtectionProvider dp) => dp.CreateProtector(Purpose).ToTimeLimitedDataProtector();
@@ -200,7 +229,7 @@ public static class FileTicketEndpoints
         try
         {
             var p = Protector(dp).Unprotect(ticket).Split('\n', 6);
-            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p' or 'z') || !Guid.TryParseExact(p[1], "N", out var uid)
+            if (p.Length != 6 || p[0].Length != 1 || p[0][0] is not ('d' or 'i' or 'p' or 't' or 'z') || !Guid.TryParseExact(p[1], "N", out var uid)
                 || !long.TryParse(p[3], out var size) || !long.TryParse(p[4], out var mtime)) return null;
             return new Grant(p[0][0], uid, p[2], p[5], size, mtime);
         }

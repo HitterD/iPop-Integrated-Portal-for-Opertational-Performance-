@@ -43,6 +43,8 @@ public interface IFileAccessService
     async Task<SynoListPage> ListFolderPageAsync(Guid userId, string server, string path, int offset, int limit, CancellationToken ct)
         => SynoListPage.Slice(await ListFolderAsync(userId, server, path, ct), offset, limit);
     Task<Stream> DownloadAsync(Guid userId, string server, string path, CancellationToken ct);
+    /// <summary>DSM's small thumbnail of a picture or PDF (the preview pane); null when the NAS has none. Never the file.</summary>
+    Task<SynoThumb?> ThumbAsync(Guid userId, string server, string path, CancellationToken ct) => Task.FromResult<SynoThumb?>(null);
     Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, CancellationToken ct);
     /// <summary>Upload with an explicit overwrite choice; <c>false</c> throws <see cref="SynoException"/> (Code 414) when the name is taken.</summary>
     Task UploadAsync(Guid userId, string server, string dir, string filename, Stream content, bool overwrite, CancellationToken ct)

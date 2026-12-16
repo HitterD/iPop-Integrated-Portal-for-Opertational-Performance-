@@ -267,6 +267,7 @@ public sealed partial class NotifierApp : ApplicationContext
         signIn.SignedIn += () => Post(() => { EndBrowserSignIn(); _ = StartSessionAsync(); tray.ShowBalloonTip(3000, "iPop Notifier", "You're signed in. Notifications will appear here.", ToolTipIcon.Info); });
         signIn.WithBrowser += (again, server) => Post(() => { if (!api.IsSignedIn) api.SignInServer = server; OpenBrowserSignIn(again); });
         signIn.PastedCode += code => Post(() => OnPastedCode(code));
+        signIn.BrowserCancelled += () => Post(() => { if (browser is not null) Log.Info("signin", "browser: cancelled, back to employee ID"); EndBrowserSignIn(); });
         signIn.Show();
         signIn.Activate();
     }

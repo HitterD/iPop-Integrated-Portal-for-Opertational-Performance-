@@ -224,7 +224,7 @@ public class FilesSpeedTests
         Assert.Contains("limit=500", url);
         Assert.Contains("sort_by=name", url);
         Assert.DoesNotContain("real_path", url);   // F-8
-        Assert.Contains("[\"size\",\"time\"]", url);
+        Assert.Contains("[\"size\",\"time\",\"owner\"]", url);   // owner + created feed the optional columns (item 62 U-3)
     }
 
     [Fact]

@@ -37,11 +37,31 @@
         {
             <BrowsePhone Title="@title" BackLabel="Files" OnBack="PhoneBack" Grid="gridView" SortKey="@sortBy" OnSort="PhoneSort" OnGrid="SetGridView" Selecting="phoneSelecting" OnSelect="PhoneSelect">
                 <BreadcrumbContent>
-                    <button type="button" @onclick='() => PhoneCrumb("/")'>@serverLabel</button>
-                    @foreach (var crumb in crumbs) { <i data-lucide="chevron-right"></i><button type="button" @onclick="() => PhoneCrumb(crumb.Path)">@crumb.Name</button> }
+                    @if (isStarredView || isRecentView) { <button type="button" class="last">@(isStarredView ? "Starred" : "Recent")</button> }
+                    else
+                    {
+                        <button type="button" class="@(crumbs.Count == 0 && !isRecycleBin ? "last" : "")" @onclick='() => PhoneCrumb("/")'>@serverLabel</button>
+                        @if (isRecycleBin) { <i data-lucide="chevron-right"></i><button type="button" class="@(crumbs.Count == 0 ? "last" : "")" @onclick='() => PhoneCrumb("/")'>Recycle Bin</button> }
+                        @foreach (var crumb in crumbs) { <i data-lucide="chevron-right"></i><button type="button" class="@(crumb.IsLast ? "last" : "")" aria-current="@(crumb.IsLast ? "page" : null)" @onclick="() => PhoneCrumb(crumb.Path)">@crumb.Name</button> }
+                    }
                 </BreadcrumbContent>
                 <Search><input class="m-files-search" type="search" aria-label="Search files" placeholder="Search files" value="@search" @oninput="OnSearchInput" data-fx-search /></Search>
                 <ChildContent>
+                    @if (SearchMode)
+                    {
+                        <div class="p62-m-scope" role="radiogroup" aria-label="Search in">
+                            @if (!IsRoot) { <button type="button" role="radio" class="@(searchScope == "folder" ? "on" : "")" aria-checked="@(searchScope == "folder" ? "true" : "false")" @onclick='() => SetSearchScope("folder")'>@ScopeFolderLabel</button> }
+                            <button type="button" role="radio" class="@(searchScope == "site" || (IsRoot && searchScope == "folder") ? "on" : "")" aria-checked="@(searchScope == "site" ? "true" : "false")" @onclick='() => SetSearchScope("site")'>@serverLabel</button>
+                            <button type="button" role="radio" class="@(searchScope == "all" ? "on" : "")" aria-checked="@(searchScope == "all" ? "true" : "false")" @onclick='() => SetSearchScope("all")'>All sites</button>
+                        </div>
+                        <div class="p62-m-counts" aria-live="polite">
+                            @foreach (var t in SearchTallies())
+                            {
+                                @if (t.Searched) { <span><b>@t.Label</b> @t.Count</span> }
+                                else { <span><span class="p62-stat st-@t.View.Tone" aria-hidden="true"><i data-lucide="@t.View.Icon"></i></span>@t.Label not searched</span> }
+                            }
+                        </div>
+                    }
                     @if (selectedPaths.Count > 0)
                     {
                         <div class="m-files-selection"><span>@selectedPaths.Count selected</span>
@@ -68,14 +88,15 @@
                     else if (loading && rows.Count == 0) { <p class="m-files-empty" role="status">Loading…</p> }
                     else if (rows.Count == 0) { <p class="m-files-empty">@(searchRunning ? "Searching…" : SearchMode ? "No matches" : isRecentView ? "Nothing opened yet" : isStarredView ? "No starred items yet" : isRecycleBin ? "Recycle Bin is empty" : "This folder is empty")</p> }
                     <div class="m-files-list @(gridView ? "m-files-grid" : "")">
-                        @foreach (var row in rows)
+                        @foreach (var (row, group) in PhoneList(rows))
                         {
                             var item = row.Item;
+                            @if (group is not null) { <div class="p62-m-group" @key="@("g:" + row.Server)">@group</div> }
                             <div class="m-files-row" @key="row.Key">
-                                <button type="button" class="m-files-open" @onclick="() => PhoneOpen(row)" aria-label="@(phoneSelecting ? $"Select {item.Name}" : item.Name)">
+                                <button type="button" class="m-files-open p62-dense" @onclick="() => PhoneOpen(row)" aria-label="@(phoneSelecting ? $"Select {item.Name}" : item.Name)">
                                     @if (phoneSelecting && CanAct(row)) { <span role="checkbox" aria-checked="@(IsSelected(row) ? "true" : "false")"><i data-lucide="@(IsSelected(row) ? "square-check" : "square")"></i></span> }
-                                    <span class="m-files-icon m-files-kind-@FileKinds.Kind(item.Name, item.IsDir)"><i data-lucide="@FileKinds.Icon(item.Name, item.IsDir)"></i>@if (!item.IsDir) { <small>@FileKinds.Label(item.Name)</small> }</span>
-                                    <span class="m-files-name"><strong>@item.Name</strong><small>@(item.IsDir ? "Folder" : FileKinds.Size(item.Size))@(item.Mtime > 0 ? " · " + FileKinds.When(item.Mtime) : "")@(ShowLocation ? " · " + Where(row) : "")</small></span>
+                                    <span class="m-files-icon m-files-kind-@FileKinds.Kind(item.Name, item.IsDir)"><i data-lucide="@FileKinds.Icon(item.Name, item.IsDir)"></i></span>
+                                    <span class="m-files-name"><strong>@PhoneName(item.Name)</strong><small>@(ShowLocation ? $"{SiteLabel(row.Server)} · {Pretty(ParentOf(item.Path))}" : isRecycleBin ? "From " + OriginalLocation(item.Path) : (item.IsDir ? "Folder" : FileKinds.Size(item.Size)) + (item.Mtime > 0 ? " · " + FileKinds.When(item.Mtime) : ""))</small></span>
                                 </button>
                                 <button type="button" class="m-files-more" aria-label="@($"Actions for {item.Name}")" @onclick="() => phoneAction = row"><i data-lucide="ellipsis"></i></button>
                             </div>
@@ -95,128 +116,60 @@
 }
 else
 {
-<div class="files-page fx @(sideOpen ? "side-open" : "")" @ref="rootRef">
+<div class="files-page fx @(sideOpen ? "side-open" : "") @(showPane ? "pane-open" : "")" @ref="rootRef">
     <div class="fx-window">
-        @* ── Sidebar ─────────────────────────────────────────────────────── *@
-        <aside class="fx-side" aria-label="Places">
-            <div class="fx-side-group">
-                <div class="fx-side-label">Favorites</div>
-                <button type="button" class="fx-place @(isStarredView ? "on" : "")" @onclick="() => { isStarredView = true; isRecentView = false; isRecycleBin = false; CancelSearch(true); selectedPaths.Clear(); focusKey = null; sideOpen = false; }">
-                    <i data-lucide="star" class="fx-ic-star"></i><span>Starred</span>@if (stars.Count > 0) { <em>@stars.Count</em> }
-                </button>
-                <button type="button" class="fx-place @(isRecentView ? "on" : "")" @onclick="EnterRecentView">
-                    <i data-lucide="clock" class="fx-ic-recent"></i><span>Recent</span>
-                </button>
-            </div>
-
-            <div class="fx-side-group">
-                <div class="fx-side-label">Locations</div>
-                @foreach (var s in Servers)
-                {
-                    var st = SiteStatus(s.Id);
-                    var open = expandedSites.Contains(s.Id);
-                    var here = s.Id == server && !isStarredView && !isRecentView && !isRecycleBin;
-                    <div class="fx-site @(open ? "open" : "")">
-                        <div class="fx-place fx-site-row @(here && IsRoot ? "on" : "")" data-drop-server="@s.Id" data-drop-path="">
-                            <button type="button" class="fx-disclose" aria-label="@(open ? "Collapse" : "Expand") @s.Label" aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleSite(s.Id)"><i data-lucide="chevron-right"></i></button>
-                            <button type="button" class="fx-site-main" title="@s.Host · @st.Text" @onclick='() => GoTo(s.Id, "/")'>
-                                <i data-lucide="server"></i><span>@s.Label</span><span class="fx-dot @st.Css" aria-label="@st.Text"></span>
-                            </button>
-                        </div>
-                        @if (SiteView(s.Id) is { IsOk: false } sv)
-                        {
-                            <NasSideState View="sv" OnAction="k => SiteActionAsync(k, s.Id)" />
-                        }
-                        else if (open)
-                        {
-                            var list = SharesFor(s.Id);
-                            <div class="fx-shares">
-                                @if (list is null)
-                                {
-                                    <span class="fx-side-hint">Loading…</span>
-                                }
-                                else
-                                {
-                                    @foreach (var sh in list)
-                                    {
-                                        var active = here && (currentPath == sh || currentPath.StartsWith(sh + "/"));
-                                        <button type="button" class="fx-place fx-share @(active ? "on" : "")" data-drop-server="@s.Id" data-drop-path="@sh" @onclick="() => GoTo(s.Id, sh)">
-                                            <i data-lucide="folder"></i><span>@ShareName(sh)</span>
-                                        </button>
-                                    }
-                                }
-                            </div>
-                        }
-                    </div>
-                }
-                <button type="button" class="fx-place fx-bin @(isRecycleBin ? "on" : "")" @onclick="() => { isStarredView = false; isRecentView = false; CancelSearch(true); sideOpen = false; EnterRecycleBin(); }">
-                    <i data-lucide="trash-2"></i><span>Recycle Bin</span><small>@serverLabel</small>
-                </button>
-            </div>
-
-            <div class="fx-side-foot">
-                @if (storageInfo is { TotalBytes: > 0 } && storageInfo.Server == server)
-                {
-                    var pct = (int)(storageInfo.UsedBytes * 100 / storageInfo.TotalBytes);
-                    <div class="fx-storage" title="@FileKinds.Size(storageInfo.FreeBytes) free">
-                        <div class="fx-storage-top"><span>@serverLabel storage</span><span>@pct%</span></div>
-                        <div class="fx-meter"><span class="@(pct >= 90 ? "hot" : "")" style="width:@(pct)%"></span></div>
-                        <div class="fx-storage-sub">@FileKinds.Size(storageInfo.UsedBytes) of @FileKinds.Size(storageInfo.TotalBytes)</div>
-                    </div>
-                }
-                <button type="button" class="fx-connect @(ProblemCount > 0 ? "nas-attn" : "")" @onclick="() => OpenSignIn(null)">
-                    <i data-lucide="key-round"></i><span>@(siteCreds.Count == 0 ? "Connect sites" : "Manage sign-in")</span>
-                    @if (ProblemCount > 0) { <span class="nas-badge" aria-label="@($"{ProblemCount} sites need you")">@ProblemCount</span> }
-                </button>
-            </div>
-        </aside>
+        <FilesSidebar Sites="SideSites()" View="@(isStarredView ? "starred" : isRecentView ? "recent" : isRecycleBin ? "bin" : "folder")" StarCount="stars.Count"
+                      SiteLabel="@serverLabel" Storage="@(storageInfo?.Server == server ? storageInfo : null)" ProblemCount="ProblemCount" AnySignIn="siteCreds.Count > 0"
+                      PopSite="@statusPop" OnStarred="EnterStarredView" OnRecent="EnterRecentView" OnSignIn="() => OpenSignIn(null)"
+                      OnBin="() => { isStarredView = false; isRecentView = false; CancelSearch(true); sideOpen = false; EnterRecycleBin(); }"
+                      OnToggle="ToggleSite" OnGoTo="t => GoTo(t.Site, t.Path)" OnStatus="OpenStatusPop" />
         <div class="fx-scrim" @onclick="() => sideOpen = false"></div>
 
-        @* ── Main ────────────────────────────────────────────────────────── *@
         <section class="fx-main" data-fx-dropzone data-drop-server="@server" data-drop-path="@(inFolder ? currentPath : "")">
             <header class="fx-toolbar">
                 <button type="button" class="fx-tb fx-side-toggle" aria-label="Show places" @onclick="() => sideOpen = !sideOpen"><i data-lucide="panel-left"></i></button>
                 <div class="fx-nav" role="group" aria-label="History">
-                    <button type="button" class="fx-tb" title="Back (Alt+←)" disabled="@(backStack.Count == 0)" @onclick="GoBack"><i data-lucide="chevron-left"></i></button>
-                    <button type="button" class="fx-tb" title="Forward (Alt+→)" disabled="@(forwardStack.Count == 0)" @onclick="GoForward"><i data-lucide="chevron-right"></i></button>
+                    <button type="button" class="fx-tb" aria-label="Back" disabled="@(backStack.Count == 0)" @onclick="GoBack"><i data-lucide="chevron-left"></i></button>
+                    <button type="button" class="fx-tb" aria-label="Forward" disabled="@(forwardStack.Count == 0)" @onclick="GoForward"><i data-lucide="chevron-right"></i></button>
                 </div>
-                <div class="fx-title">
-                    <h1>@title</h1>
-                    @if (isRevalidating || loading) { <i data-lucide="loader-circle" class="spin fx-busy"></i> }
-                </div>
+                <FilesBreadcrumb RootLabel="@CrumbRoot" RootIcon="@(isStarredView ? "star" : isRecentView ? "clock" : isRecycleBin ? "trash-2" : "server")"
+                                 Folders="@(isStarredView || isRecentView ? [] : crumbs.Select(c => (c.Name, c.Path)).ToList())"
+                                 DropServer="@(isStarredView || isRecentView || isRecycleBin || needsCredential ? null : server)"
+                                 OnNavigate="CrumbNavigate" OnMore="OpenCrumbMenu" />
+                @if (isRevalidating || loading) { <i data-lucide="loader-circle" class="spin fx-busy" aria-label="Loading"></i> }
                 <div class="fx-tools">
                     <div class="fx-seg" role="group" aria-label="View">
-                        <button type="button" class="@(!gridView ? "on" : "")" title="as List" aria-pressed="@(!gridView ? "true" : "false")" @onclick="() => SetGridView(false)"><i data-lucide="list"></i></button>
-                        <button type="button" class="@(gridView ? "on" : "")" title="as Icons" aria-pressed="@(gridView ? "true" : "false")" @onclick="() => SetGridView(true)"><i data-lucide="layout-grid"></i></button>
+                        <button type="button" class="@(!gridView ? "on" : "")" aria-label="as List" aria-pressed="@(!gridView ? "true" : "false")" @onclick="() => SetGridView(false)"><i data-lucide="list"></i></button>
+                        <button type="button" class="@(gridView ? "on" : "")" aria-label="as Icons" aria-pressed="@(gridView ? "true" : "false")" @onclick="() => SetGridView(true)"><i data-lucide="layout-grid"></i></button>
                     </div>
-                    @if (selectedPaths.Count > 0)
+                    @if (selectedPaths.Count > 1 || (selectedPaths.Count == 1 && (!showPane || isRecycleBin)))
                     {
                         <span class="fx-selacts" role="group" aria-label="Selection">
                             @if (isRecycleBin)
                             {
-                                <button type="button" class="fx-tb" title="Put back" @onclick="RestoreSelected"><i data-lucide="undo-2"></i></button>
-                                <button type="button" class="fx-tb fx-danger-txt" title="Delete permanently" @onclick="DeleteSelectedPermanently"><i data-lucide="trash-2"></i></button>
+                                <button type="button" class="fx-tb p62-label" @onclick="RestoreSelected"><i data-lucide="undo-2"></i>Put back</button>
+                                <button type="button" class="fx-tb fx-danger-txt" aria-label="Delete permanently" @onclick="DeleteSelectedPermanently"><i data-lucide="trash-2"></i></button>
                             }
                             else
                             {
-                                <button type="button" class="fx-tb" title="Download" @onclick="DownloadSelectedZip"><i data-lucide="download"></i></button>
-                                <button type="button" class="fx-tb" title="Move / Copy" @onclick="OpenMoveCopySelected"><i data-lucide="folder-input"></i></button>
-                                <button type="button" class="fx-tb" title="Move to Recycle Bin (Del)" @onclick="DeleteSelected"><i data-lucide="trash-2"></i></button>
+                                <button type="button" class="fx-tb" aria-label="Download" @onclick="DownloadSelectedZip"><i data-lucide="download"></i></button>
+                                <button type="button" class="fx-tb" aria-label="Move or copy" @onclick="OpenMoveCopySelected"><i data-lucide="folder-input"></i></button>
+                                <button type="button" class="fx-tb" aria-label="Move to Recycle Bin" @onclick="DeleteSelected"><i data-lucide="trash-2"></i></button>
                             }
                         </span>
                         <span class="fx-tb-sep"></span>
                     }
-                    <button type="button" class="fx-tb" title="Sort" @onclick="OpenSortMenu"><i data-lucide="arrow-up-down"></i></button>
-                    <button type="button" class="fx-tb @(showInfoPane ? "on" : "")" title="Get Info (Ctrl+I)" @onclick="ToggleInfoPane"><i data-lucide="info"></i></button>
+                    <button type="button" class="fx-tb" aria-label="Sort" aria-haspopup="menu" @onclick="OpenSortMenu"><i data-lucide="arrow-up-down"></i></button>
+                    <button type="button" class="fx-tb @(showPane ? "on" : "")" aria-label="Preview pane" aria-pressed="@(showPane ? "true" : "false")" @onclick="TogglePane"><i data-lucide="panel-right"></i></button>
                     @if (inFolder)
                     {
-                        <button type="button" class="fx-tb" title="New folder" @onclick="OpenNewFolderModal"><i data-lucide="folder-plus"></i></button>
+                        <button type="button" class="fx-tb" aria-label="New folder" @onclick="OpenNewFolderModal"><i data-lucide="folder-plus"></i></button>
                         <button type="button" class="fx-upload-btn" @onclick="PickFiles" disabled="@uploading"><i data-lucide="upload"></i><span>Upload</span></button>
                     }
                     <div class="fx-search">
                         <i data-lucide="search"></i>
                         <input type="search" data-fx-search aria-label="Search files" placeholder="Search" value="@search" @oninput="OnSearchInput" />
-                        @if (searchRunning) { <i data-lucide="loader-circle" class="spin fx-search-busy"></i> }
+                        @if (searchRunning) { <i data-lucide="loader-circle" class="spin fx-search-busy" aria-label="Searching"></i> }
                         else if (search.Length > 0) { <button type="button" class="fx-search-x" aria-label="Clear search" @onclick="() => CancelSearch(true)"><i data-lucide="x"></i></button> }
                     </div>
                 </div>
@@ -225,17 +178,8 @@ else
 
             @if (SearchMode)
             {
-                <div class="fx-scope" role="group" aria-label="Search in">
-                    <span>Search:</span>
-                    @if (!IsRoot) { <button type="button" class="@(searchScope == "folder" ? "on" : "")" @onclick='() => SetSearchScope("folder")'>“@(crumbs.LastOrDefault()?.Name ?? serverLabel)”</button> }
-                    <button type="button" class="@(searchScope == "site" || (IsRoot && searchScope == "folder") ? "on" : "")" @onclick='() => SetSearchScope("site")'>@serverLabel</button>
-                    <button type="button" class="@(searchScope == "all" ? "on" : "")" @onclick='() => SetSearchScope("all")'>All sites</button>
-                    <span class="fx-scope-status">
-                        @if (searchRunning) { <text>Searching the NAS… @searchHits.Count found</text> }
-                        else { <text>@rows.Count result@(rows.Count == 1 ? "" : "s")</text> }
-                    </span>
-                    @if (searchRunning) { <button type="button" class="fx-scope-stop" @onclick="() => { searchCts?.Cancel(); searchRunning = false; }">Stop</button> }
-                </div>
+                <FilesSearchScope FolderLabel="@(IsRoot ? null : ScopeFolderLabel)" SiteLabel="@serverLabel" Scope="@searchScope" Tallies="SearchTallies()"
+                                  Running="searchRunning" OnScope="SetSearchScope" OnStop="() => { searchCts?.Cancel(); searchRunning = false; searchPending.Clear(); }" />
             }
 
             @if (IsBinRoot && BinShares() is { Count: > 0 } binShares)
@@ -251,12 +195,13 @@ else
                     </div>
                     <span class="p62-binnote"><i data-lucide="users"></i>Shared by everyone who can delete in @curShare</span>
                     <span class="sp"></span>
-                    <button type="button" class="fx-tb fx-danger-txt" title="Empty the Recycle Bin of this share" @onclick="EmptyRecycleBin"><i data-lucide="trash-2"></i><span>Empty “@curShare”…</span></button>
+                    <button type="button" class="fx-tb fx-danger-txt" @onclick="EmptyRecycleBin"><i data-lucide="trash-2"></i><span>Empty “@curShare”…</span></button>
                 </div>
             }
 
             <div class="fx-body">
-                <div class="fx-content" @oncontextmenu="OpenBlankMenu" @oncontextmenu:preventDefault @onclick="ClearSelection">
+                <div class="fx-content" data-fx-content @oncontextmenu="OpenBlankMenu" @oncontextmenu:preventDefault @onclick="ClearSelection">
+                    @if ((loading || isRevalidating) && (staleRows || rows.Count == 0)) { <div class="p62-loadline" aria-hidden="true"></div> }
                     @if (!isStarredView && !isRecentView && !isRecycleBin && SiteView(server) is { IsProblem: true } cv && (needsCredential || rows.Count == 0))
                     {
                         <NasSiteEmpty View="cv" Site="@serverLabel" OtherSite="@OtherWorkingSite" CheckedAtUtc="@siteStates.GetValueOrDefault(server)?.CheckedAtUtc" OnAction="k => SiteActionAsync(k, server)" />
@@ -272,205 +217,70 @@ else
                     }
                     else if (loading && rows.Count == 0)
                     {
-                        <div class="fx-skel @(gridView ? "grid" : "")" aria-busy="true" aria-label="Loading">
-                            @for (var i = 0; i < 10; i++) { <div class="fx-skel-row" style="--d:@(i * 60)ms"><span></span><span></span></div> }
-                        </div>
+                        <FilesSkeleton Grid="gridView" Columns="Columns" />
                     }
                     else if (rows.Count == 0)
                     {
-                        <div class="fx-empty">
-                            @if (SearchMode)
-                            {
-                                <div class="fx-empty-art"><i data-lucide="search-x"></i></div>
-                                <h2>@(searchRunning ? "Searching…" : "No matches")</h2>
-                                <p>@(searchRunning ? "Results appear as the NAS finds them." : searchScope == "all" ? "Nothing on any connected site matches that name." : "Try searching all sites.")</p>
-                                @if (!searchRunning && searchScope != "all") { <button type="button" class="fx-secondary" @onclick='() => SetSearchScope("all")' @onclick:stopPropagation>Search all sites</button> }
-                            }
-                            else if (isStarredView)
-                            {
-                                <div class="fx-empty-art star"><i data-lucide="star"></i></div>
-                                <h2>No starred items yet</h2>
-                                <p>Right-click a file or folder and choose Add to Starred. Stars follow you to any computer.</p>
-                            }
-                            else if (isRecentView)
-                            {
-                                <div class="fx-empty-art"><i data-lucide="clock"></i></div>
-                                <h2>Nothing opened yet</h2>
-                                <p>Files you open show up here, from every site.</p>
-                            }
-                            else if (isRecycleBin)
-                            {
-                                <div class="fx-empty-art"><i data-lucide="trash-2"></i></div>
-                                <h2>Recycle Bin is empty</h2>
-                                <p>Deleted items from @serverLabel land here first.</p>
-                            }
-                            else
-                            {
-                                <div class="fx-empty-art"><i data-lucide="folder-open"></i></div>
-                                <h2>This folder is empty</h2>
-                                <p>Drop files here to upload, or create a folder.</p>
-                                @if (inFolder)
-                                {
-                                    <span class="fx-empty-acts">
-                                        <button type="button" class="fx-primary" @onclick="PickFiles" @onclick:stopPropagation><i data-lucide="upload"></i>Upload</button>
-                                        <button type="button" class="fx-secondary" @onclick="OpenNewFolderModal" @onclick:stopPropagation><i data-lucide="folder-plus"></i>New folder</button>
-                                    </span>
-                                }
-                            }
-                        </div>
+                        <FilesEmpty Search="SearchMode" Searching="searchRunning" AllSites="@(searchScope == "all")" View="@(isStarredView ? "starred" : isRecentView ? "recent" : isRecycleBin ? "bin" : "folder")"
+                                    SiteLabel="@serverLabel" Folder="@(crumbs.LastOrDefault()?.Name ?? serverLabel)" CanAdd="inFolder"
+                                    OnAllSites='() => SetSearchScope("all")' OnUpload="PickFiles" OnNewFolder="OpenNewFolderModal" />
                     }
                     else
                     {
-                        <div class="@(gridView ? "fx-grid" : "fx-list") @(ShowLocation || isRecycleBin ? "with-where" : "")" role="listbox" aria-multiselectable="true" aria-label="@title">
-                            @if (!gridView)
-                            {
-                                <div class="fx-head" role="presentation" @onclick:stopPropagation>
-                                    <button type="button" class="c-name" @onclick='() => SortBy("name")'>Name<i data-lucide="@SortIcon("name")"></i></button>
-                                    @if (ShowLocation || isRecycleBin) { <span class="c-where">@(isRecycleBin ? "Original location" : "Where")</span> }
-                                    <button type="button" class="c-date" @onclick='() => SortBy("modified")'>@(isRecentView ? "Opened" : "Date Modified")<i data-lucide="@SortIcon("modified")"></i></button>
-                                    <button type="button" class="c-size" @onclick='() => SortBy("size")'>Size<i data-lucide="@SortIcon("size")"></i></button>
-                                    <button type="button" class="c-kind" @onclick='() => SortBy("kind")'>Kind<i data-lucide="@SortIcon("kind")"></i></button>
-                                    <span class="c-more"></span>
-                                </div>
-                            }
-                            @foreach (var r in rows)
-                            {
-                                var it = r.Item;
-                                var kind = FileKinds.Kind(it.Name, it.IsDir);
-                                var sel = IsSelected(r);
-                                var act = CanAct(r);
-                                var dropHere = it.IsDir && !isRecycleBin && r.Server == server && !ShowLocation;
-                                <div @key="r.Key" class="fx-item fk-@kind @(sel ? "is-selected" : "") @(focusKey == r.Key ? "is-focus" : "") @(!it.IsDir && !isRecycleBin && !IsRoot ? "" : "")"
-                                     role="option" aria-selected="@(sel ? "true" : "false")" title="@it.Name"
-                                     data-fx-item="@r.Key" draggable="@(act && !isRecycleBin ? "true" : "false")"
-                                     data-drop-server="@(dropHere ? r.Server : null)" data-drop-path="@(dropHere ? it.Path : null)"
-                                     @onclick="e => OnRowClick(r, e)" @onclick:stopPropagation
-                                     @ondblclick="() => OpenRow(r)"
-                                     @oncontextmenu="e => OpenItemMenu(r, e)" @oncontextmenu:preventDefault @oncontextmenu:stopPropagation>
-                                    <span class="c-name">
-                                        <span class="fx-icon"><i data-lucide="@(IsRoot && it.IsDir ? "folder-closed" : FileKinds.Icon(it.Name, it.IsDir))"></i></span>
-                                        <span class="fx-name">@it.Name</span>
-                                        @if (IsStarred(r)) { <i data-lucide="star" class="fx-star" aria-label="Starred"></i> }
-                                    </span>
-                                    @if (gridView)
-                                    {
-                                        <span class="fx-sub">@(ShowLocation ? SiteLabel(r.Server) : it.IsDir ? "" : FileKinds.Size(it.Size))</span>
-                                    }
-                                    else
-                                    {
-                                        @if (ShowLocation) { <span class="c-where" title="@Where(r)">@Where(r)</span> }
-                                        else if (isRecycleBin) { <span class="c-where" title="@OriginalLocation(it.Path)">@OriginalLocation(it.Path)</span> }
-                                        <span class="c-date">@(it.Mtime > 0 ? FileKinds.When(it.Mtime) : "—")</span>
-                                        <span class="c-size">@(it.IsDir || it.Size == 0 && ShowLocation ? "—" : FileKinds.Size(it.Size))</span>
-                                        <span class="c-kind">@FileKinds.Label(it.Name, it.IsDir)</span>
-                                    }
-                                    <button type="button" class="fx-more" aria-label="Actions for @it.Name" @onclick="e => OpenItemMenu(r, e)" @onclick:stopPropagation><i data-lucide="ellipsis"></i></button>
-                                </div>
-                            }
-                        </div>
+                        <FilesList Entries="Entries()" Grid="gridView" Cols="gridCols" Label="@CrumbTitle(crumbs)" Columns="Columns" SortKey="@sortBy"
+                                   Bin="isRecycleBin" Recent="isRecentView" Shares="IsRoot" Stale="staleRows" Site="@server" FocusKey="@focusKey"
+                                   Highlight="@(SearchMode ? search.Trim() : null)" IsSelected="IsSelected" IsStarred="IsStarred" IsCut="IsCut" CanAct="CanAct"
+                                   Where="FolderOf" SiteLabel="SiteLabel"
+                                   OnClick="a => OnRowClick(a.Row, a.Args)" OnOpen="OpenRow" OnMenu="a => OpenItemMenu(a.Row, a.Args)" OnSort="SortBy"
+                                   OnColumns="OpenColumnMenu" OnShowMore="ShowMoreResults" />
                     }
                 </div>
 
-                @if (showInfoPane)
+                @if (showPane)
                 {
-                    <aside class="fx-info" aria-label="Info">
-                        <button type="button" class="fx-info-x" aria-label="Close info" @onclick="ToggleInfoPane"><i data-lucide="x"></i></button>
-                        @if (infoItem is null)
-                        {
-                            <div class="fx-info-empty">
-                                <i data-lucide="info"></i>
-                                <p>Select an item to see its details.</p>
-                            </div>
-                        }
-                        else
-                        {
-                            var ik = FileKinds.Kind(infoItem.Name, infoItem.IsDir);
-                            var infoRow = new Row(infoSite ?? server, infoItem);
-                            <div class="fx-info-hero fk-@ik"><span class="fx-icon big"><i data-lucide="@FileKinds.Icon(infoItem.Name, infoItem.IsDir)"></i></span></div>
-                            <h3>@infoItem.Name</h3>
-                            <p class="fx-info-kind">@FileKinds.Label(infoItem.Name, infoItem.IsDir)@(infoItem.IsDir ? "" : " · " + FileKinds.Size(infoItem.Size))</p>
-                            <dl>
-                                <dt>Site</dt><dd>@SiteLabel(infoRow.Server)</dd>
-                                <dt>Where</dt><dd class="mono">@ParentOf(infoItem.Path)</dd>
-                                @if (infoItem.Mtime > 0) { <dt>@(isRecentView ? "Opened" : "Modified")</dt><dd>@FileKinds.When(infoItem.Mtime)</dd> }
-                            </dl>
-                            <div class="fx-info-acts">
-                                @if (!infoItem.IsDir && IsPreviewable(infoItem.Name)) { <button type="button" @onclick="() => QuickLook(infoRow)"><i data-lucide="eye"></i>Quick Look</button> }
-                                else { <button type="button" @onclick="() => OpenRow(infoRow)"><i data-lucide="folder-open"></i>Open</button> }
-                                <button type="button" @onclick="() => ToggleStar(infoRow)"><i data-lucide="star"></i>@(IsStarred(infoRow) ? "Unstar" : "Star")</button>
-                                <button type="button" @onclick='() => CopyText(infoItem.Path, "Path copied")'><i data-lucide="copy"></i>Copy path</button>
-                            </div>
-                        }
-                    </aside>
+                    var pr = selectedPaths.Count > 1 ? null : paneRow;
+                    <FilesPreviewPane Row="pr" Selected="SelectedRows()" ThumbKind="@(pr is not null && thumbKey?.StartsWith(pr.Key + "@") == true ? thumbKind : null)" ThumbUrl="@thumbUrl" SheetBytes="thumbSheet" ThumbLoading="thumbLoading" Offer="@ThumbOffer" OnShowPage="ShowPanePageAsync" OnThumbError="OnThumbError"
+                                      Previewable="@(pr is not null && IsPreviewable(pr.Item.Name))" FullView="@(pr is not null && IsFullViewable(pr.Item.Name) && pr.Server == server)"
+                                      CoAuthor="@(pr is not null && !pr.Item.IsDir && IsCoAuthorable(pr.Item.Name) && pr.Server == server)" Starred="@(pr is not null && IsStarred(pr))"
+                                      Bin="isRecycleBin" Recent="isRecentView" CanAct="CanAct" WhereText="FolderOf" SiteLabel="SiteLabel"
+                                      OnAction="PaneAction" OnMore="e => { if (paneRow is not null) OpenItemMenu(paneRow, e); }" OnClose="TogglePane" />
                 }
             </div>
 
-            @if (!isStarredView && !isRecentView && !IsRoot && crumbs.Count > 0)
+            @if (clip is not null && CanPasteHere)
             {
-                <nav class="fx-path" aria-label="Path">
-                    <button type="button" class="fx-crumb" data-drop-server="@server" data-drop-path="" @onclick='() => GoTo(server, "/")'><i data-lucide="server"></i>@serverLabel</button>
-                    @foreach (var c in crumbs)
-                    {
-                        <i data-lucide="chevron-right" class="fx-crumb-sep"></i>
-                        <button type="button" class="fx-crumb @(c.IsLast ? "last" : "")" data-drop-server="@(isRecycleBin ? "" : server)" data-drop-path="@(isRecycleBin || c.IsLast ? "" : c.Path)" @onclick="() => Navigate(c.Path)">@c.Name</button>
-                    }
-                </nav>
+                <div class="p62-clip" role="status">
+                    <i data-lucide="@(clip.Cut ? "scissors" : "clipboard-copy")"></i>
+                    <span><b>@clip.Paths.Count item@(clip.Paths.Count == 1 ? "" : "s") @(clip.Cut ? "cut" : "copied")</b> from @clip.From: @string.Join(", ", clip.Paths.Take(3).Select(p => p[(p.LastIndexOf('/') + 1)..]))@(clip.Paths.Count > 3 ? "…" : "")</span>
+                    <span class="sp"></span>
+                    <button type="button" class="fx-secondary" @onclick="() => clip = null">Cancel</button>
+                    <button type="button" class="fx-primary" @onclick="PasteHere"><i data-lucide="clipboard-paste"></i>Paste here</button>
+                </div>
             }
             <footer class="fx-status">
                 @if (needsCredential && !isStarredView && !isRecentView) { <span>Not connected</span> }
                 else
                 {
-                    <span>@rows.Count item@(rows.Count == 1 ? "" : "s")@(selectedPaths.Count > 0 ? $", {selectedPaths.Count} selected" : "")</span>
+                    <span>@(staleRows ? "Loading…" : $"{rows.Count} {(SearchMode ? "result" : "item")}{(rows.Count == 1 ? "" : "s")}{(selectedPaths.Count > 0 ? $", {selectedPaths.Count} selected" : "")}")</span>
                     @if (credential?.Username is not null && !isStarredView && !isRecentView) { <span class="fx-status-who"><i data-lucide="user-round"></i>@credential.Username on @serverLabel</span> }
                 }
             </footer>
         </section>
     </div>
 
+    @if (statusPop is { } sp)
+    {
+        <SiteStatusPopover View="SiteView(sp)" Site="@SiteLabel(sp)" At="statusAt" OnAction="StatusAction" OnClose="() => statusPop = null" />
+    }
+
     @if (ctxOpen)
     {
         <ContextMenu @ref="ctxMenu" Items="ctxItems" OnClosed="() => ctxOpen = false" />
     }
 
-    @if (uploading || activeTransfers.Count > 0)
-    {
-        <div class="fx-tasks" role="status" aria-live="polite">
-            @if (uploading)
-            {
-                var done = uploads.Count(u => u.Ok is not null);
-                var failed = uploads.Count(u => u.Ok == false);
-                var running = uploads.Any(u => u.Ok is null) && !uploadCancelled;
-                <div class="fx-task @(running ? "is-running" : failed == 0 && !uploadCancelled ? "is-done" : "")">
-                    <div class="fx-task-head">
-                        @* @key swaps the icon element when the state changes, so the finished tick pops in fresh (#13). *@
-                        <i @key="@(running ? "up" : failed > 0 ? "err" : "ok")" data-lucide="@(running ? "cloud-upload" : failed > 0 ? "circle-alert" : "check")" class="@(failed > 0 && !running ? "err" : "")"></i>
-                        <strong>@(running ? $"Uploading {Math.Min(done + 1, uploads.Count)} of {uploads.Count}" : failed > 0 ? $"{failed} upload{(failed == 1 ? "" : "s")} failed" : uploadCancelled ? "Upload stopped" : "Uploaded")</strong>
-                        <span>@FileKinds.Size(UploadSent) / @FileKinds.Size(UploadTotal)</span>
-                        @if (running) { <button type="button" class="fx-task-x" title="Cancel" @onclick="CancelUpload"><i data-lucide="x"></i></button> }
-                        else { <button type="button" class="fx-task-x" title="Dismiss" @onclick="DismissUploads"><i data-lucide="x"></i></button> }
-                    </div>
-                    <div class="fx-meter"><span style="width:@(UploadPercent)%"></span></div>
-                    @if (!running && failed > 0)
-                    {
-                        <ul class="fx-task-errs">
-                            @foreach (var u in uploads.Where(u => u.Ok == false)) { <li><span>@u.Name</span><em>@u.Error</em></li> }
-                        </ul>
-                    }
-                </div>
-            }
-            @foreach (var t in activeTransfers.Values)
-            {
-                <div class="fx-task">
-                    <div class="fx-task-head">
-                        <i data-lucide="arrow-right-left"></i>
-                        <strong>@(t.Kind == "move" ? "Moving" : "Copying") to @SiteLabel(t.DestServer)</strong>
-                        <span>@t.Completed / @t.Total</span>
-                    </div>
-                    <div class="fx-meter"><span style="width:@(t.Total > 0 ? t.Completed * 100 / t.Total : 0)%"></span></div>
-                </div>
-            }
-        </div>
-    }
+    <FilesTasks Uploads="@(uploads.Select(u => (u.Name, u.Ok, u.Error)).ToList())" Uploading="uploading" Cancelled="uploadCancelled" Sent="UploadSent" Total="UploadTotal" Percent="UploadPercent"
+                Transfers="activeTransfers.Values.Select(t => (t.Kind, SiteLabel(t.DestServer), t.Completed, t.Total)).ToList()"
+                OnCancel="CancelUpload" OnDismiss="DismissUploads" />
 </div>
 
 }
@@ -525,76 +335,19 @@ else if (showCred)
 
 @if (Phone.IsPhone && showPreview && previewItem is not null)
 {
-    <PreviewPhone Name="@previewItem.Name" Url="@previewUrl" Mime="@previewMime" OnMediaError="OnPreviewMediaError" Loading="previewLoading" Error="@previewError" OfficeUrl="@(IsCoAuthorable(previewItem.Name) ? GetEditorUrl(previewItem) + "&embedded=1" : null)" OnClose="ClosePreview" OnDownload="() => Download(previewItem)" OnShare="() => phoneAction = new Row(server, previewItem)">
-    </PreviewPhone>
+    <PreviewPhone Name="@previewItem.Name" Meta="@($"{FileKinds.Label(previewItem.Name)}{(previewItem.Size > 0 ? " · " + FileKinds.Size(previewItem.Size) : "")}")"
+                  Url="@previewUrl" Mime="@previewMime" OnMediaError="OnPreviewMediaError" Loading="previewLoading" Error="@previewError"
+                  Content="@(isSheetPreview && previewSheetBytes is not null ? PhoneSheet : null)"
+                  OnFullView="@(IsFullViewable(previewItem.Name) ? EventCallback.Factory.Create(this, () => OpenFullView(previewItem)) : default)"
+                  OnClose="ClosePreview" OnDownload="() => Download(previewItem)" OnShare="() => phoneAction = new FileRow(server, previewItem)" />
 }
 else if (showPreview)
 {
-    @* Quick Look: one quiet header (icon, name, kind · size, icon actions), the document fills the rest. *@
-    <div class="fx-ql-scrim" @onclick="ClosePreview"></div>
-    <div class="fx-ql" role="dialog" aria-modal="true" aria-label="@($"Quick Look: {previewItem?.Name}")">
-        <header class="fx-ql-head">
-            @if (previewItem is not null)
-            {
-                var qk = FileKinds.Kind(previewItem.Name);
-                <span class="fx-icon fk-@qk"><i data-lucide="@FileKinds.Icon(previewItem.Name)"></i></span>
-                <div class="fx-ql-title">
-                    <strong title="@previewItem.Name">@previewItem.Name</strong>
-                    <small>@FileKinds.Label(previewItem.Name)@(previewItem.Size > 0 ? " · " + FileKinds.Size(previewItem.Size) : "")@(previewItem.Mtime > 0 ? " · " + FileKinds.When(previewItem.Mtime) : "")</small>
-                </div>
-            }
-            <div class="fx-ql-acts">
-                @if (previewItem is not null && IsCoAuthorable(previewItem.Name))
-                { <a href="@GetEditorUrl(previewItem)" target="_blank" class="fx-ql-open" title="Edit together in ONLYOFFICE (new tab)"><i data-lucide="users"></i><span>Open to edit</span></a> }
-                @if (previewItem is not null && IsFullViewable(previewItem.Name))
-                { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-ql-open fx-ql-view" title="See it exactly as in Office, read-only (new tab)"><i data-lucide="eye"></i><span>Open full view</span></a> }
-                <button type="button" class="fx-tb" title="Show in File Explorer" @onclick="OpenInExplorer"><i data-lucide="folder-open"></i></button>
-                <button type="button" class="fx-tb" title="Print" @onclick="PrintPreview"><i data-lucide="printer"></i></button>
-                <button type="button" class="fx-tb" title="Download" @onclick="() => Download(previewItem!)"><i data-lucide="download"></i></button>
-                <span class="fx-tb-sep"></span>
-                <button type="button" class="fx-tb" title="Close (Esc)" aria-label="Close" @onclick="ClosePreview"><i data-lucide="x"></i></button>
-            </div>
-        </header>
-        <div class="fx-ql-body @(isSheetPreview && previewError is null ? "is-sheet" : "")">
-            @if (previewLoading)
-            { <div class="fx-ql-msg"><i data-lucide="loader-circle" class="spin"></i><span>Loading preview…</span></div> }
-            else if (previewError is not null)
-            {
-                <div class="fx-empty">
-                    <div class="fx-empty-art warn"><i data-lucide="circle-alert"></i></div>
-                    <h2>Can't preview this file</h2>
-                    <p>@previewError</p>
-                    @if (previewItem is not null && IsFullViewable(previewItem.Name)) { <a href="@GetFullViewUrl(previewItem)" target="_blank" class="fx-secondary"><i data-lucide="eye"></i>Open full view</a> }
-                    @if (previewItem is not null) { <button type="button" class="fx-secondary" @onclick="() => Download(previewItem)"><i data-lucide="download"></i>Download</button> }
-                </div>
-            }
-            else if (isSheetPreview && previewSheetBytes is not null)
-            {
-                <ExcelViewer FileName="@previewItem?.Name" Bytes="@previewSheetBytes" Compact="true" Height="100%" />
-            }
-            else if (previewItem is not null && GetFileExt(previewItem.Name) == ".xls")
-            {
-                <div id="office-preview" style="width:100%"></div>
-            }
-            else if (previewUrl is not null && previewMime is not null)
-            {
-                @if (previewMime.StartsWith("image/"))
-                { <img class="fx-ql-img" src="@previewUrl" alt="@previewItem?.Name" /> }
-                else if (previewMime == "application/pdf")
-                { <iframe id="preview-frame" class="fx-ql-frame" src="@previewUrl" title="@previewItem?.Name"></iframe> }
-                else if (previewMime == "video/stream")
-                { <video class="fx-ql-video" src="@previewUrl" controls autoplay playsinline @onerror="OnPreviewMediaError"></video> }
-                else
-                {
-                    <div class="fx-empty">
-                        <div class="fx-empty-art"><i data-lucide="file"></i></div>
-                        <h2>No preview for this kind of file</h2>
-                        <p>Download it to open on your computer.</p>
-                    </div>
-                }
-            }
-        </div>
-    </div>
+    <FilesQuickLook Item="previewItem" Loading="previewLoading" Error="@previewError" IsSheet="isSheetPreview" SheetBytes="previewSheetBytes"
+                    LegacyXls="@(previewItem is not null && GetFileExt(previewItem.Name) == ".xls" && previewSheetBytes is null)" Url="@previewUrl" Mime="@previewMime"
+                    EditUrl="@(previewItem is not null && IsCoAuthorable(previewItem.Name) ? GetEditorUrl(previewItem) : null)"
+                    FullViewUrl="@(previewItem is not null && IsFullViewable(previewItem.Name) ? GetFullViewUrl(previewItem) : null)"
+                    OnClose="ClosePreview" OnExplorer="OpenInExplorer" OnPrint="PrintPreview" OnDownload="() => Download(previewItem!)" OnMediaError="OnPreviewMediaError" />
 }
 
 <FilesDialog Phone="Phone.IsPhone" IsOpen="showNewFolderModal" IsOpenChanged="v => showNewFolderModal = v" Title="New folder" Subtitle="@($"In {ShareName(currentPath)}")">

@@ -76,6 +76,22 @@ public static class TicketEndpoints
                 };
             }));
 
+        // Notifier reading pane (v5): ticket facts + latest public comment, for my ticket (iPop id) or an iDesk ticket
+        // I am the requester / assignee of or was notified about. Same rules as the preview above.
+        app.MapGet("/api/idesk/tickets/{id:guid}", (Guid id, HttpContext http, ITicketService svc, CancellationToken ct) =>
+            Run(http, async me =>
+            {
+                var r = await svc.GetIdeskDetailAsync(me, id, ct);
+                return r.Kind switch
+                {
+                    IdeskPreviewKind.Ok => Results.Ok(r.Detail),
+                    IdeskPreviewKind.NotFound => NotFound(),
+                    IdeskPreviewKind.NotConfigured => NotConfigured(),
+                    _ => Unreachable(r.Message),
+                };
+            }))
+            .RequireAuthorization().RequirePermission("tickets.read");
+
         // A text reply from the iPop Notifier toast: on my ticket (id), or as the assigned agent on an iDesk ticket id.
         g.MapPost("/{ticketRef}/reply", (string ticketRef, TicketReplyRequest req, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me =>

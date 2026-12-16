@@ -33,14 +33,15 @@ public partial class HttpSynologyGateway : IPagedSynologyGateway
         }
         var data = System.Text.Json.JsonSerializer.Deserialize<PagedListResp>(json, _jsonOpts)?.Data;
         var files = data?.Files ?? [];
-        var items = files.Select(f => new SynoItem(f.Name, f.Path, f.IsDir, f.Additional?.Size ?? 0, f.Additional?.Mtime ?? 0)).ToList();
+        var items = files.Select(f => f.ToItem()).ToList();
         // A DSM that leaves "total" out still ends the walk: a short page means nothing is left.
         var total = data?.Total ?? (items.Count < limit ? offset + items.Count : offset + items.Count + 1);
         return new SynoListPage(items, total, offset + items.Count);
     }
 
-    /// <summary>Size and time only. <c>real_path</c> costs DSM an extra lookup per entry and is never shown (audit F-8).</summary>
-    internal const string ListAdditional = "[\"size\",\"time\"]";
+    /// <summary>Size, time (modified + created) and owner (the optional Owner column). <c>real_path</c> costs DSM an extra lookup per
+    /// entry and is never shown (audit F-8).</summary>
+    internal const string ListAdditional = "[\"size\",\"time\",\"owner\"]";
 
     private record PagedListResp(bool Success, PagedListData? Data);
     private record PagedListData([property: JsonPropertyName("total")] int? Total, [property: JsonPropertyName("files")] List<FileDto>? Files);

@@ -9,6 +9,8 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
 const src = fs.readFileSync(path.join(ui, "popup.js"), "utf8");
+// The module loaders live in popup-loaders.js since the split (BIGIS 71); the wording rules cover both.
+const words = src + fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8");
 const css = fs.readFileSync(path.join(ui, "popup.css"), "utf8");
 const app = fs.readFileSync(path.join(ui, "app.css"), "utf8");
 const win = { };
@@ -38,8 +40,8 @@ assert.deepEqual(plan([]), { primary: -1, row2: [], menu: [] });
 for (const n of [3, 4]) assert.equal(plan(Array.from({ length: n }, (_, i) => t("x" + i))).menu.length, 0);
 
 // Wording: "Mark as read" in full, never shortened; no old soft/right-aligned split; Read full message maximises.
-assert.ok(!/'Read'\s*\)|label: IC\('check'\) \+ 'Read'/.test(src), "never shorten Mark as read");
-assert.ok(!/Show full message|Read in iPop/.test(src), "old 'Show full message' links are gone");
+assert.ok(!/'Read'\s*\)|label: IC\('check'\) \+ 'Read'/.test(words), "never shorten Mark as read");
+assert.ok(!/Show full message|Read in iPop/.test(words), "old 'Show full message' links are gone");
 assert.match(src, /Read full message/);
 assert.match(src, /type: 'readFull'/);
 

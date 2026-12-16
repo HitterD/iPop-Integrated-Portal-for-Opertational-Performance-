@@ -2,7 +2,7 @@
 //
 // Part of the Files partial class. The first 500 entries render as soon as they arrive; the rest are appended to the same
 // list in the background, so a 5,000-entry folder shows rows after one small answer instead of after the whole folder.
-// Row markup is untouched (virtualisation comes with the row redesign). _Imports.razor only reaches .razor files.
+// Rows are drawn by a virtualised list (FilesList), so a 5,000-entry folder only ever renders what is on screen. _Imports.razor only reaches .razor files.
 using IPop.Web.Services;
 using Microsoft.JSInterop;
 
@@ -24,6 +24,9 @@ public partial class Files
     /// True once the sign-in list of the page (GET /api/files/credentials) has been read. Until then a folder open asks
     /// for its own site's credential once; afterwards it reads the list the page already holds (F-4).
     private bool siteCredsLoaded;
+
+    /// "server:path" of the folder whose entries <see cref="items"/> holds (null at a site's share list).
+    private string? _itemsFor;
 
     private sealed record PageResult(List<SynoItemDto>? Items, int NextOffset, bool HasMore, int Status, int Total = 0);
 
@@ -72,6 +75,7 @@ public partial class Files
         {
             _fillGen++;
             items = [.. acc.Items];
+            staleRows = false;
             loading = false;
         }
         if (first.HasMore)
@@ -136,7 +140,7 @@ public partial class Files
         // A remembered listing may still be filling in: compare against the whole of it, not the part drawn so far.
         var shown = _filling && _fillTarget is not null ? _fillTarget : items;
         var changed = progressive || FileState.Etag(acc) != FileState.Etag(shown);
-        if (changed) { _fillGen++; _filling = false; items = acc; }
+        if (changed) { _fillGen++; _filling = false; items = acc; staleRows = false; }
         FileStateService.SetCachedItems(srv, path, acc);
         if (changed) _ = FileStateService.SavePersistedAsync(JS, srv, path, acc);
     }
@@ -153,6 +157,7 @@ public partial class Files
     {
         var gen = ++_fillGen;
         list = FolderAccumulator.Dedupe(list);   // a listing saved by an older build may hold a path twice
+        staleRows = false;
         if (list.Count <= FirstChunk) { _filling = false; _fillTarget = null; items = list; return; }
         items = list.GetRange(0, FirstChunk);
         _filling = true;
