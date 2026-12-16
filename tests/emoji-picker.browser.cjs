@@ -178,6 +178,22 @@ function sits(r, mode, what) {
     }
   });
 
+  await run('the popup is removed from the DOM without detach (failed dispose): the frame loop and the outside-click listener stop', async () => {
+    const { ctx, page } = await open({ width: 1366, height: 768 });
+    await clickAndOpen(page, QUICK);
+    await page.evaluate(() => { const raf = window.requestAnimationFrame.bind(window); window.rafCalls = 0; window.requestAnimationFrame = f => { window.rafCalls++; return raf(f); }; });
+    await page.waitForTimeout(150);
+    assert.ok(await page.evaluate(() => window.rafCalls) > 3, 'the loop should be running while the popup is attached');
+    await page.evaluate(() => { document.querySelector('.quick-emoji-pop').remove(); });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { window.rafCalls = 0; });
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.rafCalls), 0, 'the frame loop kept running after the popup left the DOM');
+    await page.mouse.click(120, 400); await page.waitForTimeout(80);
+    assert.equal(await page.evaluate(() => window.dismissed), 0, 'the outside-click listener outlived the popup');
+    await ctx.close();
+  });
+
   await run('real clicks: the smile button does not close it; a click elsewhere does (once); Esc stays with the picker', async () => {
     const { ctx, page } = await open({ width: 1366, height: 768 });
     await clickAndOpen(page, QUICK);

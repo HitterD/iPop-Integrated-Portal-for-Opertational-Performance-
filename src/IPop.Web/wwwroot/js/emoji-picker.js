@@ -93,7 +93,9 @@ export function attach(el, dotnet, ignore) {
   // The anchor moves without telling us (reading pane scrolls or settles, content above grows, the page
   // animates in, the emoji list arrives and the popup changes height): compare once per frame while open.
   let raf = 0;
-  const follow = () => { place(); raf = requestAnimationFrame(follow); };
+  // Blazor can drop the popup without disposing the picker (failed dispose, dropped circuit): stop then, or the loop and
+  // the `active` entry would outlive the element for good.
+  const follow = () => { if (!wrapper.isConnected) { detach(el); return; } place(); raf = requestAnimationFrame(follow); };
   if (wrapper) follow(); // Chat and the call overlay place their own popup
   active.set(el, { handler, wrapper, topLayer, stop: () => cancelAnimationFrame(raf) });
 }
