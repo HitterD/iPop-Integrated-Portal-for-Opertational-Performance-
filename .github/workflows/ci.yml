@@ -168,6 +168,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/shell-browser" --no-save --package-lock=false playwright@1.56.1
           "$RUNNER_TEMP/shell-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/shell-sidebar-pill.browser.cjs
+      - name: Mail reading pane follows the picked message (real clicks, two unread messages in one thread, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/mail-thread-selected.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true
