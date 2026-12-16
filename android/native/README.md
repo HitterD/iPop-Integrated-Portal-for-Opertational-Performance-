@@ -42,8 +42,9 @@ All on `https://ipop.santos.co.id`.
 | POST | `/api/chat/rooms/{roomId}/read` | Bearer (stored session) | notification "Tandai dibaca", body `{}` |
 | POST | `/api/push/native/receipt` | none (server-issued `deliveryId` is the capability) | delivery receipt per push: `{"deliveryId","kind","outcome","detail","appVersion","model","sdk"}`; 5 s timeout, queued (max 50) on network failure, 4xx dropped |
 | POST | `/api/push/test` | Bearer (page token) | `window.iPopAndroid.sendTestNotification()` |
-| GET | `/api/app/android/latest` | none | `{"versionCode","versionName","sizeBytes","url","notes":[],"minSupported"}`; 404 = silent; max once per 6 h |
-| GET | `url` from the above (default `/download/ipop.apk`) | none | APK download into app cache, then the package installer |
+| GET | `/api/app/android/release` | Bearer when a session is stored (server picks stable / pilot per NIK) | `{"payload","sig"}` signed manifest, see "Self-update"; every 6 h after a successful answer, every resume while a mandatory update is pending |
+| GET | `/api/app/android/latest` | none | legacy unsigned feed, only when `/release` answers 404 |
+| GET | `url` from the manifest (`/download/android/ipop-<versionCode>.apk`) | none | APK download into app cache, verified, then a PackageInstaller session |
 
 Notes for the server side:
 - **`POST /api/chat/rooms/{roomId}/read` does not exist yet** in `ChatEndpoints.cs` (read state is
@@ -127,7 +128,58 @@ Navigation from a notification: if the page is loaded, native calls `Blazor.navi
   Ingatkan declines and posts a reminder ~5 min later (inexact `AlarmManager`); a `close` push stops it all.
 - **First run:** shown on first launch and whenever notifications or full-screen intent are off, at most
   once per process. **Offline:** native screen on main-frame errors or no network; auto-retries when a
-  network comes back. **Update:** bottom sheet; no "Nanti saja" when `versionCode < minSupported`.
+  network comes back. **Update:** see "Self-update" below.
+
+## Self-update
+
+Contract: signed manifest from `GET /api/app/android/release` (server PR #51). Code: `Updater.kt` (controller,
+checks, call gate), `UpdateManifest.kt` + `UpdateJson.kt` (signature + payload rules), `UpdateFile.kt` (size,
+SHA-256, certificate comparison), `UpdateDownloader.kt`, `UpdateInstaller.kt` (PackageInstaller session),
+`UpdateUi.kt` / `UpdatePanel.kt` (sheet) and `UpdateBlock.kt` (mandatory screen). UI text is English (mockup
+`reports/android-updater/mockup`).
+
+Order of checks; any failure deletes the file and shows an error card:
+1. `sig` = ECDSA P-256 / SHA-256 (DER, base64) over the exact UTF-8 bytes of `payload`, against
+   `res/raw/update_pub.der` or `res/raw/update_pub_next.der` (rotation). Only then is the payload parsed.
+2. `package` = `id.co.santos.ipop`, `expiresAt` not passed, `url` on `https://ipop.santos.co.id`,
+   `versionCode` > installed (anti-downgrade). Expired / not newer = silent; anything else = "Update can't be verified".
+3. Free space ≥ 3 × `sizeBytes`, download (never more than `sizeBytes`), then size + SHA-256 ("Download is damaged").
+4. `getPackageArchiveInfo` (API 28+ `GET_SIGNING_CERTIFICATES`, 26–27 `GET_SIGNATURES`): packageName and
+   versionCode equal the manifest and the signer certificates equal the installed app's ("Update can't be verified").
+5. PackageInstaller session + status receiver. Android always asks the user to confirm; there is no silent install.
+   "Allow installs from iPop" (`REQUEST_INSTALL_PACKAGES`) is asked before the download.
+
+Mandatory = `mandatory: true` or installed `versionCode < minSupported`: a full-screen block over the app
+(onCreate and onResume, also from the last verified manifest before the network answers), no Later, Back leaves
+the app. Pushes and the call screen keep working; answering a call (`/calls?answer=`) lets the call page through
+until `callEnded()`, then the block returns. The legacy `/latest` fallback is never mandatory and has no hash
+(certificate/package/version checks only). "iPop updated to X" shows once on the first start of the new build.
+Pilot builds (`channel: "pilot"`) get a Pilot badge and note. TLS pinning: none (the host serves a Let's Encrypt
+chain on some networks and the bundled SJA root on others, so a pin would cut off the native API).
+
+### Manifest public key (placeholder in the repo)
+
+`app/src/main/res/raw/update_pub.der` is a **placeholder text file, not a key**: with it every manifest is rejected
+and the app shows "Update can't be verified". The private key never goes into the repo, the PVC or the build
+machine. Before building a release that should update itself, the owner puts the real public key in place:
+
+```powershell
+# on the operator machine that holds the private key (PEM, prime256v1)
+openssl ec -in manifest-signing.pem -pubout -outform DER -out update_pub.der
+# copy ONLY update_pub.der to android\native\app\src\main\res\raw\update_pub.der, then build
+```
+
+For a key rotation add the new key as `update_pub_next.der` in one release, sign with it later, then make it
+`update_pub.der`. `res/raw/keep.xml` keeps both from resource shrinking. Check before shipping:
+`.\gradlew.bat :checks:updaterChecks` must not print "is the PLACEHOLDER".
+
+### JVM checks
+
+`.\gradlew.bat :checks:updaterChecks` (also part of `check`): compiles `UpdateJson.kt`, `UpdateManifest.kt` and
+`UpdateFile.kt` from `:app` on the JVM and runs signature / rotation / expiry / anti-downgrade / url / payload /
+SHA-256 / size / certificate rules plus an `openssl`-signed fixture (public key only). Keys are generated per run.
+No test library; `main()` exits 1 on a failure. `update_pub.der` must be either the placeholder (then every manifest
+is rejected, and the run says so) or exactly one P-256 public key.
 
 ## Delivery receipts (2.0.1)
 
@@ -158,8 +210,10 @@ $ADB shell am broadcast -a id.co.santos.ipop.debug.PUSH -p id.co.santos.ipop --e
 # any fake push accepts --es deliveryId <32 hex> to exercise the receipt POST
 # check the WebView SSL rule against the live certificate (logcat -s iPop)
 $ADB shell am broadcast -a id.co.santos.ipop.debug.PUSH -p id.co.santos.ipop --es kind ssltest
-# preview the update sheet (optionally forced)
-$ADB shell am start -n id.co.santos.ipop/.MainActivity --ez debug_update_sheet true --ei debug_min_supported 3
+# preview an updater screen without a release (no network check, no install):
+#   debug_state = offer | permission | downloading | verifying | ready | damaged | unverified | storage
+#                 | unverified-manifest | success;  --ez debug_mandatory true  --ez debug_pilot true  --ez debug_perm_done true
+$ADB shell am start -n id.co.santos.ipop/.MainActivity --ez debug_update_sheet true --es debug_state offer --ez debug_pilot true
 ```
 
 Debug builds also enable WebView remote debugging (`chrome://inspect`). Screenshots go in `qa/` (gitignored).

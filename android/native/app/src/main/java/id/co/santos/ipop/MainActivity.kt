@@ -68,7 +68,8 @@ class MainActivity : Activity() {
     fun resetAudio() { if (audioLazy.isInitialized()) audio.reset() }
     /** Activity visible and focused (a permission dialog can only be shown now). */
     @Volatile var inFront = false
-    private lateinit var root: FrameLayout
+    /** Content root; the mandatory update block (UpdateBlock) is laid over the WebView here. */
+    lateinit var root: FrameLayout
     private var offline: View? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -112,13 +113,8 @@ class MainActivity : Activity() {
 
         watchNetwork()
         Push.refreshConfig(this) // refresh FCM config + token; registration waits for onSignedIn
-        Updater.checkOnStart(this)
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) {
-            // QA only: preview the update sheet without a published release.
-            Updater.show(this, Updater.Latest(3, "2.1.0", 3_100_000, "/download/ipop.apk",
-                listOf("Telepon tetap berdering saat HP terkunci", "Balas chat langsung dari notifikasi"),
-                intent.getIntExtra("debug_min_supported", 0)))
-        }
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("debug_update_sheet", false)) Updater.debugPreview(this, intent)
+        else Updater.onCreate(this, intent)
         maybeFirstRun()
     }
 
@@ -214,6 +210,7 @@ class MainActivity : Activity() {
     // ── navigation from notifications / deep links ──
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        Updater.noteIntent(intent)
         setIntent(intent)
         val abs = Ipop.absolute(intent.urlExtra()) ?: return
         navigate(abs)
@@ -458,6 +455,7 @@ class MainActivity : Activity() {
     // ── lifecycle ──
     @Deprecated("Framework Activity back handling; WebView history first, then finish.")
     override fun onBackPressed() {
+        if (Updater.blocking()) { moveTaskToBack(true); return } // mandatory update: Back leaves, never reveals the app
         if (offline?.visibility == View.VISIBLE) { finish(); return }
         if (web.canGoBack()) web.goBack() else {
             @Suppress("DEPRECATION") super.onBackPressed()
@@ -469,6 +467,7 @@ class MainActivity : Activity() {
         inFront = true
         web.onResume()
         if (audioLazy.isInitialized()) audio.onForeground()
+        Updater.onResume(this)
         // A token refresh may have happened while we were away; register if one is waiting.
         if (Push.hasPendingRegistration(this)) withPageToken { t -> if (t != null) Push.register(this, t) }
     }
@@ -480,6 +479,11 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        UpdateBlock.render(this) // portrait one column <-> landscape two columns
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
@@ -488,6 +492,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) { } }
         if (current?.get() === this) current = null
+        UpdateUi.dismissSheet() // the sheet Dialog must not outlive this window
         resetAudio()
         root.removeView(web)
         web.destroy()

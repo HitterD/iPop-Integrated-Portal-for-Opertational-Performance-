@@ -11,8 +11,8 @@
     <string name="ch_system">Sistem</string>
     <string name="ch_ongoing">Panggilan berlangsung</string>
 
-    <string name="call_sub">iPop Â· Panggilan suara</string>
-    <string name="call_calling">memanggilâ€¦</string>
+    <string name="call_sub">iPop · Panggilan suara</string>
+    <string name="call_calling">memanggil…</string>
     <string name="call_answer">Angkat</string>
     <string name="call_decline">Tolak</string>
     <string name="call_message">Pesan</string>
@@ -21,12 +21,12 @@
     <string name="remind_title">Telepon balik %1$s</string>
     <string name="remind_body">Anda meminta diingatkan 5 menit lalu.</string>
     <string name="ongoing_title">Sedang menelepon</string>
-    <string name="ongoing_body">%1$s Â· ketuk untuk kembali</string>
+    <string name="ongoing_body">%1$s · ketuk untuk kembali</string>
     <string name="ongoing_hangup">Tutup</string>
     <string name="ongoing_mute">Bisukan</string>
 
     <string name="act_reply">Balas</string>
-    <string name="act_reply_hint">Balasâ€¦</string>
+    <string name="act_reply_hint">Balas…</string>
     <string name="act_mark_read">Tandai dibaca</string>
     <string name="me">Saya</string>
     <string name="reply_failed">Gagal terkirim. Buka iPop untuk membalas.</string>
@@ -41,7 +41,7 @@
     <string name="fr_battery_sub">Agar notifikasi tidak telat di Samsung/Xiaomi</string>
     <string name="fr_mic">Mikrofon &amp; kamera</string>
     <string name="fr_mic_sub">Ditanya saat pertama kali menelepon</string>
-    <string name="fr_on">Aktif âœ“</string>
+    <string name="fr_on">Aktif ✓</string>
     <string name="fr_enable">Nyalakan</string>
     <string name="fr_later">Nanti</string>
     <string name="fr_continue">Lanjut ke iPop</string>
@@ -59,21 +59,65 @@
     <string name="test_sent">Notifikasi tes dikirim. Tunggu beberapa detik.</string>
     <string name="test_failed">Gagal mengirim tes (%1$s).</string>
 
-    <string name="up_title">Versi baru iPop tersedia</string>
-    <string name="up_meta">Versi %1$s Â· %2$s Â· dari ipop.santos.co.id</string>
-    <string name="up_now">Perbarui sekarang</string>
-    <string name="up_later">Nanti saja</string>
-    <string name="up_downloading">Mengunduhâ€¦ %1$d%%</string>
-    <string name="up_install">Pasang</string>
-    <string name="up_failed">Gagal mengunduh. Coba lagi.</string>
-    <string name="up_allow">Izinkan pemasangan dari iPop, lalu tekan Pasang.</string>
+    <!-- Updater (English, mockup reports/android-updater/mockup). %% = a literal percent sign. -->
+    <string name="up_title">A new version of iPop is available</string>
+    <string name="up_title_plain">iPop update</string>
+    <string name="up_meta">Version %1$s · %2$s · from ipop.santos.co.id</string>
+    <string name="up_now">Update now</string>
+    <string name="up_later">Later</string>
+    <string name="up_pilot">Pilot</string>
+    <string name="up_pilot_note">You\'re in the pilot group, so you get new versions early. Tell ICT if something looks wrong.</string>
+    <string name="up_trust">iPop checks the file before installing. Android then asks you to confirm.</string>
+    <string name="up_downloading">Downloading… %1$d%% · %2$s</string>
+    <string name="up_downloading_btn">Downloading…</string>
+    <string name="up_cancel">Cancel</string>
+    <string name="up_verifying">Verifying download…</string>
+    <string name="up_verify_hash">File is complete and unchanged (SHA-256)</string>
+    <string name="up_verify_cert">Signed by the same publisher as your iPop (certificate)</string>
+    <string name="up_verifying_btn">Verifying…</string>
+    <string name="up_ready">Ready to install</string>
+    <string name="up_ready_sub">Both checks passed.</string>
+    <string name="up_ready_sub_legacy">Signed by the same publisher as your iPop.</string>
+    <string name="up_confirm">Android will ask you to confirm. This app cannot install silently.</string>
+    <string name="up_install">Install</string>
+    <string name="up_installing_btn">Installing…</string>
+
+    <string name="perm_title">Allow installs from iPop</string>
+    <string name="perm_lead">Android needs your OK once before an app can install its own updates.</string>
+    <string name="perm_s1">Tap Open Settings.</string>
+    <string name="perm_s2">Turn on Allow from this source.</string>
+    <string name="perm_s3">Press Back. The update continues by itself.</string>
+    <string name="perm_note">This only lets iPop install iPop updates. You can turn it off again in Settings.</string>
+    <string name="perm_open">Open Settings</string>
+    <string name="perm_not_now">Not now</string>
+    <string name="perm_done">Installs allowed ✓</string>
+
+    <string name="err_damaged_t">Download is damaged</string>
+    <string name="err_damaged_b">The file didn\'t arrive complete, so iPop did not install it. Nothing on your phone was changed.</string>
+    <string name="err_unver_t">Update can\'t be verified</string>
+    <string name="err_unver_b">This file isn\'t signed by the same publisher as your installed iPop, so iPop will not install it. Your current version keeps working. If this keeps happening, tell ICT, and don\'t install the file from anywhere else.</string>
+    <string name="err_store_t">Not enough storage</string>
+    <string name="err_store_b">iPop needs about %1$s free to install this update, and your phone has %2$s. Free up some space, then try again.</string>
+    <string name="err_retry">Try again</string>
+    <string name="err_storage_btn">Open Storage settings</string>
+
+    <string name="mand_title">Security update required</string>
+    <string name="mand_lead">This update fixes security problems. To keep your account and company data safe, update iPop before you continue.</string>
+    <string name="mand_ver">Version %1$s · %2$s</string>
+    <string name="mand_old">Your version (%1$s) is no longer supported.</string>
+    <string name="mand_calls">Calls and notifications still reach you.</string>
+
+    <string name="ok_title">iPop updated to %1$s</string>
+    <string name="ok_sub">You\'re on the latest version.</string>
+    <string name="ok_new">WHAT\'S NEW</string>
+    <string name="ok_btn">Got it</string>
 
     <string name="off_title">Tidak tersambung ke iPop</string>
     <string name="off_body">Periksa Wi-Fi kantor atau data seluler. iPop akan menyambung lagi otomatis.</string>
     <string name="off_retry">Coba lagi</string>
 
     <string name="choose_file">Pilih file</string>
-    <string name="dl_started">Mengunduh %1$sâ€¦</string>
+    <string name="dl_started">Mengunduh %1$s…</string>
     <string name="dl_saved">Tersimpan di Download: %1$s</string>
     <string name="dl_failed">Gagal mengunduh %1$s</string>
 
