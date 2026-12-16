@@ -37,6 +37,8 @@ public sealed class FileAuditWriter(FileAuditQueue queue, IServiceScopeFactory s
     public const int MaxBatch = 200;
     /// <summary>Wait before a failed save is tried again.</summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(2);
+    /// <summary>Clock behind <see cref="BatchWindow"/>; tests swap in a fake one so no wall-clock wait decides the outcome.</summary>
+    public TimeProvider Time { get; set; } = TimeProvider.System;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -44,7 +46,7 @@ public sealed class FileAuditWriter(FileAuditQueue queue, IServiceScopeFactory s
         {
             while (await queue.Reader.WaitToReadAsync(stoppingToken))
             {
-                await Task.Delay(BatchWindow, stoppingToken);
+                await Task.Delay(BatchWindow, Time, stoppingToken);
                 await DrainAsync(retryUntil: stoppingToken);
             }
         }
