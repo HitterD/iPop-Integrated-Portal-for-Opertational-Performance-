@@ -1,0 +1,110 @@
+using IPop.Application.Notifications;
+using IPop.Application.Realtime;
+using IPop.Core.Entities;
+using IPop.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace IPop.Api.Endpoints;
+
+/// Meeting notifications and live-refresh helpers (split from MeetingEndpoints to keep each file small).
+public static partial class MeetingEndpoints
+{
+    /// The meeting.invited text. A meeting in an SJA Hall room adds its password ("Room password: 123 456"), so a guest
+    /// the invitee forwards it to can get in; the recipients are the invitees themselves (v2 §1.4). Never in the link.
+    public static string InviteMessage(string who, string title, DateTime startUtc, string? location, string? roomPassword) =>
+        $"{who} invited you to \"{title}\" on {startUtc.ToLocalTime():dd MMM, HH:mm}." + RoomPasswordLine(location, roomPassword);
+
+    /// " Room password: 123 456" for a hall-room meeting with a password, else "".
+    public static string RoomPasswordLine(string? location, string? roomPassword) =>
+        IPop.Application.Hall.HallBooking.RoomKey(location) is not null && !string.IsNullOrEmpty(roomPassword)
+            ? $" Room password: {IPop.Application.Hall.RoomPasswords.Format(roomPassword)}"
+            : "";
+
+    /// Notifications after a create. A mail invitation (SourceMailId) already told its recipients through mail.new, so only a
+    /// hall-room meeting still sends meeting.invited: the mail does not carry the room password.
+    public static async Task PublishCreatedAsync(IPopDbContext db, INotificationGatewayService notifs, MeetingDto dto, IReadOnlyList<Guid> invited,
+        Guid? sourceMailId, ILogger? log, CancellationToken ct)
+    {
+        if (sourceMailId is null)
+        {
+            await PublishInvitedAsync(notifs, dto, invited, ct, log);
+            await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, invited, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
+        }
+        else if (IPop.Application.Hall.HallBooking.RoomKey(dto.Location) is not null && !string.IsNullOrEmpty(dto.RoomPassword))
+        {
+            await PublishInvitedAsync(notifs, dto, invited, ct, log);
+        }
+    }
+
+    /// meeting.invited to every invitee (not the organizer), deep-linked to the meeting.
+    /// Best-effort (see <see cref="PublishBestEffortAsync"/>): the meeting is already saved.
+    public static Task PublishInvitedAsync(INotificationGatewayService notifs, MeetingDto dto, IReadOnlyList<Guid> invited, CancellationToken ct, ILogger? log = null)
+    {
+        return PublishBestEffortAsync(notifs, log, "meeting.invited", $"Meeting invite: {dto.Title}",
+            InviteMessage(dto.OrganizerName, dto.Title, dto.StartAt, dto.Location, dto.RoomPassword),
+            invited, "normal", $"/calls?tab=scheduled&meeting={dto.Id}", dto.OrganizerId);
+    }
+
+    /// A meetings notification after a write that has already been saved. It runs on the
+    /// request's scoped DbContext, so it must be awaited — a `_ =` fire-and-forget publish
+    /// races the next query on the same context ("A second operation was started on this
+    /// context") and turns a successful save into a 500. CancellationToken.None so a client
+    /// disconnect can't abort it halfway; any failure is logged and never fails the request.
+    public static async Task PublishBestEffortAsync(INotificationGatewayService? notifs, ILogger? log,
+        string eventType, string title, string message, IReadOnlyCollection<Guid> userIds, string priority, string? targetUrl,
+        Guid? actorId = null)
+    {
+        if (notifs is null || userIds.Count == 0) return;
+        try
+        {
+            await notifs.PublishInternalAsync("meetings", eventType, title, message,
+                new NotificationTarget(UserIds: userIds.ToList()), actorId, null, priority, targetUrl, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            log?.LogWarning(ex, "Publishing {EventType} notification to {Count} user(s) failed; the change itself was saved.", eventType, userIds.Count);
+        }
+    }
+
+    internal static ILogger? NotifyLog(HttpContext http) =>
+        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("IPop.Api.Endpoints.MeetingNotifications");
+
+    public enum CancelResult { Applied, AlreadyCancelled, NotFound, Forbidden }
+
+    /// Live refresh for a meeting: meetingChanged(meetingId) + calendarChanged to the organizer,
+    /// every current attendee and alsoNotify (e.g. attendees an edit just removed). Meetings
+    /// write calendar rows, so both views resync. Best-effort: a hub failure never fails the request.
+    public static async Task NotifyMeetingChangedAsync(IPopDbContext db, IRealtime realtime, Guid meetingId,
+        IEnumerable<Guid> alsoNotify, CancellationToken ct)
+    {
+        try
+        {
+            var ids = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId).Select(a => a.UserId).ToListAsync(ct);
+            ids.AddRange(await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.OrganizerId).ToListAsync(ct));
+            ids.AddRange(alsoNotify);
+            var niks = await NiksAsync(db, ids, ct);
+            if (niks.Count == 0) return;
+            await realtime.ToUsersAsync(niks, RealtimeEvents.MeetingChanged, meetingId, ct);
+            await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
+        }
+        catch { /* realtime is a hint; clients re-fetch on next load */ }
+    }
+
+    /// calendarChanged to the given users (personal calendar events have no attendees).
+    public static async Task NotifyCalendarChangedAsync(IPopDbContext db, IRealtime realtime, IEnumerable<Guid> userIds, CancellationToken ct)
+    {
+        try
+        {
+            var niks = await NiksAsync(db, userIds, ct);
+            if (niks.Count > 0) await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
+        }
+        catch { /* realtime is a hint */ }
+    }
+
+    private static async Task<List<string>> NiksAsync(IPopDbContext db, IEnumerable<Guid> userIds, CancellationToken ct)
+    {
+        var ids = userIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+        return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct);
+    }
+}

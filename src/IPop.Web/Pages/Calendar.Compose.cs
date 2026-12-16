@@ -50,7 +50,7 @@ public partial class Calendar
             form.EndDate = e.Date; form.EndTime = TimeOnly.FromDateTime(e);
         }
         var (qKind, qRoom) = IPop.Web.Components.Meetings.CalendarKinds.FromQuery(KindQuery, RoomQuery);
-        if (qKind is not null) { form.Kind = qKind; form.RoomKey = qRoom; }
+        if (qKind is not null) { form.Kind = qKind; form.RoomKey = qRoom; form.AllDay = false; }
         if (!string.IsNullOrWhiteSpace(TitleQuery)) form.Title = TitleQuery.Trim().Length > 200 ? TitleQuery.Trim()[..200] : TitleQuery.Trim();
         if (!string.IsNullOrWhiteSpace(LocationQuery) && qKind is null)
         {
@@ -163,6 +163,9 @@ public partial class Calendar
         _ => "",
     };
 
+    /// "Friday": English whatever the browser culture (the server's repeat rule names days the same way).
+    private static string WeekdayName(DateTime d) => IPop.Web.Components.DatePickerMath.WeekdayLong[IPop.Web.Components.DatePickerMath.MondayIndex(d.DayOfWeek)];
+
     private static readonly string[] DayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
     /// The plain-words line under the picker and on the Repeat row.
@@ -174,7 +177,7 @@ public partial class Calendar
             var what = repeatFreq switch
             {
                 "D" => "Every day",
-                "M" when repeatMonthly != "date" => $"Every month on the {(MonthlyOrdinal == -1 ? "last" : MonthlyOrdinal + Ord(MonthlyOrdinal))} {form.StartDate:dddd}",
+                "M" when repeatMonthly != "date" => $"Every month on the {(MonthlyOrdinal == -1 ? "last" : MonthlyOrdinal + Ord(MonthlyOrdinal))} {WeekdayName(form.StartDate)}",
                 "M" => $"Every month on the {form.StartDate.Day}{Ord(form.StartDate.Day)}",
                 _ => "Every " + Join(repeatDays.Order().Select(d => DayNames[d]).ToList()),
             };
@@ -230,19 +233,14 @@ public partial class Calendar
     }
 
     private string? RoomChoice(DateOnly d) => roomChoices.TryGetValue(d, out var c) ? c : null;
-    private void SetRoomChoice(DateOnly d, string? room) => roomChoices[d] = room;
-
-    /// The open "Move to…" menu of one clashing date (v3 gaps).
-    private DateOnly? roomMoveMenu;
-    private void ToggleRoomMoveMenu(DateOnly d) => roomMoveMenu = roomMoveMenu == d ? null : d;
-    private void RoomMoveKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e) { if (e.Key == "Escape") roomMoveMenu = null; }
+    private void SetRoomChoice((DateOnly Date, string? Room) c) => roomChoices[c.Date] = c.Room;
 
     /// Clashing dates: skipped, or moved to the picked room.
     private List<object> RoomOverrides() => roomCheck?.Occurrences.Where(o => !o.Free)
         .Select(o => RoomChoice(o.Date) is { } r ? (object)new { date = o.Date, skip = false, roomKey = r } : new { date = o.Date, skip = true })
         .ToList() ?? [];
 
-    private static string Ord(int d) => d is 11 or 12 or 13 ? "th" : (d % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
+    private static string Ord(int d) => IPop.Web.Components.Calendar.CalendarRepeatPicker.Ord(d);
     private static string Join(List<string> n) => n.Count <= 1 ? string.Concat(n) : string.Join(", ", n.Take(n.Count - 1)) + " and " + n[^1];
 
     // ── Scope (this / following / all) ──

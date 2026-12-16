@@ -251,3 +251,38 @@
 .mk-detail .mk-seg button.on { background:var(--surface); color:var(--ink); font-weight:650; box-shadow:0 2px 6px rgba(0,0,0,.08); }
 .mk-detail .sub-h .att { font-weight:550; color:var(--ink-3); }
 .mk-detail .bigjoin.watch .lucide { width:17px; height:17px; }
+
+/* ---- Calendar: New event dialog + meeting detail additions (calendar #109 PR-1) ---------------------------------------- */
+.mk-detail .t-blue { --a:#6cb2ff; --b:#1c6fd6; }
+.mk-detail .t-teal { --a:#5ac8c4; --b:#16807b; }
+.mk-detail .t-grey { --a:#a1a1a6; --b:#636366; }
+.mk-detail .note-s { display:flex; gap:7px; align-items:flex-start; padding:10px 16px 0; font-size:12.5px; line-height:1.45; color:var(--ink-3); }
+.mk-detail .note-s .lucide, .mk-detail .note-s svg { width:14px; height:14px; flex:none; margin-top:2px; }
+.mk-detail .note-s a { color:var(--success); font-weight:600; text-decoration:none; }
+.mk-detail .ir .t > a { display:block; font-size:12.5px; color:#0a84ff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-decoration:none; }
+.mk-detail .ir .v.copy { width:30px; height:30px; padding:0; justify-content:center; border-radius:8px; background:var(--surface); color:var(--ink-2); }
+.mk-detail .ir .v.copy .lucide, .mk-detail .ir .v.copy svg { width:15px; height:15px; }
+/* a personal event's Edit / Delete: the meeting detail's labelled action row, without its card */
+.mk-detail.cal-pacts { background:none; box-shadow:none; border-radius:0; overflow:visible; }
+.cal-pacts .acts { padding:6px 0 12px; }
+/* title field: small label, visible underline, red line + message when Save is pressed without one */
+.cal-title-field { display:grid; gap:2px; }
+.cal-title-field .mkp-kh { margin:0 2px; }
+.cal-form input.cal-title-input::placeholder { color:#78716c; font-weight:600; }
+[data-theme="dark"] .cal-form input.cal-title-input::placeholder { color:var(--ink-3); }
+.cal-title-field.invalid input.cal-title-input, .cal-title-field.invalid input.cal-title-input:focus { border-bottom-color:var(--danger); }
+.cal-title-err { display:flex; align-items:center; gap:5px; color:var(--danger); font-size:12.5px; font-weight:600; }
+.cal-title-err .lucide, .cal-title-err svg { width:14px; height:14px; }
+.cal-save-hint { margin-right:auto; align-self:center; font-size:12.5px; color:var(--ink-3); }
+.cal-kind-chip { display:flex; align-items:center; gap:7px; flex-wrap:wrap; padding:7px 10px; border-radius:10px; font-size:12.5px; color:var(--ink-2); background:color-mix(in srgb, #1c5fc0 10%, var(--surface)); }
+.cal-kind-chip b { color:var(--ink); font-weight:600; }
+.cal-kind-chip .mk-kt { width:22px; height:22px; border-radius:7px; }
+.cal-kind-chip .mk-kt .lucide, .cal-kind-chip .mk-kt svg { width:13px; height:13px; }
+.cal-switch-row.off { cursor:default; }
+.cal-switch-row.off > .cal-row-label, .cal-switch-row.off > i, .cal-switch-row.off > svg { color:var(--ink-3); }
+.cal-switch-row.off .cal-switch { margin-left:0; opacity:.45; }
+.cal-row-note { margin-left:auto; margin-right:10px; font-size:12px; color:var(--ink-3); text-align:right; }
+.cal-repeat-note { display:flex; gap:6px; align-items:flex-start; font-size:12px; line-height:1.4; color:var(--ink-3); }
+.cal-repeat-note .lucide, .cal-repeat-note svg { width:13px; height:13px; flex:none; margin-top:1px; }
+/* the form's generic input rule (width: 100%) must not stretch the radios of the repeat popover */
+.cal-repeat-pop input[type="radio"] { width: auto; min-height: 0; flex: none; }

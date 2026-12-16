@@ -3,6 +3,7 @@ using IPop.Api.Rbac;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using static IPop.Api.Endpoints.MeetingKindRules;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,7 +11,7 @@ namespace IPop.Api.Endpoints;
 
 /// Endpoint Kalender & Rapat (Mail Outlook & Kalender Meeting): undangan rapat,
 /// RSVP peserta, rekap kehadiran, dan event kalender. Pengingat diproses worker.
-public static class MeetingEndpoints
+public static partial class MeetingEndpoints
 {
     public static IEndpointRouteBuilder MapMeetings(this IEndpointRouteBuilder app)
     {
@@ -419,52 +420,13 @@ public static class MeetingEndpoints
             KindOf(m.Kind, m.Location, m.Attendees.Count > 0), RoomKeyOf(m.Kind, m.Location, m.Attendees.Count > 0))).ToList();
     }
 
-    /// The kind a DTO reports: the stored one, else the inference rule (rows written before the MeetingKind migration
-    /// reached them, e.g. by an older binary during a rollout).
-    public static string? KindOf(string? kind, string? location, bool hasAttendees) =>
-        MeetingKind.Of(kind, location, hasAttendees);
-
-    /// The hall room key ("kalosi") of a room meeting, else null.
-    public static string? RoomKeyOf(string? kind, string? location, bool hasAttendees) =>
-        KindOf(kind, location, hasAttendees) == MeetingKind.Room ? IPop.Application.Hall.HallBooking.RoomKey(location) : null;
-
-    public enum KindResult { Ok, InvalidKind, RoomRequired }
-
-    /// v3 room booking limits (<see cref="RoomBookingRules.Validate"/>) in <paramref name="userId"/>'s time zone; null = allowed.
-    /// <paramref name="nowUtc"/>: when the booking is made (tests seeding a booking that is already running); default now.
-    /// <paramref name="seriesFirstUtc"/>: a later date of a series is within 60 days when the series' first date is.
-    public static async Task<string?> RoomRangeAsync(IPopDbContext db, Guid userId, DateTime startUtc, DateTime endUtc, bool keepsStart,
-        CancellationToken ct, DateTime? nowUtc = null, DateTime? seriesFirstUtc = null)
+    /// The RSVP answer. A delegate answering for the invited owner (actedBy set) sees the meeting as the owner does, but
+    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4).
+    public static async Task<MeetingDto?> RsvpDtoAsync(IPopDbContext db, Guid id, Guid attendee, Guid? actedBy, CancellationToken ct)
     {
-        var tz = RoomBookingRules.ResolveZone(await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.TimeZoneId).FirstOrDefaultAsync(ct));
-        var now = nowUtc ?? DateTime.UtcNow;
-        var bad = RoomBookingRules.Validate(startUtc, endUtc, now, tz, keepsStart);
-        if (bad == RoomBookingRules.TooFar && seriesFirstUtc is { } first)
-            bad = RoomBookingRules.Validate(first, first + (endUtc - startUtc), now, tz);
-        return bad;
+        var dto = await LoadMeetingDto(id, attendee, db, ct);
+        return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null } : dto;
     }
-
-    /// The one kind rule for every meeting write (v3 §1). <paramref name="kind"/> null = infer from the place.
-    /// voice: an explicit voice kind sets the place to "Online · iPop Meeting" and drops any link; room: the place must
-    /// be an SJA Hall room; a hall-room place is always a room (the location stays the room key, v2 rules are frozen),
-    /// so an in-person kind there becomes room. <paramref name="location"/> must already be cleaned and normalised.
-    public static (KindResult Result, string? Kind, string? Location, string? Link) ResolveKind(string? kind, string? location, string? link,
-        bool hasAttendees)
-    {
-        if (kind is not null && !MeetingKind.IsValid(kind)) return (KindResult.InvalidKind, null, location, link);
-        var hall = IPop.Application.Hall.HallBooking.RoomKey(location) is not null;
-        var k = kind ?? MeetingKind.Infer(location, hasAttendees);
-        if (k == MeetingKind.Voice && kind is not null) return (KindResult.Ok, k, MeetingKind.OnlineLocation, null);
-        if (k == MeetingKind.Room && !hall) return (KindResult.RoomRequired, null, location, link);
-        if (k == MeetingKind.InPerson && hall) k = MeetingKind.Room;
-        return (KindResult.Ok, k, location, link);
-    }
-
-    public static IResult KindError(KindResult r) => r switch
-    {
-        KindResult.InvalidKind => Results.Json(new { code = "invalid_kind", message = "Choose a voice call, a meeting room or in person." }, statusCode: 400),
-        _ => Results.Json(new { code = "room_required", message = "Choose a meeting room." }, statusCode: 400),
-    };
 
     /// InvalidRoomRange: a room meeting outside the v3 booking limits (reason in the SaveIssue).
     public enum CreateResult { Created, InvalidTitle, InvalidRange, NotRoomMember, RoomBooked, InvalidKind, RoomRequired, InvalidRoomRange }
@@ -565,113 +527,6 @@ public static class MeetingEndpoints
             return (CreateResult.RoomBooked, null, []);
         }
         return (CreateResult.Created, meeting.Id, attendeeIds.Where(id => id != userId).ToList());
-    }
-
-    /// The meeting.invited text. A meeting in an SJA Hall room adds its password ("Room password: 123 456"), so a guest
-    /// the invitee forwards it to can get in; the recipients are the invitees themselves (v2 §1.4). Never in the link.
-    public static string InviteMessage(string who, string title, DateTime startUtc, string? location, string? roomPassword) =>
-        $"{who} invited you to \"{title}\" on {startUtc.ToLocalTime():dd MMM, HH:mm}." + RoomPasswordLine(location, roomPassword);
-
-    /// " Room password: 123 456" for a hall-room meeting with a password, else "".
-    public static string RoomPasswordLine(string? location, string? roomPassword) =>
-        IPop.Application.Hall.HallBooking.RoomKey(location) is not null && !string.IsNullOrEmpty(roomPassword)
-            ? $" Room password: {IPop.Application.Hall.RoomPasswords.Format(roomPassword)}"
-            : "";
-
-    /// The RSVP answer. A delegate answering for the invited owner (actedBy set) sees the meeting as the owner does, but
-    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4).
-    public static async Task<MeetingDto?> RsvpDtoAsync(IPopDbContext db, Guid id, Guid attendee, Guid? actedBy, CancellationToken ct)
-    {
-        var dto = await LoadMeetingDto(id, attendee, db, ct);
-        return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null } : dto;
-    }
-
-    /// Notifications after a create. A mail invitation (SourceMailId) already told its recipients through mail.new, so only a
-    /// hall-room meeting still sends meeting.invited: the mail does not carry the room password.
-    public static async Task PublishCreatedAsync(IPopDbContext db, INotificationGatewayService notifs, MeetingDto dto, IReadOnlyList<Guid> invited,
-        Guid? sourceMailId, ILogger? log, CancellationToken ct)
-    {
-        if (sourceMailId is null)
-        {
-            await PublishInvitedAsync(notifs, dto, invited, ct, log);
-            await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, invited, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
-        }
-        else if (IPop.Application.Hall.HallBooking.RoomKey(dto.Location) is not null && !string.IsNullOrEmpty(dto.RoomPassword))
-        {
-            await PublishInvitedAsync(notifs, dto, invited, ct, log);
-        }
-    }
-
-    /// meeting.invited to every invitee (not the organizer), deep-linked to the meeting.
-    /// Best-effort (see <see cref="PublishBestEffortAsync"/>): the meeting is already saved.
-    public static Task PublishInvitedAsync(INotificationGatewayService notifs, MeetingDto dto, IReadOnlyList<Guid> invited, CancellationToken ct, ILogger? log = null)
-    {
-        return PublishBestEffortAsync(notifs, log, "meeting.invited", $"Meeting invite: {dto.Title}",
-            InviteMessage(dto.OrganizerName, dto.Title, dto.StartAt, dto.Location, dto.RoomPassword),
-            invited, "normal", $"/calls?tab=scheduled&meeting={dto.Id}", dto.OrganizerId);
-    }
-
-    /// A meetings notification after a write that has already been saved. It runs on the
-    /// request's scoped DbContext, so it must be awaited — a `_ =` fire-and-forget publish
-    /// races the next query on the same context ("A second operation was started on this
-    /// context") and turns a successful save into a 500. CancellationToken.None so a client
-    /// disconnect can't abort it halfway; any failure is logged and never fails the request.
-    public static async Task PublishBestEffortAsync(INotificationGatewayService? notifs, ILogger? log,
-        string eventType, string title, string message, IReadOnlyCollection<Guid> userIds, string priority, string? targetUrl,
-        Guid? actorId = null)
-    {
-        if (notifs is null || userIds.Count == 0) return;
-        try
-        {
-            await notifs.PublishInternalAsync("meetings", eventType, title, message,
-                new NotificationTarget(UserIds: userIds.ToList()), actorId, null, priority, targetUrl, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            log?.LogWarning(ex, "Publishing {EventType} notification to {Count} user(s) failed; the change itself was saved.", eventType, userIds.Count);
-        }
-    }
-
-    internal static ILogger? NotifyLog(HttpContext http) =>
-        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("IPop.Api.Endpoints.MeetingNotifications");
-
-    public enum CancelResult { Applied, AlreadyCancelled, NotFound, Forbidden }
-
-    /// Live refresh for a meeting: meetingChanged(meetingId) + calendarChanged to the organizer,
-    /// every current attendee and alsoNotify (e.g. attendees an edit just removed). Meetings
-    /// write calendar rows, so both views resync. Best-effort: a hub failure never fails the request.
-    public static async Task NotifyMeetingChangedAsync(IPopDbContext db, IRealtime realtime, Guid meetingId,
-        IEnumerable<Guid> alsoNotify, CancellationToken ct)
-    {
-        try
-        {
-            var ids = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId).Select(a => a.UserId).ToListAsync(ct);
-            ids.AddRange(await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.OrganizerId).ToListAsync(ct));
-            ids.AddRange(alsoNotify);
-            var niks = await NiksAsync(db, ids, ct);
-            if (niks.Count == 0) return;
-            await realtime.ToUsersAsync(niks, RealtimeEvents.MeetingChanged, meetingId, ct);
-            await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
-        }
-        catch { /* realtime is a hint; clients re-fetch on next load */ }
-    }
-
-    /// calendarChanged to the given users (personal calendar events have no attendees).
-    public static async Task NotifyCalendarChangedAsync(IPopDbContext db, IRealtime realtime, IEnumerable<Guid> userIds, CancellationToken ct)
-    {
-        try
-        {
-            var niks = await NiksAsync(db, userIds, ct);
-            if (niks.Count > 0) await realtime.ToUsersAsync(niks, RealtimeEvents.CalendarChanged, ct: ct);
-        }
-        catch { /* realtime is a hint */ }
-    }
-
-    private static async Task<List<string>> NiksAsync(IPopDbContext db, IEnumerable<Guid> userIds, CancellationToken ct)
-    {
-        var ids = userIds.Distinct().ToList();
-        if (ids.Count == 0) return [];
-        return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct);
     }
 
     /// Organizer-only cancel: status becomes Cancelled, unsent reminders and the meeting's

@@ -46,10 +46,13 @@ public static class MeetingKind
     public const string Room = "room";
     /// A free-text place; no Join.
     public const string InPerson = "inperson";
+    /// A plain event that has people (RSVP) but no call: the organizer picked the Event tile and invited people or a
+    /// chat group. Never inferred (<see cref="Infer"/> is the backfill rule and stays as is): only an explicit "event" is stored.
+    public const string Event = "event";
     /// The Location every voice meeting carries.
     public const string OnlineLocation = "Online · iPop Meeting";
 
-    public static bool IsValid(string? kind) => kind is Voice or Room or InPerson;
+    public static bool IsValid(string? kind) => kind is Voice or Room or InPerson or Event;
 
     /// The kind to report: the stored one when valid, else <see cref="Infer"/> (rows an older binary wrote during a rollout).
     public static string? Of(string? stored, string? location, bool hasAttendees) =>

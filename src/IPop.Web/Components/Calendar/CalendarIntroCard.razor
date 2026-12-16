@@ -1,0 +1,29 @@
+@* One-time card in the Calendar rail: the calendar now shows only busy times. Offers to let the people who follow it see titles. *@
+<div class="cal-intro mi-rise" role="note">
+    <span class="cal-intro-ic"><i data-lucide="shield-check"></i></span>
+    <b>Your calendar now shows only busy times</b>
+    <p>To protect important schedules, people no longer see your event titles unless you share them.@if (Followers.Count > 0) { <text> <b>@Followers.Count @(Followers.Count == 1 ? "person follows" : "people follow")</b> your calendar.</text> }</p>
+    @if (Followers.Count > 0)
+    {
+        <div class="cal-intro-faces">
+            @foreach (var f in Followers.Take(5)) { <PersonAvatar Nik="@f.Nik" Name="@f.Name" Size="22" Decorative="true" /> }
+            @if (Followers.Count > 5) { <span class="more">+@(Followers.Count - 5)</span> }
+        </div>
+    }
+    <div class="cal-intro-actions">
+        @if (Followers.Count > 0)
+        {
+            <button class="cal-btn primary" disabled="@Busy" @onclick="OnShare">@(Busy ? "Sharing…" : "Let them see titles")</button>
+        }
+        <button class="cal-btn" @onclick="OnChoose">Choose people…</button>
+        <button class="cal-btn ghost" @onclick="OnDismiss">Keep busy only</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<IPop.Web.Pages.Calendar.Follower> Followers { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnShare { get; set; }
+    [Parameter] public EventCallback OnChoose { get; set; }
+    [Parameter] public EventCallback OnDismiss { get; set; }
+}
