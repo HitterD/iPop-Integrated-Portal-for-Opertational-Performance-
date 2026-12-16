@@ -246,6 +246,10 @@
   .shell.collapsed .sidebar .nav-more { left: calc(50% - 6px); padding: 0 6px; font-size: 0; gap: 0; }
   .shell.collapsed .sidebar-foot { margin-right: 12px; padding-top: 12px; display: flex; justify-content: center; }
   .shell.collapsed .sidebar-foot .me-card { padding: 4px; border: none; justify-content: center; }
+  /* The account menu is 220px wide and the rail 80px: it opens to the right of the rail, over the page,
+     with the rail lifted above the content while it is open. Inside the rail it was cut off (owner-37). */
+  .shell.collapsed .sidebar:has(.me-menu) { overflow: visible; z-index: 40; }
+  .shell.collapsed .sidebar-foot .me-menu { left: calc(100% + 20px); bottom: 0; }
 
   /* ---------- Batik kopi accent ----------
      Gold batik kopi (img/brand/batik-kopi-oval.svg: oval links round a dot, creased beans between),
