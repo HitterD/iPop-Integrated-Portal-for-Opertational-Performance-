@@ -139,13 +139,21 @@ public sealed class SignInWindow : HtmlWindow
 
     private readonly SettingsService settings;
 
-    public SignInWindow(IPopClient api, SettingsService settings) : base("signin.html", new Size(480, 760))
+    /// Mockup v5 (BIGIS 71): 480×680 logical, scaled to the DPI and capped to the work area; the page has height tiers
+    /// so 1366×768 at 150 % (~461 px tall) shows everything without scrolling.
+    public static readonly Size SignInSize = new(480, 680);
+
+    public SignInWindow(IPopClient api, SettingsService settings) : base("signin.html", SignInSize)
     {
         this.api = api;
         this.settings = settings;
         Text = "iPop Notifier — Sign in";
         StartPosition = FormStartPosition.CenterScreen;
+        FitStandardSize(SignInSize);
     }
+
+    /// "Use employee ID instead" while the browser is pending: the app stops the loopback listener.
+    public event Action? BrowserCancelled;
 
     protected override void OnReady() => Send(new { type = "init", server = api.Session?.Server ?? AppInfo.DefaultServer, version = AppInfo.Version, autostart = settings.StartWithWindows });
 
@@ -165,6 +173,7 @@ public sealed class SignInWindow : HtmlWindow
     protected override async void HandleMessage(string type, JsonNode? msg)
     {
         if (type == "withBrowser") { if (TryServerOf(msg, out var bs)) WithBrowser?.Invoke(msg?["again"]?.GetValue<bool>() == true, bs); return; }
+        if (type == "cancelBrowser") { BrowserCancelled?.Invoke(); return; }
         if (type == "pasteCode") { PastedCode?.Invoke(msg?["code"]?.GetValue<string>()); return; }
         if (type != "signIn") { base.HandleMessage(type, msg); return; }
         var nik = msg?["nik"]?.GetValue<string>()?.Trim() ?? "";
@@ -196,7 +205,8 @@ public sealed class UpdateWindow : HtmlWindow
 
     public static readonly Size UpdateSize = new(520, 440);
 
-    public UpdateWindow(object info) : base("update.html", UpdateSize)
+    /// Never steals the keyboard from what the person is typing (v5): shown without activation.
+    public UpdateWindow(object info) : base("update.html", UpdateSize, noActivate: true)
     {
         this.info = info;
         Text = "iPop Notifier — Update";

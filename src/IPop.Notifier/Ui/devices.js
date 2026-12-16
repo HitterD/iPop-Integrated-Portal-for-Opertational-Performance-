@@ -17,27 +17,65 @@
   const locked = d => d.lockedUntil && new Date(d.lockedUntil) > new Date();
   const typing = () => document.activeElement && $('#detail').contains(document.activeElement) && document.activeElement.matches('input, select');
 
-  const badge = d => d.conflict ? '<span class="ua" title="Conflicting reports for this PC">CHECK</span>'
+  const badge = d => d.conflict ? '<span class="ua conf">Conflicting device reports</span>'
     : d.excluded ? '<span class="ua" style="color:var(--danger);background:var(--danger-soft)">EXCLUDED</span>'
     : locked(d) ? '<span class="ua" style="color:var(--danger);background:var(--danger-soft)">LOCKED</span>'
     : d.unattended ? '<span class="ua">UNATTENDED</span>' : '';
-  const row = (d, i) => `<div class="dev${sel === d.id ? ' on' : ''}${d.excluded ? ' na' : ''}" data-i="${i}"><span class="pc${d.excluded ? ' na' : ''}">${IC((d.osVersion || '').includes('Laptop') ? 'laptop' : 'monitor')}<i class="dot ${d.online ? '' : 'off'}"></i></span>
+  const row = (d, i) => `<div class="dev${sel === d.id ? ' on' : ''}${d.excluded ? ' na' : ''}" data-i="${i}" data-id="${esc(d.id)}"><span class="pc${d.excluded ? ' na' : ''}">${IC((d.osVersion || '').includes('Laptop') ? 'laptop' : 'monitor')}<i class="dot ${d.online ? '' : 'off'}"></i></span>
       <span class="m"><b>${esc(label(d))}</b><small>${esc(d.userName)} · ${d.online ? esc(firstIp(d)) : 'last seen ' + esc(ago(d.lastSeenAt))}${d.remoteId ? ` · <span class="mono">${fmtId(d.remoteId)}</span>` : ''}</small></span>${badge(d)}</div>`;
+
+  // v5: loading, failed, stale and empty states each say what happened and offer a way forward.
+  const hhmm = d => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(':', '.');
+  const retryBtn = (text = 'Retry') => `<button class="dbtn" data-retry>${IC('refresh-cw')}<span>${text}</span></button>`;
+  let goodAt = null, goodQ = null;
+  $('#devs').innerHTML = `<div class="dload" aria-busy="true" aria-label="Loading computers">${Array.from({ length: 6 }, () => `<div class="dev"><span class="dsk pc"></span><span class="m"><span class="dsk" style="width:58%"></span><span class="dsk" style="width:82%"></span></span></div>`).join('')}</div>`;
+  $('#cnt').textContent = 'Loading computers…';
+  $('#devs').addEventListener('click', e => {
+    const r = e.target.closest('[data-retry]');
+    if (r) { r.classList.add('busy'); r.querySelector('span').textContent = 'Loading…'; load(); return; }
+    if (e.target.closest('[data-clear]')) { $('#q').value = ''; load(); $('#q').focus(); }
+  });
+  function failed(status) {
+    if (status === 403) { $('#devs').innerHTML = `<div class="dmsg">${IC('lock')}<b>Only ICT and Administrators can see devices</b></div>`; $('#cnt').textContent = ''; return; }
+    // Keep the last list, clearly marked as old; without one say it failed.
+    if (goodAt && goodQ === $('#q').value.trim()) {
+      $('#devs').classList.add('stale');
+      $('#devs').querySelectorAll('.dstale').forEach(x => x.remove());
+      $('#devs').insertAdjacentHTML('afterbegin', `<div class="dstale" role="status">${IC('clock-alert')}<span><b>Couldn't refresh</b><small>Showing the list from ${hhmm(goodAt)} · online status may be old</small></span>${retryBtn()}</div>`);
+      $('#cnt').textContent = $('#cnt').textContent.replace(/ · not up to date$/, '') + ' · not up to date';
+      return;
+    }
+    $('#devs').innerHTML = `<div class="dmsg err" role="alert">${IC('cloud-off')}<b>Couldn't load the computers</b><small>iPop didn't answer${status ? ' (error ' + status + ')' : ''}. Check the connection, then try again.</small>${retryBtn()}</div>`;
+    $('#cnt').textContent = '';
+  }
+  const emptyHtml = q => q
+    ? `<div class="dmsg">${IC('search-x')}<b>No computer matches “${esc(q)}”</b><small>Search by user name, NIK, PC name or IP address.</small><button class="dbtn" data-clear>${IC('x')}Clear search</button></div>`
+    : `<div class="dmsg">${IC('monitor-off')}<b>No computers yet</b><small>A PC shows up here after someone signs in to iPop Notifier on it.</small>${retryBtn('Refresh')}</div>`;
 
   async function load() {
     const q = $('#q').value.trim();
     const r = await api('GET', 'api/notifier/devices' + (q ? '?q=' + encodeURIComponent(q.slice(0, 80)) : ''));
-    if (!r.ok) { $('#devs').innerHTML = `<div class="empty">${r.status === 403 ? 'Only ICT and Administrators can see devices.' : 'Can\'t load devices.'}</div>`; return; }
+    if (!r.ok) { failed(r.status); return; }
+    goodAt = new Date(); goodQ = q; $('#devs').classList.remove('stale');
     rows = r.json || [];
     groups = [...new Set(rows.map(d => d.group).filter(Boolean))].sort();
     const online = rows.filter(d => d.online).length;
     $('#cnt').textContent = `${rows.length} computer${rows.length === 1 ? '' : 's'} · ${online} online`;
-    $('#devs').innerHTML = rows.map(row).join('') || '<div class="empty">No computers found</div>';
+    $('#devs').innerHTML = rows.map(row).join('') || emptyHtml(q);
+    if (!rows.length) $('#detail').innerHTML = '<div class="empty">Choose a computer</div>';
     const cur = rows.find(d => d.id === sel);
     if (cur && !typing() && !document.querySelector('.dlg')) show(cur);
   }
 
-  $('#devs').onclick = e => { const el = e.target.closest('.dev'); if (!el) return; const d = rows[+el.dataset.i]; sel = d.id; document.querySelectorAll('.dev').forEach(x => x.classList.toggle('on', x === el)); show(d); };
+  // The list is a listbox: Tab into it, ↑/↓/Home/End move, Enter/Space open the PC. The 30 s refresh redraws the
+  // list and the detail; keyboard focus comes back to the same row or button.
+  kbd.tabs($('#devs'), '.dev[data-id]', { role: 'option' });
+  const keyOf = el => el.matches('.dev') && el.dataset.id ? `.dev[data-id="${CSS.escape(el.dataset.id)}"]`
+    : el.matches('.upr, .pr') ? `.${el.classList.contains('upr') ? 'upr' : 'pr'}[data-k="${el.dataset.k}"]`
+    : el.id ? '#' + CSS.escape(el.id) : el.dataset.a ? `[data-a="${el.dataset.a}"]` : null;
+  kbd.keepFocus($('#devs'), keyOf); kbd.keepFocus($('#detail'), keyOf);
+
+  $('#devs').onclick = e => { const el = e.target.closest('.dev[data-id]'); if (!el) return; const d = rows[+el.dataset.i]; sel = d.id; document.querySelectorAll('.dev').forEach(x => x.classList.toggle('on', x === el)); show(d); };
 
   async function show(d) {
     const canRemote = me.canRemote && d.online && !d.excluded;
@@ -47,7 +85,7 @@
          <span>Group</span><span><select id="grp" style="height:32px;border-radius:8px;border:.5px solid var(--sep);background:var(--card);color:var(--ink);padding:0 8px;font-size:13.5px">${[...new Set([d.group, ...groups].filter(Boolean))].map(g => `<option${g === d.group ? ' selected' : ''}>${esc(g)}</option>`).join('')}<option value="__new">New group…</option></select> <small style="color:var(--ink-3)">Shown as a tab in Remote</small></span>`
       : `<span>Group</span><span>${esc(d.group || '—')}</span>`;
     $('#detail').innerHTML = `<h3>${esc(label(d))}</h3><div class="sub">${d.alias ? esc(d.machineName) + ' · ' : ''}${d.online ? 'Online · iPop Notifier ' + esc(d.appVersion || '') : 'Offline · last seen ' + esc(ago(d.lastSeenAt))}</div>
-      ${d.conflict ? `<div class="urow" style="margin:0 0 14px;color:var(--cal)">${IC('triangle-alert')}<span class="t"><b>Conflicting reports for this PC</b><small>Another Notifier reports the same computer name with a different Windows ID, or this PC is seen from two addresses. Connect by name is blocked until it is checked.</small></span></div>` : ''}
+      ${d.conflict ? `<div class="urow" style="margin:0 0 14px;color:var(--cal)">${IC('triangle-alert')}<span class="t"><b>Conflicting device reports</b><small>Another Notifier reports the same computer name with a different Windows ID, or this PC is seen from two addresses. Connect by name is blocked until it is checked.</small></span></div>` : ''}
       <div class="kv">${d.remoteId ? `<span>Remote ID</span><span class="sel"><span class="mono" style="font-weight:650">${fmtId(d.remoteId)}</span> <span class="stt" style="margin-left:6px">fixed</span></span>` : ''}<span>User</span><span>${esc(d.userName)}${deptLine}</span>
       <span>IP address</span><span class="sel">${esc(firstIp(d) || '—')}</span>
       <span>Windows</span><span>${esc(d.osVersion || '—')}</span>

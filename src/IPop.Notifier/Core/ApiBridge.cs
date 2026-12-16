@@ -14,6 +14,11 @@ public static partial class ApiBridge
         ("GET", R($"^api/tickets/{G}$")),
         ("GET", R($"^api/tickets/{G}/messages(\\?peek=1)?$")),
         ("POST", R($"^api/tickets/{G}/reply$")),
+        // v5 Inbox reading pane: ticket facts + latest comment (the server answers only people who may see it).
+        ("GET", R($"^api/idesk/tickets/{G}$")),
+        // v5 popup: Approve / Reject when the server says this approval can be decided in iPop (News only for now).
+        ("GET", R($"^api/notifier/approvals/{G}$")),
+        ("POST", R($"^api/notifier/approvals/{G}/decision$")),
         ("GET", R($"^api/meetings/{G}$")),
         ("GET", R($"^api/calendar/events/{G}$")),
         ("GET", R($"^api/news/{G}$")),

@@ -7,6 +7,8 @@
   const $ = s => document.querySelector(s);
   const host = $('#s-remote');
   let P = null, people = [], isAdmin = false, isIct = false, U = null;
+  // v5: a failed load is shown as failed and locked (never fake defaults that a save would write over the real ones).
+  let failPrefs = false, failPolicy = false, retrying = false;
   const DEF = { control: true, clipboard: true, files: false };
 
   const on = v => (v ? ' on' : '');
@@ -19,6 +21,9 @@
 
   async function load() {
     const [pr, ur, me] = await Promise.all([api('GET', 'api/notifier/remote/policy'), api('GET', 'api/me/ui-prefs/remote'), api('GET', 'api/notifier/me')]);
+    // 403 on the policy = not ICT (a real answer); anything else that is not 2xx = could not load.
+    failPolicy = !pr.ok && pr.status !== 403; failPrefs = !(ur.ok || ur.status === 204);
+    retrying = false;
     isIct = pr.ok; isAdmin = pr.ok && pr.json.isAdmin;
     P = pr.ok ? pr.json.policy : null; people = pr.ok ? (pr.json.people || []) : [];
     U = ur.ok && ur.json ? ur.json : { quality: 'auto', fit: 'fit', autoHide: false, chatSound: true, saveDir: null, keys: { cad: 'Ctrl+Alt+End', fs: 'F11', toolbar: 'Ctrl+Shift+T' }, userDefaults: null };
@@ -80,8 +85,18 @@ ${perm('ud-control', 'mouse-pointer-2', 'Mouse and keyboard', d.control)}${perm(
     host.innerHTML = `<h3>Remote</h3>
 <p class="lead">Remote help for ICT: who may connect, what the user is asked, and how sessions behave.</p>
 ${isAdmin ? adminHtml() : isIct ? `<div class="note" style="margin:0 0 18px;padding:12px 14px;border-radius:12px;background:var(--fill);display:flex;gap:10px;align-items:center">${IC('lock')}<span>Company policy (who can use Remote, wait time, lockout, file limits) is set by Administrators.</span></div>` : ''}
-${isIct ? viewerHtml() : ''}${userHtml()}`;
+${failPrefs || failPolicy ? lockHtml() : ''}${isIct ? viewerHtml() : ''}${userHtml()}`;
+    if (failPrefs) host.querySelectorAll('#uq, [data-k=cad], #uchg').forEach(lock);
+    if (failPrefs || failPolicy) host.querySelectorAll('#ud-control').forEach(lock);
     wire();
+  }
+  const lockHtml = () => `<div class="rlock${retrying ? ' busy' : ''}" role="alert">${IC('cloud-off')}<span class="t"><b>Couldn't load your Remote settings</b>`
+    + `<small>They are locked so nothing is saved over your real choices. Check the connection to iPop, then try again.</small></span>`
+    + `<button class="btn" id="rretry">${IC('refresh-cw')}${retrying ? 'Loading…' : 'Retry'}</button></div>`;
+  function lock(el) {
+    const b = el.closest('.box'); if (!b) return;
+    b.classList.add('locked'); b.inert = true;
+    const l = b.previousElementSibling; if (l && l.classList.contains('lbl')) l.classList.add('locked');
   }
 
   const flash = () => { const el = $('#saved'); el.querySelector('span').textContent = 'Saved · synced to iPop'; el.classList.add('on'); clearTimeout(flash.t); flash.t = setTimeout(() => el.classList.remove('on'), 1600); };
@@ -103,7 +118,12 @@ ${isIct ? viewerHtml() : ''}${userHtml()}`;
       sels('pminpw', v => { P.minPassword = +v; }, S); sels('pask', v => { P.askSeconds = +v; }, S); sels('prate', v => { P.ratePerHour = +v; }, S);
       segs('pq', v => { P.quality = v; }, S); sels('pmax', v => { P.maxFileMB = +v; }, S); sels('prn', v => { P.reconnectAttempts = +v; }, S); sels('prs', v => { P.reconnectSeconds = +v; }, S);
       sels('plk', v => { P.lockAttempts = +v; }, S); sels('plm', v => { P.lockMinutes = +v; }, S); sels('pret', v => { P.retentionDays = +v; }, S);
-      const rs = pv('preset'); if (rs) rs.onclick = () => { P = { remoteOn: true, mode: 'role', people: {}, requirePermission: true, askSeconds: 30, allowUnattended: true, minPassword: 10, defaultPerms: { ...DEF }, quality: 'auto', maxFileMB: 2048, reconnectAttempts: 6, reconnectSeconds: 60, lockAttempts: 5, lockMinutes: 15, ratePerHour: 10, notifyAdminOnLock: true, retentionDays: 365 }; savePolicy(); };
+      // It changes Remote for the whole company, so it asks first.
+      const rs = pv('preset'); if (rs) rs.onclick = async () => {
+        const yes = await kbd.confirm({ icon: 'rotate-ccw', title: 'Reset the company policy?', ok: 'Reset policy',
+          text: 'Every Remote rule for the whole company goes back to the defaults: who can connect, asking the user, file limits, lockout and history. Running sessions are not cut.' });
+        if (!yes) return;
+        P = { remoteOn: true, mode: 'role', people: {}, requirePermission: true, askSeconds: 30, allowUnattended: true, minPassword: 10, defaultPerms: { ...DEF }, quality: 'auto', maxFileMB: 2048, reconnectAttempts: 6, reconnectSeconds: 60, lockAttempts: 5, lockMinutes: 15, ratePerHour: 10, notifyAdminOnLock: true, retentionDays: 365 }; savePolicy(); };
     }
     const W = savePrefs;
     segs('uq', v => { U.quality = v; }, W); segs('ufit', v => { U.fit = v; }, W); togg('uhide', () => { U.autoHide = !U.autoHide; }, W); togg('usnd', () => { U.chatSound = !U.chatSound; }, W);
@@ -114,8 +134,11 @@ ${isIct ? viewerHtml() : ''}${userHtml()}`;
     });
     const c = pv('uchg'); if (c) c.onclick = () => post({ type: 'pickFolder', current: U.saveDir || '' });
     ['control', 'clipboard', 'files'].forEach(k => togg('ud-' + k, () => { U.userDefaults = U.userDefaults || { ...(P ? P.defaultPerms : DEF) }; U.userDefaults[k] = !U.userDefaults[k]; }, W));
-    const r = pv('udreset'); if (r) r.onclick = () => { U.userDefaults = null; savePrefs(); };
+    const r = pv('udreset'); if (r) { r.setAttribute('role', 'button'); r.tabIndex = 0; r.onclick = () => { U.userDefaults = null; savePrefs(); }; }
+    const rt = pv('rretry'); if (rt) rt.onclick = () => { retrying = true; draw(); load(); };
   }
+  // The section is redrawn after every save: keyboard focus comes back to the same control.
+  kbd.keepFocus(host, kbd.keyById);
   app.on('folderPicked', m => { if (m.path) { U.saveDir = m.path; savePrefs(); } });
 
   // Built when the section is first opened (the policy and prefs are fetched then).

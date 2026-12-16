@@ -9,3 +9,60 @@ table.log td{padding:9px 8px;border-bottom:.5px solid var(--sep)}
 .fld input{flex:1;min-width:0;border:0;background:none;outline:none;font:inherit}
 .fld button{color:var(--ink-3)}
 .sw{cursor:pointer}
+
+/* v5 (BIGIS 71) — same look, small fixes. Keyboard focus (keyboard only) + helper grey one step darker. */
+.dev:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+button:focus-visible,select:focus-visible,.sw:focus-visible,.upr:focus-visible,.pr:focus-visible,[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.sw:focus-visible{border-radius:13px}
+.srch:focus-within,.fld:focus-within{box-shadow:0 0 0 2px var(--accent)}
+html:not(.dark){--ink-3:#5E5E64}
+html.dark{--ink-3:#A9A9AF}
+/* loading / failed / stale / empty list states, each with a way forward */
+.dload .dev{cursor:default;animation:dpulse 1.2s ease-in-out infinite alternate}
+.dsk{display:block;border-radius:6px;background:var(--fill)}
+.dsk.pc{width:42px;height:42px;border-radius:11px}
+.dload .m{flex:1;display:flex;flex-direction:column;gap:7px}
+.dload .m .dsk{height:11px}
+@keyframes dpulse{from{opacity:1}to{opacity:.55}}
+.dmsg{padding:34px 22px;text-align:center;color:var(--ink-2);display:flex;flex-direction:column;align-items:center;gap:8px;font-size:14px}
+.dmsg svg.lucide{width:26px;height:26px;color:var(--ink-3)}
+.dmsg.err svg.lucide{color:var(--danger)}
+.dmsg b{font-size:15px;color:var(--ink)}
+.dmsg small{color:var(--ink-3);font-size:13px;line-height:1.45;max-width:250px}
+.dmsg.inline{padding:18px 10px;align-items:flex-start;text-align:left}
+.dbtn{margin-top:6px;height:34px;padding:0 14px;border-radius:9px;background:var(--fill);font-weight:650;font-size:13px;display:inline-flex;align-items:center;gap:6px}
+.dbtn svg.lucide{width:14px !important;height:14px !important;color:currentColor !important}
+.dbtn.busy svg.lucide{animation:spin 1s linear infinite}
+.dstale{display:flex;align-items:center;gap:10px;margin:0 14px 8px;padding:8px 10px 8px 12px;border-radius:10px;background:rgba(255,159,10,.15);color:var(--ink);font-size:13px}
+.dstale svg.lucide{width:16px;height:16px;color:var(--cal)}
+.dstale span{flex:1;min-width:0}
+.dstale small{display:block;color:var(--ink-2);font-size:12px}
+.dstale .dbtn{margin:0;height:30px;background:var(--surface);box-shadow:0 0 0 1px var(--sep)}
+.devs.stale .dev{opacity:.72}
+html.reduce-motion .dload .dev{animation:none}
+/* "Conflicting device reports" wraps to two short lines in the 320 px rail */
+.ua.conf{white-space:normal;max-width:92px;text-align:center;line-height:1.2;padding:3px 8px;border-radius:8px}
+/* Admin cards and actions wrap instead of being cut at 886 px wide (1366x768 @150 %) */
+.card2 .b,.card2 .r{flex-wrap:wrap}
+.card2 .r > .ulbl{flex:1 1 170px}
+.acts{row-gap:8px}
+.kv > span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:960px){.kv{grid-template-columns:118px 1fr}.right{padding:16px 18px}}
+#alias{letter-spacing:normal;font-size:14px}
+.dlg .dlgbox{animation:dlgIn .2s ease-out}
+@keyframes dlgIn{from{opacity:0;transform:translateY(6px) scale(.98)}}
+html.reduce-motion .dlg .dlgbox{animation:none}
+/* Large text holds in Devices too */
+html.large .dev b{font-size:16px}
+html.large .dev small,html.large .cnt,html.large .sub,html.large .note,html.large .urow small,html.large .card2 .r small{font-size:14px}
+html.large .srch input,html.large .card2 .r,html.large .urow{font-size:15px}
+html.large .kv{font-size:16px}
+html.large .right h3{font-size:26px}
+html.large .lbl{font-size:13.5px}
+html.large .ua{font-size:12px}
+html.large .acts button{font-size:15px;height:46px}
+html.large .card2 h4{font-size:16px}
+html.large .card2 .b button,html.large .dbtn{font-size:14.5px;height:38px}
+html.large table.log{font-size:15px}
+html.large .dlg p{font-size:15.5px}
+html.large .dlg h3{font-size:20px}

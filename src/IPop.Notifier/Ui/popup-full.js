@@ -145,7 +145,7 @@
     const row = (label, list, key) => {
       if (!list.length) return '';
       const shown = list.slice(0, 3).map(pill).join(''), rest = list.slice(3);
-      return `<div class="line">${label} <span class="rcpt" data-rcpt="${key}">${shown}${rest.length ? `<span class="more" data-more-rcpt="${key}">+${rest.length} more</span>` : ''}</span></div>`;
+      return `<div class="line">${label} <span class="rcpt" data-rcpt="${key}">${shown}${rest.length ? `<span class="more" data-more-rcpt="${key}" role="button" tabindex="0">+${rest.length} more</span>` : ''}</span></div>`;
     };
     s.hidden = { to: people('to').slice(3).map(pill).join(''), cc: people('cc').slice(3).map(pill).join('') };
     const groups = (d.recipientGroups || []).map(g => `<span class="p">${esc(g.name)}${g.count ? ' · ' + g.count : ''}</span>`).join('');
@@ -325,7 +325,7 @@
       nSub && [ic('gauge') + 'Progress', `<div class="prog2"><div class="bar2"><i data-pbar style="--w:${Math.round(nDone / nSub * 100)}%"></i></div><span data-ptxt>${nDone} of ${nSub}</span></div>`],
     ].filter(Boolean);
     const check = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
-    const checklist = subs.length ? `<div ${I(2)}>${sect('list-checks', 'Checklist')}<ul class="checklist">${subs.map(c => `<li class="${c.status === 'done' ? 'ok' : ''}" data-sub="${esc(c.id)}" data-was="${esc(c.status === 'done' ? 'todo' : c.status)}"><span class="chk ${c.status === 'done' ? 'on' : ''}">${check}</span><span>${esc(c.title)}</span></li>`).join('')}</ul></div>` : '';
+    const checklist = subs.length ? `<div ${I(2)}>${sect('list-checks', 'Checklist')}<ul class="checklist">${subs.map(c => `<li class="${c.status === 'done' ? 'ok' : ''}" data-sub="${esc(c.id)}" data-was="${esc(c.status === 'done' ? 'todo' : c.status)}" role="checkbox" tabindex="0" aria-checked="${c.status === 'done'}"><span class="chk ${c.status === 'done' ? 'on' : ''}">${check}</span><span>${esc(c.title)}</span></li>`).join('')}</ul></div>` : '';
     const comments = (s.comments || []).map(c => ({ me: !!env.nik && (c.authorNik || '').toLowerCase() === env.nik.toLowerCase(), name: c.authorName, text: c.content, at: c.createdAt }));
     return `<div class="fbody"><div class="fcol pane">
       <div class="taskhead ${done ? 'isdone' : ''}" data-taskhead ${I(0)}><button class="chk ${done ? 'on' : ''}" data-fa="taskdone" title="${done ? 'Done' : 'Mark done'}">${check}</button><div>${s.crumb ? `<div class="crumb">${esc(s.crumb)}</div>` : ''}<h2 class="sel">${esc(t.title || N.title)}</h2></div></div>
@@ -363,7 +363,10 @@
       ${facts.length ? `<div ${I(1)}>${sect('list', 'Details')}<table class="lines kv sel"><tbody>${facts.map((p, i) => `<tr style="--i:${i}"><th>${esc(p.k)}</th><td>${esc(p.v)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${kv.rest ? `<div class="apptext sel" ${I(2)}>${paras(kv.rest)}</div>` : ''}
     </div></div>
-    ${actions(N.targetUrl ? btn('open', 'external-link', 'Open to approve', 'p') : '', btn('snooze', 'alarm-clock', 'Snooze') + btn('read', 'check', 'Mark as read'))}`;
+    ${env.view && env.view.canDecide
+      ? actions(btn('approve', 'check', 'Approve', 'p'), btn('reject', 'x', 'Reject', 'r') + (N.targetUrl ? btn('open', 'arrow-up-right', 'Open') : '') + btn('snooze', 'alarm-clock', 'Snooze'))
+      // v5: an approval stays until it is decided or snoozed — no Mark as read.
+      : actions(N.targetUrl ? btn('open', 'external-link', 'Open to approve', 'p') : '', btn('snooze', 'alarm-clock', 'Snooze'))}`;
   };
 
   // iPop's own notices, other systems (Gateway apps) and anything without a richer layout.

@@ -18,20 +18,33 @@ h1{font-size:var(--fs-title);line-height:1.25;font-weight:700}
 .card b{display:block;font-size:var(--fs-meta);color:var(--ink-3);font-weight:600;margin-bottom:6px}
 .card ul{padding-left:20px;display:flex;flex-direction:column;gap:4px}
 .note{font-size:var(--fs-meta);color:var(--ink-3);line-height:1.45}
-.tools{display:flex;gap:10px;padding:14px 20px 18px;border-top:1px solid var(--sep);flex:none;justify-content:flex-end;background:var(--glass)}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px 20px 18px;border-top:1px solid var(--sep);flex:none;justify-content:flex-end;background:var(--glass)}
 .tb2{height:var(--btn-h);padding:0 18px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:var(--fs-btn);font-weight:650;
   background:var(--card);color:var(--ink);border:1px solid var(--line-2);box-shadow:0 1px 2px rgba(0,0,0,.06);transition:background .15s,transform .12s var(--spring)}
 .tb2:hover{background:var(--sunk)}
 .tb2:active{transform:scale(.97)}
-.tb2.p{background:var(--m);color:#fff;border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.12),0 6px 14px color-mix(in srgb,var(--m) 30%,transparent)}
+.tb2.p{background:var(--m);color:#fff;border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .tb2.p:hover{background:color-mix(in srgb,var(--m) 88%,#000)}
 .tb2:disabled{opacity:.55;cursor:default}
 .tb2 svg.lucide{width:18px;height:18px}
+.box > *{flex:none}
+.box > .card{flex:0 1 auto;min-height:72px;display:flex;flex-direction:column}
+.card ul{flex:1 1 auto;min-height:0;overflow:auto;padding-right:4px}
+.card .more{color:var(--ink-3);list-style:none;margin-left:-20px;font-size:var(--fs-meta)}
+/* blocked / failed install and "installing" status, right above the buttons */
+.msg{flex:1 1 100%;display:none;align-items:flex-start;gap:8px;font-size:var(--fs-meta);line-height:1.4;color:var(--ink-2);margin:-2px 0 2px}
+.msg.on{display:flex;animation:drop .22s ease-out}
+.msg svg.lucide{width:16px;height:16px;margin-top:1px;flex:none}
+.msg.bad{color:var(--danger)}
+html:not(.dark) .msg.bad{color:#C4281C}
+.msg.busy{color:var(--ink-3)}
+:is(.tb2,.wc):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
-<div class="ttl" data-drag><span class="ic"><i data-lucide="download"></i></span><b>iPop Notifier update</b><button class="wc" data-min></button><button class="wc x" data-close></button></div>
-<div class="box" data-drag>
+<div class="ttl" data-drag><span class="ic"><i data-lucide="download"></i></span><b>iPop Notifier update</b><button class="wc" data-min aria-label="Minimize"></button><button class="wc x" data-close aria-label="Close (same as Later)"></button></div>
+<div class="box">
   <div class="hero">
     <div class="lg"><img src="ipop-mark.png" alt=""></div>
     <div><h1 id="title">iPop Notifier is ready to update</h1><div class="sub" id="sub"></div></div>
@@ -40,6 +53,7 @@ h1{font-size:var(--fs-title);line-height:1.25;font-weight:700}
   <p class="note" id="note">It restarts in a few seconds and stays signed in. Choose Later and it asks again in 4 hours; after a day it updates by itself while the PC is idle.</p>
 </div>
 <div class="tools">
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
   <button class="tb2" id="later">Later</button>
   <button class="tb2 p" id="now">Update now</button>
 </div>
