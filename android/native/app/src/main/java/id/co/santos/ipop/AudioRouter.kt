@@ -48,7 +48,8 @@ class AudioRouter(private val a: MainActivity) {
         known = devices()
         am.registerAudioDeviceCallback(deviceCallback, main)
         if (Build.VERSION.SDK_INT >= 31) am.addOnCommunicationDeviceChangedListener({ main.post(it) }, commListener as AudioManager.OnCommunicationDeviceChangedListener)
-        if (!askBluetooth(known)) AudioRoutes.preferred(known)?.let { choose(it) }
+        askBluetooth(known)
+        AudioRoutes.preferred(known, btAllowed())?.let { choose(it) }
         emit()
     }
 
@@ -59,8 +60,9 @@ class AudioRouter(private val a: MainActivity) {
 
     /** [key] is a route id from getAudioRoutes or a bare type (`speaker`); false if it is not available or the OS refuses. */
     @Synchronized fun set(key: String): Boolean {
-        begin()
+        if (!active) return false // no call: callStarted() begins; a late tap after hang-up must not re-enter call mode
         val d = AudioRoutes.resolve(devices(), key) ?: return false
+        if (d.type == RouteType.BLUETOOTH && !btAllowed()) { askBluetooth(listOf(d)); return false }
         val ok = choose(d)
         main.post { emit() }
         return ok
@@ -79,14 +81,26 @@ class AudioRouter(private val a: MainActivity) {
         choice = null
         known = emptyList()
         lastJson = ""
+        // The WebView may put the mode it saw before our reset back when its stream closes: check again shortly.
+        main.postDelayed(modeGuard, 1500)
+    }
+
+    private val modeGuard = Runnable {
+        synchronized(this) { if (!active && am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL }
     }
 
     /** Result of the one-time BLUETOOTH_CONNECT request (MainActivity.onRequestPermissionsResult). */
     @Synchronized fun onBluetoothPermission() {
+        btAsking = false
         if (!active) return
         known = devices()
-        AudioRoutes.preferred(known)?.let { choose(it) }
+        AudioRoutes.preferred(known, btAllowed())?.let { choose(it) }
         emit()
+    }
+
+    /** Activity back in front: ask for BLUETOOTH_CONNECT now if a Bluetooth device was waiting for it. */
+    @Synchronized fun onForeground() {
+        if (active) askBluetooth(known)
     }
 
     // ── internals ──
@@ -143,18 +157,25 @@ class AudioRouter(private val a: MainActivity) {
         known = now
         val gone = choice?.let { c -> now.none { it.id == c.id } } == true
         if (gone) { choice = null; if (Build.VERSION.SDK_INT < 31) legacyClear() }
-        if (!askBluetooth(fresh)) AudioRoutes.preferred(fresh)?.let { choose(it) }
+        askBluetooth(fresh)
+        AudioRoutes.preferred(fresh, btAllowed())?.let { choose(it) }
         emit()
     }
 
-    /** BLUETOOTH_CONNECT (API 31+) is asked once, and only when a Bluetooth device is actually connected. */
-    private fun askBluetooth(devs: List<RouteDevice>): Boolean {
-        if (Build.VERSION.SDK_INT < 31 || devs.none { it.type == RouteType.BLUETOOTH }) return false
-        if (Perms.granted(a, Manifest.permission.BLUETOOTH_CONNECT)) return false
-        if (Ipop.prefs(a).getBoolean("asked:${Manifest.permission.BLUETOOTH_CONNECT}", false)) return false
-        Perms.markAsked(a, Manifest.permission.BLUETOOTH_CONNECT)
+    private fun btAllowed() = Build.VERSION.SDK_INT < 31 || Perms.granted(a, Manifest.permission.BLUETOOTH_CONNECT)
+
+    private var btAsking = false
+
+    /**
+     * BLUETOOTH_CONNECT (API 31+) is asked once, only when a Bluetooth device is connected and the app is in front
+     * (otherwise it waits for [onForeground]). "Asked" is recorded when the answer comes back (MainActivity), not here.
+     */
+    private fun askBluetooth(devs: List<RouteDevice>) {
+        if (btAllowed() || btAsking || devs.none { it.type == RouteType.BLUETOOTH }) return
+        if (Ipop.prefs(a).getBoolean("asked:${Manifest.permission.BLUETOOTH_CONNECT}", false)) return
+        if (!a.inFront) return
+        btAsking = true
         a.runOnUiThread { a.requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_BLUETOOTH) }
-        return true
     }
 
     /** Tell the page (window.ipopNative.onAudioRoutesChanged(routes)) when the list or the active route changed. */

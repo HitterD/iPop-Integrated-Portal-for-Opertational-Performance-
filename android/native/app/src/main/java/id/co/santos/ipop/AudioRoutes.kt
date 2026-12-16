@@ -64,10 +64,14 @@ object AudioRoutes {
         return RouteType.fromWire(k)?.let { t -> list.firstOrNull { it.type == t } }
     }
 
-    /** What to switch to when a call starts or a device appears: Bluetooth, then wired; otherwise leave the system choice. */
-    fun preferred(devices: List<RouteDevice>): RouteDevice? {
+    /**
+     * What to switch to when a call starts or a device appears: Bluetooth, then wired; otherwise leave the system choice.
+     * Without [allowBluetooth] (BLUETOOTH_CONNECT not granted) Bluetooth is skipped and a wired headset still wins.
+     */
+    fun preferred(devices: List<RouteDevice>, allowBluetooth: Boolean = true): RouteDevice? {
         val list = ordered(devices)
-        return list.firstOrNull { it.type == RouteType.BLUETOOTH } ?: list.firstOrNull { it.type == RouteType.HEADSET }
+        return (if (allowBluetooth) list.firstOrNull { it.type == RouteType.BLUETOOTH } else null)
+            ?: list.firstOrNull { it.type == RouteType.HEADSET }
     }
 
     /** Devices in [now] that were not in [before]. */

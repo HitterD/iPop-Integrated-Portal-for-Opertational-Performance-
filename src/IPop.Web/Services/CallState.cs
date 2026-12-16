@@ -485,11 +485,11 @@ public partial class CallState : IAsyncDisposable
             WebRtcState = null;
             StopHeartbeat();
             _webRtcActiveCallId = null;
+            try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
             try
             {
                 await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
                 await _js.InvokeVoidAsync("ipopAudio.endCall");
-                await _js.InvokeVoidAsync("ipopNative.callEnded");
             }
             catch (JSException) { }
             LastEndReason = isCaller ? "Call continued on another device" : "Call answered on another device";
@@ -615,11 +615,11 @@ public partial class CallState : IAsyncDisposable
         WebRtcState = null;
         Quality = null;
         StopHeartbeat();
+        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.endCall");
             if (hadCall) await _js.InvokeVoidAsync("ipopAudio.playEndTone");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
         StateChanged?.Invoke();
@@ -804,10 +804,10 @@ public partial class CallState : IAsyncDisposable
         Current = null;
         WebRtcState = null;
         StopHeartbeat();
+        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
-            await _js.InvokeVoidAsync("ipopNative.callEnded");
         }
         catch (JSException) { }
         StateChanged?.Invoke();
