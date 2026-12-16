@@ -47,6 +47,34 @@ for (const r of [{ left: 10, top: 20, width: 1400, height: 1000 }, { left: 0, to
   assert.deepEqual(px(toPicture(r, 1920, 1080, "none", 500 + 100, 300 + 50), 1920, 1080), [1060, 590]);
 }
 
+// fill: the picture is stretched to the element, both axes independently.
+{
+  const r = { left: 10, top: 20, width: 1400, height: 1000 };
+  const p = toPicture(r, 1920, 1080, "fill", 10 + 0.25 * 1400, 20 + 0.75 * 1000);
+  near(p.x, 0.25); near(p.y, 0.75);
+}
+// scale-down: like contain when the picture is bigger than the box, 1:1 (centred) when it is smaller.
+{
+  const big = { left: 0, top: 0, width: 1400, height: 1000 };
+  const s = 1400 / 1920, top = (1000 - 1080 * s) / 2;
+  const a = toPicture(big, 1920, 1080, "scale-down", 0.4 * 1400, top + 0.6 * 1080 * s); near(a.x, 0.4); near(a.y, 0.6);
+  const small = { left: 0, top: 0, width: 2560, height: 1440 };
+  const b = toPicture(small, 1920, 1080, "scale-down", (2560 - 1920) / 2 + 960, (1440 - 1080) / 2 + 540); near(b.x, 0.5); near(b.y, 0.5);
+  assert.equal(toPicture(small, 1920, 1080, "scale-down", 10, 10), null, "outside the 1:1 picture");
+}
+// The viewer only ever sets these object-fit values; each one is mapped.
+{
+  const fs = require("node:fs"), path = require("node:path");
+  const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
+  const used = new Set();
+  for (const f of ["remote-viewer-prefs.js", "remote-viewer.js", "remote-viewer.html", "remote-viewer-v3.css"]) {
+    const t = fs.readFileSync(path.join(ui, f), "utf8");
+    for (const m of t.matchAll(/object-?fit\s*[:=]\s*([^;}\n]+)/gi)) for (const v of m[1].match(/'(\w[\w-]*)'|\b(contain|cover|none|fill|scale-down)\b/g) || []) used.add(v.replace(/'/g, ""));
+  }
+  assert.ok(used.size > 0);
+  for (const v of used) assert.ok(["contain", "cover", "none", "fill", "scale-down"].includes(v), "object-fit " + v + " is mapped");
+}
+
 // Not ready yet → no input.
 assert.equal(toPicture({ left: 0, top: 0, width: 100, height: 100 }, 0, 0, "contain", 50, 50), null);
 console.log("notifier remote viewer mapping (hotfix 1.8.3): ok");

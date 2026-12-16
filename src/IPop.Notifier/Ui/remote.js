@@ -18,6 +18,10 @@
   R.join = async (info, quality, screen) => {
     R.maxFileBytes = info.maxFileBytes || R.maxFileBytes || 0;
     R.role = info.role; R.mode = info.mode; R.helper = info.helper || '';
+    // Host: capture BEFORE connecting (1.8.3 review). Every host page uses the same LiveKit identity, so connecting
+    // replaces the page that is sharing now; a capture that fails must fail while the old page is still in the room.
+    R.connected = false;
+    if (R.role === 'host') R.firstTrack = await capture(PRESETS[quality || R.preset || 'auto'] || PRESETS.auto);
     const room = R.room = new LK.Room({
       adaptiveStream: info.role !== 'host', dynacast: info.role === 'host',
       publishDefaults: { videoCodec: 'h264', backupCodec: false, simulcast: false, degradationPreference: 'maintain-framerate' },
@@ -36,6 +40,7 @@
     room.registerByteStreamHandler('clip-file', async (reader, from) => (R.onClipFile || (() => { }))(reader, from));
     room.registerByteStreamHandler('clip-data', async (reader, from) => (R.onClipData || (() => { }))(reader, from));
     await room.connect(info.url, info.token, { autoSubscribe: true });
+    R.connected = true;
     if (R.role === 'host') { R.preferHardwareH264(); }
     if (R.role === 'host') await R.publishScreen(quality || R.preset || 'auto', screen);
     return room;
@@ -100,7 +105,8 @@
     const p = PRESETS[preset] || PRESETS.auto; R.preset = preset;
     R.screen = screen || R.screen;
     if (R.screenPub) { await R.room.localParticipant.unpublishTrack(R.screenPub.track); R.screenPub = null; }
-    const mst = await capture(p);
+    const mst = R.firstTrack || await capture(p);
+    R.firstTrack = null;
     try { mst.contentHint = p.hint; } catch { }
     const track = new LK.LocalVideoTrack(mst, undefined, false);
     R.screenPub = await R.room.localParticipant.publishTrack(track, {

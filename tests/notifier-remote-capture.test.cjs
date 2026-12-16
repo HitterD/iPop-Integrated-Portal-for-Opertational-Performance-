@@ -69,5 +69,5 @@ assert.match(webHost, /ScreenShareBar\.HideSoon\(\)/);
 // Monitor 1 ↔ 2: the picker is live again, without "All".
 const monitors = read("Remote/Monitors.cs");
 assert.doesNotMatch(monitors, /name = "All"/);
-assert.match(read("Remote/RemoteHost.Monitor.cs"), /SourceFor\(monitor\)/);
+assert.match(read("Remote/RemoteHost.Monitor.cs"), /SourceFor\(forMonitor \?\? monitor\)/);
 console.log("notifier remote 1.8.3 (monitor switch, HW H.264, share bar): ok");

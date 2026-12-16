@@ -170,6 +170,7 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
                 break;
             case "failed":
                 if (pendingJoin is not null) { JoinResult(false); break; }
+                if (switching is not null) { SwitchFailed(m?["message"]?.GetValue<string>() ?? "", m?["connected"]?.GetValue<bool>() == true); break; }
                 Log.Error("remote", "share failed: " + (m?["message"]?.GetValue<string>() ?? ""));
                 balloon("Remote help", "The screen couldn't be shared: " + (m?["message"]?.GetValue<string>() ?? ""), ToolTipIcon.Warning);
                 _ = EndAsync("error");
@@ -265,6 +266,7 @@ public sealed partial class RemoteHost(IPopClient api, Action<string, string, To
         try { page?.Send(new { type = "leave" }); } catch { }
         var p = page; page = null;
         _ = Task.Delay(1500).ContinueWith(_ => Post(() => p?.Dispose()));
+        switching = null; switchRun++;
         Retire(leaving);
         clip?.Dispose(); clip = null;
         stat?.Dispose(); stat = null;

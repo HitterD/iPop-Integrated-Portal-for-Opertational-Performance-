@@ -28,6 +28,7 @@ public sealed partial class RemoteHost
 
     private void UnhookSystem()
     {
+        displaySettle?.Stop();
         if (!sysHooked) return;
         sysHooked = false;
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
@@ -54,8 +55,25 @@ public sealed partial class RemoteHost
     });
 
     /// A monitor came or went, or the resolution/DPI changed: input, frame and crop follow; the helper gets the new list.
+    private System.Windows.Forms.Timer? displaySettle;
+
+    /// Windows sends a burst of DisplaySettingsChanged for one change (plug, unplug, resolution, DPI): wait until it has
+    /// been quiet for 1.5 s, then handle it once (1.8.3 review).
     private void OnDisplayChanged(object? s, EventArgs e) => Post(() =>
     {
+        if (sessionId is null) return;
+        displaySettle ??= new System.Windows.Forms.Timer { Interval = DisplaySettleMs };
+        displaySettle.Tick -= DisplaySettled;
+        displaySettle.Tick += DisplaySettled;
+        displaySettle.Stop();
+        displaySettle.Start();
+    });
+
+    internal const int DisplaySettleMs = 1500;
+
+    private void DisplaySettled(object? s, EventArgs e) => Post(() =>
+    {
+        displaySettle?.Stop();
         if (sessionId is null) return;
         var count = System.Windows.Forms.Screen.AllScreens.Length;
         if (monitor != Monitors.All && monitor >= count) monitor = 0;

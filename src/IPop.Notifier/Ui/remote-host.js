@@ -9,7 +9,12 @@
   const joined = () => { const s = R.screenPub?.track?.mediaStreamTrack?.getSettings(); post({ type: 'joined', w: s?.width, h: s?.height, fps: s?.frameRate }); };
   app.on('join', async m => {
     try { R.screen = m.screen; await R.join(m.info, m.quality, m.screen); joined(); }
-    catch (e) { post({ type: 'failed', message: String(e && (e.name + ': ' + e.message) || e) }); }
+    catch (e) {
+      // connected = this page already entered the room (it replaced the page that was sharing): the app must rejoin
+      // the old page if it falls back to it (monitor switch).
+      try { R.firstTrack?.stop(); } catch { } R.firstTrack = null;
+      post({ type: 'failed', connected: !!R.connected, message: String(e && (e.name + ': ' + e.message) || e) });
+    }
   });
   app.on('rejoin', async m => {
     try { R.screen = m.screen || R.screen; await R.rejoin(m.info, R.screen); joined(); }
