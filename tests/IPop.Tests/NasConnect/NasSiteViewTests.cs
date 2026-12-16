@@ -87,7 +87,7 @@ public class NasSiteViewTests
     [Fact]
     public void Dialog_all_sites_lists_each_cause_skips_blocked_and_hints_the_format()
     {
-        using var ctx = new BunitContext();
+        using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose; // the password field draws its eye icon
         var cut = ctx.Render<NasSignInPanel>(p => p.Add(x => x.Sites, Mixed()).Add(x => x.Title, "Connect to all sites"));
 
         Assert.Equal(4, cut.FindAll(".files-site-row").Count);

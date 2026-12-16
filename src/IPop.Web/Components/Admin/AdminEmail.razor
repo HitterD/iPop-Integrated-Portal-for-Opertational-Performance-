@@ -50,7 +50,7 @@ else
         </div>
         <div class="adm-set-row">
             <div class="adm-set-txt"><b>Password</b><small>@(data.HasPassword ? "Leave blank to keep the current password" : "No password saved")</small></div>
-            <input class="adm-email-input" type="password" aria-label="Password" placeholder="@(data.HasPassword ? "••••••••" : "")" @bind="form.Password" @bind:event="oninput" autocomplete="new-password" />
+            <PasswordInput WrapperClass="adm-email-pw" class="adm-email-input" aria-label="Password" placeholder="@(data.HasPassword ? "••••••••" : "")" @bind-Value="form.Password" autocomplete="new-password" />
         </div>
         <div class="adm-set-row">
             <div class="adm-set-txt"><b>Sender address</b><small>Shown as "From" on every email</small></div>
