@@ -23,6 +23,12 @@ class OngoingCallService : Service() {
         private const val TAG = "ongoing_call"
         private const val ID = 2
 
+        /**
+         * The foreground service really runs (set after startForeground succeeded, cleared in stop/onDestroy).
+         * Read by Updater: only then does a call survive a new MainActivity with a mandatory block aside.
+         */
+        @Volatile var active = false; private set
+
         fun start(c: Context, name: String) {
             val i = Intent(c, OngoingCallService::class.java).putExtra("name", name)
             try {
@@ -35,6 +41,7 @@ class OngoingCallService : Service() {
         }
 
         fun stop(c: Context) {
+            active = false
             c.stopService(Intent(c, OngoingCallService::class.java))
             c.getSystemService(NotificationManager::class.java).cancel(TAG, ID)
         }
@@ -74,12 +81,18 @@ class OngoingCallService : Service() {
             } else {
                 startForeground(ID, n)
             }
+            active = true
         } catch (e: Exception) {
             Log.w(Ipop.TAG, "startForeground failed: ${e.message}")
             try { getSystemService(NotificationManager::class.java).notify(TAG, ID, n) } catch (_: SecurityException) { }
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        active = false
+        super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

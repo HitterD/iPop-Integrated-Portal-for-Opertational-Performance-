@@ -33,6 +33,7 @@ class Bridge(private val a: MainActivity) {
         ChatStore.clearAll(a)
         a.getSystemService(NotificationManager::class.java).cancelAll()
         OngoingCallService.stop(a)
+        Updater.onCallEnded() // signed out: no call any more, a mandatory block may return
     }
 
     @JavascriptInterface fun openSettings(kind: String?) {
@@ -48,11 +49,13 @@ class Bridge(private val a: MainActivity) {
     @JavascriptInterface fun callStarted(name: String?) {
         if (!allowed()) return
         a.runOnUiThread { OngoingCallService.start(a, name ?: ""); a.audio.begin() }
+        Updater.onCallStarted() // a mandatory update block steps aside for the call
     }
 
     @JavascriptInterface fun callEnded() {
         if (!allowed()) return
         a.runOnUiThread { OngoingCallService.stop(a); a.resetAudio() }
+        Updater.onCallEnded() // ...and comes back once it is over
     }
 
     /** JSON `[{"id","type":"earpiece|speaker|bluetooth|headset","label","active"}]`: where call audio can go now. */

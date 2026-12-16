@@ -1,162 +1,300 @@
 package id.co.santos.ipop
 
-import android.app.Activity
-import android.app.Dialog
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.ProgressBar
-import android.widget.TextView
-import androidx.core.content.FileProvider
-import id.co.santos.ipop.Ui.dp
+import android.util.Log
+import id.co.santos.ipop.UpdateFile.Failure
+import id.co.santos.ipop.UpdateManifest.Manifest
+import id.co.santos.ipop.UpdateManifest.Reason
+import id.co.santos.ipop.UpdateManifest.Verdict
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.Locale
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** Mockup frame 4: "Versi baru iPop tersedia" bottom sheet, APK download into cache, package installer. */
-object Updater {
+/**
+ * Self-update controller (mockup reports/android-updater/mockup, contract kontrak-manifest.md).
+ * Checks on MainActivity onCreate and onResume: at most every 6 h after a successful answer, but on every resume
+ * (30 s apart) while a mandatory update is pending. Optional updates use the bottom sheet (UpdateUi); mandatory
+ * ones put a full-screen block over the app (UpdateBlock) that steps aside during a call and comes back after it.
+ */
+internal object Updater {
     private const val INTERVAL_MS = 6 * 60 * 60 * 1000L
+    private const val RETRY_GAP_MS = 30_000L
+    private const val ANSWER_PASS_MS = 90_000L
+    /** Safety net: a call that never reports callEnded (page gone without it) stops lifting the block after this. */
+    private const val CALL_MAX_MS = 4 * 60 * 60 * 1000L
+    private const val K_CHECKED = "update_checked"
+    private const val K_BODY = "update_body"
+    private const val K_TARGET = "update_target"
     private val main = Handler(Looper.getMainLooper())
 
-    data class Latest(val code: Int, val name: String, val size: Long, val url: String, val notes: List<String>, val minSupported: Int)
+    /** What the sheet / block shows. */
+    sealed class State {
+        object Offer : State()
+        object Permission : State()
+        data class Downloading(val read: Long, val total: Long, val permJustGranted: Boolean) : State()
+        data class Verifying(val fileOk: Boolean) : State()
+        object Ready : State()
+        object Installing : State()
+        data class Error(val failure: Failure, val needBytes: Long = 0, val freeBytes: Long = 0) : State()
+    }
 
-    fun checkOnStart(a: Activity) {
+    /** Null manifest = the release answer itself failed verification ("Update can't be verified", nothing to offer). */
+    var manifest: Manifest? = null; private set
+    var state: State = State.Offer; private set
+    val mandatory get() = manifest?.mandatoryFor(BuildConfig.VERSION_CODE) == true
+
+    private var activity: WeakReference<MainActivity>? = null
+    private var file: File? = null
+    private var cancel = AtomicBoolean(false)
+    private var inFlight = false
+    private var lastAttempt = 0L
+    private var confirmingSince = 0L
+    /** elapsedRealtime of callStarted while a call runs, 0 = no call. */
+    @Volatile private var callSince = 0L
+    private var answerUntil = 0L
+    private var preview = false
+
+    // ── entry points from MainActivity / Bridge ──
+
+    fun onCreate(a: MainActivity, intent: Intent?) {
+        activity = WeakReference(a)
+        // A new activity (cold start, renderer crash, recreate) has a new page: a call it never ended is over,
+        // unless the ongoing-call service is still up for it.
+        if (!OngoingCallService.active) callSince = 0
+        noteIntent(intent)
+        UpdateInstaller.listener = ::onInstallOutcome
+        restoreStored(a)
+        refresh(a)
+        maybeCheck(a)
+    }
+
+    fun onResume(a: MainActivity) {
+        activity = WeakReference(a)
+        if (showSuccessOnce(a)) return
+        if (state == State.Permission && a.packageManager.canRequestPackageInstalls()) startDownload(permJustGranted = true)
+        if ((state as? State.Error)?.failure == Failure.STORAGE) { // back from Storage settings: re-check free space
+            val short = manifest?.let { UpdateDownloader.storageShortfall(a, it) }
+            state = if (short == null) State.Offer else State.Error(Failure.STORAGE, short.needBytes, short.freeBytes)
+        }
+        if (state == State.Installing && confirmingSince > 0) {
+            // Back from Android's dialog without a status broadcast (some versions never send ABORTED).
+            main.postDelayed({ if (state == State.Installing && confirmingSince > 0) set(State.Ready) }, 1500)
+        }
+        refresh(a)
+        maybeCheck(a)
+    }
+
+    fun noteIntent(i: Intent?) {
+        val url = i?.getStringExtra("url") ?: return
+        if (url.startsWith("/calls?answer=")) {
+            // Answering a call from the call screen: let the call page through until callStarted arrives.
+            answerUntil = SystemClock.elapsedRealtime() + ANSWER_PASS_MS
+            current()?.let { refresh(it) } // a blocked activity in front gets the intent: step aside now
+            main.postDelayed({ current()?.let { refresh(it) } }, ANSWER_PASS_MS + 500)
+        }
+    }
+
+    fun onCallStarted() { main.post { callSince = SystemClock.elapsedRealtime(); answerUntil = 0; current()?.let { refresh(it) } } }
+    fun onCallEnded() { main.post { callSince = 0; current()?.let { refresh(it) } } }
+
+    /** The live MainActivity, or null once it is finishing / destroyed (never touch an old one). */
+    private fun current(): MainActivity? = activity?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+
+    /** The mandatory block is up: Back leaves the app instead of revealing it. */
+    fun blocking(): Boolean = activity?.get()?.let { UpdateBlock.isShown(it) } == true
+
+    // ── checking ──
+
+    private fun keys(a: MainActivity): List<java.security.PublicKey> {
+        val ders = listOf("update_pub", "update_pub_next").mapNotNull { name ->
+            @Suppress("DiscouragedApi")
+            val id = a.resources.getIdentifier(name, "raw", a.packageName)
+            if (id == 0) null else try { a.resources.openRawResource(id).use { it.readBytes() } } catch (_: Exception) { null }
+        }
+        return UpdateManifest.loadKeys(ders)
+    }
+
+    /** A verified mandatory manifest from an earlier answer blocks at once, before the network answers. */
+    private fun restoreStored(a: MainActivity) {
+        if (manifest != null) return
+        val body = Ipop.prefs(a).getString(K_BODY, null) ?: return
+        when (val v = UpdateManifest.verify(body, keys(a), System.currentTimeMillis(), BuildConfig.VERSION_CODE)) {
+            is Verdict.Ok -> if (v.m.mandatoryFor(BuildConfig.VERSION_CODE)) manifest = v.m
+            is Verdict.Rejected -> Ipop.prefs(a).edit().remove(K_BODY).apply()
+        }
+    }
+
+    fun maybeCheck(a: MainActivity, force: Boolean = false) {
         val p = Ipop.prefs(a)
         val now = System.currentTimeMillis()
-        if (now - p.getLong("update_checked", 0) < INTERVAL_MS) return
-        p.edit().putLong("update_checked", now).apply()
+        val due = force || mandatory || now - p.getLong(K_CHECKED, 0) >= INTERVAL_MS
+        if (preview || !due || inFlight || (!force && SystemClock.elapsedRealtime() - lastAttempt < RETRY_GAP_MS)) return
+        inFlight = true; lastAttempt = SystemClock.elapsedRealtime()
+        val token = Session.token(a)
+        val keys = keys(a)
         Http.bg("update-check") {
-            val r = Http.request("GET", "${Ipop.BASE}/api/app/android/latest")
-            if (!r.ok) return@bg // 404 = no release published: silent
-            val o = JSONObject(r.body)
-            val notes = o.optJSONArray("notes")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } } ?: emptyList()
-            val l = Latest(o.optInt("versionCode"), o.optString("versionName"), o.optLong("sizeBytes"),
-                o.optString("url", "/download/ipop.apk"), notes, o.optInt("minSupported"))
-            if (l.code > BuildConfig.VERSION_CODE) main.post { if (!a.isFinishing && !a.isDestroyed) show(a, l) }
-        }
-    }
-
-    private fun sizeText(b: Long): String = when {
-        b <= 0 -> ""
-        b >= 1_000_000 -> String.format(Locale("in", "ID"), "%.1f MB", b / 1_000_000.0)
-        else -> String.format(Locale("in", "ID"), "%d KB", b / 1000)
-    }
-
-    fun show(a: Activity, l: Latest) {
-        val force = BuildConfig.VERSION_CODE < l.minSupported
-        val d = Dialog(a, R.style.Theme_IPop_Sheet)
-        d.setCancelable(!force)
-        d.setCanceledOnTouchOutside(!force)
-
-        val sheet = Ui.vertical(a).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.WHITE)
-                val r = dp(a, 22).toFloat()
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            }
-            setPadding(dp(a, 20), dp(a, 10), dp(a, 20), dp(a, 26))
-        }
-        sheet.addView(View(a).apply { background = Ui.round(a.getColor(R.color.fill), dp(a, 3).toFloat()) },
-            Ui.lp(dp(a, 38), dp(a, 5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(a, 14) })
-        sheet.addView(Ui.text(a, a.getString(R.string.up_title), 19f, a.getColor(R.color.ink), bold = true))
-        val meta = a.getString(R.string.up_meta, l.name, sizeText(l.size)).replace(" ·  · ", " · ")
-        sheet.addView(Ui.text(a, meta, 13.5f, a.getColor(R.color.ink3)),
-            Ui.lp(Ui.WRAP, Ui.WRAP).apply { topMargin = dp(a, 4); bottomMargin = dp(a, 12) })
-        for (n in l.notes) {
-            sheet.addView(Ui.text(a, "•  $n", 13.5f, a.getColor(R.color.ink2)), Ui.lp(Ui.MATCH, Ui.WRAP).apply { bottomMargin = dp(a, 4) })
-        }
-        val progress = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progressTintList = android.content.res.ColorStateList.valueOf(a.getColor(R.color.accent)); visibility = View.GONE
-        }
-        sheet.addView(progress, Ui.lp(Ui.MATCH, dp(a, 6)).apply { topMargin = dp(a, 12) })
-        val status = Ui.text(a, "", 13f, a.getColor(R.color.ink3)).apply { visibility = View.GONE }
-        sheet.addView(status, Ui.lp(Ui.MATCH, Ui.WRAP).apply { topMargin = dp(a, 4) })
-
-        val now = Ui.button(a, a.getString(R.string.up_now), a.getColor(R.color.accent), heightDp = 48)
-        sheet.addView(now, Ui.lp(Ui.MATCH, dp(a, 48)).apply { topMargin = dp(a, 16) })
-        val later = Ui.button(a, a.getString(R.string.up_later), Color.TRANSPARENT, a.getColor(R.color.ink3), heightDp = 40)
-        if (!force) sheet.addView(later, Ui.lp(Ui.MATCH, dp(a, 40)).apply { topMargin = dp(a, 4) })
-        later.setOnClickListener { d.dismiss() }
-
-        var apk: File? = null
-        now.setOnClickListener {
-            apk?.let { install(a, it, status); return@setOnClickListener }
-            now.isEnabled = false; now.alpha = 0.6f
-            progress.visibility = View.VISIBLE; status.visibility = View.VISIBLE
-            status.text = a.getString(R.string.up_downloading, 0)
-            download(a, l, { pct -> main.post { progress.progress = pct; status.text = a.getString(R.string.up_downloading, pct) } }) { f ->
-                main.post {
-                    now.isEnabled = true; now.alpha = 1f
-                    if (f == null) { status.text = a.getString(R.string.up_failed); return@post }
-                    apk = f
-                    now.text = a.getString(R.string.up_install)
-                    status.text = ""
-                    install(a, f, status)
-                }
-            }
-        }
-
-        d.setContentView(sheet)
-        d.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setGravity(Gravity.BOTTOM)
-        }
-        d.show()
-    }
-
-    private fun download(a: Activity, l: Latest, onProgress: (Int) -> Unit, done: (File?) -> Unit) {
-        val src = Ipop.absolute(l.url) ?: run { done(null); return }
-        Http.bg("update-download") {
-            val dir = File(a.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-            val out = File(dir, "ipop-${l.code}.apk")
-            var ok = false
             try {
-                val c = URL(src).openConnection() as HttpURLConnection
-                c.connectTimeout = 15_000; c.readTimeout = 30_000
-                try {
-                    if (c.responseCode !in 200..299) return@bg
-                    val total = c.contentLengthLong.takeIf { it > 0 } ?: l.size
-                    var read = 0L; var last = -1
-                    c.inputStream.use { input ->
-                        out.outputStream().use { o ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf); if (n < 0) break
-                                o.write(buf, 0, n); read += n
-                                if (total > 0) { val pct = (read * 100 / total).toInt().coerceIn(0, 100); if (pct != last) { last = pct; onProgress(pct) } }
-                            }
-                        }
-                    }
-                    ok = read > 0
-                } finally { c.disconnect() }
-            } finally {
-                done(if (ok) out else null.also { out.delete() })
+                // Only the signed manifest counts; deliberately no fallback to the unsigned /api/app/android/latest.
+                val r = Http.request("GET", "${Ipop.BASE}/api/app/android/release", bearer = token, maxBytes = 16 * 1024)
+                val result: Verdict? = when (UpdateManifest.answerKind(r.code, r.truncated)) {
+                    UpdateManifest.Answer.RETRY -> return@bg // 5xx / proxy page / big error page: silent, retry next resume
+                    UpdateManifest.Answer.NONE -> null
+                    UpdateManifest.Answer.TOO_LARGE -> Verdict.Rejected(Reason.MALFORMED, "answer over 16 KB")
+                    UpdateManifest.Answer.VERIFY -> UpdateManifest.verify(r.body, keys, System.currentTimeMillis(), BuildConfig.VERSION_CODE)
+                }
+                // Answer the current activity (may be recreated meanwhile); stamp 6 h only once the answer was applied.
+                main.post {
+                    val cur = current() ?: return@post
+                    onAnswer(cur, result, if (result is Verdict.Ok) r.body else null)
+                    p.edit().putLong(K_CHECKED, System.currentTimeMillis()).apply()
+                }
+            } finally { main.post { inFlight = false } }
+        }
+    }
+
+    private fun onAnswer(a: MainActivity, result: Verdict?, body: String?) {
+        val p = Ipop.prefs(a)
+        val fresh: Manifest = when (result) {
+            is Verdict.Ok -> result.m
+            is Verdict.Rejected -> { onRejected(a, result); return }
+            null -> { p.edit().remove(K_BODY).apply(); drop(a); return }
+        }
+        if (body != null) p.edit().putString(K_BODY, body).apply()
+        // Same build as on screen: keep the flow (a verified file, Ready, an error card); a new build starts over.
+        val same = manifest?.versionCode == fresh.versionCode
+        if (busy() && !same) return
+        manifest = fresh
+        if (!same) { file = null; state = State.Offer }
+        else if (!mandatory && !UpdateUi.sheetShowing() && state is State.Error) state = State.Offer // re-offered later: start clean
+        if (mandatory) { UpdateUi.dismissSheet(); refresh(a) } else UpdateUi.showSheet(a)
+    }
+
+    /** Expired / not newer = nothing to offer. Anything else (signature, shape, package, url) = "can't be verified". */
+    private fun onRejected(a: MainActivity, r: Verdict.Rejected) {
+        Log.w(Ipop.TAG, "update manifest rejected: ${r.reason} ${r.detail}")
+        Ipop.prefs(a).edit().remove(K_BODY).apply()
+        if (r.reason == Reason.EXPIRED || r.reason == Reason.NOT_NEWER) { drop(a); return }
+        if (busy()) return
+        manifest = null; file = null; state = State.Error(Failure.UNVERIFIED)
+        UpdateBlock.hide(a)
+        UpdateUi.showSheet(a)
+    }
+
+    /** No update any more (or never was): close whatever is up, unless a download/install is running. */
+    private fun drop(a: MainActivity) {
+        if (busy()) return
+        manifest = null; state = State.Offer
+        UpdateUi.dismissSheet(); refresh(a)
+    }
+
+    private fun busy() = state is State.Downloading || state is State.Verifying || state == State.Installing
+
+    /** Shows or hides the mandatory block and redraws the sheet/block for the current state. */
+    fun refresh(a: MainActivity) {
+        val now = SystemClock.elapsedRealtime()
+        val passing = (callSince > 0 && now - callSince < CALL_MAX_MS) || now < answerUntil
+        if (mandatory && !passing) UpdateBlock.show(a) else UpdateBlock.hide(a)
+        UpdateUi.render(a)
+    }
+
+    private fun set(s: State) { state = s; current()?.let { UpdateUi.render(it) } }
+
+    // ── actions from the sheet / block ──
+
+    fun updateNow() {
+        val a = activity?.get() ?: return
+        if (manifest == null) { set(State.Offer); maybeCheck(a, force = true); UpdateUi.dismissSheet(); return }
+        if (!a.packageManager.canRequestPackageInstalls()) { set(State.Permission); return }
+        startDownload(permJustGranted = false)
+    }
+
+    fun openInstallSettings() {
+        val a = activity?.get() ?: return
+        try { a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}"))) }
+        catch (e: Exception) { Log.w(Ipop.TAG, "unknown sources settings: ${e.message}") }
+    }
+
+    fun openStorageSettings() { try { current()?.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) } catch (_: Exception) { } }
+
+    /** Later / Not now (optional only): close; the next check offers it again. */
+    fun later() { if (!busy()) state = State.Offer; UpdateUi.dismissSheet() }
+
+    fun cancelDownload() { cancel.set(true); set(State.Offer) }
+
+    private fun startDownload(permJustGranted: Boolean) {
+        val a = activity?.get() ?: return
+        val m = manifest ?: return
+        file?.takeIf { it.isFile }?.let { set(State.Ready); return }
+        UpdateDownloader.storageShortfall(a, m)?.let { set(State.Error(it.failure, it.needBytes, it.freeBytes)); return }
+        val c = AtomicBoolean(false).also { cancel = it }
+        val app = a.applicationContext
+        set(State.Downloading(0, m.sizeBytes, permJustGranted))
+        // Every result is dropped once Cancel was pressed (cancel flag of this run).
+        fun post(s: State, f: File? = null) = main.post { if (!c.get()) { if (f != null) file = f; set(s) } }
+        Http.bg("update-download") {
+            val r = UpdateDownloader.download(app, m, c) { read, total ->
+                main.post { if (!c.get() && state is State.Downloading) { state = State.Downloading(read, total, permJustGranted); UpdateUi.progress() } }
             }
+            if (r is UpdateDownloader.Result.Failed) { post(State.Error(r.failure, r.needBytes, r.freeBytes)); return@bg }
+            val f = (r as? UpdateDownloader.Result.Ok)?.file ?: return@bg
+            post(State.Verifying(fileOk = false))
+            UpdateDownloader.checkFile(f, m)?.let { fail -> post(State.Error(fail)); return@bg }
+            post(State.Verifying(fileOk = true))
+            UpdateDownloader.checkPublisher(app, f, m)?.let { fail -> post(State.Error(fail)); return@bg }
+            if (c.get()) f.delete() else post(State.Ready, f)
         }
     }
 
-    private fun install(a: Activity, f: File, status: TextView) {
-        if (!a.packageManager.canRequestPackageInstalls()) {
-            status.visibility = View.VISIBLE
-            status.text = a.getString(R.string.up_allow)
-            a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${a.packageName}")))
-            return
-        }
-        val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", f)
-        a.startActivity(Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+    fun install() {
+        val a = activity?.get() ?: return
+        val f = file?.takeIf { it.isFile } ?: run { startDownload(false); return }
+        val m = manifest ?: return
+        if (!a.packageManager.canRequestPackageInstalls()) { set(State.Permission); return }
+        Ipop.prefs(a).edit().putString(K_TARGET, JSONObject().put("code", m.versionCode).put("name", m.versionName)
+            .put("notes", JSONArray(m.notes.take(2))).toString()).apply()
+        confirmingSince = 0
+        set(State.Installing)
+        val app = a.applicationContext
+        Http.bg("update-install") { UpdateInstaller.install(app, f, m.sha256) }
     }
 
+    private fun onInstallOutcome(o: UpdateInstaller.Outcome) {
+        when (o) {
+            UpdateInstaller.Outcome.Confirming -> confirmingSince = SystemClock.elapsedRealtime()
+            UpdateInstaller.Outcome.Aborted -> { confirmingSince = 0; set(State.Ready) }
+            UpdateInstaller.Outcome.Succeeded -> { confirmingSince = 0 } // the process is replaced; success sheet on next start
+            is UpdateInstaller.Outcome.Failed -> { confirmingSince = 0; file?.delete(); file = null; set(State.Error(o.failure)) }
+        }
+    }
+
+    /** Debug previews (UpdateDebug): a made-up manifest/state on screen, no network check, no install. */
+    fun debugShow(a: MainActivity, m: Manifest?, st: State) {
+        activity = WeakReference(a); preview = true
+        manifest = m; state = st
+        if (!mandatory) UpdateUi.showSheet(a)
+        refresh(a)
+    }
+
+    // ── after the update ──
+
+    /** "iPop updated to X", once, on the first start of the new build. */
+    private fun showSuccessOnce(a: MainActivity): Boolean {
+        val p = Ipop.prefs(a)
+        val raw = p.getString(K_TARGET, null) ?: return false
+        val t = try { JSONObject(raw) } catch (_: Exception) { p.edit().remove(K_TARGET).apply(); return false }
+        if (BuildConfig.VERSION_CODE < t.optInt("code")) return false
+        p.edit().remove(K_TARGET).remove(K_BODY).apply()
+        UpdateDownloader.dir(a).listFiles()?.forEach { it.delete() }
+        val notes = if (BuildConfig.VERSION_CODE == t.optInt("code"))
+            t.optJSONArray("notes")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList() else emptyList()
+        UpdateUi.showSuccess(a, BuildConfig.VERSION_NAME, notes)
+        return true
+    }
 }
