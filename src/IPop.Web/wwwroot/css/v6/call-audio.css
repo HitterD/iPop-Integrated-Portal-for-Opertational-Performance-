@@ -1,0 +1,168 @@
+/* Call audio (ui/calls-mobile): the "Audio" control of every call screen, its menu, and the phone control layout.
+   Same tokens, classes and palette as css/v6/calls.css, css/mobile/calls.css and the phone kit; only additions and small
+   overrides. Loaded after css/mobile/motion.css. Mockup: reports/calls-mobile-mockup (frames f01..f09). */
+
+/* ---------- Audio button: route icon + "opens a menu" chevron (every call screen) ---------- */
+.callx-ctrl > span, .mr-ci { position: relative; }
+.callx-audio-chev {
+  position: absolute; right: -3px; bottom: -3px; width: 18px; height: 18px; padding: 3px; box-sizing: border-box; display: block;
+  border-radius: 50%; background: var(--ink); color: var(--surface); box-shadow: 0 0 0 2px var(--surface);
+}
+/* icons() draws the glyph inside the <i> and copies its classes onto the <svg>: the badge is the <i>, the <svg> is only the glyph. */
+.callx-ctrl i.callx-audio-chev > svg, .mr-meet .mr-ci i.callx-audio-chev > svg {
+  position: static; width: 100%; height: 100%; padding: 0; display: block; border-radius: 0; background: none; box-shadow: none; color: inherit; stroke-width: 2.8;
+}
+
+/* ---------- Desktop: dropdown above the Audio button (replaces the old inline .callx-devices block) ---------- */
+.callx-window.has-audio-pop, .callx-window[data-sized].has-audio-pop { overflow: visible; }
+.callx-controls { position: relative; }
+.callx-audio-scrim { position: fixed; inset: 0; z-index: 4; background: transparent; }
+.callx-audio-pop {
+  position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 5;
+  padding: 8px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line-soft);
+  box-shadow: var(--sh-pop), 0 2px 6px rgba(0, 0, 0, .08); animation: callx-in .16s ease-out;
+}
+/* The pointer sits on the button that opened it (it is a child of the button, so it follows it). */
+.has-audio-pop .callx-ctrl.callx-audio { position: relative; }
+.has-audio-pop .callx-ctrl.callx-audio[aria-expanded="true"]::before {
+  content: ""; position: absolute; top: -16px; left: 50%; z-index: 6; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg);
+  background: var(--surface); border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
+}
+.cap-sec { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--ink-3); }
+.cap-opt {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.cap-opt:hover { background: var(--surface-3); }
+.cap-opt .lucide { width: 16px; height: 16px; flex: none; color: var(--ink-3); }
+.cap-opt > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-opt small { margin-left: 6px; font-size: 11px; color: var(--ink-3); }
+.cap-opt.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.cap-opt.on .lucide { color: var(--accent-ink); }
+.cap-opt .cap-tick, .cap-opt .cap-tick .lucide { width: 15px; height: 15px; stroke-width: 2.6; color: var(--accent-ink); }
+.cap-opt.static { cursor: default; color: var(--ink-3); height: auto; padding: 8px 10px; }
+.cap-opt.static:hover { background: transparent; }
+.cap-opt.static > span { white-space: normal; }
+.cap-opt.static small { display: block; margin: 2px 0 0; }
+.cap-foot { margin: 4px 10px 4px; font-size: 11px; color: var(--ink-3); }
+/* Meeting Room on desktop: the dock is the anchor, the menu opens above it. */
+.mr-audio-pop { left: 50%; right: auto; bottom: 128px; width: 320px; transform: translateX(-50%); z-index: 8; }
+.mr-meet .callx-audio-scrim { z-index: 7; }
+/* The meeting room's dark chrome sets light text on every button; the dropdown is a light surface. */
+.mr-meet .mr-audio-pop .cap-opt { color: var(--ink); }
+.mr-meet .mr-audio-pop .cap-opt.on { color: var(--accent-ink); }
+.mr-meet .mr-audio-pop .cap-opt.static { color: var(--ink-3); }
+
+/* ---------- Phone ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  /* Next to --m-safe-t / --m-safe-b (css/mobile/shell.css): the left / right insets, for landscape (notch on one side). */
+  :root { --m-safe-l: env(safe-area-inset-left, 0px); --m-safe-r: env(safe-area-inset-right, 0px); }
+
+  /* The call screen honours all four insets (before: top and bottom only, so landscape controls sat under the notch). */
+  .callx-window.m-call-full { padding: var(--m-safe-t) var(--m-safe-r) calc(14px + var(--m-safe-b)) var(--m-safe-l); }
+
+  /* Controls: ONE row, equal columns, never wraps. The hit box is the whole column (>= 69 x 84); the circle stays 60. */
+  .callx-window.m-call-full .callx-controls {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px;
+    width: 100%; max-width: 440px; margin: 0 auto; box-sizing: border-box; padding: 12px 12px 0;
+  }
+  .callx-window.m-call-full .callx-ctrl { min-width: 0; min-height: 84px; padding: 0; gap: 6px; justify-content: flex-start; font-size: 12.5px; line-height: 1.2; text-align: center; }
+  .callx-window.m-call-full .callx-ctrl > span { width: 60px; height: 60px; }
+  .callx-window.m-call-full i.callx-audio-chev { background: #fff; color: #123528; box-shadow: 0 0 0 2px #1d3a2e; }
+  .callx-window.m-call-full .callx-ctrl.on i.callx-audio-chev { background: #123528; color: #fff; box-shadow: 0 0 0 2px #fff; }
+
+  /* Header buttons 44 -> 48 px (touch minimum). */
+  .callx-window.m-call-full .m-call-top .callx-icon { width: 48px; height: 48px; }
+  .callx-window.m-call-full .m-call-top .callx-badge { width: 48px; }
+  .m-meet-top button { width: 48px; height: 48px; }
+
+  /* ---------- Audio bottom sheet (kit: .ph-scrim / .ph-sheet / .ph-group / .ph-row), rendered INSIDE the call window ---------- */
+  .callx-audio-sheet .ph-sheet-body { padding-bottom: 4px; overflow-y: auto; }
+  .cas-ico { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--ph-fill); color: var(--ph-ink-2); flex: none; }
+  .cas-ico .lucide { width: 18px; height: 18px; }
+  .ph-row.is-on .cas-ico { background: var(--ph-green); color: #fff; }
+  .ph-row.is-on .ph-row-title { font-weight: 600; }
+  .ph-row-chk, .ph-row-chk .lucide { width: 22px; height: 22px; flex: none; color: var(--ph-green); stroke-width: 2.6; }
+  .callx-audio-sheet .ph-row { width: 100%; text-align: left; }
+  .ph-row.is-static { cursor: default; color: var(--ph-ink-3); min-height: 56px; padding-top: 8px; padding-bottom: 8px; }
+  .ph-row.is-static:active { background: none; }
+  .ph-row.is-static .ph-row-title { white-space: normal; font-size: 16px; color: var(--ph-ink-2); line-height: 1.25; }
+  .ph-row.is-static .ph-row-sub { white-space: normal; font-size: 14px; }
+  .ph-row.is-static .cas-ico { background: transparent; color: var(--ph-ink-3); border: 1px dashed var(--ph-hair); }
+
+  /* Toasts ("Switched to …" + Undo): above the call screen (1150 < 1200 hid them) and above the control bar. */
+  body:has(.callx-window.m-call-full) .toast-host { z-index: 1250; width: auto !important; bottom: calc(var(--m-safe-b) + 120px) !important; left: max(10px, var(--m-safe-l)) !important; right: max(10px, var(--m-safe-r)) !important; }
+
+  /* Meeting dock: Audio joins Mic, Camera, Share, Chat, Leave = 6 equal columns. (Record / People / Flip already
+     live in the Participants sheet on phones, MeetingRoomOverlay.razor.) */
+  .mr-meet .mr-dock {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; align-items: start;
+    width: calc(100% - 20px - var(--m-safe-l) - var(--m-safe-r)); max-width: 440px; padding: 10px 6px 8px;
+  }
+  .mr-meet .mr-ctl { width: auto; min-width: 0; min-height: 72px; font-size: 11.5px; }
+  .mr-meet .mr-ci { width: 52px; height: 52px; }
+  .mr-meet #mr-stage.mr-stage { bottom: calc(112px + var(--m-safe-b)); left: calc(12px + var(--m-safe-l)); right: calc(12px + var(--m-safe-r)); }
+  .m-meet-top { left: calc(8px + var(--m-safe-l)); right: calc(8px + var(--m-safe-r)); }
+  /* The meeting room's dark chrome restyles every button and icon inside .mr-meet: the sheet keeps the kit's look. */
+  .mr-meet .callx-audio-sheet .ph-txtb { color: var(--ph-green); }
+  .mr-meet .callx-audio-sheet .ph-row-chk, .mr-meet .callx-audio-sheet .ph-row-chk svg { color: var(--ph-green); stroke-width: 2.6; }
+  .mr-meet .callx-audio-sheet .ph-row { color: var(--ph-ink); }
+  .mr-meet .mr-audio i.callx-audio-chev { right: -2px; bottom: -2px; background: #fff; color: #1d1d1f; box-shadow: 0 0 0 2px rgba(44, 44, 46, .9); }
+  body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1250; width: auto !important; bottom: calc(var(--m-safe-b) + 112px) !important; }
+}
+
+/* ---------- Phone, landscape (the repo's breakpoint) ---------- */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  /* Call: header on top, content left, vertical control rail on the right (icon-only, 52 px circles). */
+  .callx-window.m-call-full { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); padding: var(--m-safe-t) var(--m-safe-r) var(--m-safe-b) var(--m-safe-l); }
+  .callx-window.m-call-full > .m-call-top { grid-column: 1 / -1; min-height: 48px; }
+  .callx-window.m-call-full > .callx-body { grid-column: 1; grid-row: 2; }
+  .callx-window.m-call-full > .callx-controls {
+    grid-column: 2; grid-row: 2; display: flex; flex-direction: column; justify-content: center; gap: 8px;
+    width: auto; max-width: none; margin: 0; padding: 0 12px 0 4px;
+  }
+  .callx-window.m-call-full .callx-ctrl { width: 52px; min-height: 52px; font-size: 0; gap: 0; }
+  .callx-window.m-call-full .callx-ctrl > span { width: 52px; height: 52px; }
+  .callx-window.m-call-full .callx-body .callx-avatar.lg { width: 72px !important; height: 72px !important; border-radius: 20px !important; font-size: 26px !important; }
+  .callx-window.m-call-full .callx-body h2 { font-size: 22px; }
+  .callx-window.m-call-full .callx-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; padding: 4px 12px; }
+  .callx-window.m-call-full .callx-tile { min-height: 100px; }
+  .callx-window.m-call-full .callx-group-title { padding: 0 12px; }
+
+  /* Audio sheet: centred, Speaker | Microphone side by side. */
+  .callx-audio-sheet { left: 0; right: 0; margin: 0 auto; width: min(680px, calc(100% - var(--m-safe-l) - var(--m-safe-r) - 24px)); }
+  .callx-audio-sheet .ph-sheet-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px; align-content: start; }
+  .callx-audio-sheet .ph-sec { padding-left: 16px; }
+  .callx-audio-sheet .ph-note { grid-column: 1 / -1; padding-left: 16px; }
+  body:has(.callx-window.m-call-full) .toast-host { bottom: calc(var(--m-safe-b) + 10px) !important; right: calc(var(--m-safe-r) + 84px) !important; }
+
+  /* Meeting: the dock becomes a right rail (video needs the width, not the height). */
+  .mr-meet .mr-dock {
+    left: auto; right: calc(8px + var(--m-safe-r)); top: 50%; bottom: auto; transform: translateY(-50%);
+    display: flex; flex-direction: column; width: auto; max-width: none; gap: 6px; padding: 8px; border-radius: 28px;
+  }
+  .mr-meet .mr-ctl { width: 48px; min-height: 48px; font-size: 0; gap: 0; }
+  .mr-meet .mr-ci { width: 48px; height: 48px; }
+  .mr-meet #mr-stage.mr-stage { top: calc(var(--m-safe-t) + 56px); bottom: calc(10px + var(--m-safe-b)); right: calc(80px + var(--m-safe-r)); }
+  .m-meet-top { right: calc(76px + var(--m-safe-r)); }
+  body:has(.mr-meet:not(.mr-hidden)) .toast-host { bottom: calc(var(--m-safe-b) + 10px) !important; right: calc(var(--m-safe-r) + 76px) !important; }
+}
+
+/* ---------- Ringing screen in landscape: it was a portrait stack, so Accept / Decline fell below a 390 px tall screen ---------- */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .callx-incoming {
+    display: grid !important; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; align-items: center; column-gap: 20px; overflow-y: auto;
+    padding: calc(var(--m-safe-t, 0px) + 10px) calc(var(--m-safe-r, 0px) + 20px) calc(var(--m-safe-b, 0px) + 10px) calc(var(--m-safe-l, 0px) + 20px) !important;
+  }
+  .callx-incoming::before { grid-column: 1 / -1; margin: 0; text-align: center; }
+  .callx-incoming .callx-incoming-main { grid-column: 1; flex-direction: row; justify-content: center; gap: 34px; }
+  .callx-incoming .callx-incoming-text { align-items: flex-start; text-align: left; }
+  .callx-incoming .callx-incoming-text strong { font-size: 24px; }
+  .callx-incoming .callx-avatar, .callx-incoming .callx-ring { width: 88px !important; height: 88px !important; border-radius: 26px !important; font-size: 32px !important; }
+  .callx-incoming .callx-incoming-actions, .callx-incoming .callx-incoming-actions.callx-two {
+    grid-column: 2; width: auto; margin: 0; padding: 0; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 84px; align-items: start;
+  }
+  .callx-incoming .callx-btn .lucide { width: 64px !important; height: 64px !important; padding: 20px; }
+  .callx-incoming .callx-ghost .lucide { width: 64px !important; height: 64px !important; padding: 20px; margin-bottom: 0; }
+  .callx-incoming .callx-warn, .callx-incoming .callx-replies { grid-column: 1 / -1; margin-top: 8px; }
+}

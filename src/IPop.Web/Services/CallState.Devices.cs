@@ -19,6 +19,12 @@ public partial class CallState
     /// Devices for the picker, plus the ones in use right now.
     public Task<AudioDevices> ListDevicesAsync() => _js.InvokeAsync<AudioDevices>("ipopCallDevices.describe").AsTask();
 
+    /// The Audio button's snapshot: devices, the ones in use, and what this browser / the native app can do.
+    public Task<AudioPanel> ListAudioPanelAsync() => _js.InvokeAsync<AudioPanel>("ipopCallDevices.describe").AsTask();
+
+    /// Native Android app: move call sound to a route id (or bare type) from <see cref="AudioPanel.Routes"/>.
+    public Task<bool> SetAudioRouteAsync(string routeId) => DeviceCallAsync("ipopCallDevices.setRoute", routeId);
+
     /// False = the device could not be used; the call keeps the one it had.
     public Task<bool> SetInputDeviceAsync(string? deviceId) => DeviceCallAsync("ipopCallDevices.setInput", deviceId ?? "");
 
@@ -45,6 +51,14 @@ public partial class CallState
         _selfRef ??= DotNetObjectReference.Create(this);
         try { await _js.InvokeVoidAsync("ipopCallDevices.setNotifier", _selfRef); }
         catch (JSException) { }
+    }
+
+    /// The phone moved the call's audio route by itself (a device was plugged in or pulled out): an open sheet re-reads.
+    [JSInvokable]
+    public void OnDevicesChanged()
+    {
+        DevicesVersion++;
+        StateChanged?.Invoke();
     }
 
     [JSInvokable]
