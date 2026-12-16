@@ -1,0 +1,61 @@
+@implements IDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* The "Audio" control of every call screen (1:1, group, meeting, Meeting Room). The icon follows where the call's
+   sound goes now (earpiece / loudspeaker / Bluetooth / headset); the chevron says it opens a menu. It reads that from
+   js/call-devices.js and never keeps a copy of its own. The menu itself is <CallAudioPanel/>. *@
+@if (Meeting)
+{
+    <button type="button" id="@CallAudioPanel.ButtonId(true)" class="mr-ctl mr-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
+            aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label">
+        <span class="mr-ci"><i data-lucide="@Icon"></i><i data-lucide="chevron-up" class="callx-audio-chev"></i></span>Audio
+    </button>
+}
+else
+{
+    <button type="button" id="@CallAudioPanel.ButtonId(false)" class="callx-ctrl callx-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
+            aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label">
+        <span><i data-lucide="@Icon"></i><i data-lucide="chevron-up" class="callx-audio-chev"></i></span>Audio
+    </button>
+}
+
+@code {
+    /// Meeting Rooms (and the phone meeting dock) use the dock's own button markup.
+    [Parameter] public bool Meeting { get; set; }
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback OnClick { get; set; }
+
+    private AudioPanel? view;
+    private int seenVersion = -1;
+    private string Icon => view?.Icon ?? "volume-2";
+    private string Label => view is null ? "Audio" : $"Audio, {view.Summary}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        CallSvc.StateChanged += OnState;
+        await Load();
+    }
+
+    private void OnState() => _ = InvokeAsync(async () =>
+    {
+        if (CallSvc.DevicesVersion == seenVersion) return;
+        await Load();
+        StateHasChanged();
+    });
+
+    private async Task Load()
+    {
+        seenVersion = CallSvc.DevicesVersion;
+        try { view = await CallSvc.ListAudioPanelAsync(); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public void Dispose() => CallSvc.StateChanged -= OnState;
+}

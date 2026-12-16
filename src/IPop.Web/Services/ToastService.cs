@@ -57,9 +57,9 @@ public sealed class ToastService
 
     /// v6 undo toast: shown for the undo window, and the action runs only if the user
     /// clicks Undo before it disappears. Returns the toast id.
-    public Guid ShowUndo(string message, Func<Task> undo, string undoLabel = "Undo", int ms = 5000)
+    public Guid ShowUndo(string message, Func<Task> undo, string undoLabel = "Undo", int ms = 5000, string? icon = null)
     {
-        var t = new Toast(Guid.NewGuid(), message, ToastKind.Info, DateTime.UtcNow, Undo: undo, UndoLabel: undoLabel, UndoMs: ms);
+        var t = new Toast(Guid.NewGuid(), message, ToastKind.Info, DateTime.UtcNow, Icon: icon, Undo: undo, UndoLabel: undoLabel, UndoMs: ms);
         Add(t, TimeSpan.FromMilliseconds(ms));
         return t.Id;
     }
