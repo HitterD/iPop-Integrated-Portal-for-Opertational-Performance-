@@ -474,7 +474,7 @@ public sealed partial class NotifierApp : ApplicationContext
         if (devices is { IsDisposed: false }) { devices.Activate(); return; }
         devices = new DevicesWindow(api);
         devices.RemoteRequested += (id, mode) => _ = StartRemoteAsync(id, mode);
-        devices.OpenRemoteRequested += ShowRemoteBook;
+        devices.OpenRemoteRequested += () => { if (device.CanRemote) ShowRemoteBook(); };
         devices.Show();
     }
 
@@ -517,10 +517,10 @@ public sealed partial class NotifierApp : ApplicationContext
             case "inbox": ShowInbox(); break;
             case "settings": ShowSettings(); break;
             case "devices": ShowDevices(); break;
-            case "remote" when device.IctTools && q["device"] is null: ShowRemoteBook(); break;
+            case "remote" when device.CanRemote && q["device"] is null: ShowRemoteBook(); break;
             // ipop-notifier://remote?device=<id>&mode=view — same as Devices → Remote help (the server still checks
             // the ICT role, and the user still has to allow it).
-            case "remote" when device.IctTools && Guid.TryParse(q["device"], out var dev):
+            case "remote" when device.CanRemote && Guid.TryParse(q["device"], out var dev):
                 _ = StartRemoteAsync(dev, q["mode"] == "view" ? "view" : "control");
                 break;
         }

@@ -44,7 +44,10 @@ public class LiveKitTokenService(IConfiguration config) : ILiveKitTokenService
             ["canPublishData"] = true
         };
 
-        if (sources is not null) videoGrants["canPublishSources"] = sources;
+        // An EMPTY list means "publish nothing" (LiveKit itself reads an empty canPublishSources as "any source"): the
+        // remote-help viewer only sends data, it must never be able to put a track into the user's room.
+        if (sources is { Count: 0 }) videoGrants["canPublish"] = false;
+        else if (sources is not null) videoGrants["canPublishSources"] = sources;
         if (canUpdateOwnMetadata) videoGrants["canUpdateOwnMetadata"] = true;
 
         var payload = new Dictionary<string, object>
