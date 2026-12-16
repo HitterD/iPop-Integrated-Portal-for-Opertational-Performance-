@@ -95,8 +95,6 @@
 .fx-tb.on { background:var(--fill); color:var(--ink); }
 .fx-side-toggle { display:none; }
 .fx-danger-txt, .fx-danger-txt .lucide { color:var(--danger) !important; }
-.fx-title { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
-.fx-title h1 { margin:0; font-size:15px; font-weight:650; letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .fx-busy { width:14px; height:14px; color:var(--ink-3); }
 .spin, .fx-busy .lucide, i.spin > svg { animation:spin .9s linear infinite; }
 .fx-tools { display:flex; align-items:center; gap:4px; }
@@ -136,14 +134,7 @@
 .fx-scope-status { margin-left:auto; color:var(--ink-3); }
 .fx-scope > .fx-scope-stop { background:none; color:var(--fx-sel); padding:0 4px; }
 
-.fx-path { display:flex; align-items:center; gap:2px; padding:5px 12px; border-bottom:1px solid var(--line-soft); font-size:12px; overflow-x:auto; scrollbar-width:none; flex:none; }
-.fx-path::-webkit-scrollbar { display:none; }
-.fx-crumb { display:inline-flex; align-items:center; gap:5px; height:22px; padding:0 6px; border:0; border-radius:5px; background:none; color:var(--ink-2); font:inherit; font-size:12px; white-space:nowrap; cursor:pointer; }
-.fx-crumb .lucide { width:13px; height:13px; }
-.fx-crumb:hover { background:var(--fx-hover); color:var(--ink); }
-.fx-crumb.last { color:var(--ink); font-weight:500; }
-.fx-crumb-sep { width:11px; height:11px; color:var(--ink-4); flex:none; }
-.fx-crumb-sep .lucide { width:11px; height:11px; }
+
 
 
 /* ── Content ─────────────────────────────────────────────────────────── */
@@ -171,8 +162,8 @@
 
 .fx-item { position:relative; border-radius:7px; user-select:none; cursor:default; }
 .fx-list .fx-item { height:var(--fx-row); padding:0 8px; }
-.fx-list .fx-item:nth-child(odd of .fx-item) { background:rgba(0,0,0,.018); }
-[data-theme="dark"] .fx-list .fx-item:nth-child(odd of .fx-item) { background:rgba(255,255,255,.022); }
+.fx-list .fx-item.odd { background:rgba(0,0,0,.018); }
+[data-theme="dark"] .fx-list .fx-item.odd { background:rgba(255,255,255,.022); }
 .fx-item:hover { background:var(--fx-hover) !important; }
 /* Selection is a solid system-blue block, like Finder: no outline, no layout change, the row keeps its
    exact height so a second click lands on the same spot. The focus ring only shows for keyboard focus
@@ -248,29 +239,9 @@
 .fx-skel.grid .fx-skel-row span:first-child { width:48px; height:48px; border-radius:12px; }
 .fx-skel.grid .fx-skel-row span:last-child { width:70px; }
 
-/* Info pane */
-.fx-info { width:264px; flex:none; border-left:1px solid var(--line-soft); padding:18px 16px; overflow-y:auto; position:relative; animation:fx-fade .18s var(--ease); }
-.fx-info-x { position:absolute; top:8px; right:8px; width:24px; height:24px; border:0; border-radius:6px; background:none; color:var(--ink-3); display:grid; place-items:center; cursor:pointer; }
-.fx-info-x .lucide { width:14px; height:14px; }
-.fx-info-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:var(--ink-3); font-size:12.5px; text-align:center; }
-.fx-info-hero { display:grid; place-items:center; padding:14px 0 10px; }
-.fx-icon.big { width:84px; height:84px; }
-.fx-icon.big .lucide { width:72px; height:72px; stroke-width:1.2; }
-.fx-info h3 { margin:0; font-size:14px; font-weight:600; text-align:center; word-break:break-word; }
-.fx-info-kind { margin:3px 0 14px; font-size:12px; color:var(--ink-3); text-align:center; }
-.fx-info dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin:0 0 16px; padding-top:12px; border-top:1px solid var(--line-soft); font-size:12px; }
-.fx-info dt { color:var(--ink-3); }
-.fx-info dd { margin:0; word-break:break-all; }
-.fx-info-acts { display:flex; flex-direction:column; gap:4px; }
-.fx-info-acts button { height:30px; display:flex; align-items:center; gap:8px; padding:0 10px; border:0; border-radius:7px; background:var(--fill); color:var(--ink); font:inherit; font-size:12.5px; cursor:pointer; }
-.fx-info-acts button:hover { filter:brightness(.97); }
-.fx-info-acts .lucide { width:14px; height:14px; color:var(--ink-2); }
-
 .fx-selacts { display:inline-flex; gap:2px; animation:fx-fade .12s var(--ease); }
 .fx-tb-sep { width:1px; height:18px; background:var(--line); margin:0 4px; }
 
-/* Path bar sits at the bottom, above the status line, as in Finder. */
-.fx-main > .fx-path { border-top:1px solid var(--line-soft); border-bottom:0; padding:3px 12px; }
 .fx-status { height:26px; flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 14px; border-top:1px solid var(--line-soft); font-size:11.5px; color:var(--ink-3); }
 .fx-status-who { display:inline-flex; align-items:center; gap:5px; }
 .fx-status-who .lucide { width:12px; height:12px; }
@@ -304,14 +275,6 @@
 @keyframes fx-fade { from { opacity:0; transform:translateY(-2px); } to { opacity:1; transform:none; } }
 @keyframes fx-pulse { 0%, 100% { opacity:.55; } 50% { opacity:1; } }
 
-/* Narrow desktop: the info pane overlays instead of squeezing the list. */
-@media (max-width: 1180px) {
-  .fx-info { position:absolute; right:0; top:52px; bottom:26px; background:var(--surface); box-shadow:-8px 0 24px rgba(0,0,0,.08); z-index:6; }
-  .fx-list { --cols: minmax(200px, 1fr) 140px 76px 32px; }
-  .fx-list .c-kind { display:none !important; }
-  .fx-list.with-where { --cols: minmax(180px, 1fr) minmax(120px, .7fr) 120px 32px; }
-  .fx-list.with-where .c-size { display:none !important; }
-}
 @media (max-width: 960px) {
   .fx-window { grid-template-columns:1fr; }
   .fx-side { position:absolute; z-index:30; top:0; bottom:0; left:0; width:250px; transform:translateX(-102%); transition:transform .22s var(--ease); box-shadow:8px 0 30px rgba(0,0,0,.12); }

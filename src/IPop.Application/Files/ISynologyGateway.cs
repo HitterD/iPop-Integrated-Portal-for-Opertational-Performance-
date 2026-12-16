@@ -1,6 +1,7 @@
 namespace IPop.Application.Files;
 
-public record SynoItem(string Name, string Path, bool IsDir, long Size, long Mtime);
+/// <summary>One NAS entry. <paramref name="Crtime"/> (created) and <paramref name="Owner"/> (DSM owner, not the last editor) are 0 / null when DSM did not send them.</summary>
+public record SynoItem(string Name, string Path, bool IsDir, long Size, long Mtime, long Crtime = 0, string? Owner = null);
 public record SynoShareLink(string Id, string Url, string Path, DateTime? DateExpired, bool HasPassword);
 /// <summary>
 /// One file's FileStation info. <c>AclWrite</c> is DSM's effective write right for the signed-in user

@@ -45,6 +45,7 @@ public partial class Files
         bool Superseded() => _disposed || pathAtStart != currentPath || serverAtStart != server || gen != _loadGen;
         loadError = null;
         loadErrorDetail = null;
+        if (_itemsFor != serverAtStart + ":" + pathAtStart) PaneFor(null);   // another folder: the pane shows nothing until something is picked
 
         bool hasCachedData = false;
         // Selalu pastikan shares di-resolve dari cache terlebih dahulu
@@ -88,7 +89,12 @@ public partial class Files
         else
         {
             loading = true;
-            if (!sharesOnly) items = [];
+            // U-9: the listing that was on screen stays (dimmed, inert) until the first rows of the new folder arrive.
+            if (!sharesOnly)
+            {
+                if (!isRecycleBin && items.Count > 0 && _itemsFor is { } shown && shown.StartsWith(server + ":") && shown != server + ":" + currentPath) staleRows = true;
+                else items = [];
+            }
         }
 
         try
@@ -208,6 +214,7 @@ public partial class Files
                 else
                 {
                     items = list;
+                    staleRows = false;
                 }
             }
 
@@ -224,6 +231,8 @@ public partial class Files
             // Pages still arriving keep the spinner on: the background append clears it when the folder is complete.
             if (!Superseded())
             {
+                if (staleRows) { staleRows = false; items = []; }   // nothing came for the new folder: never show the old one as if it were
+                _itemsFor = sharesOnly ? null : server + ":" + currentPath;
                 loading = false;
                 if (!_paging) isRevalidating = false;
                 StateHasChanged();

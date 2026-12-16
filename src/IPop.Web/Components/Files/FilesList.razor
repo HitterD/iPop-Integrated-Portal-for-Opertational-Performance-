@@ -1,0 +1,153 @@
+@using IPop.Web.Services
+@* The folder listing (audit item 62, U-3 / U-10 / F-1): a real grid (role=grid, rows and cells, no buttons inside a
+   listbox), 32 px rows, optional columns, and virtualised, so only the rows on screen exist in the DOM however long the
+   folder is. Icon view is virtualised by line. Lasso, keyboard and column widths are driven by files.js. *@
+
+@if (Grid)
+{
+    <div class="fx-grid @(Stale ? "is-stale" : "")" role="grid" aria-multiselectable="true" aria-label="@Label" aria-rowcount="@Lines.Count" data-fx-rows data-fx-grid>
+        <Virtualize Items="Lines" ItemSize="128" OverscanCount="4" Context="line">
+            <div class="fx-grid-line" role="row" style="--n:@Cols">
+                @foreach (var e in line)
+                {
+                    @Tile(e)
+                }
+            </div>
+        </Virtualize>
+    </div>
+}
+else
+{
+    <div class="fx-list @(Stale ? "is-stale" : "")" role="grid" aria-multiselectable="true" aria-label="@Label" aria-rowcount="@(Entries.Count + 1)" aria-colcount="@Columns.Count"
+         style="--cols:@Columns.Template()">
+        <div class="fx-head" role="row" aria-rowindex="1" @onclick:stopPropagation>
+            @Head("name", "Name", "c-name")
+            @if (Columns.Where) { <span class="c-where" role="columnheader" data-col="where">@(Bin ? "Original location" : "Where")<span class="fx-grip" data-grip="where" aria-hidden="true"></span></span> }
+            @Head("modified", Recent ? "Opened" : "Date Modified", "c-date", "date")
+            @Head("size", "Size", "c-size", "size")
+            @if (Columns.Kind) { @Head("kind", "Kind", "c-kind", "kind") }
+            @if (Columns.Owner) { @Head("owner", "Owner", "c-owner", "owner") }
+            @if (Columns.Created) { @Head("created", "Date Created", "c-created", "created") }
+            <span class="c-more" role="columnheader"><button type="button" class="p62-colbtn" aria-label="Choose columns" aria-haspopup="menu" @onclick="OnColumns"><i data-lucide="columns-3"></i></button></span>
+        </div>
+        <div class="fx-rows" data-fx-rows>
+            <Virtualize Items="Entries" ItemSize="32" OverscanCount="12" Context="e">
+                @Line(e)
+            </Virtualize>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public List<FileEntry> Entries { get; set; } = [];
+    [Parameter] public bool Grid { get; set; }
+    [Parameter] public int Cols { get; set; } = 1;
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public FileColumns Columns { get; set; } = new(false, true, false, false);
+    [Parameter] public string SortKey { get; set; } = "name";
+    [Parameter] public bool Bin { get; set; }
+    [Parameter] public bool Recent { get; set; }
+    /// The site's share list: folders get the closed-folder icon.
+    [Parameter] public bool Shares { get; set; }
+    [Parameter] public bool Stale { get; set; }
+    /// The current site: folder rows on it accept drops.
+    [Parameter] public string Site { get; set; } = "";
+    [Parameter] public string? FocusKey { get; set; }
+    /// Search term to mark in names.
+    [Parameter] public string? Highlight { get; set; }
+    [Parameter] public Func<FileRow, bool> IsSelected { get; set; } = _ => false;
+    [Parameter] public Func<FileRow, bool> IsStarred { get; set; } = _ => false;
+    [Parameter] public Func<FileRow, bool> IsCut { get; set; } = _ => false;
+    [Parameter] public Func<FileRow, bool> CanAct { get; set; } = _ => false;
+    [Parameter] public Func<FileRow, string> Where { get; set; } = _ => "";
+    [Parameter] public Func<string, string> SiteLabel { get; set; } = s => s.ToUpperInvariant();
+    [Parameter] public EventCallback<(FileRow Row, MouseEventArgs Args)> OnClick { get; set; }
+    [Parameter] public EventCallback<FileRow> OnOpen { get; set; }
+    [Parameter] public EventCallback<(FileRow Row, MouseEventArgs Args)> OnMenu { get; set; }
+    [Parameter] public EventCallback<string> OnSort { get; set; }
+    [Parameter] public EventCallback<MouseEventArgs> OnColumns { get; set; }
+    [Parameter] public EventCallback<string> OnShowMore { get; set; }
+
+    private List<List<FileEntry>> Lines = [];
+
+    protected override void OnParametersSet()
+    {
+        if (!Grid) return;
+        var n = Math.Max(1, Cols);
+        Lines = Entries.Where(e => e.Row is not null).Chunk(n).Select(c => c.ToList()).ToList();
+    }
+
+    private string SortIcon(string key) => SortKey == key ? "chevron-up" : SortKey == key + "-desc" ? "chevron-down" : "";
+    private string? AriaSort(string key) => SortKey == key ? "ascending" : SortKey == key + "-desc" ? "descending" : null;
+
+    private RenderFragment Head(string key, string text, string css, string? grip = null) => __builder =>
+    {
+        <span class="@css" role="columnheader" aria-sort="@AriaSort(key)" data-col="@grip">
+            <button type="button" @onclick="() => OnSort.InvokeAsync(key)">@text<i data-lucide="@SortIcon(key)"></i></button>
+            @if (grip is not null) { <span class="fx-grip" data-grip="@grip" aria-hidden="true"></span> }
+        </span>
+    };
+
+    private RenderFragment Line(FileEntry e) => __builder =>
+    {
+        if (e.Kind == FileEntryKind.Group)
+        {
+            <div class="p62-group" role="row" aria-rowindex="@(e.Index + 2)"><span role="gridcell"><i data-lucide="server"></i>@SiteLabel(e.Site) <em>@e.Count result@(e.Count == 1 ? "" : "s")</em></span></div>
+        }
+        else if (e.Kind == FileEntryKind.More)
+        {
+            <div class="p62-group more" role="row" aria-rowindex="@(e.Index + 2)"><span role="gridcell"><button type="button" @onclick="() => OnShowMore.InvokeAsync(e.Site)" @onclick:stopPropagation>Show @e.Hidden more from @SiteLabel(e.Site)</button></span></div>
+        }
+        else
+        {
+            @Item(e, false)
+        }
+    };
+
+    private RenderFragment Tile(FileEntry e) => Item(e, true);
+
+    private RenderFragment Item(FileEntry e, bool tile) => __builder =>
+    {
+        var r = e.Row!;
+        var it = r.Item;
+        var kind = FileKinds.Kind(it.Name, it.IsDir);
+        var sel = IsSelected(r);
+        var act = CanAct(r);
+        var dropHere = it.IsDir && !Bin && r.Server == Site && !Columns.Where && !Stale;
+        <div class="fx-item fk-@kind @(sel ? "is-selected" : "") @(FocusKey == r.Key ? "is-focus" : "") @(IsCut(r) ? "p62-cut" : "") @(e.Index % 2 == 1 ? "odd" : "")"
+             role="@(tile ? "gridcell" : "row")" aria-rowindex="@(tile ? null : e.Index + 2)" aria-selected="@(sel ? "true" : "false")" title="@it.Name"
+             data-fx-item="@r.Key" data-fx-idx="@e.Index" draggable="@(act && !Bin && !Stale ? "true" : "false")"
+             data-drop-server="@(dropHere ? r.Server : null)" data-drop-path="@(dropHere ? it.Path : null)"
+             @onclick="a => OnClick.InvokeAsync((r, a))" @onclick:stopPropagation
+             @ondblclick="() => OnOpen.InvokeAsync(r)"
+             @oncontextmenu="a => OnMenu.InvokeAsync((r, a))" @oncontextmenu:preventDefault @oncontextmenu:stopPropagation>
+            <span class="c-name" role="@(tile ? null : "gridcell")">
+                <span class="fx-icon"><i data-lucide="@(Shares && it.IsDir ? "folder-closed" : FileKinds.Icon(it.Name, it.IsDir))"></i></span>
+                <span class="fx-name">@Name(it.Name)</span>
+                @if (IsStarred(r)) { <i data-lucide="star" class="fx-star" aria-label="Starred"></i> }
+            </span>
+            @if (tile)
+            {
+                <span class="fx-sub">@(Columns.Where ? SiteLabel(r.Server) : it.IsDir ? "" : FileKinds.Size(it.Size))</span>
+            }
+            else
+            {
+                @if (Columns.Where) { <span class="c-where" role="gridcell" title="@Where(r)">@if (!Bin) { <span class="p62-site">@SiteLabel(r.Server)</span> }@Where(r)</span> }
+                <span class="c-date" role="gridcell">@(it.Mtime > 0 ? FileKinds.When(it.Mtime) : "—")</span>
+                <span class="c-size" role="gridcell">@(it.IsDir || it.Size == 0 && Columns.Where ? "—" : FileKinds.Size(it.Size))</span>
+                @if (Columns.Kind) { <span class="c-kind" role="gridcell">@FileKinds.Label(it.Name, it.IsDir)</span> }
+                @if (Columns.Owner) { <span class="c-owner" role="gridcell">@(it.Owner ?? "—")</span> }
+                @if (Columns.Created) { <span class="c-created" role="gridcell">@(it.Crtime > 0 ? FileKinds.When(it.Crtime) : "—")</span> }
+            }
+            <span class="c-more" role="@(tile ? null : "gridcell")"><button type="button" class="fx-more" aria-label="@($"Actions for {it.Name}")" @onclick="a => OnMenu.InvokeAsync((r, a))" @onclick:stopPropagation><i data-lucide="ellipsis"></i></button></span>
+        </div>
+    };
+
+    /// The name with the search term marked.
+    private RenderFragment Name(string name) => __builder =>
+    {
+        var at = string.IsNullOrEmpty(Highlight) ? -1 : name.IndexOf(Highlight, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) { @name }
+        else { @name[..at]<mark>@name.Substring(at, Highlight!.Length)</mark>@name[(at + Highlight!.Length)..] }
+    };
+}

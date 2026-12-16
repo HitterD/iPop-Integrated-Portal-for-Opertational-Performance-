@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Components;
+using IPop.Web.Components.Files;
 using IPop.Web.Services;
 using Microsoft.JSInterop;
 
@@ -6,7 +8,7 @@ namespace IPop.Web.Pages;
 public partial class Files
 {
     private bool phoneLocations = true, phoneSelecting, phoneUpload, phoneInfo;
-    private Row? phoneAction;
+    private FileRow? phoneAction;
     private bool phoneAttached;
     private readonly Stack<(string Server, string Path, bool Recent, bool Starred, bool Bin)> phoneHistory = new();
     private void WatchPhone() => Phone.Changed += OnPhoneChanged;
@@ -64,7 +66,7 @@ public partial class Files
         isStarredView = place == "starred"; isRecentView = place == "recent"; isRecycleBin = false;
         if (place == "bin") { isStarredView = isRecentView = false; EnterRecycleBin(); }
     }
-    private async Task PhoneOpen(Row row)
+    private async Task PhoneOpen(FileRow row)
     {
         if (phoneSelecting && CanAct(row)) { ToggleSelect(row.Item.Path); return; }
         if (row.Item.IsDir) await PushPhoneFolder();
@@ -99,6 +101,40 @@ public partial class Files
             case "delete": await DeleteSingle(row.Item); break;
             case "restore": await RestoreSingle(row.Item); break;
             case "permanent": await DeleteSinglePermanently(row.Item); break;
+        }
+    }
+
+    /// The first sheet in the phone glance: the fixed ExcelViewer in compact mode.
+    private RenderFragment PhoneSheet => b =>
+    {
+        b.OpenComponent<IPop.Web.Components.ExcelViewer>(0);
+        b.AddAttribute(1, "FileName", previewItem?.Name);
+        b.AddAttribute(2, "Bytes", previewSheetBytes);
+        b.AddAttribute(3, "Compact", true);
+        b.AddAttribute(4, "Height", "100%");
+        b.CloseComponent();
+    };
+
+    /// A search result's name with the term marked.
+    private RenderFragment PhoneName(string name) => b =>
+    {
+        var term = SearchMode ? search.Trim() : "";
+        var at = term.Length == 0 ? -1 : name.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) { b.AddContent(0, name); return; }
+        b.AddContent(1, name[..at]);
+        b.OpenElement(2, "mark"); b.AddContent(3, name.Substring(at, term.Length)); b.CloseElement();
+        b.AddContent(4, name[(at + term.Length)..]);
+    };
+
+    /// Phone rows; searching all sites groups them under "SPJ · 18".
+    private IEnumerable<(FileRow Row, string? Group)> PhoneList(List<FileRow> rows)
+    {
+        if (!(SearchMode && searchScope == "all")) { foreach (var r in rows) yield return (r, null); yield break; }
+        foreach (var g in rows.GroupBy(r => r.Server).OrderBy(g => g.Key == server ? 0 : 1).ThenBy(g => g.Key))
+        {
+            var first = true;
+            var n = g.Count();
+            foreach (var r in g) { yield return (r, first ? $"{SiteLabel(g.Key)} · {n}" : null); first = false; }
         }
     }
 }

@@ -1,7 +1,7 @@
 <PhoneScreen Title="@Title" BackLabel="@BackLabel" OnBack="OnBack" Class="m-files-browse">
     <Trailing><button type="button" class="m-files-button" data-select @onclick="OnSelect">@(Selecting ? "Done" : "Select")</button></Trailing>
     <Below>
-        <nav class="m-files-breadcrumb" aria-label="Breadcrumb">@BreadcrumbContent @if (BreadcrumbContent is null) { @Breadcrumb }</nav>
+        <nav class="m-files-breadcrumb p62-m-crumbs" aria-label="Path">@BreadcrumbContent @if (BreadcrumbContent is null) { @Breadcrumb }</nav>
         @Search
         <div class="m-files-sortbar">
             <button type="button" class="m-files-button" aria-label="Sort" @onclick="() => sortOpen = true"><i data-lucide="arrow-up-down"></i>@SortLabel</button>

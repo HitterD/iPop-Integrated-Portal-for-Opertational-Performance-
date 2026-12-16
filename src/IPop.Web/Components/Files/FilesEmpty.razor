@@ -1,0 +1,57 @@
+@* The centre of an empty place: no search matches, nothing starred or opened, an empty Recycle Bin, or an empty folder
+   with Upload and New folder (U-3). *@
+
+<div class="fx-empty" role="status">
+    @if (Search)
+    {
+        <div class="fx-empty-art"><i data-lucide="search-x"></i></div>
+        <h2>@(Searching ? "Searching…" : "No matches")</h2>
+        <p>@(Searching ? "Results appear as the NAS finds them." : AllSites ? "Nothing on any connected site matches that name." : "Try searching all sites.")</p>
+        @if (!Searching && !AllSites) { <button type="button" class="fx-secondary" @onclick="OnAllSites" @onclick:stopPropagation>Search all sites</button> }
+    }
+    else if (View == "starred")
+    {
+        <div class="fx-empty-art star"><i data-lucide="star"></i></div>
+        <h2>No starred items yet</h2>
+        <p>Right-click a file or folder and choose Add to Starred. Stars follow you to any computer.</p>
+    }
+    else if (View == "recent")
+    {
+        <div class="fx-empty-art"><i data-lucide="clock"></i></div>
+        <h2>Nothing opened yet</h2>
+        <p>Files you open show up here, from every site.</p>
+    }
+    else if (View == "bin")
+    {
+        <div class="fx-empty-art"><i data-lucide="trash-2"></i></div>
+        <h2>Recycle Bin is empty</h2>
+        <p>Deleted items from @SiteLabel land here first.</p>
+    }
+    else
+    {
+        <div class="fx-empty-art"><i data-lucide="folder-open"></i></div>
+        <h2>This folder is empty</h2>
+        <p>Drop files here to upload them to @Folder, or start with a folder.</p>
+        @if (CanAdd)
+        {
+            <span class="fx-empty-acts">
+                <button type="button" class="fx-primary" @onclick="OnUpload" @onclick:stopPropagation><i data-lucide="upload"></i>Upload</button>
+                <button type="button" class="fx-secondary" @onclick="OnNewFolder" @onclick:stopPropagation><i data-lucide="folder-plus"></i>New folder</button>
+            </span>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public bool Search { get; set; }
+    [Parameter] public bool Searching { get; set; }
+    [Parameter] public bool AllSites { get; set; }
+    /// folder | starred | recent | bin
+    [Parameter] public string View { get; set; } = "folder";
+    [Parameter] public string SiteLabel { get; set; } = "";
+    [Parameter] public string Folder { get; set; } = "";
+    [Parameter] public bool CanAdd { get; set; }
+    [Parameter] public EventCallback OnAllSites { get; set; }
+    [Parameter] public EventCallback OnUpload { get; set; }
+    [Parameter] public EventCallback OnNewFolder { get; set; }
+}

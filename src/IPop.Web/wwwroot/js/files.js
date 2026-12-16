@@ -34,12 +34,25 @@ export function attach(root, dotnet) {
     if (overlayOpen()) return;
     const handled = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " ", "Delete", "F2", "Escape", "Home", "End"];
     const k = e.key;
-    const isBack = k === "Backspace" || (e.altKey && k === "ArrowLeft");
+    // Backspace and Alt+Up go to the enclosing folder; Alt+Left / Alt+Right walk the history (U-5).
+    const isUp = (k === "Backspace" && !mod) || (e.altKey && k === "ArrowUp");
+    const isBack = e.altKey && k === "ArrowLeft";
     const isFwd = e.altKey && k === "ArrowRight";
-    if (!(handled.includes(k) || isBack || (mod && ["a", "i", "o"].includes(k.toLowerCase())))) return;
+    // Type-to-select: letters typed quickly jump to the first name that starts with them.
+    if (!mod && !e.altKey && k.length === 1 && (k !== " " || s.typed)) {
+      e.preventDefault();
+      clearTimeout(s.typeTimer);
+      s.typed = (s.typed || "") + k;
+      s.typeTimer = setTimeout(() => { if (s) s.typed = ""; }, 900);
+      dotnet.invokeMethodAsync("OnTypeSelect", s.typed);
+      return;
+    }
+    if (!(handled.includes(k) || isUp || isBack || isFwd || (mod && ["a", "i", "o", "c", "x", "v"].includes(k.toLowerCase())))) return;
+    // Ctrl+C with text selected on the page copies that text, as everywhere else.
+    if (mod && k.toLowerCase() === "c" && String(window.getSelection?.() || "").length > 0) return;
     e.preventDefault();
-    const key = isBack ? "Back" : isFwd ? "Forward" : (mod && k.length === 1 ? k.toLowerCase() : k);
-    dotnet.invokeMethodAsync("OnKey", key, mod, e.shiftKey, columns()).then(() => requestAnimationFrame(reveal));
+    const key = isUp ? "Up" : isBack ? "Back" : isFwd ? "Forward" : (mod && k.length === 1 ? k.toLowerCase() : k);
+    dotnet.invokeMethodAsync("OnKey", key, mod, e.shiftKey, columns());
   };
 
   s.onDragStart = e => {
@@ -103,7 +116,13 @@ export function attach(root, dotnet) {
     if (files.length) upload(files, "", "");
   };
 
+  s.onDown = e => lassoDown(e);
+  s.onGrip = e => gripDown(e);
   document.addEventListener("keydown", s.onKey);
+  root.addEventListener("mousedown", s.onGrip, true);
+  root.addEventListener("mousedown", s.onDown);
+  applyWidths();
+  watchGrid();
   root.addEventListener("dragenter", s.onDragEnterCap, true);
   root.addEventListener("dragstart", s.onDragStart);
   root.addEventListener("dragend", s.onDragEnd);
@@ -118,6 +137,10 @@ export function attach(root, dotnet) {
 export function detach() {
   if (!s) return;
   document.removeEventListener("keydown", s.onKey);
+  s.root.removeEventListener("mousedown", s.onGrip, true);
+  s.root.removeEventListener("mousedown", s.onDown);
+  s.gridObs?.disconnect();
+  endLasso(false);
   s.root.removeEventListener("dragenter", s.onDragEnterCap, true);
   s.root.removeEventListener("dragstart", s.onDragStart);
   s.root.removeEventListener("dragend", s.onDragEnd);
@@ -140,9 +163,31 @@ export function focusSearch() {
   if (box) { box.focus(); box.select(); }
 }
 
-export function reveal() {
-  const el = s?.root.querySelector(".fx-item.is-focus");
-  if (el) el.scrollIntoView({ block: "nearest" });
+/** Scrolls line `index` of the (virtualised) list into view; in icon view a line holds `cols` tiles. */
+export function revealIndex(index, cols) {
+  const box = s?.root.querySelector("[data-fx-content]");
+  const rows = box?.querySelector("[data-fx-rows]");
+  if (!box || !rows) return;
+  const grid = rows.hasAttribute("data-fx-grid");
+  const h = grid ? 128 : 32;
+  const line = grid ? Math.floor(index / Math.max(1, cols)) : index;
+  const top = rows.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + line * h;
+  const head = grid ? 0 : (box.querySelector(".fx-head")?.offsetHeight || 0);
+  if (top - head < box.scrollTop) box.scrollTop = top - head;
+  else if (top + h > box.scrollTop + box.clientHeight) box.scrollTop = top + h - box.clientHeight;
+}
+
+/** The focused control's box [left, top, right, bottom]: menus opened from the keyboard sit under it. */
+export function activeRect() {
+  const r = (document.activeElement || document.body).getBoundingClientRect();
+  return [r.left, r.top, r.right, r.bottom];
+}
+
+/** A site's status dot in the sidebar, for its popover. */
+export function statusRect(site) {
+  const el = s?.root.querySelector(`[data-stat="${CSS.escape(site)}"]`);
+  const r = el ? el.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0 };
+  return [r.left, r.top, r.right, r.bottom];
 }
 
 export function cancelUpload() {
@@ -180,6 +225,131 @@ export function zoomPreview(key) {
   wait();
 }
 
+// ── Lasso (U-5) ─────────────────────────────────────────────────────────────────────────────
+// Starts on empty space, or on a list row away from its icon and name (those start a drag, like Finder).
+// List rows are 32 px lines, so the covered lines are worked out from the rectangle alone: rows scrolled
+// out of the DOM by virtualisation are still picked. Icon view checks the tiles on screen.
+
+function lassoDown(e) {
+  if (!s || e.button !== 0 || isMobileNow()) return;
+  const box = e.target.closest?.("[data-fx-content]");
+  if (!box || !s.root.contains(box)) return;
+  if (e.target.closest("button, a, input, textarea, select, .fx-head, .fx-empty, .p62-group, iframe")) return;
+  const grid = !!box.querySelector("[data-fx-grid]");
+  const item = e.target.closest("[data-fx-item]");
+  if (item && (grid || e.target.closest(".fx-icon, .fx-name"))) return;
+  e.preventDefault();   // no native drag or text selection from here
+  const b = box.getBoundingClientRect();
+  s.lasso = { box, grid, x0: e.clientX - b.left + box.scrollLeft, y0: e.clientY - b.top + box.scrollTop, cx: e.clientX, cy: e.clientY,
+    add: e.ctrlKey || e.metaKey || e.shiftKey, started: false, el: null, last: "", raf: 0 };
+  s.onLassoMove = ev => { if (s?.lasso) { s.lasso.cx = ev.clientX; s.lasso.cy = ev.clientY; lassoStep(); } };
+  s.onLassoUp = () => endLasso(true);
+  window.addEventListener("mousemove", s.onLassoMove);
+  window.addEventListener("mouseup", s.onLassoUp);
+}
+
+function lassoStep() {
+  const L = s.lasso;
+  const b = L.box.getBoundingClientRect();
+  const x = L.cx - b.left + L.box.scrollLeft, y = L.cy - b.top + L.box.scrollTop;
+  if (!L.started) {
+    if (Math.abs(x - L.x0) < 4 && Math.abs(y - L.y0) < 4) return;
+    L.started = true;
+    L.el = document.createElement("div");
+    L.el.className = "p62-lasso";
+    L.box.appendChild(L.el);
+    s.dotnet.invokeMethodAsync("OnLassoStart", L.add);
+  }
+  const left = Math.min(x, L.x0), top = Math.min(y, L.y0), w = Math.abs(x - L.x0), h = Math.abs(y - L.y0);
+  Object.assign(L.el.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
+  // Near the top or bottom edge the list scrolls on its own while the button is held.
+  const edge = L.cy < b.top + 28 ? -12 : L.cy > b.bottom - 28 ? 12 : 0;
+  if (edge && !L.raf) L.raf = requestAnimationFrame(() => { if (!s?.lasso) return; s.lasso.raf = 0; s.lasso.box.scrollTop += edge; lassoStep(); });
+  let sig, args;
+  if (!L.grid) {
+    const rows = L.box.querySelector("[data-fx-rows]");
+    if (!rows) return;
+    const r0 = rows.getBoundingClientRect().top - b.top + L.box.scrollTop;
+    const from = Math.max(0, Math.floor((top - r0) / 32)), to = Math.floor((top + h - r0) / 32);
+    args = [from, top + h < r0 ? -1 : to, null];
+  } else {
+    const hit = [];
+    for (const t of L.box.querySelectorAll("[data-fx-idx]")) {
+      const r = t.getBoundingClientRect();
+      const tl = r.left - b.left + L.box.scrollLeft, tt = r.top - b.top + L.box.scrollTop;
+      if (tl < left + w && tl + r.width > left && tt < top + h && tt + r.height > top) hit.push(+t.dataset.fxIdx);
+    }
+    args = [0, -1, hit];
+  }
+  sig = JSON.stringify(args);
+  if (sig !== L.last) { L.last = sig; s.dotnet.invokeMethodAsync("OnLasso", ...args); }
+}
+
+function endLasso(fire) {
+  if (!s?.lasso) return;
+  const L = s.lasso;
+  s.lasso = null;
+  window.removeEventListener("mousemove", s.onLassoMove);
+  window.removeEventListener("mouseup", s.onLassoUp);
+  if (L.raf) cancelAnimationFrame(L.raf);
+  L.el?.remove();
+  if (!fire || !L.started) return;
+  // The click that ends the drag must not also select (or clear) a row.
+  const eat = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  window.addEventListener("click", eat, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
+  s.dotnet.invokeMethodAsync("OnLassoEnd", false);
+}
+
+const isMobileNow = () => !!window.ipop?.mobile?.isMobile?.() || window.matchMedia("(pointer: coarse)").matches;
+
+// ── Column widths (U-3), remembered in this browser ───────────────────────────────────────────
+
+const WIDTHS = "ipop.files.widths";
+function savedWidths() { try { return JSON.parse(localStorage.getItem(WIDTHS) || "{}") || {}; } catch { return {}; } }
+function applyWidths() {
+  if (!s) return;
+  const w = savedWidths();
+  for (const k of ["where", "date", "size", "kind", "owner", "created"]) {
+    if (w[k]) s.root.style.setProperty("--w-" + k, w[k] + "px"); else s.root.style.removeProperty("--w-" + k);
+  }
+}
+export function resetWidths() { localStorage.removeItem(WIDTHS); applyWidths(); }
+
+function gripDown(e) {
+  const grip = e.target.closest?.(".fx-grip");
+  if (!grip || e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  const col = grip.dataset.grip, cell = grip.parentElement;
+  const x0 = e.clientX, w0 = cell.getBoundingClientRect().width;
+  // Columns right of Name grow to the left: dragging the grip left widens the column.
+  const move = ev => { const w = Math.round(Math.min(480, Math.max(56, w0 + (x0 - ev.clientX)))); s?.root.style.setProperty("--w-" + col, w + "px"); };
+  const up = ev => {
+    window.removeEventListener("mousemove", move, true); window.removeEventListener("mouseup", up, true);
+    const v = parseInt(s?.root.style.getPropertyValue("--w-" + col) || "0", 10);
+    if (v) { const all = savedWidths(); all[col] = v; localStorage.setItem(WIDTHS, JSON.stringify(all)); }
+    const eat = c => { c.stopPropagation(); c.preventDefault(); };
+    window.addEventListener("click", eat, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", eat, { capture: true }), 0);
+  };
+  window.addEventListener("mousemove", move, true); window.addEventListener("mouseup", up, true);
+}
+
+// Icon view is virtualised by line: the page needs to know how many tiles fit across.
+function watchGrid() {
+  if (!("ResizeObserver" in window)) return;
+  const report = () => {
+    const box = s?.root.querySelector("[data-fx-content]");
+    if (!box) return;
+    const n = Math.max(1, Math.floor((box.clientWidth - 16) / 116));
+    if (n !== s.cols) { s.cols = n; s.dotnet.invokeMethodAsync("SetGridCols", n); }
+  };
+  s.gridObs = new ResizeObserver(report);
+  const box = s.root.querySelector(".fx-body") || s.root;
+  s.gridObs.observe(box);
+  report();
+}
+
 function clearDrop() {
   if (s?.dragOver) s.dragOver.classList.remove("fx-drop");
   if (s) s.dragOver = null;
@@ -187,12 +357,7 @@ function clearDrop() {
 
 // Grid columns, so ArrowUp/Down can move a whole row in grid view.
 function columns() {
-  const items = s?.root.querySelectorAll(".fx-grid .fx-item");
-  if (!items || items.length < 2) return 1;
-  const top = items[0].offsetTop;
-  let n = 0;
-  for (const it of items) { if (it.offsetTop !== top) break; n++; }
-  return Math.max(1, n);
+  return s?.cols || 1;
 }
 
 // Sequential XHR uploads (fetch has no upload progress). The page hands out the endpoint and a
