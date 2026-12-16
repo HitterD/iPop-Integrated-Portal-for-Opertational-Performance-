@@ -363,6 +363,7 @@ public static partial class CalendarEndpoints
         var ev = await db.CalendarEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (ev is null) return (SaveResult.NotFound, null, []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, null, []);
+        if (ev.Source is not null) return (SaveResult.External, null, []);   // mirrored: details come from the other system
         var (r, title, start, end) = Normalize(req);
         if (r != SaveResult.Ok) return (r, null, []);
         if (CheckKind(req) is var kr && kr != SaveResult.Ok) return (kr, null, []);
@@ -444,6 +445,7 @@ public static partial class CalendarEndpoints
         var ev = await db.CalendarEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (ev is null) return (SaveResult.NotFound, "", []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, "", []);
+        if (ev.Source is not null) return (SaveResult.External, "", []);
         IReadOnlyList<Guid> attendees = [];
         if (ev.MeetingId is { } meetingId)
         {
