@@ -90,8 +90,13 @@
   .ph-row.is-static .ph-row-sub { white-space: normal; font-size: 14px; }
   .ph-row.is-static .cas-ico { background: transparent; color: var(--ph-ink-3); border: 1px dashed var(--ph-hair); }
 
-  /* Toasts ("Switched to …" + Undo): above the call screen (1150 < 1200 hid them) and above the control bar. */
-  body:has(.callx-window.m-call-full) .toast-host { z-index: 1250; width: auto !important; bottom: calc(var(--m-safe-b) + 120px) !important; left: max(10px, var(--m-safe-l)) !important; right: max(10px, var(--m-safe-r)) !important; }
+  /* Toasts ("Switched to …" + Undo): above the call screen (1150 < 1200 hid them), pinned just under its header
+     (56 px tall, below the status-bar inset) so they never sit on the controls; they slide down from the header. */
+  body:has(.callx-window.m-call-full) .toast-host { z-index: 1250; width: auto !important; top: calc(var(--m-safe-t) + 60px) !important; bottom: auto !important; left: max(10px, var(--m-safe-l)) !important; right: max(10px, var(--m-safe-r)) !important; }
+  body:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden)) .toast-host .toast { animation: call-toast-in .3s var(--ph-ease, ease-out) both; }
+  body:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden)) .toast-host .toast.exiting { animation: call-toast-out .22s ease-in both; }
+  @keyframes call-toast-in { from { transform: translateY(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes call-toast-out { to { transform: translateY(-24px); opacity: 0; } }
 
   /* Meeting dock: Audio joins Mic, Camera, Share, Chat, Leave = 6 equal columns. (Record / People / Flip already
      live in the Participants sheet on phones, MeetingRoomOverlay.razor.) */
@@ -108,7 +113,7 @@
   .mr-meet .callx-audio-sheet .ph-row-chk, .mr-meet .callx-audio-sheet .ph-row-chk svg { color: var(--ph-green); stroke-width: 2.6; }
   .mr-meet .callx-audio-sheet .ph-row { color: var(--ph-ink); }
   .mr-meet .mr-audio i.callx-audio-chev { right: -2px; bottom: -2px; background: #fff; color: #1d1d1f; box-shadow: 0 0 0 2px rgba(44, 44, 46, .9); }
-  body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1250; width: auto !important; bottom: calc(var(--m-safe-b) + 112px) !important; }
+  body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1250; width: auto !important; top: calc(var(--m-safe-t) + 60px) !important; bottom: auto !important; left: max(10px, var(--m-safe-l)) !important; right: max(10px, var(--m-safe-r)) !important; }
 }
 
 /* ---------- Phone, landscape (the repo's breakpoint) ---------- */
@@ -134,7 +139,7 @@
   .callx-audio-sheet .ph-sheet-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px; align-content: start; }
   .callx-audio-sheet .ph-sec { padding-left: 16px; }
   .callx-audio-sheet .ph-note { grid-column: 1 / -1; padding-left: 16px; }
-  body:has(.callx-window.m-call-full) .toast-host { bottom: calc(var(--m-safe-b) + 10px) !important; right: calc(var(--m-safe-r) + 84px) !important; }
+  body:has(.callx-window.m-call-full) .toast-host { right: calc(var(--m-safe-r) + 84px) !important; }
 
   /* Meeting: the dock becomes a right rail (video needs the width, not the height). */
   .mr-meet .mr-dock {
@@ -145,7 +150,7 @@
   .mr-meet .mr-ci { width: 48px; height: 48px; }
   .mr-meet #mr-stage.mr-stage { top: calc(var(--m-safe-t) + 56px); bottom: calc(10px + var(--m-safe-b)); right: calc(80px + var(--m-safe-r)); }
   .m-meet-top { right: calc(76px + var(--m-safe-r)); }
-  body:has(.mr-meet:not(.mr-hidden)) .toast-host { bottom: calc(var(--m-safe-b) + 10px) !important; right: calc(var(--m-safe-r) + 76px) !important; }
+  body:has(.mr-meet:not(.mr-hidden)) .toast-host { right: calc(var(--m-safe-r) + 76px) !important; }
 }
 
 /* ---------- Ringing screen in landscape: it was a portrait stack, so Accept / Decline fell below a 390 px tall screen ---------- */
