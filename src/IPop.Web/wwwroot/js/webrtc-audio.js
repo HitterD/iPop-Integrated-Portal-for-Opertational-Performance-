@@ -21,7 +21,12 @@
 
     // Which microphone/speaker the call uses lives in call-devices.js (shared with group calls and
     // Meeting Rooms); this file only applies it.
-    const devices = () => window.ipopCallDevices;
+    // If call-devices.js failed to load the call still works, on the system default devices.
+    const NO_DEVICES = {
+        reset() { }, attach() { }, detach() { }, selected: () => ({ input: null, output: null }),
+        outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+    };
+    const devices = () => window.ipopCallDevices || NO_DEVICES;
     const pipe = {
         input: async id => (await switchInput(id)).ok,
         output: id => switchOutput(id),

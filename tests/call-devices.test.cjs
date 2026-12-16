@@ -125,3 +125,46 @@ test('hot-swap: nothing changes for an unrelated devicechange or when no call is
   assert.deepEqual(plain(h.told), []);
   assert.deepEqual(plain(p.calls), []);
 });
+
+test('hang-up in the middle of a swap: no selection change, no "Switched to" toast', async () => {
+  const h = harness(base);
+  let release;
+  const p = h.pipe();
+  p.output = async id => { p.calls.push(['output', id]); await new Promise(r => { release = r; }); return true; };   // slow device switch
+  h.api.attach(p);
+  await sleep(50);
+  const plugged = [...base, dev('audioinput', 'bt-in', 'BT Headset'), dev('audiooutput', 'bt-out', 'BT Headset')];
+  const swapping = h.plug(plugged);
+  await sleep(450);                        // swap is now waiting on the speaker switch
+  h.api.detach(p, false);                  // the call ends
+  release();
+  await swapping; await sleep(100);
+  assert.deepEqual(plain(h.api.selected()), { input: null, output: null });
+  assert.deepEqual(plain(h.told), []);
+  assert.deepEqual(plain(p.calls), [['output', 'bt-out']]);   // never went on to the mic
+});
+
+test('hang-up while a manual pick is in flight does not leak into the next call', async () => {
+  const h = harness(base);
+  let release;
+  const p = h.pipe();
+  p.input = async () => { await new Promise(r => { release = r; }); return true; };
+  h.api.attach(p);
+  const pick = h.api.setInput('usb');
+  await sleep(10);
+  h.api.detach(p, false);
+  release();
+  assert.equal(await pick, false);
+  assert.equal(h.api.selected().input, null);
+});
+
+test('a manual pick replaces what Undo would restore', async () => {
+  const h = harness(base);
+  const p = h.pipe(); h.api.attach(p);
+  await sleep(50);
+  await h.plug([...base, dev('audioinput', 'bt-in', 'BT Headset', 'g9')]);
+  assert.equal(h.api.selected().input, 'bt-in');
+  assert.equal(await h.api.setInput('usb'), true);        // the user picks another mic by hand
+  assert.equal(await h.api.undo(), false);                // Undo must not overwrite it
+  assert.equal(h.api.selected().input, 'usb');
+});

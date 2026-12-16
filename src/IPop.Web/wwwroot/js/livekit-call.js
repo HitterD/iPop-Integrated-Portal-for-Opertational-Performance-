@@ -11,7 +11,12 @@
     let dotnet = null;
     let audioHost = null;
     // Which microphone/speaker is in use lives in call-devices.js, shared with 1:1 calls and Meeting Rooms.
-    const devices = () => window.ipopCallDevices;
+    // If call-devices.js failed to load the call still works, on the system default devices.
+    const NO_DEVICES = {
+        reset() { }, attach() { }, detach() { }, selected: () => ({ input: null, output: null }),
+        outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
+    };
+    const devices = () => window.ipopCallDevices || NO_DEVICES;
     let reportTimer = null;
     let levelTimer = null;
     let lastReport = '';

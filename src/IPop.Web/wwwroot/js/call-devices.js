@@ -17,6 +17,7 @@
     let known = null;        // { input: Map, output: Map } of the real devices seen last
     let lastSwitch = null;   // the selection an automatic switch replaced, for Undo
     let timer = 0;
+    let epoch = 0;           // bumped when the last call path leaves: work started in an earlier call must not touch the next
     let chain = Promise.resolve();   // enumerate/switch steps run one at a time
 
     const media = () => (typeof navigator !== 'undefined' ? navigator.mediaDevices : null);
@@ -68,17 +69,23 @@
         return ok;
     }
 
+    // A choice made by hand also replaces what Undo would restore. A call that ended while the switch was in
+    // flight leaves the selection alone (it was already reset; the next call starts on the default).
     async function setInput(id) {
         id = id || null;
-        if (!(await each(p => p.input(id)))) return false;
+        const ep = epoch;
+        if (!(await each(p => p.input(id))) || ep !== epoch) return false;
         sel.input = id;
+        lastSwitch = null;
         return true;
     }
 
     async function setOutput(id) {
         id = id || null;
-        if (!(await each(p => p.output(id)))) return false;
+        const ep = epoch;
+        if (!(await each(p => p.output(id))) || ep !== epoch) return false;
         sel.output = id;
+        lastSwitch = null;
         return true;
     }
 
@@ -101,6 +108,7 @@
     function detach(pipe, keep) {
         pipes.delete(pipe);
         if (pipes.size) return;
+        epoch++;
         known = null;
         if (window.ipopWakeLock) window.ipopWakeLock.set(false);
         if (!keep) reset();
@@ -125,7 +133,10 @@
     /// was using disappeared: fall back to the default. The call itself is never interrupted.
     async function swap() {
         if (!pipes.size) return;
+        const ep = epoch;
+        const live = () => pipes.size > 0 && ep === epoch;   // the call can end during any await below
         const all = await enumerate();
+        if (!live()) return;
         const now = realDevices(all);
         const before = known;
         known = now;
@@ -152,8 +163,9 @@
         };
         let label = '';
         if (nextOut !== undefined && await setOutput(nextOut)) label = named('output', nextOut, 'the default speaker');
+        if (!live()) return;
         if (nextIn !== undefined && await setInput(nextIn)) label = named('input', nextIn, 'the default microphone');
-        if (!label) return;
+        if (!label || !live()) return;
         lastSwitch = fellBack ? null : prev;
         tell(`Switched to ${label}`, !fellBack);
     }
