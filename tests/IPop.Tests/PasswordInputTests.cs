@@ -3,6 +3,7 @@ using IPop.Web.Components;
 using IPop.Web.Pages;
 using IPop.Web.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.JSInterop;
 using Xunit;
 
 namespace IPop.Tests;
@@ -101,6 +102,35 @@ public class PasswordInputTests
         Assert.Equal("1234", committed);
         Assert.Equal("text", cut.Find("input").GetAttribute("type"));
         Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "ipopPw.restore");
+    }
+
+    [Fact]
+    public void The_eye_still_flips_when_password_field_js_did_not_load()
+    {
+        // Strict mode: the caret helper is missing, so its calls throw. Flipping the type must not depend on it.
+        using var ctx = new BunitContext();
+        ctx.JSInterop.SetupVoid("ipop.icons", _ => true).SetVoidResult();
+        ctx.JSInterop.Setup<PasswordInput.Snap?>("ipopPw.snap", _ => true).SetException(new JSException("Could not find 'ipopPw'"));
+        ctx.JSInterop.SetupVoid("ipopPw.restore", _ => true).SetException(new JSException("Could not find 'ipopPw'"));
+        var cut = ctx.Render<PasswordInput>(p => p.AddUnmatched("id", "pw"));
+        cut.Find("button.pw-eye").Click();
+        Assert.Equal("text", cut.Find("#pw").GetAttribute("type"));
+        cut.Find("button.pw-eye").Click();
+        Assert.Equal("password", cut.Find("#pw").GetAttribute("type"));
+    }
+
+    [Fact]
+    public void Without_the_helper_a_commit_on_change_page_still_gets_the_typed_value()
+    {
+        using var ctx = new BunitContext();
+        ctx.JSInterop.SetupVoid("ipop.icons", _ => true).SetVoidResult();
+        ctx.JSInterop.Setup<PasswordInput.Snap?>("ipopPw.snap", _ => true).SetException(new JSException("Could not find 'ipopPw'"));
+        ctx.JSInterop.Setup<string?>("Reflect.get", _ => true).SetResult("1234");   // plain DOM fallback: input.value
+        string? committed = null;
+        var cut = ctx.Render<PasswordInput>(p => p.Add(x => x.CommitOnChange, true).Add(x => x.ValueChanged, v => committed = v));
+        cut.Find("button.pw-eye").Click();
+        Assert.Equal("1234", committed);
+        Assert.Equal("text", cut.Find("input").GetAttribute("type"));
     }
 
     [Fact]
