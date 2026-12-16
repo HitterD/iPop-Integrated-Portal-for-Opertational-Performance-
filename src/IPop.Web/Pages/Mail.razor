@@ -472,7 +472,7 @@
                                     </div>
                                 }
                             </span>
-                            @if (detail.ThreadCount > 1 || threadCountShown > 1) { <span class="mlx-tcount">· @(Math.Max(detail.ThreadCount, threadCountShown)) messages</span> }
+                            @if (ThreadShown > 1) { <span class="mlx-tcount">· @ThreadShown messages</span> }
                         </span>
                     </div>
 
@@ -754,19 +754,6 @@
     [CascadingParameter] public MainLayout Layout { get; set; } = default!;
 
     // ── Outlook layout (mockup mail-layout-outlook.html v3) ──
-
-    /// The newest message of the open conversation (top of the thread): what the toolbar and slim header act on.
-    private MailDetail? threadNewest;
-    private int threadCountShown;
-    private MailDetail ActionTarget => threadNewest is { } n && detail is not null && SameThread(n, detail) ? n : detail!;
-    private static bool SameThread(MailDetail a, MailDetail b) => (a.ThreadRootId ?? a.Id) == (b.ThreadRootId ?? b.Id);
-
-    private Task OnThreadNewest(MailDetail n)
-    {
-        threadNewest = n;
-        StateHasChanged();
-        return Task.CompletedTask;
-    }
 
     private string RailTitle(MailFolder f, int badge) => badge > 0 ? $"{FolderLabel(f)} · {badge}" : FolderLabel(f);
 
@@ -1295,7 +1282,7 @@
         var changed = selectedMail != id;
         selectedMail = id;
         moreMenuOpen = false; labelMenuOpen = false;
-        if (changed) { threadNewest = null; threadCountShown = 0; scrollReaderTop = true; }
+        if (changed) { threadNewest = null; scrollReaderTop = true; }
         var fetched = await MailSvc.GetAsync(id);
         // A slower response for a previously clicked mail must not fill the pane.
         if (id != selectedMail) return;
@@ -1421,7 +1408,7 @@
     private void BackToList()
     {
         selectedMail = null; detail = null; moreMenuOpen = false; labelMenuOpen = false;
-        threadNewest = null; threadCountShown = 0;
+        threadNewest = null;
         // Phone: drop the reader's history entry (no-op on desktop / when Back already popped it).
         if (!composerOpen) _ = JS.InvokeVoidAsync("ipop.mobile.popDetail").AsTask().ContinueWith(_ => { });
     }

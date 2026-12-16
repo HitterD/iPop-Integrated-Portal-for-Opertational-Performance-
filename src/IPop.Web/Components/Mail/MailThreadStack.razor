@@ -10,11 +10,12 @@
 
 @*
     The reading pane's conversation (mockup docs/mockups/mail-layout-outlook.html v3):
-      • the NEWEST message on top, fully expanded: one sender line (avatar, name, email on hover, date, ↩ ⋯) and one
+      • the SELECTED message on top (the one picked in the list; the newest right after the reader's own reply), fully expanded: one sender line (avatar, name, email on hover, date, ↩ ⋯) and one
         recipients line ("To you, … · Cc … +N · Details ⌄ · ✓✓ Read by X of Y");
       • directly under it the quick reply: a 40 px "Reply to X…" box that expands inline (emoji, attach, Send,
         Open full editor, Reply / Reply all switch; Esc collapses);
       • "Earlier · N messages", then older messages as one-line rows down to the oldest; a click expands one in place.
+      Replies that came after the selected message are left out entirely (MailThreadWindow): nothing marks them read.
     A standalone mail renders through the same path (a stack of one). There is no button row under a message: Reply,
     Reply all and Forward live in the pane toolbar and in each message's ⋯ menu; ↩ answers that very message.
 
@@ -135,7 +136,7 @@
 
         if (isNewest && CanReply)
         {
-            <MailQuickReply @ref="quick" Newest="Newest" Detail="Detail" MyNik="@MyNik" Send="QuickSend" OnOpenFull="OnOpenFull" OnModeChanged="OnQuickMode" />
+            <MailQuickReply @ref="quick" @key="@("quick-reply")" Newest="Newest" Detail="Detail" MyNik="@MyNik" Send="QuickSend" OnOpenFull="OnOpenFull" OnModeChanged="OnQuickMode" />
         }
     }
 
@@ -143,7 +144,7 @@
     {
         <button type="button" class="thr-older comp-btn" disabled="@loadingOlder" @onclick="LoadOlderAsync">
             <i data-lucide="history"></i>
-            @(loadingOlder ? "Loading…" : $"Load older messages ({totalCount - stack.Count})")
+            @(loadingOlder ? "Loading…" : $"Load older messages ({totalCount - hidden - stack.Count})")
         </button>
     }
 </div>
@@ -184,14 +185,18 @@
     private int pagesLoaded;
     private int totalCount;
     private bool loadingOlder;
-    private Guid? scrollTo;
     private Guid? menuFor;
     private Guid? reportedNewest;
 
-    private bool HasOlder => threadKey != Guid.Empty && stack.Count < totalCount;
-    private int EarlierCount => Math.Max(totalCount, stack.Count) - 1;
+    private int hidden;   // newer replies left out of the stack (see MailThreadWindow)
 
-    /// The newest message (top of the stack) when its body is loaded, else the opened one.
+    private bool HasOlder => threadKey != Guid.Empty && stack.Count + hidden < totalCount;
+    private int EarlierCount => ShownCount - 1;
+
+    /// How many messages the pane covers: the selected one and everything before it (the header's "N messages").
+    public int ShownCount => Math.Max(totalCount - hidden, stack.Count);
+
+    /// The top of the stack (the selected message) when its body is loaded, else the opened one.
     public MailDetail Newest => stack.Count > 0 && Body(stack[0].Id) is { } n ? n : Detail;
 
     private Guid paneFor;
@@ -220,9 +225,9 @@
         menuFor = null;
         reportedNewest = null;
         threadKey = Guid.Empty;
+        hidden = 0;
         pagesLoaded = 0;
         totalCount = 0;
-        scrollTo = null;
         // Show the opened mail at once; the thread fills in around it.
         stack = [SelfAsSummary()];
 
@@ -241,23 +246,17 @@
             totalCount = page?.TotalCount ?? stack.Count;
 
             // The opened message may be older than the newest page: page back until it is in the stack.
-            while (!expandLatest && stack.Count < totalCount && stack.All(x => x.Id != openedId) && pagesLoaded < MaxAutoPages)
+            while (stack.Count < totalCount && stack.All(x => x.Id != openedId) && pagesLoaded < MaxAutoPages)
             {
                 if (!await FetchNextPageAsync(openedId)) return;
             }
+            // The pane follows the selected message: replies newer than it are not shown (after the reader's own reply: only his).
+            (stack, hidden) = MailThreadWindow.From(stack, openedId, keepMine: expandLatest, MyNik);
         }
-        totalCount = Math.Max(totalCount, stack.Count);
+        totalCount = Math.Max(totalCount, stack.Count + hidden);
 
-        // Newest on top, always open. A conversation opened from the list (its root) reads from the newest; a link to a
-        // specific older reply (notification, search) opens that one in place and brings it into view.
-        var newest = stack[0];
-        if (Body(newest.Id) is null) _ = FetchBodyAsync(newest.Id);
-        var openedIsRoot = Detail.ThreadRootId is null && Detail.InReplyToId is null;
-        if (!expandLatest && !openedIsRoot && newest.Id != Detail.Id && stack.Any(x => x.Id == Detail.Id))
-        {
-            expanded.Add(Detail.Id);
-            scrollTo = Detail.Id;
-        }
+        var top = stack[0];   // the selected message, always open
+        if (Body(top.Id) is null) _ = FetchBodyAsync(top.Id);
 
         await ReportNewestAsync();
         await Icons();
@@ -273,11 +272,6 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (scrollTo is { } id)
-        {
-            scrollTo = null;
-            await JS.InvokeAsync<bool>("ipop.scrollIntoView", $".thr-msg[data-thr-id=\"{id}\"]");
-        }
         if (firstRender || Newest.Id != paneFor) { paneFor = Newest.Id; await BindPaneAsync(); }
         // Pasted images stored on the NAS are fetched with the token (see ipop.mailImages).
         if (HasStoredImages(Detail) || bodies.Values.Any(HasStoredImages))
@@ -299,7 +293,7 @@
         var seen = stack.Select(x => x.Id).ToHashSet();
         stack.AddRange(items.Where(x => seen.Add(x.Id)));
         // An empty page means the count moved under us: stop offering more.
-        if (items.Count == 0) totalCount = stack.Count;
+        if (items.Count == 0) totalCount = stack.Count + hidden;
         return true;
     }
 
