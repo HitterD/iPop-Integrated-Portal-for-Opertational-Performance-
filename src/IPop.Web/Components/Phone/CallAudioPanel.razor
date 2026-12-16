@@ -55,7 +55,7 @@
     else
     {
         <div class="callx-audio-scrim" @onclick="Close"></div>
-        <div class="callx-audio-pop @(Meeting ? "mr-audio-pop" : "")" role="dialog" aria-label="Audio">
+        <div id="call-audio-pop" tabindex="-1" class="callx-audio-pop @(Meeting ? "mr-audio-pop" : "")" role="dialog" aria-label="Audio">
             <div class="cap-sec">Speaker</div>
             <div role="radiogroup" aria-label="Speaker">
                 @foreach (var r in speakers)
@@ -93,6 +93,10 @@
     private AudioPanel? view;
     private int seenVersion = -1;
     private bool wasOpen;
+    private bool focusPending;
+
+    /// The Audio button (CallAudioButton) this panel hands focus back to when it closes.
+    public static string ButtonId(bool meeting) => meeting ? "mr-audio-btn" : "call-audio-btn";
 
     /// iPhone: the one row that is NOT a button. iOS decides where call sound plays; the user changes it from Control Center.
     /// Other browsers without setSinkId play on the system default speaker.
@@ -119,7 +123,9 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Open && !wasOpen) await Load();
+        if (Open && !wasOpen) { await Load(); focusPending = !Phone.IsPhone; }
+        // Keyboard users: the dropdown takes focus when it opens and gives it back to the Audio button when it closes.
+        else if (!Open && wasOpen && !Phone.IsPhone) _ = FocusAsync(ButtonId(Meeting));
         wasOpen = Open;
     }
 
@@ -155,9 +161,16 @@
         CallSvc.OnDevicesChanged();
     }
 
+    private async Task FocusAsync(string id)
+    {
+        try { await JS.InvokeVoidAsync("ipop.focusById", id); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!Open) return;
+        if (focusPending && view is not null) { focusPending = false; await FocusAsync("call-audio-pop"); }
         try { await JS.InvokeVoidAsync("ipop.icons"); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }

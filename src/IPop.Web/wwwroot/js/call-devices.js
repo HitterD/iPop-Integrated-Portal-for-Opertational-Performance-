@@ -36,7 +36,6 @@
     const route = () => (window.ipopAudioRoute && window.ipopAudioRoute.supported() ? window.ipopAudioRoute : null);
     const isIos = () => typeof navigator !== 'undefined'
         && (/iP(hone|ad|od)/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-    const external = type => type === 'bluetooth' || type === 'headset';
 
     function stored() {
         try { const v = JSON.parse(localStorage.getItem(STORE) || 'null'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
@@ -167,16 +166,8 @@
         if (want.input && sel.input === null && !touched.input && known && known.input.has(want.input)) await applyInput(want.input);
         if (alive() && want.output && sel.output === null && !touched.output && outputSupported() && known && known.output.has(want.output)) await applyOutput(want.output);
         const r = route();
-        if (r && want.route) setTimeout(() => { if (alive()) restoreRoute(r, want.route); }, 800);   // after the app's own call-start routing
-    }
-
-    function restoreRoute(r, type) {
-        if (touched.route) return;
-        const list = r.list() || [];
-        const target = list.find(x => x.type === type), now = list.find(x => x.active);
-        if (!target || target.active) return;
-        if (!external(type) && now && external(now.type)) return;   // the phone chose a headset: keep it
-        if (r.set(target.id)) routeSet = true;
+        // after the app's own call-start routing; r.restore never overrides a headset the phone already moved to
+        if (r && want.route) setTimeout(() => { if (alive() && !touched.route && r.restore(want.route)) routeSet = true; }, 800);
     }
 
     // ── Pipes (a call's media is live) ───────────────────────────────────────
@@ -276,12 +267,10 @@
         if (!pipes.size) return;
         if (notifier) notifier.invokeMethodAsync('OnDevicesChanged').catch(() => { });
         if (!before) return;
-        const was = before.find(x => x.active), now = routes.find(x => x.active);
-        const added = routes.find(x => !before.some(b => b.id === x.id));
-        const lost = was && !routes.some(x => x.id === was.id);
-        if (!now || !((added && added.id === now.id) || lost)) return;   // a route picked by hand changes nothing new
-        lastSwitch = lost ? null : { ...(lastSwitch || {}), route: was ? was.id : null };
-        tell(`Switched to ${now.label}`, !lost && !!was);
+        const c = window.ipopAudioRoute.change(before, routes);
+        if (!c) return;   // a route picked by hand changes nothing new
+        lastSwitch = c.canUndo ? { ...(lastSwitch || {}), route: c.wasId } : null;
+        tell(`Switched to ${c.label}`, c.canUndo);
     }
 
     /// Undo on the "Switched to …" toast.

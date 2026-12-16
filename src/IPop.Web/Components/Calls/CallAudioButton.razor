@@ -7,14 +7,14 @@
    js/call-devices.js and never keeps a copy of its own. The menu itself is <CallAudioPanel/>. *@
 @if (Meeting)
 {
-    <button type="button" class="mr-ctl mr-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
+    <button type="button" id="@CallAudioPanel.ButtonId(true)" class="mr-ctl mr-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
             aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label">
         <span class="mr-ci"><i data-lucide="@Icon"></i><i data-lucide="chevron-up" class="callx-audio-chev"></i></span>Audio
     </button>
 }
 else
 {
-    <button type="button" class="callx-ctrl callx-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
+    <button type="button" id="@CallAudioPanel.ButtonId(false)" class="callx-ctrl callx-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
             aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label">
         <span><i data-lucide="@Icon"></i><i data-lucide="chevron-up" class="callx-audio-chev"></i></span>Audio
     </button>

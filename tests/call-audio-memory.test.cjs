@@ -245,3 +245,13 @@ test('call-audio-route.js: feature-detected and tolerant of bad data', () => {
   h2.route.onChange(() => { });
   assert.equal(fanned.length, 1, 'native-app.js\'s own fan-out is used when it exists');
 });
+
+test('native app: one name per route in the menu and the toast ("Speaker", "Earpiece"), whatever the phone calls them', async () => {
+  const app = androidApp([{ id: 'earpiece', type: 'earpiece', label: 'Phone earpiece', active: false }, { id: 'speaker', type: 'speaker', label: 'Phone loudspeaker', active: false }, { id: 'bluetooth:1', type: 'bluetooth', label: 'Buds', active: true }]);
+  const native = {};
+  const h = harness({ devices: base, android: app, native });
+  h.api.attach(h.pipe());
+  h.route.onChange(() => { });
+  native.onAudioRoutesChanged(JSON.stringify([{ id: 'earpiece', type: 'earpiece', label: 'Phone earpiece', active: false }, { id: 'speaker', type: 'speaker', label: 'Phone loudspeaker', active: true }]));
+  assert.deepEqual(plain(h.told.filter(t => t[0] === 'OnDeviceSwitched')), [['OnDeviceSwitched', 'Switched to Speaker', false]]);
+});

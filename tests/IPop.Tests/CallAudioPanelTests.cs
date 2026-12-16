@@ -49,11 +49,11 @@ public class CallAudioPanelTests
             new("bluetooth:1", "bluetooth", "Galaxy Buds2 Pro", false),
         ]);
         var rows = p.SpeakerRows();
-        Assert.Equal(["Earpiece", "Loudspeaker", "Galaxy Buds2 Pro"], rows.Select(r => r.Title));
+        Assert.Equal(["Earpiece", "Speaker", "Galaxy Buds2 Pro"], rows.Select(r => r.Title));
         Assert.Equal(["earpiece", "speaker", "bluetooth:1"], rows.Select(r => r.Value));
         Assert.Equal([null, null, "Bluetooth"], rows.Select(r => r.Sub));
         Assert.Equal("volume-2", p.Icon);
-        Assert.Equal("Loudspeaker", p.Summary);
+        Assert.Equal("Speaker", p.Summary);
         Assert.Equal("phone", new AudioPanel([], [], Routes: [new("earpiece", "earpiece", "e", true)]).Icon);
         Assert.Equal("bluetooth", new AudioPanel([], [], Routes: [new("bluetooth:1", "bluetooth", "b", true)]).Icon);
         Assert.Equal("headphones", new AudioPanel([], [], Routes: [new("headset:1", "headset", "h", true)]).Icon);
@@ -175,9 +175,15 @@ public class CallAudioPanelTests
         Assert.Contains("Remembered on this computer.", cut.Find(".callx-controls .callx-audio-pop").TextContent);
         Assert.Equal(6, cut.FindAll(".callx-audio-pop [role=radio]").Count);
 
+        // keyboard: focus moves into the dropdown when it opens and back to the Audio button when it closes
+        cut.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations["ipop.focusById"], i => (string?)i.Arguments[0] == "call-audio-pop"));
+        Assert.Equal("call-audio-pop", cut.Find(".callx-audio-pop").Id);
+
         cut.Find(".callx-audio-scrim").Click();
         Assert.Empty(cut.FindAll(".callx-audio-pop"));
         Assert.DoesNotContain("has-audio-pop", cut.Find(".callx-window").ClassName);
+        cut.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations["ipop.focusById"], i => (string?)i.Arguments[0] == "call-audio-btn"));
+        Assert.Equal("call-audio-btn", cut.Find(".callx-audio").Id);
     }
 
     [Fact]

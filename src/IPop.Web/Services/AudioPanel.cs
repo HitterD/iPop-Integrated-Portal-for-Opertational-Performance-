@@ -76,7 +76,7 @@ public record AudioPanel(
     private static string RouteTitle(AudioRoute r) => r.Type switch
     {
         "earpiece" => "Earpiece",
-        "speaker" => "Loudspeaker",
+        "speaker" => "Speaker",
         _ => string.IsNullOrWhiteSpace(r.Label) ? (r.Type == "bluetooth" ? "Bluetooth" : "Headset") : r.Label,
     };
 

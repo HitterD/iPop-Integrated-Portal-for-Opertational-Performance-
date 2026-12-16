@@ -47,6 +47,11 @@
         };
     }
 
+    const external = type => type === 'bluetooth' || type === 'headset';
+    /// One name for a route in the menu and in the "Switched to …" toast (the phone's own labels vary).
+    const nameOf = r => r.type === 'earpiece' ? 'Earpiece' : r.type === 'speaker' ? 'Speaker'
+        : r.label || (r.type === 'bluetooth' ? 'Bluetooth' : 'Headset');
+
     window.ipopAudioRoute = {
         supported: () => !!bridge(),
         list() {
@@ -62,6 +67,23 @@
         reset() {
             const b = bridge();
             if (b && typeof b.resetAudioRoute === 'function') { try { b.resetAudioRoute(); } catch { /* ignore */ } }
+        },
+        /// What changed between two route lists, when the phone did it by itself (a device plugged in and selected, or the
+        /// active one pulled out): { label, canUndo, wasId } | null. A route picked by hand adds nothing new, so it is null.
+        change(before, routes) {
+            const was = before.find(x => x.active), now = routes.find(x => x.active);
+            const added = routes.find(x => !before.some(b => b.id === x.id));
+            const lost = !!was && !routes.some(x => x.id === was.id);
+            if (!now || !((added && added.id === now.id) || lost)) return null;
+            return { label: nameOf(now), canUndo: !lost && !!was, wasId: was ? was.id : null };
+        },
+        /// Put a remembered route back, unless it is already active or the phone moved to a headset (that stays).
+        restore(type) {
+            const list = this.list() || [];
+            const target = list.find(x => x.type === type), now = list.find(x => x.active);
+            if (!target || target.active) return false;
+            if (!external(type) && now && external(now.type)) return false;
+            return this.set(target.id);
         },
         onChange(fn) {
             hook();
