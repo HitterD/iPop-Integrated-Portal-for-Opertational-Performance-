@@ -23,24 +23,24 @@
     @if (Message.Type != "system" && Message.Type != "emergency" && !IsEditing && (IsToolsActive || IsMTools || IsKeepTools))
     {
         <div class="msg-hover-actions v6-msg-tools @(IsKeepTools ? "keep" : "")">
-            <button type="button" class="act-btn" title="React" aria-label="React"
+            <button type="button" class="act-btn" data-mi-tip="React" aria-label="React"
                     @onclick="() => OnToggleReactPicker.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                 <svg class="lucide lucide-smile-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11v1a10 10 0 1 1-9-10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/><path d="M16 5h6"/><path d="M19 2v6"/></svg>
             </button>
-            <button type="button" class="act-btn" title="Reply" aria-label="Reply"
+            <button type="button" class="act-btn" data-mi-tip="Reply" aria-label="Reply"
                     @onclick="() => OnStartReply.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                 <svg class="lucide lucide-reply" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
             </button>
             @if (CanPin)
             {
                 <button type="button" class="act-btn @(IsPinned ? "pinned" : "")"
-                        title="@(IsPinned ? "Unpin message" : "Pin message")"
+                        data-mi-tip="@(IsPinned ? "Unpin message" : "Pin message")"
                         aria-label="@(IsPinned ? "Unpin message" : "Pin message")"
                         @onclick="() => OnPin.InvokeAsync(Message.Id)" @onclick:stopPropagation>
                     <svg class="lucide lucide-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
                 </button>
             }
-            <button type="button" class="act-btn" title="More" aria-label="More options"
+            <button type="button" class="act-btn" data-mi-tip="More" aria-label="More options"
                     @onclick="e => OnCtxFromButton.InvokeAsync((Message.Id, e))" @onclick:stopPropagation>
                 <svg class="lucide lucide-ellipsis" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
             </button>
