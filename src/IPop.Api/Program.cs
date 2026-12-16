@@ -668,6 +668,7 @@ app.MapHubResolution();
 app.MapHubPeople();
 app.MapNotificationGateway();
 app.MapPush();
+app.MapAndroidRelease();
 app.MapPresence();
 app.MapDocumentDemo();
 app.MapSettings();

@@ -50,6 +50,7 @@ data:
   Notifier__ReleasesPath: "/data/notifier/releases"
   Notifier__LogPath: "/data/notifier-logs"
   AndroidApp__LatestPath: "/data/android/latest.json"
+  AndroidApp__ReleasePath: "/data/android/release.json"
   # ONLYOFFICE runs in the cluster; the browser reaches it through the same host at /onlyoffice.
   OnlyOffice__ServerUrl: "http://onlyoffice.ipop.svc"
   OnlyOffice__PublicServerUrl: "https://ipop.santos.co.id/onlyoffice"
@@ -106,4 +107,5 @@ data:
   AndroidApp__PackageName: "id.co.santos.ipop"
   AndroidApp__Sha256CertFingerprints__0: "D1:3E:A8:9E:2C:4A:4B:FC:27:F0:EC:47:DC:89:4C:A3:9A:B0:6E:03:E3:D8:5B:33:BE:2B:8F:90:C6:D5:D1:11"
   AndroidApp__ApkPath: "/data/android/ipop.apk"
+  AndroidApp__ReleaseDir: "/data/android"
   Notifier__ReleasesPath: "/data/notifier/releases"
