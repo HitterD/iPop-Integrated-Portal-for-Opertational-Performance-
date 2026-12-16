@@ -68,6 +68,19 @@
   }
   function unwatchDevices() { if (deviceWatch) { deviceWatch(); deviceWatch = null; } }
   const remoteAudio = new Map();
+  // The microphone/speaker choice is shared with Calls (call-devices.js), which also moves the room to a
+  // headset that is plugged in mid-meeting. Missing in the unit-test harness, hence the optional chaining.
+  const devices = () => window.ipopCallDevices;
+  const pipe = {
+    input: async (id) => !room || (await room.switchActiveDevice('audioinput', id || 'default')) !== false,
+    output: async (id) => {
+      if (!room) return true;
+      if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
+      await Promise.all([...remoteAudio.values()].filter(a => a.setSinkId).map(a => a.setSinkId(id || '')));
+      return true;
+    },
+    inputDead: () => { const t = room?.localParticipant.getTrackPublication(LK().Track.Source.Microphone)?.track?.mediaStreamTrack; return !!t && t.readyState === 'ended'; },
+  };
 
   function detachAudio(track) {
     track.detach().forEach(x => { if (x.dataset.mrAudio) { x.srcObject = null; x.remove(); } });
@@ -159,6 +172,7 @@
     await leave();
     const ticket = ++session;
     ref = dotnetRef; opts = o || {};
+    const wantedInput = devices()?.selected().input;
     const L = LK();
     if (!L?.Room) return false;
     room = new L.Room({
@@ -166,7 +180,7 @@
       videoCaptureDefaults: { resolution: L.VideoPresets.h720.resolution },
       publishDefaults: { videoEncoding: L.VideoPresets.h720.encoding, simulcast: true,
         videoSimulcastLayers: [L.VideoPresets.h180, L.VideoPresets.h360] },
-      audioCaptureDefaults: { deviceId: opts.inputDeviceId || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audioCaptureDefaults: { deviceId: wantedInput || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     const current = room;
     const E = L.RoomEvent;
@@ -179,6 +193,8 @@
       .on(E.TrackSubscribed, (track) => {
         if (track.kind === 'audio' && !remoteAudio.has(track)) {
           const a = track.attach(); a.dataset.mrAudio = '1'; remoteAudio.set(track, a);
+          const out = devices()?.selected().output;
+          if (out && a.setSinkId) a.setSinkId(out).catch(() => {});
           document.body.appendChild(a);
           // Explicit play covers both microphone and ScreenShareAudio; autoplay policies still apply.
           a.play()?.catch(() => {});
@@ -247,6 +263,7 @@
     if (ticket !== session || room !== current) return false;
     if (room.metadata) ref.invokeMethodAsync('OnRoomMetadata', room.metadata).catch(() => {});
     watchDevices(ref, () => room === current && ticket === session);
+    devices()?.attach(pipe);
     changed();
     return true;
   }
@@ -265,6 +282,7 @@
     const strip = oldOpts && el(oldOpts.stripId); if (strip) strip.innerHTML = '';
     const stage = oldOpts && el(oldOpts.stageId);
     if (stage) { stage.classList.remove('sharing', 'grid'); const v = stage.querySelector('video.mr-share'); if (v) v.srcObject = null; }
+    devices()?.detach(pipe, false);
     if (disconnect) await r.disconnect().catch(() => {});
     oldRef?.invokeMethodAsync('OnRoomState', 'disconnected').catch(() => {});
   }
