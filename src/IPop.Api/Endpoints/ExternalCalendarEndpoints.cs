@@ -206,7 +206,7 @@ public static class ExternalCalendarEndpoints
     public static async Task<List<AccountDto>> ListAsync(IPopDbContext db, Guid userId, CancellationToken ct)
     {
         var accounts = await db.ExternalCalendarAccounts.AsNoTracking().Where(a => a.UserId == userId)
-            .OrderBy(a => a.Provider).ThenBy(a => a.CreatedAt).ToListAsync(ct);
+            .OrderBy(a => a.Provider == ExternalCalendarProviders.Mdaemon ? 0 : 1).ThenBy(a => a.CreatedAt).ToListAsync(ct);
         var weekFrom = DateTime.UtcNow.Date;
         var weekTo = weekFrom.AddDays(7);
         var ids = accounts.Select(a => a.Id).ToList();

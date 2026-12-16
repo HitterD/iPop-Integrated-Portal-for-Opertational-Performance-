@@ -140,6 +140,8 @@ public static class CalendarLayout
             "voice" => "Voice call",
             "inperson" => "In person",
             "event" when i.Source is "meetings" or "personal" => "Event",
+            // Connected calendars (#110): the subtitle already says "MDaemon · Calendar · Read-only".
+            _ when i.Source.StartsWith("ext-", StringComparison.Ordinal) => "",
             _ => CalendarPage.SourceLabel(i.Source),
         };
         return string.Join(" · ", new[] { kind, i.Subtitle, i.Location }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct());

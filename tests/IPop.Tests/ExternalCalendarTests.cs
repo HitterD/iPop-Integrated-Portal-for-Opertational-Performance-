@@ -491,4 +491,24 @@ public class ExternalCalendarTests
         Assert.Equal("Rapat, besar; " + new string('é', 60), back.Summary);
         Assert.Equal(new DateTime(2026, 12, 17, 2, 0, 0, DateTimeKind.Utc), back.StartUtc);
     }
+    // ── Web: rail rows and agenda line ──
+
+    [Fact]
+    public void Rail_rows_and_agenda_line_for_connected_calendars()
+    {
+        var id = Guid.NewGuid();
+        var rows = IPop.Web.Models.ExternalCalendarText.Rows([
+            new(id, "mdaemon", Email, [new("a", "Calendar", true, 2), new("b", "Shared", false, 0)], true, false, null, DateTime.UtcNow, null),
+            new(Guid.NewGuid(), "google", "me@gmail.com", [new("me", "Personal", true, 0)], true, true, "x", null, DateTime.UtcNow),
+        ]);
+        Assert.Equal(["MDaemon · Calendar", "Google · Personal"], rows.Select(r => r.Label));
+        Assert.Equal($"ext:{id}:Calendar", rows[0].Key);
+        Assert.True(rows[1].Reconnect);
+        Assert.Equal("Synced 3m ago", IPop.Web.Models.ExternalCalendarText.SyncedAgo(DateTime.UtcNow.AddMinutes(-3.2), DateTime.UtcNow));
+
+        var item = new IPop.Web.Pages.Calendar.FeedItem("event:1", "ext-mdaemon", "mdaemon", "Vendor visit", DateTime.UtcNow, DateTime.UtcNow.AddHours(1), false,
+            null, "MDaemon · Calendar · Read-only", Guid.NewGuid(), null, null, false, "Lobby", null, "private", ExtKey: $"ext:{id}:Calendar");
+        Assert.Equal("MDaemon · Calendar · Read-only · Lobby", IPop.Web.Components.Calendar.CalendarLayout.AgendaSub(item));
+        Assert.Equal("M", IPop.Web.Pages.Calendar.ExtLetter(item));
+    }
 }

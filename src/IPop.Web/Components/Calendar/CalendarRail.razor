@@ -119,7 +119,7 @@
             <CalendarMeetingLegend />
             <div class="cal-sources">
                 <div class="cal-rail-title cal-src-head">
-                    <button type="button" class="cal-src-toggle" aria-expanded="@(Host.sourcesOpen ? "true" : "false")" @onclick="Host.CbAsync(Host.ToggleSourcesOpenAsync)"><i data-lucide="@(Host.sourcesOpen ? "chevron-down" : "chevron-right")"></i> Show on my calendar@if (!Host.sourcesOpen && Host.ConnectedNeedsReconnect) { <span class="cal-recon-dot" title="A connected calendar needs reconnecting" aria-label="A connected calendar needs reconnecting"></span> }</button>
+                    <button type="button" class="cal-src-toggle" aria-expanded="@(Host.sourcesOpen ? "true" : "false")" @onclick="Host.CbAsync(Host.ToggleSourcesOpenAsync)"><i data-lucide="@(Host.sourcesOpen ? "chevron-down" : "chevron-right")"></i> <span>Show on my calendar</span>@if (!Host.sourcesOpen && Host.ConnectedNeedsReconnect) { <span class="cal-recon-dot" title="A connected calendar needs reconnecting" aria-label="A connected calendar needs reconnecting"></span> }</button>
                     @if (Host.hidden.Count > 0) { <button type="button" class="cal-src-all" @onclick="Host.CbAsync(Host.ShowAllSourcesAsync)">Show all</button> }
                 </div>
                 @if (Host.sourcesOpen)
