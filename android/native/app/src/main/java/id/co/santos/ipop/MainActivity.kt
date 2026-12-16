@@ -62,6 +62,12 @@ class MainActivity : Activity() {
     }
 
     lateinit var web: WebView
+    private val audioLazy = lazy { AudioRouter(this) }
+    /** Call audio route (earpiece / speaker / Bluetooth / headset), see AudioRouter. */
+    val audio: AudioRouter by audioLazy
+    fun resetAudio() { if (audioLazy.isInitialized()) audio.reset() }
+    /** Activity visible and focused (a permission dialog can only be shown now). */
+    @Volatile var inFront = false
     private lateinit var root: FrameLayout
     private var offline: View? = null
     private val main = Handler(Looper.getMainLooper())
@@ -337,6 +343,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MEDIA) pendingMedia?.let { grantMedia(it); pendingMedia = null }
+        if (requestCode == AudioRouter.REQ_BLUETOOTH) {
+            Perms.markAsked(this, Manifest.permission.BLUETOOTH_CONNECT)
+            audio.onBluetoothPermission()
+        }
     }
 
     // ── offline screen (mockup frame 6) ──
@@ -456,12 +466,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         web.onResume()
+        if (audioLazy.isInitialized()) audio.onForeground()
         // A token refresh may have happened while we were away; register if one is waiting.
         if (Push.hasPendingRegistration(this)) withPageToken { t -> if (t != null) Push.register(this, t) }
     }
 
     override fun onPause() {
+        inFront = false
         web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -475,6 +488,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         netCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) { } }
         if (current?.get() === this) current = null
+        resetAudio()
         root.removeView(web)
         web.destroy()
         super.onDestroy()

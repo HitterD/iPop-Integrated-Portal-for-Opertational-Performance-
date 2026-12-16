@@ -6,6 +6,7 @@
   "use strict";
   const bridge = () => (root.iPopAndroid && typeof root.iPopAndroid.getAppVersion === "function") ? root.iPopAndroid : null;
   let token = null;
+  const audioListeners = new Set();
 
   const N = {
     isNative: () => !!bridge(),
@@ -29,6 +30,17 @@
     setBadge(n) { const b = bridge(); try { b && b.setBadge && b.setBadge(n | 0); } catch { } },
     permissions() { const b = bridge(); try { return b && b.getPermissionState ? JSON.parse(b.getPermissionState()) : null; } catch { return null; } },
     openSettings(kind) { const b = bridge(); try { b && b.openSettings && b.openSettings(String(kind)); } catch { } },
+
+    // Call audio route (native app 2.1.0+): earpiece | speaker | bluetooth | headset. Older apps and browsers: unsupported.
+    supportsAudioRoute: () => !!(bridge() && typeof bridge().getAudioRoutes === "function"),
+    /// [{id, type, label, active}] or null.
+    audioRoutes() { const b = bridge(); try { return b && b.getAudioRoutes ? JSON.parse(b.getAudioRoutes()) : null; } catch { return null; } },
+    /// typeOrId: a route id from audioRoutes() or a bare type. Resolves false when unavailable.
+    setAudioRoute(typeOrId) { const b = bridge(); try { return !!(b && b.setAudioRoute && b.setAudioRoute(String(typeOrId))); } catch { return false; } },
+    resetAudioRoute() { const b = bridge(); try { b && b.resetAudioRoute && b.resetAudioRoute(); } catch { } },
+    /// Called by the app when a device is plugged / unplugged or the route changes; fn(routes). Returns an unsubscribe function.
+    onAudioRoutes(fn) { audioListeners.add(fn); return () => audioListeners.delete(fn); },
+    onAudioRoutesChanged(routes) { for (const fn of [...audioListeners]) { try { fn(routes); } catch { } } },
   };
 
   // "Tutup" / "Bisukan" on the native ongoing-call notification arrive as an 'ipop-native' event.

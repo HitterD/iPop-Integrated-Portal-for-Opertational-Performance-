@@ -163,7 +163,7 @@
   "js/meeting-rooms.js": ["20261216-audiodev","395631db3a6b6384"],
   "js/micro.js": ["20261216-tb97-pill","75f271f433bd0a08"],
   "js/mobile.js": ["20261018-fix2","d418ff6174ce5a24"],
-  "js/native-app.js": ["20261020-native","43beb5bc8a1a04ab"],
+  "js/native-app.js": ["20261216-audioroute","b6b908d242e570da"],
   "js/news-compose.js": ["20261004-micro","7104ecd26cdbc40e"],
   "js/news-editor.js": ["20261004-micro","48f858d92ff10b84"],
   "js/news-video.js": ["20261002-sounds","7538251802282e6f"],

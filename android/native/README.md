@@ -1,10 +1,10 @@
-# iPop native Android app (2.0.1)
+# iPop native Android app (2.1.0)
 
 Native Kotlin shell that replaces the TWA. Kotlin owns notifications, calls, ringtone, CA trust and
 updates; every page is the existing Blazor app in an in-app WebView from `https://ipop.santos.co.id`.
 Visual spec: `docs/mockups/android-native-app.html` (frames 1–6).
 
-Package `id.co.santos.ipop`, versionCode 3 (2.0.1), signed with the TWA key, so it installs over the TWA.
+Package `id.co.santos.ipop`, versionCode 4 (2.1.0), signed with the TWA key, so it installs over the TWA.
 The launcher component keeps the TWA's name (`.LauncherActivity`, an alias), so existing home-screen
 icons and the pinned Chat/Mail/Calendar shortcuts keep working.
 
@@ -73,8 +73,26 @@ Exposed only to pages on `https://ipop.santos.co.id` (every method re-checks the
 | `getPermissionState()` | JSON string | `{notifications, fullscreen, battery, mic, camera}` → `granted` \| `denied` \| `default` |
 | `setBadge(n)` | – | no-op (launcher badges follow notifications) |
 | `callStarted(name)` / `callEnded()` | – | "Sedang menelepon" notification with Tutup / Bisukan (mic foreground service when mic is granted, else a plain ongoing notification) |
+| `getAudioRoutes()` | JSON string | 2.1.0. `[{"id","type","label","active"}]`, `type` = `earpiece` \| `speaker` \| `bluetooth` \| `headset` (wired / USB). Only what the phone has now: no earpiece on a tablet, Bluetooth / headset only while connected. `id` is `earpiece`, `speaker` or `bluetooth:<n>` / `headset:<n>` |
+| `setAudioRoute(typeOrId)` | boolean | 2.1.0. Route id from the list, or a bare type (first device of that type). `false` = not available or the OS refused. Puts `AudioManager.mode` in `MODE_IN_COMMUNICATION` on first use |
+| `resetAudioRoute()` | – | 2.1.0. Back to the system route and the previous audio mode. `callEnded()`, `onSignedOut()` and closing the app do this too |
 | `sendTestNotification()` | – | POST /api/push/test with the page token; toast + `ipop-native` event `{action:'test', status}` |
 | `saveBase64(name, mime, b64)` | – | internal: used by the injected download shim |
+
+### Call audio route (2.1.0)
+
+`callStarted(name)` also puts the phone in call mode and switches to Bluetooth, else a wired headset, when one is
+connected (an earpiece / speaker call is left to the system, or to the page via `setAudioRoute`). API 31+ uses
+`getAvailableCommunicationDevices` + `setCommunicationDevice`; API 26–30 uses `setSpeakerphoneOn` and Bluetooth SCO.
+Plugging or unplugging a device (and a route change made by the system) calls
+`window.ipopNative.onAudioRoutesChanged(routes)` with the same array as `getAudioRoutes()`; a newly connected
+Bluetooth / wired device is selected automatically, like a normal phone call. `BLUETOOTH_CONNECT` (Android 12+) is asked
+once, and only when a Bluetooth device is connected during a call.
+
+`native-app.js` wraps it: `ipopNative.supportsAudioRoute()` (false in a browser and on apps older than 2.1.0),
+`audioRoutes()` (array or `null`), `setAudioRoute(typeOrId)` (boolean), `resetAudioRoute()`,
+`onAudioRoutes(fn)` (returns an unsubscribe function). Pure rules live in `AudioRoutes.kt` (no `android.*`), the
+AudioManager side in `AudioRouter.kt`.
 
 Tutup / Bisukan arrive in the page as
 `window.dispatchEvent(new CustomEvent('ipop-native', {detail:{action:'hangup'|'mute'}}))`.

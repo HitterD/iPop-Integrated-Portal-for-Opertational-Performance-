@@ -28,6 +28,7 @@ class Bridge(private val a: MainActivity) {
         if (!allowed()) return
         val bearer = Session.token(a)
         Push.unregister(a, bearer)
+        a.runOnUiThread { a.resetAudio() }
         Session.clear(a)
         ChatStore.clearAll(a)
         a.getSystemService(NotificationManager::class.java).cancelAll()
@@ -46,12 +47,24 @@ class Bridge(private val a: MainActivity) {
 
     @JavascriptInterface fun callStarted(name: String?) {
         if (!allowed()) return
-        a.runOnUiThread { OngoingCallService.start(a, name ?: "") }
+        a.runOnUiThread { OngoingCallService.start(a, name ?: ""); a.audio.begin() }
     }
 
     @JavascriptInterface fun callEnded() {
         if (!allowed()) return
-        a.runOnUiThread { OngoingCallService.stop(a) }
+        a.runOnUiThread { OngoingCallService.stop(a); a.resetAudio() }
+    }
+
+    /** JSON `[{"id","type":"earpiece|speaker|bluetooth|headset","label","active"}]`: where call audio can go now. */
+    @JavascriptInterface fun getAudioRoutes(): String = if (allowed()) a.audio.routesJson() else "[]"
+
+    /** [type] = a route id from getAudioRoutes, or a bare type (`speaker`). false = not available / refused. */
+    @JavascriptInterface fun setAudioRoute(type: String?): Boolean = allowed() && a.audio.set(type.orEmpty())
+
+    /** Call over: give audio back to the system and restore the audio mode (callEnded does this too). */
+    @JavascriptInterface fun resetAudioRoute() {
+        if (!allowed()) return
+        a.runOnUiThread { a.resetAudio() }
     }
 
     /**
