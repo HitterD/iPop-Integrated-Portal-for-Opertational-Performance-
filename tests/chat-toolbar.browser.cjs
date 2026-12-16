@@ -42,6 +42,9 @@ const visibleBars = (page) => page.evaluate(() => [...document.querySelectorAll(
   .filter(t => { const c = getComputedStyle(t); return c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0.05; })
   .map(t => t.closest('.msg').dataset.msgId));
 const barOpacity = (page, id) => page.evaluate(i => { const c = getComputedStyle(document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`)); return c.visibility === 'hidden' || c.display === 'none' ? 0 : +c.opacity; }, id);
+// The bar fades in over 120ms (message-tools.css); a slow runner can still be mid-fade when the walk starts. Wait until it has
+// fully appeared, so the walk measures whether it drops on the way to the button, not how far the fade-in got.
+const barShown = (page, id) => page.waitForFunction(i => { const c = getComputedStyle(document.querySelector(`[data-msg-id="${i}"] .v6-msg-tools`)); return c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0.99; }, id, { timeout: 2000 });
 const tipOn = (page) => page.evaluate(() => { const t = document.querySelector('.mi-tip-host'); return t && t.classList.contains('on') ? { text: t.textContent, r: t.getBoundingClientRect().toJSON() } : null; });
 const hit = (page, p) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.act-btn')?.getAttribute('aria-label') || null, p);
 
@@ -88,6 +91,7 @@ async function travel(page, a, b, steps, each) {
           const b = await box(page, bubble(id)); const from = mid(b);
           await page.mouse.move(from.x, from.y, { steps: 4 }); await wait(page, 80);
           assert.deepEqual(await visibleBars(page), [id], `${what}: toolbar not shown on hover (${JSON.stringify(b)})`);
+          await barShown(page, id);
           const target = mid(await box(page, replyBtn(id)));
           // 40 events over the whole path, ~1.5px apart: the 5/6px gap is crossed by at least three of them.
           await travel(page, from, target, 40, async (i) => {
