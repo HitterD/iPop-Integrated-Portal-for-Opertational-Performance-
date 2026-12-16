@@ -122,6 +122,9 @@ public static class RemoteEndpoints
             var remoteId = await db.NotifierDevices.AsNoTracking().Where(d => d.Id == s.DeviceId).Select(d => d.Machine != null ? d.Machine.ConnectId : null).FirstOrDefaultAsync(ct);
             return Results.Ok(new { url = lk.PublicUrl, token, room = s.Room, role = isHost ? "host" : "helper", mode = s.Mode,
                 permissions = s.Permissions ?? RemoteAccess.AllPermissions, remoteId, unattended = s.Unattended,
+                // The only participant whose input, clipboard, files and commands the user's PC accepts: this session's
+                // helper. Another ICT watching the same room ("join view only") is a different identity.
+                helperIdentity = "helper:" + s.HelperId,
                 maxFileBytes = p.MaxFileBytes, reconnectAttempts = p.ReconnectAttempts, reconnectSeconds = p.ReconnectSeconds, quality = p.Quality,
                 helper = await db.Users.AsNoTracking().Where(u => u.Id == s.HelperId).Select(u => u.Name).FirstAsync(ct) });
         });

@@ -15,7 +15,7 @@ public sealed partial class RemoteHost
         if (msg is null || sessionId is null) return;
         if (!perms.Accepts(topic, mode)) { Refuse(topic); return; }
         if (topic == "in") { PlayInput(msg); return; }
-        if (topic == "chat") { help?.Send(new { type = "chat", text = msg["text"]?.GetValue<string>() ?? "" }); return; }
+        if (topic == "chat") { help?.Send(new { type = "chat", text = msg["text"]?.GetValue<string>() ?? "", from = msg["from"]?.GetValue<string>() }); return; }
         if (topic == "clip") { if (clipSync) Clip.Apply(msg); return; }
         switch (msg["t"]?.GetValue<string>())
         {
