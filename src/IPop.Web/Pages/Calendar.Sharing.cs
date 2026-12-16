@@ -19,38 +19,38 @@ public partial class Calendar
     public record FreeBusyLane(string Nik, string Name, List<FreeBusyBlock> Blocks);
     public record FreeBusy(List<FreeBusyLane> Lanes, List<DateTime> Suggestions);
 
-    private static readonly string[] OtherPalette = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    private static readonly (string Key, string Label, string Icon, string Hint)[] VisibilityOptions =
+    internal static readonly string[] OtherPalette = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    internal static readonly (string Key, string Label, string Icon, string Hint)[] VisibilityOptions =
     [
         ("busy", "Normal", "eye", "Everyone sees Busy. People you share with see it as you allowed"),
         ("private", "Private", "lock", "Busy for everyone, even people you share with — except your assistant"),
     ];
-    private const int FatFromHour = 7, FatHours = 12;
+    internal const int FatFromHour = 7, FatHours = 12;
 
-    private List<OtherCalendar> others = [];
-    private List<FeedItem> otherItems = [];
-    private bool sideBySide, listMenu;
+    internal List<OtherCalendar> others = [];
+    internal List<FeedItem> otherItems = [];
+    internal bool sideBySide, listMenu;
     /// Phone: legend, sources and Calendars sit in a sheet behind the "Calendars" button so the grid gets the height.
-    private bool railOpen;
-    private string? otherMenu;
-    private CancellationTokenSource? peopleCts;
+    internal bool railOpen;
+    internal string? otherMenu;
+    internal CancellationTokenSource? peopleCts;
 
     /// One grid column: a day (overlay mode), or in Day "Side by side" one person's calendar.
-    private sealed record GridCol(DateTime Day, bool Split, OtherCalendar? Person);
+    internal sealed record GridCol(DateTime Day, bool Split, OtherCalendar? Person);
 
-    private List<OtherCalendar> VisibleOthers => others.Where(o => o.IsVisible).ToList();
-    private bool SideBySideActive => !PersonMode && view == "day" && sideBySide && VisibleOthers.Count > 0;
+    internal List<OtherCalendar> VisibleOthers => others.Where(o => o.IsVisible).ToList();
+    internal bool SideBySideActive => !PersonMode && view == "day" && sideBySide && VisibleOthers.Count > 0;
 
-    private List<GridCol> GridColumns(List<DateTime> days) => SideBySideActive
+    internal List<GridCol> GridColumns(List<DateTime> days) => SideBySideActive
         ? [new GridCol(days[0], true, null), .. VisibleOthers.Select(o => new GridCol(days[0], true, o))]
         : days.Select(d => new GridCol(d, false, null)).ToList();
 
-    private static bool InCol(GridCol? col, FeedItem i) => col is not { Split: true }
+    internal static bool InCol(GridCol? col, FeedItem i) => col is not { Split: true }
         || (col.Person is null ? i.OwnerNik is null : i.OwnerNik == col.Person.Nik);
 
     /// Overlay items of the checked people. A meeting I'm in already shows as my own item, so the
     /// overlay copy is dropped unless the columns are split per person.
-    private IEnumerable<FeedItem> OverlayItems
+    internal IEnumerable<FeedItem> OverlayItems
     {
         get
         {
@@ -62,16 +62,16 @@ public partial class Calendar
         }
     }
 
-    private string ColorOf(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Color ?? (PersonMode ? "p" : "a");
+    internal string ColorOf(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Color ?? (PersonMode ? "p" : "a");
 
-    private string OtherClass(FeedItem i) => i.OwnerNik is null ? (PersonMode ? "mine-behind" : "")
+    internal string OtherClass(FeedItem i) => i.OwnerNik is null ? (PersonMode ? "mine-behind" : "")
         : $"oc-{ColorOf(i.OwnerNik)} busy{(i.Kind == "busy-tentative" ? " tentative" : "")}{(i.Title is not ("Busy" or "Tentative") ? " has-title" : "")}";
 
-    private string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Nik == nik ? person?.Name : null) ?? nik ?? "";
+    internal string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Nik == nik ? person?.Name : null) ?? nik ?? "";
 
     // ── Loading ──
 
-    private async Task LoadSharingAsync()
+    internal async Task LoadSharingAsync()
     {
         try
         {
@@ -80,7 +80,7 @@ public partial class Calendar
         catch { /* sharing is additive: the own calendar still works without it */ }
     }
 
-    private async Task LoadPeopleAsync()
+    internal async Task LoadPeopleAsync()
     {
         peopleCts?.Cancel();
         var cts = peopleCts = new CancellationTokenSource();
@@ -98,14 +98,14 @@ public partial class Calendar
         catch { /* overlay is best effort; the next navigation retries */ }
     }
 
-    private FeedItem ToFeedItem(PersonBusy p) => new(
+    internal FeedItem ToFeedItem(PersonBusy p) => new(
         $"other:{p.Nik}:{p.Id}", "other", p.Tentative ? "busy-tentative" : "busy",
         p.Title ?? (p.Tentative ? "Tentative" : "Busy"), p.StartAt, p.EndAt, p.AllDay,
         null, OtherName(p.Nik), null, p.MeetingId, null, false, p.Location, null, p.Visibility, p.Nik);
 
     // ── Other calendars list ──
 
-    private async Task OpenColleaguesAsync()
+    internal async Task OpenColleaguesAsync()
     {
         if (addressBook is null) return;
         var remaining = Math.Max(0, 20 - others.Count);
@@ -115,7 +115,7 @@ public partial class Calendar
         foreach (var person in selected) await AddOtherAsync(person);
     }
 
-    private async Task AddOtherAsync(MemberSearchRow row)
+    internal async Task AddOtherAsync(MemberSearchRow row)
     {
         if (row.Nik == Auth.Me?.Nik || others.Any(o => o.Nik == row.Nik)) return;
         try
@@ -128,15 +128,15 @@ public partial class Calendar
         catch { Toasts.Show("Could not add that calendar. Try again.", ToastKind.Error); }
     }
 
-    private Task ToggleOtherAsync(OtherCalendar o) => UpdateOtherAsync(o, new { isVisible = !o.IsVisible });
+    internal Task ToggleOtherAsync(OtherCalendar o) => UpdateOtherAsync(o, new { isVisible = !o.IsVisible });
 
-    private async Task SetOtherColorAsync(OtherCalendar o, string color)
+    internal async Task SetOtherColorAsync(OtherCalendar o, string color)
     {
         await UpdateOtherAsync(o, new { color });
         otherMenu = null;
     }
 
-    private async Task UpdateOtherAsync(OtherCalendar o, object body)
+    internal async Task UpdateOtherAsync(OtherCalendar o, object body)
     {
         var res = await Auth.SendAsync(HttpMethod.Put, $"/api/calendar/others/{Uri.EscapeDataString(o.Nik)}", body);
         if (!res.IsSuccessStatusCode) { Toasts.Show("Could not update that calendar.", ToastKind.Error); return; }
@@ -144,7 +144,7 @@ public partial class Calendar
         await LoadPeopleAsync();
     }
 
-    private async Task RemoveOtherAsync(OtherCalendar o)
+    internal async Task RemoveOtherAsync(OtherCalendar o)
     {
         otherMenu = null;
         var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/calendar/others/{Uri.EscapeDataString(o.Nik)}");
@@ -153,7 +153,7 @@ public partial class Calendar
         otherItems.RemoveAll(i => i.OwnerNik == o.Nik);
     }
 
-    private async Task SetSideBySideAsync(bool on)
+    internal async Task SetSideBySideAsync(bool on)
     {
         sideBySide = on;
         listMenu = false;
@@ -161,32 +161,32 @@ public partial class Calendar
     }
 
     /// The short line under a followed calendar's name.
-    private static string AccessShort(string? access) => access switch
+    internal static string AccessShort(string? access) => access switch
     {
         "titles" => "Titles", "view" => "All details", "edit" => "You can edit", "full" => "You act for them", _ => "Busy times only",
     };
 
     // ── Busy popover ──
 
-    private FeedItem? pop;
-    private double popX, popY;
+    internal FeedItem? pop;
+    internal double popX, popY;
 
-    private void OpenPopover(FeedItem item, MouseEventArgs? e)
+    internal void OpenPopover(FeedItem item, MouseEventArgs? e)
     {
         pop = item;
         popX = (e?.ClientX ?? 200) + 8;
         popY = (e?.ClientY ?? 200) + 8;
     }
 
-    private FeedItem? PopMine => pop?.MeetingId is { } mid ? items.FirstOrDefault(i => i.MeetingId == mid && i.EventId is not null) : null;
+    internal FeedItem? PopMine => pop?.MeetingId is { } mid ? items.FirstOrDefault(i => i.MeetingId == mid && i.EventId is not null) : null;
 
-    private async Task OpenPopMineAsync()
+    internal async Task OpenPopMineAsync()
     {
         var mine = PopMine; pop = null;
         if (mine is not null) await OpenItemAsync(mine);
     }
 
-    private async Task MeetWithAsync(string nik, string name, DateTime? start = null)
+    internal async Task MeetWithAsync(string nik, string name, DateTime? start = null)
     {
         pop = null; otherMenu = null;
         if (PersonMode) { pendingInvite = (nik, name, start); anchor = (start ?? DateTime.Today).Date; Nav.NavigateTo("/calendar"); return; }
@@ -195,26 +195,26 @@ public partial class Calendar
         await Task.CompletedTask;
     }
 
-    private static string VisLabel(string? v) => v switch
+    internal static string VisLabel(string? v) => v switch
     {
         "private" => "Private — Busy for everyone, except your assistant",
         _ => "Normal — people you share with see it as you allowed",
     };
 
-    private static string VisIcon(string? v) => v == "private" ? "lock" : "eye";
+    internal static string VisIcon(string? v) => v == "private" ? "lock" : "eye";
 
-    private const string DefaultFormVisibility = "busy";
+    internal const string DefaultFormVisibility = "busy";
 
     // ── Find a time ──
 
-    private FreeBusy? fat;
-    private DateTime fatDay, fatFrom;
-    private bool fatLoading;
-    private string fatKey = "";
+    internal FreeBusy? fat;
+    internal DateTime fatDay, fatFrom;
+    internal bool fatLoading;
+    internal string fatKey = "";
 
-    private bool ShowFindATime => editing && !form.AllDay && string.IsNullOrEmpty(form.RoomIdText) && form.People.Count > 0;
+    internal bool ShowFindATime => editing && !form.AllDay && string.IsNullOrEmpty(form.RoomIdText) && form.People.Count > 0;
 
-    private int FormMinutes
+    internal int FormMinutes
     {
         get
         {
@@ -224,7 +224,7 @@ public partial class Calendar
         }
     }
 
-    private async Task LoadFreeBusyAsync(DateTime? day = null)
+    internal async Task LoadFreeBusyAsync(DateTime? day = null)
     {
         if (form.People.Count == 0) { fat = null; return; }
         fatDay = (day ?? form.StartDate).Date;
@@ -248,14 +248,14 @@ public partial class Calendar
         finally { fatLoading = false; }
     }
 
-    private Task FatShiftAsync(int days)
+    internal Task FatShiftAsync(int days)
     {
         var d = fatDay.AddDays(days);
         while (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) d = d.AddDays(days < 0 ? -1 : 1);
         return d < DateTime.Today ? Task.CompletedTask : LoadFreeBusyAsync(d);
     }
 
-    private void ApplySlot(DateTime utc)
+    internal void ApplySlot(DateTime utc)
     {
         var minutes = FormMinutes;
         var s = utc.ToLocalTime();
@@ -266,7 +266,7 @@ public partial class Calendar
     }
 
     /// left/width (in % of the 07:00–19:00 track) of a block on <see cref="fatDay"/>, or null when outside.
-    private (string Left, string Width)? FatSpan(DateTime startUtc, DateTime endUtc)
+    internal (string Left, string Width)? FatSpan(DateTime startUtc, DateTime endUtc)
     {
         var t0 = fatDay.AddHours(FatFromHour);
         var s = Math.Max((startUtc.ToLocalTime() - t0).TotalHours, 0);
@@ -276,14 +276,14 @@ public partial class Calendar
         return (P(s), P(e - s));
     }
 
-    private (string Left, string Width)? FatProposal()
+    internal (string Left, string Width)? FatProposal()
     {
         var s = form.StartDate.Date.Add(form.StartTime.ToTimeSpan());
         var e = form.EndDate.Date.Add(form.EndTime.ToTimeSpan());
         return s.Date != fatDay || e <= s ? null : FatSpan(s.ToUniversalTime(), e.ToUniversalTime());
     }
 
-    private bool ProposalClashes(FreeBusyLane lane)
+    internal bool ProposalClashes(FreeBusyLane lane)
     {
         var s = form.StartDate.Date.Add(form.StartTime.ToTimeSpan()).ToUniversalTime();
         var e = form.EndDate.Date.Add(form.EndTime.ToTimeSpan()).ToUniversalTime();

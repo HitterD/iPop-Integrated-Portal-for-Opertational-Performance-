@@ -1,14 +1,18 @@
 @using CalendarPage = IPop.Web.Pages.Calendar
+@using IPop.Web.Components.Calendar
+@using IPop.Web.Components.Meetings
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 <div class="m-calendar-agenda" @ref="root">
-    <div class="m-calendar-week-head"><button type="button" aria-label="Previous week" @onclick="() => OnWeek.InvokeAsync(-1)"><i data-lucide="chevron-left"></i></button><b>@Anchor.ToString("MMMM yyyy")</b><button type="button" aria-label="Next week" @onclick="() => OnWeek.InvokeAsync(1)"><i data-lucide="chevron-right"></i></button></div>
+    <div class="m-calendar-week-head"><button type="button" aria-label="Previous week" @onclick="() => OnWeek.InvokeAsync(-1)"><i data-lucide="chevron-left"></i></button><button type="button" class="m-calendar-month" aria-label="Go to date, @Anchor.ToString("MMMM yyyy")" @onclick="() => OnTitle.InvokeAsync()"><b>@Anchor.ToString("MMMM yyyy")</b><i data-lucide="chevron-down"></i></button><button type="button" aria-label="Next week" @onclick="() => OnWeek.InvokeAsync(1)"><i data-lucide="chevron-right"></i></button></div>
     <div class="m-calendar-week" role="tablist" aria-label="Week">
         @foreach (var day in Days)
         {
-            <button type="button" role="tab" class="m-calendar-day @(day == DateTime.Today ? "today" : "")" data-date="@day.ToString("yyyy-MM-dd")" aria-label="@day.ToString("dddd d MMMM")" aria-selected="@(day == Anchor.Date ? "true" : "false")" @onclick="() => OnDay.InvokeAsync(day)"><small>@day.ToString("ddd")[..1]</small><b>@day.Day</b><span class="m-calendar-day-dot">@(Items.Any(i => OnDate(i, day)) ? "•" : "")</span></button>
+            var dots = CalendarLayout.MiniDots(Items.Count(i => OnDate(i, day)));
+            <button type="button" role="tab" class="m-calendar-day @(day == DateTime.Today ? "today" : "")" data-date="@day.ToString("yyyy-MM-dd")" aria-label="@day.ToString("dddd d MMMM")" aria-current="@(day == DateTime.Today ? "date" : null)" aria-selected="@(day == Anchor.Date ? "true" : "false")" @onclick="() => OnDay.InvokeAsync(day)"><small>@day.ToString("ddd")</small><b>@day.Day</b><span class="m-calendar-day-dots" aria-hidden="true">@for (var d = 0; d < dots; d++) { <span class="m-calendar-day-dot"></span> }</span></button>
         }
     </div>
+    @Banner
     <h2 class="m-calendar-date">@(Anchor.Date == DateTime.Today ? "Today" : Anchor.ToString("dddd")) <span>@Anchor.ToString("d MMMM")</span></h2>
     @if (Loading) { <p class="m-calendar-empty" role="status">Loading calendar…</p> }
     else
@@ -16,14 +20,21 @@
         @foreach (var item in DayItems)
         {
             @if (!nowShown && Anchor.Date == DateTime.Today && item.Start > DateTime.Now) { nowShown = true; <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
-            <button type="button" class="m-calendar-event src-@item.Source @(item.RoomKey is null ? "" : $"r-{item.RoomKey}")" @onclick="() => OnOpen.InvokeAsync(item)">
+            <button type="button" class="m-calendar-event src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @(item.OwnerNik is null ? "" : "busy")" @onclick="() => OnOpen.InvokeAsync(item)">
                 <span class="m-calendar-time">@(item.AllDay ? "All day" : item.Start.ToString("HH:mm"))<small>@(item.AllDay ? "" : item.End.ToString("HH:mm"))</small></span>
-                <span class="m-calendar-event-copy"><b>@item.Title</b>@if (!string.IsNullOrWhiteSpace(item.Subtitle)) { <small>@item.Subtitle</small> }<small>@(item.MeetingKind switch { "room" => "Meeting room", "inperson" => "In person", "voice" => "Voice call", "event" => "Event", _ => item.Source == "busy" ? "" : item.Kind })</small></span>
-                <i data-lucide="chevron-right"></i>
+                <span class="m-calendar-event-copy"><b>@item.Title</b><small><i data-lucide="@CalendarPage.IconFor(item)"></i>@CalendarLayout.AgendaSub(item)</small></span>
+                @if (item.Rsvp == "pending") { <span class="m-calendar-badge reply">Reply</span> }
+                else if (item.Rsvp == "maybe") { <span class="m-calendar-badge">Maybe</span> }
+                else if (item.Rsvp == "decline") { <span class="m-calendar-badge">Declined</span> }
+                else if (CalendarPage.IsPrivateOwn(item)) { <span class="m-calendar-badge"><i data-lucide="lock"></i>Private</span> }
+                else { <i data-lucide="chevron-right"></i> }
             </button>
         }
         @if (!nowShown && Anchor.Date == DateTime.Today) { <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
-        @if (!DayItems.Any()) { <p class="m-calendar-empty">Nothing scheduled. Your day is clear.</p> }
+        @if (!DayItems.Any())
+        {
+            <p class="m-calendar-empty">Nothing scheduled. Your day is clear.@if (CanCreate) { <button type="button" class="m-calendar-new" @onclick="() => OnNew.InvokeAsync()">New event</button> }</p>
+        }
     }
 </div>
 @code {
@@ -33,10 +44,17 @@
     [Parameter] public EventCallback<DateTime> OnDay { get; set; }
     [Parameter] public EventCallback<int> OnWeek { get; set; }
     [Parameter] public EventCallback<CalendarPage.FeedItem> OnOpen { get; set; }
+    /// Tapping the month title opens the "Go to date" sheet (#109 K6).
+    [Parameter] public EventCallback OnTitle { get; set; }
+    [Parameter] public EventCallback OnNew { get; set; }
+    [Parameter] public bool CanCreate { get; set; }
+    [Parameter] public bool WeekStartsSunday { get; set; }
+    /// Shown between the week strip and the day's list ("2 invitations · Review").
+    [Parameter] public RenderFragment? Banner { get; set; }
     private ElementReference root;
     private bool nowShown;
     private DotNetObjectReference<WeekStripAgenda>? self;
-    private IEnumerable<DateTime> Days => Enumerable.Range(0, 7).Select(i => Anchor.Date.AddDays(-(((int)Anchor.DayOfWeek + 6) % 7)).AddDays(i));
+    private IEnumerable<DateTime> Days => Enumerable.Range(0, 7).Select(i => Anchor.Date.AddDays(-(((int)Anchor.DayOfWeek - (WeekStartsSunday ? 0 : 1) + 7) % 7)).AddDays(i));
     private static bool OnDate(CalendarPage.FeedItem i, DateTime day) => i.Start < day.AddDays(1) && (i.End > day || i.End == i.Start && i.Start.Date == day);
     private IEnumerable<CalendarPage.FeedItem> DayItems => Items.Where(i => OnDate(i, Anchor.Date)).OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.Start);
     protected override void OnParametersSet() => nowShown = false;

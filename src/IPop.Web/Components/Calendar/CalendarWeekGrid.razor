@@ -1,0 +1,169 @@
+@using CalendarPage = IPop.Web.Pages.Calendar
+@using Microsoft.AspNetCore.Components.Web
+@using IPop.Web.Components.Meetings
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@* Day / Week hour grid (#109 PR-2, mockups s6 + s8a): aligned header + All-day row, 30-minute slots with a ghost "New event · 09:30",
+   drag-to-create (calendar-ui.js reports the range back), outside-working-hours shading, a now line with a time badge,
+   one-line short events and an empty state. Reads and changes the page through Host (see CalendarRail). *@
+@{
+    var days = Host.VisibleDays().ToList();
+    var cols = Host.GridColumns(days);
+    var d = Host.display;
+    var rows = cols.Select(c => (Col: c, Layout: Host.LayoutDay(c.Day, c))).ToList();
+    var empty = !Host.loadingFeed && !Host.loadError && !cols.Any(c => Host.ItemsOn(c.Day, true, c).Any());
+    var showNow = cols.Any(c => c.Day == DateTime.Today && !c.Split);
+    var now = DateTime.Now;
+}
+<div class="cal-grid-wrap @(Host.SideBySideActive ? "split" : "")" style="--cal-days:@cols.Count">
+    <div class="cal-grid-head">
+        <div class="cal-gutter"></div>
+        @foreach (var c in cols)
+        {
+            var dd = c.Day;
+            if (c.Split)
+            {
+                <div class="cal-col-head person @(c.Person is null ? "me" : $"oc-{c.Person.Color}")">
+                    @if (c.Person is null) { <span class="cal-col-name">You</span> }
+                    else
+                    {
+                        <PersonAvatar Nik="@c.Person.Nik" Name="@c.Person.Name" Size="22" Class="cal-other-av" Decorative="true" />
+                        <span class="cal-col-name" title="@c.Person.Name">@c.Person.Name</span>
+                    }
+                </div>
+                continue;
+            }
+            <button class="cal-col-head @(dd == DateTime.Today ? "today" : "")" title="Open day" aria-current="@(dd == DateTime.Today ? "date" : null)" @onclick="Host.CbAsync(() => Host.PickDayView(dd))">
+                <span class="cal-dow">@dd.ToString("ddd")</span><span class="cal-dnum">@dd.Day</span>
+            </button>
+        }
+    </div>
+    <div class="cal-allday">
+        <div class="cal-gutter">All-day</div>
+        @foreach (var c in cols)
+        {
+            var dd = c.Day; var col = c;
+            var allDay = Host.AllDayOn(dd, col).ToList();
+            <div class="cal-allday-cell @(allDay.Count == 0 && !c.Split && !Host.PersonMode ? "empty" : "")" @ondblclick="Host.Cb(() => Host.OpenCreate(dd, allDay: true))">
+                @foreach (var item in allDay)
+                {
+                    <button class="cal-chip src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @Host.OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
+                            title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true">
+                        <i data-lucide="@CalendarPage.IconFor(item)"></i><span>@item.Title</span>
+                        @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }
+                        @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
+                    </button>
+                }
+            </div>
+        }
+    </div>
+    <div class="cal-grid-scroll" id="cal-grid-scroll">
+        <div class="cal-grid-body">
+            <div class="cal-hours">
+                @for (var h = 0; h < 24; h++) { <div class="cal-hour-label">@d.HourLabel(h)</div> }
+                @if (showNow) { <div class="cal-now-badge" style="top:@CalendarPage.Px((now - DateTime.Today).TotalHours * CalendarLayout.HourPx)">@d.Time(now)</div> }
+            </div>
+            @foreach (var (c, layout) in rows)
+            {
+                var dd = c.Day; var col = c;
+                var canDrag = !c.Split && !Host.PersonMode && c.Person is null && Host.CanCreate;
+                var mine = Host.PersonMode && !c.Split ? Host.ItemsOn(dd).Where(i => i.OwnerNik is null && !CalendarPage.IsAllDayLike(i)).ToList() : [];
+                <div class="cal-day-col @(dd == DateTime.Today && !c.Split ? "today" : "") @(c.Person is { } cp ? $"oc-{cp.Color} person" : "")" data-day="@dd.ToString("yyyy-MM-dd")" data-drag="@(canDrag ? "1" : null)">
+                    @for (var half = 0; half < 48; half++)
+                    {
+                        var hf = half;
+                        var past = CalendarLayout.IsPast(dd, hf, now);
+                        var label = CalendarLayout.SlotLabel(hf);
+                        var cls = "cal-slot " + (hf % 2 == 0 ? "hour" : "half") + (past && !Host.PersonMode && c.Person is null ? " past" : "");
+                        var tab = hf % 2 == 0 ? 0 : -1;
+                        if (col.Person is { } who)
+                        {
+                            <div class="@cls" role="button" tabindex="@tab" data-label="New meeting with @who.Name · @label" aria-label="New meeting with @who.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(who.Nik, who.Name, dd.AddMinutes(hf * 30)))"></div>
+                            continue;
+                        }
+                        if (Host.PersonMode && Host.person is { } pw)
+                        {
+                            var slotS = dd.AddMinutes(hf * 30);
+                            var busyThen = mine.Any(m => m.Start < slotS.AddMinutes(30) && m.End > slotS);
+                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Nik, pw.Name, slotS))"></div>
+                            continue;
+                        }
+                        <div class="@cls" role="button" tabindex="@tab" data-label="@(past ? "In the past" : $"New event · {label}")" aria-label="New event at @label" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, hf, DateTime.Now)))"></div>
+                    }
+                    <div class="cal-off top" style="height:@CalendarPage.Px(d.WorkStartMin / 60.0 * CalendarLayout.HourPx)" aria-hidden="true"></div>
+                    <div class="cal-off bottom" style="top:@CalendarPage.Px(d.WorkEndMin / 60.0 * CalendarLayout.HourPx)" aria-hidden="true"></div>
+                    @foreach (var p in layout)
+                    {
+                        if (p.Item is null)
+                        {
+                            <button class="cal-event cal-overflow" style="top:@CalendarPage.Px(p.Top);height:@CalendarPage.Px(p.Height);left:calc(@CalendarPage.Pct(p.Col, p.Cols) + 2px);width:calc(@CalendarPage.Pct(1, p.Cols) - 4px)"
+                                    title="Show all in Agenda" @onclick="Host.CbAsync(() => Host.ShowAgendaAsync(dd))" @onclick:stopPropagation="true">+@p.Hidden more</button>
+                            continue;
+                        }
+                        var item = p.Item;
+                        var one = CalendarLayout.IsOneLine(p.Height);
+                        <button class="cal-event src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @(one ? "one-line" : "") @(Host.SelectedItem(item) ? "sel" : "") @Host.OtherClass(item) @(item.Rsvp == "pending" ? "pending" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
+                                style="top:@CalendarPage.Px(p.Top);height:@CalendarPage.Px(p.Height);left:calc(@CalendarPage.Pct(p.Col, p.Cols) + 2px);width:calc(@CalendarPage.Pct(1, p.Cols) - 4px)"
+                                title="@Host.Tooltip(item)" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))" @onclick:stopPropagation="true">
+                            @if (one) { <span class="cal-event-time">@d.Time(item.Start)</span> }
+                            <span class="cal-event-title"><i data-lucide="@CalendarPage.IconFor(item)"></i><span class="t">@item.Title</span>
+                                @if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }
+                                @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
+                                @if (!one && item.Rsvp == "pending") { <span class="cal-event-badge">Reply</span> }
+                            </span>
+                            @if (!one && p.Height >= 34 && CalendarKinds.RoomLine(item) is { } roomLine)
+                            {
+                                <span class="cal-event-room"><i aria-hidden="true"></i>@roomLine</span>
+                                @if (p.Height >= CalendarLayout.DetailPx) { <span class="cal-event-time">@Host.TimeRange(item)</span> }
+                            }
+                            else if (!one)
+                            {
+                                <span class="cal-event-time">@Host.TimeRange(item)@(item.OwnerNik is not null && !Host.SideBySideActive ? $" · {item.Subtitle}" : "")</span>
+                                @if (Host.view == "day" && p.Height >= CalendarLayout.DetailPx && (item.Location ?? (item.OwnerNik is null ? item.Subtitle : null)) is { Length: > 0 } sub)
+                                {
+                                    <span class="cal-event-sub">@sub</span>
+                                }
+                            }
+                        </button>
+                    }
+                    @if (dd == DateTime.Today && !c.Split)
+                    {
+                        <div class="cal-now" style="top:@CalendarPage.Px((now - DateTime.Today).TotalHours * CalendarLayout.HourPx)"><span></span></div>
+                    }
+                </div>
+            }
+            @if (empty)
+            {
+                <div class="cal-grid-empty" role="status">@(Host.PersonMode && Host.person is { } pe ? $"No busy times {Host.RangeLabel}. Click a time to invite {pe.Name.Split(' ')[0]}." : "Nothing scheduled. Click a time to add.")</div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CalendarPage Host { get; set; } = default!;
+    private DotNetObjectReference<CalendarWeekGrid>? self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("ipop.calendar.dragCreate", "cal-grid-scroll", self);
+    }
+
+    /// calendar-ui.js: a range was dragged on a day column (minutes from midnight, 30-minute steps).
+    [JSInvokable]
+    public async Task DragCreate(string day, int startMin, int endMin)
+    {
+        if (!DateTime.TryParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)) return;
+        await Host.CreateFromDragAsync(date, startMin, endMin);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipop.calendar.dragOff", "cal-grid-scroll"); }
+        catch (JSException) { /* the page may already have disconnected */ }
+        catch (JSDisconnectedException) { }
+        self?.Dispose();
+    }
+}

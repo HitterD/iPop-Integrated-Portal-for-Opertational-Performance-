@@ -1,0 +1,27 @@
+/* #109 PR-2 — Calendar settings sheet: access ladder that is never cut off, one-line preview, followers, Display (K4). */
+
+/* The ladder is a fixed popover placed by calendar-ui.js (opens up when the last row has no room below). */
+.cs-ladder { position: fixed; top: 0; left: 0; right: auto; width: 330px; max-height: calc(100vh - 16px); overflow-y: auto; transform-origin: top right; }
+.cs-ladder:not([data-placed]) { visibility: hidden; }
+@media (max-width: 760px) {
+  .cs-ladder { left: 8px; right: 8px; bottom: 8px; top: auto; width: auto; }
+  .cs-ladder:not([data-placed]) { visibility: visible; }
+}
+
+/* Preview on one line */
+.cs-pv-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 2px 0 10px; color: var(--ink-2); font-size: 12.5px; }
+.cs-pv-line .cs-pv-seg { margin: 0; }
+.cs-pv-mine svg.lucide { width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+
+/* People who follow your calendar */
+.cs-followers { display: flex; align-items: center; gap: 11px; margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 13px; background: color-mix(in srgb, var(--fill) 40%, var(--surface)); }
+.cs-faces { display: inline-flex; align-items: center; }
+.cs-faces > * { margin-left: -6px; box-shadow: 0 0 0 2px var(--surface); border-radius: 50%; }
+.cs-faces > :first-child { margin-left: 0; }
+.cs-faces .more { display: grid; place-items: center; width: 24px; height: 24px; background: var(--fill); font-size: 10px; font-weight: 600; color: var(--ink-2); }
+
+/* Display */
+.cs-hours { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); }
+.cs-time { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cs-time:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cs-row .cal-seg.sm { flex: none; }

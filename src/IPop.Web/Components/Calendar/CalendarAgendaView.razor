@@ -1,0 +1,75 @@
+@using CalendarPage = IPop.Web.Pages.Calendar
+@using Microsoft.AspNetCore.Components.Web
+@using IPop.Web.Components.Meetings
+@* Agenda (#109 PR-2, mockup s8c): sticky date headers, month separators, a "Today" row even when empty, a now line,
+   earlier events of today dimmed, followed calendars included, the kind + duration under each time, and a contextual empty state. *@
+@{
+    var groups = Host.AgendaDays().ToList();
+    var now = DateTime.Now;
+    var last = Host.anchor.AddDays(29);
+    var anyItems = groups.Any(g => g.Items.Count > 0);
+    var nowShown = false;
+    DateTime? prevDay = null;
+}
+<div class="cal-agenda">
+    @foreach (var g in groups)
+    {
+        var isToday = g.Day == DateTime.Today;
+        @if (prevDay is { } pd && pd.Month != g.Day.Month) { <div class="cal-agenda-month" role="separator">@g.Day.ToString("MMMM yyyy")</div> }
+        prevDay = g.Day;
+        <div class="cal-agenda-day @(isToday ? "is-today" : "")">
+            <div class="cal-agenda-date @(isToday ? "today" : "")" aria-current="@(isToday ? "date" : null)">
+                <span class="cal-dnum">@g.Day.Day</span>
+                <span><b>@(isToday ? "Today" : g.Day.ToString("dddd"))</b><small>@(isToday ? g.Day.ToString("dddd") + " · " : "")@g.Day.ToString("MMMM yyyy")</small></span>
+            </div>
+            <div class="cal-agenda-items">
+                @if (g.Items.Count == 0) { <div class="cal-agenda-none">Today · nothing scheduled</div> }
+                @foreach (var it in g.Items)
+                {
+                    var item = it;
+                    var past = isToday && !CalendarPage.IsAllDayLike(item) && item.End <= now;
+                    @if (isToday && !nowShown && !CalendarPage.IsAllDayLike(item) && !past)
+                    {
+                        nowShown = true;
+                        <div class="cal-agenda-now" aria-label="Now @Host.display.Time(now)"><span>@Host.display.Time(now)</span><hr /></div>
+                    }
+                    <button class="cal-agenda-item src-@item.Source kind-@item.Kind @CalendarKinds.ItemClass(item) @Host.OtherClass(item) @(past ? "past" : "") @(item.Rsvp == "decline" ? "declined" : "") @Host.JustSaved(item)"
+                            @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(item, e))">
+                        <span class="cal-agenda-time">@(CalendarPage.IsAllDayLike(item) ? "All day" : Host.TimeRange(item))@if (CalendarLayout.DurationLabel(item) is { } dur) { <small>@dur</small> }</span>
+                        <span class="cal-agenda-bar"></span>
+                        <i data-lucide="@CalendarPage.IconFor(item)"></i>
+                        <span class="cal-agenda-body">
+                            <span class="cal-agenda-title">@item.Title@if (CalendarPage.IsPrivateOwn(item)) { <i data-lucide="lock" class="cal-lock" aria-label="Private"></i> }</span>
+                            <span class="cal-agenda-sub">@CalendarLayout.AgendaSub(item)</span>
+                        </span>
+                        @if (item.Rsvp is "pending") { <span class="cal-badge">Reply</span> }
+                        else if (item.Rsvp is "maybe") { <span class="cal-badge soft">Maybe</span> }
+                        else if (item.Rsvp is "decline") { <span class="cal-badge soft">Declined</span> }
+                        @if (CalendarPage.NavigatesOut(item)) { <i data-lucide="arrow-up-right" class="cal-out" aria-hidden="true"></i> }
+                    </button>
+                }
+                @if (isToday && !nowShown && g.Items.Count > 0)
+                {
+                    nowShown = true;
+                    <div class="cal-agenda-now" aria-label="Now @Host.display.Time(now)"><span>@Host.display.Time(now)</span><hr /></div>
+                }
+            </div>
+        </div>
+    }
+    @if (!anyItems && !Host.loadingFeed)
+    {
+        <div class="cal-empty cal-agenda-empty">
+            <i data-lucide="calendar-check"></i>
+            <div>Nothing scheduled from @Host.anchor.ToString("d MMM") to @last.ToString("d MMM yyyy").</div>
+            @if (Host.CanCreate) { <button type="button" class="cal-btn primary" @onclick="Host.Cb(() => Host.OpenCreate(Host.DefaultStart()))"><i data-lucide="plus"></i> New event</button> }
+            @if (Host.HiddenSourceCount is > 0 and var hiddenCount)
+            {
+                <small>@hiddenCount @(hiddenCount == 1 ? "source is" : "sources are") hidden · <button type="button" class="cal-link" @onclick="Host.CbAsync(Host.ShowAllSourcesAsync)">Show all</button></small>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CalendarPage Host { get; set; } = default!;
+}

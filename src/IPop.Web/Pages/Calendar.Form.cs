@@ -10,21 +10,21 @@ namespace IPop.Web.Pages;
 public partial class Calendar
 {
     /// The form's times in UTC (for the kind picker's room free/busy and timeline, and the invite picker's free/busy).
-    private DateTime FormStartUtc => form.StartDate.Date.Add(form.StartTime.ToTimeSpan()).ToUniversalTime();
-    private DateTime FormEndUtc => form.EndDate.Date.Add(form.EndTime.ToTimeSpan()).ToUniversalTime();
+    internal DateTime FormStartUtc => form.StartDate.Date.Add(form.StartTime.ToTimeSpan()).ToUniversalTime();
+    internal DateTime FormEndUtc => form.EndDate.Date.Add(form.EndTime.ToTimeSpan()).ToUniversalTime();
 
     /// The kind picker's room timeline moved the meeting.
     // ── Date/time pills (v3 gaps, mockup screen 6) ──
 
-    private (DateTime? Min, DateTime? Max) FormDateRange =>
+    internal (DateTime? Min, DateTime? Max) FormDateRange =>
         IPop.Web.Components.Meetings.CalendarKinds.StartDateRange(form.Id is null, form.Kind, DateTime.Today);
-    private bool FormStartDisabled(TimeOnly t) =>
+    internal bool FormStartDisabled(TimeOnly t) =>
         IPop.Web.Components.Meetings.CalendarKinds.StartTimeDisabled(form.Id is null, form.StartDate, t, DateTime.Now);
-    private bool FormEndDisabled(TimeOnly t) =>
+    internal bool FormEndDisabled(TimeOnly t) =>
         IPop.Web.Components.Meetings.CalendarKinds.EndTimeDisabled(form.Kind, form.StartDate.Date.Add(form.StartTime.ToTimeSpan()), form.EndDate, t);
 
     /// Moving the start keeps the length (like Apple Calendar), so the end never lands before it.
-    private void ShiftStart(DateTime newStart)
+    internal void ShiftStart(DateTime newStart)
     {
         var oldStart = form.StartDate.Date.Add(form.StartTime.ToTimeSpan());
         var len = form.EndDate.Date.Add(form.EndTime.ToTimeSpan()) - oldStart;
@@ -37,10 +37,10 @@ public partial class Calendar
         roomCheck = null;
     }
 
-    private void SetFormStartDate(DateTime d) => ShiftStart(d.Date.Add(form.StartTime.ToTimeSpan()));
-    private void SetFormStartTime(TimeOnly t) => ShiftStart(form.StartDate.Date.Add(t.ToTimeSpan()));
+    internal void SetFormStartDate(DateTime d) => ShiftStart(d.Date.Add(form.StartTime.ToTimeSpan()));
+    internal void SetFormStartTime(TimeOnly t) => ShiftStart(form.StartDate.Date.Add(t.ToTimeSpan()));
 
-    private void SetFormEndTime(TimeOnly t)
+    internal void SetFormEndTime(TimeOnly t)
     {
         if (FormEndDisabled(t)) return;
         // A room booking's 00:00 is the end of its day.
@@ -50,7 +50,7 @@ public partial class Calendar
         roomCheck = null;
     }
 
-    private void SetFormTimes((DateTime Start, DateTime End) t)
+    internal void SetFormTimes((DateTime Start, DateTime End) t)
     {
         var s = t.Start.ToLocalTime(); var e = t.End.ToLocalTime();
         form.StartDate = s.Date; form.StartTime = TimeOnly.FromDateTime(s);
@@ -59,10 +59,10 @@ public partial class Calendar
     }
 
     /// The InvitePicker's list (kept as one instance so the picker keeps its state); mirrors form.People.
-    private List<InvitePersonDto> invitees = [];
-    private void SyncInvitees() => invitees = form.People.Select(p => new InvitePersonDto(p.Nik, p.Name, p.Department)).ToList();
+    internal List<InvitePersonDto> invitees = [];
+    internal void SyncInvitees() => invitees = form.People.Select(p => new InvitePersonDto(p.Nik, p.Name, p.Department)).ToList();
 
-    private void SetInvitees(List<InvitePersonDto> list)
+    internal void SetInvitees(List<InvitePersonDto> list)
     {
         invitees = list;
         form.People = list.Select(p => new MemberSearchRow(p.Key, p.Name, null, p.Department)).ToList();
@@ -70,7 +70,7 @@ public partial class Calendar
         if (form.People.Count > 0 && !form.AllDay) _ = InvokeAsync(async () => { await LoadFreeBusyAsync(); StateHasChanged(); });
     }
 
-    private void SetFormKind(string kind)
+    internal void SetFormKind(string kind)
     {
         form.Kind = kind ?? "";
         formError = null; roomCheck = null;
@@ -79,7 +79,7 @@ public partial class Calendar
 
     // ── Create / edit ──
 
-    private sealed class EventForm
+    internal sealed class EventForm
     {
         public Guid? Id { get; set; }
         public Guid? MeetingId { get; set; }
@@ -101,10 +101,12 @@ public partial class Calendar
         public string Visibility { get; set; } = "busy";
     }
 
-    private DateTime DefaultStart() =>
-        IPop.Web.Components.Meetings.CalendarKinds.DefaultStart(DateTime.Now, view is "day" ? anchor : DateTime.Today);
+    /// New event from the rail button, the phone FAB or "N": the next free hour today, or 09:00 of the day being looked at
+    /// when the screen is on another day / week / month (so "New event" never lands in the past or off screen).
+    internal DateTime DefaultStart() =>
+        IPop.Web.Components.Meetings.CalendarKinds.DefaultStart(DateTime.Now, view is "day" || !TodayInRange ? anchor : DateTime.Today);
 
-    private void OpenCreate(DateTime start, bool allDay = false)
+    internal void OpenCreate(DateTime start, bool allDay = false)
     {
         if (!CanCreate) return; // a view delegate looking at someone else's calendar
         form = new EventForm
@@ -124,7 +126,7 @@ public partial class Calendar
         drawerOpen = true; editing = true;
     }
 
-    private void StartEdit()
+    internal void StartEdit()
     {
         if (detail is null) return;
         var s = detail.AllDay ? detail.StartAt.Date : detail.StartAt.ToLocalTime();
@@ -149,13 +151,13 @@ public partial class Calendar
         if (form.People.Count > 0 && !form.AllDay) _ = InvokeAsync(async () => { await LoadFreeBusyAsync(); StateHasChanged(); });
     }
 
-    private void CancelEdit()
+    internal void CancelEdit()
     {
         if (form.Id is null) CloseDrawer();
         else editing = false;
     }
 
-    private void AddPerson(MemberSearchRow row)
+    internal void AddPerson(MemberSearchRow row)
     {
         if (row.Nik == Auth.Me?.Nik || form.People.Any(p => p.Nik == row.Nik)) return;
         form.People.Add(row);
@@ -164,7 +166,7 @@ public partial class Calendar
         if (!form.AllDay) _ = InvokeAsync(async () => { await LoadFreeBusyAsync(); StateHasChanged(); });
     }
 
-    private void RemovePerson(MemberSearchRow row)
+    internal void RemovePerson(MemberSearchRow row)
     {
         form.People.Remove(row);
         SyncInvitees();
@@ -172,9 +174,9 @@ public partial class Calendar
         if (form.People.Count > 0 && !form.AllDay) _ = InvokeAsync(async () => { await LoadFreeBusyAsync(); StateHasChanged(); });
     }
 
-    private Components.AddressBookDialog? addressBook;
+    internal Components.AddressBookDialog? addressBook;
 
-    private async Task OpenAddressBookAsync()
+    internal async Task OpenAddressBookAsync()
     {
         if (addressBook is null) return;
         foreach (var row in await addressBook.PickAsync("Invite participants", form.People.Select(p => p.Nik)))
@@ -182,7 +184,7 @@ public partial class Calendar
         StateHasChanged();
     }
 
-    private async Task SaveAsync()
+    internal async Task SaveAsync()
     {
         formError = null;
         if (string.IsNullOrWhiteSpace(form.Title)) { formError = "Add a title."; return; }
