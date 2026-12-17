@@ -1,4 +1,5 @@
 using IPop.Application.Search;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
@@ -10,14 +11,14 @@ public static class ChatPeopleEndpoints
 {
     /// The payload rows: NIK only for an admin, everyone else gets the opaque photo id and a server-computed tint instead.
     public static List<PeoplePersonDto> Shape(IEnumerable<PeopleRow> rows, bool admin) => rows.Select(r => new PeoplePersonDto(
-        r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Nik), r.PresenceStatus)).ToList();
+        r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Nik), r.PresenceStatus, r.BackOn)).ToList();
 
     /// GET /api/chat/people?q=&amp;page=&amp;pageSize= — colleagues matching q whom the caller has no visible DM with yet
     /// (a DM the caller archived does not count as visible, so that partner is listed).
     /// The caller is never listed. Ranking is shared with Ctrl+K (PeopleSearchQuery).
     public static void Map(RouteGroupBuilder g)
     {
-        g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var me = IPop.Api.Auth.CurrentUser.IdFromToken(http.User)
                 ?? (http.User.FindFirst("nik")?.Value is { Length: > 0 } nik
@@ -30,7 +31,7 @@ public static class ChatPeopleEndpoints
 
             var p = Math.Max(1, page ?? 1);
             var size = Math.Clamp(pageSize ?? PeopleSearch.PageSize, 1, PeopleSearch.MaxPageSize);
-            var (rows, total) = await PeopleSearchQuery.PageAsync(db, text, (p - 1) * size, size, me, me, ct);
+            var (rows, total) = await PeopleSearchQuery.PageAsync(db, text, (p - 1) * size, size, me, me, ct, leave);
             var items = Shape(rows, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct));
             return Results.Ok(new PeoplePageDto(items, total, p, size, p * size < total));
         });

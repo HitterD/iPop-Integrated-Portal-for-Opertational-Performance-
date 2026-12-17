@@ -2,6 +2,7 @@ using IPop.Application.Chat;
 using IPop.Application.Chat.Mentions;
 using IPop.Application.Notifications;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,11 +12,13 @@ public sealed partial class ChatService : IChatService
 {
     private readonly IPopDbContext db;
     private readonly INotificationGatewayService? notificationGateway;
+    private readonly ICalendarLeaveService? leave;
 
-    public ChatService(IPopDbContext db, INotificationGatewayService? notificationGateway = null)
+    public ChatService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, ICalendarLeaveService? leave = null)
     {
         this.db = db;
         this.notificationGateway = notificationGateway;
+        this.leave = leave;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
