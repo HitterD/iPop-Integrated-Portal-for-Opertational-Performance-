@@ -75,6 +75,16 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
 }
 
 const shot = (page, name) => OUT ? page.screenshot({ path: `${OUT}/${name}.png` }) : null;
+/** Frame times (rAF deltas) while `scroll` runs: the lists must scroll smoothly (content-visibility rows, solid sticky header, no blur). */
+async function frames(page, scroll) {
+  await page.evaluate(() => { window.__f = []; let last = performance.now(); const tick = t => { window.__f.push(t - last); last = t; if (!window.__fstop) requestAnimationFrame(tick); }; window.__fstop = false; requestAnimationFrame(tick); });
+  await scroll();
+  const f = await page.evaluate(() => { window.__fstop = true; return window.__f; });
+  f.sort((a, b) => a - b);
+  const r = { n: f.length, p50: f[Math.floor(f.length * .5)], p95: f[Math.floor(f.length * .95)], max: f[f.length - 1] };
+  if (process.env.FRAMES) console.log('frames', JSON.stringify(r));
+  return r;
+}
 const text = (page, sel) => page.locator(sel).first().innerText();
 
 async function openPalette(page, theme) {
@@ -119,7 +129,8 @@ async function openPalette(page, theme) {
       await page.waitForTimeout(100);
       // Real wheel over the People box: sticky header stays put, page 2 loads once near the end.
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 260); await page.waitForTimeout(80); }
+      const fr = await frames(page, async () => { for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 260); await page.waitForTimeout(80); } });
+      assert.ok(fr.p95 < 60, `Ctrl+K People scroll stays smooth (p95 frame ${fr.p95.toFixed(1)} ms)`);
       const headTop = await page.locator('.ppl-head').evaluate(e => e.getBoundingClientRect().top);
       near(headTop, box.y, 2, 'sticky header stays at the top of the People box');
       await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length === 23, null, { timeout: 15000 });
@@ -207,7 +218,8 @@ async function openPalette(page, theme) {
       const scroller = await page.locator('.ppl-side').evaluateHandle(el => { for (let e = el.parentElement; e; e = e.parentElement) { const o = getComputedStyle(e).overflowY; if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight) return e; } return null; });
       const sb = await scroller.asElement().boundingBox();
       await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
-      for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(80); }
+      const fr = await frames(page, async () => { for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(80); } });
+      assert.ok(fr.p95 < 60, `sidebar People scroll stays smooth (p95 frame ${fr.p95.toFixed(1)} ms)`);
       await page.waitForFunction(() => document.querySelectorAll('.ppl-side .room-person').length === 22, null, { timeout: 15000 });
       assert.equal(reqs.filter(r => r.startsWith('chatpeople:2')).length, 1, `sidebar: page 2 once: ${reqs}`);
       const ht = await page.locator('.ppl-side .ppl-head').evaluate(e => e.getBoundingClientRect().top);
