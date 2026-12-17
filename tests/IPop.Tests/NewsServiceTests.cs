@@ -329,7 +329,9 @@ public class NewsServiceTests
         var outFeed = await new NewsService(t.Verify()).ListAsync(outsider.Id, new(), default);
         Assert.DoesNotContain(outFeed.Items, x => x.Title.Contains("Finance memo"));
         var nikFeed = await new NewsService(t.Verify()).ListAsync(nikUser.Id, new(), default);
-        Assert.Contains(nikFeed.Items, x => x.Targets.Any(tt => tt.Kind == "user" && tt.Value == "NIK1"));
+        // Stored by NIK, returned by user id (item 241: no NIK in reader replies).
+        Assert.Contains(nikFeed.Items, x => x.Targets.Any(tt => tt.Kind == "user" && tt.Value == nikUser.Id.ToString("D")));
+        Assert.DoesNotContain(nikFeed.Items, x => x.Targets.Any(tt => tt.Value == "NIK1"));
     }
 
     [Fact]

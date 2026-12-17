@@ -183,7 +183,8 @@ public sealed partial class NewsComposerService(IPopDbContext db, INewsService n
             var title = Truncate(snap.Title?.Trim(), MaxTitleChars);
             var coverMode = NormalizeCoverMode(snap.CoverMode);
             var cover = coverMode == "manual" ? snap.CoverMediaId : null;
-            var targetsJson = SerializeTargets(snap.Targets);
+            // A "user" target arrives as a user id and is kept as the NIK, like the live post's rows.
+            var targetsJson = SerializeTargets(await NewsUserTargets.ToStoredAsync(db, snap.Targets, ct));
             var ackDue = snap.RequiresAcknowledgement ? snap.AckDueAt : null;
             var type = Truncate(snap.Type, 32);
             var pinned = snap.IsPinned;
@@ -477,7 +478,7 @@ public sealed partial class NewsComposerService(IPopDbContext db, INewsService n
 
         var snapshot = new NewsDraftSnapshotDto(
             d.Type, d.Title, d.Body, d.BodyFormat, d.RequiresAcknowledgement, d.AckDueAt, d.IsPinned,
-            d.PublishAt, d.CoverMediaId, d.CoverMode, DeserializeTargets(d), attachments, media);
+            d.PublishAt, d.CoverMediaId, d.CoverMode, await NewsUserTargets.ToInputsAsync(db, DeserializeTargets(d), ct), attachments, media);
 
         return new NewsDraftDto(d.Id, d.OwnerId, ownerName, d.PostId, postTitle,
             d.BaseContentVersion, d.Version, d.State, snapshot, d.CreatedAt, d.UpdatedAt);

@@ -27,7 +27,9 @@ public record UpdateNewsRequest(
     bool? ClearPublishAt = null,
     IReadOnlyList<Guid>? AttachmentIds = null);   // full replace when non-null
 
-public record NewsTargetInput(string Kind, string? Value); // kind: all|department|role|user|project; value: code/name/nik/project GUID
+/// kind: all|department|role|user|project; value: dept code / role name / user id (a NIK is still accepted) / project GUID.
+/// Label and Hint are filled on the way out for "user" targets (name, then email or site) and ignored on the way in.
+public record NewsTargetInput(string Kind, string? Value, string? Label = null, string? Hint = null);
 
 // ── Read DTOs ────────────────────────────────────────────────────────────
 
@@ -37,7 +39,7 @@ public record NewsSummaryDto(
     string Title,
     string Status,
     string AuthorName,
-    string AuthorNik,
+    string AuthorNik,             // always "": the list never carries a NIK
     DateTime? PublishAt,
     DateTime? PublishedAt,
     bool IsPinned,
@@ -68,7 +70,7 @@ public record NewsDetailDto(
     string Status,
     Guid AuthorId,
     string AuthorName,
-    string AuthorNik,
+    string AuthorNik,             // the author's own NIK or an Admin viewer only, else "" (avatar uses AuthorId)
     Guid? ApproverId,
     string? ApproverName,
     string? RejectionReason,
@@ -102,8 +104,9 @@ public record NewsDetailDto(
 
 public record NewsAttachmentDto(Guid Id, string FileName, string ContentType, long Size);
 
-/// One targeted reader in the acknowledgement report (HR/Admin only).
-public record NewsAckEntryDto(Guid UserId, string Nik, string Name, string? Department, string? Position, DateTime? AcknowledgedAt);
+/// One targeted reader in the acknowledgement report (HR/Admin only). Nik is filled for the Admin role only
+/// (office rule: NIK and position are for admins); Position is never filled.
+public record NewsAckEntryDto(Guid UserId, string? Nik, string Name, string? Department, string? Position, DateTime? AcknowledgedAt);
 public record NewsAckReportDto(int Total, int Acknowledged, IReadOnlyList<NewsAckEntryDto> Entries);
 
 /// Counts for the left navigation; HR/Admin also see drafts and scheduled.
@@ -112,7 +115,8 @@ public record NewsAckReportDto(int Total, int Acknowledged, IReadOnlyList<NewsAc
 public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage,
     IReadOnlyDictionary<string, int>? ByType = null, IReadOnlyDictionary<string, int>? UnreadByType = null);
 
-public record NewsTargetDto(string Kind, string? Value);
+/// A "user" target's Value is the user id (never a NIK); Label is the name, Hint the email or site.
+public record NewsTargetDto(string Kind, string? Value, string? Label = null, string? Hint = null);
 public record NewsAuditDto(Guid Id, Guid ActorId, string ActorName, string Action, string? Detail, DateTime CreatedAt);
 
 public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);

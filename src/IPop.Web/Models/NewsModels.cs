@@ -31,7 +31,8 @@ public record NewsSummaryDto(
     string CoverMode = "auto"
 );
 
-public record NewsTargetDto(string Kind, string? Value);
+/// A "user" target's Value is the user id (never a NIK); Label is the name, Hint the email or site.
+public record NewsTargetDto(string Kind, string? Value, string? Label = null, string? Hint = null);
 public record NewsCommentDto(Guid Id, string AuthorName, string Body, DateTime CreatedAt);
 public record NewsDiscussionDto(int LikeCount, bool IsLiked, IReadOnlyList<NewsCommentDto> Comments);
 
@@ -77,7 +78,7 @@ public record NewsDetailDto(
 );
 
 public record NewsAttachmentDto(Guid Id, string FileName, string ContentType, long Size);
-public record NewsAckEntryDto(Guid UserId, string Nik, string Name, string? Department, string? Position, DateTime? AcknowledgedAt);
+public record NewsAckEntryDto(Guid UserId, string? Nik, string Name, string? Department, string? Position, DateTime? AcknowledgedAt);
 public record NewsAckReportDto(int Total, int Acknowledged, IReadOnlyList<NewsAckEntryDto> Entries);
 public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage,
     IReadOnlyDictionary<string, int>? ByType = null, IReadOnlyDictionary<string, int>? UnreadByType = null);
@@ -91,7 +92,8 @@ public record NewsAuditDto(
     DateTime CreatedAt
 );
 
-public record NewsTargetInput(string Kind, string? Value);
+/// Label/Hint are display only (the server ignores them on save).
+public record NewsTargetInput(string Kind, string? Value, string? Label = null, string? Hint = null);
 
 public record NewsSaveRequest(
     string Type,
@@ -116,6 +118,20 @@ public record PagedNewsResult<T>(
 
 public static class NewsUiHelper
 {
+    /// Names that occur more than once among the chosen people: those chips also show the email or site
+    /// (office rule: never the NIK).
+    public static HashSet<string> TwinNames(IEnumerable<string?> names) =>
+        names.Where(n => !string.IsNullOrWhiteSpace(n)).GroupBy(n => n!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// "Name" or, for a twin, "Name (email or site)".
+    public static string PersonLabel(string name, string? hint, ISet<string> twins) =>
+        twins.Contains(name.Trim()) && !string.IsNullOrWhiteSpace(hint) ? $"{name} ({hint})" : name;
+
+    /// Email, else site, from a member-search row: the same hint the server sends with a "user" target.
+    public static string? Hint(string? email, string? site) =>
+        !string.IsNullOrWhiteSpace(email) ? email : string.IsNullOrWhiteSpace(site) ? null : site;
+
     public static readonly List<AppOption> StatusOptions = [
         new("", "All Statuses"),
         new("published", "Published"),

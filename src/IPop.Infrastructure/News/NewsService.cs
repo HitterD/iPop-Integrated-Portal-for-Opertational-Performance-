@@ -418,7 +418,7 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null) return false;
-        if (targets.Any(t => t.Kind == "user" && t.Value == user.Nik)) return true;
+        if (targets.Any(t => t.Kind == "user" && NewsUserTargets.Matches(t.Value, user.Id, user.Nik))) return true;
 
         if (user.DepartmentId is not null)
         {
@@ -465,11 +465,14 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             .ToListAsync(ct);
         var canManage = await CanManageAsync(viewerId, ct);
         var isAuthor = p.AuthorId == viewerId;
+        // Office rule: another person's NIK goes to Admin only; the author still gets their own.
+        var authorNik = isAuthor || await Search.PeopleViewer.CanSeeNikAsync(db, viewerId, ct) ? p.Author.Nik : "";
+        var targetDtos = await NewsUserTargets.ToDtosAsync(db, p.Targets.Select(t => (t.Kind, t.Value)), ct);
         return new NewsDetailDto(
-            p.Id, p.Type, p.Title, p.BodyFormat == "html" ? NewsHtml.Sanitize(p.Body) : p.Body, NormalizeStatus(p.Status), p.AuthorId, p.Author.Name, p.Author.Nik,
+            p.Id, p.Type, p.Title, p.BodyFormat == "html" ? NewsHtml.Sanitize(p.Body) : p.Body, NormalizeStatus(p.Status), p.AuthorId, p.Author.Name, authorNik,
             p.ApproverId, p.Approver?.Name, p.RejectionReason,
             p.PublishAt, p.PublishedAt, p.IsPinned, p.PinnedAt, p.RequiresAcknowledgement,
-            p.Targets.Select(t => new NewsTargetDto(t.Kind, t.Value)).ToList(),
+            targetDtos,
             canManage ? audits : [], isAcked, ackCount, ackTotal, p.CreatedAt, p.UpdatedAt,
             AckDueAt: p.AckDueAt,
             AcknowledgedAt: ackedAt,
@@ -503,12 +506,15 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             return (await active.Select(u => u.Id).ToListAsync(ct)).ToHashSet();
 
         var ids = new HashSet<Guid>();
-        var niks = targets.Where(t => t.Kind == "user").Select(t => t.Value).ToList();
+        // "user" rows hold a NIK; rows holding a user id are matched too.
+        var userValues = targets.Where(t => t.Kind == "user" && t.Value != null).Select(t => t.Value!.Trim()).ToList();
+        var userIds = userValues.Where(v => Guid.TryParse(v, out _)).Select(Guid.Parse).ToList();
+        var niks = userValues.Where(v => !Guid.TryParse(v, out _)).ToList();
         var depts = targets.Where(t => t.Kind == "department").Select(t => t.Value).ToList();
         var roles = targets.Where(t => t.Kind == "role").Select(t => t.Value).ToList();
         var projects = targets.Where(t => t.Kind == "project" && Guid.TryParse(t.Value, out _)).Select(t => Guid.Parse(t.Value!)).ToList();
-        if (niks.Count > 0)
-            ids.UnionWith(await active.Where(u => niks.Contains(u.Nik)).Select(u => u.Id).ToListAsync(ct));
+        if (niks.Count > 0 || userIds.Count > 0)
+            ids.UnionWith(await active.Where(u => niks.Contains(u.Nik) || userIds.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct));
         if (depts.Count > 0)
             ids.UnionWith(await active.Where(u => u.Department != null && depts.Contains(u.Department.Code)).Select(u => u.Id).ToListAsync(ct));
         if (roles.Count > 0)
@@ -535,11 +541,12 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             .Where(pm => pm.UserId == viewerId).Select(pm => pm.ProjectId).ToListAsync(ct))
             .Select(id => id.ToString("D")).ToList();
 
+        var viewerKey = viewerId.ToString("D");
         var targeted = db.NewsTargets.Select(t => t.NewsPostId);
         return await db.NewsPosts.AsNoTracking()
             .Where(p => !targeted.Contains(p.Id) || db.NewsTargets.Any(t => t.NewsPostId == p.Id && (
                 t.Kind == "all" ||
-                (t.Kind == "user" && t.Value == viewer.Nik) ||
+                (t.Kind == "user" && (t.Value == viewer.Nik || t.Value == viewerKey)) ||
                 (t.Kind == "department" && deptCode != null && t.Value == deptCode) ||
                 (t.Kind == "role" && viewerRoleNames.Contains(t.Value!)) ||
                 (t.Kind == "project" && projectValues.Contains(t.Value!)))))
@@ -600,6 +607,8 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
         var existing = await db.NewsTargets.Where(t => t.NewsPostId == newsId).ToListAsync(ct);
         db.NewsTargets.RemoveRange(existing);
         if (inputs is null || inputs.Count == 0) return;
+        // A "user" target may arrive as a user id; the row keeps the NIK (Dashboard/Calendar match on it).
+        inputs = (await NewsUserTargets.ToStoredAsync(db, inputs, ct))!;
         foreach (var inp in inputs)
         {
             var kind = inp.Kind.ToLowerInvariant().Trim();

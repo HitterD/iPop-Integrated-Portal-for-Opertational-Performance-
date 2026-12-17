@@ -25,7 +25,7 @@
     }
     else if (detail is not null)
     {
-        <IPop.Web.Components.Phone.News.NewsArticlePhone Detail="@detail" Discussion="@discussion" Error="@detailError" AckBusy="@ackBusy" CondolenceChatUrl="@PhoneCondolenceUrl" CommentText="@commentText" OnCommentText="v => commentText = v" OnBack="CloseDetail" OnLike="ToggleLike" OnComment="AddComment" OnAcknowledge="Acknowledge" OnCopyLink="CopyLink" OnMarkUnread="MarkUnread" OnSchedule="ScheduleNewsFollowup" OnEdit="OpenEdit" OnTogglePin="TogglePin" OnPublish="Publish" OnUnpublish="Unpublish" OnDelete="DeleteCurrentPost" DiscussionError="@phoneDiscussionError" OnRetryDiscussion="LoadPhoneDiscussion" OnDownload="DownloadPhoneAttachment" OnCondolencePerson="nik => Nav.NavigateTo(PhonePeople.Chat(nik))" />
+        <IPop.Web.Components.Phone.News.NewsArticlePhone Detail="@detail" Discussion="@discussion" Error="@detailError" AckBusy="@ackBusy" CondolenceChatUrl="@PhoneCondolenceUrl" CommentText="@commentText" OnCommentText="v => commentText = v" OnBack="CloseDetail" OnLike="ToggleLike" OnComment="AddComment" OnAcknowledge="Acknowledge" OnCopyLink="CopyLink" OnMarkUnread="MarkUnread" OnSchedule="ScheduleNewsFollowup" OnEdit="OpenEdit" OnTogglePin="TogglePin" OnPublish="Publish" OnUnpublish="Unpublish" OnDelete="DeleteCurrentPost" DiscussionError="@phoneDiscussionError" OnRetryDiscussion="LoadPhoneDiscussion" OnDownload="DownloadPhoneAttachment" OnCondolencePerson="userId => Nav.NavigateTo(PhonePeople.Chat(userId))" />
     }
     else
     {

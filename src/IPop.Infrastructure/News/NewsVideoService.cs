@@ -273,7 +273,7 @@ public sealed class NewsVideoService(
         return new NewsVideoAdminDto(v.Id, v.NewsPostId, v.NewsPost.Title, v.FileName, v.Size, v.DurationSeconds,
             v.ThumbnailPath is not null, v.NasPath is not null, v.CreatedAt, v.PopupUntil,
             v.PopupUntil is { } u && u > DateTime.UtcNow,
-            v.NewsPost.Targets.Select(t => new NewsTargetDto(t.Kind, t.Value)).ToList(),
+            await NewsUserTargets.ToDtosAsync(db, v.NewsPost.Targets.Select(t => (t.Kind, t.Value)), ct),
             await views.CountAsync(x => x.PopupSeenAt != null, ct),
             await views.CountAsync(x => x.PlayedAt != null, ct),
             await views.CountAsync(x => x.DownloadedAt != null, ct));
