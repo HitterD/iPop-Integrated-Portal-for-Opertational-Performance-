@@ -113,7 +113,7 @@ public class CalendarWholePageTests
     public void Agenda_lines_name_the_kind_and_the_duration()
     {
         Assert.Equal("Meeting room · Arabika · Testing", CalendarLayout.AgendaSub(Item("Sync", 9, 0, 60, "meetings", kind: "room", room: "arabika", subtitle: "Testing")));
-        Assert.Equal("Voice call", CalendarLayout.AgendaSub(Item("Call", 9, 0, 60, "meetings", kind: "voice")));
+        Assert.Equal("Group call", CalendarLayout.AgendaSub(Item("Call", 9, 0, 60, "meetings", kind: "voice")));
         Assert.Equal("In person · Ruang ICT", CalendarLayout.AgendaSub(Item("Visit", 9, 0, 60, "meetings", kind: "inperson", location: "Ruang ICT")));
         Assert.Equal("Projects", CalendarLayout.AgendaSub(Item("Task", 9, 0, 60, "projects")));
         Assert.Equal("Yudi · Followed", CalendarLayout.AgendaSub(Item("Busy", 9, 0, 60, "other", subtitle: "Yudi", owner: "N1")));

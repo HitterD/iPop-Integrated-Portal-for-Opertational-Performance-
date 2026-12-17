@@ -136,6 +136,7 @@ public static class MeetingRoomEndpoints
             .AllowAnonymous();
 
         var a = app.MapGroup("/api/admin/meeting-rooms").RequireAuthorization("AdminOnly");
+        a.MapRoomDetails();
 
         a.MapGet("", async (IMeetingRoomService rooms, IMeetingRecordingService recs, ISettings settings, ILiveKitEgress egress,
             HttpContext http, IPopDbContext db, CancellationToken ct) =>

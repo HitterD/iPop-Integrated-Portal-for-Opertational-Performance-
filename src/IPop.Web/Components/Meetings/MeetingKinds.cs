@@ -40,16 +40,16 @@ public static class MeetingKinds
         _ => "calendar",
     };
 
-    /// Badge label: the room name, "Voice call", "In person" ("Event" for no kind).
+    /// Badge label: the room name, "Group call" (the voice kind; stored value stays "voice"), "In person" ("Event" for no kind).
     public static string Label(string? kind, string? roomKey, string? roomName = null) => kind switch
     {
         Room => roomName ?? RoomName(roomKey) ?? "Meeting room",
-        Voice => "Voice call",
+        Voice => "Group call",
         InPerson => "In person",
         _ => "Event",
     };
 
-    /// Detail header caption: "Meeting room · Kalosi", "Voice call", "In person".
+    /// Detail header caption: "Meeting room · Kalosi", "Group call", "In person".
     public static string Caption(string? kind, string? roomKey) => kind switch
     {
         Room => RoomName(roomKey) is { } n ? $"Meeting room · {n}" : "Meeting room",

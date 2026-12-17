@@ -1,5 +1,5 @@
-@* Calls & Meetings → Meeting Rooms: the five SJA Hall rooms as roast-tone tiles, the room-full alert and the
-   server Recordings list. Ported from docs/mockups/meeting-rooms.html ("Meeting Rooms tab", "Room full").
+@* Calls & Meetings → Meeting Rooms: "Rooms today" (RoomsTodayBoard: today's timeline per room, calls clarity §3), the
+   room-full alert and the server Recordings list. Ported from docs/mockups/meeting-rooms.html ("Room full").
    Joining hands over to MeetingRoomState; MeetingRoomOverlay (MainLayout) draws the room once joined. *@
 @implements IDisposable
 @using System.Globalization
@@ -18,7 +18,7 @@
 
 <div class="mrt">
     <div class="mrt-page">
-        <div class="mrt-section-h"><h2>Rooms</h2><p>Book a room to use it. Invited people join directly; others need the meeting password.</p></div>
+        <div class="mrt-section-h"><h2>Rooms today</h2><p>Click a free slot to book it. Booked rooms are locked: invited people join directly, others need the meeting password.</p></div>
 
         @if (roomsError)
         {
@@ -29,83 +29,12 @@
         }
         else if (rooms is null)
         {
-            <div class="mrt-rooms" aria-busy="true">
-                @foreach (var (key, _) in HallBooking.Rooms) { <div class="mrt-room mrt-skeleton mrt-r-@key"></div> }
-            </div>
+            <div class="cx-board cx-skel" aria-busy="true">@foreach (var (key, _) in HallBooking.Rooms) { <div class="cx-rrow" @key="key"></div> }</div>
         }
         else
         {
-            <div class="mrt-rooms">
-                @foreach (var room in Ordered(rooms))
-                {
-                    var r = room;
-                    var count = r.People.Count;
-                    var full = count >= r.Capacity;
-                    var busy = joiningKey is not null;
-                    var locked = r.Access == MeetingRoomAccess.Locked;
-                    var free = r.Access == MeetingRoomAccess.Free;
-                    var cap = Capsule(r);
-                    <article class="mrt-room mrt-r-@r.Key @(r.Available ? "" : "mrt-off")" id="mrt-room-@r.Key" aria-label="@r.Name">
-                        <svg class="mrt-bean" aria-hidden="true"><use href="#mrt-bean" /></svg>
-                        <div class="mrt-room-head"><div><h3>@r.Name</h3><small>@Subtitle(r)</small></div>
-                            @if (locked && r.Available) { <span class="mrt-lock"><i data-lucide="lock"></i>Locked</span> }
-                            else if (cap is { } c) { <span class="mrt-cap @c.Class">@c.Text</span> }
-                        </div>
-                        <div class="mrt-glass">
-                            @if (r.Access == MeetingRoomAccess.Starting && r.Now is { } soon && count == 0)
-                            {
-                                <span class="mrt-soon">Starts @Hm(soon.StartAt)</span>
-                            }
-                            else if (locked || (free && count == 0))
-                            {
-                                <div class="mrt-empty-seat"><i data-lucide="@(locked ? "users" : "armchair")"></i>@(locked ? Inside(count) : "Free now")</div>
-                            }
-                            else if (count == 0)
-                            {
-                                <div class="mrt-empty-seat"><i data-lucide="armchair"></i>Nobody here yet</div>
-                            }
-                            else
-                            {
-                                <div class="mrt-who">
-                                    <div class="mrt-faces" title="@string.Join(", ", r.People.Select(p => p.Name))">
-                                        @foreach (var p in r.People.Take(count > 4 ? 3 : 4)) { <b style="background:@FaceColor(p.Name)">@IPop.Web.Models.AvatarPhotos.Initials(p.Name)</b> }
-                                        @if (count > 4) { <b class="mrt-more">+@(count - 3)</b> }
-                                    </div>
-                                    <span>@count <em>of @r.Capacity</em></span>
-                                </div>
-                            }
-                            @{ var line = InfoLine(r); }
-                            <div class="mrt-line"><i data-lucide="@line.Icon"></i><span>@line.Text</span></div>
-                            @if (!r.Available)
-                            {
-                                <button type="button" class="mrt-join mrt-full" disabled>Unavailable</button>
-                            }
-                            else if (free)
-                            {
-                                <div class="mrt-join-row">
-                                    <button type="button" class="mrt-join" disabled="@busy" @onclick="() => OpenUseNow(r)"><i data-lucide="zap"></i><text>Use now</text></button>
-                                    <button type="button" class="mrt-mini" title="Book for later" aria-label="Book @r.Name for later" @onclick="() => Book(r)"><i data-lucide="calendar-plus"></i></button>
-                                </div>
-                            }
-                            else if (full)
-                            {
-                                <button type="button" class="mrt-join mrt-full" disabled>Room is full</button>
-                            }
-                            else if (locked)
-                            {
-                                <button type="button" class="mrt-join mrt-ghost" disabled="@busy" @onclick="() => OpenPassword(r)"><i data-lucide="key-round"></i><text>Enter with password</text></button>
-                            }
-                            else
-                            {
-                                <button type="button" class="mrt-join" disabled="@busy" @onclick="() => JoinAsync(r.Key)">
-                                    @if (joiningKey == r.Key) { <span class="mrt-spin" aria-hidden="true"></span><text>Joining…</text> }
-                                    else { <i data-lucide="@(r.VideoAllowed ? "video" : "mic")"></i><text>@(r.Access == MeetingRoomAccess.Starting ? "Join early" : "Join")</text> }
-                                </button>
-                            }
-                        </div>
-                    </article>
-                }
-            </div>
+            <RoomsTodayBoard Rooms="Ordered(rooms).ToList()" Version="dayVersion" JoiningKey="@joiningKey" OnUseNow="OpenUseNow"
+                             OnJoin="JoinAsync" OnPassword="OpenPassword" OnSlot="OpenSlot" Now="Now" />
         }
 
         <div class="mrt-section-h"><h2>Recordings</h2><p>Only people who were in the meeting can see these.</p></div>
@@ -301,7 +230,12 @@
 
 @if (sheet is { } sh)
 {
-    <IPop.Web.Components.Meetings.BookingSheet RoomKey="@sh.Key" Mode="@sh.Mode" OnClose="CloseSheet" OnJoin="BookedNowAsync" OnBooked="BookedLaterAsync" />
+    <IPop.Web.Components.Meetings.BookingSheet RoomKey="@sh.Key" Mode="@sh.Mode" PrefillStart="sh.Start" Now="Now" OnClose="CloseSheet" OnJoin="BookedNowAsync" OnBooked="BookedLaterAsync" />
+}
+@if (slot is { } sl)
+{
+    <RoomSlotSheet Room="sl.Room" Day="sl.Day" Start="sl.Start" Minutes="sl.Minutes" Now="Now" OnClose="() => slot = null" OnBooked="BookedLaterAsync" OnConflict="_ => dayVersion++"
+                   OnMore="start => { slot = null; sheet = new(sl.Room.Key, IPop.Web.Components.Meetings.BookingSheet.ModeBook, start); }" />
 }
 
 @code {
@@ -313,6 +247,8 @@
     [Parameter] public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(10);
     /// MeetingRoomState.Changed bursts (speaking, mic, people) collapse into at most one rooms reload per gap.
     [Parameter] public TimeSpan ChangedReloadGap { get; set; } = TimeSpan.FromSeconds(5);
+    /// Clock for the board and the booking sheets (tests); null = the real clock.
+    [Parameter] public DateTime? Now { get; set; }
 
     private static readonly CultureInfo En = CultureInfo.InvariantCulture;
     private const int DefaultRetentionDays = 90;
@@ -348,7 +284,11 @@
 
     // Use now / Book (v3 §2): one booking sheet.
     private BookingSheetOpen? sheet;
-    private sealed record BookingSheetOpen(string Key, string Mode);
+    private sealed record BookingSheetOpen(string Key, string Mode, DateTime? Start = null);
+    // Calls clarity §3: a free slot on the board opens the quick sheet; bookings bump dayVersion so the board reloads.
+    private RoomsTodayBoard.SlotPick? slot;
+    private int dayVersion, pollTicks;
+    private void OpenSlot(RoomsTodayBoard.SlotPick pick) => slot = pick;
 
     // Recordings: delete (v2 §2.8) and the player's chat (v2 §2.10)
     private MeetingRecordingDto? deleting;
@@ -359,8 +299,6 @@
     private sealed record RecordingChatLine(Guid Id, Guid UserId, string Name, string Text, DateTime SentAt, string Kind, int? OffsetSeconds);
 
     private sealed record FullAlert(MeetingRoomDto Room, List<MeetingRoomDto> Alternatives);
-    private sealed record Cap(string Text, string Class);
-    private sealed record Line(string Icon, string Text);
 
     /// The player/download address: &lt;video src&gt; and &lt;a download&gt; cannot send the Authorization header, so the
     /// API hands out a URL with a ticket scoped to this recording and user (POST …/ticket). Null = not allowed/offline.
@@ -456,8 +394,9 @@
             if (await JS.InvokeAsync<string>("ipop.visibility") is "hidden") return;
         }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
-        // Rooms refresh on every tick; a failed load is simply retried on the next one.
+        // Rooms refresh on every tick; a failed load is simply retried on the next one. Today's bookings about once a minute.
         await LoadRoomsAsync();
+        if (++pollTicks % 6 == 0) dayVersion++;
         if (disposed) return;
         if (recordingsError || WaitingForLinkedRecording || recordings?.Any(r => r.Status == "processing") == true)
             await LoadRecordingsAsync();
@@ -708,15 +647,13 @@
 
     private void OpenUseNow(MeetingRoomDto room) => sheet = new(room.Key, IPop.Web.Components.Meetings.BookingSheet.ModeNow);
 
-    /// Book for later: the sheet opens on the next free slot of today.
-    private void Book(MeetingRoomDto room) => sheet = new(room.Key, IPop.Web.Components.Meetings.BookingSheet.ModeBook);
 
     private void CloseSheet() => sheet = null;
 
     /// "Book and join": the room is booked from now; reload the cards (busy meanwhile), then join.
     private async Task BookedNowAsync(string key)
     {
-        sheet = null;
+        sheet = null; dayVersion++;
         joiningKey = key;                  // the card can't open Use now again while the rooms reload
         StateHasChanged();
         try { await LoadRoomsAsync(); }
@@ -727,7 +664,7 @@
 
     private async Task BookedLaterAsync(string key)
     {
-        sheet = null;
+        sheet = null; slot = null; dayVersion++;
         await LoadRoomsAsync();
         if (!disposed) StateHasChanged();
     }
@@ -756,57 +693,7 @@
     private static MeetingRoomDto Fallback(string key) =>
         new(key, HallBooking.Rooms.FirstOrDefault(r => r.Key == key).Name ?? key, HallLimits.RoomCapacity, true, true, [], null, null, null);
 
-    private static Cap? Capsule(MeetingRoomDto r)
-    {
-        if (!r.Available) return new("Unavailable", "mrt-cap-off");
-        if (r.Recording is not null || r.People.Any(p => p.RecordingToPc)) return new("Recording", "is-rec");
-        if (r.People.Count >= r.Capacity) return new("Full", "");
-        if (r.People.Count > 0) return new("In use", "live");
-        return null;
-    }
-
-    /// Mockup "Rooms tab" copy. Non-invitees only ever get "Booked" from the API, never the title.
-    private static string Subtitle(MeetingRoomDto r)
-    {
-        if (!r.Available) return "Not available right now";
-        if (r.Access == MeetingRoomAccess.Locked) return "Booked";
-        if (r.Now is { } now) return now.Title;
-        return FreeLabel(r);
-    }
-
-    /// "Free until 14:00" (a booking later today) or "Free today".
-    private static string FreeLabel(MeetingRoomDto r) =>
-        r.Next is { } next && Local(next.StartAt).Date == DateTime.Now.Date ? $"Free until {Hm(next.StartAt)}" : "Free today";
-
-    private static Line InfoLine(MeetingRoomDto r)
-    {
-        if (r.Access == MeetingRoomAccess.Locked && r.Now is { } booked)
-            return new("clock", $"Booked {Hm(booked.StartAt)}–{Hm(booked.EndAt)}");
-        var sharer = r.People.FirstOrDefault(p => p.Sharing);
-        if (r.Now is { } n)
-        {
-            if (sharer is not null) return new("monitor-up", $"{FirstName(sharer.Name)} is sharing a screen. Until {Hm(n.EndAt)}.");
-            var org = string.IsNullOrWhiteSpace(n.OrganizerName) ? null : FirstName(n.OrganizerName);
-            var who = n.IsOrganizer ? "You’re the organizer." : org is null ? "You’re in." : "You’re invited.";
-            if (r.Access == MeetingRoomAccess.Starting)
-                return new("user-check", n.IsOrganizer ? "You’re the organizer" : org is null ? "You can join early" : $"You’re invited, organizer {org}");
-            return new("user-check", $"{who} Until {Hm(n.EndAt)}" + (n.IsOrganizer || org is null ? "" : $", organizer {org}"));
-        }
-        if (sharer is not null) return new("monitor-up", $"{FirstName(sharer.Name)} is sharing a screen.");
-        if (r.Next is { } next) return new("calendar", NextLabel(next, DateTime.Now));
-        return new("calendar", "No bookings today");
-    }
-
-    private static string NextLabel(MeetingRoomBookingDto b, DateTime nowLocal)
-    {
-        var start = Local(b.StartAt);
-        if (start.Date == nowLocal.Date) return $"Next: {b.Title} at {start:HH:mm}";
-        if (start.Date == nowLocal.Date.AddDays(1)) return $"Next: {b.Title} tomorrow at {start:HH:mm}";
-        return $"Next: {b.Title} {start.ToString("ddd d MMM", En)} at {start:HH:mm}";
-    }
-
     private static string Hm(DateTime utc) => Local(utc).ToString("HH:mm", En);
-    private static string Inside(int n) => n == 0 ? "Nobody inside yet" : n == 1 ? "1 person inside" : $"{n} people inside";
     private static string ChatLabel(int n) => n <= 0 ? "" : n == 1 ? " · 1 chat message" : $" · {n} chat messages";
 
     /// "00:12", "12:40", "1:02:15": the second of the video a chat line was sent at.
@@ -856,7 +743,6 @@
         return Faces[(h & int.MaxValue) % Faces.Length];
     }
 
-    private static string FirstName(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
     private static DateTime ToUtc(DateTime d) => d.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : d.ToUniversalTime();
     private static DateTime Local(DateTime d) => ToUtc(d).ToLocalTime();
 

@@ -11,7 +11,7 @@ using Xunit;
 
 namespace IPop.Tests;
 
-/// Calls & Meetings → Meeting Rooms tab: the five room tiles, the room-full alert and the Recordings list.
+/// Calls & Meetings → Meeting Rooms tab: the five rooms on the "Rooms today" board, the room-full alert and the Recordings list.
 [Collection("AvatarPhotos")]
 public class MeetingRoomsTabTests
 {
@@ -40,21 +40,20 @@ public class MeetingRoomsTabTests
     {
         using var ctx = Context(new Api { Rooms = FiveRooms() });
         var cut = ctx.Render<MeetingRoomsTab>();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        var names = cut.FindAll(".mrt-room h3").Select(h => h.TextContent).ToList();
+        var names = cut.FindAll(".mrt-room-row .cx-rt b").Select(h => h.TextContent).ToList();
         Assert.Equal(["Robusta", "Arabika", "Kalosi", "Kapal Api", "Toraja"], names);
 
-        var tiles = cut.FindAll(".mrt-room");
-        Assert.Contains("Nobody here yet", tiles[0].TextContent);
-        Assert.Contains("6 of 20", tiles[1].TextContent);
-        Assert.Contains("In use", tiles[1].QuerySelector(".mrt-cap")!.TextContent);
-        Assert.Equal("mic", tiles[2].QuerySelector(".mrt-join i")!.GetAttribute("data-lucide"));     // audio-only room
-        Assert.Equal("Full", tiles[3].QuerySelector(".mrt-cap")!.TextContent.Trim());
-        var full = tiles[3].QuerySelector(".mrt-join")!;
+        var tiles = cut.FindAll(".mrt-room-row");
+        Assert.Equal("Join", tiles[0].QuerySelector(".mrt-act")!.TextContent.Trim());               // invited, nobody inside yet
+        Assert.Contains("6 inside", tiles[1].TextContent);                                         // no seats filled in: no "of N"
+        Assert.Contains("In use", tiles[1].QuerySelector(".cx-stat")!.TextContent);
+        Assert.Equal("mic", tiles[2].QuerySelector(".mrt-act i")!.GetAttribute("data-lucide"));     // audio-only room
+        var full = tiles[3].QuerySelector(".mrt-act")!;
         Assert.Equal("Room is full", full.TextContent.Trim());
         Assert.True(full.HasAttribute("disabled"));
-        Assert.Contains("+17", tiles[3].QuerySelector(".mrt-faces")!.TextContent);
+        Assert.Contains("20 inside", tiles[3].QuerySelector(".cx-stat")!.TextContent);
     }
 
     [Fact]
@@ -66,15 +65,15 @@ public class MeetingRoomsTabTests
         rooms[2] = Room("robusta", "Robusta", list: [P("Andi", pc: true)]);
         using var ctx = Context(new Api { Rooms = rooms });
         var cut = ctx.Render<MeetingRoomsTab>();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        var arabika = cut.FindAll(".mrt-room")[1];
-        var cap = arabika.QuerySelector(".mrt-cap")!;
-        Assert.Equal("Recording", cap.TextContent.Trim());
-        Assert.Contains("is-rec", cap.ClassName);
+        var arabika = cut.FindAll(".mrt-room-row")[1];
+        var cap = arabika.QuerySelector(".cx-stat")!;
+        Assert.StartsWith("Recording", cap.TextContent.Trim());
+        Assert.Contains("use", cap.ClassName);
         Assert.Contains("Budi is sharing a screen", arabika.TextContent);
         // Recording to a PC counts as recording too: everyone must see it.
-        Assert.Equal("Recording", cut.FindAll(".mrt-room")[0].QuerySelector(".mrt-cap")!.TextContent.Trim());
+        Assert.StartsWith("Recording", cut.FindAll(".mrt-room-row")[0].QuerySelector(".cx-stat")!.TextContent.Trim());
     }
 
     [Fact]
@@ -84,11 +83,11 @@ public class MeetingRoomsTabTests
         rooms[2] = Room("robusta", "Robusta", available: false);
         using var ctx = Context(new Api { Rooms = rooms });
         var cut = ctx.Render<MeetingRoomsTab>();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        var robusta = cut.FindAll(".mrt-room")[0];
-        Assert.Equal("Unavailable", robusta.QuerySelector(".mrt-cap")!.TextContent.Trim());
-        Assert.True(robusta.QuerySelector(".mrt-join")!.HasAttribute("disabled"));
+        var robusta = cut.FindAll(".mrt-room-row")[0];
+        Assert.Equal("Unavailable", robusta.QuerySelector(".cx-stat")!.TextContent.Trim());
+        Assert.True(robusta.QuerySelector(".mrt-act")!.HasAttribute("disabled"));
     }
 
     [Fact]
@@ -100,9 +99,9 @@ public class MeetingRoomsTabTests
             JoinBody = """{"code":"room_full","suggestions":["robusta","kalosi"]}""" };
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        cut.FindAll(".mrt-room")[3].QuerySelector(".mrt-join")!.Click();
+        cut.FindAll(".mrt-room-row")[3].QuerySelector(".mrt-act")!.Click();
 
         cut.WaitForAssertion(() => Assert.Equal("Kapal Api is full", cut.Find(".mrt-alert h3").TextContent));
         Assert.Contains("All 20 places are taken.", cut.Find(".mrt-alert").TextContent);
@@ -125,8 +124,8 @@ public class MeetingRoomsTabTests
         using var ctx = Context(api);
         var toasts = ctx.Services.GetRequiredService<ToastService>();
         var cut = ctx.Render<MeetingRoomsTab>();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[0].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[0].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "Leave your current call first."));
     }
 
@@ -238,7 +237,7 @@ public class MeetingRoomsTabTests
         using var ctx = Context(api);
         var state = ctx.Services.GetRequiredService<MeetingRoomState>();
         var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         Assert.Equal(TimeSpan.FromSeconds(5), cut.Instance.ChangedReloadGap);
         for (var i = 0; i < 20; i++) state.OnRoomPeople([]);   // speaking updates
         Thread.Sleep(1500);
@@ -276,7 +275,7 @@ public class MeetingRoomsTabTests
         var cut = ctx.Render<MeetingRoomsTab>(p => p
             .Add(c => c.PollInterval, TimeSpan.FromHours(1))
             .Add(c => c.ChangedReloadGap, TimeSpan.FromMilliseconds(300)));
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         Assert.Equal(1, api.RoomGets);
 
         // Someone walks into Robusta; the browser reports it as a burst of Changed events.
@@ -285,7 +284,7 @@ public class MeetingRoomsTabTests
         api.Rooms = rooms;
         for (var i = 0; i < 10; i++) state.OnRoomPeople([]);
 
-        cut.WaitForAssertion(() => Assert.Contains("3 of 20", cut.FindAll(".mrt-room")[0].TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("3 inside", cut.FindAll(".mrt-room-row")[0].TextContent));
         Thread.Sleep(900);                    // let any trailing reload of the burst finish
         // One reload straight away plus at most one trailing reload for the rest of the burst, never ten.
         Assert.InRange(api.RoomGets, 2, 3);
@@ -341,11 +340,11 @@ public class MeetingRoomsTabTests
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromMilliseconds(80)));
         cut.WaitForAssertion(() => Assert.Contains("Meeting rooms can't be reached right now.", cut.Find(".mrt-rooms-error").TextContent));
-        Assert.Empty(cut.FindAll(".mrt-room"));
+        Assert.Empty(cut.FindAll(".mrt-room-row"));
         Assert.NotNull(cut.Find(".mrt-rooms-error button.mrt-retry"));
 
         api.RoomsStatus = HttpStatusCode.OK;  // server back: the next poll recovers without a click
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count), TimeSpan.FromSeconds(3));
         Assert.Empty(cut.FindAll(".mrt-rooms-error"));
 
         // A later failure is reported again (never silently shown as stale or empty rooms).
@@ -365,7 +364,7 @@ public class MeetingRoomsTabTests
         api.RoomsStatus = HttpStatusCode.OK;
         api.RecordingsStatus = HttpStatusCode.OK;
         cut.Find(".mrt-recs-error button.mrt-retry").Click();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         cut.WaitForAssertion(() => Assert.Contains("No recordings yet. Server recordings you attend appear here.", cut.Markup));
         Assert.Empty(cut.FindAll(".mrt-error"));
     }
@@ -413,6 +412,7 @@ public class MeetingRoomsTabTests
         ctx.Services.AddSingleton<CalendarLinks>();
         ctx.Services.AddScoped<PhotoViewerState>();
         ctx.Services.AddScoped<OverlayStack>();
+        ctx.Services.AddSingleton(new PhoneState(ctx.JSInterop.JSRuntime));
         return ctx;
     }
 

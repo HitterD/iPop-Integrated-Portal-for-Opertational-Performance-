@@ -1,0 +1,29 @@
+@* Calls clarity §1 (mockup 01): the three jobs of Calls & Meetings as cards above the tabs, on every tab. Each card is
+   one entry point with one sentence of help; they replace the toolbar's Schedule ▾ / New call / Book a room and the
+   phone's floating Schedule button. Kind colours: green = call, indigo = group call, gold = meeting rooms. *@
+
+<div class="cx-acts" role="group" aria-label="What do you want to do?">
+    <button type="button" class="@($"cx-act cx-act-call {(CallOpen ? "open" : "")}")" aria-expanded="@(CallOpen ? "true" : "false")" aria-controls="calls-picker" @onclick="OnCallNow">
+        <span class="cx-ai a-call" aria-hidden="true"><i data-lucide="phone-call"></i></span>
+        <span class="cx-at"><b>Call now</b><span>Pick a teammate and ring them straight away.</span></span>
+        <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
+    </button>
+    <button type="button" class="cx-act cx-act-sched" aria-haspopup="dialog" @onclick="OnSchedule">
+        <span class="cx-ai a-sched" aria-hidden="true"><i data-lucide="calendar-plus"></i></span>
+        <span class="cx-at"><b>Schedule a group call</b><span>Choose people and a time. The invite lands in everyone’s Calendar.</span></span>
+        <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
+    </button>
+    <button type="button" class="cx-act cx-act-room" @onclick="OnBookRoom">
+        <span class="cx-ai a-room" aria-hidden="true"><i data-lucide="door-open"></i></span>
+        <span class="cx-at"><b>Book a meeting room</b><span>See which rooms are free today and reserve one.</span></span>
+        <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
+    </button>
+</div>
+
+@code {
+    /// The Call now picker is open under the cards.
+    [Parameter] public bool CallOpen { get; set; }
+    [Parameter] public EventCallback OnCallNow { get; set; }
+    [Parameter] public EventCallback OnSchedule { get; set; }
+    [Parameter] public EventCallback OnBookRoom { get; set; }
+}

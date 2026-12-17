@@ -23,7 +23,7 @@ public record MeetingRoomRecordingState(Guid Id, string StartedByName, DateTime 
 /// <paramref name="Now"/> = RoomAccess' current booking (also while it overruns an occupied room), with its real StartAt.
 public record MeetingRoomDto(string Key, string Name, int Capacity, bool VideoAllowed, bool Available,
     IReadOnlyList<MeetingRoomPerson> People, MeetingRoomBookingDto? Now, MeetingRoomBookingDto? Next, MeetingRoomRecordingState? Recording,
-    string Access = MeetingRoomAccess.Free);
+    string Access = MeetingRoomAccess.Free, int? Seats = null, IReadOnlyList<string>? Facilities = null);
 
 public static class MeetingRoomAccess
 {

@@ -78,7 +78,7 @@ public static class CalendarKinds
     /// The toast after a create names what was saved ("Event created — invitations sent.", "Voice call created — …").
     public static string CreatedToast(string? kind, bool isMeeting) => !isMeeting ? "Event created." : kind switch
     {
-        MeetingKinds.Voice => "Voice call created — invitations sent.",
+        MeetingKinds.Voice => "Group call created — invitations sent.",
         MeetingKinds.Room => "Meeting room booked — invitations sent.",
         MeetingKinds.InPerson => "In-person meeting created — invitations sent.",
         _ => "Event created — invitations sent.",

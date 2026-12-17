@@ -1,0 +1,255 @@
+@* Calls clarity §3 (mockup 04): "Rooms today". Desktop = one row per room: swatch, name, seats and facility icons (only
+   what an admin filled in), live status, today's 08–18 track (booked blocks in the room colour, a lock when the title is
+   hidden, the viewer's own booking ringed, the past hatched, a now line, free 30-minute cells that open the quick
+   booking sheet) and the row action (Use now / Join / password). Phone = one card per room: labelled facilities, a
+   read-only mini day bar and big "free time" chips. Day data: GET /api/meeting-rooms/{key}/availability (today). *@
+@implements IDisposable
+@using System.Globalization
+@using IPop.Application.MeetingRooms
+@inject AuthState Auth
+@inject PhoneState Phone
+@inject IJSRuntime JS
+
+@{
+    var win = Win;
+    var now = NowUtc;
+    var anyFacility = Rooms.Any(r => r.Facilities is { Count: > 0 });
+}
+@if (Phone.IsPhone)
+{
+    <div class="cx-prs">
+        @foreach (var r in Rooms)
+        {
+            var room = r;
+            var day = days.GetValueOrDefault(r.Key);
+            var ranges = RoomDay.Merge(RoomDay.FreeSlots(day?.Blocks, win, now));
+            <article class="cx-pr mrt-room-row" data-room="@r.Key" aria-label="@r.Name">
+                <header>
+                    <span class="@($"cx-rsw r-{r.Key}")" aria-hidden="true"><svg><use href="#mrt-bean" /></svg></span>
+                    <span class="cx-rt"><b>@r.Name</b>@Seats(r)</span>
+                    @Status(r)
+                </header>
+                @Facilities(r)
+                <div class="@($"cx-mini r-{r.Key}")" aria-hidden="true">
+                    @if (now > win.Start) { <i class="cx-past" style="width:@P(now)"></i> }
+                    @foreach (var b in day?.Blocks ?? [])
+                    {
+                        <i class="@($"cx-mb {(b.Mine ? "mine" : "")}")" style="left:@P(b.StartAt);width:@W(b.StartAt, b.EndAt)"></i>
+                    }
+                    @if (now > win.Start && now < win.End) { <i class="cx-now" style="left:@P(now)"></i> }
+                </div>
+                <div class="cx-mh" aria-hidden="true">@foreach (var h in new[] { 8, 10, 12, 14, 16, 18 }) { <span>@h.ToString("00")</span> }</div>
+                <div class="cx-fr">
+                    @if (r.Available && ranges.Count == 0) { <span class="cx-frh">No free time left today</span> }
+                    else if (r.Available)
+                    {
+                        <span class="cx-frh">Free today · tap a time to book</span>
+                        <div class="cx-chips">
+                            @foreach (var g in ranges)
+                            {
+                                var range = g;
+                                <button type="button" class="cx-chip" aria-label="@($"Book {r.Name} {Hm(g.Start)}–{Hm(g.End)}")"
+                                        @onclick="() => PickAsync(room, range.Start, RoomDay.DefaultLength(range))"><i data-lucide="plus"></i>@Hm(g.Start)–@Hm(g.End)</button>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="cx-pact">@Action(r)</div>
+            </article>
+        }
+    </div>
+}
+else
+{
+    <div class="cx-board" role="region" aria-label="Rooms today">
+        <div class="cx-bh" aria-hidden="true">
+            <span>Room</span>
+            <div class="cx-hours">@for (var h = RoomDay.StartHour; h <= RoomDay.EndHour; h++) { <span style="left:@HourPct(h)">@h.ToString("00")</span> }</div>
+            <span></span>
+        </div>
+        @foreach (var r in Rooms)
+        {
+            var room = r;
+            var day = days.GetValueOrDefault(r.Key);
+            <div class="cx-rrow mrt-room-row" data-room="@r.Key">
+                <div class="cx-rinfo">
+                    <span class="@($"cx-rsw r-{r.Key}")" aria-hidden="true"><svg><use href="#mrt-bean" /></svg></span>
+                    <span class="cx-rt"><b>@r.Name</b>@Seats(r)</span>
+                    @Facilities(r)
+                    @Status(r)
+                </div>
+                <div class="@($"cx-track r-{r.Key}")" role="group" aria-label="@($"{r.Name} today")">
+                    @for (var h = RoomDay.StartHour + 1; h < RoomDay.EndHour; h++) { <i class="cx-tk" style="left:@HourPct(h)"></i> }
+                    @if (now > win.Start) { <i class="cx-past" style="width:@P(now)"></i> }
+                    @foreach (var b in day?.Blocks ?? [])
+                    {
+                        var label = b.Visible ? b.Title : "Booked";
+                        <div class="@($"cx-busy {(b.Visible ? "" : "locked")} {(b.Mine ? "mine" : "")} {((b.EndAt - b.StartAt).TotalMinutes <= 45 ? "sm" : "")}")"
+                             style="left:@P(b.StartAt);width:@W(b.StartAt, b.EndAt)" title="@($"{label} {Hm(b.StartAt)}–{Hm(b.EndAt)}")">
+                            <span>@if (!b.Visible) {<i data-lucide="lock"></i>}@label</span><em>@Hm(b.StartAt)–@Hm(b.EndAt)</em>
+                        </div>
+                    }
+                    @if (r.Available)
+                    {
+                        @foreach (var s in RoomDay.FreeSlots(day?.Blocks, win, now))
+                        {
+                            var slot = s;
+                            var text = $"Book {Hm(s.Start)}–{Hm(s.End)}";
+                            <button type="button" class="cx-slot" style="left:@P(s.Start);width:@W(s.Start, s.End)" data-t="@text" aria-label="@($"Book {r.Name} {Hm(s.Start)}–{Hm(s.End)}")"
+                                    @onclick="() => PickAsync(room, slot.Start, RoomDay.SlotMinutes)"><i><i data-lucide="plus"></i></i></button>
+                        }
+                    }
+                    @if (now > win.Start && now < win.End) { <i class="cx-now" style="left:@P(now)"></i> }
+                </div>
+                <div class="cx-ract">@Action(r)</div>
+            </div>
+        }
+        <div class="cx-legend">
+            <span><i class="lg busy"></i>Booked</span><span><i class="lg mine"></i>Your booking</span><span><i class="lg free"></i>Free: click to book</span>
+            <span><i class="lg now"></i>Now @Hm(now)</span>
+            @if (anyFacility)
+            {
+                <span class="cx-legend-fac">@foreach (var (code, name) in RoomFacilities.All) { <i><i data-lucide="@RoomDay.FacilityIcon(code)"></i>@name</i> }</span>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<MeetingRoomDto> Rooms { get; set; } = [];
+    /// Bumped by the tab after a booking (and every minute) to reload today's bookings.
+    [Parameter] public int Version { get; set; }
+    /// A join in progress: every row action waits.
+    [Parameter] public string? JoiningKey { get; set; }
+    [Parameter] public EventCallback<MeetingRoomDto> OnUseNow { get; set; }
+    [Parameter] public EventCallback<string> OnJoin { get; set; }
+    [Parameter] public EventCallback<MeetingRoomDto> OnPassword { get; set; }
+    /// A free slot or chip: the quick booking sheet opens on it.
+    [Parameter] public EventCallback<SlotPick> OnSlot { get; set; }
+    /// Clock and zone for tests.
+    [Parameter] public DateTime? Now { get; set; }
+    [Parameter] public TimeZoneInfo? Zone { get; set; }
+
+    /// What the quick sheet opens on: the room, its day (null when it could not be loaded), the start (UTC) and length.
+    public sealed record SlotPick(MeetingRoomDto Room, RoomDayDto? Day, DateTime Start, int Minutes);
+
+    private static readonly CultureInfo En = CultureInfo.InvariantCulture;
+    private readonly Dictionary<string, RoomDayDto> days = [];
+    private int? loadedVersion;
+    private bool disposed;
+
+    private TimeZoneInfo Tz => Zone ?? TimeZoneInfo.Local;
+    private DateTime NowUtc => IPop.Web.Components.Meetings.MeetingKinds.Utc(Now ?? DateTime.UtcNow);
+    private DateTime TodayLocal => TimeZoneInfo.ConvertTimeFromUtc(NowUtc, Tz).Date;
+    private RoomDay.Range Win => RoomDay.Window(TodayLocal, Tz);
+
+    protected override void OnInitialized() => Phone.Changed += OnPhoneChanged;
+    private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedVersion == Version) return;
+        loadedVersion = Version;
+        await LoadDaysAsync();
+    }
+
+    private async Task LoadDaysAsync()
+    {
+        var date = TodayLocal.ToString("yyyy-MM-dd", En);
+        var loads = Rooms.Select(async r =>
+        {
+            try
+            {
+                var res = await Auth.GetResultAsync<RoomDayDto>($"/api/meeting-rooms/{Uri.EscapeDataString(r.Key)}/availability?date={date}");
+                return (r.Key, Day: res.Status == GetStatus.Ok ? res.Value : null);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return (r.Key, Day: (RoomDayDto?)null); }
+        }).ToList();
+        var loaded = await Task.WhenAll(loads);
+        if (disposed) return;
+        foreach (var (key, day) in loaded)
+            if (day is not null) days[key] = day;
+    }
+
+    private Task PickAsync(MeetingRoomDto room, DateTime start, int minutes) =>
+        OnSlot.InvokeAsync(new SlotPick(room, days.GetValueOrDefault(room.Key), start, minutes));
+
+    private static bool Free(MeetingRoomDto r) => r.Access == MeetingRoomAccess.Free;
+
+    private RenderFragment Seats(MeetingRoomDto r) => __builder =>
+    {
+        if (RoomDay.SeatsText(r.Seats) is { } seats) { <span class="cx-cap"><i data-lucide="users"></i>@seats</span> }
+    };
+
+    private RenderFragment Facilities(MeetingRoomDto r) => __builder =>
+    {
+        if (r.Facilities is not { Count: > 0 } list) return;
+        <span class="cx-fac">
+            @foreach (var code in list)
+            {
+                var name = RoomFacilities.Label(code) ?? code;
+                <i title="@name"><i data-lucide="@RoomDay.FacilityIcon(code)" aria-hidden="true"></i><em>@name</em></i>
+            }
+        </span>
+    };
+
+    private RenderFragment Status(MeetingRoomDto r) => __builder =>
+    {
+        var (text, sub, use) = StatusText(r, TodayLocal);
+        <span class="@($"cx-stat {(use ? "use" : "")} {(r.Available ? "" : "off")}")"><i aria-hidden="true"></i>@text@if (sub is not null) {<small>· @sub</small>}</span>
+    };
+
+    /// Live status: "Free now · until 11:00", "In use · until 10:30 · 3 of 8", "Starts 10:00", "Unavailable".
+    internal (string Text, string? Sub, bool InUse) StatusText(MeetingRoomDto r, DateTime todayLocal)
+    {
+        if (!r.Available) return ("Unavailable", null, false);
+        var n = r.People.Count;
+        var inside = n == 0 ? null : r.Seats is > 0 ? $"{n} of {r.Seats}" : n == 1 ? "1 inside" : $"{n} inside";
+        if (r.People.FirstOrDefault(p => p.Sharing) is { } sharer)
+            inside = Join(inside ?? "", $"{sharer.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()} is sharing a screen").TrimStart(' ', '·');
+        if (r.Recording is not null || r.People.Any(p => p.RecordingToPc)) return ("Recording", inside, true);
+        if (r.Access == MeetingRoomAccess.Starting && r.Now is { } soon && n == 0) return ($"Starts {Hm(soon.StartAt)}", null, false);
+        if (r.Now is { } cur) return ("In use", Join($"until {Hm(cur.EndAt)}", inside), true);
+        if (n > 0) return ("In use", inside, true);
+        // The next booking today: from the day's blocks when loaded (the board's own source), else the room's Next.
+        var nextStart = RoomDay.FreeUntil(days.GetValueOrDefault(r.Key)?.Blocks, NowUtc)
+            ?? (r.Next is { } next && Local(next.StartAt).Date == todayLocal ? next.StartAt : null);
+        var until = nextStart is { } ns && Local(ns).Date == todayLocal ? $"until {Hm(ns)}" : null;
+        return ("Free now", until, false);
+    }
+
+    private static string Join(string a, string? b) => b is null ? a : $"{a} · {b}";
+
+    private RenderFragment Action(MeetingRoomDto r) => __builder =>
+    {
+        var busy = JoiningKey is not null;
+        if (!r.Available) { <button type="button" class="cx-use ghost mrt-act" disabled>Unavailable</button> }
+        else if (Free(r)) { <button type="button" class="cx-use mrt-act" disabled="@busy" aria-label="@($"Use {r.Name} now")" @onclick="() => OnUseNow.InvokeAsync(r)"><i data-lucide="zap"></i>Use now</button> }
+        else if (r.People.Count >= r.Capacity) { <button type="button" class="cx-use ghost mrt-act" disabled>Room is full</button> }
+        else if (r.Access == MeetingRoomAccess.Locked)
+        {
+            <button type="button" class="cx-use ghost-key mrt-act" disabled="@busy" aria-label="@($"Enter {r.Name} with password")" title="Booked by someone else: enter with the meeting password" @onclick="() => OnPassword.InvokeAsync(r)"><i data-lucide="key-round"></i>Password</button>
+        }
+        else
+        {
+            <button type="button" class="cx-use mrt-act" disabled="@busy" @onclick="() => OnJoin.InvokeAsync(r.Key)">
+                @if (JoiningKey == r.Key) { <span class="mrt-spin" aria-hidden="true"></span><text>Joining…</text> }
+                else { <i data-lucide="@(r.VideoAllowed ? "video" : "mic")"></i><text>@(r.Access == MeetingRoomAccess.Starting ? "Join early" : "Join")</text> }
+            </button>
+        }
+    };
+
+    private string P(DateTime utc) => RoomDay.Pct(utc, Win).ToString("0.###", En) + "%";
+    private string W(DateTime s, DateTime e) => Math.Max(0, RoomDay.Pct(e, Win) - RoomDay.Pct(s, Win)).ToString("0.###", En) + "%";
+    private string HourPct(int h) => ((h - RoomDay.StartHour) * 100.0 / (RoomDay.EndHour - RoomDay.StartHour)).ToString("0.###", En) + "%";
+    private DateTime Local(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(IPop.Web.Components.Meetings.MeetingKinds.Utc(utc), Tz);
+    private string Hm(DateTime utc) => Local(utc).ToString("HH:mm", En);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    public void Dispose() { disposed = true; Phone.Changed -= OnPhoneChanged; }
+}

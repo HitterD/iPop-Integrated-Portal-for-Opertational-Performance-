@@ -154,20 +154,18 @@ public class PhoneSchedulingTests
         Assert.DoesNotContain("m-detail", cut.Find(".calls-v6").ClassList);
     }
 
-    /// v3 gaps: Schedule → Voice call opens the short voice form on the Calls page instead of leaving for Calendar.
+    /// Calls clarity §1: the "Schedule a group call" card opens the short form on the Calls page (stored kind "voice").
     [Fact]
-    public void Schedule_Voice_call_opens_the_short_form_and_saving_reloads_Scheduled()
+    public void Schedule_group_call_card_opens_the_short_form_and_saving_reloads_Scheduled()
     {
         var api = new CallsApi();
         using var ctx = CallsContext(api, phone: false);
         var cut = Page(ctx);
-        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".sch-btn")));
-        cut.Find(".sch-btn").Click();
-        cut.FindAll(".sch-opt")[0].Click();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".cx-act-sched")));
+        cut.Find(".cx-act-sched").Click();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section.vc-sheet")));
         var nav = ctx.Services.GetRequiredService<NavigationManager>();
         Assert.Contains("/calls", nav.Uri);
-        Assert.Empty(cut.FindAll(".sch-menu"));
         var before = api.UpcomingGets;
         cut.Find("input.vc-name").Input("Budget");
         cut.Find(".vc-go").Click();
@@ -176,11 +174,10 @@ public class PhoneSchedulingTests
         Assert.Equal("voice", JsonDocument.Parse(api.Posts.Single()).RootElement.GetProperty("kind").GetString());
     }
 
-    /// v3 gaps (mockup "Phone · Scheduled list"): large title, Recents / Scheduled / Rooms segmented control, icon buttons
-    /// for search / test devices / new call, and a floating Schedule button opening the same Voice call / Meeting room menu.
-    /// The phone chrome is rendered once and shown only at ≤ 767 px by CSS (like .m-back), so desktop is unchanged.
+    /// v3 gaps (mockup "Phone · Scheduled list"): large title and Recents / Scheduled / Rooms segmented control. Calls
+    /// clarity §1: the three action cards replace the floating Schedule button and the phone icon in the corner.
     [Fact]
-    public void Phone_header_has_a_large_title_segmented_tabs_and_a_floating_Schedule_button()
+    public void Phone_header_has_a_large_title_segmented_tabs_and_the_action_cards_instead_of_a_floating_button()
     {
         using var ctx = CallsContext(new CallsApi { Upcoming = [Meeting("Weekly ICT", DateTime.UtcNow.AddHours(2))] }, phone: true);
         var cut = Page(ctx);
@@ -189,25 +186,16 @@ public class PhoneSchedulingTests
         Assert.Equal(["Recents", "Scheduled", "Rooms"], cut.FindAll(".calls-tabs button .cl-seg-short").Select(b => b.TextContent.Trim()).ToArray());
         Assert.Equal("tablist", cut.Find(".calls-tabs").GetAttribute("role"));
         Assert.Equal("true", cut.FindAll(".calls-tabs button")[1].GetAttribute("aria-selected"));
-        Assert.Equal(["Search calls", "Test devices", "New call"], cut.FindAll(".cl-pnav button").Select(b => b.GetAttribute("aria-label")).ToArray());
+        Assert.Equal(["Search calls", "Test devices"], cut.FindAll(".cl-pnav button").Select(b => b.GetAttribute("aria-label")).ToArray());
+        Assert.Empty(cut.FindAll(".cl-pfab"));
+        Assert.Empty(cut.FindAll(".sch-btn"));
 
-        var fab = cut.Find("button.cl-pfab");
-        Assert.Equal("Schedule", fab.TextContent.Trim());
-        Assert.Equal("menu", fab.GetAttribute("aria-haspopup"));
-        fab.Click();
-        Assert.Equal(2, cut.FindAll(".sch-menu .sch-opt").Count);
-        cut.FindAll(".sch-opt")[0].Click();
+        Assert.Equal(3, cut.FindAll(".cx-act").Count);
+        cut.Find(".cx-act-sched").Click();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section.vc-sheet")));
         cut.Find(".vc-cancel").Click();
-
-        cut.FindAll(".calls-tabs button")[0].Click();                      // Recents keeps it
-        Assert.Single(cut.FindAll(".cl-pfab"));
-        // QA: on Rooms the floating button covered a card's Use now; the cards book there themselves.
-        // (MeetingRoomsTab needs services this harness lacks, so the rule is checked in the markup.)
-        var dir = AppContext.BaseDirectory;
-        while (dir is not null && !System.IO.Directory.Exists(Path.Combine(dir, "src", "IPop.Web"))) dir = Path.GetDirectoryName(dir);
-        var razor = File.ReadAllText(Path.Combine(dir!, "src/IPop.Web/Pages/Calls.razor"));
-        Assert.Matches(@"@if \(tab != ""rooms"" && !mDetail\)\s*\{\s*<button type=""button"" class=""cl-pfab""", razor);
+        cut.FindAll(".calls-tabs button")[0].Click();                      // the cards stay on every tab
+        Assert.Equal(3, cut.FindAll(".cx-act").Count);
     }
 
     [Fact]
@@ -231,7 +219,7 @@ public class PhoneSchedulingTests
         Assert.Matches(@"\.cl-pnav, \.cl-ptitle, \.cl-pfab, \.cl-seg-short \{ display:none; \}", desktop);
         var phone = css[css.IndexOf("/* Phone (v3 gaps", StringComparison.Ordinal)..];
         Assert.Contains("@media (max-width: 767px)", phone);
-        foreach (var sel in new[] { ".cl-ptitle", ".cl-pfab", ".calls-tabs", ".cl-pnav" }) Assert.Contains(sel, phone);
+        foreach (var sel in new[] { ".cl-ptitle", ".calls-tabs", ".cl-pnav" }) Assert.Contains(sel, phone);
     }
 
     // ---------------------------------------------------------------- fixture
