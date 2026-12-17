@@ -214,6 +214,43 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   ah.stop(); advance(20000);
   assert.equal(expired, 0, "stopped (maximised / new message) never fires");
 
+  // ── a card drawn again: holds follow the NEW card, not the old one ──
+  const fakeBox = ({ hover = false, replying = false } = {}) => ({ insertAdjacentHTML() { }, querySelector: () => null, addEventListener() { }, matches: q => q === ":hover" && hover,
+    classList: { contains: c => c === "replying" && replying } });
+  clock.t = 0; clock.fns = []; expired = 0;
+  ah = C.autoHide({ ms: 8000, onExpire: () => expired++, timers });
+  C.bindAutoHide(ah, fakeBox({ hover: true }), 8000);           // first draw, mouse over the card
+  assert.equal(ah.holds().join(","), "hover");
+  advance(20000); assert.equal(expired, 0);
+  C.bindAutoHide(ah, fakeBox(), 8000);                           // redrawn (theme / loaded) with the mouse elsewhere: no mouseleave ever came
+  assert.equal(ah.holds().length, 0, "stale hover released");
+  advance(8100); assert.equal(expired, 1, "the new card closes by itself");
+
+  clock.t = 0; clock.fns = []; expired = 0;
+  ah = C.autoHide({ ms: 8000, onExpire: () => expired++, timers });
+  C.bindAutoHide(ah, fakeBox({ replying: true }), 8000);
+  assert.equal(ah.holds().join(","), "reply");
+  C.bindAutoHide(ah, fakeBox({ hover: true, replying: true }), 8000);
+  assert.equal(ah.holds().sort().join(","), "hover,reply", "both kept while both are true");
+  C.bindAutoHide(ah, fakeBox({ hover: true }), 8000);            // the reply was cancelled before the redraw
+  assert.equal(ah.holds().join(","), "hover");
+  ah.stop();
+
+  // ── the room lists are cached for a few seconds, but a loader always asks fresh ──
+  let listCalls = 0, failing = false;
+  const countApi = async (m, p) => { listCalls++; return failing ? { ok: false, status: 500, json: null } : { ok: true, status: 200, json: { items: [{ id: ROOM, unreadCount: 1 }] } }; };
+  await C.roomMap(countApi);                  // fresh (loader): 2 calls (direct + groups)
+  assert.equal(listCalls, 2);
+  await C.roomMap(countApi, 4000);            // the strip right after: from the cache
+  await C.roomMap(countApi, 4000);
+  assert.equal(listCalls, 2, "strip reuses the loader's answer");
+  await C.roomMap(countApi);                  // a new message: a fresh unread count again
+  assert.equal(listCalls, 4);
+  failing = true; await C.roomMap(countApi);  // a failed answer is never kept
+  failing = false; const before2 = listCalls;
+  assert.equal((await C.roomMap(countApi, 4000)).get(ROOM).unreadCount, 1);
+  assert.equal(listCalls, before2 + 2, "after a failure the next caller asks again");
+
   // ── the surrounding files: whitelist, wiring ──
   const bridge = read(path.join(root, "src/IPop.Notifier/Core/ApiBridge.cs"));
   const G = "[0-9a-fA-F-]{36}";
@@ -231,6 +268,9 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   assert.ok(!listRoute.test("api/chat/rooms?tab=archived&page=1&pageSize=100") && !listRoute.test("api/chat/rooms?tab=direct&page=1&pageSize=100&x=1"));
 
   const feed = read(path.join(root, "src/IPop.Notifier/Core/Feed.cs"));
+  const pm = read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.cs"));
+  assert.ok(!/Open\(waiting\.Dequeue\(\)/.test(pm), "queued chats go through OpenWaiting (tracked chat card)");
+  assert.match(read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.Chat.cs")), /Open\(n, s with \{ Style = "stack" \}, minimized: false, chat: true\)/);
   assert.match(feed, /hub\.On<System\.Text\.Json\.JsonElement>\(ChatReadEvent\.Name/);
   assert.match(read(path.join(root, "src/IPop.Notifier/Core/ChatReadEvent.cs")), /Name = "chatRead"/);
   assert.match(read(path.join(root, "src/IPop.Notifier/Windows/NotifierApp.cs")), /feed\.ChatRead \+= room => Post\(.*popups\.ChatRead\(room\); Toasts\.RemoveChat\(room\)/);

@@ -35,7 +35,18 @@
 
   // Both room lists (direct + groups) keyed by room id: UnreadCount, name and last message of every conversation.
   // null when neither list could be read (the caller then does not know the unread count).
-  async function roomMap(api) {
+  // Cached for a few seconds at module level (maxAge ms; 0 = always ask, and the answer is kept for the next caller): the
+  // loader needs a fresh unread count (a message just arrived), the "+N other chats" strip can reuse it.
+  let cache = null;
+  function roomMap(api, maxAge) {
+    if (maxAge > 0 && cache && Date.now() - cache.at < maxAge) return cache.promise;
+    const promise = fetchRooms(api), mine = { at: Date.now(), promise };
+    cache = mine;
+    const drop = () => { if (cache === mine) cache = null; };
+    promise.then(m => { if (m === null) drop(); }, drop);
+    return promise;
+  }
+  async function fetchRooms(api) {
     const lists = await Promise.all(['direct', 'groups'].map(t => api('GET', `api/chat/rooms?tab=${t}&page=1&pageSize=100`)));
     if (!lists.some(r => r && r.ok)) return null;
     const map = new Map();
@@ -158,8 +169,10 @@
     box.addEventListener('mouseenter', () => ah.hold('hover'));
     box.addEventListener('mouseleave', () => ah.release('hover'));
     box.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.ed')) ah.hold('reply'); });
-    if (box.matches(':hover')) ah.hold('hover');
-    if (box.classList.contains('replying')) ah.hold('reply');
+    // The card was drawn again (after load, theme, minimise): the hold state of the OLD card must not linger, so the
+    // holds follow what this card says now (the mouse is over it / a reply is open), not only get added to.
+    if (box.matches(':hover')) ah.hold('hover'); else ah.release('hover');
+    if (box.classList.contains('replying')) ah.hold('reply'); else ah.release('reply');
     bar();
   }
 
@@ -184,7 +197,7 @@
   }
 
   // env: { api, post, openIPop, snack, getOthers() }. Draws the strip into the card's [data-oth].
-  let countsAt = 0, countsMap = null;
+  let countsMap = null;
   async function drawOthers(box, env) {
     const host = box.querySelector('[data-oth]'); if (!host) return;
     const paint = () => {
@@ -196,10 +209,9 @@
       if (window.icons) window.icons();
     };
     paint();
-    // Unread counts per chat (the list itself only needs what the notices already carry): fetched at most every 4 s.
-    if (!env.getOthers().length || (countsMap && Date.now() - countsAt < 4000)) return;
-    countsAt = Date.now();
-    try { countsMap = (await roomMap(env.api)) || countsMap; } catch { }
+    // Unread counts per chat (the list itself only needs what the notices already carry): the room lists are cached for 4 s.
+    if (!env.getOthers().length) return;
+    try { countsMap = (await roomMap(env.api, 4000)) || countsMap; } catch { }
     if (document.body.contains(host)) paint();
   }
   function setOpen(host, on) {

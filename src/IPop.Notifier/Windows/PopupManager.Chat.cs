@@ -49,6 +49,16 @@ public sealed partial class PopupManager
         ShowWindow(n, s, held, chat: true);
     }
 
+    /// The next queued notification takes a free stack place. A queued chat becomes the tracked chat card (auto-hide,
+    /// "+N other chats"); when a chat card is already up it folds into that card's summary instead of a second card.
+    private void OpenWaiting(NotifierSettings s)
+    {
+        var n = waiting.Dequeue();
+        if (n.Module != "chat") { Open(n, s with { Style = "stack" }, minimized: false); return; }
+        if (chatCard is { IsDisposed: false } card) { AddOther(n); card.SetOthers(otherChats); return; }
+        Open(n, s with { Style = "stack" }, minimized: false, chat: true);
+    }
+
     private void AddOther(Notice n)
     {
         otherChats.RemoveAll(o => o.TargetUrl == n.TargetUrl);

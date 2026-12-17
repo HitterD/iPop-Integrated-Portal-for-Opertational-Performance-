@@ -260,7 +260,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         ChatCardClosed(w, s);
         // A card closed: the next waiting one takes its place (v1). Held ones wait for the user to be back.
         while (waiting.Count > 0 && StackHasRoom() && !Held(waiting.Peek(), s))
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+            OpenWaiting(s);
         Layout();
         Badge();
         UpdateMore();
@@ -278,7 +278,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             w.WindowState = FormWindowState.Normal;
         }
         while (waiting.Count > 0 && StackHasRoom())
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+            OpenWaiting(s);
         NextBacklog();
     }
 
