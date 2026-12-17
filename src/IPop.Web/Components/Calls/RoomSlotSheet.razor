@@ -42,6 +42,8 @@ else
     [Parameter] public EventCallback OnClose { get; set; }
     /// Booked: the tab reloads its rooms and today's bookings.
     [Parameter] public EventCallback<string> OnBooked { get; set; }
+    /// Someone else took this time meanwhile (409 room_booked): the tab reloads today's bookings on the board.
+    [Parameter] public EventCallback<string> OnConflict { get; set; }
     /// "Change date or repeat…": the full booking sheet on this start.
     [Parameter] public EventCallback<DateTime> OnMore { get; set; }
     [Parameter] public DateTime? Now { get; set; }
@@ -54,6 +56,8 @@ else
     private List<InvitePersonDto> people = [];
     private string? error;
     private bool busy, disposed, started;
+    /// The room's day as the sheet knows it: Day, refreshed after a clash so the taken time no longer looks free.
+    private RoomDayDto? day;
 
     private TimeZoneInfo Tz => Zone ?? TimeZoneInfo.Local;
     private DateTime StartUtc => MeetingKinds.Utc(Start);
@@ -62,7 +66,7 @@ else
     private string Hm(DateTime utc) => Local(utc).ToString("HH:mm", En);
     private string TimeText => $"{Hm(StartUtc)}–{Hm(EndUtc)}";
     private string DefaultTitle => $"Meeting in {Room.Name}";
-    private bool Fits(int m) => RoomDay.Fits(Day?.Blocks, StartUtc, m, Tz);
+    private bool Fits(int m) => RoomDay.Fits(day?.Blocks, StartUtc, m, Tz);
     private bool CanBook => !busy && Fits(minutes) && StartUtc >= MeetingKinds.Utc(Now ?? DateTime.UtcNow).AddMinutes(-1);
 
     protected override void OnInitialized() => Phone.Changed += OnPhoneChanged;
@@ -72,6 +76,7 @@ else
     {
         if (started) return;
         started = true;
+        day = Day;
         minutes = Minutes > 0 && Fits(Minutes) ? Minutes : RoomDay.SlotMinutes;
     }
 
@@ -79,7 +84,7 @@ else
     {
         var today = Local(MeetingKinds.Utc(Now ?? DateTime.UtcNow)).Date;
         var startLocal = Local(StartUtc);
-        var until = RoomDay.FreeUntil(Day?.Blocks, StartUtc);
+        var until = RoomDay.FreeUntil(day?.Blocks, StartUtc);
         var win = RoomDay.Window(startLocal.Date, Tz);
         var facts = string.Join(" · ", new[] { RoomDay.SeatsText(Room.Seats), Room.Facilities is { Count: > 0 } f ? string.Join(", ", f.Select(c => RoomFacilities.Label(c) ?? c)) : null }.OfType<string>());
         @if (phone)
@@ -110,18 +115,18 @@ else
                     }
                 </span>
             </div>
-            @if (Day is not null && Fits(minutes))
+            @if (day is not null && Fits(minutes))
             {
                 <p class="cx-bk-ok" role="status"><i data-lucide="circle-check"></i><span><b>@Room.Name is free</b> @(FreeText(until)[5..])</span></p>
             }
-            else if (Day is not null)
+            else if (day is not null)
             {
                 <p class="bs-err" role="alert">@Room.Name is booked during part of this time. Pick a shorter length or another slot.</p>
             }
-            @if (Day is not null)
+            @if (day is not null)
             {
                 <div class="@($"cx-mini cx-bk-strip r-{Room.Key}")" aria-hidden="true">
-                    @foreach (var b in Day.Blocks)
+                    @foreach (var b in day.Blocks)
                     {
                         <i class="@($"cx-mb {(b.Mine ? "mine" : "")}")" style="left:@Pct(b.StartAt, win);width:@Wd(b.StartAt, b.EndAt, win)"></i>
                     }
@@ -175,6 +180,7 @@ else
                 {
                     var (code, message) = await ReadErrorAsync(res);
                     error = code == "room_booked" ? "Someone just booked this time. Pick another slot." : message ?? "The room couldn't be booked right now. Try again.";
+                    if (code == "room_booked") await RefreshDayAsync();
                     return;
                 }
             }
@@ -186,6 +192,19 @@ else
             busy = false;
             if (!disposed) StateHasChanged();
         }
+    }
+
+    /// After a clash: re-read the room's day (the free check, lengths and mini bar follow it) and tell the tab.
+    private async Task RefreshDayAsync()
+    {
+        try
+        {
+            var date = Local(StartUtc).Date.ToString("yyyy-MM-dd", En);
+            var res = await Auth.GetResultAsync<RoomDayDto>($"/api/meeting-rooms/{Uri.EscapeDataString(Room.Key)}/availability?date={date}");
+            if (!disposed && res.Status == GetStatus.Ok && res.Value is not null) day = res.Value;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { }
+        await OnConflict.InvokeAsync(Room.Key);
     }
 
     private string DayWord()

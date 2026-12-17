@@ -1,5 +1,7 @@
 using IPop.Application.Hall;
+using System.Text.Json;
 using IPop.Application.MeetingRooms;
+using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,18 +18,39 @@ public static class MeetingRoomDetailsEndpoints
         admin.MapGet("/details", async (IPopDbContext db, CancellationToken ct) =>
             Results.Ok(await ListAsync(db, ct)));
 
-        admin.MapPut("/{key}/details", async (string key, DetailsRequest req, IPopDbContext db, CancellationToken ct) =>
+        admin.MapPut("/{key}/details", async (string key, DetailsRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
-            var room = await db.HallRooms.FirstOrDefaultAsync(r => r.Key == key, ct);
-            if (room is null) return Results.NotFound();
-            if (Validate(req, room.Capacity) is { } error)
-                return Results.Json(new { code = error.Code, message = error.Message }, statusCode: 400);
-            room.Seats = req.Seats;
-            room.Facilities = RoomFacilities.Store(req.Facilities);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new RoomDetailsDto(room.Key, room.Name, room.Seats, RoomFacilities.Parse(room.Facilities)));
+            var (status, error, saved) = await SaveAsync(db, key, req, http.User.FindFirst("nik")?.Value,
+                http.Connection.RemoteIpAddress?.ToString(), ct);
+            return status switch
+            {
+                404 => Results.NotFound(),
+                400 => Results.Json(new { code = error!.Value.Code, message = error.Value.Message }, statusCode: 400),
+                _ => Results.Ok(saved),
+            };
         });
         return admin;
+    }
+
+    /// Saves one room's seats and facilities and writes an AuditLog row ("meetingroom.details", like the other admin
+    /// setters). Status 404 unknown room, 400 invalid (nothing saved, nothing audited), 200 saved.
+    public static async Task<(int Status, (string Code, string Message)? Error, RoomDetailsDto? Saved)> SaveAsync(
+        IPopDbContext db, string key, DetailsRequest req, string? actorNik, string? ip, CancellationToken ct)
+    {
+        var room = await db.HallRooms.FirstOrDefaultAsync(r => r.Key == key, ct);
+        if (room is null) return (404, null, null);
+        if (Validate(req, room.Capacity) is { } error) return (400, error, null);
+        room.Seats = req.Seats;
+        room.Facilities = RoomFacilities.Store(req.Facilities);
+        var saved = new RoomDetailsDto(room.Key, room.Name, room.Seats, RoomFacilities.Parse(room.Facilities));
+        db.AuditLogs.Add(new AuditLog
+        {
+            Id = Guid.NewGuid(), ActorNik = actorNik, Action = "meetingroom.details", Entity = "HallRoom", EntityId = room.Key,
+            DetailJson = JsonSerializer.Serialize(new { seats = saved.Seats, facilities = saved.Facilities }),
+            IpAddress = ip, CreatedAt = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync(ct);
+        return (200, null, saved);
     }
 
     public static async Task<List<RoomDetailsDto>> ListAsync(IPopDbContext db, CancellationToken ct) =>

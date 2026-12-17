@@ -281,15 +281,44 @@ public class CallsClarityTests
     }
 
     [Fact]
-    public void Quick_sheet_says_so_when_someone_booked_the_time_meanwhile()
+    public void Quick_sheet_says_so_when_someone_booked_the_time_meanwhile_and_reloads_the_day()
     {
         var api = new BookingSheetTests.Api { EventAnswer = (HttpStatusCode.Conflict, """{"code":"room_booked","message":"x"}""") };
+        var day = new RoomDayDto("toraja", "Toraja", 20, new DateOnly(2026, 12, 15), At(7), At(19), []);
         using var ctx = BookingSheetTests.Context(api);
-        var cut = ctx.Render<RoomSlotSheet>(p => p.Add(c => c.Room, Room("toraja", "Toraja")).Add(c => c.Start, At(10))
-            .Add(c => c.Now, At(9)).Add(c => c.Zone, Wib));
+        var conflicts = new List<string>();
+        var cut = ctx.Render<RoomSlotSheet>(p => p.Add(c => c.Room, Room("toraja", "Toraja")).Add(c => c.Day, day).Add(c => c.Start, At(10))
+            .Add(c => c.Now, At(9)).Add(c => c.Zone, Wib).Add(c => c.OnConflict, k => conflicts.Add(k)));
         Assert.Empty(cut.FindAll(".sh-h small"));                                         // no seats/facilities: no facts line
+        Assert.Contains("for the rest of the day", cut.Find(".cx-bk-ok").TextContent);
+        // Someone else took 10:00–11:00 meanwhile: the server refuses and the day now holds their booking.
+        api.Days["toraja"] = day with { Blocks = [Block(10, 0, 11, 0, visible: false)] };
         cut.Find(".cx-bk-go").Click();
         cut.WaitForAssertion(() => Assert.Equal("Someone just booked this time. Pick another slot.", cut.Find(".cx-bk-err").TextContent));
+        cut.WaitForAssertion(() => Assert.Equal(["toraja"], conflicts));
+        Assert.Empty(cut.FindAll(".cx-bk-ok"));                                           // no longer claims it is free
+        Assert.True(cut.Find(".cx-bk-go").HasAttribute("disabled"));
+        Assert.Contains(api.Gets, g => g.StartsWith("/api/meeting-rooms/toraja/availability?date=2026-12-15"));
+    }
+
+    [Fact]
+    public async Task Saving_room_details_writes_an_audit_row_and_a_refused_save_writes_none()
+    {
+        using var t = new TestDb();
+        var bad = await MeetingRoomDetailsEndpoints.SaveAsync(t.Db, "kalosi", new(21, ["tv"]), "A1", "127.0.0.1", default);
+        Assert.Equal(400, bad.Status);
+        Assert.Equal(404, (await MeetingRoomDetailsEndpoints.SaveAsync(t.Db, "nope", new(4, []), "A1", null, default)).Status);
+        Assert.Empty(await t.Verify().AuditLogs.ToListAsync());
+
+        var ok = await MeetingRoomDetailsEndpoints.SaveAsync(t.Db, "kalosi", new(12, ["whiteboard", "tv"]), "A1", "127.0.0.1", default);
+        Assert.Equal(200, ok.Status);
+        var room = await t.Verify().HallRooms.SingleAsync(r => r.Key == "kalosi");
+        Assert.Equal((12, "tv,whiteboard"), (room.Seats, room.Facilities));
+        var audit = Assert.Single(await t.Verify().AuditLogs.ToListAsync());
+        Assert.Equal(("meetingroom.details", "HallRoom", "kalosi", "A1"), (audit.Action, audit.Entity, audit.EntityId, audit.ActorNik));
+        var detail = JsonDocument.Parse(audit.DetailJson!).RootElement;
+        Assert.Equal(12, detail.GetProperty("seats").GetInt32());
+        Assert.Equal(["tv", "whiteboard"], detail.GetProperty("facilities").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 
     // ---------------------------------------------------------------- admin

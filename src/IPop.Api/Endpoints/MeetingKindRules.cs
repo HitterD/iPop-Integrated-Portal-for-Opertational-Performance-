@@ -53,7 +53,7 @@ public static class MeetingKindRules
 
     public static IResult KindError(KindResult r) => r switch
     {
-        KindResult.InvalidKind => Results.Json(new { code = "invalid_kind", message = "Choose an event, a voice call, a meeting room or in person." }, statusCode: 400),
+        KindResult.InvalidKind => Results.Json(new { code = "invalid_kind", message = "Choose an event, a group call, a meeting room or in person." }, statusCode: 400),
         _ => Results.Json(new { code = "room_required", message = "Choose a meeting room." }, statusCode: 400),
     };
 }

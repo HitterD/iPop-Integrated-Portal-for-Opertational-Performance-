@@ -234,7 +234,7 @@
 }
 @if (slot is { } sl)
 {
-    <RoomSlotSheet Room="sl.Room" Day="sl.Day" Start="sl.Start" Minutes="sl.Minutes" Now="Now" OnClose="() => slot = null" OnBooked="BookedLaterAsync"
+    <RoomSlotSheet Room="sl.Room" Day="sl.Day" Start="sl.Start" Minutes="sl.Minutes" Now="Now" OnClose="() => slot = null" OnBooked="BookedLaterAsync" OnConflict="_ => dayVersion++"
                    OnMore="start => { slot = null; sheet = new(sl.Room.Key, IPop.Web.Components.Meetings.BookingSheet.ModeBook, start); }" />
 }
 
