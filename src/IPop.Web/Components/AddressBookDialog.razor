@@ -176,7 +176,7 @@
                         <label class="ab-row @(already ? "already" : "")" role="option" aria-selected="@(on ? "true" : "false")">
                             <input type="checkbox" checked="@on" disabled="@already" @onchange="() => Toggle(r)" />
                             <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="30" Decorative="true" />
-                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.Department)</small></span>
+                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.Where)</small></span>
                         </label>
                     </Virtualize>
                 </div>
@@ -368,8 +368,7 @@
         if (cts.IsCancellationRequested) return;
         var me = Auth.Me?.Nik;
         rows = (page?.Items ?? []).Where(e => e.Nik != me)
-            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position,
-                string.Join(" · ", new[] { e.Department, e.Site }.Where(x => !string.IsNullOrWhiteSpace(x))))).ToList();
+            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Site, e.Email)).ToList();
         loading = false;
         StateHasChanged();
     }

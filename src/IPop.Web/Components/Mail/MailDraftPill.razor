@@ -1,0 +1,14 @@
+@* "Draft saved · 14:32" pill of the New Message window, driven by the composer's existing autosave. Says nothing until something was saved. *@
+@if (Saving)
+{
+    <span class="mc-saved saving" role="status"><i data-lucide="loader-2" class="spin"></i>Saving…</span>
+}
+else if (SavedAt is { } t)
+{
+    <span class="mc-saved" role="status"><i data-lucide="check"></i>Draft saved · @t.ToString("HH:mm")</span>
+}
+
+@code {
+    [Parameter] public bool Saving { get; set; }
+    [Parameter] public DateTime? SavedAt { get; set; }
+}

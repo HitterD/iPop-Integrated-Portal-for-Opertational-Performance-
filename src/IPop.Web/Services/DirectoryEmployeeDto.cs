@@ -30,7 +30,8 @@ public record OrgNodeMemberDto(string Nik, string Name, string? Position, string
     string? Site, string Status);
 
 /// Mirrors the API's member-search rows (admin picker).
-public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null)
+public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
+    string? Site = null, string? Email = null)
 {
     public string Initials =>
         string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -38,6 +39,8 @@ public record MemberSearchRow(string Nik, string Name, string? Position, string?
     public string PositionLabel => string.IsNullOrWhiteSpace(Position)
         ? (Department ?? "Directory")
         : Position;
+    /// "Department · Site" for the lines that tell people apart (Mail recipients); never carries position or NIK.
+    public string Where => string.Join(" · ", new[] { Department, Site }.Where(x => !string.IsNullOrWhiteSpace(x)));
     public string AvatarColor => AvatarPalette.For(Nik);
 }
 

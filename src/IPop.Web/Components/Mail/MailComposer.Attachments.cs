@@ -43,6 +43,7 @@ public partial class MailComposer
     public void SetToRows(List<MemberSearchRow> to)
     {
         toRows = to;
+        _ = HydrateRecipientsAsync();
         SchedulePreview();
         StateHasChanged();
     }
@@ -50,6 +51,7 @@ public partial class MailComposer
     public void SetBccRows(List<MemberSearchRow> bcc)
     {
         bccRows = bcc;
+        _ = HydrateRecipientsAsync();
         showBcc = bccRows.Count > 0;
         SchedulePreview();
         StateHasChanged();

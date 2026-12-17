@@ -223,9 +223,16 @@ public static class DirectoryEndpoints
             return Results.Ok(await db.Users.AsNoTracking().Where(u => u.IsActive)
                 .Where(u => EF.Functions.ILike(u.Name, pat, @"\") || (admin && EF.Functions.ILike(u.Nik, pat, @"\")))
                 .OrderBy(u => u.Name).Take(8)
-                .Select(u => new MemberSearchRow(u.Nik, u.Name, admin ? u.Position : null, u.Department!.Name, u.Id))
+                .Select(MemberProjection(admin))
                 .ToListAsync(ct));
         }).RequireAuthorization().RequirePermission("directory.read");
+
+        // Mail composer: department / site / email for people it already holds by NIK (a draft or a reply
+        // brings only names), so two "Budi Santoso" chips can be told apart. Same fields and the same
+        // admin-only position rule as member-search; capped so it stays a cheap lookup.
+        app.MapPost("/api/directory/member-lookup", async (MemberLookupRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            Results.Ok(await LookupMembersCore(req.Niks, http.User.IsInRole("Admin"), db, ct))
+        ).RequireAuthorization().RequirePermission("directory.read");
 
         // Custom directory groups — read-only for everyone, admin edits via /api/admin/dir-groups.
         app.MapGet("/api/directory/dir-groups", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
@@ -270,7 +277,26 @@ public static class DirectoryEndpoints
         return app;
     }
 
-    public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null);
+    /// Site falls back to the division's site, like the employee list. Position is admin-only (office policy);
+    /// the NIK stays as the key the mail endpoints address people by and is never shown to users.
+    public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
+        string? Site = null, string? Email = null);
+    public record MemberLookupRequest(string[]? Niks);
+    public const int MemberLookupMax = 200;
+
+    internal static System.Linq.Expressions.Expression<Func<IPop.Core.Entities.User, MemberSearchRow>> MemberProjection(bool admin) =>
+        u => new MemberSearchRow(u.Nik, u.Name, admin ? u.Position : null, u.Department!.Name, u.Id,
+            u.SiteId != null ? (u.Site != null ? u.Site.Name : null)
+                : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null),
+            u.Email);
+
+    internal static async Task<MemberSearchRow[]> LookupMembersCore(string[]? niks, bool admin, IPopDbContext db, CancellationToken ct)
+    {
+        var wanted = (niks ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().Take(MemberLookupMax).ToArray();
+        if (wanted.Length == 0) return [];
+        return await db.Users.AsNoTracking().Where(u => u.IsActive && wanted.Contains(u.Nik))
+            .Select(MemberProjection(admin)).ToArrayAsync(ct);
+    }
 
     // Full /api/directory/employees query: name/NIK search (same ILIKE-escape pattern as
     // /divisions and /member-search) plus department/site/division exact-code filters, presence

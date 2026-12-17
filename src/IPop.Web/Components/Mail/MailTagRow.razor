@@ -1,0 +1,21 @@
+@using IPop.Application.Mail
+@* Phone: "Add a tag:" row under the recipients; tap a chip to add or drop it (mockup mail-compose-window, mobile). *@
+@if (Official.Count + Mine.Count > 0)
+{
+    <div class="mc-tagq" role="group" aria-label="Add a tag">
+        <span>Add a tag:</span>
+        @foreach (var t in Official.Concat(Mine))
+        {
+            var tag = t;
+            var on = Selected.Any(s => s.Id == tag.Id);
+            <button type="button" class="mtag lg @(on ? "on" : "")" style="--c:@tag.Color" aria-pressed="@(on ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(tag)">@tag.Name</button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<MailTagDto> Official { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Mine { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Selected { get; set; } = [];
+    [Parameter] public EventCallback<MailTagDto> OnToggle { get; set; }
+}
