@@ -20,7 +20,7 @@ export function stop(sentinel) {
 }
 
 // Keyboard selection moved: keep the active row inside the list's scroll box (below the sticky header).
-export function reveal(root) {
-  const row = root && root.querySelector('.pp-on');
+export function reveal(root, selector) {
+  const row = root && root.querySelector(selector || '.pp-on');
   if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
 }

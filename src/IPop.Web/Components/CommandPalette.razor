@@ -8,6 +8,7 @@
 @inject IJSRuntime JS
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Search
+@using IPop.Web.Components.Chat
 
 @if (Palette.IsOpen || closing)
 {
@@ -15,13 +16,14 @@
     {
         <GlobalSearchPhone Query="@query" QueryChanged="PhoneInput" Modules="modules" Filter="@filter" OnFilter="SetFilter"
             History="historyList" OnHistory="SelectHistory" OnDeleteHistory="DeleteHistoryItem" OnClearHistory="ClearAllHistory"
-            Results="@flat" Searching="AnySearching" OnGo="Go" OnClose="Palette.Close">
+            Results="@flat" Searching="AnySearching" OnGo="Go" OnClose="Palette.Close"
+            People="@(states.GetValueOrDefault(PeopleKey)?.Page)" PeopleLoading="@(states.GetValueOrDefault(PeopleKey)?.LoadingMore ?? false)" OnLoadMorePeople="() => LoadMore(PeopleKey)">
             <ProviderStatus>
                 @foreach (var m in VisibleModules)
                 {
                     var st = states.GetValueOrDefault(m.Key);
                     @if (st?.Status is "error" or "unavailable" or "forbidden") { <p role="status">@m.Label: @(st.Page?.Message ?? st.Error)<button type="button" @onclick="() => Retry(m.Key)">Retry</button></p> }
-                    @if (st?.Page is { HasMore: true } page) { <button type="button" @onclick="() => SetFilter(m.Key)">See all @(page.Total) in @m.Label</button>@if (filter == m.Key) { <button type="button" disabled="@st.LoadingMore" @onclick="() => LoadMore(m.Key)">Show more</button> } }
+                    @if (m.Key != PeopleKey && st?.Page is { HasMore: true } page) { <button type="button" @onclick="() => SetFilter(m.Key)">See all @(page.Total) in @m.Label</button>@if (filter == m.Key) { <button type="button" disabled="@st.LoadingMore" @onclick="() => LoadMore(m.Key)">Show more</button> } }
                 }
             </ProviderStatus>
         </GlobalSearchPhone>
@@ -65,51 +67,24 @@
                     {
                         var st = states.GetValueOrDefault(m.Key);
                         if (st is null) continue;
-                        var rows = Rows(st);
-                        if (st.Status == "ready" && rows.Count == 0) continue;
+                        var rows = Rows(m, st);
+                        if (st.Status == "ready" && rows.Count == 0 && !(m.Key == PeopleKey && flat.Count > 0)) continue;
+                        @if (m.Key == "people")
+                        {
+                            <PeopleScroll Class="@(filter is null ? "pp-bounded pp-cp" : "pp-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
+                                          Loading="@(st.Status == "searching" || st.LoadingMore)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
+                                @foreach (var r in rows) { @Hit(r) }
+                                @if (rows.Count == 0) { <div class="cp-none pp-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
+                            </PeopleScroll>
+                        }
+                        else
+                        {
                         <div class="cp-group cp-group-h">
                             <span>@m.Label</span>
                             @if (st.Status == "searching") { <span class="cp-group-s">Searching…</span> }
                             else if (st.Page is { Status: "ready" } p && p.Total > 0) { <span class="cp-group-s">@p.Total</span> }
                         </div>
-                        @foreach (var r in rows)
-                        {
-                            var idx = flat.IndexOf(r);
-                            <button type="button" class="cp-row @(activeIdx == idx ? "active" : "") @(pickedIdx == idx ? "cp-picked" : "")" style="--i:@Math.Min(Math.Max(idx, 0), 8)"
-                                    @onmousemove="() => activeIdx = idx" @onclick="() => Go(r)">
-                                @if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials))
-                                {
-                                    <span class="avatar" style="background:@r.AvatarColor">@r.Initials</span>
-                                }
-                                else
-                                {
-                                    <span class="avatar" style="background:var(--accent-soft);color:var(--accent-ink)">
-                                        <i data-lucide="@r.Icon" style="width:14px;height:14px"></i>
-                                    </span>
-                                }
-                                <span class="txt">
-                                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
-                                    @if (!string.IsNullOrEmpty(r.Snippet))
-                                    {
-                                        <span class="s cp-snip">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet, query)</span>
-                                    }
-                                    @if (!string.IsNullOrEmpty(r.Subtitle))
-                                    {
-                                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Subtitle, query)@if (StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
-                                    }
-                                </span>
-                                @if (r.Nik is not null)
-                                {
-                                    <span class="cp-acts">
-                                        <span class="cp-cal @(activeIdx == idx && calFocus ? "on" : "")" role="link" title="View calendar (Tab)" @onclick="() => GoCalendar(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-search"></i>Calendar</span>
-                                        <span class="cp-cal" role="link" title="Invite to meeting" @onclick="() => GoInvite(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-plus"></i>Invite</span>
-                                    </span>
-                                }
-                                else
-                                {
-                                    <span class="cp-kind">@m.Label</span>
-                                }
-                            </button>
+                        @foreach (var r in rows) { @Hit(r) }
                         }
                         @if (st.Status == "error" || st.Status == "unavailable" || st.Status == "forbidden")
                         {
@@ -132,7 +107,8 @@
                             {
                                 <div class="cp-note cp-hintline" role="note"><i data-lucide="info"></i><span>@pg.Message</span></div>
                             }
-                            if (filter != m.Key && pg.Total > rows.Count)
+                            if (m.Key == PeopleKey) { }
+                            else if (filter != m.Key && pg.Total > rows.Count)
                             {
                                 <button type="button" class="cp-more" @onclick="() => SetFilter(m.Key)">View all @pg.Total in @m.Label</button>
                             }
@@ -218,7 +194,10 @@
     private bool AnyNote => VisibleModules.Any(m => states.GetValueOrDefault(m.Key)?.Status is "error" or "unavailable" or "forbidden");
     private int TotalReady => states.Values.Where(s => s.Status == "ready" && s.Page is not null).Sum(s => s.Page!.Total);
     private IEnumerable<SearchModuleInfoDto> VisibleModules => filter is null ? modules : modules.Where(m => m.Key == filter);
-    private List<SearchHitDto> Rows(ModuleState st) => filter is null ? st.Items.Take(PageSize).ToList() : st.Items;
+    /// People are never cut to a preview: the whole list loads 20 at a time inside its own scroll box.
+    private List<SearchHitDto> Rows(SearchModuleInfoDto m, ModuleState st) => filter is null && m.Key != "people" ? st.Items.Take(PageSize).ToList() : st.Items;
+    private int revealTick;
+    private const string PeopleKey = "people";
     private string ModuleLabel(string key) => modules.FirstOrDefault(m => m.Key == key)?.Label ?? key;
     private static string ChipTitle(ModuleState? st) => st?.Status switch
     {
@@ -395,7 +374,7 @@
 
     private async Task FetchAsync(int gen, string module, string q, int page, CancellationToken token)
     {
-        var size = filter == module ? FilteredPageSize : PageSize;
+        var size = filter == module || module == PeopleKey ? FilteredPageSize : PageSize;
         SearchPageDto? dto = null;
         string? error = null;
         try
@@ -425,7 +404,7 @@
             if (page == 1) st.Items = dto.Items.ToList();
             else st.Items.AddRange(dto.Items.Where(i => st.Items.All(x => x.Id != i.Id)));
         }
-        Rebuild();
+        Rebuild(animate: page == 1 && !states.Any(kv => kv.Key != module && kv.Value.Status is "ready" or "error"));
         await InvokeAsync(async () =>
         {
             StateHasChanged();
@@ -433,12 +412,13 @@
         });
     }
 
-    private void Rebuild()
+    /// animate=false keeps the DOM (and the People scroll position) when another module lands or a page is added.
+    private void Rebuild(bool animate = true)
     {
-        flat = VisibleModules.Select(m => states.GetValueOrDefault(m.Key)).Where(s => s is not null)
-            .SelectMany(s => Rows(s!)).ToList();
+        flat = VisibleModules.Select(m => (m, st: states.GetValueOrDefault(m.Key))).Where(x => x.st is not null)
+            .SelectMany(x => Rows(x.m, x.st!)).ToList();
         if (activeIdx >= flat.Count) activeIdx = 0;
-        resultsVersion++;
+        if (animate) resultsVersion++;
     }
 
     private void SetFilter(string? key)
@@ -479,6 +459,47 @@
         StateHasChanged();
         var token = cts ??= new CancellationTokenSource();
         _ = FetchAsync(generation, module, query.Trim(), st.Page.Page + 1, token.Token);
+    }
+
+    /// One result row (shared by the plain module groups and the People list).
+    private RenderFragment Hit(SearchHitDto r)
+    {
+        var idx = flat.IndexOf(r);
+        return @<button type="button" class="cp-row @(activeIdx == idx ? "active" : "") @(pickedIdx == idx ? "cp-picked" : "")" style="--i:@Math.Min(Math.Max(idx, 0), 8)"
+                    @onmousemove="() => activeIdx = idx" @onclick="() => Go(r)">
+                @if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials))
+                {
+                    <span class="avatar" style="background:@r.AvatarColor">@r.Initials</span>
+                }
+                else
+                {
+                    <span class="avatar" style="background:var(--accent-soft);color:var(--accent-ink)">
+                        <i data-lucide="@r.Icon" style="width:14px;height:14px"></i>
+                    </span>
+                }
+                <span class="txt">
+                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
+                    @if (!string.IsNullOrEmpty(r.Snippet))
+                    {
+                        <span class="s cp-snip">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet, query)</span>
+                    }
+                    @if (!string.IsNullOrEmpty(r.Subtitle))
+                    {
+                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Subtitle, query)@if (r.ShowNik) { <span class="pp-nik">NIK @r.Nik</span> }@if (StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
+                    }
+                </span>
+                @if (r.Nik is not null)
+                {
+                    <span class="cp-acts">
+                        <span class="cp-cal @(activeIdx == idx && calFocus ? "on" : "")" role="link" title="View calendar (Tab)" @onclick="() => GoCalendar(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-search"></i>Calendar</span>
+                        <span class="cp-cal" role="link" title="Invite to meeting" @onclick="() => GoInvite(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-plus"></i>Invite</span>
+                    </span>
+                }
+                else
+                {
+                    <span class="cp-kind">@ModuleLabel(r.Module)</span>
+                }
+            </button>;
     }
 
     private async Task Go(SearchHitDto r)
@@ -525,8 +546,8 @@
     {
         switch (e.Key)
         {
-            case "ArrowDown": if (flat.Count > 0) { activeIdx = (activeIdx + 1) % flat.Count; calFocus = false; StateHasChanged(); } break;
-            case "ArrowUp": if (flat.Count > 0) { activeIdx = (activeIdx - 1 + flat.Count) % flat.Count; calFocus = false; StateHasChanged(); } break;
+            case "ArrowDown": if (flat.Count > 0) { activeIdx = (activeIdx + 1) % flat.Count; calFocus = false; revealTick++; StateHasChanged(); } break;
+            case "ArrowUp": if (flat.Count > 0) { activeIdx = (activeIdx - 1 + flat.Count) % flat.Count; calFocus = false; revealTick++; StateHasChanged(); } break;
             case "Tab":
                 if (flat.Count > 0 && flat[Math.Clamp(activeIdx, 0, flat.Count - 1)].Nik is not null) { calFocus = !calFocus; StateHasChanged(); }
                 break;
@@ -555,7 +576,8 @@
 
     public record SearchModuleInfoDto(string Key, string Label, string Icon, int Order);
     public record SearchHitDto(string Id, string Module, string Title, string? Subtitle, string? Snippet, string Url, string Icon,
-        DateTime? UpdatedAt, string Match, bool Draft = false, string? AvatarColor = null, string? Initials = null, string? Nik = null, string? Status = null);
+        DateTime? UpdatedAt, string Match, bool Draft = false, string? AvatarColor = null, string? Initials = null, string? Nik = null, string? Status = null,
+        bool ShowNik = false);
     public record SearchPageDto(string Module, string Status, List<SearchHitDto> Items, int Total, int Page, int PageSize, bool HasMore,
         string? Message = null, bool Partial = false, string? ActionUrl = null);
     public record SearchHistoryItemDto(Guid Id, string Query, DateTime SearchedAt);

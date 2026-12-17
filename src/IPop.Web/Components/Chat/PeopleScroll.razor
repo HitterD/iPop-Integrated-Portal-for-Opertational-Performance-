@@ -5,7 +5,7 @@
    end marker that asks the host for the next page (20 at a time) when the reader scrolls near the end.
    Shared by Ctrl+K, the phone search and the chat sidebar; each host brings its own row markup. *@
 <div class="pp @Class" @ref="root" role="group" aria-label="People">
-    <div class="pp-head"><span>People</span><span class="pp-n">@Total</span></div>
+    <div class="pp-head"><span>People · @Total</span></div>
     @ChildContent
     @if (Loading) { <div class="pp-loading" role="status"><span class="pp-spin" aria-hidden="true"></span>Loading…</div> }
     @if (HasMore && !Loading) { <div class="pp-end" @ref="sentinel" aria-hidden="true"></div> }
@@ -20,8 +20,10 @@
     [Parameter] public string? Class { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public EventCallback OnLoadMore { get; set; }
-    /// Bump to scroll the row marked pp-on into view (keyboard arrows in Ctrl+K).
+    /// Bump to scroll the active row into view (keyboard arrows in Ctrl+K). Mouse hover must not bump it.
     [Parameter] public int RevealTick { get; set; }
+    /// CSS selector of the active row inside this list.
+    [Parameter] public string ActiveSelector { get; set; } = ".pp-on";
 
     private ElementReference root, sentinel;
     private IJSObjectReference? module;
@@ -48,7 +50,7 @@
             {
                 revealed = RevealTick;
                 module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261217-people");
-                await module.InvokeVoidAsync("reveal", root);
+                await module.InvokeVoidAsync("reveal", root, ActiveSelector);
             }
         }
         catch (JSDisconnectedException) { }
