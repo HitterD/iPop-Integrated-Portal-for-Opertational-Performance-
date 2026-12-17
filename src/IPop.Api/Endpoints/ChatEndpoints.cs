@@ -1043,6 +1043,7 @@ public static partial class ChatEndpoints
         // File Attachments (see ChatEndpoints.Media.cs)
         // ──────────────────────────────────────────────────────────────────────
         MapAttachmentEndpoints(g);
+        ChatPeopleEndpoints.Map(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // User Search (for new DM/group creation)

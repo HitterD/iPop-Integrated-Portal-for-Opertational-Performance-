@@ -302,7 +302,7 @@
                     }
                 </div>
             }
-            else if (!rooms.Any() && PeopleWithoutDm.Count == 0)
+            else if (!rooms.Any() && searchPeopleTotal == 0)
             {
                 <div class="empty-state">
                     <i data-lucide="message-circle"></i>
@@ -318,27 +318,10 @@
                 </button>
             }
 
-            @* Searching: colleagues you have no DM with yet, one click from a new conversation. *@
-            @{ var people = PeopleWithoutDm; }
-            @if (people.Count > 0)
+            @* Searching: colleagues you have no DM with yet, one click from a new conversation (server paged, 20 at a time). *@
+            @if (searchActive)
             {
-                <div class="room-section-label room-people-head"><span>People</span></div>
-                <div class="room-people" role="list">
-                    @foreach (var person in people)
-                    {
-                        var p = person;
-                        <div class="nc-row static room-person" role="listitem">
-                            <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
-                            <div class="nc-info">
-                                <div class="nc-name" title="@p.Name">@p.Name</div>
-                                @if (!string.IsNullOrWhiteSpace(p.Department)) { <div class="nc-pos">@p.Department</div> }
-                            </div>
-                            <button type="button" class="chat-now-btn" disabled="@(startingSearchDm is not null)" @onclick="() => ChatNow(p)" aria-label="@($"Chat now with {p.Name}")">
-                                @(startingSearchDm == p.Id ? "Opening…" : "Chat now")
-                            </button>
-                        </div>
-                    }
-                </div>
+                <SidebarPeople Query="@roomSearchQuery" Starting="startingSearchDm" OnChatNow="ChatNow" OnTotal="OnSidebarPeopleTotal" />
             }
 
             @if (!searchActive)

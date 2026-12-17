@@ -1,4 +1,5 @@
 @using static IPop.Web.Components.CommandPalette
+@using IPop.Web.Components.Chat
 @inject NavigationManager Nav
 @inject AuthState Auth
 @inject IJSRuntime JS
@@ -13,8 +14,18 @@
         <div class="m-search-results" aria-live="polite">
             @foreach (var group in Results.GroupBy(r => r.Module))
             {
-                <h3>@(Modules.FirstOrDefault(m => m.Key == group.Key)?.Label ?? group.Key)</h3>
-                @foreach (var r in group) { <button type="button" class="m-search-hit" @onclick="() => OnGo.InvokeAsync(r)"><i data-lucide="@r.Icon"></i><span><b>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, Query)</b><small>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet ?? r.Subtitle ?? "", Query)</small></span></button> }
+                @if (group.Key == "people" && People is not null)
+                {
+                    @* Same rules as Ctrl+K: every match, 20 per page, "People · N" header sticks while the list scrolls. *@
+                    <PeopleScroll Class="@(Filter is null ? "ppl-phone ppl-bounded" : "ppl-phone")" Total="People.Total" HasMore="People.HasMore" Loading="PeopleLoading" OnLoadMore="OnLoadMorePeople">
+                        @foreach (var r in group) { @Hit(r) }
+                    </PeopleScroll>
+                }
+                else
+                {
+                    <h3>@(Modules.FirstOrDefault(m => m.Key == group.Key)?.Label ?? group.Key)</h3>
+                    @foreach (var r in group) { @Hit(r) }
+                }
             }
             @ProviderStatus
             @if (Searching) { <p role="status">Searching…</p> }
@@ -45,6 +56,11 @@
     [Parameter] public EventCallback<SearchHitDto> OnGo { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public RenderFragment? ProviderStatus { get; set; }
+    /// The People module's current page (total, HasMore) and the hook that loads its next 20.
+    [Parameter] public SearchPageDto? People { get; set; }
+    [Parameter] public bool PeopleLoading { get; set; }
+    [Parameter] public EventCallback OnLoadMorePeople { get; set; }
+    private RenderFragment Hit(SearchHitDto r) => @<button type="button" class="m-search-hit" @onclick="() => OnGo.InvokeAsync(r)"><i data-lucide="@r.Icon"></i><span><b>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, Query)@if (r.Mark is { Length: > 0 }) { <em class="ppl-mark">@r.Mark</em> }</b><small>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet ?? r.Subtitle ?? "", Query)</small></span></button>;
     private ElementReference input;
     private List<IPop.Application.Chat.RoomListDto> people = [];
     protected override async Task OnInitializedAsync()

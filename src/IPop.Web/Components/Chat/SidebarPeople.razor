@@ -1,0 +1,79 @@
+@using IPop.Application.Search
+@implements IDisposable
+@inject AuthState Auth
+@inject HttpClient Http
+
+@* "People" under the chat sidebar's search results: every colleague matching the text whom you have no DM with yet.
+   20 rows per request, the next 20 load as the list scrolls near its end, and the header carries the server's total. *@
+@if (items.Count > 0)
+{
+    <PeopleScroll Class="ppl-side" Total="total" HasMore="hasMore" Loading="loading" OnLoadMore="LoadMoreAsync">
+        @foreach (var p in items)
+        {
+            <div class="nc-row static room-person" role="listitem" @key="p.Id">
+                <PersonAvatar Nik="@p.Nik" Photo="@PhotoUrl(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
+                <div class="nc-info">
+                    <div class="nc-name" title="@p.Name">@SearchHighlight.Mark(p.Name, Query)@if (p.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@p.Mark">@p.Mark</span> }</div>
+                    @if (PeopleSearch.Line(p.Department, p.Division) is { Length: > 0 } line) { <div class="nc-pos" title="@line">@line</div> }
+                </div>
+                <button type="button" class="chat-now-btn" disabled="@(Starting is not null)" @onclick="() => OnChatNow.InvokeAsync(p)" aria-label="@($"Chat now with {p.Name}")">
+                    @(Starting == p.Id ? "Opening…" : "Chat now")
+                </button>
+            </div>
+        }
+    </PeopleScroll>
+}
+
+@code {
+    /// What was typed in the sidebar search box (2+ characters; shorter shows nothing).
+    [Parameter] public string Query { get; set; } = "";
+    /// The colleague whose DM is being opened right now (disables the other buttons).
+    [Parameter] public Guid? Starting { get; set; }
+    [Parameter] public EventCallback<PeoplePersonDto> OnChatNow { get; set; }
+    /// Total matches on the server, so the page can tell "no people" from "not loaded yet".
+    [Parameter] public EventCallback<int> OnTotal { get; set; }
+
+    private string? PhotoUrl(string? photoId)
+        => string.IsNullOrEmpty(photoId) ? null : new Uri(Http.BaseAddress ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
+
+    private readonly List<PeoplePersonDto> items = [];
+    private int total, page;
+    private bool hasMore, loading;
+    private string shown = "";
+    private CancellationTokenSource? cts;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var q = Query.Trim();
+        if (q == shown) return;
+        shown = q;
+        cts?.Cancel(); cts?.Dispose();
+        var t = cts = new CancellationTokenSource();
+        if (q.Length < 2) { items.Clear(); total = 0; hasMore = false; loading = false; await OnTotal.InvokeAsync(0); return; }
+        loading = true;
+        try { await Task.Delay(250, t.Token); }   // the search box fires on every key
+        catch (OperationCanceledException) { return; }
+        await FetchAsync(q, 1, t.Token);
+    }
+
+    private Task LoadMoreAsync() => hasMore && !loading && cts is { } t ? FetchAsync(shown, page + 1, t.Token) : Task.CompletedTask;
+
+    private async Task FetchAsync(string q, int next, CancellationToken ct)
+    {
+        loading = true;
+        try
+        {
+            var r = await Auth.GetAsync<PeoplePageDto>($"/api/chat/people?q={Uri.EscapeDataString(q)}&page={next}&pageSize={PeopleSearch.PageSize}", ct);
+            if (ct.IsCancellationRequested) return;
+            if (next == 1) items.Clear();
+            if (r is not null) items.AddRange(r.Items.Where(i => items.All(x => x.Id != i.Id)));
+            total = r?.Total ?? 0; page = next; hasMore = r?.HasMore ?? false;
+        }
+        catch (OperationCanceledException) { return; }
+        catch { if (next == 1) { items.Clear(); total = 0; } hasMore = false; }
+        finally { if (!ct.IsCancellationRequested) loading = false; }
+        await OnTotal.InvokeAsync(total);
+    }
+
+    public void Dispose() { cts?.Cancel(); cts?.Dispose(); }
+}

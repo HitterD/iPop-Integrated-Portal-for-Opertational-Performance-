@@ -186,6 +186,9 @@ jobs:
       - name: Calendar page does not scroll document on source focus or view switches (API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-page-scroll.browser.cjs
+      - name: People search in Ctrl+K, the phone search and the chat sidebar (real keyboard, wheel and touch, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/chat-people-search.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true

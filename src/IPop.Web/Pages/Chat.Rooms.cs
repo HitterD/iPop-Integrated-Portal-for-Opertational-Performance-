@@ -50,7 +50,7 @@ public partial class Chat
         roomSearchCts?.Dispose();
         roomSearchCts = null;
         roomSearchQuery = "";
-        searchPeople = [];
+        searchPeopleTotal = 0;
         ChatSvc.ClearRoomSearch();
     }
 
@@ -67,52 +67,31 @@ public partial class Chat
         try { await Task.Delay(250, t.Token); }
         catch (OperationCanceledException) { return; }
         if (t.IsCancellationRequested) return;
-        await Task.WhenAll(ChatSvc.SearchRoomsAsync(roomSearchQuery), SearchPeopleAsync(roomSearchQuery, t.Token));
+        await ChatSvc.SearchRoomsAsync(roomSearchQuery);
     }
 
     // ---- "People" under the search results: colleagues you have no DM with yet ----
+    // The list itself (server query, ranking, 20-per-page paging, sticky header) is SidebarPeople.
 
-    private const int MaxSearchPeople = 8;
-    private List<NewChatPerson> searchPeople = [];
+    private int searchPeopleTotal;
     private Guid? startingSearchDm;
 
-    /// Directory matches for the room search. Rooms are filtered later (PeopleWithoutDm) so
-    /// a DM that shows up in the conversation results is never offered twice.
-    private async Task SearchPeopleAsync(string query, CancellationToken ct)
+    private void OnSidebarPeopleTotal(int total)
     {
-        var q = query.Trim();
-        if (q.Length < 2) { searchPeople = []; return; }
-        try
-        {
-            var rows = await Auth.GetAsync<List<NewChatPerson>>($"/api/chat/users/directory?q={Uri.EscapeDataString(q)}", ct);
-            if (!ct.IsCancellationRequested) searchPeople = rows ?? [];
-        }
-        catch (OperationCanceledException) { }
-        catch { searchPeople = []; }
-    }
-
-    private IReadOnlyList<NewChatPerson> PeopleWithoutDm
-    {
-        get
-        {
-            if (!searchActive || searchPeople.Count == 0) return [];
-            var dmNiks = ChatSvc.DirectRooms.Concat(ChatSvc.RoomSearchResults ?? []).Concat(ChatSvc.ArchivedRooms)
-                .Where(r => r.Type == "dm" && r.RecipientNik is not null)
-                .Select(r => r.RecipientNik!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return searchPeople.Where(p => !dmNiks.Contains(p.Nik)).Take(MaxSearchPeople).ToList();
-        }
+        if (total == searchPeopleTotal) return;
+        searchPeopleTotal = total;
+        StateHasChanged();
     }
 
     /// "Chat now": opens (or creates — the endpoint is idempotent) the DM and leaves search.
-    private async Task ChatNow(NewChatPerson p)
+    private async Task ChatNow(IPop.Application.Search.PeoplePersonDto p)
     {
         if (startingSearchDm is not null) return;
         startingSearchDm = p.Id;
         try
         {
             LeaveRoomSearch();
-            await CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+            await CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
         }
         finally { startingSearchDm = null; }
     }
@@ -189,7 +168,7 @@ public partial class Chat
     }
 
     private Task StartDmFromPanel(NewChatPerson p) =>
-        CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+        CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
 
     private async Task<bool> CreateGroupFromPanel(NewGroupDraft draft)
     {
