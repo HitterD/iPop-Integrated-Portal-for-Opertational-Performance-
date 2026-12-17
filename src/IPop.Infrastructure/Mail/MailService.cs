@@ -170,13 +170,10 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .Concat(req.Bcc.Select(n => (Nik: n, Type: "bcc")))
             .ToList();
         var niks = typed.Select(t => t.Nik).Distinct().ToList();
-        var users = niks.Count == 0
-            ? new Dictionary<string, User>()
-            : (await db.Users.AsNoTracking().Where(u => niks.Contains(u.Nik) && u.IsActive).ToListAsync(ct))
-                .GroupBy(u => u.Nik).ToDictionary(g => g.Key, g => g.First());
-        var invalid = niks.Where(n => !users.ContainsKey(n)).ToList();
+        var users = await ResolveUsersAsync(db, niks, activeOnly: true, ct);
+        var invalid = niks.Where(n => !users.ContainsKey(n.Trim())).ToList();
         foreach (var (nik, type) in typed)
-            if (users.TryGetValue(nik, out var u)) Add(u, type, false);
+            if (users.TryGetValue(nik.Trim(), out var u)) Add(u, type, false);
         var individuals = map.Count;
 
         var groups = new List<RecipientGroupCountDto>();
@@ -194,7 +191,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     .Select(x => new { x.Name, Users = x.Members.Select(m => m.User).ToList() }).FirstOrDefaultAsync(ct);
             if (found is null) { invalid.Add($"group:{g.Id}"); continue; }
             var active = found.Users.Where(u => u.IsActive).ToList();
-            foreach (var u in found.Users.Where(u => !u.IsActive)) skipped.TryAdd(u.Nik, new SkippedRecipientDto(u.Nik, u.Name));
+            foreach (var u in found.Users.Where(u => !u.IsActive)) skipped.TryAdd(u.Nik, new SkippedRecipientDto(u.Nik, u.Name, u.Id));
             foreach (var u in active) Add(u, field, true);
             groups.Add(new RecipientGroupCountDto(field, kind, g.Id, found.Name, active.Count));
         }
@@ -386,11 +383,18 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     EF.Functions.Like(r.Mail.Subject.ToLower(), pattern) ||
                     EF.Functions.Like(r.Mail.Body.ToLower(), pattern) ||
                     EF.Functions.Like(r.Mail.Sender.Name.ToLower(), pattern) ||
-                    EF.Functions.Like(r.Mail.Sender.Nik.ToLower(), pattern));
+                    (search.IncludeNik && EF.Functions.Like(r.Mail.Sender.Nik.ToLower(), pattern)));
             }
             if (search.StarredOnly == true) query = query.Where(r => r.IsStarred);
             if (search.UnreadOnly == true) query = query.Where(r => !r.IsRead);
-            if (!string.IsNullOrWhiteSpace(search.SenderNik)) query = query.Where(r => r.Mail.Sender.Nik == search.SenderNik);
+            if (!string.IsNullOrWhiteSpace(search.SenderNik))
+            {
+                // The sender filter takes a user id (a NIK still works for older clients).
+                var sender = search.SenderNik.Trim();
+                query = Guid.TryParse(sender, out var senderId)
+                    ? query.Where(r => r.Mail.SenderId == senderId)
+                    : query.Where(r => r.Mail.Sender.Nik == sender);
+            }
             // Filter label (Fase 3): surat yang ditempel label bernama ini milik pengguna.
             if (!string.IsNullOrWhiteSpace(search.Label))
             {
@@ -715,7 +719,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         var total = await q.CountAsync(ct);
         var ordered = read ? q.OrderByDescending(r => r.ReadAt).ThenBy(r => r.User.Name) : q.OrderBy(r => r.User.Name);
         var items = await ordered.Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(r => new MailReaderDto(r.User.Name, r.User.Nik, r.ReadAt))
+            .Select(r => new MailReaderDto(r.User.Name, r.User.Nik, r.ReadAt, r.UserId))
             .ToListAsync(ct);
         return new PagedResult<MailReaderDto>(items, total, page, pageSize);
     }
@@ -783,10 +787,9 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .Concat((s.Bcc ?? []).Select(n => (n, "bcc")))
             .ToList();
         if (typed.Count == 0) return [];
-        var niks = typed.Select(t => t.n).Distinct().ToList();
-        var users = await db.Users.AsNoTracking().Where(u => niks.Contains(u.Nik)).ToDictionaryAsync(u => u.Nik, ct);
-        return typed.Where(t => users.ContainsKey(t.n))
-            .Select(t => new MailRecipient { MailId = mailId, UserId = users[t.n].Id, User = users[t.n], RecipientType = t.Item2, Folder = "draft" })
+        var users = await ResolveUsersAsync(db, typed.Select(t => t.n), activeOnly: false, ct);
+        return typed.Where(t => users.ContainsKey(t.n.Trim()))
+            .Select(t => new MailRecipient { MailId = mailId, UserId = users[t.n.Trim()].Id, User = users[t.n.Trim()], RecipientType = t.Item2, Folder = "draft" })
             .ToList();
     }
 
