@@ -38,7 +38,8 @@ public static class MailEndpoints
                 "scheduled" => MailFolder.Scheduled,
                 _ => MailFolder.Inbox
             };
-            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance, after, tag);
+            var search = new MailSearchRequest(q, starredOnly, unreadOnly, senderNik, label, dateFrom, dateTo, hasAttachment, importance, after, tag,
+                IncludeNik: http.User.IsInRole("Admin"));
             var result = await svc.GetFolderAsync(userId.Value, parsed, Math.Max(1, page ?? 1), Math.Clamp(pageSize ?? 20, 1, 100), search, ct);
             return Results.Ok(result);
         });

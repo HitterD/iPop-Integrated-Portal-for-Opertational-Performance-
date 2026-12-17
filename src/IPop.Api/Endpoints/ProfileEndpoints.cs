@@ -65,12 +65,17 @@ public static class ProfileEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
-        // Which people have a photo, as nik → photo id. The client caches it and renders
-        // avatars from it, so no list DTO has to carry photo fields.
+        // Which people have a photo, as nik → photo id and as user id (Guid, "D" format) → photo id.
+        // The client caches it and renders avatars from it, so no list DTO has to carry photo fields;
+        // modules that address people by user id (Mail) look the photo up by that key.
         app.MapGet("/api/photos", async (IPopDbContext db, CancellationToken ct) =>
-            await db.Users.AsNoTracking().Where(u => u.PhotoPath != null && u.IsActive)
-                .ToDictionaryAsync(u => u.Nik, u => u.PhotoPath!, ct))
-            .RequireAuthorization();
+        {
+            var rows = await db.Users.AsNoTracking().Where(u => u.PhotoPath != null && u.IsActive)
+                .Select(u => new { u.Id, u.Nik, Photo = u.PhotoPath! }).ToListAsync(ct);
+            var map = rows.ToDictionary(u => u.Nik, u => u.Photo);
+            foreach (var u in rows) map[u.Id.ToString()] = u.Photo;
+            return map;
+        }).RequireAuthorization();
 
         // Anonymous on purpose: <img> cannot send a bearer token. The id is a random GUID that
         // changes on every upload, so it is unguessable and the bytes behind it never change.

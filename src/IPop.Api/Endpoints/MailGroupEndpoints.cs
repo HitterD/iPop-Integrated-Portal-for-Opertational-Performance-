@@ -13,8 +13,9 @@ public static class MailGroupEndpoints
     public const int MaxMembers = 1000;
 
     public record MailGroupSummaryDto(Guid Id, string Kind, string Name, int Count);
-    public record MailGroupMemberDto(string Nik, string Name, string? Department, string? Site, bool IsActive);
+    public record MailGroupMemberDto(string Nik, string Name, string? Department, string? Site, bool IsActive, Guid? UserId = null);
     public record MailGroupDetailDto(Guid Id, string Kind, string Name, int Count, IReadOnlyList<MailGroupMemberDto> Members);
+    /// Niks holds member keys: user ids (Guid strings, what clients send) or, for older clients, NIKs.
     public record SaveMailGroupRequest(string? Name, IReadOnlyList<string>? Niks);
 
     public static IEndpointRouteBuilder MapMailGroups(this IEndpointRouteBuilder app)
@@ -116,13 +117,13 @@ public static class MailGroupEndpoints
         {
             var p = await db.MailGroups.AsNoTracking().Where(x => x.Id == id && x.OwnerId == userId)
                 .Select(x => new { x.Name, Members = x.Members.Select(m => new MailGroupMemberDto(m.User.Nik, m.User.Name,
-                    m.User.Department != null ? m.User.Department.Name : null, m.User.Site != null ? m.User.Site.Name : null, m.User.IsActive)).ToList() })
+                    m.User.Department != null ? m.User.Department.Name : null, m.User.Site != null ? m.User.Site.Name : null, m.User.IsActive, m.User.Id)).ToList() })
                 .FirstOrDefaultAsync(ct);
             return p is null ? null : Detail(id, "personal", p.Name, p.Members);
         }
         var s = await db.DirGroups.AsNoTracking().Where(x => x.Id == id && x.IsActive)
             .Select(x => new { x.Name, Members = x.Members.Select(m => new MailGroupMemberDto(m.User.Nik, m.User.Name,
-                m.User.Department != null ? m.User.Department.Name : null, m.User.Site != null ? m.User.Site.Name : null, m.User.IsActive)).ToList() })
+                m.User.Department != null ? m.User.Department.Name : null, m.User.Site != null ? m.User.Site.Name : null, m.User.IsActive, m.User.Id)).ToList() })
             .FirstOrDefaultAsync(ct);
         return s is null ? null : Detail(id, "shared", s.Name, s.Members);
     }
@@ -131,13 +132,14 @@ public static class MailGroupEndpoints
         => new(id, kind, name, members.Count(m => m.IsActive),
             members.OrderBy(m => !m.IsActive).ThenBy(m => m.Name).ToList());
 
-    /// Active users for the given NIKs; null when over the size limit.
-    private static async Task<List<Guid>?> ResolveMembersAsync(IPopDbContext db, IReadOnlyList<string>? niks, CancellationToken ct)
+    /// Active users for the given keys (user id or NIK); null when over the size limit.
+    internal static async Task<List<Guid>?> ResolveMembersAsync(IPopDbContext db, IReadOnlyList<string>? niks, CancellationToken ct)
     {
         var list = (niks ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
         if (list.Count > MaxMembers) return null;
         if (list.Count == 0) return [];
-        return await db.Users.AsNoTracking().Where(u => list.Contains(u.Nik) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
+        var ids = list.Select(k => Guid.TryParse(k, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList();
+        return await db.Users.AsNoTracking().Where(u => u.IsActive && (list.Contains(u.Nik) || ids.Contains(u.Id))).Select(u => u.Id).ToListAsync(ct);
     }
 
     private static async Task<Guid?> UserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)

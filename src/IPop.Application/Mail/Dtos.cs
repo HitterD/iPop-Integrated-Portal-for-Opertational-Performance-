@@ -3,9 +3,9 @@ namespace IPop.Application.Mail;
 // Folders a user's mail can sit in. Starred/read are flags on the same row, not folders.
 public enum MailFolder { Inbox, Sent, Draft, Starred, Archive, Trash, Scheduled }
 
-/// Compose payload. Recipients split by type and identified by NIK (the composer picks people by
-/// name/NIK, and the directory employee has a stable Nik but no stable client-side Id); the service
-/// resolves each NIK to a UserId and builds one MailRecipient row per (mail, user). AttachmentIds
+/// Compose payload. Recipients split by type and identified by user id (Guid string) or, for older
+/// clients and drafts, by NIK; the service resolves each key to a UserId and builds one
+/// MailRecipient row per (mail, user). AttachmentIds
 /// refer to pre-uploaded MailAttachment rows (MailId == null pending).
 public record ComposeMailRequest(
     string Subject,
@@ -57,11 +57,12 @@ public record RecipientPreviewDto(
     IReadOnlyList<string> Invalid);
 
 public record RecipientGroupCountDto(string Field, string Kind, Guid Id, string Name, int Count);
-public record SkippedRecipientDto(string Nik, string Name);
+/// UserId is how clients address the person; Nik is admin-only. Rows stored before UserId existed have none.
+public record SkippedRecipientDto(string Nik, string Name, Guid? UserId = null);
 
 /// Sender's delivery summary for a sent mail.
 public record MailStatsDto(int Sent, int Delivered, int Read, IReadOnlyList<SkippedRecipientDto> Skipped);
-public record MailReaderDto(string Name, string Nik, DateTime? ReadAt);
+public record MailReaderDto(string Name, string Nik, DateTime? ReadAt, Guid? UserId = null);
 
 // One item in a folder listing, flattened for the list view.
 public record MailSummaryDto(
@@ -121,7 +122,9 @@ public record MailSearchRequest(
     /// Continue after this PagedResult.NextCursor instead of skipping whole pages.
     string? After = null,
     /// Only mail whose subject carries this tag (official or the reader's own), e.g. "KPI".
-    string? Tag = null);
+    string? Tag = null,
+    /// Match the query against the sender's NIK too. Only set for admins (NIK is admin-only).
+    bool IncludeNik = false);
 
 // Full message with resolved recipients for the reading pane.
 public record MailRecipientDto(Guid UserId, string Name, string Nik, string Email, string RecipientType);
