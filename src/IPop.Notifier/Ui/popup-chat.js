@@ -187,11 +187,11 @@
       const name = (info && (info.name || info.recipientName)) || o.title;
       return { o, name, n };
     });
-    const total = rows.reduce((s, r) => s + (r.n || 0), 0);
+    const total = rows.reduce((s, r) => s + (r.n || 0), 0), urgent = rows.filter(r => r.o.emergency).length;
     const names = rows.slice(0, 2).map(r => r.name).join(', ') + (rows.length > 2 ? '…' : '');
-    return `<button type="button" class="oth-bar" data-oth-toggle aria-expanded="false">${IC('messages-square')}<b>+${rows.length} other chat${rows.length > 1 ? 's' : ''}</b><span class="oth-n">${esc(names)}</span>${total ? `<em>${total} unread</em>` : ''}${IC('chevron-down')}</button>`
+    return `<button type="button" class="oth-bar ${urgent ? 'urgent' : ''}" data-oth-toggle aria-expanded="false">${IC('messages-square')}<b>+${rows.length} other chat${rows.length > 1 ? 's' : ''}</b><span class="oth-n">${esc(names)}</span>${urgent ? `<em class="oth-em">${urgent} emergency</em>` : ''}${total ? `<em>${total} unread</em>` : ''}${IC('chevron-down')}</button>`
       + `<div class="oth-list" hidden><div class="oth-hd"><b>Other unread chats (${rows.length})</b><button type="button" class="oth-x" data-oth-toggle>Collapse</button></div>`
-      + rows.map(r => `<div class="oth-row" data-url="${esc(r.o.url)}"><span class="oth-av">${esc(initials(r.name))}</span><span class="oth-tx"><b>${esc(r.name)}${r.n ? `<em>${r.n} unread</em>` : ''}<small>${esc(timeShort(r.o.at))}</small></b><span>${esc(r.o.body)}</span></span>`
+      + rows.map(r => `<div class="oth-row" data-url="${esc(r.o.url)}"><span class="oth-av">${esc(initials(r.name))}</span><span class="oth-tx"><b>${esc(r.name)}${r.o.emergency ? '<em class="oth-em">Emergency</em>' : ''}${r.n ? `<em>${r.n} unread</em>` : ''}<small>${esc(timeShort(r.o.at))}</small></b><span>${esc(r.o.body)}</span></span>`
         + `<span class="oth-a"><button type="button" data-oth-open>${IC('arrow-up-right')}Open chat</button><button type="button" data-oth-read>${IC('check')}Mark as read</button></span></div>`).join('')
       + `</div>`;
   }

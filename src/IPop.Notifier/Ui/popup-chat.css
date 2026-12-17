@@ -25,6 +25,8 @@
 .oth-bar b{font-weight:650;flex:none}
 .oth-bar .oth-n{flex:1;min-width:0;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oth-bar em,.oth-row em{font-style:normal;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--fill);color:var(--ink-2);flex:none}
+.oth-bar em.oth-em,.oth-row em.oth-em{background:var(--danger-soft);color:var(--danger)}
+.oth-bar.urgent{box-shadow:inset 3px 0 0 var(--danger)}
 .oth-bar.on svg:last-child{transform:rotate(180deg)}
 .oth-list{position:absolute;left:8px;right:8px;bottom:100%;max-height:min(300px,60vh);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:4px 4px 6px;z-index:20}
 .oth-list[hidden]{display:none}
