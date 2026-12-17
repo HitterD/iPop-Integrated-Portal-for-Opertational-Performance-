@@ -76,7 +76,7 @@ else
             var pp = person;
             <div class="cal-who mi-rise" role="region" aria-label="@pp.Name's calendar">
                 <a class="cal-icon" href="/calendar" title="Back to my calendar" aria-label="Back to my calendar"><i data-lucide="arrow-left"></i></a>
-                <PersonAvatar Nik="@pp.Nik" PhotoId="@pp.PhotoId" Color="@pp.AvatarColor" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
+                <PersonAvatar UserId="@pp.Id" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
                 <div class="cal-who-t">
                     <b>@pp.Name</b>
                     <span>@(pp.Department ?? pp.Site ?? "")@(pp.Department is not null || pp.Site is not null ? " · " : "")<span class="cal-acc"><i data-lucide="@PersonAccessIcon"></i>@PersonPronounBusy</span></span>

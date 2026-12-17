@@ -39,7 +39,7 @@ const at = h => { const d = new Date(day); d.setHours(h); return d.toISOString()
     if (p === '/api/auth/refresh') return json({ accessToken: 'x.y.z', refreshToken: 'r', accessTokenExpiresAt: new Date(Date.now() + 3600e3).toISOString(), mustChangePassword: false });
     if (p === '/api/directory/me') return json(ME);
     if (p.startsWith('/api/calendar/person/')) return json({ nik: null, name: 'Rina Owner', department: 'ICT', site: 'HQ', access: null,
-      accessLabel: "You can see when they're busy", following: false, self: false, nowBusyUntil: null, nextBusyAt: null, id: PID, leave: null, photoId: null, avatarColor: '#4c6ef5' });
+      accessLabel: "You can see when they're busy", following: false, self: false, nowBusyUntil: null, nextBusyAt: null, id: PID, leave: null });
     if (p === '/api/calendar/people') return json([{ nik: PID, id: 'event:1', startAt: at(10), endAt: at(11), allDay: false, tentative: false, visibility: 'busy', title: null, location: null, meetingId: null, type: null }]);
     if (p === '/api/calendar/others') return json(method === 'POST' ? [{ nik: PID, name: 'Rina Owner', department: 'ICT', color: 'a', isVisible: true, access: null }] : []);
     if (p === `/api/calendar/people/${PID}/ask`) return json({ sent: true });

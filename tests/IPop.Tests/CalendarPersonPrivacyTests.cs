@@ -172,7 +172,7 @@ public class CalendarPersonPrivacyTests
     }
 
     /// PersonInfo.Nik is null for everyone but an admin (a render once crashed on PLinks.Chat(null)); the page names the person by Key.
-    /// Only the avatar may read Nik (it looks the photo up with it and falls back to PhotoId).
+    /// Only the avatar may read Nik (it is keyed by UserId, the NIK is only its legacy fallback).
     [Fact]
     public void Calendar_pages_never_read_the_nik_of_the_person_they_show()
     {
@@ -192,18 +192,12 @@ public class CalendarPersonPrivacyTests
     }
 
     [Fact]
-    public void Person_info_without_a_nik_is_keyed_by_its_id_and_a_photo_id_opens_the_viewer()
+    public void Person_info_without_a_nik_is_keyed_by_its_id()
     {
         var id = Guid.NewGuid();
-        var nonAdmin = new Calendar.PersonInfo(null, "Rina", null, null, null, "", false, false, null, null, id, null, Guid.NewGuid().ToString(), "#123456");
+        var nonAdmin = new Calendar.PersonInfo(null, "Rina", null, null, null, "", false, false, null, null, id, null);
         Assert.Equal(id.ToString(), nonAdmin.Key);
         Assert.Equal("NIK1", new Calendar.PersonInfo("NIK1", "Rina", null, null, null, "", false, false, null, null, id).Key);
-        // The header avatar's viewer works from the photo id alone (no NIK in the lookup map).
-        var viewer = new IPop.Web.Services.PhotoViewerState();
-        Assert.False(viewer.OpenById(null, "Rina"));
-        Assert.True(viewer.OpenById(nonAdmin.PhotoId, "Rina"));
-        Assert.EndsWith($"/api/photos/{nonAdmin.PhotoId}/large", viewer.Url);
-        Assert.False(viewer.Square);
     }
 
     [Fact]

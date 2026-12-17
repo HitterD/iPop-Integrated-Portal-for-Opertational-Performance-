@@ -1,6 +1,5 @@
 using IPop.Application.Calendar;
 using IPop.Application.Notifications;
-using IPop.Application.Search;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
@@ -317,12 +316,11 @@ public static class CalendarSharingEndpoints
     /// Access = my level (null = busy times only); Following = in my Calendars list. NowBusyUntil / NextBusyAt
     /// feed the "Free now · busy 14:00" line on person cards.
     /// Nik is for an admin only (office rule: NIK and position are never sent to anyone else); the page and every follow-up request
-    /// use Id. PhotoId/AvatarColor stand in for the NIK-keyed avatar lookup.
+    /// use Id.
     /// Id lets the page keep a reload-safe address without the NIK (/calendar/person/{id}).
     /// Leave: "On leave today · back Mon 21 Dec" (#206), only from a type shown to colleagues and never from a Private event.
     public record PersonDto(string? Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeaveDto? Leave = null,
-        string? PhotoId = null, string? AvatarColor = null);
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeaveDto? Leave = null);
     public record PersonLeaveDto(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
 
     /// <paramref name="key"/> is a NIK or a user id (links in notifications use the id, keeping NIKs out of URLs).
@@ -330,7 +328,7 @@ public static class CalendarSharingEndpoints
     {
         var id = Guid.TryParse(key, out var g) ? g : (Guid?)null;
         var u = await db.Users.AsNoTracking().Where(x => (id != null ? x.Id == id : x.Nik == key) && x.IsActive)
-            .Select(x => new { x.Id, x.Nik, x.Name, x.PhotoPath, Dept = x.Department != null ? x.Department.Name : null, Site = x.Site != null ? x.Site.Name : null })
+            .Select(x => new { x.Id, x.Nik, x.Name, Dept = x.Department != null ? x.Department.Name : null, Site = x.Site != null ? x.Site.Name : null })
             .FirstOrDefaultAsync(ct);
         if (u is null) return null;
         var self = u.Id == viewerId;
@@ -344,8 +342,7 @@ public static class CalendarSharingEndpoints
         var leave = (await CalendarLeaveLookup.ComputeAsync(db, [u.Id], now, ct)).GetValueOrDefault(u.Id);
         var leaveDto = leave is { OnLeave: true, ShowLabel: true, From: { } lf, Until: { } lu, BackOn: { } lb }
             ? new PersonLeaveDto(leave.TypeName!, leave.Icon!, leave.Color!, lf, lu, lb) : null;
-        return new PersonDto(PeopleViewer.Nik(admin, u.Nik), u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id, leaveDto,
-            u.PhotoPath, PeopleAvatar.ColorFor(u.Nik));
+        return new PersonDto(PeopleViewer.Nik(admin, u.Nik), u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id, leaveDto);
     }
 
     public enum AskResult { Sent, AlreadyAsked, NotFound, Self }

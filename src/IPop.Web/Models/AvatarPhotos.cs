@@ -58,9 +58,6 @@ public static class AvatarPhotos
 
     public static string? Url(Guid? userId) => userId is { } id ? Url(Key(id)) : null;
 
-    /// Up-to-1024px copy by photo id (the API falls back to the 256px avatar).
-    public static string? LargeById(string? photoId) => ById(photoId) is { } url ? url + "/large" : null;
-
     /// Up-to-1024px copy for the photo viewer (the API falls back to the 256px avatar).
     public static string? LargeUrl(string? key) => PhotoId(key) is { } id ? Build(id, large: true) : null;
 

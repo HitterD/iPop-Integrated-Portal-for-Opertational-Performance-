@@ -10,8 +10,7 @@ public partial class Calendar
 {
     /// Nik is for an admin only; everyone else works with Key (the user id), which every calendar request accepts.
     public record PersonInfo(string? Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null,
-        string? PhotoId = null, string? AvatarColor = null)
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null)
     {
         public string Key => Nik ?? Id.ToString();
     }
