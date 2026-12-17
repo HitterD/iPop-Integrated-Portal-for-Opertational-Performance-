@@ -187,7 +187,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var visible = await VisibleAsync(userId, ct);
         var ids = visible.Keys.ToList();
         var rows = await db.NotePages.AsNoTracking().Where(p => ids.Contains(p.Id))
-            .Select(p => new { p.Id, p.ParentId, p.Title, p.Emoji, p.IsGuide, p.TodoDone, p.TodoTotal, p.UpdatedAt, p.CreatedAt, p.SortOrder, p.Kind, p.LockedAt, OwnerName = p.Owner.Name, OwnerNik = p.Owner.Nik, p.Excerpt, p.Cover, p.CoverImageId, p.ThumbnailId, p.ThumbnailAt })
+            .Select(p => new { p.Id, p.ParentId, p.Title, p.Emoji, p.IsGuide, p.TodoDone, p.TodoTotal, p.UpdatedAt, p.CreatedAt, p.SortOrder, p.Kind, p.LockedAt, OwnerName = p.Owner.Name, p.OwnerId, p.Excerpt, p.Cover, p.CoverImageId, p.ThumbnailId, p.ThumbnailAt })
             .ToListAsync(ct);
         var favs = (await db.NoteFavorites.AsNoTracking().Where(f => f.UserId == userId).Select(f => f.PageId).ToListAsync(ct)).ToHashSet();
         var sharedIds = (await db.NoteShares.AsNoTracking().Where(s => ids.Contains(s.PageId)).Select(s => s.PageId).Distinct().ToListAsync(ct)).ToHashSet();
@@ -207,7 +207,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
             return new NoteListItemDto(r.Id, v.ParentId, r.Title, r.Emoji, NoteLevels.Name(v.Access),
                 v.OwnerId == userId, IsShared(r.Id, r.ParentId, v.ParentId), favs.Contains(r.Id), r.IsGuide && v.OwnerId == userId,
                 r.TodoDone, r.TodoTotal, r.UpdatedAt, r.OwnerName, r.SortOrder, r.Kind,
-                r.Kind == "board" ? null : r.Excerpt, r.Cover, r.CoverImageId, r.ThumbnailId, r.ThumbnailAt, r.OwnerNik, r.CreatedAt, r.LockedAt != null);
+                r.Kind == "board" ? null : r.Excerpt, r.Cover, r.CoverImageId, r.ThumbnailId, r.ThumbnailAt, null, r.CreatedAt, r.LockedAt != null, r.OwnerId);
         }).OrderBy(p => p.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
 
         var recent = await db.NoteVisits.AsNoTracking().Where(v => v.UserId == userId && ids.Contains(v.PageId))
@@ -355,7 +355,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         {
             x.Id, x.ParentId, x.Title, x.Emoji, x.Cover, x.Accent, x.Font, x.FullWidth, x.SmallText, x.IsGuide,
             x.CreatedAt, x.UpdatedAt, x.UpdatedById, x.TodoDone, x.TodoTotal, x.ImportSource, x.CoverImageId, x.CoverPosY, x.Kind, x.LockedAt, x.LockedById,
-            OwnerName = x.Owner.Name, OwnerNik = x.Owner.Nik,
+            OwnerName = x.Owner.Name, x.OwnerId,
         }).FirstAsync(ct);
 
         // Breadcrumb: ancestors the user can open (all of them unless access came from a sub-page share).
@@ -390,8 +390,8 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var open = await db.NoteThreads.CountAsync(t => t.PageId == pageId && t.ResolvedAt == null, ct);
 
         return new NotePageDto(p.Id, p.ParentId, p.Title, p.Emoji, p.Cover, p.Accent, p.Font, p.FullWidth, p.SmallText,
-            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, p.OwnerNik, p.CreatedAt, p.UpdatedAt, updatedBy,
-            p.TodoDone, p.TodoTotal, open, crumbs, children, rooms, p.ImportSource, p.CoverImageId, p.CoverPosY, p.Kind, p.LockedAt, lockedBy);
+            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, string.Empty, p.CreatedAt, p.UpdatedAt, updatedBy,
+            p.TodoDone, p.TodoTotal, open, crumbs, children, rooms, p.ImportSource, p.CoverImageId, p.CoverPosY, p.Kind, p.LockedAt, lockedBy, p.OwnerId);
     }
 
     /// Group name, or for a DM the other person's name as seen by <paramref name="viewerId"/>; generic if viewer is not a room member.

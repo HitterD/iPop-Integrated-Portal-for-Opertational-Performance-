@@ -59,7 +59,9 @@ public record NoteListItemDto(Guid Id, Guid? ParentId, string Title, string? Emo
     /// Cover for the list cards: a gradient key, or a photo (attachment id) that wins over it.
     string? Cover = null, Guid? CoverImageId = null,
     /// Whiteboards: the saved picture of the board (attachment id) and when it was taken.
-    Guid? ThumbnailId = null, DateTime? ThumbnailAt = null, string? OwnerNik = null, DateTime? CreatedAt = null, bool IsLocked = false);
+    Guid? ThumbnailId = null, DateTime? ThumbnailAt = null,
+    /// Deprecated (item 242, step B): always null now, never a NIK. Clients key avatars and "is it mine" on OwnerId.
+    string? OwnerNik = null, DateTime? CreatedAt = null, bool IsLocked = false, Guid? OwnerId = null);
 
 public record NoteLinkSummaryDto(Guid Id, string Title, string? Emoji);
 
@@ -69,12 +71,14 @@ public record NoteCrumbDto(Guid Id, string Title, string? Emoji);
 
 public record NotePageDto(Guid Id, Guid? ParentId, string Title, string? Emoji, string? Cover, string Accent,
     string Font, bool FullWidth, bool SmallText, bool IsGuide, string Access, bool IsFavorite, bool IsShared,
-    string OwnerName, string OwnerNik, DateTime CreatedAt, DateTime UpdatedAt, string? UpdatedByName,
+    string OwnerName, string? OwnerNik, DateTime CreatedAt, DateTime UpdatedAt, string? UpdatedByName,
     int TodoDone, int TodoTotal, int OpenThreads, IReadOnlyList<NoteCrumbDto> Breadcrumb,
     IReadOnlyList<NoteCrumbDto> Children, IReadOnlyList<NoteRoomShareDto> Rooms,
     /// "notion" | "markdown" | "html" for pages created by Import (shown as a small badge), else null.
     string? ImportSource = null, Guid? CoverImageId = null, int CoverPosY = 50, string Kind = "page",
-    DateTime? LockedAt = null, string? LockedByName = null);
+    DateTime? LockedAt = null, string? LockedByName = null,
+    /// The owner's user id: the avatar key and the "is this my page" test. OwnerNik is deprecated: always "" (never a NIK). It was a non-null string before, so a tab that has not reloaded would throw on null.
+    Guid OwnerId = default);
 
 public record NoteRoomShareDto(Guid RoomId, string Name, string Level);
 
@@ -151,6 +155,7 @@ public record NoteBoardTemplateDto(Guid Id, string Name, string? Description, st
 public record SaveBoardTemplateRequest(string? Name, string? Description, string Json, bool Shared = false);
 public record UpdateBoardTemplateRequest(string? Name, string? Description, bool? Shared);
 
+/// Nik is deprecated and always null (item 242, step B): clients key on UserId.
 public record NoteViewerDto(Guid UserId, string Name, string? Nik, DateTime LastViewedAt, int Count);
 
 
@@ -159,13 +164,18 @@ public record NoteShareDto(Guid Id, Guid? UserId, string? UserName, string? User
     /// Set when the grant comes from an ancestor page (shown read-only: children cannot remove it).
     Guid? InheritedFromId, string? InheritedFromTitle);
 
-public record NoteSharesDto(Guid OwnerId, string OwnerName, string OwnerNik, string? OwnerPosition, IReadOnlyList<NoteShareDto> Shares);
+/// Share rows and the owner: ids, names and level only. The *Nik and *Position fields are deprecated and never carry a NIK
+/// or position (office rule, item 242 step B): OwnerNik is "" (it was a non-null string, an old tab calls .Equals on it), the rest null.
+/// They stay in the shape so a tab that has not reloaded still parses the payload.
+public record NoteSharesDto(Guid OwnerId, string OwnerName, string? OwnerNik, string? OwnerPosition, IReadOnlyList<NoteShareDto> Shares);
 
 public record AddNoteShareRequest(Guid? UserId, Guid? RoomId, string Level);
 
 /// Reactions are grouped by emoji: how many people used it, and whether the viewer is one of them.
 public record NoteReactionDto(string Emoji, int Count, bool Mine);
 
+/// AuthorNik is deprecated (item 242, step B): clients key on AuthorId. "" for a person, null for the built-in guide, which
+/// is what an old tab uses to draw the guide avatar.
 public record NoteCommentDto(Guid Id, Guid? AuthorId, string AuthorName, string? AuthorNik, string Body, DateTime CreatedAt,
     DateTime? EditedAt = null, IReadOnlyList<NoteReactionDto>? Reactions = null, bool CanEdit = false);
 
@@ -199,10 +209,13 @@ public record NoteFilePreviewDto(string Kind, int? Pages, string? Unit, Guid? Th
 public record NoteCardDto(Guid Id, string Title, string? Emoji, string? Cover, string Accent, string Level, string? Excerpt,
     Guid? CoverImageId = null, int CoverPosY = 50);
 
-/// A person in the Notes pickers. Nik is the photo/colour key only and is never shown (office rule,
-/// same as the other DTOs); Department is the second line. HasAccess is set when the search is made
-/// for a page (null otherwise).
-public record NotePersonDto(Guid Id, string Nik, string Name, string? Position, string? Department = null, bool? HasAccess = null);
+/// A person in the Notes pickers. Id is the photo/colour key; Department is the second line, and Email/Site
+/// tell two people with the same name apart (office rule: no NIK or position, not even for an admin).
+/// Position is deprecated and always null. Nik is deprecated too and never a NIK: it holds the user id as text, because it
+/// was a non-null string and an old tab compares it with the owner's (item 242, step B). HasAccess is set when the search is
+/// made for a page (null otherwise).
+public record NotePersonDto(Guid Id, string? Nik, string Name, string? Position, string? Department = null, bool? HasAccess = null,
+    string? Email = null, string? Site = null);
 
 public record NoteAccessCheckRequest(IReadOnlyList<Guid> UserIds);
 

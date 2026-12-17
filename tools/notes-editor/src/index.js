@@ -7,6 +7,7 @@ import { createCovers } from './covers.js';
 import { restoreScenes } from './restore-scenes.js';
 import { PageLink, pageLinkIds } from './page-link.js';
 import { listPopup } from './menus.js';
+import { createDrawPeople } from './draw-people.js';
 import { NoteDraw, mountScene, newDrawId, setAllReadOnly, refreshBoards } from './draw-block.js';
 // Built-in stickers (wwwroot/stickers/fluent, the same set Chat uses).
 const FLUENT_STICKERS = ['thumbs-up', 'red-heart', 'face-with-tears-of-joy', 'party-popper', 'fire', 'hundred-points', 'clapping-hands', 'folded-hands', 'raising-hands', 'ok-hand', 'flexed-biceps', 'victory-hand', 'waving-hand', 'thumbs-down', 'check-mark-button', 'light-bulb', 'rocket', 'trophy', 'sparkles', 'star-struck', 'eyes', 'thinking-face', 'smiling-face-with-heart-eyes', 'smiling-face-with-sunglasses', 'beaming-face-with-smiling-eyes', 'winking-face', 'hugging-face', 'partying-face', 'nerd-face', 'saluting-face', 'exploding-head', 'astonished-face', 'face-screaming-in-fear', 'loudly-crying-face', 'pleading-face', 'grimacing-face', 'face-with-rolling-eyes', 'face-with-steam-from-nose', 'pouting-face', 'hot-face', 'cold-face', 'sleeping-face', 'zany-face', 'upside-down-face', 'face-with-hand-over-mouth', 'face-blowing-a-kiss', 'smiling-face-with-hearts', 'rolling-on-the-floor-laughing', 'skull', 'ghost', 'hot-beverage', 'birthday-cake'];
@@ -131,11 +132,11 @@ export function preview(el, state, opts = {}) {
   return { destroy: () => { closeLightboxes(host); ed.destroy(); doc.destroy(); } };
 }
 
-/// opts: { apiBase, pageId, access: view|comment|edit|owner, user: {name,nik,color}, accent, pages, dotnet }
+/// opts: { apiBase, pageId, access: view|comment|edit|owner, user: {name,id,color}, accent, pages, dotnet }
 /// dotnet callbacks: GetToken(), OnStatus(s), OnPresence(users), OnProgress(done,total), OnOpenPage(id),
 /// OnComment(quote,anchor), OnThreadClick(id), OnToast(msg), CreateSubPage() -> {id,title,emoji}, SetAccent(k),
 /// OnMeta(page) and OnThreadsChanged() (hub pushes for the open page),
-/// AvatarColor(nik)? (computed in JS from opts.user palette fallback)
+/// AvatarColor(userId)? (computed in JS from opts.user palette fallback)
 export async function mount(el, opts) {
   const net = opts.dotnet;
   const call = (m, ...a) => net.invokeMethodAsync(m, ...a).catch(() => {});
@@ -171,9 +172,9 @@ export async function mount(el, opts) {
   let emojiData = null;
   const stickerUrls = new Map();
   const palette = ['#0A84FF', '#5856D6', '#AF52DE', '#FF2D55', '#FF9500', '#34C759', '#30B0C7', '#A2845E'];
-  // who has a profile photo (nik -> photo id), read once for org charts
+  // who has a profile photo (user id -> photo id, no NIK keys), read once for org charts
   let photoMapP = null;
-  const photoMap = () => (photoMapP ||= api('/api/photos').then(r => (r.ok ? r.json() : {})).catch(() => ({})));
+  const photoMap = () => (photoMapP ||= api('/api/photos?by=id').then(r => (r.ok ? r.json() : {})).catch(() => ({})));
   // File cards: one preview-info request per file per page view (the server converts on the first one and remembers it).
   const fileInfos = new Map(), fileInfoDone = new Map();
   const filePreviewInfo = id => {
@@ -354,26 +355,7 @@ export async function mount(el, opts) {
       toggle: () => call('OnBoardLockToggle'),
     },
     // Whiteboard round 4. Directory for org charts: names, department and photo only (office rule: no NIK or position).
-    drawPeople: {
-      async search(q) {
-        const r = await api(`/api/directory/member-search?q=${encodeURIComponent(q)}`);
-        if (!r.ok) return [];
-        return (await r.json()).map(p => ({ key: p.nik, name: p.name, dept: p.department || '' }));
-      },
-      /// the person, their manager and everyone who reports to them (one level), as tree rows
-      async team(person) {
-        const key = person?.key; if (!key) return [];
-        const [rel, photos] = await Promise.all([api(`/api/directory/employees/${encodeURIComponent(key)}/relations`).then(r => (r.ok ? r.json() : null)).catch(() => null), photoMap()]);
-        if (!rel) return [];
-        const rows = [];
-        const row = (nik, name, dept, managerKey) => rows.push({ key: nik, name, dept: dept || '', managerKey, photo: photos?.[nik] || null });
-        if (rel.manager) row(rel.manager.nik, rel.manager.name, rel.manager.department, null);
-        row(key, person.name, person.dept, rel.manager?.nik || null);
-        for (const p of rel.reports || []) row(p.nik, p.name, p.department, key);
-        return rows;
-      },
-      photo: id => (id ? `${apiBase}/api/photos/${id}` : null),
-    },
+    drawPeople: createDrawPeople(api, apiBase, photoMap),
     // Version history for the board: the page's saved versions, this board's scene in each, and Restore (page restore).
     drawHistory: {
       async list() {
@@ -433,7 +415,7 @@ export async function mount(el, opts) {
     },
     mentioned: p => queueMention(p),
     mentionSheet: open => call('OnPhoneMention', open),
-    avatarColor: nik => palette[[...String(nik)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length],
+    avatarColor: key => palette[[...String(key)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length],
     initials: name => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join(''),
     commentSelection: () => commentSelection(),
     // the drag handle exists only for people who can edit
@@ -733,7 +715,7 @@ export async function mount(el, opts) {
     extensions: [
       ...baseExtensions(host, { rich: { onMenu: (pos, a) => rich?.openTodoMenu(pos, a), onChip: (pos, a, k) => rich?.onChip(pos, a, k), onOpenTask: id => host.openTask(id) } }),
       Collaboration.configure({ document: ydoc, field: FIELD }),
-      CollaborationCaret.configure({ provider: { awareness }, user: { name: opts.user.name, nik: opts.user.nik, color: opts.user.color } }),
+      CollaborationCaret.configure({ provider: { awareness }, user: { name: opts.user.name, id: opts.user.id, color: opts.user.color } }),
       NotePlaceholder,
       SlashMenu.configure({ host }),
       FindReplace,

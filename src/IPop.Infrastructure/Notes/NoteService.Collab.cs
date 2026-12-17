@@ -265,7 +265,7 @@ public sealed partial class NoteService
         if (access == NoteAccess.None) return Fail<NoteSharesDto>("not_found");
 
         var owner = await db.NotePages.AsNoTracking().Where(p => p.Id == pageId)
-            .Select(p => new { p.OwnerId, p.Owner.Name, p.Owner.Nik, p.Owner.Position }).FirstAsync(ct);
+            .Select(p => new { p.OwnerId, p.Owner.Name }).FirstAsync(ct);
         var ids = new List<Guid> { pageId };
         for (var i = 1; i < chain.Count; i++)
         {
@@ -275,7 +275,7 @@ public sealed partial class NoteService
         var rawRows = await db.NoteShares.AsNoTracking().Where(s => ids.Contains(s.PageId)).OrderBy(s => s.CreatedAt)
             .Select(s => new
             {
-                s.Id, s.PageId, s.UserId, UserName = s.User!.Name, UserNik = s.User.Nik, UserPosition = (string?)null,
+                s.Id, s.PageId, s.UserId, UserName = s.User!.Name,
                 s.RoomId, RoomType = s.Room!.Type, s.Level, PageTitle = s.Page.Title,
             }).ToListAsync(ct);
         var rows = rawRows
@@ -298,11 +298,11 @@ public sealed partial class NoteService
                 members = memberCounts.GetValueOrDefault(rid);
             }
             var inherited = r.PageId != pageId;
-            shares.Add(new NoteShareDto(r.Id, r.UserId, r.UserId is null ? null : r.UserName, r.UserId is null ? null : r.UserNik,
-                r.UserId is null ? null : r.UserPosition, r.RoomId, roomName, r.RoomId is null ? null : r.RoomType, members,
+            shares.Add(new NoteShareDto(r.Id, r.UserId, r.UserId is null ? null : r.UserName, null,
+                null, r.RoomId, roomName, r.RoomId is null ? null : r.RoomType, members,
                 r.Level, inherited ? r.PageId : null, inherited ? r.PageTitle : null));
         }
-        return Ok(new NoteSharesDto(owner.OwnerId, owner.Name, owner.Nik, null, shares));
+        return Ok(new NoteSharesDto(owner.OwnerId, owner.Name, string.Empty, null, shares));
     }
 
     /// Only owners share. A room share also requires the sharer to be in that room, so nobody can
@@ -413,13 +413,13 @@ public sealed partial class NoteService
                 t.Id, t.Quote, t.Anchor, t.CreatedAt, t.ResolvedAt,
                 Comments = t.Comments.OrderBy(c => c.CreatedAt).Select(c => new
                 {
-                    c.Id, c.AuthorId, Name = c.Author == null ? "iPop Guide" : c.Author.Name, Nik = c.Author == null ? null : c.Author.Nik,
+                    c.Id, c.AuthorId, Name = c.Author == null ? "iPop Guide" : c.Author.Name,
                     c.Body, c.CreatedAt, c.EditedAt,
                     Reactions = c.Reactions.Select(r => new { r.Emoji, r.UserId, r.CreatedAt }).ToList(),
                 }).ToList(),
             }).ToListAsync(ct);
         return rows.Select(t => new NoteThreadDto(t.Id, t.Quote, t.Anchor, t.CreatedAt, t.ResolvedAt,
-            t.Comments.Select(c => new NoteCommentDto(c.Id, c.AuthorId, c.Name, c.Nik, c.Body, c.CreatedAt, c.EditedAt,
+            t.Comments.Select(c => new NoteCommentDto(c.Id, c.AuthorId, c.Name, c.AuthorId is null ? null : string.Empty, c.Body, c.CreatedAt, c.EditedAt,
                 c.Reactions.GroupBy(r => r.Emoji).OrderBy(g => g.Min(r => r.CreatedAt))
                     .Select(g => new NoteReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToList(),
                 c.AuthorId == viewer)).ToList())).ToList();
@@ -707,14 +707,18 @@ public sealed partial class NoteService
                 : u.Name.ToLower().StartsWith(first) ? 1
                 : u.Name.ToLower().Contains(" " + first) ? 2 : 3)
             .ThenBy(u => u.Name).Take(12)
-            .Select(u => new { u.Id, u.Nik, u.Name, Department = u.Department != null ? u.Department.Name : null })
+            .Select(u => new
+            {
+                u.Id, u.Name, u.Email, Department = u.Department != null ? u.Department.Name : null,
+                Site = u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null),
+            })
             .ToListAsync(ct);
         // Access flags only for someone who can open the page themselves (no probing of other pages).
         HashSet<Guid>? audience = userId is { } me && pageId is { } pid
             && (await GetAudienceAsync(pid, ct)).ToHashSet() is var set && set.Contains(me) ? set : null;
         var result = new List<NotePersonDto>(rows.Count);
         foreach (var u in rows)
-            result.Add(new NotePersonDto(u.Id, u.Nik, u.Name, null, u.Department, audience?.Contains(u.Id)));
+            result.Add(new NotePersonDto(u.Id, u.Id.ToString(), u.Name, null, u.Department, audience?.Contains(u.Id), u.Email, u.Site));
         return result;
     }
 
