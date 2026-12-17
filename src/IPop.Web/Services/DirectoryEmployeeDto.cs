@@ -9,7 +9,7 @@ public record DirectoryEmployeeDto(
     string? Site, string? SiteCode, string? Manager, string Email, string? Extension,
     string? Location, string Status, string[]? Roles = null, string? PhotoPath = null,
     bool IsFavorite = false, string? ManagerNik = null, Guid? UserId = null, string? Section = null,
-    DateTime? LastSeenAt = null, string? UnitKey = null, string? UnitName = null);
+    DateTime? LastSeenAt = null, string? UnitKey = null, string? UnitName = null, Guid? ManagerId = null);
 
 public record DirectoryDepartmentDto(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySiteDto(string Code, string Name);
@@ -29,8 +29,10 @@ public record OrgNodeDto(Guid Id, string Name, string? Title, Guid? ParentId, Gu
 public record OrgNodeMemberDto(string Nik, string Name, string? Position, string? Department,
     string? Site, string Status);
 
-/// Mirrors the API's member-search rows (admin picker).
-public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null)
+/// Mirrors the API's member-search rows. Email and Site tell two people with the same name apart
+/// (office rule: no NIK or position for normal users).
+public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
+    string? Email = null, string? Site = null)
 {
     public string Initials =>
         string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -39,6 +41,15 @@ public record MemberSearchRow(string Nik, string Name, string? Position, string?
         ? (Department ?? "Directory")
         : Position;
     public string AvatarColor => AvatarPalette.For(Nik);
+
+    /// "Department · Site" for the non-admin pickers; "Directory" when neither is known.
+    public string PlacementLabel =>
+        string.Join(" · ", new[] { Department, Site }.Where(x => !string.IsNullOrWhiteSpace(x))) is { Length: > 0 } s ? s : "Directory";
+
+    /// Names that occur more than once in a result list: those rows also show their email.
+    public static HashSet<string> TwinNames(IEnumerable<MemberSearchRow> rows) =>
+        rows.GroupBy(r => r.Name.Trim(), StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 }
 
 /// Mirrors the API's DirectoryStructure / DirectorySiteNode / DirectoryDepartmentNode /

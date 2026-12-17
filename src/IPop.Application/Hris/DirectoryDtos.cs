@@ -19,7 +19,9 @@ public record DirectoryEmployee(
     string? UnitKey = null,
     string? UnitName = null,
     /// Only with Status "leave" (#206): the first working day back, serialized "yyyy-MM-dd".
-    DateOnly? BackOn = null);
+    DateOnly? BackOn = null,
+    /// User id of the manager (item 230): the key that replaces ManagerNik once every client has moved.
+    Guid? ManagerId = null);
 
 public record DirectoryDepartment(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySite(string Code, string Name);
