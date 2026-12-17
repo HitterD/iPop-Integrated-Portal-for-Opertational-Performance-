@@ -527,12 +527,14 @@ public sealed partial class ChatService
             foreach (var rid in mc) searchMentionIds.Add(rid);
         }
 
+        var onLeave = dmOthers.Count > 0 ? await ChatLeave.EveryoneAsync(leave, ct) : null;
         var roomDtos = new List<RoomListDto>();
         foreach (var r in rooms)
         {
             string? recipientNik = null;
             string? recipientName = null;
             string? presenceStatus = null;
+            string? backOn = null;
 
             if (r.Type == "dm" && dmOthers.TryGetValue(r.Id, out var otherMember))
             {
@@ -541,13 +543,14 @@ public sealed partial class ChatService
                 presenceStatus = PresenceStatus.ComputeStatus(
                     otherMember.User.PresenceLastSeenAt,
                     otherMember.User.PresenceManualStatus, now, otherMember.User.PresenceIsIdle);
+                (presenceStatus, backOn) = ChatLeave.Overlay(presenceStatus, otherMember.UserId, onLeave!);
             }
 
             roomDtos.Add(new RoomListDto(
                 r.Id, r.Type, r.Name, recipientNik, recipientName,
                 null, r.LastMessageAt == default ? null : r.LastMessageAt,
                 0, false, false, false, presenceStatus, false, searchMentionIds.Contains(r.Id), null,
-                true, r.AvatarColor, r.AvatarUrl
+                true, r.AvatarColor, r.AvatarUrl, backOn
             ));
         }
 
