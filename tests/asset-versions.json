@@ -53,6 +53,7 @@
   "css/modules/chat/message-runs.css": ["20261217-title1","6b85d78096473689"],
   "css/modules/chat/message-tools.css": ["20261216-tb97","3be7dd4b68522f88"],
   "css/modules/chat/messages.css": ["20261217-thread1","4ad86a470509e49e"],
+  "css/modules/chat/on-leave.css": ["20261218-leave1","255af3f6b4787777"],
   "css/modules/chat/people-results.css": ["20261218-polish","90d254cef8ec821d"],
   "css/modules/chat/polish-12.css": ["20261130-r2","967da4673bf2e5dc"],
   "css/modules/chat/rooms.css": ["20261002-sounds","0b6da9237565eced"],

@@ -1,0 +1,52 @@
+/* Presence "On leave" in Chat (mockup calendar-custom-types, 3C): a ring dot (not Away's amber, not Busy's red), a soft pill and a
+   quiet strip in the thread. Colour is the Cuti orange of the Calendar; text is a darker shade of it so it reads (4.5:1) on the soft
+   fill in light, dark and Christmas (Christmas only changes the sidebar frame, the chat surfaces are the same as light/dark).
+   No animation, no backdrop-filter, no per-message markup: the thread keeps its scroll cost. */
+:root {
+  --lv-ring: #d9531f;          /* ring of the dot */
+  --lv-fg: #8f3409;            /* text on the soft fill */
+  --lv-fill: color-mix(in srgb, #ffb45e 26%, var(--surface, #fff));
+  --lv-strip: color-mix(in srgb, #ffb45e 16%, var(--surface, #fff));
+}
+[data-theme="dark"] {
+  --lv-ring: #ff9a5c;
+  --lv-fg: #ffc19a;
+  --lv-fill: color-mix(in srgb, #ffb45e 22%, var(--surface, #1e2225));
+  --lv-strip: color-mix(in srgb, #ffb45e 14%, var(--surface, #1e2225));
+}
+
+/* Dots: every place a presence class lands on a dot (room list, header, avatar, panels). A white/dark centre + ring. */
+.presence-dot.leave, .room-av-wrap .presence-dot.leave, .room-item .avatar .presence-dot.leave, .member-card .avatar-wrap .presence-dot.leave,
+.presence-indicator.leave, .status-dot.leave, .pav .pav-dot.leave {
+  background: var(--surface); box-shadow: inset 0 0 0 2px var(--lv-ring);
+}
+.presence-badge.leave .dot { background: var(--surface); box-shadow: inset 0 0 0 2px var(--lv-ring); }
+/* The 7 px header dot has no border of its own: give the ring room. */
+.status-dot.leave { width: 8px; height: 8px; }
+
+/* Pill: "On leave · back Mon 21 Dec". Compact = "On leave" beside the header name. */
+.leave-pill {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 9px 0 7px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; background: var(--lv-fill); color: var(--lv-fg);
+}
+.leave-pill svg, .leave-pill i { width: 13px; height: 13px; flex: none; }
+.leave-pill-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.leave-pill.compact { height: 20px; padding: 0 8px 0 6px; font-size: 11.5px; margin-left: 8px; flex: none; }
+/* Under a name (People rows, phone contact info, desktop panel). */
+.nc-info .leave-pill { margin-top: 3px; height: 20px; font-size: 11.5px; }
+.m-chat-gh .leave-pill { margin-top: 8px; height: 26px; font-size: 13px; }
+.panel-hero-meta .leave-pill { height: 24px; font-size: 12.5px; }
+
+/* Strip at the end of the thread. */
+.lv-strip {
+  display: flex; align-items: center; gap: 10px; margin: 8px 16px 12px; padding: 9px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.4;
+  color: var(--ink-2); background: var(--lv-strip); box-shadow: inset 3px 0 0 var(--lv-ring); align-self: stretch;
+}
+.lv-strip svg, .lv-strip i { width: 16px; height: 16px; flex: none; color: var(--lv-ring); }
+.lv-strip b { color: var(--ink); font-weight: 600; }
+
+@media (max-width: 767px) {
+  .lv-strip { margin: 6px 10px 10px; }
+  /* Phone header: the compact pill shrinks before the name does. */
+  .header-name-row .leave-pill.compact { margin-left: 6px; min-width: 0; }
+}

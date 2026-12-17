@@ -7,6 +7,7 @@
         @Avatar
         <h2>@Title</h2>
         <small>@(Subtitle ?? (IsGroup ? $"Group · {Room.Members.Count} members" : ""))</small>
+        <LeavePill Status="@LeaveStatus" BackOn="@LeaveBackOn" />
     </div>
     <div class="m-chat-acts4">
         <button type="button" @onclick="OnCall" disabled="@CallDisabled"><i data-lucide="phone"></i>Call</button>
@@ -97,6 +98,9 @@
     [Parameter] public EventCallback OnPinned { get; set; }
     [Parameter] public EventCallback OnMedia { get; set; }
     [Parameter] public EventCallback OnAddMember { get; set; }
+    /// DM partner's presence status and back-on day ("leave" draws the pill under the name, mockup 3C).
+    [Parameter] public string? LeaveStatus { get; set; }
+    [Parameter] public string? LeaveBackOn { get; set; }
     [Parameter] public EventCallback OnAllMembers { get; set; }
     [Parameter] public EventCallback OnSettings { get; set; }
     [Parameter] public EventCallback OnLeave { get; set; }
@@ -109,6 +113,7 @@
         "on" => "Online",
         "busy" => "Busy",
         "away" => "Away",
+        "leave" => IPop.Web.Models.LeaveLabel.Text(m.BackOn),
         _ => m.LastSeenAt is { } t ? $"Last seen {Ago(t)}" : "Offline",
     };
 

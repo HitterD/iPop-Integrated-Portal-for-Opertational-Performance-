@@ -1,0 +1,27 @@
+@using IPop.Application.Chat
+@using IPop.Web.Models
+@* DM partner on leave (mockup 3C): the soft pill next to the header name, or the quiet strip at the end of the thread.
+   One component, so Chat.razor takes a single line for each. Nothing renders unless the open room is a DM whose partner is "leave". *@
+@{
+    var other = Room is { Type: "dm" } ? Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik) : null;
+}
+@if (other is not null && LeaveLabel.Is(other.PresenceStatus))
+{
+    if (Strip)
+    {
+        var first = other.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? other.Name;
+        var back = LeaveLabel.Day(other.BackOn);
+        <div class="lv-strip" role="note"><i data-lucide="tree-palm" aria-hidden="true"></i><span><b>@first is on leave</b>@(back is null ? "" : $" · back {back}"). Replies may be slow.</span></div>
+    }
+    else
+    {
+        <LeavePill Status="@other.PresenceStatus" Compact="true" />
+    }
+}
+
+@code {
+    [Parameter] public ChatRoomDto? Room { get; set; }
+    [Parameter] public string? CurrentUserNik { get; set; }
+    /// True = the strip in the thread; false = the header pill.
+    [Parameter] public bool Strip { get; set; }
+}
