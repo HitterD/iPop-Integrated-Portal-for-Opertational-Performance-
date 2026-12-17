@@ -130,6 +130,30 @@ public class LeavePresenceTests
     }
 
     [Fact]
+    public async Task A_hidden_label_leave_next_to_a_cuti_never_stretches_the_back_on_colleagues_see()
+    {
+        using var t = new TestDb();
+        var me = Person(t, "A1");
+        var hiddenType = new CalendarEventType { Id = Guid.NewGuid(), Slug = "cuti-pribadi", Name = "Cuti pribadi", Icon = "palmtree", Color = "#e8590c",
+            SetChatOnLeave = true, ShowLabelToColleagues = false, SortOrder = 9, CreatedAt = DateTime.UtcNow };
+        t.Db.CalendarEventTypes.Add(hiddenType);
+        t.Db.SaveChanges();
+        Leave(t, me.Id, D(2026, 12, 16), D(2026, 12, 19));                         // Cuti Wed–Fri
+        Leave(t, me.Id, D(2026, 12, 21), D(2026, 12, 24), hiddenType.Id);          // hidden Mon–Wed right after the weekend
+
+        var all = await CalendarLeaveLookup.ComputeEveryoneAsync(t.Db, Now, default);
+        Assert.Equal((true, (DateOnly?)new DateOnly(2026, 12, 21)), all.For(me.Id));   // back Monday, not Thursday 24
+        Assert.Equal(new DateOnly(2026, 12, 18), all[me.Id].Until);
+        var person = (await CalendarLeaveLookup.ComputeAsync(t.Db, [me.Id], Now, default))[me.Id];
+        Assert.Equal((new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 21)), (person.Until, person.BackOn));   // person page too
+
+        // On the hidden day itself: no "leave" for colleagues, and its own run never borrows the Cuti either.
+        var hiddenDay = await CalendarLeaveLookup.ComputeEveryoneAsync(t.Db, D(2026, 12, 22, 3), default);
+        Assert.Equal((false, (DateOnly?)null), hiddenDay.For(me.Id));
+        Assert.Equal(new DateOnly(2026, 12, 21), hiddenDay[me.Id].From);
+    }
+
+    [Fact]
     public async Task Changed_and_deleted_leave_refresh_through_invalidate()
     {
         using var t = new TestDb();

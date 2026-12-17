@@ -134,14 +134,17 @@ public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, Ti
             if (cover.Name is null) { result[p.Id] = LeaveStatus.None; continue; }
             var offDays = holidayRows.Where(h => h.SiteId == null || h.SiteId == p.SiteId).Select(h => DateOnly.FromDateTime(h.Date)).ToHashSet();
             bool Off(DateOnly d) => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || offDays.Contains(d);
-            var start = ranges.Where(r => r.Range.Start <= today && today < r.Range.End).Min(r => r.Range.Start);
-            var end = ranges.Where(r => r.Range.Start <= today && today < r.Range.End).Max(r => r.Range.End);
+            // The run joins only ranges with the cover's label rule: a hidden-label leave type next to a Cuti must never
+            // stretch the From/Until/BackOn that colleagues see (it would reveal the hidden event).
+            var run = ranges.Where(r => r.ShowLabelToColleagues == cover.ShowLabelToColleagues).ToList();
+            var start = run.Where(r => r.Range.Start <= today && today < r.Range.End).Min(r => r.Range.Start);
+            var end = run.Where(r => r.Range.Start <= today && today < r.Range.End).Max(r => r.Range.End);
             // Grow the run while the next leave starts on or before the next working day.
             for (var guard = 0; guard < MaxRunDays; guard++)
             {
                 var next = end;
                 while (Off(next) && next.DayNumber - end.DayNumber < 14) next = next.AddDays(1);
-                var joined = ranges.Where(r => r.Range.Start <= next && r.Range.End > end).Select(r => r.Range.End).DefaultIfEmpty().Max();
+                var joined = run.Where(r => r.Range.Start <= next && r.Range.End > end).Select(r => r.Range.End).DefaultIfEmpty().Max();
                 if (joined == default) break;
                 end = joined;
             }
