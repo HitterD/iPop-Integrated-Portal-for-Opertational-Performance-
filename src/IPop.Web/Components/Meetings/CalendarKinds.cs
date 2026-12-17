@@ -112,7 +112,7 @@ public static class CalendarKinds
     /// Meeting items (mine or invited; not someone else's busy block) get the kind colour; an Admin event type (Cuti, #206) its
     /// own colour, mine or a colleague's; others keep their source colour.
     public static string ItemClass(IPop.Web.Pages.Calendar.FeedItem i) =>
-        i.Type is { } t ? "mk-ev et-ev " + IPop.Web.Components.Calendar.CalendarEventTypeUi.Css(t.Slug)
+        i.Type is { } t ? "mk-ev evtype " + IPop.Web.Components.Calendar.CalendarEventTypeUi.Css(t.Slug)
         : IsKindItem(i) ? "mk-ev " + MeetingKinds.CssClass(i.MeetingKind, i.RoomKey) : "";
 
     /// The type's or kind's icon (palm tree for Cuti), else null (the page's source icon).

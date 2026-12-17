@@ -72,7 +72,7 @@ public class CalendarEventTypeUiTests
         var rows = cut.FindAll(".cal-lg-row");
         Assert.Equal(7, rows.Count);
         Assert.Equal("From Admin", cut.Find(".cal-lg-sub").TextContent.Trim());
-        Assert.Contains("et-cuti", rows[4].ClassList);
+        Assert.Contains("evt-cuti", rows[4].ClassList);
         Assert.Contains("All day · Busy", rows[4].TextContent);
         Assert.Contains("Free", rows[6].TextContent);
         Assert.NotNull(cut.Find(".cal-lg-key"));
@@ -87,6 +87,17 @@ public class CalendarEventTypeUiTests
         Assert.Contains(".cal-rail > *, .cal-rail-strip > * { min-width: 0; max-width: 100%; }", css);
         var phone = File.ReadAllText(Src("src/IPop.Web/wwwroot/css/mobile/calendar.css"));
         Assert.Contains(".cal-rail.m-open { overflow-x: hidden;", phone);
+    }
+
+    [Fact]
+    public void Type_colour_classes_never_collide_with_a_stylesheet_class()
+    {
+        // A slug becomes "evt-{slug}"; no stylesheet may define an .evt-* rule, or a type named like it would pick it up
+        // (the first version used "et-", which Admin → Event types' own .et-row/.et-name/… already used).
+        Assert.Equal("evt-row", CalendarEventTypeUi.Css("row"));
+        var css = System.IO.Directory.GetFiles(Src("src/IPop.Web/wwwroot/css"), "*.css", SearchOption.AllDirectories)
+            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"\.evt-[a-z0-9]")).ToList();
+        Assert.Empty(css);
     }
 
     private static string Src(string rel)
@@ -109,7 +120,7 @@ public class CalendarEventTypeUiTests
         var custom = cut.FindAll(".mkp-ktiles.custom .mkp-ktile");
         Assert.Equal(["Cuti", "Sakit", "WFH"], custom.Select(t => t.QuerySelector("b")!.TextContent.Trim()));
         Assert.Equal(["All day · Busy", "Busy", "Free"], custom.Select(t => t.QuerySelector(".mkp-ks")!.TextContent.Trim()));
-        Assert.Contains("et-cuti", custom[0].QuerySelector(".mk-kt")!.ClassList);
+        Assert.Contains("evt-cuti", custom[0].QuerySelector(".mk-kt")!.ClassList);
         custom[0].Click();
         Assert.Equal([Cuti.Id], picked);
         Assert.Empty(cut.FindAll(".mkp-kinfo"));
@@ -123,6 +134,9 @@ public class CalendarEventTypeUiTests
         Assert.Contains("Colleagues see “Cuti”", banner);
         Assert.Contains("Chat status switches to “On leave”", banner);
         Assert.Contains("Find a time skips these dates", banner);
+        Assert.Contains("Private events still show as Busy.", banner);
+        cut.Render(p => p.Add(c => c.CustomTypeId, Sakit.Id));
+        Assert.DoesNotContain("Private events", cut.Find(".mkp-kinfo.ktype").TextContent);   // Sakit never shows its label anyway
     }
 
     [Fact]
@@ -153,16 +167,16 @@ public class CalendarEventTypeUiTests
     {
         var mine = new Calendar.FeedItem("event:1", "personal", "event", "Family trip", DateTime.UtcNow, DateTime.UtcNow.AddDays(1), true, null, null,
             Guid.NewGuid(), null, null, true, null, null, Type: new EventTypeTag("cuti", "Cuti", "palmtree", "#e8590c"));
-        Assert.Equal("mk-ev et-ev et-cuti", CalendarKinds.ItemClass(mine));
+        Assert.Equal("mk-ev evtype evt-cuti", CalendarKinds.ItemClass(mine));
         Assert.Equal("palmtree", CalendarKinds.ItemIcon(mine));
         var css = CalendarEventTypeUi.StyleSheet([("cuti", "#e8590c"), ("cuti", "#e8590c"), ("bad slug", "#000000"), ("x", "red")]);
-        Assert.Equal(".et-cuti{--a:color-mix(in srgb,#e8590c 55%,#fff);--b:#e8590c;--kind:#e8590c}", css);
+        Assert.Equal(".evt-cuti{--a:color-mix(in srgb,#e8590c 55%,#fff);--b:#e8590c;--kind:#e8590c}", css);
 
         var page = new Calendar();
         var colleague = page.ToFeedItem(new Calendar.PersonBusy("NIK2", "event:9", DateTime.UtcNow, DateTime.UtcNow.AddDays(1), true, false, "busy", null, null, null,
             new EventTypeTag("cuti", "Cuti", "palmtree", "#e8590c")));
         Assert.Equal("Cuti", colleague.Title);
-        Assert.Contains("et-other", page.OtherClass(colleague));
+        Assert.Contains("evtype-other", page.OtherClass(colleague));
         Assert.DoesNotContain(" busy", page.OtherClass(colleague));
         var busy = page.ToFeedItem(new Calendar.PersonBusy("NIK2", "event:8", DateTime.UtcNow, DateTime.UtcNow.AddHours(1), false, false, "busy", null, null, null));
         Assert.Equal("Busy", busy.Title);

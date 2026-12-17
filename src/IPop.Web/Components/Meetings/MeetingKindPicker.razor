@@ -187,6 +187,7 @@
         parts.Add(t.CountsAsBusy ? "Find a time skips these dates" : "Find a time still offers these times");
         b.OpenElement(0, "b"); b.AddContent(1, t.AutoAllDay ? "All day automatically" : t.Name); b.CloseElement();
         b.AddContent(2, " · " + string.Join(" · ", parts) + ".");
+        if (t.ShowLabelToColleagues) { b.OpenElement(3, "small"); b.AddContent(4, "Private events still show as Busy."); b.CloseElement(); }
     };
     private Task SetRoomAsync(string k) => RoomKeyChanged.InvokeAsync(k);
 

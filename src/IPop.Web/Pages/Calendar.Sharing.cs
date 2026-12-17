@@ -65,7 +65,7 @@ public partial class Calendar
     internal string ColorOf(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Color ?? (PersonMode ? "p" : "a");
 
     internal string OtherClass(FeedItem i) => i.OwnerNik is null ? (PersonMode ? "mine-behind" : "")
-        : i.Type is not null ? $"oc-{ColorOf(i.OwnerNik)} et-other has-title"
+        : i.Type is not null ? $"oc-{ColorOf(i.OwnerNik)} evtype-other has-title"
         : $"oc-{ColorOf(i.OwnerNik)} busy{(i.Kind == "busy-tentative" ? " tentative" : "")}{(i.Title is not ("Busy" or "Tentative") ? " has-title" : "")}";
 
     internal string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Nik == nik ? person?.Name : null) ?? nik ?? "";

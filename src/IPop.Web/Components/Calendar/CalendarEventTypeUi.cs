@@ -16,8 +16,8 @@ public static class CalendarEventTypeUi
     /// "All day · Busy" | "Busy" | "Free" (mockup "From Admin · Event types").
     public static string Hint(EventTypeDto t) => (t.AutoAllDay ? "All day · " : "") + (t.CountsAsBusy ? "Busy" : "Free");
 
-    /// The colour class: "et-" + slug (slugs are [a-z0-9-], safe in a class name).
-    public static string Css(string slug) => "et-" + slug;
+    /// The colour class: "evt-" + slug (slugs are [a-z0-9-], safe in a class name).
+    public static string Css(string slug) => "evt-" + slug;
 
     /// The swatches Admin offers (Cuti, Sakit, Dinas luar, WFH, then violet, pink, sand, slate).
     public static readonly IReadOnlyList<(string Hex, string Label)> Palette =
@@ -32,7 +32,7 @@ public static class CalendarEventTypeUi
 
     public static bool IsColor(string? c) => c is { Length: 7 } && c[0] == '#' && c.Skip(1).All(Uri.IsHexDigit);
 
-    /// ".et-cuti{--a:…;--b:#e8590c;--kind:#e8590c}" for every distinct slug; bad slugs or colours are skipped.
+    /// ".evt-cuti{--a:…;--b:#e8590c;--kind:#e8590c}" for every distinct slug; bad slugs or colours are skipped.
     public static string StyleSheet(IEnumerable<(string Slug, string Color)> types)
     {
         var sb = new StringBuilder();

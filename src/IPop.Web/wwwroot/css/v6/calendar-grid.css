@@ -139,11 +139,11 @@ svg.lucide.cal-cont { width: 11px !important; height: 11px !important; margin-le
 :root[data-theme="dark"] .cal-month-cell.holiday.cuti:not(.today) .cal-month-num { color: #f4a5a8; }
 
 /* #206 Admin event types on the grid: own colour + icon (palm for Cuti), for my events and colleagues' labelled blocks */
-.cal-chip.et-ev, .cal-event.et-ev, .cal-agenda-item.et-ev { font-weight: 600; }
-.cal-chip.et-ev > span, .cal-event.et-ev .t { color: color-mix(in srgb, var(--b) 80%, var(--ink)); }
-:root[data-theme="dark"] .cal-chip.et-ev > span, :root[data-theme="dark"] .cal-event.et-ev .t { color: color-mix(in srgb, var(--a) 70%, #fff); }
-.cal-chip.et-ev svg.lucide, .cal-event.et-ev .cal-event-title svg.lucide, .m-calendar-event.et-ev svg.lucide { color: var(--b) !important; }
-.cal-chip.et-other, .cal-event.et-other { opacity: 1; }
+.cal-chip.evtype, .cal-event.evtype, .cal-agenda-item.evtype { font-weight: 600; }
+.cal-chip.evtype > span, .cal-event.evtype .t { color: color-mix(in srgb, var(--b) 80%, var(--ink)); }
+:root[data-theme="dark"] .cal-chip.evtype > span, :root[data-theme="dark"] .cal-event.evtype .t { color: color-mix(in srgb, var(--a) 70%, #fff); }
+.cal-chip.evtype svg.lucide, .cal-event.evtype .cal-event-title svg.lucide, .m-calendar-event.evtype svg.lucide { color: var(--b) !important; }
+.cal-chip.evtype-other, .cal-event.evtype-other { opacity: 1; }
 .cal-who-leave { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: color-mix(in srgb, var(--b) 85%, var(--ink)); }
 .cal-who-leave svg.lucide { width: 14px !important; height: 14px !important; }
 

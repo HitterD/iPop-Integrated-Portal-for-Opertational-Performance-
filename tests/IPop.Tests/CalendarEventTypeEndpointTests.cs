@@ -25,7 +25,7 @@ public class CalendarEventTypeEndpointTests
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private const string Base = "/api/admin/calendar/event-types";
 
-    private static async Task<(WebApplication App, HttpClient Client)> StartAsync(TestDb t)
+    private static async Task<(WebApplication App, HttpClient Client)> StartAsync(TestDb t, bool withCalendar = false)
     {
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseUrls("http://127.0.0.1:0");
@@ -33,10 +33,16 @@ public class CalendarEventTypeEndpointTests
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
         b.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
         b.Services.AddAuthorization(o => o.AddPolicy("AdminOnly", p => p.RequireRole("Admin")));
+        if (withCalendar)
+        {
+            b.Services.AddSingleton(NullService.Of<IPop.Application.Realtime.IRealtime>());
+            b.Services.AddSingleton(NullService.Of<IPop.Application.Notifications.INotificationGatewayService>());
+            b.Services.AddSingleton(NullService.Of<IPop.Application.Rbac.IPermissionEvaluator>());
+        }
         var app = b.Build();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapCalendarEventTypes();
+        if (withCalendar) app.MapCalendar(); else app.MapCalendarEventTypes();   // MapCalendar maps the event types too
         await app.StartAsync();
         return (app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) });
     }
@@ -158,6 +164,84 @@ public class CalendarEventTypeEndpointTests
         Assert.Equal(4, list.Count);
         Assert.All(list, x => Assert.Null(x.EventCount));
         Assert.Empty(await t.Verify().AuditLogs.Where(a => a.Entity == "CalendarEventType").ToListAsync());
+    }
+
+    /// Any interface with every member doing nothing (Task → completed, Task<T> → default, values → default).
+    private class NullService : System.Reflection.DispatchProxy
+    {
+        public static T Of<T>() where T : class => Create<T, NullService>();
+        protected override object? Invoke(System.Reflection.MethodInfo? m, object?[]? args)
+        {
+            var r = m!.ReturnType;
+            if (r == typeof(void)) return null;
+            if (r == typeof(Task)) return Task.CompletedTask;
+            if (r.IsGenericType && r.GetGenericTypeDefinition() == typeof(Task<>))
+            {
+                var t = r.GetGenericArguments()[0];
+                return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(t).Invoke(null, [t.IsValueType ? Activator.CreateInstance(t) : null]);
+            }
+            if (r == typeof(ValueTask)) return ValueTask.CompletedTask;
+            return r.IsValueType ? Activator.CreateInstance(r) : null;
+        }
+    }
+
+    // ── PUT /api/calendar/events/{id}: a body without "customTypeId" keeps the type, an explicit null clears it ──
+
+    private static async Task<(Guid Id, string Start, string End)> CutiAsync(TestDb t, Guid owner)
+    {
+        var start = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(5), DateTimeKind.Utc);
+        var (r, ev, _) = await CalendarEndpoints.CreateEventAsync(t.Db, owner, new CalendarEndpoints.SaveEventRequest("Bali", start, start.AddDays(1),
+            AllDay: true, CustomTypeId: CalendarEventTypes.CutiId), default);
+        Assert.Equal(CalendarEndpoints.SaveResult.Ok, r);
+        return (ev!.Id, start.ToString("o"), start.AddDays(1).ToString("o"));
+    }
+
+    private static async Task<Guid?> TypeOf(TestDb t, Guid id) =>
+        await t.Verify().CalendarEvents.Where(e => e.Id == id).Select(e => e.CustomTypeId).FirstAsync();
+
+    [Fact]
+    public async Task Put_without_customTypeId_keeps_Cuti_null_clears_it_and_a_new_id_changes_it()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("EMP-1");
+        var (app, http) = await StartAsync(t, withCalendar: true);
+        await using var _ = app;
+        var (id, s, e) = await CutiAsync(t, me.Id);
+
+        var omitted = await http.SendAsync(Req(HttpMethod.Put, $"/api/calendar/events/{id}", admin: false, body: new { title = "Bali (moved)", startAt = s, endAt = e, allDay = true }));
+        Assert.Equal(HttpStatusCode.OK, omitted.StatusCode);
+        Assert.Equal(CalendarEventTypes.CutiId, await TypeOf(t, id));
+        Assert.Equal("Bali (moved)", (await t.Verify().CalendarEvents.FirstAsync(x => x.Id == id)).Title);
+
+        var changed = await http.SendAsync(Req(HttpMethod.Put, $"/api/calendar/events/{id}", admin: false,
+            body: new { title = "Trip", startAt = s, endAt = e, allDay = true, customTypeId = CalendarEventTypes.DinasLuarId }));
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(CalendarEventTypes.DinasLuarId, await TypeOf(t, id));
+
+        var cleared = await http.SendAsync(Req(HttpMethod.Put, $"/api/calendar/events/{id}", admin: false,
+            body: new { title = "Trip", startAt = s, endAt = e, allDay = true, customTypeId = (Guid?)null }));
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(await TypeOf(t, id));
+    }
+
+    [Fact]
+    public async Task Put_without_customTypeId_still_refuses_people_on_a_typed_event_and_a_hall_room_is_refused_too()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("EMP-1"); t.AddUser("EMP-2");
+        var (app, http) = await StartAsync(t, withCalendar: true);
+        await using var _ = app;
+        var (id, s, e) = await CutiAsync(t, me.Id);
+        var people = await http.SendAsync(Req(HttpMethod.Put, $"/api/calendar/events/{id}", admin: false,
+            body: new { title = "Bali", startAt = s, endAt = e, allDay = true, attendeeNiks = new[] { "EMP-2" } }));
+        Assert.Equal((HttpStatusCode)422, people.StatusCode);
+        Assert.Equal("event_type_personal", await Code(people));
+        Assert.Equal(CalendarEventTypes.CutiId, await TypeOf(t, id));
+
+        var start = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(6).AddHours(3), DateTimeKind.Utc);
+        var (hall, _, _) = await CalendarEndpoints.CreateEventAsync(t.Db, me.Id, new CalendarEndpoints.SaveEventRequest("Trip", start, start.AddHours(2),
+            Location: "SJA Hall · Toraja", CustomTypeId: CalendarEventTypes.DinasLuarId), default);
+        Assert.Equal(CalendarEndpoints.SaveResult.EventTypePersonal, hall);
     }
 
     private sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)

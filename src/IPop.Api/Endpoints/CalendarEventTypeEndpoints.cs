@@ -43,7 +43,7 @@ public static class CalendarEventTypeEndpoints
             };
             db.CalendarEventTypes.Add(type);
             Audit(db, http, "calendar.event_type.create", type, Snapshot(type));
-            await db.SaveChangesAsync(ct);
+            if (await SaveOrConflictAsync(db, ct) is { } conflict) return conflict;
             return Results.Ok(await ListAsync(db, includeDisabled: true, ct));
         });
         admin.MapPut("/{id:guid}", async (Guid id, SaveEventTypeRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -60,7 +60,7 @@ public static class CalendarEventTypeEndpoints
             type.ShowLabelToColleagues = req.ShowLabelToColleagues ?? type.ShowLabelToColleagues;
             type.SetChatOnLeave = req.SetChatOnLeave ?? type.SetChatOnLeave;
             Audit(db, http, "calendar.event_type.update", type, new { before, after = Snapshot(type) });
-            await db.SaveChangesAsync(ct);
+            if (await SaveOrConflictAsync(db, ct) is { } conflict) return conflict;
             return Results.Ok(await ListAsync(db, includeDisabled: true, ct));
         });
         admin.MapPost("/{id:guid}/enable", (Guid id, HttpContext http, IPopDbContext db, CancellationToken ct) => ToggleAsync(id, true, http, db, ct));
@@ -98,7 +98,8 @@ public static class CalendarEventTypeEndpoints
         CalendarEndpoints.SaveEventRequest req, CalendarEvent? current, CancellationToken ct)
     {
         if (req.CustomTypeId is not { } id) return (CalendarEndpoints.SaveResult.Ok, null);
-        if (req.HasAttendees || req.RoomId is not null || req.Kind is not null || current?.MeetingId is not null)
+        if (req.HasAttendees || req.RoomId is not null || req.Kind is not null || current?.MeetingId is not null
+            || IPop.Application.Hall.HallBooking.RoomKey(req.Location) is not null)
             return (CalendarEndpoints.SaveResult.EventTypePersonal, null);
         var type = await db.CalendarEventTypes.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct);
         if (type is null || (!type.IsEnabled && current?.CustomTypeId != id)) return (CalendarEndpoints.SaveResult.InvalidEventType, null);
@@ -135,6 +136,17 @@ public static class CalendarEventTypeEndpoints
         var clash = await db.CalendarEventTypes.AsNoTracking()
             .AnyAsync(t => t.Id != self && (t.Slug == slug || t.Name.ToLower() == lower), ct);
         return clash ? Results.Json(new { code = "duplicate", message = $"There is already an event type called {name}." }, statusCode: 409) : null;
+    }
+
+    /// Two admins adding the same key at once: the unique index on Slug answers instead of the duplicate check, so 409 (not 500).
+    private static async Task<IResult?> SaveOrConflictAsync(IPopDbContext db, CancellationToken ct)
+    {
+        try { await db.SaveChangesAsync(ct); return null; }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            return Results.Json(new { code = "duplicate", message = "There is already an event type with that name or key." }, statusCode: 409);
+        }
     }
 
     private static IResult Invalid(string code, string message) => Results.Json(new { code, message }, statusCode: 422);

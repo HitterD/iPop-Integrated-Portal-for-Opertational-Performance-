@@ -79,9 +79,10 @@ public static partial class CalendarEndpoints
         });
 
         // PUT /api/calendar/events/{id}?scope=this|following|all — "following"/"all" apply to a repeating series.
-        g.MapPut("/events/{id:guid}", async (Guid id, string? scope, SaveEventRequest req, HttpContext http, IPopDbContext db,
+        g.MapPut("/events/{id:guid}", async (Guid id, string? scope, System.Text.Json.JsonElement body, HttpContext http, IPopDbContext db,
             INotificationGatewayService? notifs, IRealtime realtime, CancellationToken ct) =>
         {
+            if (ReadUpdate(body, http) is not { } req) return Results.BadRequest();
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             if (scope is "following" or "all" && await ExternalOwnerAsync(db, id, ct) is not null) return Error(SaveResult.External);
@@ -373,6 +374,8 @@ public static partial class CalendarEndpoints
         if (ev is null) return (SaveResult.NotFound, null, []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, null, []);
         if (ev.Source is not null) return (SaveResult.External, null, []);   // mirrored: details come from the other system
+        // A PUT without "customTypeId" keeps the event's type; an explicit null clears it (#206 review).
+        if (req.CustomTypeIdOmitted) req = req with { CustomTypeId = ev.CustomTypeId, CustomTypeIdOmitted = false };
         var (tr, type) = await CalendarEventTypeEndpoints.CheckForSaveAsync(db, req, ev, ct);
         if (tr != SaveResult.Ok) return (tr, null, []);
         if (type is { AutoAllDay: true }) req = req with { AllDay = true };
@@ -591,6 +594,20 @@ public static partial class CalendarEndpoints
             meetingKind, roomKey, ev.CustomTypeId, type);
     }
 
+    /// The PUT body as a <see cref="SaveEventRequest"/>, noting whether "customTypeId" was sent at all (absent keeps the type).
+    internal static SaveEventRequest? ReadUpdate(System.Text.Json.JsonElement body, HttpContext http)
+    {
+        if (body.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        var opts = http.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()?.Value.SerializerOptions
+            ?? new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        SaveEventRequest? req;
+        try { req = System.Text.Json.JsonSerializer.Deserialize<SaveEventRequest>(body, opts); }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (req is null) return null;
+        var sent = body.EnumerateObject().Any(p => string.Equals(p.Name, nameof(SaveEventRequest.CustomTypeId), StringComparison.OrdinalIgnoreCase));
+        return req with { CustomTypeIdOmitted = !sent };
+    }
+
     private static DateTime AsUtc(DateTime dt) => dt.Kind switch
     {
         DateTimeKind.Utc => dt,
@@ -621,6 +638,8 @@ public static partial class CalendarEndpoints
         Guid? CustomTypeId = null)
     {
         public bool HasAttendees => AttendeeIds is { Count: > 0 } || AttendeeNiks is { Count: > 0 };
+        /// PUT only: the body had no "customTypeId" at all, so the event keeps the type it has (an explicit null clears it).
+        [System.Text.Json.Serialization.JsonIgnore] public bool CustomTypeIdOmitted { get; init; }
     }
     /// v3 §3, per date of a new series (the occurrence's local date): Skip = do not create it; RoomKey = book that date in this
     /// hall room instead (same time, title, people). Dates not in the series are ignored.
