@@ -279,6 +279,7 @@ builder.Services.AddScoped<IBadgeProvider, IPop.Infrastructure.Hub.HubBadgeProvi
 builder.Services.AddSingleton<PresenceBroadcaster>();
 builder.Services.AddSingleton<PresenceConnections>();
 builder.Services.AddSingleton<PresenceDevices>();
+builder.Services.AddSingleton<PresenceSweepSignal>();
 builder.Services.AddSingleton<IDirectoryChangeNotifier, DirectoryChangeNotifier>();
 builder.Services.AddSingleton<IAuditChangeNotifier, AuditChangeNotifier>();
 builder.Services.AddHostedService<PresenceSweepWorker>();

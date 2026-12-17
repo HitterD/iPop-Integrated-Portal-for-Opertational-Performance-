@@ -1,6 +1,8 @@
+using IPop.Api.Presence;
 using IPop.Api.Rbac;
 using IPop.Application.Hris;
 using IPop.Core.Presence;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,19 +29,20 @@ public static class DirectoryEndpoints
                 .OrderBy(s => s.Name).Select(s => new DirectorySite(s.Code, s.Name)).ToListAsync(ct))
             .RequireAuthorization().RequirePermission("directory.read");
 
-        app.MapGet("/api/directory/me", async (IPopDbContext db, HttpContext http, CancellationToken ct) =>
+        app.MapGet("/api/directory/me", async (IPopDbContext db, HttpContext http, ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var nik = http.User.FindFirst("nik")?.Value;
             var me = await db.Users.Include(u => u.Department).Include(u => u.Site)
                 .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
                 .AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct);
+            var (meOnLeave, meBackOn) = me is null ? (false, null) : (await leave.GetEveryoneOnLeaveAsync(ct)).For(me.Id);
             return me is null
                 ? Results.NotFound()
                 : Results.Ok(new DirectoryEmployee(me.Nik, me.Name, null, me.Department?.Name,
                     me.Department?.Code, me.Site?.Name, me.Site?.Code, null, me.Email, me.Extension,
-                    me.Location, PresenceStatus.ComputeStatus(me.PresenceLastSeenAt,
-                        me.PresenceManualStatus, DateTime.UtcNow, me.PresenceIsIdle),
-                    me.UserRoles.Select(ur => ur.Role.Name).ToArray(), me.PhotoPath, UserId: me.Id));
+                    me.Location, PresenceStatus.ComputeStatusWithLeave(me.PresenceLastSeenAt,
+                        me.PresenceManualStatus, DateTime.UtcNow, me.PresenceIsIdle, meOnLeave),
+                    me.UserRoles.Select(ur => ur.Role.Name).ToArray(), me.PhotoPath, UserId: me.Id, BackOn: meBackOn));
         }).RequireAuthorization();
 
         // GET /api/me/permissions — permission codes the signed-in user holds, so the client can show
@@ -109,7 +112,8 @@ public static class DirectoryEndpoints
 
         // GET /api/directory/employees/{nik}/relations — relasi organisasi satu pegawai:
         // atasan langsung + bawahan langsung (ManagerNik tersinkron dari HRIS).
-        app.MapGet("/api/directory/employees/{nik}/relations", async (string nik, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/directory/employees/{nik}/relations", async (string nik, HttpContext http, IPopDbContext db,
+            ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var callerNik = http.User.FindFirst("nik")?.Value;
             if (string.IsNullOrEmpty(callerNik)) return Results.Unauthorized();
@@ -117,6 +121,7 @@ public static class DirectoryEndpoints
             var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Nik == nik && x.IsActive, ct);
             if (u is null) return Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404);
 
+            var onLeave = await leave.GetEveryoneOnLeaveAsync(ct);
             DirectoryEmployee? manager = null;
             if (!string.IsNullOrEmpty(u.ManagerNik))
             {
@@ -125,7 +130,8 @@ public static class DirectoryEndpoints
                 if (m is not null)
                     manager = new DirectoryEmployee(m.Nik, m.Name, null, m.Department?.Name, m.Department?.Code,
                         m.Site?.Name, m.Site?.Code, null, m.Email, m.Extension, m.Location,
-                        PresenceStatus.ComputeStatus(m.PresenceLastSeenAt, m.PresenceManualStatus, DateTime.UtcNow, m.PresenceIsIdle), null, m.PhotoPath, UserId: m.Id);
+                        PresenceStatus.ComputeStatusWithLeave(m.PresenceLastSeenAt, m.PresenceManualStatus, DateTime.UtcNow, m.PresenceIsIdle,
+                            onLeave.For(m.Id).OnLeave), null, m.PhotoPath, UserId: m.Id, BackOn: onLeave.For(m.Id).BackOn);
             }
 
             var reports = await db.Users.Include(x => x.Department).Include(x => x.Site)
@@ -135,6 +141,7 @@ public static class DirectoryEndpoints
                     x.Site!.Name, x.Site.Code, u.Name, x.Email, x.Extension, x.Location,
                     PresenceStatus.ComputeStatus(x.PresenceLastSeenAt, x.PresenceManualStatus, DateTime.UtcNow, x.PresenceIsIdle), null, x.PhotoPath, false, null, x.Id))
                 .ToListAsync(ct);
+            reports = reports.Select(r => WithLeave(r, onLeave)).ToList();
 
             return Results.Ok(new { manager, reports });
         }).RequireAuthorization().RequirePermission("directory.read");
@@ -144,13 +151,13 @@ public static class DirectoryEndpoints
         // seluruh hasil (bukan satu halaman) ikut serta dan ada jejak audit.
         app.MapGet("/api/directory/employees/export.csv", async (HttpContext http, string? q, string? departmentCode,
             string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc,
-            bool? favorites, bool? grouped, IPopDbContext db, CancellationToken ct) =>
+            bool? favorites, bool? grouped, IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var callerNik = http.User.FindFirst("nik")?.Value;
             if (string.IsNullOrEmpty(callerNik)) return Results.Unauthorized();
 
             var items = await FilteredEmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager,
-                sort, desc, callerNik, db, ct, favorites, grouped);
+                sort, desc, callerNik, db, ct, favorites, grouped, leave);
 
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("Name;Department;Section;Site;Email;Extension;Location;Status");
@@ -179,22 +186,22 @@ public static class DirectoryEndpoints
         // filter, sort, and paging. Same ILIKE-escape pattern as /divisions and /member-search.
         app.MapGet("/api/directory/employees", async (HttpContext http, string? q, string? departmentCode,
             string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page,
-            int? pageSize, bool? favorites, bool? grouped, IPopDbContext db, CancellationToken ct) =>
+            int? pageSize, bool? favorites, bool? grouped, IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
             Results.Ok(await EmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager, sort, desc,
-                page, pageSize, http.User.FindFirst("nik")?.Value, db, ct, favorites, grouped))
+                page, pageSize, http.User.FindFirst("nik")?.Value, db, ct, favorites, grouped, leave))
         ).RequireAuthorization().RequirePermission("directory.read");
 
         // Structure tree: Site ▸ Department ▸ Division with live member counts, for the
         // Directory master-detail nav. A (Site, Department) pairing only appears if an active
         // Division links them — a Department can thus appear under more than one Site.
-        app.MapGet("/api/directory/structure", async (IPopDbContext db, CancellationToken ct) =>
-            Results.Ok(await GetStructureCore(db, ct))
+        app.MapGet("/api/directory/structure", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
+            Results.Ok(await GetStructureCore(db, ct, leave))
         ).RequireAuthorization().RequirePermission("directory.read");
 
         // Just the online/busy/away totals. Presence changes refresh these, not the whole org tree: every sign-in used
         // to make every open Directory tab re-read all sites, departments, divisions and per-division counts.
-        app.MapGet("/api/directory/presence-counts", async (IPopDbContext db, CancellationToken ct) =>
-            Results.Ok(await GetPresenceCountsCore(db, ct))
+        app.MapGet("/api/directory/presence-counts", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
+            Results.Ok(await GetPresenceCountsCore(db, ct, leave))
         ).RequireAuthorization().RequirePermission("directory.read");
 
         // Division search: which divisions contain a name/NIK match, with per-division match
@@ -221,9 +228,10 @@ public static class DirectoryEndpoints
         }).RequireAuthorization().RequirePermission("directory.read");
 
         // Custom directory groups — read-only for everyone, admin edits via /api/admin/dir-groups.
-        app.MapGet("/api/directory/dir-groups", async (IPopDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/directory/dir-groups", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var now = DateTime.UtcNow;
+            var onLeave = await leave.GetEveryoneOnLeaveAsync(ct);
             var groups = await db.DirGroups
                 .Include(g => g.Members).ThenInclude(m => m.User).ThenInclude(u => u.Department)
                 .Include(g => g.Members).ThenInclude(m => m.User).ThenInclude(u => u.Site)
@@ -233,15 +241,17 @@ public static class DirectoryEndpoints
                 g.Members.Select(m => new DirGroupMemberDto(
                     "", m.User.Name, null, // NIK is not shown to users (office rule); no client reads it here
                     m.User.Department?.Name, m.User.Site?.Name,
-                    PresenceStatus.ComputeStatus(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle)
+                    PresenceStatus.ComputeStatusWithLeave(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle,
+                        onLeave.For(m.UserId).OnLeave)
                 )).ToArray()
             )).ToArray();
         }).RequireAuthorization().RequirePermission("directory.read");
 
         // Org chart — read-only for everyone, admin edits via /api/admin/org-nodes.
-        app.MapGet("/api/directory/org-tree", async (IPopDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/directory/org-tree", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var now = DateTime.UtcNow;
+            var onLeave = await leave.GetEveryoneOnLeaveAsync(ct);
             var nodes = await db.OrgNodes
                 .Include(n => n.Members).ThenInclude(m => m.User).ThenInclude(u => u.Department)
                 .Include(n => n.Members).ThenInclude(m => m.User).ThenInclude(u => u.Site)
@@ -251,7 +261,8 @@ public static class DirectoryEndpoints
                 n.Members.Select(m => new OrgNodeMemberDto(
                     "", m.User.Name, null, // NIK is not shown to users (office rule); no client reads it here
                     m.User.Department?.Name, m.User.Site?.Name,
-                    PresenceStatus.ComputeStatus(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle)
+                    PresenceStatus.ComputeStatusWithLeave(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle,
+                        onLeave.For(m.UserId).OnLeave)
                 )).ToArray()
             )).ToArray();
         }).RequireAuthorization().RequirePermission("directory.read");
@@ -266,7 +277,8 @@ public static class DirectoryEndpoints
     // filter (applied in-memory since ComputeStatus isn't translatable), sort, and paging.
     internal static async Task<DirectoryPage> EmployeesCore(string? q, string? departmentCode, string? siteCode,
         string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page, int? pageSize,
-        string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null)
+        string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
+        ICalendarLeaveService? leave = null)
     {
         var p = Math.Max(1, page ?? 1);
         var size = Math.Clamp(pageSize ?? 120, 1, 5000);
@@ -277,15 +289,15 @@ public static class DirectoryEndpoints
             && string.IsNullOrWhiteSpace(siteCode) && string.IsNullOrWhiteSpace(divisionCode)
             && string.IsNullOrWhiteSpace(presence) && string.IsNullOrWhiteSpace(manager)
             && favorites != true && grouped != true && !string.Equals(sort, "status", StringComparison.OrdinalIgnoreCase))
-            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct);
+            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct, leave);
         var items = await FilteredEmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager,
-            sort, desc, callerNik, db, ct, favorites, grouped);
+            sort, desc, callerNik, db, ct, favorites, grouped, leave);
         return new DirectoryPage(items.Length, p, size,
             items.Skip((int)Math.Min((long)(p - 1) * size, int.MaxValue)).Take(size).ToArray());
     }
 
     private static async Task<DirectoryPage> AlphabeticalEmployeePage(IPopDbContext db, string? callerNik,
-        int page, int size, bool descending, CancellationToken ct)
+        int page, int size, bool descending, CancellationToken ct, ICalendarLeaveService? leave = null)
     {
         var active = db.Users.AsNoTracking().Where(u => u.IsActive);
         var total = await active.CountAsync(ct);
@@ -311,25 +323,27 @@ public static class DirectoryEndpoints
                 IsFavorite = callerNik != null && db.UserFavoriteContacts.Any(f => f.User.Nik == callerNik && f.ContactNik == u.Nik)
             }).ToListAsync(ct);
         var now = DateTime.UtcNow;
+        var onLeave = await OnLeaveAsync(db, leave, ct);
         var items = rows.Select(u => new DirectoryEmployee(
             u.Nik, u.Name, null,
             u.DepartmentName ?? u.DivisionDepartmentName ?? u.DivisionName,
             u.DepartmentCode ?? u.DivisionDepartmentCode, u.SiteName, u.SiteCode, u.ManagerName,
             u.Email, u.Extension, u.Location,
-            PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle),
+            PresenceStatus.ComputeStatusWithLeave(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle, onLeave.For(u.Id).OnLeave),
             null, u.PhotoPath, u.IsFavorite, u.ManagerNik, u.Id,
             u.DivisionId != null && (u.DepartmentId != null || u.DivisionDepartmentName != null) ? u.DivisionName : null,
             PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt),
             u.DivisionId is Guid division ? $"division:{division:D}"
                 : u.DepartmentId is Guid department ? $"department:{department:D}" : null,
-            u.DivisionName ?? u.DepartmentName)).ToArray();
+            u.DivisionName ?? u.DepartmentName, onLeave.For(u.Id).BackOn)).ToArray();
         return new DirectoryPage(total, page, size, items);
     }
 
     // The complete matching/ordered set is shared by paging and export. Never cap exports here.
     internal static async Task<DirectoryEmployee[]> FilteredEmployeesCore(string? q, string? departmentCode,
         string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc,
-        string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null)
+        string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
+        ICalendarLeaveService? leave = null)
     {
         var query = db.Users.Include(u => u.Department).Include(u => u.Site)
             .Include(u => u.Division).ThenInclude(d => d!.Site)
@@ -372,11 +386,13 @@ public static class DirectoryEndpoints
                 .Any(f => f.User.Nik == callerNik && f.ContactNik == u.Nik));
 
         var now = DateTime.UtcNow;
-        var rows = await query.Select(u => new
+        var onLeave = await OnLeaveAsync(db, leave, ct);
+        var rows = (await query.ToListAsync(ct)).Select(u => new
         {
             User = u,
-            Status = PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle),
-        }).ToListAsync(ct);
+            Status = PresenceStatus.ComputeStatusWithLeave(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle,
+                onLeave.For(u.Id).OnLeave),
+        }).ToList();
         if (!string.IsNullOrWhiteSpace(presence)) rows = rows.Where(x => x.Status == presence.Trim()).ToList();
         var names = rows.ToDictionary(x => x.User.Nik, x => x.User.Name);
         var ordered = (sort?.ToLowerInvariant()) switch
@@ -411,13 +427,22 @@ public static class DirectoryEndpoints
             favNiks.Contains(x.User.Nik), x.User.ManagerNik, x.User.Id,
             x.User.Division is { } dv && (x.User.Department is not null || dv.Department is not null) ? dv.Name : null,
             PresenceStatus.LastSeen(x.User.PresenceLastBeatAt, x.User.PresenceLastSeenAt),
-            UnitKey(x.User), UnitName(x.User))).ToArray();
+            UnitKey(x.User), UnitName(x.User), onLeave.For(x.User.Id).BackOn)).ToArray();
     }
 
+    /// Sort by status: on, busy, away, on leave, then off.
     private static int PresenceRank(string status) => status switch
     {
-        "on" => 0, "busy" => 1, "away" => 2, _ => 3
+        "on" => 0, "busy" => 1, "away" => 2, PresenceStatus.Leave => 3, _ => 4
     };
+
+    /// Everyone on leave now (#206): the cached service from endpoints, an uncached read when called directly (tests, tools).
+    internal static async Task<IReadOnlyDictionary<Guid, LeaveStatus>> OnLeaveAsync(IPopDbContext db, ICalendarLeaveService? leave, CancellationToken ct) =>
+        leave is not null ? await leave.GetEveryoneOnLeaveAsync(ct) : await CalendarLeaveLookup.ComputeEveryoneAsync(db, DateTime.UtcNow, ct);
+
+    /// A row built in SQL gets its leave overlay afterwards.
+    private static DirectoryEmployee WithLeave(DirectoryEmployee e, IReadOnlyDictionary<Guid, LeaveStatus> onLeave) =>
+        e.UserId is { } id && onLeave.For(id) is (true, var back) ? e with { Status = PresenceStatus.Leave, BackOn = back } : e;
 
     private static string? UnitKey(Core.Entities.User user) => user.DivisionId is Guid divisionId
         ? $"division:{divisionId:D}"
@@ -431,7 +456,7 @@ public static class DirectoryEndpoints
     // that hosts one of its subtree's active Divisions. Member counts come from active users per
     // active Division and roll up; users on an inactive Division are neither in the tree nor in
     // NoDivisionCount (they have a non-null DivisionId).
-    internal static async Task<DirectoryStructure> GetStructureCore(IPopDbContext db, CancellationToken ct)
+    internal static async Task<DirectoryStructure> GetStructureCore(IPopDbContext db, CancellationToken ct, ICalendarLeaveService? leave = null)
     {
         var sites = await db.Sites.AsNoTracking().Where(s => s.IsActive).ToListAsync(ct);
         var departments = await db.Departments.AsNoTracking().Where(d => d.IsActive).ToListAsync(ct);
@@ -441,32 +466,35 @@ public static class DirectoryEndpoints
             .Select(g => new { Id = g.Key, N = g.Count() }).ToListAsync(ct);
         var byDivision = counts.ToDictionary(c => c.Id, c => c.N);
         var noDivisionCount = await db.Users.CountAsync(u => u.IsActive && u.DivisionId == null, ct);
-        var presence = await GetPresenceCountsCore(db, ct);
+        var presence = await GetPresenceCountsCore(db, ct, leave);
         return BuildStructure(sites, departments, divisions, byDivision, noDivisionCount, presence);
     }
 
     /// Directory-wide presence totals. ComputeStatus is not SQL-translatable, so the two
     /// stored facts are read in one projection and bucketed in memory — one row per active
     /// user, which is far cheaper than the page-at-a-time counting it replaces.
-    internal static async Task<DirectoryPresenceCounts> GetPresenceCountsCore(IPopDbContext db, CancellationToken ct)
+    /// People on leave count only as OnLeave, so Online + Busy + Away + Offline + OnLeave = All.
+    internal static async Task<DirectoryPresenceCounts> GetPresenceCountsCore(IPopDbContext db, CancellationToken ct, ICalendarLeaveService? leave = null)
     {
         var now = DateTime.UtcNow;
         var facts = await db.Users.AsNoTracking().Where(u => u.IsActive)
-            .Select(u => new { u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
+            .Select(u => new { u.Id, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
             .ToListAsync(ct);
+        var onLeave = await OnLeaveAsync(db, leave, ct);
 
-        int online = 0, busy = 0, away = 0, offline = 0;
+        int online = 0, busy = 0, away = 0, offline = 0, leaveCount = 0;
         foreach (var f in facts)
         {
-            switch (PresenceStatus.ComputeStatus(f.PresenceLastSeenAt, f.PresenceManualStatus, now, f.PresenceIsIdle))
+            switch (PresenceStatus.ComputeStatusWithLeave(f.PresenceLastSeenAt, f.PresenceManualStatus, now, f.PresenceIsIdle, onLeave.For(f.Id).OnLeave))
             {
                 case "on": online++; break;
                 case "busy": busy++; break;
                 case "away": away++; break;
+                case PresenceStatus.Leave: leaveCount++; break;
                 default: offline++; break;
             }
         }
-        return new DirectoryPresenceCounts(facts.Count, online, busy, away, offline);
+        return new DirectoryPresenceCounts(facts.Count, online, busy, away, offline, leaveCount);
     }
 
     // Pure nesting step, internal so tests can exercise tree shape without the DB. Inputs are the

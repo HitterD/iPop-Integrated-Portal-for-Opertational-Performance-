@@ -9,18 +9,28 @@ namespace IPop.Infrastructure.Calendar;
 /// Whether someone is on leave today (#206): an event of a type with <see cref="CalendarEventType.SetChatOnLeave"/> (Cuti)
 /// covers their local today (<see cref="User.TimeZoneId"/>). BackOn = the first working day after the leave run: leave events
 /// that touch or are only split by a weekend or a holiday of their site count as one run. Private events never count (they
-/// show only "Busy", so they must not reveal leave either). TypeName/Icon/Color/ShowLabel describe the type that covers today.
+/// show only "Busy", so they must not reveal leave either), nor do events of a disabled type. TypeName/Icon/Color/ShowLabel
+/// describe the type that covers today.
 public sealed record LeaveStatus(bool OnLeave, DateOnly? From = null, DateOnly? Until = null, DateOnly? BackOn = null,
     string? TypeName = null, string? Icon = null, string? Color = null, bool ShowLabel = false)
 {
     public static readonly LeaveStatus None = new(false);
+
+    /// Presence "leave" (#206 part 2): only when the covering type is shown to colleagues, so a type that keeps its label
+    /// hidden never reveals leave or the back-on date through presence either.
+    public bool ShowsOnLeave => OnLeave && ShowLabel;
 }
 
-/// Cheap, cached reads of <see cref="LeaveStatus"/> (Chat presence "On leave" uses it in a later PR, the person page now).
+/// Cheap, cached reads of <see cref="LeaveStatus"/>: the person page, presence "leave" (beat, sweep, Directory) and Chat.
 public interface ICalendarLeaveService
 {
     Task<LeaveStatus> GetAsync(Guid userId, CancellationToken ct);
     Task<IReadOnlyDictionary<Guid, LeaveStatus>> GetManyAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct);
+    /// Everyone on leave right now (only those; anyone missing is not on leave). One cached query for the whole company, so
+    /// heartbeats, the presence sweep and Directory lists never query per person.
+    Task<IReadOnlyDictionary<Guid, LeaveStatus>> GetEveryoneOnLeaveAsync(CancellationToken ct);
+    /// Drops every cached answer: a leave-type event or an event type was saved, changed or removed.
+    void Invalidate();
 }
 
 public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, TimeProvider? clock = null) : ICalendarLeaveService
@@ -30,6 +40,25 @@ public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, Ti
     private const int MaxRunDays = 120;
 
     private DateTime NowUtc => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
+    private const string GenerationKey = "cal-leave:gen";
+    private static readonly object GenerationGate = new();
+    private long Generation => cache.TryGetValue(GenerationKey, out long gen) ? gen : 0;
+
+    public void Invalidate()
+    {
+        lock (GenerationGate) cache.Set(GenerationKey, Generation + 1);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, LeaveStatus>> GetEveryoneOnLeaveAsync(CancellationToken ct)
+    {
+        var now = NowUtc;
+        var key = $"cal-leave:all:{Generation}:{now:yyyyMMddHH}";
+        if (cache.TryGetValue(key, out IReadOnlyDictionary<Guid, LeaveStatus>? hit) && hit is not null) return hit;
+        var fresh = await ComputeEveryoneAsync(db, now, ct);
+        cache.Set(key, fresh, CacheFor);
+        return fresh;
+    }
 
     public async Task<LeaveStatus> GetAsync(Guid userId, CancellationToken ct) =>
         (await GetManyAsync([userId], ct)).GetValueOrDefault(userId) ?? LeaveStatus.None;
@@ -56,7 +85,20 @@ public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, Ti
     }
 
     /// Per UTC hour: a new hour (and so any new local day) never reads yesterday's answer.
-    private static string Key(Guid id, DateTime now) => $"cal-leave:{id:N}:{now:yyyyMMddHH}";
+    private string Key(Guid id, DateTime now) => $"cal-leave:{Generation}:{id:N}:{now:yyyyMMddHH}";
+
+    /// The uncached "everyone on leave now": the owners of a leave event near today, then <see cref="ComputeAsync"/> for them.
+    public static async Task<IReadOnlyDictionary<Guid, LeaveStatus>> ComputeEveryoneAsync(IPopDbContext db, DateTime nowUtc, CancellationToken ct)
+    {
+        var from = nowUtc.AddDays(-2);
+        var to = nowUtc.AddDays(2);
+        var owners = await db.CalendarEvents.AsNoTracking()
+            .Where(e => e.MeetingId == null && e.CustomTypeId != null && e.CustomType!.SetChatOnLeave && e.CustomType.IsEnabled
+                && e.Visibility != CalendarVisibility.Private && e.StartAt < to && e.EndAt > from && e.Owner.IsActive)
+            .Select(e => e.OwnerId).Distinct().ToListAsync(ct);
+        if (owners.Count == 0) return new Dictionary<Guid, LeaveStatus>();
+        return (await ComputeAsync(db, owners, nowUtc, ct)).Where(kv => kv.Value.OnLeave).ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
 
     /// The uncached read: one query for the people, one for their leave events, one for the holidays of their sites.
     public static async Task<Dictionary<Guid, LeaveStatus>> ComputeAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, DateTime nowUtc, CancellationToken ct)
@@ -68,7 +110,7 @@ public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, Ti
         var from = nowUtc.AddDays(-2);
         var to = nowUtc.AddDays(MaxRunDays);
         var events = await db.CalendarEvents.AsNoTracking()
-            .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && e.CustomTypeId != null && e.CustomType!.SetChatOnLeave
+            .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && e.CustomTypeId != null && e.CustomType!.SetChatOnLeave && e.CustomType.IsEnabled
                 && e.Visibility != CalendarVisibility.Private && e.StartAt < to && e.EndAt > from)
             .Select(e => new { e.OwnerId, e.StartAt, e.EndAt, e.AllDay, e.CustomType!.Name, e.CustomType.Icon, e.CustomType.Color, e.CustomType.SortOrder, e.CustomType.ShowLabelToColleagues })
             .ToListAsync(ct);
@@ -92,14 +134,17 @@ public sealed class CalendarLeaveLookup(IPopDbContext db, IMemoryCache cache, Ti
             if (cover.Name is null) { result[p.Id] = LeaveStatus.None; continue; }
             var offDays = holidayRows.Where(h => h.SiteId == null || h.SiteId == p.SiteId).Select(h => DateOnly.FromDateTime(h.Date)).ToHashSet();
             bool Off(DateOnly d) => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || offDays.Contains(d);
-            var start = ranges.Where(r => r.Range.Start <= today && today < r.Range.End).Min(r => r.Range.Start);
-            var end = ranges.Where(r => r.Range.Start <= today && today < r.Range.End).Max(r => r.Range.End);
+            // The run joins only ranges with the cover's label rule: a hidden-label leave type next to a Cuti must never
+            // stretch the From/Until/BackOn that colleagues see (it would reveal the hidden event).
+            var run = ranges.Where(r => r.ShowLabelToColleagues == cover.ShowLabelToColleagues).ToList();
+            var start = run.Where(r => r.Range.Start <= today && today < r.Range.End).Min(r => r.Range.Start);
+            var end = run.Where(r => r.Range.Start <= today && today < r.Range.End).Max(r => r.Range.End);
             // Grow the run while the next leave starts on or before the next working day.
             for (var guard = 0; guard < MaxRunDays; guard++)
             {
                 var next = end;
                 while (Off(next) && next.DayNumber - end.DayNumber < 14) next = next.AddDays(1);
-                var joined = ranges.Where(r => r.Range.Start <= next && r.Range.End > end).Select(r => r.Range.End).DefaultIfEmpty().Max();
+                var joined = run.Where(r => r.Range.Start <= next && r.Range.End > end).Select(r => r.Range.End).DefaultIfEmpty().Max();
                 if (joined == default) break;
                 end = joined;
             }

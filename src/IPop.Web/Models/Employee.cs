@@ -12,7 +12,7 @@ public record Employee(
     string? SiteCode,
     string Manager,
     string Email,
-    string Status, // "on" | "away" | "busy" | "off"
+    string Status, // "on" | "away" | "busy" | "off" | "leave"
     string Color,
     string? PhotoPath = null,
     string? ManagerNik = null,
@@ -34,6 +34,7 @@ public record Employee(
         "on" => "Online",
         "away" => "Away",
         "busy" => "Busy",
+        "leave" => "On leave",
         _ => LastSeen.OfflineLabel(LastSeenAt)
     };
 }

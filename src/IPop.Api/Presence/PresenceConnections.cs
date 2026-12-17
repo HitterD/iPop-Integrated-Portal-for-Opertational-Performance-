@@ -51,9 +51,12 @@ public class PresenceConnections(
             await db.Users.Where(u => u.Nik == nik && u.PresenceLastSeenAt > cutoff)
                 .ExecuteUpdateAsync(s => s.SetProperty(u => u.PresenceLastSeenAt, cutoff));
 
-            var manual = await db.Users.AsNoTracking().Where(u => u.Nik == nik)
-                .Select(u => u.PresenceManualStatus).FirstOrDefaultAsync();
-            var status = PresenceStatus.ComputeStatus(cutoff, manual, DateTime.UtcNow);
+            var row = await db.Users.AsNoTracking().Where(u => u.Nik == nik)
+                .Select(u => new { u.Id, u.PresenceManualStatus }).FirstOrDefaultAsync();
+            // On leave stays "leave" when the last tab closes (no flap to off and back on the next sweep).
+            var onLeave = row is not null && (await LeavePresence.EveryoneAsync(
+                scope.ServiceProvider.GetService<IPop.Infrastructure.Calendar.ICalendarLeaveService>(), default)).For(row.Id).OnLeave;
+            var status = PresenceStatus.ComputeStatusWithLeave(cutoff, row?.PresenceManualStatus, DateTime.UtcNow, false, onLeave);
             if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, status);
         }
         catch (Exception ex)
