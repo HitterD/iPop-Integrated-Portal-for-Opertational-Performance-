@@ -1348,7 +1348,7 @@
                     Toasts.Show("Email sent, but meeting creation failed.", ToastKind.Error);
                     return false;
                 }
-                attendeeNiks.AddRange(detail.Members.Where(m => m.IsActive).Select(m => m.Nik));
+                attendeeNiks.AddRange(detail.Members.Where(m => m.IsActive).Select(m => m.UserId?.ToString() ?? m.Nik));
             }
             attendeeNiks = attendeeNiks.Distinct().ToList();
             // A recipient row may carry a user id instead of a NIK (mailto: lookups); the meeting API takes ids in attendeeIds.

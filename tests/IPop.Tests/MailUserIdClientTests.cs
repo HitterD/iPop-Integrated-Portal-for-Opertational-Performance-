@@ -66,4 +66,19 @@ public sealed class MailUserIdClientTests
         Assert.True(legacy.Is(new MemberSearchRow("1001", "Ann", null, null)));
         Assert.False(byId.Is(new MemberSearchRow("", "Someone", null, null)));         // a blank NIK never matches another blank NIK
     }
+
+    [Fact]
+    public void A_row_keyed_by_id_in_Nik_is_the_same_person_as_the_row_with_the_user_id()
+    {
+        var id = Guid.NewGuid();
+        var viaNik = new MemberSearchRow(id.ToString(), "Ann", null, null);              // a link key / a row built for the composer
+        var withId = new MemberSearchRow("", "Ann", null, null, id);                    // a normal user's lookup row (no NIK)
+        Assert.True(MailRecipientKey.Same(viaNik, withId));
+        Assert.True(MailRecipientKey.Same(withId, viaNik));
+        Assert.Equal(MailRecipientKey.Identity(viaNik), MailRecipientKey.Identity(withId));
+        Assert.Equal(id.ToString(), MailRecipientKey.ToRequest(viaNik));
+        Assert.False(MailRecipientKey.Same(viaNik, new MemberSearchRow("", "Bob", null, null, Guid.NewGuid())));
+        // Two normal users' rows with no NIK at all are told apart by id, never merged because both NIKs are empty.
+        Assert.False(new MemberSearchRow("", "Ann", null, null, Guid.NewGuid()).Is(new MemberSearchRow("", "Ann", null, null, Guid.NewGuid())));
+    }
 }

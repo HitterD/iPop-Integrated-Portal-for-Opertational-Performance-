@@ -44,11 +44,10 @@ public record MemberSearchRow(string Nik, string Name, string? Position, string?
     public string AvatarColor => AvatarPalette.For(Nik);
 
     /// How the person is addressed to the API: the user id when known (what Mail sends), else the NIK.
-    public string Key => UserId?.ToString() ?? Nik;
+    public string Key => MailRecipientKey.ToRequest(this);
 
-    /// True when both rows are the same person (user id when both have one, NIK otherwise).
-    public bool Is(MemberSearchRow other) => UserId is { } a && other.UserId is { } b ? a == b
-        : !string.IsNullOrEmpty(Nik) && string.Equals(Nik, other.Nik, StringComparison.OrdinalIgnoreCase);
+    /// True when both rows are the same person (user id when both have one, NIK otherwise): see MailRecipientKey.Same.
+    public bool Is(MemberSearchRow other) => MailRecipientKey.Same(this, other);
 
     /// "Department · Site" for the non-admin pickers; "Directory" when neither is known.
     public string PlacementLabel =>
