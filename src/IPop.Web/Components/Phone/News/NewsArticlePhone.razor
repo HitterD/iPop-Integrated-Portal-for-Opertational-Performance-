@@ -56,10 +56,10 @@
         // The chat link takes a user id (/api/chat/users/{key} accepts either), so no NIK leaves the picker.
         if (person?.UserId is not { } id) return;
         chooseColleague = false;
-        await OnCondolencePerson.InvokeAsync(id.ToString("D"));
+        await OnCondolencePerson.InvokeAsync(id);
     }
     /// The chosen colleague's user id.
-    [Parameter] public EventCallback<string> OnCondolencePerson { get; set; }
+    [Parameter] public EventCallback<Guid> OnCondolencePerson { get; set; }
     [Parameter, EditorRequired] public NewsDetailDto Detail { get; set; } = default!;
     [Parameter] public NewsDiscussionDto? Discussion { get; set; }
     [Parameter] public string? DiscussionError { get; set; }

@@ -44,7 +44,7 @@ public record NewsDetailDto(
     string Status,
     Guid AuthorId,
     string AuthorName,
-    string AuthorNik,
+    string AuthorNik,             // own NIK / Admin only, else ""; the client keys the author by AuthorId
     Guid? ApproverId,
     string? ApproverName,
     string? RejectionReason,

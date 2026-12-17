@@ -204,7 +204,7 @@
     protected override async Task OnParametersSetAsync()
     {
         foreach (var t in formTargets.Where(t => t.Kind == "user" && t.Label is null && t.Value is not null && !userNames.ContainsKey(t.Value)).ToList())
-            userNames[t.Value!] = await PLinks.NameAsync(Auth, t.Value!);
+            userNames[t.Value!] = Guid.TryParse(t.Value, out var id) ? await PLinks.NameAsync(Auth, id.ToString("D")) : "Unknown person";
     }
 
     private string UserName(NewsTargetInput t) => t.Label ?? userNames.GetValueOrDefault(t.Value ?? "", "…");

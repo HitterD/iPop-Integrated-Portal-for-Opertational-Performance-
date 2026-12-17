@@ -67,6 +67,21 @@ public class NewsNikPrivacyUiTests
     }
 
     [Fact]
+    public void Author_and_ack_avatars_are_keyed_by_user_id_never_nik()
+    {
+        var (ctx, api) = Context();
+        using var _ = ctx;
+        var detail = Detail([]) with { AuthorNik = SecretNik };
+        var cut = ctx.Render<NewsDetailDrawer>(p => p.Add(x => x.Detail, detail));
+        var avatar = cut.FindComponents<PersonAvatar>().First();
+        Assert.Equal(detail.AuthorId, avatar.Instance.UserId);
+        Assert.Null(avatar.Instance.Nik);
+        Assert.All(cut.FindComponents<PersonAvatar>(), a => Assert.Null(a.Instance.Nik));
+        Assert.DoesNotContain(SecretNik, cut.Markup);
+        Assert.DoesNotContain(api.Paths, p => p.Contains(SecretNik));
+    }
+
+    [Fact]
     public void Reader_audience_without_twins_shows_just_the_name()
     {
         var (ctx, _) = Context();
@@ -108,13 +123,13 @@ public class NewsNikPrivacyUiTests
     {
         var (ctx, _) = Context();
         using var __ = ctx;
-        string? chosen = null;
+        Guid? chosen = null;
         var cut = ctx.Render<NewsArticlePhone>(p => p.Add(x => x.Detail, Detail([], "condolence"))
-            .Add(x => x.OnCondolencePerson, (string key) => chosen = key));
+            .Add(x => x.OnCondolencePerson, (Guid key) => chosen = key));
         cut.Find("button[data-action=condolence]").Click();
         var picker = cut.FindComponent<AppMemberPicker>();
         await cut.InvokeAsync(() => picker.Instance.ValueChanged.InvokeAsync(Row(BudiK, "budi.k@t.co", "Karawang")));
-        Assert.Equal(BudiK.ToString("D"), chosen);
+        Assert.Equal(BudiK, chosen);
     }
 
     [Fact]

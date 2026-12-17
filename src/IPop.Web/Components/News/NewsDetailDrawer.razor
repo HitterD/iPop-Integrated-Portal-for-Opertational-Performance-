@@ -113,7 +113,7 @@
             <h1 class="reader-article-title">@Detail.Title</h1>
 
             <div class="reader-author">
-                <PersonAvatar Nik="@Detail.AuthorId.ToString()" Name="@Detail.AuthorName" Size="38" Class="av" Decorative="true" />
+                <PersonAvatar UserId="@Detail.AuthorId" Name="@Detail.AuthorName" Size="38" Class="av" Decorative="true" />
                 <span class="who">
                     <span class="n">@Detail.AuthorName</span>
                     <span class="m">
@@ -232,7 +232,7 @@
                                 @foreach (var e in rows.Take(200))
                                 {
                                     <div class="ack-row">
-                                        <PersonAvatar Nik="@e.UserId.ToString()" Name="@e.Name" Size="28" Class="av sm" Decorative="true" />
+                                        <PersonAvatar UserId="@e.UserId" Name="@e.Name" Size="28" Class="av sm" Decorative="true" />
                                         <span class="who"><span class="n">@e.Name</span><span class="m">@(e.Department ?? "")</span></span>
                                         @if (e.AcknowledgedAt is { } at) { <span class="ack ok" title="@NewsUiHelper.FormatDate(at)"><i data-lucide="check"></i>@at.ToLocalTime().ToString("dd MMM, HH:mm")</span> }
                                         else { <span class="ack req">Pending</span> }
@@ -390,7 +390,7 @@
     {
         // The server names "user" targets (Label); only rows without one are looked up, by user id.
         foreach (var t in Detail.Targets.Where(t => t.Kind == "user" && t.Label is null && t.Value is not null && !userNames.ContainsKey(t.Value)).ToList())
-            userNames[t.Value!] = await PLinks.NameAsync(Auth, t.Value!);
+            userNames[t.Value!] = Guid.TryParse(t.Value, out var id) ? await PLinks.NameAsync(Auth, id.ToString("D")) : "Unknown person";
     }
 
     protected override void OnParametersSet()
