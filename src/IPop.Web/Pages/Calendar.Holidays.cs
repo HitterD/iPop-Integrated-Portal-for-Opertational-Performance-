@@ -18,6 +18,23 @@ public partial class Calendar
     /// first, else the first connected calendar by name.
     internal List<FeedItem> HolidaysOn(DateTime day, GridCol? col = null) => DistinctHolidays(ItemsOn(day, true, col).Where(i => i.IsHoliday));
 
+    /// Settings › General › Show Indonesian holidays: the very setting of the rail's "Holidays" checkbox (hidden sources), on by default.
+    internal async Task SetShowHolidaysAsync(bool show)
+    {
+        if (show == !hidden.Contains("holidays")) return;
+        await ToggleSourceAsync("holidays");
+    }
+
+    /// Cuti bersama (iPop's own kind, or a connected holiday calendar's "Cuti Bersama …" title): a softer red, Find a time ignores it.
+    internal static bool IsCuti(FeedItem i) => i.Kind == "cuti-holiday"
+        || (i.Source != "holidays" && i.Title.Contains("cuti bersama", StringComparison.OrdinalIgnoreCase));
+
+    /// "cuti" on the label of a cuti bersama, else nothing.
+    internal static string HolidayClass(FeedItem i) => IsCuti(i) ? "cuti" : "";
+
+    /// "National holiday" | "Cuti bersama" | "Company holiday".
+    internal static string HolidayKindLabel(FeedItem i) => i.Kind == "company-holiday" ? "Company holiday" : IsCuti(i) ? "Cuti bersama" : "National holiday";
+
     internal static List<FeedItem> DistinctHolidays(IEnumerable<FeedItem> holidays)
     {
         var list = holidays.ToList();

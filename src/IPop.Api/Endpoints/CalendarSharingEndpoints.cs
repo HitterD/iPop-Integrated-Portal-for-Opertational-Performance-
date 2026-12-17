@@ -360,9 +360,15 @@ public static class CalendarSharingEndpoints
                 .Select(b => new FreeBusyBlock(b.StartAt, b.EndAt, b.Tentative)).OrderBy(b => b.StartAt).ToList()))
             .ToList();
         var busy = blocks.Where(b => !b.AllDay).Select(b => (b.StartAt, b.EndAt)).ToList();
-        // Holidays block the whole local day for everyone.
-        var holidays = await db.CompanyHolidays.AsNoTracking().Where(h => h.Date >= from.Date.AddDays(-1) && h.Date < to.Date.AddDays(1)).Select(h => h.Date).ToListAsync(ct);
-        foreach (var d in holidays)
+        // National and company days off block the whole local day: an all-sites one always, a one-site one when someone checked works there.
+        // Cuti bersama and hidden holidays never block (some plants work through cuti bersama).
+        var sites = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.IsActive && u.SiteId != null).Select(u => u.SiteId).Distinct().ToListAsync(ct);
+        var holidays = await db.CompanyHolidays.AsNoTracking()
+            .Where(h => !h.IsHidden && h.Kind != IPop.Infrastructure.Calendar.Holidays.HolidayQueries.Cuti
+                && (h.SiteId == null || sites.Contains(h.SiteId))
+                && h.Date >= from.Date.AddDays(-1) && h.Date < to.Date.AddDays(1))
+            .Select(h => h.Date).ToListAsync(ct);
+        foreach (var d in holidays.Distinct())
         {
             var dayStart = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(d.Date, DateTimeKind.Unspecified), tz);
             busy.Add((dayStart, dayStart.AddDays(1)));

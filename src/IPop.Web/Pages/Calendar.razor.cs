@@ -567,7 +567,7 @@ public partial class Calendar
         "milestone" => "flag",
         "milestone-done" => "flag",
         "holiday" or "offday" => i.Source == "holidays" ? "party-popper" : "palmtree",
-        "company-holiday" => "party-popper",
+        "company-holiday" or "cuti-holiday" => "party-popper",
         "ticket-due" => "life-buoy",
         "note-todo" => "square-check",
         "scheduled-mail" => "send",

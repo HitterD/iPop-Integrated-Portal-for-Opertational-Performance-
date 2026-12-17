@@ -42,6 +42,12 @@
         foreach (var key in new[] { "items", "departments", "sites" }) if (value.TryGetProperty(key, out var array) && array.ValueKind == JsonValueKind.Array) { Read(array); return; }
         string? Text(string key) => value.TryGetProperty(key, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : null;
         var title = Text("name") ?? Text("title") ?? Text("action") ?? (Section == "hris" ? "HRIS sync" : Title);
+        if (Section == "calendar" && value.TryGetProperty("date", out var dv) && dv.TryGetDateTime(out var day))
+        {
+            // Holidays: "Thu 24 Dec · Cuti bersama" instead of the raw ISO date.
+            rows.Add((title, $"{day:ddd d MMM} · {AdminHolidayText.KindLabel(Text("kind") ?? "")}"));
+            return;
+        }
         var detail = string.Join(" · ", new[] { Text("date"), Text("createdAt"), Text("lastSyncedAt"), Text("employeeCount"), Text("description"), Text("actorName"), Text("entityName") }.Where(x => !string.IsNullOrWhiteSpace(x)));
         rows.Add((title, detail));
     }

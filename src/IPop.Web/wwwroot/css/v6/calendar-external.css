@@ -151,3 +151,40 @@
 .cs-connect .cs-ladder { position: absolute; top: calc(100% + 6px); right: 0; left: auto; bottom: auto; z-index: 5; visibility: visible; }
 .cs-connect-scrim { position: fixed; inset: 0; z-index: 4; }
 .cs-connect .cs-ladder { z-index: 5; max-width: calc(100vw - 44px); }
+
+/* Admin → Holidays (BIGIS #196 B2): Google source card, site picker, filters, Google / Added by badges, hidden rows */
+.cal-btn.sm { height: 30px; padding: 0 10px; font-size: 12.5px; flex: none; }
+.cal-btn.sm svg.lucide { width: 14px; height: 14px; }
+.hol-src-card { padding: 0; }
+.hol-src-row { display: flex; align-items: center; gap: 12px; padding: 14px 14px 6px; }
+.hol-src-ic { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-ink, var(--accent)); }
+.hol-src-ic svg.lucide { width: 18px; height: 18px; }
+.hol-ok, .hol-bad { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--accent-ink, var(--accent)); margin-right: 6px; flex: none; }
+.hol-bad { color: #c2410c; }
+:root[data-theme="dark"] .hol-ok { color: var(--accent); }
+:root[data-theme="dark"] .hol-bad { color: #fdba74; }
+.hol-ok svg.lucide, .hol-bad svg.lucide { width: 14px; height: 14px; }
+.hol-src-row svg.spin { animation: spin .8s linear infinite; }
+.adm-hol-hint.hol-err { color: #c2410c; padding-bottom: 0; }
+:root[data-theme="dark"] .adm-hol-hint.hol-err { color: #fdba74; }
+.adm-hol-site { height: 34px; border: 1px solid var(--line); border-radius: 9px; padding: 0 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; max-width: 200px; }
+.adm-hol-site:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.hol-src, .hol-site { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 6px; border-radius: 6px; background: var(--fill); font-size: 11px; color: var(--ink-2); vertical-align: 1px; }
+.hol-src svg.lucide, .hol-site svg.lucide { width: 11px; height: 11px; }
+.hol-src.co { background: color-mix(in srgb, #d9480f 10%, var(--surface)); color: #b5400f; }
+:root[data-theme="dark"] .hol-src.co { color: #ff9b6a; }
+.hol-hid { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.adm-hol-row.is-hidden .adm-hol-t b { text-decoration: line-through; text-decoration-color: var(--ink-4, var(--ink-3)); }
+.adm-hol-row.is-hidden { opacity: .7; }
+.hol-filter { margin-left: auto; }
+.hol-filter .cal-seg-item span { color: var(--ink-3); font-weight: 500; margin-left: 2px; }
+.adm-hol-more { display: block; width: 100%; text-align: left; padding: 10px 14px; border: 0; border-top: 1px solid var(--line-soft); background: none; font: inherit; font-size: 12.5px; color: var(--ink-3); cursor: pointer; }
+.adm-hol-more:hover { color: var(--accent-ink, var(--accent)); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .hol-src-row { flex-wrap: wrap; }
+  .hol-src-row .adm-hol-t { flex: 1 1 calc(100% - 52px); }
+  .hol-src-row .hol-ok, .hol-src-row .hol-bad { margin-left: 50px; }
+  .hol-filter { margin: 8px 0 0; width: 100%; overflow-x: auto; }
+  .adm-card-head:has(.hol-filter) { flex-wrap: wrap; }
+  .adm-hol-site { max-width: none; flex: 1 1 140px; }
+}

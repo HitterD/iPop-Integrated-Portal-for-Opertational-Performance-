@@ -176,12 +176,13 @@ public static class CalendarFeedService
                 $"/news/{p.Id}", "Acknowledgement due", null, null, null, false, null, null)));
         }
 
-        // 6) National and company holidays — everyone sees them.
-        var holidays = await db.CompanyHolidays.AsNoTracking()
+        // 6) National holidays, cuti bersama and company days off — everyone (or everyone of that site) sees them, unless an admin hid them.
+        var site = await Holidays.HolidayQueries.SiteOfAsync(db, userId, ct);
+        var holidays = await Holidays.HolidayQueries.VisibleTo(db, site)
             .Where(h => h.Date >= dayFrom && h.Date < dayTo).ToListAsync(ct);
         items.AddRange(holidays.Select(h => new CalendarFeedItem(
-            $"holiday:{h.Id}", "holidays", h.Kind == "company" ? "company-holiday" : "holiday", h.Title,
-            h.Date.Date, h.Date.Date.AddDays(1), true, null, h.Kind == "company" ? "Company holiday" : "National holiday",
+            $"holiday:{h.Id}", "holidays", Holidays.HolidayQueries.FeedKind(h.Kind), h.Title,
+            h.Date.Date, h.Date.Date.AddDays(1), true, null, Holidays.HolidayQueries.Label(h.Kind),
             null, null, null, false, null, null, IsHoliday: true)));
 
         // 7) My open iDesk tickets with a target date (SLA) or a scheduled visit.

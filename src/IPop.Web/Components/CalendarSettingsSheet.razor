@@ -34,6 +34,7 @@
         <div class="cs-body" id="cs-panel" role="tabpanel" aria-labelledby="cs-tab-@tab" @key="tab">
             @if (tab == "general")
             {
+            <CalendarHolidaysSection Show="ShowHolidays" ShowChanged="ShowHolidaysChanged" GoogleCalendarName="@holidayCalendarName" />
             <section class="cs-sec">
                 <h3><i data-lucide="eye"></i> Who can see my calendar</h3>
                 <p>Everyone can see <b>when</b> you're busy, so they can plan meetings. Only people you add below see more.</p>
@@ -276,10 +277,15 @@
     [Parameter] public EventCallback ConnectedChanged { get; set; }
     /// Open straight into "Share with…" for this person at this level (from an Allow link).
     [Parameter] public (string Nik, string Name)? AllowFor { get; set; }
+    /// General › Holidays: the same setting as the rail's "Holidays" checkbox (the page keeps it).
+    [Parameter] public bool ShowHolidays { get; set; } = true;
+    [Parameter] public EventCallback<bool> ShowHolidaysChanged { get; set; }
 
     private static readonly (string Key, string Label)[] Tabs = [("general", "General"), ("connected", "Connected calendars"), ("share", "Share (ICS)"), ("notifications", "Notifications")];
     private string tab = "general";
     private bool connectedAttention;
+    /// A picked holiday calendar of a connected account ("Holidays in Indonesia"): General › Holidays says each holiday shows once.
+    private string? holidayCalendarName;
     private List<Row>? rows;
     private bool busy, adding, savedPulse, notifyAsk = true, notifyChange = true, wasOpen;
     private string? ladderFor, flashKey, leavingKey, previewLevel;
@@ -356,6 +362,7 @@
             var info = await Auth.GetAsync<IPop.Web.Models.ExtAccountsInfo>("/api/calendar/external/accounts");
             var keepBoth = IPop.Web.Models.ExternalCalendarText.ParseKeepBoth(await Auth.GetUserSettingAsync(IPop.Web.Models.ExternalCalendarText.KeepBothKey));
             connectedAttention = IPop.Web.Models.ExternalCalendarText.NeedsAttention(info, keepBoth);
+            holidayCalendarName = info?.Accounts.SelectMany(a => a.Calendars).FirstOrDefault(c => c.Selected && c.IsHoliday)?.Name;
         }
         // The dot is only a hint: when the list can't be read the Connected tab itself says "Couldn't load connected calendars."
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException) { connectedAttention = false; }

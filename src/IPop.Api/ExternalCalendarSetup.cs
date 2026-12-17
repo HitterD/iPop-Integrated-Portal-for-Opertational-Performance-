@@ -3,7 +3,7 @@ using IPop.Infrastructure.Calendar.External;
 namespace IPop.Api.Endpoints;
 
 /// Connected calendars (#110) wiring, kept out of Program.cs (near its size limit): HttpClients, secrets, the sync
-/// service, the worker (only with Workers:Outbound) and the endpoints.
+/// service, the workers (only with Workers:Outbound: connected calendars + the daily public-holiday sync) and the endpoints.
 public static class ExternalCalendarSetup
 {
     public static IServiceCollection AddExternalCalendar(this IServiceCollection services, IConfiguration config, bool outboundWorkers)
@@ -22,6 +22,13 @@ public static class ExternalCalendarSetup
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ExternalCalendarSync>();
         if (outboundWorkers) services.AddHostedService<ExternalCalendarSyncWorker>();
+        // Google's public "Hari libur di Indonesia" calendar → CompanyHolidays, daily (Admin → Holidays has Sync now too).
+        services.AddHttpClient<IPop.Infrastructure.Calendar.Holidays.HolidaySyncService>(c =>
+        {
+            c.Timeout = TimeSpan.FromSeconds(30);
+            c.MaxResponseContentBufferSize = 4 * 1024 * 1024;
+        });
+        if (outboundWorkers) services.AddHostedService<IPop.Infrastructure.Calendar.Holidays.HolidaySyncWorker>();
         // The anonymous ICS feed: 30 fetches a minute per client address (Outlook polls every few minutes).
         services.AddRateLimiter(o => o.AddPolicy(CalendarIcsEndpoints.RateLimitPolicy, http =>
             System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(

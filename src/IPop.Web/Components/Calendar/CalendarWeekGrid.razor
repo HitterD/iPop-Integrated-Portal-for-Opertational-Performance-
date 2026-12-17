@@ -49,7 +49,7 @@
                     @foreach (var h in hs)
                     {
                         var hol = h;
-                        <button type="button" class="cal-hol" title="@hol.Title" aria-label="Holiday: @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))"><span>@hol.Title</span></button>
+                        <button type="button" class="cal-hol @CalendarPage.HolidayClass(hol)" title="@hol.Title · @CalendarPage.HolidayKindLabel(hol)" aria-label="@CalendarPage.HolidayKindLabel(hol): @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))"><span>@hol.Title</span></button>
                     }
                 </div>
             }

@@ -9,7 +9,8 @@
         @foreach (var day in Days)
         {
             var dots = CalendarLayout.MiniDots(Items.Count(i => OnDate(i, day)));
-            <button type="button" role="tab" class="m-calendar-day @(day == DateTime.Today ? "today" : "")" data-date="@day.ToString("yyyy-MM-dd")" aria-label="@day.ToString("dddd d MMMM")" aria-current="@(day == DateTime.Today ? "date" : null)" aria-selected="@(day == Anchor.Date ? "true" : "false")" @onclick="() => OnDay.InvokeAsync(day)"><small>@day.ToString("ddd")</small><b>@day.Day</b><span class="m-calendar-day-dots" aria-hidden="true">@for (var d = 0; d < dots; d++) { <span class="m-calendar-day-dot"></span> }</span></button>
+            var hols = HolidaysOn(day);
+            <button type="button" role="tab" class="m-calendar-day @(day == DateTime.Today ? "today" : "") @(hols.Count > 0 ? "hol" : "") @(hols.Count > 0 && hols.All(CalendarPage.IsCuti) ? "cuti" : "")" data-date="@day.ToString("yyyy-MM-dd")" aria-label="@day.ToString("dddd d MMMM")" aria-current="@(day == DateTime.Today ? "date" : null)" aria-selected="@(day == Anchor.Date ? "true" : "false")" @onclick="() => OnDay.InvokeAsync(day)"><small>@day.ToString("ddd")</small><b>@day.Day</b><span class="m-calendar-day-dots" aria-hidden="true">@for (var d = 0; d < dots; d++) { <span class="m-calendar-day-dot"></span> }</span></button>
         }
     </div>
     @Banner
@@ -17,6 +18,15 @@
     @if (Loading) { <p class="m-calendar-empty" role="status">Loading calendar…</p> }
     else
     {
+        @foreach (var hol in HolidaysOn(Anchor.Date))
+        {
+            var hi = hol;
+            <button type="button" class="m-calendar-event src-holidays all-day hol-row @CalendarPage.HolidayClass(hi)" @key="hi.Id" @onclick="() => OnOpen.InvokeAsync(hi)">
+                <span class="m-calendar-time">All day</span>
+                <span class="m-calendar-event-copy"><b>@hi.Title</b><small><i data-lucide="party-popper"></i>@CalendarPage.HolidayKindLabel(hi)</small></span>
+                <i data-lucide="chevron-right"></i>
+            </button>
+        }
         @foreach (var item in DayItems)
         {
             @if (!nowShown && Anchor.Date == DateTime.Today && item.Start > DateTime.Now) { nowShown = true; <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
@@ -31,7 +41,11 @@
             </button>
         }
         @if (!nowShown && Anchor.Date == DateTime.Today) { <div class="m-calendar-now"><span>@DateTime.Now.ToString("HH:mm")</span><hr /></div> }
-        @if (!DayItems.Any())
+        @if (!DayItems.Any() && HolidaysOn(Anchor.Date).Count > 0)
+        {
+            <p class="m-calendar-empty">No events. Enjoy the holiday.</p>
+        }
+        else if (!DayItems.Any())
         {
             <p class="m-calendar-empty">Nothing scheduled. Your day is clear.@if (CanCreate) { <button type="button" class="m-calendar-new" @onclick="() => OnNew.InvokeAsync()">New event</button> }</p>
         }
@@ -56,7 +70,10 @@
     private DotNetObjectReference<WeekStripAgenda>? self;
     private IEnumerable<DateTime> Days => Enumerable.Range(0, 7).Select(i => Anchor.Date.AddDays(-(((int)Anchor.DayOfWeek - (WeekStartsSunday ? 0 : 1) + 7) % 7)).AddDays(i));
     private static bool OnDate(CalendarPage.FeedItem i, DateTime day) => CalendarPage.OccursOn(i, day);
-    private IEnumerable<CalendarPage.FeedItem> DayItems => Items.Where(i => OnDate(i, Anchor.Date)).OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.Start);
+    /// Holidays leave the list and open the day as red "All day" rows: one per holiday, iPop's own first when a connected
+    /// holiday calendar sends the same day (the grid's DistinctHolidays rule).
+    private IEnumerable<CalendarPage.FeedItem> DayItems => Items.Where(i => !i.IsHoliday && OnDate(i, Anchor.Date)).OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.Start);
+    private List<CalendarPage.FeedItem> HolidaysOn(DateTime day) => CalendarPage.DistinctHolidays(Items.Where(i => i.IsHoliday && OnDate(i, day)));
     protected override void OnParametersSet() => nowShown = false;
     protected override async Task OnAfterRenderAsync(bool firstRender) { if (firstRender) { self = DotNetObjectReference.Create(this); await JS.InvokeVoidAsync("ipop.phone.calendarSwipe", root, self); } }
     [JSInvokable] public Task SwipeWeek(int direction) => OnWeek.InvokeAsync(direction);

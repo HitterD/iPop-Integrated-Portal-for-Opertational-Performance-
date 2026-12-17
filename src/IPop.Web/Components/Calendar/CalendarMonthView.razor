@@ -13,13 +13,13 @@
         var hols = Host.HolidaysOn(dd);
         var dayItems = Host.ItemsOnNoHolidays(dd, true).ToList();
         var shown = dayItems.Count > cap ? dayItems.Take(cap).ToList() : dayItems;
-        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "") @(hols.Count > 0 ? "holiday" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
+        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "") @(hols.Count > 0 ? "holiday" : "") @(hols.Count > 0 && hols.All(h => CalendarPage.IsCuti(h)) ? "cuti" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
             <div class="cal-month-head">
                 <button class="cal-month-num" @onclick="Host.CbAsync(() => Host.PickDayView(dd))" aria-label="Open @dd.ToString("d MMMM")" aria-current="@(dd == DateTime.Today ? "date" : null)">@dd.Day</button>
                 @foreach (var h in hols)
                 {
                     var hol = h;
-                    <button type="button" class="cal-hol" title="@hol.Title" aria-label="Holiday: @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true"><span>@hol.Title</span></button>
+                    <button type="button" class="cal-hol @CalendarPage.HolidayClass(hol)" title="@hol.Title · @CalendarPage.HolidayKindLabel(hol)" aria-label="@CalendarPage.HolidayKindLabel(hol): @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true"><span>@hol.Title</span></button>
                 }
             </div>
             @if (Host.CanCreate && !Host.PersonMode)

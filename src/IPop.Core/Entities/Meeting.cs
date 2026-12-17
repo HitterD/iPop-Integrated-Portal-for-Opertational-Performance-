@@ -175,8 +175,16 @@ public class CompanyHoliday
     public Guid Id { get; set; }
     public DateTime Date { get; set; }
     public required string Title { get; set; }
-    /// "national" | "company" (collective leave, company anniversary, …).
+    /// "national" | "cuti" (cuti bersama, collective leave) | "company" (an SJA day off).
     public string Kind { get; set; } = "national";
+    /// "manual" (typed by an admin) | "google" (Google public "Hari libur di Indonesia", synced daily).
+    public string Source { get; set; } = "manual";
+    /// The VEVENT UID of a Google row; null for manual rows.
+    public string? ExternalUid { get; set; }
+    /// Hidden by an admin: kept (so the daily sync does not bring it back) but shown to nobody and ignored by Find a time.
+    public bool IsHidden { get; set; }
+    /// Only for people of this site (plant); null = everyone.
+    public Guid? SiteId { get; set; }
     public Guid? CreatedById { get; set; }
     public DateTime CreatedAt { get; set; }
 }
