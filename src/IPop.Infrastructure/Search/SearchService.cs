@@ -64,6 +64,8 @@ public class SearchService(IPopDbContext db, IEnumerable<ISearchModuleProvider>?
             .Select(a => new { a.UserId, a.Meeting.EndAt }).ToListAsync(ct);
         var busyUntil = busyEvents.Concat(busyMeetings).GroupBy(b => b.UserId).ToDictionary(g => g.Key, g => g.Max(b => b.EndAt));
 
+        // Office rule: the NIK goes to an admin only; everyone else gets the user id as the calendar link key.
+        var seeNik = await PeopleViewer.CanSeeNikAsync(db, userId, ct);
         foreach (var u in users)
         {
             results.Add(new SearchResultItem(
@@ -74,7 +76,7 @@ public class SearchService(IPopDbContext db, IEnumerable<ISearchModuleProvider>?
                 Icon: "user",
                 AvatarColor: SearchPaging.AvatarColorFor(u.Nik),
                 Initials: SearchPaging.Initials(u.Name),
-                Nik: u.Nik,
+                Nik: PeopleViewer.LinkKey(seeNik, u.Id, u.Nik),
                 Status: busyUntil.TryGetValue(u.Id, out var until) ? $"busy:{until:o}" : "free"));
         }
 

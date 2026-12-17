@@ -56,6 +56,19 @@ public static class DashboardAndSearchEndpoints
             return result is null ? Results.NotFound(new { code = "unknown_module" }) : Results.Ok(result);
         }).RequireAuthorization();
 
+        // GET /api/search/frequent-contacts — the empty search screen's "Frequently contacted": up to six colleagues from the
+        // caller's own DMs and calls in the last 30 days (topped up with recent DMs). Chat counts only with chat.read, calls only with calls.use.
+        app.MapGet("/api/search/frequent-contacts", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            var userId = await GetUserIdAsync(http, db, ct);
+            if (userId is null) return Results.Unauthorized();
+            var perms = http.RequestServices.GetService<IPop.Application.Rbac.IPermissionEvaluator>();
+            async Task<bool> Can(string code) => perms is null || await perms.IsAllowedAsync(userId.Value, code, null, ct);
+            var chat = await Can("chat.read");
+            var calls = await Can("calls.use");
+            return Results.Ok(await IPop.Infrastructure.Search.FrequentContactsQuery.TopAsync(db, userId.Value, chat, calls, DateTime.UtcNow, ct));
+        }).RequireAuthorization();
+
         // GET /api/search/history — recent queries for current user
         app.MapGet("/api/search/history", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {

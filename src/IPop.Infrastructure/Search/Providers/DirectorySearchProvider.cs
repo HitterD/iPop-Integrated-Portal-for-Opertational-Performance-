@@ -5,8 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Search.Providers;
 
-/// People: active accounts ranked exact name › name starts with › word starts with › contains › email. Carries the NIK and free/busy hint the
-/// palette's Calendar/Invite actions need, as the legacy search did.
+/// People: active accounts ranked exact name › name starts with › word starts with › contains › email. Carries the link key and free/busy
+/// hint the palette's Calendar/Invite actions need, and the preview facts (Person). NIK and position go to an admin caller only.
 public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluator? perms = null) : ISearchModuleProvider
 {
     public SearchModuleInfo Info { get; } = new(SearchModules.Directory, "People", "user", 10);
@@ -41,7 +41,9 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
             !r.Name.Contains(s, StringComparison.OrdinalIgnoreCase) && r.Email.Contains(s, StringComparison.OrdinalIgnoreCase) ? r.Email : null,
             $"/directory/person/{r.Id}", "user", r.UpdatedAt, SearchMatch.Classify(r.Name, s),
             AvatarColor: PeopleAvatar.ColorFor(r.Nik), Initials: SearchPaging.Initials(r.Name), Nik: PeopleViewer.LinkKey(admin, r.Id, r.Nik),
-            Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", Mark: r.Mark)).ToList();
+            Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", Mark: r.Mark,
+            Person: new SearchPerson(r.Email, r.Department, r.Division, r.PhotoId, r.PresenceStatus,
+                admin ? r.Position : null, PeopleViewer.Nik(admin, r.Nik)))).ToList();
         return SearchPage.Ready(Info.Key, hits, total, q.Page, q.PageSize);
     }
 
