@@ -1,5 +1,5 @@
 // WhatsApp-style message runs in the chat list, in real Chromium (chat people grouping part B, approved mockup b-message-runs).
-// The markup is the REAL Blazor output (tests/fixtures/chat-runs-{group,dm}.html, kept honest by ChatRunsFixtureTests) wrapped in the real
+// The markup is the REAL Blazor output (tests/fixtures/chat-runs-{group,dm,thread}.html, kept honest by ChatRunsFixtureTests) wrapped in the real
 // stylesheets in index.html's order, so the break rules (other sender, >= 10 min, new day, system row) are checked as rendered, and the
 // look (photo top-left on the first bubble only, name inside it, 2px inside a run, 10px between runs, 12 name colours) as laid out.
 // CHAT_RUNS_WWW points at another wwwroot (e.g. a checkout of main), CHAT_RUNS_FIXTURE_DIR at another fixture dir, PW_CHROME at a local Chrome.
@@ -38,7 +38,7 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a}
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.PW_CHROME || undefined });
   const failures = [];
-  const run = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { failures.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n')[0]); } };
+  const run = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { failures.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0,4).join(' | ')); } };
   const open = async (html, size, opts = {}) => {
     const ctx = await browser.newContext({ viewport: size, colorScheme: opts.dark ? 'dark' : 'light', ...(size.width < 500 ? { hasTouch: true, isMobile: true } : {}) });
     const page = await ctx.newPage();
@@ -142,6 +142,29 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a}
       const o = await page.evaluate(() => { const l = document.querySelector('#list'); return [l.scrollWidth, l.clientWidth, document.documentElement.scrollWidth, innerWidth]; });
       assert.ok(o[0] <= o[1] + 1 && o[2] <= o[3] + 1, `horizontal overflow ${o}`);
       assert.ok(r.every(m => !m.bubble || m.bubble.r <= width + 0.5), 'every bubble stays on screen');
+      await ctx.close();
+    });
+
+    await run(`thread: a reply's photo stays at the bottom of its reply, in a first row and in a continuation row (${tag})`, async () => {
+      const { ctx, page } = await open(fixture('thread'), { width, height: 2400 }, opts);
+      const measure = () => page.evaluate(() => [...document.querySelectorAll('#list .thread-reply')].map(el => {
+        const a = el.querySelector('.msg-avatar').getBoundingClientRect(), b = el.querySelector('.bubble-wrap').getBoundingClientRect(), s = getComputedStyle(el.querySelector('.msg-avatar'));
+        return { aTop: a.top, aBottom: a.bottom, bTop: b.top, bBottom: b.bottom, alignSelf: s.alignSelf, w: a.width, h: a.height, hidden: s.visibility };
+      }));
+      const check = (m, where) => {
+        assert.equal(m.length, 2, `${where}: two replies`);
+        const [long, short] = m;
+        assert.ok(long.bBottom - long.bTop > 2 * long.h, `${where}: the long reply is much taller than its photo (so top and bottom differ)`);
+        near(long.aBottom, long.bBottom, 1.5, `${where}: photo bottom meets the reply's bottom (not top-aligned like a run photo)`);
+        assert.ok(long.aTop - long.bTop > 10, `${where}: photo is not at the top of a tall reply`);
+        assert.ok(/end/.test(long.alignSelf) && /end/.test(short.alignSelf), 'align-self ' + long.alignSelf + ' / ' + short.alignSelf);
+        assert.equal(long.w, 20); assert.equal(long.h, 20); assert.equal(long.hidden, 'visible');
+      };
+      check(await measure(), 'thread under the first message of a run');
+      // The same panel under a continuation row (.grouped): its photos must not vanish or move either.
+      await page.evaluate(() => { const rows = document.querySelectorAll('#list [data-msg-id]'); rows[1].appendChild(rows[0].querySelector('.thread-replies')); });
+      assert.ok(await page.evaluate(() => document.querySelectorAll('#list [data-msg-id]')[1].classList.contains('grouped')), 'row 2 is a continuation');
+      check(await measure(), 'thread under a continuation row');
       await ctx.close();
     });
 

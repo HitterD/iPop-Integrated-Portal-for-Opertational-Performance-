@@ -28,7 +28,9 @@
 html.theme-xmas .chat-area { --run-bubble-bg: var(--surface); }
 
 /* ---- Photo: left, top-aligned, first bubble only ---- */
-.chat-area .msg.recv .msg-avatar { align-self: flex-start; margin: 0; }
+/* Only the photo of a message row (.messages > .msg > .msg-inner): a thread reply, rendered inside that row by ThreadPanel, keeps
+   its photo at the bottom as before (v6/chat.css: align-self flex-end). */
+.chat-area .messages > .msg.recv > .msg-inner > .msg-avatar { align-self: flex-start; margin: 0; }
 /* The photo column of a later bubble in a group: 28px photo + the row's 8px gap. DMs have no photos, so no column. */
 .chat-area .messages > .msg.recv.in-group.grouped > .msg-inner { padding-left: calc(28px + var(--space-2)); }
 

@@ -17,9 +17,10 @@ public class ChatRunsFixtureTests
     [Theory]
     [InlineData("group")]
     [InlineData("dm")]
+    [InlineData("thread")]
     public void Rendered_markup_matches_the_browser_fixture(string roomType)
     {
-        var actual = Render(roomType);
+        var actual = Render(roomType == "dm" ? "dm" : "group", withThread: roomType == "thread");
         var path = Path.Combine(RepoRoot(), "tests", "fixtures", $"chat-runs-{roomType}.html");
         if (Environment.GetEnvironmentVariable("UPDATE_CHAT_RUNS_FIXTURE") == "1")
         {
@@ -40,11 +41,29 @@ public class ChatRunsFixtureTests
     private static DateTime At(int day, int hour, int minute, int second = 0) =>
         new DateTime(2026, 12, day, hour, minute, second, DateTimeKind.Local).ToUniversalTime();
 
-    private static string Render(string roomType)
+    /// Answers GET /api/chat/messages/{id}/thread with two replies (what ThreadPanel loads); every other request is 404.
+    private sealed class ThreadHandler(Func<MessageDto[]> replies) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/thread", StringComparison.Ordinal))
+            {
+                var items = replies();
+                var json = System.Text.Json.JsonSerializer.Serialize(new PagedResult<MessageDto>(items, items.Length, 1, 50),
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"), RequestMessage = request });
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request });
+        }
+    }
+
+    private static string Render(string roomType, bool withThread = false)
     {
         using var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        HttpClient Http() => new() { BaseAddress = new Uri("http://localhost/") };
+        MessageDto[] threadReplies = [];
+        HttpClient Http() => new(new ThreadHandler(() => threadReplies)) { BaseAddress = new Uri("http://localhost/") };
         var auth = new AuthState(Http(), ctx.JSInterop.JSRuntime);
         typeof(AuthState).GetProperty(nameof(AuthState.Me))!.SetValue(auth, System.Text.Json.JsonSerializer.Deserialize<DirectoryEmployeeDto>(
             """{"nik":"U0","name":"Me"}""", new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
@@ -90,9 +109,18 @@ public class ChatRunsFixtureTests
             Msg("U2", "Dimas Prasetyo", At(2, 8, 6), "🎉"),                                                   // 16 jumbo emoji opens a run
             Msg("U2", "Dimas Prasetyo", At(2, 8, 7), "Plain thanks"),                                         // 17 continues
         };
+        // Thread fixture: message 1 has its thread open (ThreadPanel inside the row), two replies from other people.
+        if (withThread)
+            threadReplies =
+            [
+                Msg("U2", "Dimas Prasetyo", At(1, 16, 5), "Seen, checking the belt now. If the spare is not in the store I will ask purchasing to expedite it, so the line is not down over the weekend."),
+                Msg("U3", "Hendra Wijaya", At(1, 16, 7), "Thanks, keep me posted."),
+            ];
         var cut = ctx.Render<ChatMessageList>(p => p
             .Add(c => c.RoomId, room.Id).Add(c => c.Room, room).Add(c => c.Messages, msgs).Add(c => c.CurrentUserNik, "U0")
+            .Add(c => c.ExpandedThreadId, withThread ? msgs[0].Id : null)
             .Add(c => c.FormatDateSep, dt => dt.ToLocalTime().Day == 1 ? "Yesterday" : "Today"));
+        if (withThread) cut.WaitForAssertion(() => Assert.Contains("thread-reply", cut.Markup), TimeSpan.FromSeconds(5));
         return Normalize(cut.Markup);
     }
 

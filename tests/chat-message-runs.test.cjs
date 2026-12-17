@@ -24,6 +24,11 @@ for (const [name, set, bgs] of [['light', light, LIGHT_BG], ['dark', dark, DARK_
 }
 // Every slot has its class, so AvatarPalette.NameIndex(0..11) always lands on a colour.
 for (let i = 0; i < 12; i++) assert.ok(css.includes(`.b-name.nm-${i} { color: var(--nm-${i}); }`), `.nm-${i} rule missing`);
+// The photo rule must stay scoped to a message row's own photo: ThreadPanel renders its reply rows (.msg.recv.thread-reply, with a .msg-avatar)
+// INSIDE the row, and an unscoped `.chat-area .msg.recv .msg-avatar { align-self: flex-start }` moved their photos from bottom to top (review of #74).
+const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+assert.ok(!/\.chat-area \.msg\.recv \.msg-avatar/.test(stripped), 'unscoped .msg.recv .msg-avatar rule would hit thread reply photos');
+assert.ok(stripped.includes('.chat-area .messages > .msg.recv > .msg-inner > .msg-avatar { align-self: flex-start;'), 'run photo rule must target only the row photo');
 // Nothing in the file may animate, blur or filter: the message list must scroll at a steady 60 fps.
 assert.ok(!/backdrop-filter|animation|transition|filter\s*:/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'message-runs.css must not use backdrop-filter, animation, transition or filter');
 console.log('ok   chat message-run name colours: 12 per theme, contrast >= 4.5:1');
