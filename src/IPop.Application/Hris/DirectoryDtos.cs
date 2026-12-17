@@ -17,7 +17,9 @@ public record DirectoryEmployee(
     DateTime? LastSeenAt = null,
     /// Stable actual placement identity; labels alone are not unique across units.
     string? UnitKey = null,
-    string? UnitName = null);
+    string? UnitName = null,
+    /// Only with Status "leave" (#206): the first working day back, serialized "yyyy-MM-dd".
+    DateOnly? BackOn = null);
 
 public record DirectoryDepartment(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySite(string Code, string Name);
@@ -44,7 +46,8 @@ public record OrgNodeMemberDto(string Nik, string Name, string? Position, string
 /// whose peers happen to sit on a later page).
 public record DirectoryStructure(DirectorySiteNode[] Sites, int NoDivisionCount,
     DirectoryPresenceCounts? PresenceCounts = null);
-public record DirectoryPresenceCounts(int All, int Online, int Busy, int Away, int Offline);
+/// OnLeave (#206): people whose presence is "leave"; they are not also in Offline/Online/Busy/Away.
+public record DirectoryPresenceCounts(int All, int Online, int Busy, int Away, int Offline, int OnLeave = 0);
 public record DirectorySiteNode(string Code, string Name, int MemberCount, DirectoryDepartmentNode[] Departments);
 /// Children are sub-departments (Department.ParentId) — the tree nests to any depth.
 public record DirectoryDepartmentNode(string Code, string Name, int MemberCount, DirectoryDivisionNode[] Divisions,

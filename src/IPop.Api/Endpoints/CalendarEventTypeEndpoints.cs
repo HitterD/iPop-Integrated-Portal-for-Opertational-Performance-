@@ -1,3 +1,4 @@
+using IPop.Api.Presence;
 using System.Text.Json;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
@@ -24,7 +25,8 @@ public static class CalendarEventTypeEndpoints
         app.MapGet("/api/calendar/event-types", async (IPopDbContext db, CancellationToken ct) =>
             Results.Ok(await ListAsync(db, includeDisabled: false, ct))).RequireAuthorization();
 
-        var admin = app.MapGroup("/api/admin/calendar/event-types").RequireAuthorization("AdminOnly");
+        var admin = app.MapGroup("/api/admin/calendar/event-types").RequireAuthorization("AdminOnly")
+            .RefreshesLeavePresence();   // turning "On leave" or the label on/off changes presence at once
         admin.MapGet("/", async (IPopDbContext db, CancellationToken ct) => Results.Ok(await ListAsync(db, includeDisabled: true, ct)));
         admin.MapPost("/", async (SaveEventTypeRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {

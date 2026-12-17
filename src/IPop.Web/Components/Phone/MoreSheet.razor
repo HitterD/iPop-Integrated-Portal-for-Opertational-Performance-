@@ -59,7 +59,7 @@
     private string Name => Auth.Me is null ? "…" : IPop.Application.PersonName.Display(Auth.Me.Name);
     private string Initials => Auth.Me is null ? "·"
         : string.Concat(Auth.Me.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w[0]).Take(2)).ToUpperInvariant();
-    private string StatusLabel => Auth.MyStatus switch { "on" => "Available", "away" => "Away", "busy" => "Busy", _ => "Offline" };
+    private string StatusLabel => Auth.MyStatus switch { "on" => "Available", "away" => "Away", "busy" => "Busy", "leave" => "On leave", _ => "Offline" };
 
     private Task Close() => OpenChanged.InvokeAsync(false);
 
