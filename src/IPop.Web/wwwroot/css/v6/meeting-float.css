@@ -2,7 +2,8 @@
    Minimized meeting = floating window (mockup meeting-better 04-07). Replaces the .mr-pill.
    Markup: Components/Calls/MeetingFloatWindow.razor. Position, edge tab ([data-peek]) and drag
    ([data-drag]) are written by js/meeting-float.js. Room colour (--a) comes from .mr-r-{key}.
-   .mxf-probe marks the safe box JS keeps the window inside (under bars, above the tab bar, insets).
+   .mxf-probe (a body child made by the JS; inside the transformed window a fixed box would follow the
+   window) marks the safe box the window stays in: under the bars, above the tab bar, inside the insets.
    ============================================================ */
 .mx-float {
   --mxf-gap: 20px;
@@ -14,7 +15,7 @@
   animation: mxf-in .28s var(--mxf-ease);
 }
 @keyframes mxf-in { from { opacity: 0; transform: scale(.92); } }
-.mx-float.mxf-anim { transition: left .26s var(--mxf-ease), top .26s var(--mxf-ease), width .2s var(--mxf-ease), height .2s var(--mxf-ease); }
+.mx-float.mxf-anim { transition: left .26s var(--mxf-ease), top .26s var(--mxf-ease); }   /* not width: the JS reads the new size at once */
 .mx-float[data-drag] { cursor: grabbing; transform: scale(1.03); box-shadow: 0 30px 70px rgba(0,0,0,.55), 0 0 0 .5px rgba(0,0,0,.4); transition: transform .15s var(--mxf-ease); }
 .mxf-probe { position: fixed; visibility: hidden; pointer-events: none; top: 0; bottom: 0; left: var(--m-safe-l, 0px); right: var(--m-safe-r, 0px); }
 
@@ -75,7 +76,7 @@
 /* edge tab (mockup 05 C): dragged past the left/right edge, or arrow key past a side */
 .mx-float .pk { display: none; }
 .mx-float[data-peek] { width: 44px; height: 84px; overflow: visible; background: none; border: 0; box-shadow: none; }
-.mx-float[data-peek] > :not(.pk):not(.mxf-probe) { display: none; }
+.mx-float[data-peek] > :not(.pk) { display: none; }
 .mx-float[data-peek] .pk { display: block; position: absolute; inset: 0; cursor: pointer; }
 .mx-float[data-peek] .pk::before { content: ""; position: absolute; top: 0; bottom: 0; width: 30px; background: rgba(28,28,30,.96);
   border: .5px solid rgba(255,255,255,.2); box-shadow: 0 10px 28px rgba(0,0,0,.35); }
@@ -106,6 +107,8 @@
 
 /* toasts stay above the window, in their usual place under the header */
 body:has(.mx-float) .toast-host { z-index: 1102; }
+/* an open dialog or sheet (confirm, phone bottom sheet, onboarding, modal) is never covered: the window goes under it */
+body:has(.confirm-backdrop, .ph-scrim, .modal-backdrop) .mx-float { z-index: 60; }
 
 /* ---------- phone portrait 150 x 212 (mockup 06) ---------- */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {

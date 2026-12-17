@@ -84,7 +84,7 @@
   const IGNORE = 'button:not(.pk):not(.grip)';
   const THRESHOLD = 5;
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let el = null, state = null, cleanup = [], suppressClick = false, video = null;
+  let el = null, probe = null, state = null, cleanup = [], suppressClick = false, video = null;
 
   const load = () => { try { return validState(JSON.parse(localStorage.getItem(KEY))); } catch { return validState(null); } };
   const save = s => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } };
@@ -92,7 +92,7 @@
   /// The safe box from .mxf-probe (CSS insets), tightened by the real top bar / tab bar when they show.
   function box() {
     const vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight;
-    const p = el.querySelector('.mxf-probe')?.getBoundingClientRect();
+    const p = probe?.getBoundingClientRect();
     const b = p && p.width > 0 ? { left: p.left, top: p.top, right: p.right, bottom: p.bottom } : { left: 0, top: 0, right: vw, bottom: vh };
     const shown = n => n && n.getClientRects().length > 0 && getComputedStyle(n).display !== 'none' && getComputedStyle(n).visibility !== 'hidden';
     const top = document.querySelector('.topbar');
@@ -108,8 +108,8 @@
     state = s;
     if (s.peek) el.dataset.peek = s.peek; else delete el.dataset.peek;
     el.classList.toggle('mxf-anim', !!animate && !reduced());
-    const b = box(), r = el.getBoundingClientRect();
-    const p = s.peek ? peekPos(b, r.width, r.height, s.peek, s.y) : cornerPos(b, r.width, r.height, gap(), s.corner);
+    const b = box(), w = el.offsetWidth, h = el.offsetHeight;   // layout size: the pop-in/drag scale must not count
+    const p = s.peek ? peekPos(b, w, h, s.peek, s.y) : cornerPos(b, w, h, gap(), s.corner);
     el.style.left = Math.round(p.x) + 'px'; el.style.top = Math.round(p.y) + 'px';
   }
 
@@ -135,7 +135,7 @@
 
   function onDown(e) {
     if (e.button !== 0 || e.target.closest(IGNORE)) return;
-    const start = el.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
+    const start = { left: el.offsetLeft, top: el.offsetTop }, sx = e.clientX, sy = e.clientY;
     const wasPeek = !!state.peek;
     let dragging = false, b = null, w = 0, h = 0, last = null;
     const move = ev => {
@@ -144,7 +144,7 @@
         dragging = true;
         if (wasPeek) { delete el.dataset.peek; }       // pulled out of the edge: back to full size under the finger
         el.classList.remove('mxf-anim'); el.dataset.drag = '1';
-        b = box(); const r = el.getBoundingClientRect(); w = r.width; h = r.height;
+        b = box(); w = el.offsetWidth; h = el.offsetHeight;
         try { el.setPointerCapture(e.pointerId); } catch { /* already released */ }
       }
       ev.preventDefault();
@@ -188,6 +188,8 @@
   function attach(node) {
     detach();
     el = node; if (!el) return;
+    probe = document.createElement('div'); probe.className = 'mxf-probe'; probe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(probe);
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('click', onClick, true);
     el.addEventListener('keydown', onKey);
@@ -201,6 +203,7 @@
 
   function detach() {
     cleanup.forEach(f => f()); cleanup = []; unzone();
+    probe?.remove(); probe = null;
     clearVideo();
     el = null;
   }
