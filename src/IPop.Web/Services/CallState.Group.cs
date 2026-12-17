@@ -500,6 +500,8 @@ public partial class CallState
             _ = RetryGroupMediaAsync(room.Id);
             return;
         }
+        // A meeting does not reconnect: the room was closed or I was removed, so the media is gone.
+        if (state == "disconnected" && IsMeeting && _nativeCallId == Current!.Id) _ = NativeCallEndedAsync();
         WebRtcState = state switch { "disconnected" => "failed", _ => state };
         if (state == "connected") LastError = null;
         if (state == "disconnected") LastError = "Disconnected from the group call media server.";

@@ -167,7 +167,8 @@ Navigation from a notification: if the page is loaded, native calls `Blazor.navi
   system plays it, so it rings with the app in the background, frozen or killed, and applies silent (nothing),
   vibrate (vibration only) and Do Not Disturb (the phone's own rule for calls; no DND bypass). It stops when the
   notification goes: Angkat, Tolak, `close` push, 45 s timeout, or the page starting a call. The in-app `Ringer`
-  only plays when the system did not take the notification (`not-active-after-notify` / `security-exception`). Angkat
+  only plays when the system did not take the notification (`not-active-after-notify` / `security-exception`).
+  Call waiting (a call already live, `OngoingCallService.active`): the incoming call notification is silent. Angkat
   dismisses the keyguard and opens `/calls?answer={id}`; Tolak posts decline and leaves the phone locked;
   Ingatkan declines and posts a reminder ~5 min later (inexact `AlarmManager`); a `close` push stops it all.
 - **First run:** shown on first launch and whenever notifications or full-screen intent are off, at most

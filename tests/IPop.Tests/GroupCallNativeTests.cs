@@ -11,7 +11,8 @@ namespace IPop.Tests;
 
 /// Group / ad-hoc (LiveKit) calls tell the native Android app about the call like 1:1 calls do
 /// (ipopNative.callStarted once per call, callEnded after the media is closed), so the phone gets call mode
-/// and the volume keys follow the call stream. ipopNative is stubbed through bUnit's JS interop.
+/// and the volume keys follow the call stream. Scheduled meetings (CallState.Meeting.cs) too.
+/// ipopNative is stubbed through bUnit's JS interop.
 public class GroupCallNativeTests
 {
     private static readonly Guid CallId = Guid.NewGuid();
@@ -135,6 +136,67 @@ public class GroupCallNativeTests
         Assert.Null(calls.Current);
     }
 
+    // ── scheduled meetings (JoinMeetingAsync: Join on Scheduled / meeting details / /meet/{room}) ──
+
+    private static readonly Guid MeetingId = Guid.NewGuid();
+
+    [Fact]
+    public async Task Meeting_join_starts_call_mode_and_leave_ends_it_after_the_media()
+    {
+        using var ctx = Context(out var calls);
+        ctx.JSInterop.Setup<bool>("ipopGroupCall.join", _ => true).SetResult(true);
+
+        Assert.True(await calls.JoinMeetingAsync("weekly-ict"));
+        Assert.True(calls.IsMeeting);
+        Assert.Equal("Weekly ICT", Assert.Single(Invocations(ctx, "ipopNative.callStarted")).Arguments[0]);
+
+        await calls.EndCurrentAsync();
+        Assert.Null(calls.Current);
+        Assert.Single(Invocations(ctx, "ipopNative.callEnded"));
+        var order = ctx.JSInterop.Invocations.Select(i => i.Identifier).ToList();
+        Assert.True(order.IndexOf("ipopGroupCall.leave") < order.IndexOf("ipopNative.callEnded"), "media must close before callEnded");
+    }
+
+    [Fact]
+    public async Task Meeting_media_that_fails_never_starts_call_mode()
+    {
+        using var ctx = Context(out var calls);
+        ctx.JSInterop.Setup<bool>("ipopGroupCall.join", _ => true).SetResult(false);
+
+        Assert.False(await calls.JoinMeetingAsync("weekly-ict"));
+        await calls.EndCurrentAsync();
+        Assert.Empty(Invocations(ctx, "ipopNative.callStarted"));
+        Assert.Empty(Invocations(ctx, "ipopNative.callEnded"));
+    }
+
+    [Fact]
+    public async Task Meeting_closed_by_the_server_ends_call_mode_once()
+    {
+        using var ctx = Context(out var calls);
+        ctx.JSInterop.Setup<bool>("ipopGroupCall.join", _ => true).SetResult(true);
+        await calls.JoinMeetingAsync("weekly-ict");
+
+        calls.OnGroupConnectionState("disconnected");   // LiveKit room closed / removed: meetings do not reconnect
+        Assert.Equal("failed", calls.WebRtcState);
+        Assert.Single(Invocations(ctx, "ipopNative.callEnded"));
+
+        await calls.EndCurrentAsync();   // the user closes the failed meeting: no second callEnded
+        Assert.Single(Invocations(ctx, "ipopNative.callEnded"));
+    }
+
+    [Fact]
+    public async Task Meeting_without_ipopNative_joins_and_leaves()
+    {
+        using var ctx = Context(out var calls);
+        ctx.JSInterop.Setup<bool>("ipopGroupCall.join", _ => true).SetResult(true);
+        ctx.JSInterop.SetupVoid("ipopNative.callStarted").SetException(new JSException("ipopNative is not defined"));
+        ctx.JSInterop.SetupVoid("ipopNative.callEnded").SetException(new JSException("ipopNative is not defined"));
+
+        Assert.True(await calls.JoinMeetingAsync("weekly-ict"));
+        await calls.EndCurrentAsync();
+        Assert.Null(calls.Current);
+    }
+
     private static IReadOnlyList<JSRuntimeInvocation> Invocations(BunitContext ctx, string id) => ctx.JSInterop.Invocations[id];
 
     private static async Task Private(CallState calls, string method, params object[] args)
@@ -155,16 +217,18 @@ public class GroupCallNativeTests
     }
 
     /// POST /api/calls/group/{chat} and /api/calls/{id}/join answer the room with LiveKit media (join 404s when
-    /// refused); heartbeat / GET keep it live; signal answers it ended.
+    /// refused); heartbeat / GET keep it live; signal answers it ended; /api/meetings/join/weekly-ict = a meeting.
     private sealed class Api(bool joinOk) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
-            CallRoomDto? body = null;
+            object? body = null;
             if (request.Method == HttpMethod.Post && path == $"/api/calls/group/{ChatId}") body = Room();
             else if (request.Method == HttpMethod.Post && path == $"/api/calls/{CallId}/join" && joinOk) body = Room();
             else if (request.Method == HttpMethod.Post && path == "/api/calls/signal") body = Room(status: CallStatus.Ended, media: false);
+            else if (request.Method == HttpMethod.Get && path == "/api/meetings/join/weekly-ict")
+                body = new MeetingJoinInfo(MeetingId, "Weekly ICT", "weekly-ict", null, "wss://lk", "tok");
             else if (path == $"/api/calls/{CallId}/heartbeat" || (request.Method == HttpMethod.Get && path == $"/api/calls/{CallId}")) body = Room();
             return Task.FromResult(body is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound)
