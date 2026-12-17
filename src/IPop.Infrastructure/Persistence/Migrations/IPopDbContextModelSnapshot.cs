@@ -344,6 +344,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("CreatedById")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CustomTypeId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("EndAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -434,6 +437,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CustomTypeId");
+
                     b.HasIndex("ExternalAccountId");
 
                     b.HasIndex("MeetingId");
@@ -451,6 +456,130 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasFilter("\"Source\" IS NOT NULL");
 
                     b.ToTable("CalendarEvents");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.CalendarEventType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoAllDay")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("CountsAsBusy")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<bool>("IsBuiltIn")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<bool>("SetChatOnLeave")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("ShowLabelToColleagues")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
+
+                    b.ToTable("CalendarEventTypes");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a1"),
+                            AutoAllDay = true,
+                            Color = "#e8590c",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "palmtree",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Cuti",
+                            SetChatOnLeave = true,
+                            ShowLabelToColleagues = true,
+                            Slug = "cuti",
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a2"),
+                            AutoAllDay = false,
+                            Color = "#e0315a",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "heart-pulse",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Sakit",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "sakit",
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a3"),
+                            AutoAllDay = false,
+                            Color = "#0c8599",
+                            CountsAsBusy = true,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "briefcase",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "Dinas luar",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "dinas-luar",
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = new Guid("6c0f5a7e-2d1b-4c8e-9a11-0000000000a4"),
+                            AutoAllDay = false,
+                            Color = "#2f9e44",
+                            CountsAsBusy = false,
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Icon = "home",
+                            IsBuiltIn = true,
+                            IsEnabled = true,
+                            Name = "WFH",
+                            SetChatOnLeave = false,
+                            ShowLabelToColleagues = false,
+                            Slug = "wfh",
+                            SortOrder = 4
+                        });
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarGroupShare", b =>
@@ -7426,6 +7555,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("IPop.Core.Entities.CalendarEvent", b =>
                 {
+                    b.HasOne("IPop.Core.Entities.CalendarEventType", "CustomType")
+                        .WithMany()
+                        .HasForeignKey("CustomTypeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("IPop.Core.Entities.ExternalCalendarAccount", null)
                         .WithMany()
                         .HasForeignKey("ExternalAccountId")
@@ -7441,6 +7575,8 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("CustomType");
 
                     b.Navigation("Meeting");
 

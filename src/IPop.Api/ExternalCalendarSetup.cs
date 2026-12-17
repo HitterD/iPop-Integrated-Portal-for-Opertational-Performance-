@@ -21,6 +21,8 @@ public static class ExternalCalendarSetup
         services.AddHttpClient<IGoogleCalendarClient, HttpGoogleCalendarClient>(c => c.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<ExternalCalendarSync>();
+        // "On leave today · back …" from Admin event types (#206): the person page now, Chat presence later.
+        services.AddScoped<IPop.Infrastructure.Calendar.ICalendarLeaveService, IPop.Infrastructure.Calendar.CalendarLeaveLookup>();
         if (outboundWorkers) services.AddHostedService<ExternalCalendarSyncWorker>();
         // Google's public "Hari libur di Indonesia" calendar → CompanyHolidays, daily (Admin → Holidays has Sync now too).
         services.AddHttpClient<IPop.Infrastructure.Calendar.Holidays.HolidaySyncService>(c =>

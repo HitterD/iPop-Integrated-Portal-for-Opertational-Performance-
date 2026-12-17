@@ -1,17 +1,43 @@
-@* Meeting scheduling v3 §6 + #109 S5: the "Event types" legend above the calendar sources (Event, Meeting room, Voice call, In person)
-   and one "Key" line for the patterns the grid uses (awaiting reply, tentative, someone else's busy block). *@
+@* Meeting scheduling v3 §6 + #109 S5 + #206: the rail's "Event types" — a fold like "Show on my calendar", closed by default. Open it
+   lists the standard kinds (Event, Meeting room, Group call, In person), then Admin's event types (Cuti, Sakit, Dinas luar, WFH, …)
+   and the "Key" line for the patterns the grid uses (awaiting reply, tentative, someone else's busy block). *@
 @namespace IPop.Web.Components.Meetings
+@using IPop.Web.Components.Calendar
 
-<div class="cal-lg">
-    <div class="cal-rail-title cal-lg-t">Event types</div>
-    <div class="cal-lg-row k-event"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="calendar"></i></span><span>Event<small>Just a time on the calendar</small></span></div>
-    <div class="cal-lg-row r-kalosi"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="video"></i></span><span>Meeting room<small>Colour of the room</small></span>
-        <span class="cal-lg-sws" aria-hidden="true">@foreach (var (key, _) in IPop.Application.Hall.HallBooking.Rooms) {<i class="@($"r-{key}")"></i>}</span></div>
-    <div class="cal-lg-row k-voice"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="headphones"></i></span><span>Group call<small>Audio only</small></span></div>
-    <div class="cal-lg-row k-person"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="map-pin"></i></span><span>In person<small>Place, no call link</small></span></div>
-    <div class="cal-lg-key" aria-label="Key">
-        <span><i class="sw pending" aria-hidden="true"></i>Awaiting your reply</span>
-        <span><i class="sw tentative" aria-hidden="true"></i>Tentative</span>
-        <span><i class="sw busy" aria-hidden="true"></i>Busy</span>
+<div class="cal-lg cal-lg-fold @(Open ? "open" : "")">
+    <div class="cal-rail-title cal-src-head cal-lg-t">
+        <button type="button" class="cal-src-toggle" aria-expanded="@(Open ? "true" : "false")" aria-controls="cal-lg-body" @onclick="OnToggle">
+            <i data-lucide="@(Open ? "chevron-down" : "chevron-right")"></i> <span>Event types</span></button>
+        <span class="cal-lg-ct" aria-label="@($"{4 + Types.Count} event types")">@(4 + Types.Count)</span>
     </div>
+    @if (Open)
+    {
+        <div id="cal-lg-body" class="cal-lg-body">
+            <div class="cal-lg-row k-event"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="calendar"></i></span><span>Event<small>Just a time on the calendar</small></span></div>
+            <div class="cal-lg-row r-kalosi"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="video"></i></span><span>Meeting room<small>Colour of the room</small></span>
+                <span class="cal-lg-sws" aria-hidden="true">@foreach (var (key, _) in IPop.Application.Hall.HallBooking.Rooms) {<i class="@($"r-{key}")"></i>}</span></div>
+            <div class="cal-lg-row k-voice"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="headphones"></i></span><span>Group call<small>Audio only</small></span></div>
+            <div class="cal-lg-row k-person"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="map-pin"></i></span><span>In person<small>Place, no call link</small></span></div>
+            @if (Types.Count > 0)
+            {
+                <div class="cal-lg-sub">From Admin</div>
+                @foreach (var t in Types)
+                {
+                    <div class="@($"cal-lg-row {CalendarEventTypeUi.Css(t.Slug)}")" title="@t.Name"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="@t.Icon"></i></span><span>@t.Name<small>@CalendarEventTypeUi.Hint(t)</small></span></div>
+                }
+            }
+            <div class="cal-lg-key" aria-label="Key">
+                <span><i class="sw pending" aria-hidden="true"></i>Awaiting your reply</span>
+                <span><i class="sw tentative" aria-hidden="true"></i>Tentative</span>
+                <span><i class="sw busy" aria-hidden="true"></i>Busy</span>
+            </div>
+        </div>
+    }
 </div>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    /// Admin's enabled event types (#206).
+    [Parameter] public IReadOnlyList<EventTypeDto> Types { get; set; } = [];
+}

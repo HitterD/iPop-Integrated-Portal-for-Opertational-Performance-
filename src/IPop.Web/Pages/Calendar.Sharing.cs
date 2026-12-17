@@ -13,9 +13,9 @@ public partial class Calendar
     /// Access = what I may see of their calendar (null = busy times only).
     public record OtherCalendar(string Nik, string Name, string? Department, string Color, bool IsVisible, string? Access = null);
     public record PersonBusy(string Nik, string Id, DateTime StartAt, DateTime EndAt, bool AllDay, bool Tentative,
-        string Visibility, string? Title, string? Location, Guid? MeetingId);
+        string Visibility, string? Title, string? Location, Guid? MeetingId, IPop.Web.Components.Calendar.EventTypeTag? Type = null);
     public record SharingSettings(bool NotifyDelegateChanges, bool NotifyShareRequests, bool SharingIntroSeen);
-    public record FreeBusyBlock(DateTime StartAt, DateTime EndAt, bool Tentative);
+    public record FreeBusyBlock(DateTime StartAt, DateTime EndAt, bool Tentative, IPop.Web.Components.Calendar.EventTypeTag? Type = null);
     public record FreeBusyLane(string Nik, string Name, List<FreeBusyBlock> Blocks);
     public record FreeBusy(List<FreeBusyLane> Lanes, List<DateTime> Suggestions);
 
@@ -65,6 +65,7 @@ public partial class Calendar
     internal string ColorOf(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Color ?? (PersonMode ? "p" : "a");
 
     internal string OtherClass(FeedItem i) => i.OwnerNik is null ? (PersonMode ? "mine-behind" : "")
+        : i.Type is not null ? $"oc-{ColorOf(i.OwnerNik)} et-other has-title"
         : $"oc-{ColorOf(i.OwnerNik)} busy{(i.Kind == "busy-tentative" ? " tentative" : "")}{(i.Title is not ("Busy" or "Tentative") ? " has-title" : "")}";
 
     internal string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Nik == nik ? person?.Name : null) ?? nik ?? "";
@@ -100,8 +101,8 @@ public partial class Calendar
 
     internal FeedItem ToFeedItem(PersonBusy p) => new(
         $"other:{p.Nik}:{p.Id}", "other", p.Tentative ? "busy-tentative" : "busy",
-        p.Title ?? (p.Tentative ? "Tentative" : "Busy"), p.StartAt, p.EndAt, p.AllDay,
-        null, OtherName(p.Nik), null, p.MeetingId, null, false, p.Location, null, p.Visibility, p.Nik);
+        p.Title ?? p.Type?.Name ?? (p.Tentative ? "Tentative" : "Busy"), p.StartAt, p.EndAt, p.AllDay,
+        null, OtherName(p.Nik), null, p.MeetingId, null, false, p.Location, null, p.Visibility, p.Nik, Type: p.Type);
 
     // ── Other calendars list ──
 

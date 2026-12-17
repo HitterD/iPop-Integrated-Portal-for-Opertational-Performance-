@@ -17,6 +17,7 @@
    opens its source module; own events and meetings open the event drawer. *@
 
 <PageTitle>Calendar — IPop</PageTitle>
+@if (EventTypeStyles is { Length: > 0 } ets) { <style>@ets</style> }
 
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Calendar
@@ -79,7 +80,11 @@ else
                 <div class="cal-who-t">
                     <b>@pp.Name</b>
                     <span>@(pp.Department ?? pp.Site ?? "")@(pp.Department is not null || pp.Site is not null ? " · " : "")<span class="cal-acc"><i data-lucide="@PersonAccessIcon"></i>@PersonPronounBusy</span></span>
-                    <small class="cal-who-free">@FreeLine(pp)</small>
+                    @if (pp.Leave is { } lv)
+                    {
+                        <small class="cal-who-free cal-who-leave" style="--b:@(CalendarEventTypeUi.IsColor(lv.Color) ? lv.Color : "#e8590c")"><i data-lucide="@lv.Icon" aria-hidden="true"></i>@FreeLine(pp)</small>
+                    }
+                    else { <small class="cal-who-free">@FreeLine(pp)</small> }
                 </div>
                 <span class="cal-who-sp"></span>
                 <a class="cal-btn" href="@PLinks.Chat(pp.Nik)"><i data-lucide="message-circle"></i><span>Chat</span></a>
@@ -208,6 +213,7 @@ else
                     </div></div>
                 }
                 <div class="cal-detail-row"><i data-lucide="clock"></i><span>@DetailWhen(detail)</span></div>
+                @if (detail.Type is { } dty) { <div class="@($"cal-detail-row cal-detail-type {CalendarEventTypeUi.Css(dty.Slug)}")"><span class="mk-kt" aria-hidden="true"><i data-lucide="@dty.Icon"></i></span><span><b>@dty.Name</b> · @(dty.CountsAsBusy ? "Busy" : "Free") for colleagues</span></div> }
                 @if (detail.RecurrenceText is { } rt) { <div class="cal-detail-row"><i data-lucide="repeat"></i><span>@rt</span></div> }
                 @if (detail.MeetingStatus is "cancelled") { <div class="cal-detail-row warn"><i data-lucide="ban"></i><span>This meeting was cancelled.</span></div> }
                 @if (detail.External is { Source: "idesk-zoom" } && detail.Link is not null)
@@ -322,8 +328,9 @@ else
                 <ChildContent>
                 <MeetingKindPicker Kind="@form.Kind" KindChanged="SetFormKind" RoomKey="@form.RoomKey" RoomKeyChanged="k => { form.RoomKey = k; roomCheck = null; formError = null; }"
                                    Location="@form.Location" LocationChanged="v => form.Location = v"
-                                   Start="FormStartUtc" End="FormEndUtc" OnTimesChanged="SetFormTimes" ExceptMeeting="form.MeetingId" />
-                @if (form.Kind == CalendarKinds.Event && (form.People.Count > 0 || !string.IsNullOrEmpty(form.RoomIdText)))
+                                   Start="FormStartUtc" End="FormEndUtc" OnTimesChanged="SetFormTimes" ExceptMeeting="form.MeetingId"
+                                   Types="@(form.MeetingId is null ? PickerTypes : [])" CustomTypeId="form.CustomTypeId" CustomTypeIdChanged="SetFormCustomType" />
+                @if (FormType is null && form.Kind == CalendarKinds.Event && (form.People.Count > 0 || !string.IsNullOrEmpty(form.RoomIdText)))
                 {
                     <div class="cal-kind-chip" role="status"><span class="mk-kt k-event" aria-hidden="true"><i data-lucide="calendar"></i></span><b>Event with people</b><span>· Becomes a meeting with RSVP · no call link</span></div>
                 }
@@ -333,7 +340,8 @@ else
                     <label class="cal-row cal-switch-row @(CalendarKinds.AllDayAllowed(form.Kind) ? "" : "off")">
                         <i data-lucide="sun"></i><span class="cal-row-label">All day</span>
                         @if (!CalendarKinds.AllDayAllowed(form.Kind)) { <span class="cal-row-note">Not for meeting rooms · a booking is 8 h max</span> }
-                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" disabled="@(!CalendarKinds.AllDayAllowed(form.Kind))" />
+                        else if (FormType is { AutoAllDay: true } aft) { <span class="cal-row-note">Set by @aft.Name</span> }
+                        <input type="checkbox" class="cal-switch" role="switch" @bind="form.AllDay" disabled="@(!CalendarKinds.AllDayAllowed(form.Kind) || FormType is { AutoAllDay: true })" />
                     </label>
                     <div class="cal-row">
                         <i data-lucide="clock"></i><span class="cal-row-label">Starts</span>
@@ -374,11 +382,14 @@ else
 
                 @* ── Who ── *@
                 <div class="cal-group">
+                    @if (FormType is null)
+                    {
                     <div class="cal-row">
                         <i data-lucide="users"></i><span class="cal-row-label">Chat group</span>
                         <div class="cal-row-ctl"><AppSelect Label="Chat group" Block="true" Value="@form.RoomIdText" ValueChanged='v => form.RoomIdText = v ?? ""' Options="ChatGroupSelect"
                                                              Disabled="@(form.Id is not null && form.MeetingId is not null)" /></div>
                     </div>
+                    }
                     <div class="cal-row cal-row-stack">
                         <div class="cal-row-head"><i data-lucide="eye"></i><span class="cal-row-label">Who can see it</span></div>
                         <div class="cal-seg cal-vis-seg" role="radiogroup" aria-label="Who can see it">
@@ -392,7 +403,11 @@ else
                         <small class="cal-hint" @key="form.Visibility">@((VisibilityOptions.FirstOrDefault(v => v.Key == form.Visibility) is { Key: not null } vo ? vo : VisibilityOptions[0]).Hint). People you invite always see the meeting.</small>
                     </div>
                 </div>
-                @if (string.IsNullOrEmpty(form.RoomIdText))
+                @if (FormType is { } jft)
+                {
+                    <small class="cal-hint cal-type-hint">@jft.Name is just for you: no participants and no room. Pick another kind to invite people.</small>
+                }
+                else if (string.IsNullOrEmpty(form.RoomIdText))
                 {
                     <div class="cal-field">
                         <span>Participants</span>
@@ -428,9 +443,13 @@ else
                                             <div class="cal-fat-track">
                                                 @foreach (var b in lane.Blocks)
                                                 {
-                                                    if (FatSpan(b.StartAt, b.EndAt) is { } sp)
+                                                    if (FatSpan(b.StartAt, b.EndAt) is { } sp && b.Type is { } bt)
                                                     {
-                                                        <span class="cal-fat-busy @(b.Tentative ? "tentative" : "")" style="left:@sp.Left;width:@sp.Width" title="@(b.Tentative ? "Tentative" : "Busy") @b.StartAt.ToLocalTime().ToString("HH:mm")–@b.EndAt.ToLocalTime().ToString("HH:mm")"></span>
+                                                        <span class="@($"cal-fat-leave {CalendarEventTypeUi.Css(bt.Slug)}")" style="left:@sp.Left;width:@sp.Width" title="@bt.Name"><i data-lucide="@bt.Icon" aria-hidden="true"></i>@(bt.Name == "Cuti" ? "On leave: Cuti" : bt.Name)</span>
+                                                    }
+                                                    else if (FatSpan(b.StartAt, b.EndAt) is { } sp2)
+                                                    {
+                                                        <span class="cal-fat-busy @(b.Tentative ? "tentative" : "")" style="left:@sp2.Left;width:@sp2.Width" title="@(b.Tentative ? "Tentative" : "Busy") @b.StartAt.ToLocalTime().ToString("HH:mm")–@b.EndAt.ToLocalTime().ToString("HH:mm")"></span>
                                                     }
                                                 }
                                                 @if (prop is { } pp) { <span class="cal-fat-prop @(clash ? "clash" : "")" style="left:@pp.Left;width:@pp.Width"></span> }
@@ -438,7 +457,11 @@ else
                                         </div>
                                     }
                                 </div>
-                                <div class="cal-fat-legend"><span class="busy"></span>Busy <span class="tentative"></span>Tentative <span class="prop"></span>Proposed</div>
+                                <div class="cal-fat-legend"><span class="busy"></span>Busy <span class="tentative"></span>Tentative <span class="prop"></span>Proposed @if (FatLeaves().Any()) { <span class="leave"></span><text>On leave</text> }</div>
+                                @foreach (var lv in FatLeaves().DistinctBy(x => (x.Who, x.From.Date)).Take(3))
+                                {
+                                    <div class="@($"cal-fat-skip {CalendarEventTypeUi.Css(lv.Type.Slug)}")" role="note"><i data-lucide="@lv.Type.Icon" aria-hidden="true"></i><span><b>@lv.Who</b> @(lv.Who == "You" ? "are" : "is") on @lv.Type.Name · @LeaveRange(lv.From, lv.To). Suggestions skip these dates.</span></div>
+                                }
                                 @if (fat.Suggestions.Count > 0)
                                 {
                                     <div class="cal-fat-sugg-title">Free for everyone</div>
@@ -468,7 +491,7 @@ else
                     {
                         <label class="cal-row"><i data-lucide="map-pin"></i><input class="cal-row-input" placeholder="Location (optional)" aria-label="Location" @bind="form.Location" maxlength="300" /></label>
                     }
-                    @if (form.Kind is "" or MeetingKinds.InPerson)
+                    @if (form.Kind is "" or MeetingKinds.InPerson && FormType is null)
                     {
                         <label class="cal-row"><i data-lucide="link"></i><input class="cal-row-input" placeholder="External meeting link (optional)" aria-label="Meeting link" @bind="form.Link" maxlength="1000" /></label>
                     }

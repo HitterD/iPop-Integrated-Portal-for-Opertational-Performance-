@@ -22,7 +22,7 @@
     {
         var gen = ++generation; rows = []; if (!Auth.IsAdmin) return;
         loading = true; error = false;
-        var url = Section switch { "organization" => "/api/admin/org", "security" => "/api/admin/audit?page=1&pageSize=30", "hris" => "/api/admin/hris/status", "calendar" => $"/api/calendar/holidays?year={DateTime.Today.Year}", "meeting-rooms" => "/api/meeting-rooms", "announcements" => "/api/admin/news-videos", _ => "" };
+        var url = Section switch { "organization" => "/api/admin/org", "security" => "/api/admin/audit?page=1&pageSize=30", "hris" => "/api/admin/hris/status", "calendar" => $"/api/calendar/holidays?year={DateTime.Today.Year}", "meeting-rooms" => "/api/meeting-rooms", "announcements" => "/api/admin/news-videos", "calendar-types" => "/api/admin/calendar/event-types/", _ => "" };
         unsupported = string.IsNullOrEmpty(url);
         if (unsupported) { loading = false; return; }
         try
@@ -46,6 +46,15 @@
         {
             // Holidays: "Thu 24 Dec · Cuti bersama" instead of the raw ISO date.
             rows.Add((title, $"{day:ddd d MMM} · {AdminHolidayText.KindLabel(Text("kind") ?? "")}"));
+            return;
+        }
+        if (Section == "calendar-types")
+        {
+            // Event types: "All day · Busy · Colleagues see Cuti · On leave" (+ Disabled).
+            bool Flag(string key) => value.TryGetProperty(key, out var f) && f.ValueKind == JsonValueKind.True;
+            rows.Add((title, string.Join(" · ", new[] { Flag("autoAllDay") ? "All day" : null, Flag("countsAsBusy") ? "Busy" : "Free",
+                Flag("showLabelToColleagues") ? $"Colleagues see {title}" : null, Flag("setChatOnLeave") ? "On leave" : null,
+                Flag("isEnabled") ? null : "Disabled" }.Where(x => x is not null))));
             return;
         }
         var detail = string.Join(" · ", new[] { Text("date"), Text("createdAt"), Text("lastSyncedAt"), Text("employeeCount"), Text("description"), Text("actorName"), Text("entityName") }.Where(x => !string.IsNullOrWhiteSpace(x)));

@@ -116,7 +116,7 @@
 
         @if (!Host.PersonMode)
         {
-            <CalendarMeetingLegend />
+            <CalendarMeetingLegend Open="Host.typesOpen" OnToggle="Host.Cb(() => Host.typesOpen = !Host.typesOpen)" Types="Host.eventTypes" />
             <div class="cal-sources">
                 <div class="cal-rail-title cal-src-head">
                     <button type="button" class="cal-src-toggle" aria-expanded="@(Host.sourcesOpen ? "true" : "false")" @onclick="Host.CbAsync(Host.ToggleSourcesOpenAsync)"><i data-lucide="@(Host.sourcesOpen ? "chevron-down" : "chevron-right")"></i> <span>Show on my calendar</span>@if (!Host.sourcesOpen && Host.ConnectedNeedsReconnect) { <span class="cal-recon-dot" title="A connected calendar needs reconnecting" aria-label="A connected calendar needs reconnecting"></span> }</button>

@@ -271,3 +271,22 @@
   :root[data-theme="dark"] .m-calendar-event.hol-row { --src: #f87171; }
   :root[data-theme="dark"] .m-calendar-event.hol-row .m-calendar-time, :root[data-theme="dark"] .m-calendar-event.hol-row .m-calendar-event-copy small { color: #fca5a5; }
 }
+
+/* #206 Calendars sheet (mockup s4 phone): no sideways scroll, one 18 px rhythm, sources and invites as full rows, "Event types" folds */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .cal-rail.m-open { overflow-x: hidden; gap: 14px; }
+  .cal-rail.m-open .cal-rail-strip { gap: 18px; overflow-x: hidden; }
+  .cal-rail.m-open .cal-rail-strip > * { min-width: 0; max-width: 100%; }
+  .cal-rail.m-open .cal-sources { flex-direction: column; flex-wrap: nowrap; gap: 2px; }
+  .cal-rail.m-open .cal-source { border: 0; background: transparent; border-radius: 9px; padding: 6px 8px; min-height: 44px; white-space: normal; }
+  .cal-rail.m-open .cal-source-icon, .cal-rail.m-open .cal-source-count { display: inline-flex; }
+  .cal-rail.m-open .cal-source-name { overflow: hidden; }
+  .cal-rail.m-open .cal-invites { display: grid; gap: 6px; }
+  .cal-rail.m-open .cal-invite { width: 100%; max-width: none; }
+  .cal-rail.m-open .cal-others-head { display: flex; order: 0; margin: 0 0 8px; }
+  .cal-rail.m-open .cal-others-head > span { display: block; }
+  .cal-rail.m-open .cal-src-head { margin: 0 0 8px; }
+  .cal-rail.m-open .cal-src-head:has(.cal-src-toggle[aria-expanded="false"]) { margin-bottom: 0; }
+  .cal-rail.m-open .cal-src-toggle { min-height: 36px; }
+  .cal-rail.m-open .cal-lg-row { min-height: 44px; }
+}

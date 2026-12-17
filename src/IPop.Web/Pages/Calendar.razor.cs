@@ -25,7 +25,7 @@ public partial class Calendar
     public record FeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
         string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null,
-        bool IsHoliday = false)
+        bool IsHoliday = false, EventTypeTag? Type = null)
     {
         /// Timed items are shown in local time; all-day items are calendar dates (stored as UTC midnight).
         public DateTime Start => AllDay ? StartAt.Date : StartAt.ToLocalTime();
@@ -37,7 +37,7 @@ public partial class Calendar
         string OwnerName, bool CanEdit, List<Person> Attendees, string Visibility = "busy",
         string? OwnerNik = null, string? CreatedBy = null, string? SentBy = null, string? UpdatedBy = null, string? DelegateLevel = null,
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
-        ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null);
+        ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null, Guid? CustomTypeId = null, EventTypeTag? Type = null);
     /// Booked in iDesk (Zoom or an ICT visit): read-only here; Url manages it there. People by name only.
     /// Label: "MDaemon · Calendar" for connected calendars (#110), null for iDesk.
     public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy, string? Label = null, bool IsFree = false);
@@ -105,7 +105,7 @@ public partial class Calendar
         if (DateTime.TryParseExact(DateQuery, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) anchor = d.Date;
         miniMonth = new(anchor.Year, anchor.Month, 1);
         await LoadPrefsAsync();
-        await Task.WhenAll(LoadSharingAsync(), LoadManagedAsync(), LoadIntroAsync(), LoadPersonAsync(), LoadConnectedAsync());
+        await Task.WhenAll(LoadSharingAsync(), LoadManagedAsync(), LoadIntroAsync(), LoadPersonAsync(), LoadConnectedAsync(), LoadEventTypesAsync());
         if (PLinks.Nik(ManageQuery) is { } mq && managed.FirstOrDefault(m => m.Nik == mq) is { } mc) managing = mc;
         await LoadAsync();
         // Now line and "Awaiting reply" drift with the clock; refresh every minute.

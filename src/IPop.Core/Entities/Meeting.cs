@@ -145,10 +145,14 @@ public class CalendarEvent
     public Guid? ExternalAccountId { get; set; }
     /// The account's calendar the mirror came from, e.g. "Calendar", "Tasks", "Personal".
     public string? ExternalCalendarName { get; set; }
+    /// Admin → Event types (#206): Cuti, Sakit, Dinas luar, WFH or a custom type; null = a plain event. Set null when the
+    /// type is removed.
+    public Guid? CustomTypeId { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public User Owner { get; set; } = default!;
     public Meeting? Meeting { get; set; }
+    public CalendarEventType? CustomType { get; set; }
 }
 
 /// Systems whose bookings iPop mirrors onto calendars.

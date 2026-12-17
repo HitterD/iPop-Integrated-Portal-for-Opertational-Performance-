@@ -109,12 +109,15 @@ public static class CalendarKinds
         return !sameDay || e - startLocal > TimeSpan.FromMinutes(IPop.Application.MeetingRooms.RoomBookingRules.MaxMinutes);
     }
 
-    /// Meeting items (mine or invited; not someone else's busy block) get the kind colour; others keep their source colour.
+    /// Meeting items (mine or invited; not someone else's busy block) get the kind colour; an Admin event type (Cuti, #206) its
+    /// own colour, mine or a colleague's; others keep their source colour.
     public static string ItemClass(IPop.Web.Pages.Calendar.FeedItem i) =>
-        IsKindItem(i) ? "mk-ev " + MeetingKinds.CssClass(i.MeetingKind, i.RoomKey) : "";
+        i.Type is { } t ? "mk-ev et-ev " + IPop.Web.Components.Calendar.CalendarEventTypeUi.Css(t.Slug)
+        : IsKindItem(i) ? "mk-ev " + MeetingKinds.CssClass(i.MeetingKind, i.RoomKey) : "";
 
-    /// The kind icon for meeting items, else null (the page's source icon).
-    public static string? ItemIcon(IPop.Web.Pages.Calendar.FeedItem i) => IsKindItem(i) ? MeetingKinds.Icon(i.MeetingKind) : null;
+    /// The type's or kind's icon (palm tree for Cuti), else null (the page's source icon).
+    public static string? ItemIcon(IPop.Web.Pages.Calendar.FeedItem i) =>
+        i.Type?.Icon ?? (IsKindItem(i) ? MeetingKinds.Icon(i.MeetingKind) : null);
 
     /// The room name under a room meeting's title on the week grid.
     public static string? RoomLine(IPop.Web.Pages.Calendar.FeedItem i) =>

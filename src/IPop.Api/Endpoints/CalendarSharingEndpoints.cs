@@ -1,5 +1,7 @@
+using IPop.Application.Calendar;
 using IPop.Application.Notifications;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -215,22 +217,36 @@ public static class CalendarSharingEndpoints
 
     /// One block on someone else's calendar. Title/Location are null unless the viewer may see them
     /// (Public and not hidden, or the viewer is invited). Tentative = an invite they haven't answered.
+    /// Type: the Admin event type (#206) when the viewer may see it — the title is visible, or the type shows its label to
+    /// colleagues (Cuti) and the event is not Private; null otherwise (a grey Busy block).
     public record PersonBusyItem(string Nik, string Id, DateTime StartAt, DateTime EndAt, bool AllDay, bool Tentative,
-        string Visibility, string? Title, string? Location, Guid? MeetingId);
+        string Visibility, string? Title, string? Location, Guid? MeetingId, EventTypeTag? Type = null);
+
+    /// ShowLabel: the type's ShowLabelToColleagues.
+    internal sealed record BlockType(EventTypeTag Tag, bool ShowLabel);
 
     internal sealed record Block(Guid OwnerId, string Id, DateTime StartAt, DateTime EndAt, bool AllDay, bool Tentative,
-        string Visibility, string Title, string? Location, Guid? EventId, Guid? MeetingId);
+        string Visibility, string Title, string? Location, Guid? EventId, Guid? MeetingId, BlockType? Type = null)
+    {
+        /// The type the viewer may see: always with the title, else only a label-to-colleagues type on a non-Private event.
+        public EventTypeTag? TagFor(bool titleShown) =>
+            Type is { } t && (titleShown || (t.ShowLabel && Visibility != CalendarVisibility.Private)) ? t.Tag : null;
+    }
 
     /// What counts as busy: personal events, plus meetings the person organizes or answered accept/maybe;
     /// unanswered invites are tentative. Declined/cancelled meetings, tasks, mail and news never show, nor do
     /// "Show as Free" events (CalendarEvent.IsFree, e.g. a connected Google holiday calendar): those stay on the
     /// owner's own calendar only, so Find a time, Free now, Preview and person overlays never see them as busy.
+    /// The same goes for an Admin event type that does not count as busy (WFH, #206).
     internal static async Task<List<Block>> LoadBlocksAsync(IPopDbContext db, IReadOnlyCollection<Guid> ownerIds, DateTime from, DateTime to, CancellationToken ct)
     {
-        var blocks = await db.CalendarEvents.AsNoTracking()
-            .Where(e => ownerIds.Contains(e.OwnerId) && e.MeetingId == null && !e.IsFree && e.StartAt < to && e.EndAt > from)
-            .Select(e => new Block(e.OwnerId, "event:" + e.Id, e.StartAt, e.EndAt, e.AllDay, false, e.Visibility, e.Title, e.Location, e.Id, null))
+        var rows = await db.CalendarEvents.AsNoTracking()
+            .Where(e => ownerIds.Contains(e.OwnerId) && e.MeetingId == null && !e.IsFree && e.StartAt < to && e.EndAt > from
+                && (e.CustomTypeId == null || e.CustomType!.CountsAsBusy))
+            .Select(e => new { e.OwnerId, e.Id, e.StartAt, e.EndAt, e.AllDay, e.Visibility, e.Title, e.Location, e.CustomType })
             .ToListAsync(ct);
+        var blocks = rows.Select(e => new Block(e.OwnerId, "event:" + e.Id, e.StartAt, e.EndAt, e.AllDay, false, e.Visibility, e.Title, e.Location, e.Id, null,
+            e.CustomType is { } t ? new BlockType(CalendarFeedService.TagOf(t)!, t.ShowLabelToColleagues) : null)).ToList();
         var meetings = await db.MeetingAttendees.AsNoTracking()
             .Where(a => ownerIds.Contains(a.UserId) && a.RsvpStatus != "decline"
                 && a.Meeting.Status != MeetingStatus.Cancelled && a.Meeting.StartAt < to && a.Meeting.EndAt > from)
@@ -265,15 +281,15 @@ public static class CalendarSharingEndpoints
                 var invited = b.MeetingId is { } mid && invitedTo.Contains(mid);
                 var (visibility, title, _) = CalendarAccess.Shown(b.Visibility, levels.GetValueOrDefault(b.OwnerId), invited, b.OwnerId == viewerId);
                 return new PersonBusyItem(nikOf[b.OwnerId], b.Id, b.StartAt, b.EndAt, b.AllDay, b.Tentative, visibility,
-                    title ? b.Title : null, title ? b.Location : null, invited ? b.MeetingId : null);
+                    title ? b.Title : null, title ? b.Location : null, invited ? b.MeetingId : null, b.TagFor(title));
             })
             .OrderBy(b => b.StartAt).ThenBy(b => b.Nik).ToList();
     }
 
     /// My calendar as someone at <paramref name="level"/> sees it (null = everyone: busy times only).
-    /// YourTitle is mine; TheySee is null when they only get a Busy block.
+    /// YourTitle is mine; TheySee is null when they only get a Busy block, the type's name when it shows its label (Cuti, #206).
     public record PreviewItem(string Id, DateTime StartAt, DateTime EndAt, bool AllDay, bool Tentative, string Visibility,
-        string YourTitle, string? TheySee);
+        string YourTitle, string? TheySee, EventTypeTag? Type = null);
 
     public static async Task<List<PreviewItem>> BuildPreviewAsync(IPopDbContext db, Guid ownerId, string? level,
         DateTime from, DateTime to, CancellationToken ct)
@@ -283,7 +299,8 @@ public static class CalendarSharingEndpoints
             .Select(b =>
             {
                 var (visibility, title, _) = CalendarAccess.Shown(b.Visibility, level, invited: false, self: false);
-                return new PreviewItem(b.Id, b.StartAt, b.EndAt, b.AllDay, b.Tentative, visibility, b.Title, title ? b.Title : null);
+                var tag = b.TagFor(title);
+                return new PreviewItem(b.Id, b.StartAt, b.EndAt, b.AllDay, b.Tentative, visibility, b.Title, title ? b.Title : tag?.Name, tag);
             })
             .OrderBy(i => i.StartAt).ToList();
     }
@@ -293,8 +310,10 @@ public static class CalendarSharingEndpoints
     /// Access = my level (null = busy times only); Following = in my Calendars list. NowBusyUntil / NextBusyAt
     /// feed the "Free now · busy 14:00" line on person cards.
     /// Id lets the page keep a reload-safe address without the NIK (/calendar/person/{id}).
+    /// Leave: "On leave today · back Mon 21 Dec" (#206), only from a type shown to colleagues and never from a Private event.
     public record PersonDto(string Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default);
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeaveDto? Leave = null);
+    public record PersonLeaveDto(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
 
     /// <paramref name="key"/> is a NIK or a user id (links in notifications use the id, keeping NIKs out of URLs).
     public static async Task<PersonDto?> LoadPersonAsync(IPopDbContext db, Guid viewerId, string key, CancellationToken ct)
@@ -312,7 +331,10 @@ public static class CalendarSharingEndpoints
             .Where(b => !b.AllDay && b.EndAt > now).OrderBy(b => b.StartAt).ToList();
         var current = timed.Where(b => b.StartAt <= now).Select(b => (DateTime?)b.EndAt).DefaultIfEmpty().Max();
         var next = timed.Where(b => b.StartAt > now).Select(b => (DateTime?)b.StartAt).FirstOrDefault();
-        return new PersonDto(u.Nik, u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id);
+        var leave = (await CalendarLeaveLookup.ComputeAsync(db, [u.Id], now, ct)).GetValueOrDefault(u.Id);
+        var leaveDto = leave is { OnLeave: true, ShowLabel: true, From: { } lf, Until: { } lu, BackOn: { } lb }
+            ? new PersonLeaveDto(leave.TypeName!, leave.Icon!, leave.Color!, lf, lu, lb) : null;
+        return new PersonDto(u.Nik, u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id, leaveDto);
     }
 
     public enum AskResult { Sent, AlreadyAsked, NotFound, Self }
@@ -345,7 +367,8 @@ public static class CalendarSharingEndpoints
 
     // ── Find a time ──
 
-    public record FreeBusyBlock(DateTime StartAt, DateTime EndAt, bool Tentative);
+    /// Type: a busy Admin event type the viewer may see (Cuti, #206) — the lane shows its band and name.
+    public record FreeBusyBlock(DateTime StartAt, DateTime EndAt, bool Tentative, EventTypeTag? Type = null);
     public record FreeBusyLane(string Nik, string Name, IReadOnlyList<FreeBusyBlock> Blocks);
     public record FreeBusyDto(IReadOnlyList<FreeBusyLane> Lanes, IReadOnlyList<DateTime> Suggestions);
 
@@ -355,11 +378,18 @@ public static class CalendarSharingEndpoints
         var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.IsActive).Select(u => new { u.Id, u.Nik, u.Name }).ToListAsync(ct);
         var blocks = (await LoadBlocksAsync(db, users.Select(u => u.Id).ToList(), from, to, ct))
             .Where(b => ignoreMeetingId is null || b.MeetingId != ignoreMeetingId).ToList();
+        // A plain all-day event never blocks; an all-day event of a busy Admin type (Cuti, Sakit, Dinas luar) blocks its whole
+        // days in the viewer's zone (#206).
+        var counted = blocks.Where(b => !b.AllDay || b.Type is not null)
+            .Select(b => b.AllDay ? b with { StartAt = LocalDayUtc(b.StartAt, tz), EndAt = LocalDayUtc(b.EndAt, tz) } : b).ToList();
+        var levels = await CalendarAccess.LevelsAsync(db, viewerId, users.Select(u => u.Id).Where(id => id != viewerId).ToList(), ct);
+        EventTypeTag? TagOf(Block b) => b.OwnerId == viewerId ? b.Type?.Tag
+            : b.TagFor(CalendarAccess.Shown(b.Visibility, levels.GetValueOrDefault(b.OwnerId), invited: false, self: false).Title);
         var lanes = users.OrderBy(u => u.Id == viewerId ? 0 : 1).ThenBy(u => u.Name)
-            .Select(u => new FreeBusyLane(u.Nik, u.Name, blocks.Where(b => b.OwnerId == u.Id && !b.AllDay)
-                .Select(b => new FreeBusyBlock(b.StartAt, b.EndAt, b.Tentative)).OrderBy(b => b.StartAt).ToList()))
+            .Select(u => new FreeBusyLane(u.Nik, u.Name, counted.Where(b => b.OwnerId == u.Id)
+                .Select(b => new FreeBusyBlock(b.StartAt, b.EndAt, b.Tentative, TagOf(b))).OrderBy(b => b.StartAt).ToList()))
             .ToList();
-        var busy = blocks.Where(b => !b.AllDay).Select(b => (b.StartAt, b.EndAt)).ToList();
+        var busy = counted.Select(b => (b.StartAt, b.EndAt)).ToList();
         // National and company days off block the whole local day: an all-sites one always, a one-site one when someone checked works there.
         // Cuti bersama and hidden holidays never block (some plants work through cuti bersama).
         var sites = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.IsActive && u.SiteId != null).Select(u => u.SiteId).Distinct().ToListAsync(ct);
@@ -375,6 +405,10 @@ public static class CalendarSharingEndpoints
         }
         return new FreeBusyDto(lanes, SuggestSlots(busy, from, to, minutes, tz, nowUtc));
     }
+
+    /// An all-day date (stored as UTC midnight) as the start of that day in <paramref name="tz"/>.
+    private static DateTime LocalDayUtc(DateTime date, TimeZoneInfo tz) =>
+        DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified), tz), DateTimeKind.Utc);
 
     /// Start times free for everyone (tentative counts as busy): weekdays, 08:00–17:00 in the viewer's
     /// time zone, on the half hour, spread an hour apart, at most <paramref name="max"/>.

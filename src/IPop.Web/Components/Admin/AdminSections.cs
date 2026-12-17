@@ -18,6 +18,7 @@ public static class AdminSections
         new("Communication", "mail", "Mail", "Official subject tags such as [KPI] and [SIGN]", "tag", "blue", null),
         new("Communication", "announcements", "Announcements", "Launch videos that pop up after login", "clapperboard", "orange", null),
         new("Communication", "calendar", "Holidays", "National and company holidays on everyone's calendar", "party-popper", "red", null),
+        new("Communication", "calendar-types", "Event types", "Custom calendar event types like Cuti, Sakit, WFH", "tags", "orange", null),
         new("Integrations", "hris", "HRIS sync", "Employee data from HRIS", "refresh-cw", "violet", null),
         new("Integrations", "notifier", "iPop Notifier", "Released versions and PCs per version", "bell-ring", "blue", null),
         new("Integrations", "email", "Email", "The mailbox iPop sends password resets from", "mail", "blue", null),

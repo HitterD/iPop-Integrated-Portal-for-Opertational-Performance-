@@ -9,7 +9,9 @@ namespace IPop.Web.Pages;
 public partial class Calendar
 {
     public record PersonInfo(string Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default);
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null);
+    /// "On leave today · back Mon 21 Dec" (#206): a type shown to colleagues (Cuti) covers their today.
+    public record PersonLeave(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
     public record Follower(string Nik, string Name, string? Department);
 
     [Microsoft.AspNetCore.Components.Parameter] public string? PersonNik { get; set; }
@@ -85,11 +87,16 @@ public partial class Calendar
 
     internal string? FreeLine(PersonInfo p)
     {
+        if (p.Leave is { } leave) return LeaveLine(leave);
         var now = DateTime.UtcNow;
         if (p.NowBusyUntil is { } until && until > now) return $"Busy until {until.ToLocalTime():HH:mm}";
         if (p.NextBusyAt is { } next) return $"Free now · busy {next.ToLocalTime():HH:mm}";
         return "Free for the rest of today";
     }
+
+    /// "On leave today · back Mon 21 Dec" (the leave type's own name when it is not Cuti: "Cuti today · back …").
+    internal static string LeaveLine(PersonLeave l) =>
+        $"{(l.Name == "Cuti" ? "On leave" : l.Name)} today · back {l.BackOn.ToDateTime(TimeOnly.MinValue):ddd d MMM}";
 
     // ── Settings sheet ──
 

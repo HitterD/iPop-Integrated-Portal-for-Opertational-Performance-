@@ -1,0 +1,182 @@
+@* Admin → Event types (#206, mockup calendar-custom-types-rail s1): add and manage Cuti, Sakit, Dinas luar, WFH and custom types.
+   Add/Edit form (name, one of 9 Lucide icons, colour, Count as busy, and for leave types Auto all-day, Show label to colleagues,
+   Set Chat status to On leave) above the list. Built-in types can be changed and disabled, never removed; a type still used by an
+   event can't be removed either (the API answers 409 and the toast says to disable it). The same component runs on phones. *@
+@using System.Net.Http.Json
+@using IPop.Web.Components.Calendar
+@inject AuthState Auth
+@inject ToastService Toasts
+@inject ConfirmService Confirm
+@inject IJSRuntime JS
+
+<div class="adm-et">
+<p class="adm-summary">
+    @if (types is null) { <span class="skel-inline"></span> }
+    else
+    {
+        <span>@AdminHumanize.Plural(types.Count, "event type")</span>
+        <span>@types.Count(t => t.CountsAsBusy) count as Busy</span>
+        <span>@types.Count(t => !t.CountsAsBusy) shown as Free</span>
+        @if (types.Any(t => !t.IsEnabled)) { <span>@types.Count(t => !t.IsEnabled) disabled</span> }
+    }
+</p>
+
+@if (!formOpen)
+{
+    <button type="button" class="adm-btn primary adm-et-add" @onclick="OpenNew"><i data-lucide="plus"></i> Add event type</button>
+}
+else
+{
+    <div class="adm-card adm-et-card">
+        <div class="adm-card-head"><span class="adm-card-title">@(editing is null ? "Add event type" : $"Edit {editing.Name}")</span><span class="adm-cell-sub">Shows up in New event, the Calendar rail and colleagues' calendars</span></div>
+        <div class="et-form">
+            <div class="et-col">
+                <div><label class="et-lab" for="et-name">Name</label><input id="et-name" class="et-input" maxlength="60" placeholder="e.g. Training" @bind="name" @bind:event="oninput" /></div>
+                <div><span class="et-lab">Icon <small>· same icons as the rest of iPop</small></span>
+                    <div class="et-icons" role="radiogroup" aria-label="Icon">
+                        @foreach (var ic in CalendarEventTypeUi.Icons)
+                        {
+                            var i = ic;
+                            <button type="button" role="radio" class="et-ic @(icon == i ? "on" : "")" aria-label="@i" aria-checked="@(icon == i ? "true" : "false")" @onclick="() => icon = i"><i data-lucide="@i"></i></button>
+                        }
+                    </div></div>
+                <div><span class="et-lab">Colour</span>
+                    <div class="et-sws" role="radiogroup" aria-label="Colour">
+                        @foreach (var (hex, label) in CalendarEventTypeUi.Palette)
+                        {
+                            var h = hex;
+                            <button type="button" role="radio" class="et-swc @(color == h ? "on" : "")" style="@Vars(h)" aria-label="@label" aria-checked="@(color == h ? "true" : "false")" @onclick="() => color = h">@if (color == h) { <i data-lucide="check"></i> }</button>
+                        }
+                    </div></div>
+            </div>
+            <div class="et-col">
+                <div><span class="et-lab">Preview <small>· how it looks in New event and the calendar</small></span>
+                    <div class="et-prev" style="@Vars(color)"><span class="mk-kt" aria-hidden="true"><i data-lucide="@icon"></i></span><span class="t"><b>@(string.IsNullOrWhiteSpace(name) ? "Name" : name.Trim())</b><small>@((autoAllDay ? "All day · " : "") + (busy ? "Busy" : "Free"))</small></span></div></div>
+                <div class="et-group">
+                    <div class="et-row"><i data-lucide="calendar-clock"></i><span class="et-t"><b>Count as busy</b><small>Counts as Busy in Find a time and availability</small></span><button type="button" role="switch" aria-label="Count as busy" aria-checked="@(busy ? "true" : "false")" class="cs-switch @(busy ? "on" : "")" @onclick="() => busy = !busy"></button></div>
+                </div>
+                <div class="et-gh">For leave and permission types</div>
+                <div class="et-group">
+                    <div class="et-row"><i data-lucide="sun"></i><span class="et-t"><b>Auto all-day</b><small>New events of this type start as All day</small></span><button type="button" role="switch" aria-label="Auto all-day" aria-checked="@(autoAllDay ? "true" : "false")" class="cs-switch @(autoAllDay ? "on" : "")" @onclick="() => autoAllDay = !autoAllDay"></button></div>
+                    <div class="et-row"><i data-lucide="eye"></i><span class="et-t"><b>Show label to colleagues</b><small>Instead of a grey “Busy” block they see the name (never for Private events)</small></span><button type="button" role="switch" aria-label="Show label to colleagues" aria-checked="@(showLabel ? "true" : "false")" class="cs-switch @(showLabel ? "on" : "")" @onclick="() => showLabel = !showLabel"></button></div>
+                    <div class="et-row"><i data-lucide="message-circle"></i><span class="et-t"><b>Set Chat status to On leave</b><small>Colleagues see “On leave · back …” in Chat</small></span><button type="button" role="switch" aria-label="Set Chat status to On leave" aria-checked="@(chatLeave ? "true" : "false")" class="cs-switch @(chatLeave ? "on" : "")" @onclick="() => chatLeave = !chatLeave"></button></div>
+                </div>
+            </div>
+        </div>
+        <div class="et-foot"><span class="et-hint">Name, icon and colour are required. Everything else can be changed later.</span>
+            <button type="button" class="adm-btn ghost" @onclick="CloseForm">Cancel</button>
+            <button type="button" class="adm-btn primary" disabled="@(saving || string.IsNullOrWhiteSpace(name))" @onclick="SaveAsync"><i data-lucide="@(editing is null ? "plus" : "check")"></i> @(editing is null ? "Add event type" : "Save")</button></div>
+    </div>
+}
+
+<div class="adm-card adm-et-card">
+    <div class="adm-card-head"><span class="adm-card-title">Event types</span><span class="et-count">@(types?.Count ?? 0)</span></div>
+    @if (types is null) { <div class="adm-empty">Loading…</div> }
+    else if (types.Count == 0) { <div class="adm-empty">No event types yet.</div> }
+    else
+    {
+        <div class="adm-grid-head et-grid"><span>Type</span><span>Availability</span><span>Colleagues see</span><span>Chat status</span><span></span></div>
+        @foreach (var t in types)
+        {
+            var tt = t;
+            <div class="adm-grid-row et-grid @(tt.IsEnabled ? "" : "off")" @key="tt.Id">
+                <span class="et-name" style="@Vars(tt.Color)"><span class="mk-kt" aria-hidden="true"><i data-lucide="@tt.Icon"></i></span><span><b>@tt.Name</b><small>@Sub(tt)</small></span></span>
+                <span>@if (tt.CountsAsBusy) { <span class="et-pill"><i class="sw busy"></i>Counts as Busy</span> } else { <span class="et-pill free">Shown as Free</span> }</span>
+                <span>@if (tt.ShowLabelToColleagues) { <span class="et-quote">@tt.Name</span> } else if (tt.CountsAsBusy) { <span class="et-quote">Busy<small>Label hidden</small></span> } else { <span class="et-quote">Free</span> }</span>
+                <span>@if (tt.SetChatOnLeave) { <span class="et-pill leave" style="@Vars(tt.Color)"><i data-lucide="@tt.Icon"></i>On leave</span> } else { <span class="et-dash">—</span> }</span>
+                <span class="et-acts">
+                    <button type="button" class="et-btn" aria-label="Edit @tt.Name" @onclick="() => OpenEdit(tt)"><i data-lucide="pencil"></i> Edit</button>
+                    @if (tt.IsEnabled) { <button type="button" class="et-btn danger" aria-label="Disable @tt.Name" @onclick='() => ToggleAsync(tt, "disable")'><i data-lucide="eye-off"></i> Disable</button> }
+                    else { <button type="button" class="et-btn" aria-label="Enable @tt.Name" @onclick='() => ToggleAsync(tt, "enable")'><i data-lucide="eye"></i> Enable</button> }
+                    @if (!tt.IsBuiltIn) { <button type="button" class="et-btn danger" aria-label="Remove @tt.Name" title="Remove" @onclick="() => RemoveAsync(tt)"><i data-lucide="trash-2"></i></button> }
+                </span>
+            </div>
+        }
+        <div class="et-note"><i data-lucide="info"></i><span>Disabled types disappear from New event; events already created keep their type. Built-in types can be disabled but not removed.</span></div>
+    }
+</div>
+</div>
+
+@code {
+    private List<EventTypeDto>? types;
+    private bool formOpen, saving;
+    private EventTypeDto? editing;
+    private string name = "", icon = "calendar", color = "#6a45d6";
+    private bool busy = true, autoAllDay, showLabel, chatLeave;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    private async Task LoadAsync() => types = await Auth.GetAsync<List<EventTypeDto>>("/api/admin/calendar/event-types/") ?? [];
+
+    /// "--a:…;--b:#e8590c" for an inline swatch, preview or row (the colour is validated before it is used).
+    private static string Vars(string hex) => CalendarEventTypeUi.IsColor(hex) ? $"--a:color-mix(in srgb,{hex} 55%,#fff);--b:{hex}" : "";
+
+    private static string Sub(EventTypeDto t) =>
+        string.Join(" · ", new[] { t.IsBuiltIn ? "Built-in" : "Custom", t.AutoAllDay ? "All day" : null, t.IsEnabled ? null : "Disabled",
+            t.EventCount is > 0 and var n ? AdminHumanize.Plural(n, "event") : null }.Where(x => x is not null));
+
+    private void OpenNew()
+    {
+        editing = null; formOpen = true;
+        name = ""; icon = "calendar"; color = "#6a45d6"; busy = true; autoAllDay = false; showLabel = false; chatLeave = false;
+    }
+
+    private void OpenEdit(EventTypeDto t)
+    {
+        editing = t; formOpen = true;
+        name = t.Name; icon = t.Icon; color = t.Color; busy = t.CountsAsBusy; autoAllDay = t.AutoAllDay; showLabel = t.ShowLabelToColleagues; chatLeave = t.SetChatOnLeave;
+    }
+
+    private void CloseForm() { formOpen = false; editing = null; }
+
+    private async Task SaveAsync()
+    {
+        if (saving || string.IsNullOrWhiteSpace(name)) return;
+        saving = true;
+        try
+        {
+            var body = new { name = name.Trim(), icon, color, countsAsBusy = busy, autoAllDay, showLabelToColleagues = showLabel, setChatOnLeave = chatLeave };
+            using var res = editing is { } e
+                ? await Auth.SendAsync(HttpMethod.Put, $"/api/admin/calendar/event-types/{e.Id}", body)
+                : await Auth.SendAsync(HttpMethod.Post, "/api/admin/calendar/event-types/", body);
+            if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
+            types = await res.Content.ReadFromJsonAsync<List<EventTypeDto>>() ?? types;
+            Toasts.Show(editing is null ? $"{name.Trim()} added. It shows up in New event now." : $"{name.Trim()} saved.", ToastKind.Success);
+            CloseForm();
+        }
+        finally { saving = false; }
+    }
+
+    private async Task ToggleAsync(EventTypeDto t, string verb)
+    {
+        using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/admin/calendar/event-types/{t.Id}/{verb}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
+        types = await res.Content.ReadFromJsonAsync<List<EventTypeDto>>() ?? types;
+        Toasts.Show(verb == "disable" ? $"{t.Name} is disabled. Events already made keep it." : $"{t.Name} is back in New event.", ToastKind.Success);
+    }
+
+    private async Task RemoveAsync(EventTypeDto t)
+    {
+        if (!await Confirm.AskAsync($"Remove {t.Name}?", "It disappears from New event and the Calendar rail.", "Remove", danger: true)) return;
+        using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/admin/calendar/event-types/{t.Id}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
+        types = await res.Content.ReadFromJsonAsync<List<EventTypeDto>>() ?? types;
+        Toasts.Show($"{t.Name} removed.", ToastKind.Success);
+    }
+
+    private static async Task<string> ErrorAsync(HttpResponseMessage res)
+    {
+        try
+        {
+            var b = await res.Content.ReadFromJsonAsync<Dictionary<string, object>>();
+            if (b?.GetValueOrDefault("message")?.ToString() is { Length: > 0 } m) return m;
+        }
+        catch { }
+        return $"Request failed ({(int)res.StatusCode}).";
+    }
+}
