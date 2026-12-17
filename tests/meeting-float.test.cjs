@@ -69,3 +69,47 @@ test('a saved state is validated before use', () => {
   assert.deepEqual(F.validState({ peek: 'x', y: 0.5 }), { corner: 'br' });
   assert.deepEqual(F.validState({ peek: 'l', y: NaN }), { corner: 'br' });
 });
+
+// An open dialog, drawer or sheet must cover the window (review PR #89): every one listed here either carries
+// aria-modal="true" (matched generically) or its backdrop/root class is named in the z-index rule.
+const fs = require('node:fs');
+const path = require('node:path');
+const web = p => fs.readFileSync(path.join(__dirname, '../src/IPop.Web', p), 'utf8');
+const rule = (() => {
+  const css = web('wwwroot/css/v6/meeting-float.css');
+  const m = css.match(/body:has\(([\s\S]*?)\)\s*\.mx-float\s*\{\s*z-index:\s*60;/);
+  assert.ok(m, 'the drop-under rule exists');
+  return m[1];
+})();
+
+test('the drop-under rule matches generic modals and never the hidden meeting view', () => {
+  assert.match(rule, /\[aria-modal="true"\]/);
+  assert.match(rule, /dialog\[open\]/);
+  assert.match(rule, /:not\(\.mr-meet, \.mr-meet \*\)/);
+});
+
+for (const [file, cls] of [
+  ['Pages/Calendar.razor', 'cal-drawer'],
+  ['Components/CalendarSettingsSheet.razor', 'cs-sheet'],
+  ['Components/HubUi/HubViewer.razor', 'hb-viewer'],
+  ['Components/HubUi/HubDialog.razor', 'hb-scrim'],
+  ['Components/HubUi/HubNewTopic.razor', 'hb-scrim'],
+  ['Components/AddressBookDialog.razor', 'ab-backdrop'],
+  ['Components/ConfirmHost.razor', 'confirm-backdrop'],
+  ['Components/Phone/BottomSheet.razor', 'ph-scrim'],
+  ['Components/Mail/MailComposer.razor', 'outlook-composer'],
+  ['Components/Modal.razor', 'modal-card'],
+]) {
+  test(`${cls} (${file}) covers the floating window`, () => {
+    const src = web(file);
+    assert.ok(src.includes(cls), `${file} still renders .${cls}`);
+    const generic = /aria-modal="true"/.test(src);
+    const named = new RegExp(`\\.${cls}\\b`).test(rule);
+    assert.ok(generic || named, `${cls}: needs aria-modal="true" or a named entry in meeting-float.css`);
+  });
+}
+
+test('the open mail composer counts, the minimized one does not', () => {
+  assert.match(rule, /\.outlook-composer:not\(\.minimized\)/);
+  assert.match(web('Components/Mail/MailComposer.razor'), /ComposerDockState\.Minimized => "minimized"/);
+});

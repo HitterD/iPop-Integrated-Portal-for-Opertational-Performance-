@@ -71,7 +71,7 @@ public class MeetingFloatWindowTests
         Assert.Equal("Leave meeting", cut.Find(".mx-float .fb.leave").GetAttribute("aria-label"));
         Assert.Equal(2, cut.FindAll(".mx-float video.mxf-v").Count);
 
-        Assert.NotEmpty(ctx.JSInterop.Invocations["ipopMeetingFloat.attach"]);
+        Assert.False((bool)Assert.Single(ctx.JSInterop.Invocations["ipopMeetingFloat.attach"]).Arguments[1]!);   // not minimized by the user: no focus move
         var show = ctx.JSInterop.Invocations["ipopMeetingFloat.show"].Last();
         Assert.Equal("rina", show.Arguments[0]);
         Assert.Null(show.Arguments[1]);
@@ -89,10 +89,11 @@ public class MeetingFloatWindowTests
         var mic = cut.Find(".mx-float .mxf-mic");
         Assert.Contains("off", mic.ClassName);
         Assert.Equal("Unmute", mic.GetAttribute("aria-label"));
-        Assert.Equal("true", mic.GetAttribute("aria-pressed"));
+        Assert.Null(mic.GetAttribute("aria-pressed"));            // the label carries the state
         var cam = cut.Find(".mx-float .mxf-cam");
         Assert.DoesNotContain("off", cam.ClassName);
         Assert.Equal("Start video", cam.GetAttribute("aria-label"));
+        Assert.Null(cam.GetAttribute("aria-pressed"));
         Assert.NotNull(cut.Find(".mx-float .rec"));
         Assert.Contains("has-v", cut.Find(".mx-float .fv").ClassName);
         Assert.Empty(cut.FindAll(".mx-float .fav"));
@@ -140,5 +141,29 @@ public class MeetingFloatWindowTests
         Assert.False(state.Minimized);
         Assert.Empty(cut.FindAll(".mx-float"));
         Assert.DoesNotContain("mr-hidden", cut.Find(".mr-meet").ClassName);
+    }
+
+    [Fact]
+    public void Focus_moves_to_back_to_meeting_only_when_the_user_minimized()
+    {
+        using var ctx = MeetingRoomOverlayTests.Context(out var state);
+        state.SetForTest(new("kalosi", "Kalosi", "hall-kalosi", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-minimize").Click();
+        Assert.True((bool)Assert.Single(ctx.JSInterop.Invocations["ipopMeetingFloat.attach"]).Arguments[1]!);
+    }
+
+    [Fact]
+    public void A_browser_script_error_does_not_break_the_window()
+    {
+        using var ctx = MeetingRoomOverlayTests.Context(out var state);
+        ctx.JSInterop.SetupVoid("ipopMeetingFloat.attach", _ => true).SetException(new Microsoft.JSInterop.JSException("ipopMeetingFloat is not defined"));
+        state.SetForTest(new("kalosi", "Kalosi", "hall-kalosi", "wss://x", "t", true, "me"));
+        state.OnRoomPeople([Me(), Rina()]);
+        state.Minimized = true;
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        Assert.Contains("Rina W.", cut.Find(".mx-float .who").TextContent);
+        cut.Find(".mx-float .fx").Click();
+        Assert.False(state.Minimized);
     }
 }

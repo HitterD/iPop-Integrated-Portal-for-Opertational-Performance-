@@ -177,7 +177,7 @@
     </div>
     @if (Rooms.Minimized)
     {
-        <MeetingFloatWindow OnRestore="Restore" OnLeave="LeaveAsync" />
+        <MeetingFloatWindow OnRestore="Restore" OnLeave="LeaveAsync" FocusOnOpen="minimizedByUser" />
     }
 }
 
@@ -580,8 +580,9 @@
         old.Dispose();
     }
 
-    private void Minimize() { menuOpen = emojiOpen = audioOpen = false; Rooms.Minimized = true; }
-    private void Restore() => Rooms.Minimized = false;
+    private void Minimize() { menuOpen = emojiOpen = audioOpen = false; minimizedByUser = true; Rooms.Minimized = true; }
+    private void Restore() { minimizedByUser = false; Rooms.Minimized = false; }
+    private bool minimizedByUser;
 
     private async Task LeaveAsync()
     {

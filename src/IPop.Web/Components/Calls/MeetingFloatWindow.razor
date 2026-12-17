@@ -38,11 +38,12 @@
         </div>
         <div class="fbar">
             <div class="fmeta"><b>@room.Name</b><span>@MeetingRoomOverlay.Clock(DateTime.UtcNow - Rooms.JoinedAt) · @Rooms.People.Count in room</span></div>
-            <button type="button" class="fb mxf-mic @(Rooms.MicOn ? "" : "off")" aria-pressed="@(Rooms.MicOn ? "false" : "true")"
+            @* The label names the action and changes with the state, so no aria-pressed (it would contradict it). *@
+            <button type="button" class="fb mxf-mic @(Rooms.MicOn ? "" : "off")"
                     aria-label="@(Rooms.MicOn ? "Mute" : "Unmute")" title="@(Rooms.MicOn ? "Mute" : "Unmute")" @onclick="Rooms.ToggleMicAsync">
                 <i data-lucide="@(Rooms.MicOn ? "mic" : "mic-off")"></i>
             </button>
-            <button type="button" class="fb mxf-cam" aria-pressed="@(Rooms.CamOn ? "true" : "false")" disabled="@(!Rooms.VideoAllowed)"
+            <button type="button" class="fb mxf-cam" disabled="@(!Rooms.VideoAllowed)"
                     aria-label="@(Rooms.CamOn ? "Stop video" : "Start video")" title="@(Rooms.VideoAllowed ? (Rooms.CamOn ? "Stop video" : "Start video") : "An admin turned video off for this room")"
                     @onclick="Rooms.ToggleCameraAsync">
                 <i data-lucide="@(Rooms.CamOn ? "video" : "video-off")"></i>
@@ -60,6 +61,8 @@
     [Parameter] public EventCallback OnRestore { get; set; }
     /// The dock's Leave (stops a PC recording first).
     [Parameter] public EventCallback OnLeave { get; set; }
+    /// True when the user pressed Minimize: focus then moves to "Back to meeting". Never steal focus otherwise.
+    [Parameter] public bool FocusOnOpen { get; set; }
 
     private ElementReference box;
     private MeetingFloat.Target? target;
@@ -91,7 +94,7 @@
         if (Rooms.Room is null) return;
         try
         {
-            if (!attached) { attached = true; await JS.InvokeVoidAsync("ipopMeetingFloat.attach", box); }
+            if (!attached) { attached = true; await JS.InvokeVoidAsync("ipopMeetingFloat.attach", box, FocusOnOpen); }
             var key = target is null ? "" : $"{target.Person.Identity}|{target.Source}";
             if (key != shown)
             {
@@ -101,6 +104,7 @@
         }
         catch (JSDisconnectedException) { }
         catch (TaskCanceledException) { }
+        catch (JSException) { }          // script not loaded yet / stale cache: the window still works without drag or video
     }
 
     public async ValueTask DisposeAsync()
@@ -112,5 +116,6 @@
         catch (JSDisconnectedException) { }
         catch (TaskCanceledException) { }
         catch (InvalidOperationException) { }
+        catch (JSException) { }
     }
 }

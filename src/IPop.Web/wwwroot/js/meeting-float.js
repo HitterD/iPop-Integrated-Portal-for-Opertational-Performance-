@@ -85,6 +85,7 @@
   const THRESHOLD = 5;
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let el = null, probe = null, state = null, cleanup = [], suppressClick = false, video = null;
+  let endDrag = null;       // releases the window listeners of a drag in progress
 
   const load = () => { try { return validState(JSON.parse(localStorage.getItem(KEY))); } catch { return validState(null); } };
   const save = s => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } };
@@ -135,10 +136,16 @@
 
   function onDown(e) {
     if (e.button !== 0 || e.target.closest(IGNORE)) return;
+    const node = el;
     const start = { left: el.offsetLeft, top: el.offsetTop }, sx = e.clientX, sy = e.clientY;
     const wasPeek = !!state.peek;
     let dragging = false, b = null, w = 0, h = 0, last = null;
+    const release = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (endDrag === release) endDrag = null;
+    };
     const move = ev => {
+      if (el !== node) { release(); return; }        // the window went away mid-drag (left the meeting)
       if (!dragging) {
         if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < THRESHOLD) return;
         dragging = true;
@@ -156,12 +163,13 @@
       zones(b, w, h, last.peek ? 'peek-' + last.peek : last.corner);
     };
     const up = () => {
-      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-      if (!dragging) return;
+      release();
+      if (!dragging || el !== node) return;
       delete el.dataset.drag; unzone();
       suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
       const s = last || state; save(s); apply(s, true);
     };
+    endDrag?.(); endDrag = release;
     addEventListener('pointermove', move, { passive: false }); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
 
@@ -185,7 +193,8 @@
   let resizeTimer = 0;
   const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => apply(state, false), 60); };
 
-  function attach(node) {
+  /// focus: true when the user pressed Minimize (keyboard users land on "Back to meeting"); never steal focus otherwise.
+  function attach(node, focus) {
     detach();
     el = node; if (!el) return;
     probe = document.createElement('div'); probe.className = 'mxf-probe'; probe.setAttribute('aria-hidden', 'true');
@@ -198,10 +207,11 @@
     cleanup = [() => removeEventListener('resize', onResize), () => screen.orientation?.removeEventListener?.('change', onResize)];
     apply(load(), false);
     requestAnimationFrame(() => apply(state, false));   // fonts/layout settled: measure again
-    el.querySelector(state.peek ? '.pk' : '.fx')?.focus({ preventScroll: true });
+    if (focus) el.querySelector(state.peek ? '.pk' : '.fx')?.focus({ preventScroll: true });
   }
 
   function detach() {
+    endDrag?.(); endDrag = null;
     cleanup.forEach(f => f()); cleanup = []; unzone();
     probe?.remove(); probe = null;
     clearVideo();
