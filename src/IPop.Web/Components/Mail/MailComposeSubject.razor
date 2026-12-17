@@ -1,0 +1,38 @@
+@using IPop.Application.Mail
+@using IPop.Web.Services
+@*
+    Subject row of the New Message window: picked tag chips + the plain subject + the Tag picker, then the "Sent as" line
+    that shows exactly what readers will get. The subject text stays plain; MailComposer writes the [TAG] prefix.
+*@
+<div class="recipient-row subject-row mc-subj">
+    <span class="recipient-label">Subject:</span>
+    <div class="mc-subj-in">
+        @foreach (var t in Tags)
+        {
+            var tag = t;
+            <span class="mtag lg" style="--c:@tag.Color">@tag.Name<button type="button" class="mc-subj-x" title="Remove tag" aria-label="@($"Remove tag {tag.Name}")" @onclick="() => OnToggleTag.InvokeAsync(tag)"><i data-lucide="x"></i></button></span>
+        }
+        <input type="text" class="subject-input" aria-label="Subject" value="@Subject" @oninput="e => SubjectChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
+    </div>
+    @if (Importance == "high") { <span class="mc-badge high" title="High importance"><i data-lucide="flag"></i> High</span> }
+    else if (Importance == "low") { <span class="mc-badge" title="Low importance"><i data-lucide="arrow-down"></i> Low</span> }
+    <MailTagPicker @ref="picker" Official="Official" Mine="Mine" Selected="Tags" OnToggle="OnToggleTag" />
+</div>
+@if (Tags.Count > 0)
+{
+    <div class="mc-sent" aria-live="polite">Sent as: “@MailSubjectPrefix.Build(Tags, Subject)”</div>
+}
+<MailTagRow Official="Official" Mine="Mine" Selected="Tags" OnToggle="OnToggleTag" />
+
+@code {
+    [Parameter] public string Subject { get; set; } = "";
+    [Parameter] public EventCallback<string> SubjectChanged { get; set; }
+    [Parameter] public IReadOnlyList<MailTagDto> Tags { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Official { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Mine { get; set; } = [];
+    [Parameter] public EventCallback<MailTagDto> OnToggleTag { get; set; }
+    [Parameter] public string Importance { get; set; } = "normal";
+
+    private MailTagPicker? picker;
+    public bool CloseMenu() => picker?.CloseMenu() == true;
+}

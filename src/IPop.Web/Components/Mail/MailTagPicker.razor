@@ -1,0 +1,65 @@
+@using IPop.Application.Mail
+@inject IJSRuntime JS
+@*
+    Tag picker of the New Message window (mockup docs/mockups/mail-compose-window.html): a "Tag" button with a popover on
+    the desktop, a tap-to-toggle row of chips on the phone. Official tags (set by Admin) first, then the person's own.
+    The tags are the PR1 ones (MailTagService); picking one only adds it to the subject prefix, nothing is stored on the mail.
+*@
+<button type="button" @ref="btn" class="mc-tagbtn @(Selected.Count > 0 ? "on" : "")" aria-haspopup="true" aria-expanded="@(open ? "true" : "false")" title="Add a tag to the subject" @onclick="() => open = !open">
+    <i data-lucide="hash"></i>Tag<i data-lucide="chevron-down" class="mc-caret"></i>
+</button>
+@if (open)
+{
+    <div class="mrte-pop-scrim" @onclick="() => open = false"></div>
+    <div class="mc-tagpop pending" @ref="pop" role="dialog" aria-label="Choose tags">
+        @if (Official.Count > 0)
+        {
+            <div class="mc-tagpop-h"><i data-lucide="lock"></i>Official tags · set by Admin</div>
+            @foreach (var t in Official) { @Row(t) }
+        }
+        <div class="mc-tagpop-h"><i data-lucide="user"></i>My tags</div>
+        @foreach (var t in Mine) { @Row(t) }
+        @if (Mine.Count == 0) { <div class="mc-tagpop-empty">You have no personal tags yet.</div> }
+        <button type="button" class="mc-tagpop-ft" @onclick="OpenManage"><i data-lucide="plus"></i>New personal tag…<span>adds “[@(Selected.Count > 0 ? Selected[0].Name : "TAG")] ” in front of the subject</span></button>
+    </div>
+}
+@if (manage) { <MailMyTagsDialog OnClose="CloseManage" /> }
+
+@code {
+    [Parameter] public IReadOnlyList<MailTagDto> Official { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Mine { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Selected { get; set; } = [];
+    [Parameter] public EventCallback<MailTagDto> OnToggle { get; set; }
+
+    private bool open, manage, placed;
+    private ElementReference btn, pop;
+
+    /// The popover is position:fixed (the subject row scrolls and clips); mail-window.js puts it under the button.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!open) { placed = false; return; }
+        if (placed) return;
+        placed = true;
+        try { await JS.InvokeVoidAsync("ipopMailWindow.placeBelow", btn, pop); } catch (JSException) { }
+        await JS.InvokeVoidAsync("ipop.icons");
+    }
+
+    /// Escape closes the popover first; true when it was open.
+    public bool CloseMenu()
+    {
+        if (!open) return false;
+        open = false;
+        StateHasChanged();
+        return true;
+    }
+
+    private RenderFragment Row(MailTagDto t) => @<button type="button" class="mc-tagpop-it @(Has(t) ? "on" : "")" role="menuitemcheckbox" aria-checked="@(Has(t) ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(t)">
+        <span class="mtag lg" style="--c:@t.Color">@t.Name</span>
+        <small>@(t.IsOfficial ? t.Description : null)</small>
+        @if (Has(t)) { <i data-lucide="check" class="mc-check"></i> }
+    </button>;
+
+    private bool Has(MailTagDto t) => Selected.Any(s => s.Id == t.Id);
+    private void OpenManage() { open = false; manage = true; }
+    private Task CloseManage() { manage = false; return Task.CompletedTask; }
+}

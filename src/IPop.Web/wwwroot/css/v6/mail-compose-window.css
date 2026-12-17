@@ -1,0 +1,150 @@
+/* Mail: New Message window (mockup docs/mockups/mail-compose-window.html): people chips with photo + department,
+   tag picker + "Sent as", "Draft saved" pill, visible Schedule send, attach drop zone / phone tiles, resizable window.
+   Loaded after mail-editor.css and mail-tags.css; classes are prefixed mc- and mcw- only. */
+
+/* ---------- window size (remembered per device by js/mail-window.js) ---------- */
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
+  .outlook-composer.mc-sheet.docked {
+    width: min(var(--mcw-w, 880px), calc(100vw - 48px));
+    height: min(var(--mcw-h, 640px), calc(100vh - 96px));
+  }
+}
+.outlook-composer.mcw-resizing { transition: none; user-select: none; }
+.outlook-composer.mcw-resizing * { pointer-events: none; }
+.outlook-composer.mcw-resizing .mcw-rsz-wrap, .outlook-composer.mcw-resizing .mcw-rsz-wrap * { pointer-events: auto; }
+.mcw-rsz-wrap { position: absolute; left: -9px; top: -9px; width: 26px; height: 26px; z-index: 6; }
+.mcw-rsz {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; cursor: nwse-resize; touch-action: none;
+  color: var(--ink-2); background: var(--surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .25), 0 0 0 .5px var(--mc-hair, rgba(60, 60, 67, .16));
+  opacity: 0; transition: opacity .15s;
+}
+.mc-sheet:hover .mcw-rsz, .mcw-rsz:focus-visible, .mcw-resizing .mcw-rsz { opacity: 1; }
+.mcw-rsz svg { transform: scaleX(-1) scaleY(-1); }
+.mcw-rsz:focus-visible { outline: 3px solid rgba(10, 132, 255, .55); outline-offset: 2px; }
+.mcw-badge {
+  position: absolute; left: 0; bottom: calc(100% + 8px); display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px 0 10px;
+  border-radius: 9px; background: #1d1d1f; color: #fff; font-size: 11.5px; font-weight: 600; white-space: nowrap; box-shadow: 0 6px 16px rgba(0, 0, 0, .25);
+}
+.mcw-badge[hidden] { display: none; }
+.mcw-badge .lucide, .mcw-badge svg { width: 13px; height: 13px; }
+.mcw-reset { border: 0; background: none; color: #8cc3f0; font: inherit; font-weight: 650; padding: 0 4px; cursor: pointer; }
+.mcw-reset:hover { text-decoration: underline; }
+.mcw-reset:focus-visible { outline: 2px solid #8cc3f0; outline-offset: 1px; border-radius: 4px; }
+
+/* ---------- "Draft saved · 14:32" ---------- */
+.mc-saved {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px; border-radius: 12px; flex: none;
+  background: color-mix(in srgb, var(--accent, #2e9e5b) 12%, transparent); color: var(--accent-ink, #278a4f); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.mc-saved .lucide, .mc-saved svg { width: 13px; height: 13px; stroke-width: 2.4; }
+.mc-saved.failed { background: color-mix(in srgb, var(--danger, #e5372b) 12%, transparent); color: var(--danger, #c4301f); }
+.mc-saved.saving { background: var(--mc-fill, rgba(118, 118, 128, .09)); color: var(--ink-3); }
+.mc-sheet .composer-head .mc-saved { margin-right: 2px; }
+
+/* ---------- people chips: photo, name, department ---------- */
+.mc-sheet .chip.mc-pc {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 4px; max-width: 100%; border-radius: 15px;
+  background: var(--mc-fill, rgba(118, 118, 128, .07)); box-shadow: inset 0 0 0 .5px var(--mc-hair, rgba(60, 60, 67, .16)); color: var(--ink); font-size: 13px;
+  min-width: 0; overflow: hidden;
+}
+.mc-pc b { flex: 0 1 auto; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 5ch; }
+.mc-pc small { flex: 0 100 auto; min-width: 0; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.mc-pc .pav { flex: none; }
+.mc-sheet .mc-pc .chip-x { width: 20px; height: 20px; flex: none; border-radius: 10px; display: grid; place-items: center; color: var(--ink-3); opacity: 1; }
+.mc-sheet .mc-pc .chip-x .lucide, .mc-sheet .mc-pc .chip-x svg { width: 12px; height: 12px; }
+.mc-sheet .mc-pc .chip-x:hover { background: var(--mc-fill-2, rgba(118, 118, 128, .14)); color: var(--ink); }
+.mpo-same { margin-left: 4px; padding: 0 5px; border-radius: 5px; font-size: 10.5px; font-weight: 700; line-height: 16px; vertical-align: 1px; color: #b36b00; background: rgba(255, 159, 10, .16); }
+.member-picker-opt { gap: 10px; }
+.member-picker-opt .pav { flex: none; }
+
+/* ---------- subject row: tag chips + Tag picker, "Sent as" ---------- */
+.mc-subj-in { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mc-subj-in .mtag { gap: 3px; }
+.mc-subj-x { width: 14px; height: 14px; margin-left: 2px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; opacity: .7; }
+.mc-subj-x:hover { opacity: 1; background: color-mix(in srgb, currentColor 16%, transparent); }
+.mc-subj-x .lucide, .mc-subj-x svg { width: 10px; height: 10px; }
+.mc-subj-in .subject-input { flex: 1; min-width: 80px; }
+.mc-tagbtn {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 0; border-radius: 8px; flex: none; background: none;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--mc-hair, rgba(60, 60, 67, .16)); cursor: pointer;
+}
+.mc-tagbtn:hover, .mc-tagbtn[aria-expanded="true"] { background: var(--mc-fill, rgba(118, 118, 128, .09)); }
+.mc-tagbtn.on { color: var(--accent-ink, #278a4f); }
+.mc-tagbtn .lucide, .mc-tagbtn svg { width: 14px; height: 14px; }
+.mc-tagbtn .mc-caret { width: 12px; height: 12px; opacity: .6; }
+.mc-sent { padding: 1px 0 6px 66px; font-size: 11.5px; color: var(--ink-3); border-bottom: .5px solid var(--mc-hair, rgba(60, 60, 67, .16)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-tagpop {
+  position: fixed; left: 0; top: 0; z-index: 140; width: 340px; max-width: calc(100vw - 16px); max-height: min(420px, 60vh); overflow-y: auto; padding-top: 2px;
+  background: var(--surface); border-radius: 14px; box-shadow: 0 24px 60px -18px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .08); font-size: 13px;
+}
+.mc-tagpop-h { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3); }
+.mc-tagpop-h .lucide, .mc-tagpop-h svg { width: 12px; height: 12px; }
+.mc-tagpop-it { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 14px; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
+.mc-tagpop-it:hover, .mc-tagpop-it:focus-visible { background: var(--mc-fill, rgba(118, 118, 128, .07)); outline: none; }
+.mc-tagpop-it small { flex: 1; min-width: 0; font-size: 12px; color: var(--ink-3); }
+.mc-tagpop-it .mc-check { margin-left: auto; width: 15px; height: 15px; color: var(--accent, #2e9e5b); flex: none; }
+.mc-tagpop-empty { padding: 4px 14px 8px; font-size: 12px; color: var(--ink-3); }
+.mc-tagpop-ft { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; padding: 8px 14px; border: 0; border-top: 1px solid var(--line-soft, rgba(60, 60, 67, .12)); background: var(--mc-fill, rgba(118, 118, 128, .06)); font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; text-align: left; }
+.mc-tagpop-ft span { font-weight: 400; color: var(--ink-3); font-size: 11.5px; }
+.mc-tagpop-ft .lucide, .mc-tagpop-ft svg { width: 13px; height: 13px; }
+.mc-tagpop.pending { visibility: hidden; }
+/* The subject row is sticky (its own stacking context): while the popover is open it must sit above the editor. */
+.mc-sheet .recipients-block > .subject-row:has(.mc-tagpop) { z-index: 60; }
+.mc-tagq { display: none; }
+
+/* ---------- attachments: chips + dashed drop zone (desktop) / tiles (phone) ---------- */
+.mc-attw { flex: none; max-height: 190px; overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 8px; }
+.mc-dz {
+  display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 16px; border-radius: 12px; border: 1.5px dashed var(--ink-4, #aeaeb2);
+  color: var(--ink-3); font-size: 12.5px; background: var(--mc-fill, rgba(118, 118, 128, .07)); transition: background .15s, border-color .15s;
+}
+.mc-dz-ic { width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--surface); color: var(--accent, #2e9e5b); box-shadow: 0 0 0 .5px var(--mc-hair, rgba(60, 60, 67, .16)); }
+.mc-dz-ic .lucide, .mc-dz-ic svg { width: 19px; height: 19px; }
+.mc-dz-tx { min-width: 0; }
+.mc-dz-tx b { display: block; color: var(--ink); font-size: 13px; font-weight: 600; }
+.mc-dz-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent-ink, #278a4f); cursor: pointer; }
+.mc-dz-link:hover { text-decoration: underline; }
+.mc-dz > small { margin-left: auto; font-size: 11.5px; text-align: right; flex: none; }
+.mc-dz .on { display: none; }
+.outlook-composer.drag-over .mc-dz { border-color: var(--accent, #2e9e5b); background: color-mix(in srgb, var(--accent, #2e9e5b) 12%, transparent); }
+.outlook-composer.drag-over .mc-dz .on { display: block; }
+.outlook-composer.drag-over .mc-dz .off { display: none; }
+/* The window shows its own cue; the generic full-window overlay would hide the drop zone. */
+.outlook-composer .mi-drop-ov { display: none !important; }
+.mc-tiles { display: none; }
+
+/* ---------- footer: visible Schedule send ---------- */
+.mc-sched { position: relative; display: inline-flex; }
+.mc-sheet .composer-foot .mc-sched-btn { height: 34px; padding: 0 12px; font-weight: 600; box-shadow: inset 0 0 0 1px var(--mc-hair, rgba(60, 60, 67, .16)); }
+.mc-sheet .composer-foot .mc-sched-btn:hover { box-shadow: inset 0 0 0 1px var(--mc-hair, rgba(60, 60, 67, .16)); }
+.mc-sched-menu { left: 0; right: auto; width: 290px; padding: 0; }
+.mc-sched-h { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3); }
+.mc-sched-h .lucide, .mc-sched-h svg { width: 12px; height: 12px; }
+.mc-sched-ft { padding: 8px 14px; font-size: 11.5px; color: var(--ink-3); border-top: 1px solid var(--line-soft, rgba(60, 60, 67, .12)); background: var(--mc-fill, rgba(118, 118, 128, .06)); }
+
+/* ---------- phone: full screen stays; tap-to-add tags, attach tiles, draft pill under the title ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .mcw-rsz-wrap { display: none; }
+  .mc-tagbtn, .mc-sent, .mc-dz, .mc-sched { display: none; }
+  .mc-tagq { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--sep, rgba(60, 60, 67, .14)); overflow-x: auto; scrollbar-width: none; flex: none; }
+  .mc-tagq > span { font-size: 12px; color: var(--ink-3); margin-right: 2px; white-space: nowrap; }
+  .mc-tagq .mtag { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 8px; cursor: pointer; }
+  .mc-subj-in .mtag { height: 22px; }
+  .mc-attw { max-height: none; padding: 0 12px 6px; }
+  .mc-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 6px 0 4px; }
+  .mc-tiles button {
+    height: 62px; border: 0; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink-2);
+    background: var(--mc-fill, rgba(118, 118, 128, .07)); box-shadow: inset 0 0 0 .5px var(--mc-hair, rgba(60, 60, 67, .16)); cursor: pointer;
+  }
+  .mc-tiles .lucide, .mc-tiles svg { width: 20px; height: 20px; color: var(--accent, #2e9e5b); }
+  .m-mail-compose-act { display: flex; align-items: center; }
+  .m-mail-compose-ttl { flex: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.15; }
+  .m-mail-compose-ttl .mc-saved { height: auto; padding: 0; background: none; font-size: 11px; }
+  .m-mail-compose-ttl .mc-saved .lucide, .m-mail-compose-ttl .mc-saved svg { width: 12px; height: 12px; }
+  .mc-sheet .chip.mc-pc { height: 32px; max-width: 100%; }
+  /* Chips now carry a department: the people column takes the row, the address book / Cc / Bcc buttons drop below it. */
+  .mc-sheet .recipient-row > .recipient-input-wrap { flex: 1 1 calc(100% - 80px); }
+  .mc-sheet .recipient-row > .mc-book { margin-left: auto; }
+  .mc-pc small { max-width: 38vw; }
+}
+@media (prefers-reduced-motion: reduce) { .mcw-rsz, .mc-dz { transition: none; } }

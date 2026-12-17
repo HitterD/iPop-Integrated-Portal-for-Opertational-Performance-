@@ -100,6 +100,30 @@ window.ipopMailAttach = (() => {
       delete el._ipopMailPaste;
     },
     pastedFiles,
+    // New Message window: while files are dragged over it the drop zone says "Release to attach N files".
+    // (The drop itself is ipop.mailBindDropZone on the same element; this only fills in the number.)
+    bindDropCount(el) {
+      if (typeof el === "string") el = document.querySelector(el);
+      if (!el || el._ipopDropCount) return;
+      const set = n => { const t = el.querySelector(".mc-dz-n"); if (t) t.textContent = n > 1 ? n + " files" : n === 1 ? "1 file" : "files"; };
+      const onOver = e => { if (hasFiles(e)) set((e.dataTransfer.items || []).length); };
+      const reset = () => set(0);
+      el.addEventListener("dragenter", onOver, true);
+      el.addEventListener("dragover", onOver, true);
+      el.addEventListener("drop", reset, true);
+      window.addEventListener("dragend", reset);
+      el._ipopDropCount = { onOver, reset };
+    },
+    unbindDropCount(el) {
+      if (typeof el === "string") el = document.querySelector(el);
+      if (!el || !el._ipopDropCount) return;
+      const h = el._ipopDropCount;
+      el.removeEventListener("dragenter", h.onOver, true);
+      el.removeEventListener("dragover", h.onOver, true);
+      el.removeEventListener("drop", h.reset, true);
+      window.removeEventListener("dragend", h.reset);
+      delete el._ipopDropCount;
+    },
     // A screenshot pasted into the full editor lands inline; this floating choice lets the person make it an attachment.
     pasteChoice(img, file, changed) {
       document.querySelectorAll(".mail-paste-choice").forEach(e => e.remove());

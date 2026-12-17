@@ -82,7 +82,7 @@ public record MailReader(string Name, string Nik, DateTime? ReadAt);
 public record MailGroupSummary(Guid Id, string Kind, string Name, int Count);
 public record ReplyAllInfo(IReadOnlyList<MailRecipient> People, IReadOnlyList<RecipientGroupCount> Groups);
 public record MailGroupList(IReadOnlyList<MailGroupSummary> Shared, IReadOnlyList<MailGroupSummary> Personal);
-public record MailGroupMember(string Nik, string Name, string? Department, string? Site, bool IsActive);
+public record MailGroupMember(string Nik, string Name, string? Department, string? Site, bool IsActive, Guid? UserId = null);
 public record MailGroupDetail(Guid Id, string Kind, string Name, int Count, IReadOnlyList<MailGroupMember> Members);
 public record SaveMailGroup(string? Name, IReadOnlyList<string>? Niks);
 

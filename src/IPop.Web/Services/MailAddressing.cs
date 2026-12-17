@@ -46,7 +46,7 @@ public static class MailAddressing
         var me = myNik ?? "";
         bool IsMe(string nik) => nik.Equals(me, StringComparison.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { me };
-        MemberSearchRow Row(string nik, string name) => new(nik, name, null, null);
+        MemberSearchRow Row(string nik, string name, Guid? id) => new(nik, name, null, null, id);
         IEnumerable<MailRecipient> Of(string type) => d.Recipients.Where(r => r.RecipientType == type && !IsMe(r.Nik));
 
         var to = new List<MemberSearchRow>();
@@ -58,9 +58,9 @@ public static class MailAddressing
             var toPeople = Of("to").ToList();
             // Sent only as Cc: those are the people the mail went to.
             var primary = toPeople.Count > 0 ? toPeople : Of("cc").ToList();
-            foreach (var r in primary) if (seen.Add(r.Nik)) to.Add(Row(r.Nik, r.Name));
+            foreach (var r in primary) if (seen.Add(r.Nik)) to.Add(Row(r.Nik, r.Name, r.UserId));
             if (all && toPeople.Count > 0)
-                foreach (var r in Of("cc")) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name));
+                foreach (var r in Of("cc")) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name, r.UserId));
             // The detail lists at most 50 people and summarises group members by their group, so a
             // reply-all of a big or group mail can't reach everyone: say so instead of silently dropping them.
             var missing = d.RecipientGroups.Count > 0 || d.RecipientTotal > d.Recipients.Count(r => r.RecipientType != "from");
@@ -71,7 +71,7 @@ public static class MailAddressing
             return new ReplyPlan(to, cc, to.Count == 0 ? "This mail has no other recipients to reply to." : null);
         }
 
-        if (d.SenderIsActive && seen.Add(d.SenderNik)) to.Add(Row(d.SenderNik, d.SenderName));
+        if (d.SenderIsActive && seen.Add(d.SenderNik)) to.Add(Row(d.SenderNik, d.SenderName, d.SenderId));
         else if (!d.SenderIsActive)
         {
             seen.Add(d.SenderNik);
@@ -80,7 +80,7 @@ public static class MailAddressing
         // Reply all: the sender is the To; everyone else on the mail is Cc (my own address is already left out).
         if (all && d.CanReplyAll)
         {
-            foreach (var r in Of("to").Concat(Of("cc"))) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name));
+            foreach (var r in Of("to").Concat(Of("cc"))) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name, r.UserId));
         }
         return new ReplyPlan(to, cc, notice);
     }

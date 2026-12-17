@@ -142,6 +142,11 @@ public static class DirectoryEndpoints
             Results.Ok(await GetPresenceCountsCore(db, ct, leave))
         ).RequireAuthorization().RequirePermission("directory.read");
 
+        // Mail composer: department / site / email / photo for people it holds by key only (a draft or a reply brings names).
+        app.MapPost("/api/directory/member-lookup", async (DirectoryPeople.MemberLookupRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            Results.Ok(await DirectoryPeople.LookupMembersCore(req.Niks, req.UserIds, http.User.IsInRole("Admin"), db, ct))
+        ).RequireAuthorization().RequirePermission("directory.read");
+
         // Division search: which divisions contain a name/NIK match, with per-division match
         // counts. Same ILIKE-escaping as /employees and /member-search. Npgsql-only ILike;
         // see SearchDivisionsCore for why this path is untestable on the SQLite TestDb seam.

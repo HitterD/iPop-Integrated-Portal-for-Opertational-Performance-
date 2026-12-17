@@ -32,7 +32,7 @@ public record OrgNodeMemberDto(string Nik, string Name, string? Position, string
 /// Mirrors the API's member-search rows. Email and Site tell two people with the same name apart
 /// (office rule: no NIK or position for normal users).
 public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
-    string? Email = null, string? Site = null)
+    string? Email = null, string? Site = null, string? PhotoId = null)
 {
     public string Initials =>
         string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)

@@ -13,7 +13,11 @@ namespace IPop.Api.Endpoints;
 public static class DirectoryPeople
 {
     public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
-        string? Email = null, string? Site = null);
+        string? Email = null, string? Site = null, string? PhotoId = null);
+
+    /// Mail composer lookup: people by user id (preferred) and/or NIK. Together at most MemberLookupMax.
+    public record MemberLookupRequest(string[]? Niks, Guid[]? UserIds = null);
+    public const int MemberLookupMax = 200;
 
     public record Relations(DirectoryEmployee? Manager, List<DirectoryEmployee> Reports);
 
@@ -116,7 +120,23 @@ public static class DirectoryPeople
     internal static IQueryable<MemberSearchRow> ProjectMembers(IQueryable<Core.Entities.User> users, bool admin) =>
         users.OrderBy(u => u.Name).Take(8).Select(u => new MemberSearchRow(u.Nik, u.Name, admin ? u.Position : null,
             u.Department != null ? u.Department.Name : null, u.Id, u.Email,
-            u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null)));
+            u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null),
+            u.PhotoPath));
+
+    /// POST /api/directory/member-lookup: department / site / email / photo for people a form holds by key only (a Mail draft, a
+    /// reply). Office rule (NIK and position are admin-only): a normal user can look people up by user id only, and the rows
+    /// come back with an empty Nik and no position; only an admin may look up by NIK and gets both.
+    internal static async Task<MemberSearchRow[]> LookupMembersCore(string[]? niks, Guid[]? userIds, bool admin, IPopDbContext db, CancellationToken ct)
+    {
+        var ids = (userIds ?? []).Distinct().Take(MemberLookupMax).ToArray();
+        var wanted = !admin ? [] : (niks ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().Take(MemberLookupMax - ids.Length).ToArray();
+        if (wanted.Length + ids.Length == 0) return [];
+        return await db.Users.AsNoTracking().Where(u => u.IsActive && (ids.Contains(u.Id) || wanted.Contains(u.Nik)))
+            .Select(u => new MemberSearchRow(admin ? u.Nik : "", u.Name, admin ? u.Position : null,
+                u.Department != null ? u.Department.Name : null, u.Id, u.Email,
+                u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null),
+                u.PhotoPath)).ToArrayAsync(ct);
+    }
 
     /// GET /api/photos: which people have a photo. Default (legacy, #96) = NIK and user id keys in one map;
     /// byId = user id keys only, no NIK.

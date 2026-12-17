@@ -162,7 +162,7 @@
                     @if (picked.Count > 0) { <button type="button" class="ab-link muted" @onclick="ClearPicked">Clear selection</button> }
                     @if (!loading && rows.Count > 0)
                     {
-                        var addable = rows.Count(r => !existing.Contains(r.Nik) && !picked.ContainsKey(r.Nik));
+                        var addable = rows.Count(r => !Has(r) && !picked.ContainsKey(r.Nik));
                         <button type="button" class="ab-link ab-all" disabled="@(addable == 0)" @onclick="SelectAllAsync">Select all (@addable)</button>
                     }
                 </div>
@@ -172,11 +172,11 @@
                         <p class="ab-empty">No one matches.</p>
                     }
                     <Virtualize Items="rows" ItemSize="48" Context="r">
-                        @{ var already = existing.Contains(r.Nik); var on = already || picked.ContainsKey(r.Nik); }
+                        @{ var already = Has(r); var on = already || picked.ContainsKey(r.Nik); }
                         <label class="ab-row @(already ? "already" : "")" role="option" aria-selected="@(on ? "true" : "false")">
                             <input type="checkbox" checked="@on" disabled="@already" @onchange="() => Toggle(r)" />
                             <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="30" Decorative="true" />
-                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.Department)</small></span>
+                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.PlacementLabel)</small></span>
                         </label>
                     </Virtualize>
                 </div>
@@ -270,6 +270,8 @@
     private string msQuery = "";
     private List<MemberSearchRow> rows = [];
     private HashSet<string> existing = new(StringComparer.OrdinalIgnoreCase);
+    /// Already chosen by the caller: its list may name people by NIK (Calendar) or by user id (Mail).
+    private bool Has(MemberSearchRow r) => existing.Contains(r.Nik) || (r.UserId is { } id && existing.Contains(id.ToString()));
     private HashSet<Guid> existingGroups = [];
     // Insertion order = the order chips are added in.
     private readonly Dictionary<string, MemberSearchRow> picked = new(StringComparer.OrdinalIgnoreCase);
@@ -366,10 +368,10 @@
             + $"&siteCode={Uri.EscapeDataString(string.Join(',', siteCodes))}";
         var page = await Auth.GetAsync<DirectoryPageDto>(url, cts.Token);
         if (cts.IsCancellationRequested) return;
-        var me = Auth.Me?.Nik;
-        rows = (page?.Items ?? []).Where(e => e.Nik != me)
-            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position,
-                string.Join(" · ", new[] { e.Department, e.Site }.Where(x => !string.IsNullOrWhiteSpace(x))))).ToList();
+        var meNik = Auth.Me?.Nik;
+        var meId = Auth.Me?.UserId;
+        rows = (page?.Items ?? []).Where(e => e.UserId is { } id && meId is { } mine ? id != mine : e.Nik != meNik)
+            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Email, e.Site, e.PhotoPath)).ToList();
         loading = false;
         StateHasChanged();
     }
@@ -463,7 +465,7 @@
 
     private async Task SelectAllAsync()
     {
-        var add = rows.Where(r => !existing.Contains(r.Nik) && !picked.ContainsKey(r.Nik)).ToList();
+        var add = rows.Where(r => !Has(r) && !picked.ContainsKey(r.Nik)).ToList();
         if (maxPeople is { } max) add = add.Take(Math.Max(0, max - picked.Count)).ToList();
         if (add.Count > 20)
         {
@@ -533,7 +535,7 @@
         if (detail is null) { Toasts.Show("That group no longer exists.", ToastKind.Error); await LoadGroupsAsync(); return; }
         picked.Clear();
         foreach (var m in detail.Members.Where(m => m.IsActive))
-            picked[m.Nik] = new MemberSearchRow(m.Nik, m.Name, null, m.Department);
+            picked[m.Nik] = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
         editingGroup = g;
         groupName = g.Name;
         tab = "people";

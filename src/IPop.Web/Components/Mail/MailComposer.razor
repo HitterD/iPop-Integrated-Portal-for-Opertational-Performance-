@@ -19,12 +19,16 @@
     @* Escape (anywhere, not only with focus inside) goes through OverlayStack; Mail owns the phone Back entry. *@
     @if (dockState != ComposerDockState.Minimized) { <OverlayHook OnClose="EscapeSheet" History="false" /> }
     <div class="outlook-composer mc-sheet @GetStateClass()" role="dialog" aria-label="@(IsForward ? "Forward message" : "New message")" @ref="dropZoneRef">
+        @if (dockState == ComposerDockState.Docked && !Phone.IsPhone) { <MailWindowResize /> }
         @if (Phone.IsPhone && dockState != ComposerDockState.Minimized)
         {
             <nav class="m-mail-compose-nav" aria-label="Compose">
                 <button type="button" aria-label="Cancel" @onclick="Close">Cancel</button>
-                <b>@(IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New mail")</b>
-                <button type="button" aria-label="Send" disabled="@(sending || uploading)" @onclick="SendNow"><i data-lucide="send"></i></button>
+                <span class="m-mail-compose-ttl"><b>@(IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New mail")</b><MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" Failed="draftFailed" /></span>
+                <span class="m-mail-compose-act">
+                    <button type="button" aria-label="Schedule send" disabled="@(sending || uploading)" @onclick="OpenCustomSchedule"><i data-lucide="calendar-clock"></i></button>
+                    <button type="button" aria-label="Send" disabled="@(sending || uploading)" @onclick="SendNow"><i data-lucide="send"></i></button>
+                </span>
             </nav>
         }
         @* Header: title echo, message options, window buttons *@
@@ -33,6 +37,7 @@
                 <i data-lucide="@(IsForward ? "forward" : "mail")"></i>
                 <span class="title-text">@(dockState == ComposerDockState.Minimized ? $"Draft: {HeaderTitle}" : HeaderTitle)</span>
             </span>
+            @if (dockState != ComposerDockState.Minimized && !Phone.IsPhone) { <MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" Failed="draftFailed" /> }
             @if (dockState != ComposerDockState.Minimized)
             {
                 <div class="mc-opts" @onclick:stopPropagation>
@@ -144,9 +149,6 @@
         }
 
         <div class="composer-body-wrap">
-            <div class="composer-drop-hint">
-                <i data-lucide="upload-cloud"></i> Drop files here to attach
-            </div>
             <div class="recipients-block">
                 <div class="recipient-row">
                     <span class="recipient-label">To:</span>
@@ -176,12 +178,8 @@
                     </div>
                     @GroupPeek("Bcc")
                 }
-                <div class="recipient-row subject-row">
-                    <span class="recipient-label">Subject:</span>
-                    <input type="text" class="subject-input" aria-label="Subject" @bind="subject" @bind:event="oninput" @bind:after="OnContentChanged" />
-                    @if (importance == "high") { <span class="mc-badge high" title="High importance"><i data-lucide="flag"></i> High</span> }
-                    else if (importance == "low") { <span class="mc-badge" title="Low importance"><i data-lucide="arrow-down"></i> Low</span> }
-                </div>
+                <MailComposeSubject @ref="subjectRef" Subject="@subject" SubjectChanged="OnSubjectTyped" Tags="subjectTags" Official="TagSvc.Official" Mine="TagSvc.Mine"
+                                    OnToggleTag="ToggleSubjectTag" Importance="@importance" />
             </div>
 
             @if (ShowMassRow)
@@ -226,23 +224,10 @@
                 </div>
             }
 
-            <MailAttachmentChips Files="composerAtts" Forwarded="forwardAtts" InFlight="InFlightFiles" JustAdded="justAdded" AllowMove="true"
-                                 OnRemoveFile="RemoveAtt" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="uploadList.Remove"
-                                 OnRemoveFailed="uploadList.RemoveFailed" OnMove="MoveAtt" />
+            @if (Phone.IsPhone) { @AttachArea }
 
             <MailRteEditor @ref="rteRef" Value="@body" ValueChanged="OnBodyChanged" OnSubmit="SendNow" OnNotice="OnEditorNotice"
                            Placeholder="Write your message…">
-                <LeadingTools>
-                    @if (Phone.IsPhone)
-                    {
-                        <span class="m-mail-tools">
-                            <button type="button" class="mrte-btn" aria-label="Attach file" @onmousedown:preventDefault @onclick="TriggerLocalUpload"><i data-lucide="paperclip"></i></button>
-                            <button type="button" class="mrte-btn" aria-label="From NAS" @onmousedown:preventDefault @onclick="OpenSynologyPicker"><i data-lucide="hard-drive"></i></button>
-                            <button type="button" class="mrte-btn" aria-label="Photo" @onmousedown:preventDefault @onclick="TriggerPhotoUpload"><i data-lucide="image"></i></button>
-                        </span>
-                        <InputFile OnChange="OnPhotoSelected" class="m-mail-photo-input" style="display:none" accept="image/*" multiple />
-                    }
-                </LeadingTools>
                 <TrailingTools>
                     @if (Phone.IsPhone)
                     {
@@ -252,65 +237,9 @@
             </MailRteEditor>
         </div>
 
-        <div class="composer-foot">
-            <div class="split-send">
-                <button type="button" class="send-main @(uploading || sending ? "mc-waiting" : "")" @onclick="SendNow" disabled="@(sending || uploading)" title="@(uploading ? "Waiting for the upload to finish" : "Send (Ctrl+Enter)")" aria-busy="@(uploading || sending ? "true" : "false")">
-                    <i data-lucide="send"></i>
-                    @(sending ? "Sending…" : "Send")
-                </button>
-                <button type="button" class="send-arrow" @onclick="() => { sendDropdownOpen = !sendDropdownOpen; attDropdownOpen = false; }" title="Schedule send" aria-label="Schedule send" aria-haspopup="true" aria-expanded="@(sendDropdownOpen ? "true" : "false")">
-                    <i data-lucide="chevron-down"></i>
-                </button>
-                @if (sendDropdownOpen)
-                {
-                    <div class="send-dropdown" @onclick:stopPropagation>
-                        <button type="button" class="send-dropdown-item" @onclick="() => ScheduleSendPreset(1)">
-                            <i data-lucide="sunrise"></i><span>Tomorrow morning</span><span class="hint">08:00</span>
-                        </button>
-                        <button type="button" class="send-dropdown-item" @onclick="() => ScheduleSendPreset(2)">
-                            <i data-lucide="sun"></i><span>Tomorrow afternoon</span><span class="hint">13:00</span>
-                        </button>
-                        <button type="button" class="send-dropdown-item" @onclick="OpenCustomSchedule">
-                            <i data-lucide="calendar-clock"></i><span>Pick date & time…</span>
-                        </button>
-                    </div>
-                }
-            </div>
-
-            <div class="att-split-wrap">
-                <button type="button" class="comp-btn" title="Attach files" @onclick="() => { attDropdownOpen = !attDropdownOpen; sendDropdownOpen = false; }" aria-haspopup="true" aria-expanded="@(attDropdownOpen ? "true" : "false")">
-                    <i data-lucide="paperclip"></i><span>Attach</span><i data-lucide="chevron-down" class="mc-caret"></i>
-                </button>
-                <InputFile @ref="fileInputRef" OnChange="OnLocalFileSelected" class="mc-file-input" style="display:none" multiple />
-                @if (attDropdownOpen)
-                {
-                    <div class="att-dropdown" @onclick:stopPropagation>
-                        <button type="button" @onclick="TriggerLocalUpload"><i data-lucide="laptop"></i><span>From this computer</span></button>
-                        <button type="button" @onclick="OpenSynologyPicker"><i data-lucide="hard-drive"></i><span>From iPop Files</span></button>
-                    </div>
-                }
-            </div>
-
-            <button type="button" class="comp-btn" @onclick="InsertSignature" title="Insert signature at the cursor">
-                <i data-lucide="signature"></i><span>Signature</span>
-            </button>
-
-            <div style="flex:1"></div>
-
-            @if (IsMassMail)
-            {
-                <span class="mc-mass-hint" title="Reply all is turned off for mail to more than @MailLimits.ConfirmAbove people or to a group">Mass mail: recipients can only reply to you</span>
-            }
-            <span class="draft-status" aria-live="polite">@DraftStatus</span>
-
-            <button type="button" class="comp-btn icon-only danger" @onclick="DiscardDraft" title="Discard" aria-label="Discard">
-                <i data-lucide="trash-2"></i>
-            </button>
-        </div>
-        @if (sendDropdownOpen || attDropdownOpen)
-        {
-            <div class="mrte-pop-scrim" @onclick="() => { sendDropdownOpen = false; attDropdownOpen = false; }"></div>
-        }
+        @if (!Phone.IsPhone) { @AttachArea }
+        <MailComposeFooter @ref="footerRef" Sending="sending" Uploading="uploading" IsMass="IsMassMail" OnSend="SendNow" OnPreset="ScheduleSendPreset" OnPickTime="OpenCustomSchedule"
+                           OnAttachLocal="TriggerLocalUpload" OnAttachNas="OpenSynologyPicker" OnSignature="InsertSignature" OnDiscard="DiscardDraft" />
     </div>
 }
 
@@ -388,7 +317,14 @@
 
     private ComposerDockState dockState = ComposerDockState.Docked;
     private MailRteEditor? rteRef;
-    private InputFile? fileInputRef;
+    private MailComposeFooter? footerRef;
+    private MailComposeSubject? subjectRef;
+    private RenderFragment AttachArea => @<MailAttachArea IsPhone="Phone.IsPhone" OnLocal="TriggerLocalUpload" OnNas="OpenSynologyPicker" OnPhotos="TriggerPhotoUpload" OnCamera="TriggerCameraUpload"
+                                                          OnLocalChanged="OnLocalFileSelected" OnPhotoChanged="OnPhotoSelected" OnCameraChanged="OnCameraSelected">
+        <MailAttachmentChips Files="composerAtts" Forwarded="forwardAtts" InFlight="InFlightFiles" JustAdded="justAdded" AllowMove="true"
+                             OnRemoveFile="RemoveAtt" OnRemoveForwarded="RemoveForwarded" OnRemoveItem="uploadList.Remove"
+                             OnRemoveFailed="uploadList.RemoveFailed" OnMove="MoveAtt" />
+    </MailAttachArea>;
 
     private string subject = "";
     private string body = "";
@@ -422,8 +358,8 @@
     private bool uploading;
     private bool draftSaving;
     private DateTime? draftSavedAt;
-    private bool sendDropdownOpen;
-    private bool attDropdownOpen;
+    /// The last autosave did not go through: the pill says "Not saved" instead of showing an old time.
+    private bool draftFailed;
     private string? headPop;
     private bool showCustomScheduleModal;
     private bool showSynologyPicker;
@@ -452,8 +388,7 @@
     }
     private string meetingLocation = "";
 
-    private string HeaderTitle => !string.IsNullOrWhiteSpace(subject) ? subject : IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New Message";
-    private string DraftStatus => draftSaving ? "Saving…" : draftSavedAt is { } t ? $"Saved {t:HH:mm}" : "";
+    private string HeaderTitle => !string.IsNullOrWhiteSpace(FullSubject) ? FullSubject : IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New Message";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -466,6 +401,7 @@
         {
             await JS.InvokeVoidAsync("ipop.icons");
             await JS.InvokeVoidAsync("ipop.mailBindDropZone", dropZoneRef, ".mc-file-input", "Drop files to attach", "Up to 20 files, 500 MB each");
+            await BindWindowAsync();
             dropBound = true;
         }
         else if (dropBound)
@@ -473,6 +409,7 @@
             // Rendered by MainLayout, so this runs on every shell render: unbind only once.
             dropBound = false;
             await JS.InvokeVoidAsync("ipop.mailUnbindDropZone", dropZoneRef);
+            await UnbindWindowAsync();
         }
     }
 
@@ -498,6 +435,7 @@
         forwardOfId = null;
         forwardAtts = [];
         subject = "";
+        subjectTags = [];
         body = "";
         importance = "normal";
         toRows = [];
@@ -520,9 +458,8 @@
         meetingLocation = "";
         draftSaving = false;
         draftSavedAt = null;
+        draftFailed = false;
         sending = false;
-        sendDropdownOpen = false;
-        attDropdownOpen = false;
         headPop = null;
         dockState = ComposerDockState.Docked;
     }
@@ -530,6 +467,8 @@
     private void Show()
     {
         if (labels.Count == 0) _ = ReloadLabelsAsync();
+        EnsureTags();
+        _ = HydrateRecipientsAsync();
         IsOpen = true;
         IsOpenChanged.InvokeAsync(true);
         StateHasChanged();
@@ -545,7 +484,7 @@
         ResetState();
         inReplyToId = inReplyTo;
         threadRootId = threadRoot;
-        subject = initialSubject ?? "";
+        SetSubject(initialSubject);
         body = initialBody ?? "";
         toRows = initialTo ?? [];
         SchedulePreview();
@@ -557,7 +496,7 @@
         ResetState();
         forwardOfId = original.Id;
         forwardAtts = original.Attachments.ToList();
-        subject = initialSubject;
+        SetSubject(initialSubject);
         body = initialBody;
         Show();
     }
@@ -583,6 +522,7 @@
     public void SetCcRows(List<MemberSearchRow> cc)
     {
         ccRows = cc;
+        _ = HydrateRecipientsAsync();
         showCc = ccRows.Count > 0;
         SchedulePreview();
         StateHasChanged();
@@ -601,12 +541,12 @@
         editingDraftId = draft.Id;
         inReplyToId = draft.InReplyToId;
         threadRootId = draft.ThreadRootId;
-        subject = draft.Subject ?? "";
+        SetSubject(draft.Subject);
         body = draft.Body ?? "";
         importance = draft.Importance ?? "normal";
-        toRows = draft.Recipients.Where(r => r.RecipientType == "to").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
-        ccRows = draft.Recipients.Where(r => r.RecipientType == "cc").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
-        bccRows = draft.Recipients.Where(r => r.RecipientType == "bcc").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
+        toRows = draft.Recipients.Where(r => r.RecipientType == "to").Select(DraftRow).ToList();
+        ccRows = draft.Recipients.Where(r => r.RecipientType == "cc").Select(DraftRow).ToList();
+        bccRows = draft.Recipients.Where(r => r.RecipientType == "bcc").Select(DraftRow).ToList();
         toGroups = DraftGroups(draft, "to");
         ccGroups = DraftGroups(draft, "cc");
         bccGroups = DraftGroups(draft, "bcc");
@@ -657,11 +597,12 @@
     {
         if (dockState == ComposerDockState.Minimized) return;
         // Esc first closes whichever menu is open; with none open it tucks the sheet away (nothing is lost).
-        if (headPop is not null || sendDropdownOpen || attDropdownOpen)
+        if (headPop is not null)
         {
-            headPop = null; sendDropdownOpen = false; attDropdownOpen = false;
+            headPop = null;
             return;
         }
+        if (footerRef?.CloseMenu() == true || subjectRef?.CloseMenu() == true) return;
         if (rteRef?.ConsumeEscape() == true) return;
         Minimize();
     }
@@ -705,10 +646,10 @@
         if (addressBook is null) return;
         var label = target == ccRows ? "Cc" : target == bccRows ? "Bcc" : "To";
         var groups = GroupsFor(label);
-        var picked = await addressBook.PickWithGroupsAsync($"Add to {label}", target.Select(r => r.Nik), groups.Select(g => g.Id));
+        var picked = await addressBook.PickWithGroupsAsync($"Add to {label}", target.Select(MailRecipientKey.ToRequest), groups.Select(g => g.Id));
         var added = false;
         foreach (var r in picked.People)
-            if (!target.Any(x => x.Nik == r.Nik)) { target.Add(r); added = true; }
+            if (!target.Any(x => MailRecipientKey.Same(x, r))) { target.Add(r); added = true; }
         foreach (var g in picked.Groups)
             if (!groups.Any(x => x.Id == g.Id)) { groups.Add(g); added = true; }
         if (added) OnRecipientsChanged();
@@ -717,7 +658,7 @@
 
     private void AddRecipient(List<MemberSearchRow> list, MemberSearchRow? r)
     {
-        if (r is null || list.Any(x => x.Nik == r.Nik)) return;
+        if (r is null || list.Any(x => MailRecipientKey.Same(x, r))) return;
         list.Add(r);
         OnRecipientsChanged();
     }
@@ -754,6 +695,7 @@
         var expanded = overflowing && expandedRecipientRow == row;
         var collapsed = overflowing && !expanded;
         var shown = collapsed ? rows.Take(CollapsedChips) : rows;
+        var tell = MailRecipientLabel.For(AllRecipientRows);
         <div class="recipient-input-wrap @(collapsed ? "rcpt-collapsed" : "") @(expanded ? "rcpt-expanded" : "")">
             @foreach (var g in groups)
             {
@@ -772,9 +714,7 @@
                 <div class="rcpt-list" role="list" aria-label="@($"{row} recipients ({rows.Count})")">
                     @foreach (var r in rows)
                     {
-                        <span class="chip" role="listitem">@r.Name
-                            <button type="button" class="chip-x" title="Remove" aria-label="@($"Remove {r.Name}")" @onclick="() => RemoveRecipient(rows, r)"><i data-lucide="x"></i></button>
-                        </span>
+                        <MailRecipientChip Row="r" Sub="@tell.Sub(r)" InList="true" OnRemove="() => RemoveRecipient(rows, r)" />
                     }
                 </div>
             }
@@ -782,9 +722,7 @@
             {
                 @foreach (var r in shown)
                 {
-                    <span class="chip">@r.Name
-                        <button type="button" class="chip-x" title="Remove" aria-label="@($"Remove {r.Name}")" @onclick="() => RemoveRecipient(rows, r)"><i data-lucide="x"></i></button>
-                    </span>
+                    <MailRecipientChip Row="r" Sub="@tell.Sub(r)" OnRemove="() => RemoveRecipient(rows, r)" />
                 }
                 @if (collapsed)
                 {
@@ -794,7 +732,7 @@
                     </button>
                 }
             }
-            <AppMemberPicker ValueChanged="(MemberSearchRow? r) => AddRecipient(rows, r)" Placeholder="@(rows.Count + groups.Count == 0 ? placeholder : "")" />
+            <AppMemberPicker Detailed="true" Existing="AllRecipientRows" ValueChanged="(MemberSearchRow? r) => AddRecipient(rows, r)" Placeholder="@(rows.Count + groups.Count == 0 ? placeholder : "")" />
             @if (expanded)
             {
                 <span class="rcpt-acts">
@@ -821,7 +759,7 @@
     private List<MailGroupSummary> GroupsFor(string row) => row switch { "Cc" => ccGroups, "Bcc" => bccGroups, _ => toGroups };
     private List<MemberSearchRow> RowsFor(string row) => row switch { "Cc" => ccRows, "Bcc" => bccRows, _ => toRows };
     private int GroupCount => toGroups.Count + ccGroups.Count + bccGroups.Count;
-    private int TypedCount => toRows.Concat(ccRows).Concat(bccRows).Select(r => r.Nik).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+    private int TypedCount => toRows.Concat(ccRows).Concat(bccRows).Select(MailRecipientKey.ToRequest).Distinct(StringComparer.OrdinalIgnoreCase).Count();
     /// The count row appears once a mail gets big (or uses groups); small mail looks unchanged.
     private bool ShowMassRow => GroupCount > 0 || TypedCount >= 10 || hideRecipients;
     private int RecipientEstimate => preview?.Total ?? TypedCount + toGroups.Concat(ccGroups).Concat(bccGroups).Sum(g => g.Count);
@@ -921,8 +859,10 @@
         if (peek?.Detail is not { } d || peek.Row != row) return;
         var rows = RowsFor(row);
         foreach (var m in d.Members.Where(m => m.IsActive))
-            if (!rows.Any(x => string.Equals(x.Nik, m.Nik, StringComparison.OrdinalIgnoreCase)))
-                rows.Add(new MemberSearchRow(m.Nik, m.Name, null, m.Department));
+        {
+            var chip = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
+            if (!rows.Any(x => MailRecipientKey.Same(x, chip))) rows.Add(chip);
+        }
         GroupsFor(row).RemoveAll(x => x.Id == d.Id);
         peek = null;
         OnRecipientsChanged();
@@ -1014,6 +954,7 @@
     protected override async Task OnInitializedAsync()
     {
         Phone.Changed += OnPhoneChanged;
+        SubscribeTags();
         Nav.LocationChanged += OnLocationChanged;
         uploadList.Changed += OnUploadListChanged;
         if (!Auth.IsAuthenticated) return;
@@ -1093,7 +1034,7 @@
         headPop = null;
         pendingTemplate = null;
         // Recipients are never touched; the subject only fills in when still blank.
-        if (string.IsNullOrWhiteSpace(subject)) subject = tpl.Subject;
+        if (string.IsNullOrWhiteSpace(subject)) ApplyTemplateSubject(tpl.Subject);
         if (replace)
         {
             body = tpl.Body;
@@ -1147,11 +1088,11 @@
     }
 
     private MailSendRequest BuildRequest(DateTime? scheduledAt = null) => new(
-        Subject: subject,
+        Subject: FullSubject,
         Body: body,
-        To: toRows.Select(r => r.Nik).ToList(),
-        Cc: ccRows.Select(r => r.Nik).ToList(),
-        Bcc: bccRows.Select(r => r.Nik).ToList(),
+        To: toRows.Select(MailRecipientKey.ToRequest).ToList(),
+        Cc: ccRows.Select(MailRecipientKey.ToRequest).ToList(),
+        Bcc: bccRows.Select(MailRecipientKey.ToRequest).ToList(),
         AttachmentIds: composerAtts.Select(a => a.Id).ToList(),
         InReplyToId: inReplyToId,
         ThreadRootId: threadRootId,
@@ -1208,6 +1149,7 @@
                 ok = true;
                 slot.Id = res.MailId;
             }
+            if (sess == session) draftFailed = !ok;
             if (ok && sess == session)
             {
                 if (editVersion == ver) { dirtySince = null; await ClearUnloadStashAsync(); }
@@ -1216,7 +1158,7 @@
                 draftSavedAt = DateTime.Now;
             }
         }
-        catch { /* stays dirty; the next change or leave retries */ }
+        catch { if (sess == session) draftFailed = true; /* stays dirty; the next change or leave retries */ }
         finally
         {
             saveGate.Release();
@@ -1250,29 +1192,32 @@
         try { await JS.InvokeVoidAsync("ipop.mailDraftStash", null, null, null, null); } catch { }
     }
 
-    private async Task SendNow()
-    {
-        sendDropdownOpen = false;
-        await DoSendAsync(null);
-    }
+    private async Task SendNow() => await DoSendAsync(null);
 
+    /// 0 = later today 16:00, 1 = tomorrow 08:00, 2 = tomorrow 13:00.
     private async Task ScheduleSendPreset(int preset)
     {
-        sendDropdownOpen = false;
-        var tomorrow = DateTime.Today.AddDays(1);
-        var targetTime = preset == 1 ? tomorrow.AddHours(8) : tomorrow.AddHours(13);
+        if (MailSchedulePresets.Target(preset, DateTime.Now) is not { } targetTime)
+        {
+            Toasts.Show("That time has already passed. Pick another time.", ToastKind.Warning);
+            return;
+        }
         await DoSendAsync(targetTime.ToUniversalTime());
     }
 
     private void OpenCustomSchedule()
     {
-        sendDropdownOpen = false;
         customScheduleTime = DateTime.Now.AddHours(2);
         showCustomScheduleModal = true;
     }
 
     private async Task ConfirmCustomSchedule()
     {
+        if (!MailSchedulePresets.IsInFuture(customScheduleTime, DateTime.Now))
+        {
+            Toasts.Show("That time has already passed. Pick another time.", ToastKind.Warning);
+            return;
+        }
         showCustomScheduleModal = false;
         await DoSendAsync(customScheduleTime.ToUniversalTime());
     }
@@ -1394,7 +1339,7 @@
         try
         {
             // Resolve current To/Cc group membership, not stale chip counts. Bcc remains private.
-            var attendeeNiks = toRows.Concat(ccRows).Select(r => r.Nik).ToList();
+            var attendeeNiks = toRows.Concat(ccRows).Select(MailRecipientKey.ToMeetingAttendee).ToList();
             foreach (var group in toGroups.Concat(ccGroups).DistinctBy(g => (g.Kind, g.Id)))
             {
                 var detail = await MailSvc.GetGroupAsync(group.Kind, group.Id);
@@ -1440,15 +1385,14 @@
 
     private async Task TriggerLocalUpload()
     {
-        attDropdownOpen = false;
         await JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .mc-file-input");
     }
 
     private Task TriggerPhotoUpload() => JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .m-mail-photo-input").AsTask();
+    private Task TriggerCameraUpload() => JS.InvokeVoidAsync("ipop.triggerFileInput", ".outlook-composer .m-mail-camera-input").AsTask();
 
     private void OpenSynologyPicker()
     {
-        attDropdownOpen = false;
         showSynologyPicker = true;
     }
 
@@ -1458,6 +1402,7 @@
 
     private Task OnLocalFileSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .mc-file-input");
     private Task OnPhotoSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .m-mail-photo-input");
+    private Task OnCameraSelected(InputFileChangeEventArgs e) => UploadPickedAsync(".outlook-composer .m-mail-camera-input");
 
     private async Task UploadPickedAsync(string inputSelector)
     {
@@ -1523,6 +1468,7 @@
         uploadList.Changed -= OnUploadListChanged;
         Phone.Changed -= OnPhoneChanged;
         Nav.LocationChanged -= OnLocationChanged;
+        UnsubscribeTags();
         CancelAutosave();
         previewCts?.Cancel();
         confirmTcs?.TrySetResult(false);

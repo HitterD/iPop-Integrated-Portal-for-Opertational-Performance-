@@ -1,0 +1,100 @@
+@*
+    Footer of the New Message window: Send, a visible "Schedule send" button with the presets, Attach, Signature, Discard.
+    (Before, scheduling hid behind a caret on Send.) The window owns what the buttons do; this only owns the two menus.
+*@
+<div class="composer-foot">
+    <div class="split-send">
+        <button type="button" class="send-main @(Uploading || Sending ? "mc-waiting" : "")" @onclick="OnSend" disabled="@(Sending || Uploading)" title="@(Uploading ? "Waiting for the upload to finish" : "Send (Ctrl+Enter)")" aria-busy="@(Uploading || Sending ? "true" : "false")">
+            <i data-lucide="send"></i>
+            @(Sending ? "Sending…" : "Send")
+        </button>
+    </div>
+
+    <div class="mc-sched">
+        <button type="button" class="comp-btn mc-sched-btn" title="Send this email later" aria-haspopup="true" aria-expanded="@(menu == "sch" ? "true" : "false")" @onclick='() => Toggle("sch")'>
+            <i data-lucide="calendar-clock"></i><span>Schedule send</span><i data-lucide="chevron-down" class="mc-caret"></i>
+        </button>
+        @if (menu == "sch")
+        {
+            <div class="send-dropdown mc-sched-menu" role="menu" @onclick:stopPropagation>
+                <div class="mc-sched-h"><i data-lucide="calendar-clock"></i>Send later</div>
+                @if (laterToday)
+                {
+                    <button type="button" role="menuitem" class="send-dropdown-item" @onclick="() => Pick(0)"><i data-lucide="clock"></i><span>Later today</span><span class="hint">16:00</span></button>
+                }
+                <button type="button" role="menuitem" class="send-dropdown-item" @onclick="() => Pick(1)"><i data-lucide="sunrise"></i><span>Tomorrow morning</span><span class="hint">08:00</span></button>
+                <button type="button" role="menuitem" class="send-dropdown-item" @onclick="() => Pick(2)"><i data-lucide="sun"></i><span>Tomorrow afternoon</span><span class="hint">13:00</span></button>
+                <button type="button" role="menuitem" class="send-dropdown-item" @onclick="PickTime"><i data-lucide="calendar-days"></i><span>Pick date &amp; time…</span><i data-lucide="chevron-right" class="hint"></i></button>
+                <div class="mc-sched-ft">Waits in Scheduled. You can cancel until it is sent.</div>
+            </div>
+        }
+    </div>
+
+    <div class="att-split-wrap">
+        <button type="button" class="comp-btn" title="Attach files" @onclick='() => Toggle("att")' aria-haspopup="true" aria-expanded="@(menu == "att" ? "true" : "false")">
+            <i data-lucide="paperclip"></i><span>Attach</span><i data-lucide="chevron-down" class="mc-caret"></i>
+        </button>
+        @if (menu == "att")
+        {
+            <div class="att-dropdown" @onclick:stopPropagation>
+                <button type="button" @onclick="() => Run(OnAttachLocal)"><i data-lucide="laptop"></i><span>From this computer</span></button>
+                <button type="button" @onclick="() => Run(OnAttachNas)"><i data-lucide="hard-drive"></i><span>From iPop Files</span></button>
+            </div>
+        }
+    </div>
+
+    <button type="button" class="comp-btn" @onclick="OnSignature" title="Insert signature at the cursor">
+        <i data-lucide="signature"></i><span>Signature</span>
+    </button>
+
+    <div style="flex:1"></div>
+
+    @if (IsMass)
+    {
+        <span class="mc-mass-hint" title="Reply all is turned off for mail to more than @MailLimits.ConfirmAbove people or to a group">Mass mail: recipients can only reply to you</span>
+    }
+
+    <button type="button" class="comp-btn icon-only danger" @onclick="OnDiscard" title="Discard" aria-label="Discard">
+        <i data-lucide="trash-2"></i>
+    </button>
+</div>
+@if (menu is not null)
+{
+    <div class="mrte-pop-scrim" @onclick="() => menu = null"></div>
+}
+
+@code {
+    [Parameter] public bool Sending { get; set; }
+    [Parameter] public bool Uploading { get; set; }
+    [Parameter] public bool IsMass { get; set; }
+    [Parameter] public EventCallback OnSend { get; set; }
+    /// 0 = later today 16:00, 1 = tomorrow 08:00, 2 = tomorrow 13:00.
+    [Parameter] public EventCallback<int> OnPreset { get; set; }
+    [Parameter] public EventCallback OnPickTime { get; set; }
+    [Parameter] public EventCallback OnAttachLocal { get; set; }
+    [Parameter] public EventCallback OnAttachNas { get; set; }
+    [Parameter] public EventCallback OnSignature { get; set; }
+    [Parameter] public EventCallback OnDiscard { get; set; }
+
+    private string? menu;
+    /// "Later today" only while 16:00 is still some way off, decided each time the menu is opened (the pick is checked again).
+    private bool laterToday;
+
+    /// Escape closes an open menu first; true when there was one.
+    public bool CloseMenu()
+    {
+        if (menu is null) return false;
+        menu = null;
+        StateHasChanged();
+        return true;
+    }
+
+    private void Toggle(string name)
+    {
+        menu = menu == name ? null : name;
+        if (menu == "sch") laterToday = MailSchedulePresets.LaterTodayOffered(DateTime.Now);
+    }
+    private async Task Pick(int preset) { menu = null; await OnPreset.InvokeAsync(preset); }
+    private async Task PickTime() { menu = null; await OnPickTime.InvokeAsync(); }
+    private async Task Run(EventCallback cb) { menu = null; await cb.InvokeAsync(); }
+}
