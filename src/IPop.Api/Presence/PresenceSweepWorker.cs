@@ -62,7 +62,7 @@ public class PresenceSweepWorker(
             var status = PresenceStatus.ComputeStatusWithLeave(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle,
                 onLeave.For(u.Id).OnLeave);
             if (presence.Track(u.Nik, status, announceFirst: false))
-                await presence.BroadcastAsync(u.Nik, status, ct);
+                await presence.BroadcastAsync(u.Nik, u.Id, status, ct);
         }
     }
 }

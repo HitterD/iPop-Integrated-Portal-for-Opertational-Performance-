@@ -57,7 +57,7 @@ public class PresenceConnections(
             var onLeave = row is not null && (await LeavePresence.EveryoneAsync(
                 scope.ServiceProvider.GetService<IPop.Infrastructure.Calendar.ICalendarLeaveService>(), default)).For(row.Id).OnLeave;
             var status = PresenceStatus.ComputeStatusWithLeave(cutoff, row?.PresenceManualStatus, DateTime.UtcNow, false, onLeave);
-            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, status);
+            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, row?.Id, status);
         }
         catch (Exception ex)
         {

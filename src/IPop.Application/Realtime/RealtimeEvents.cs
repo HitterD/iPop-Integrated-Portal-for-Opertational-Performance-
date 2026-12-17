@@ -4,7 +4,10 @@ namespace IPop.Application.Realtime;
 /// server cannot drift. Keep it dependency-free.
 public static class RealtimeEvents
 {
+    // Compat (item 230 step B): sent next to PresenceChangedById until every Web consumer reads the id event;
+    // remove in step C (it puts every user's NIK on every client).
     public const string PresenceChanged = "presenceChanged";   // (nik, status)
+    public const string PresenceChangedById = "presenceChangedById"; // (userId, status) — no NIK
     public const string DirectoryChanged = "directoryChanged"; // ()
     public const string AuditChanged = "auditChanged";         // ()
     public const string BadgeChanged = "badgeChanged";         // (key, count)

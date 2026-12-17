@@ -8,7 +8,7 @@
    (Admin settings only for admins), then Edit tabs / Settings / Sign out. Never shows the NIK. *@
 <BottomSheet Open="Open" OpenChanged="OpenChanged" Label="More" Class="ph-more">
     <button type="button" class="ph-prof" @onclick="OnProfile">
-        <span class="ph-av" style="@AvatarPhotos.Style(Auth.Me?.Nik)">@Initials</span>
+        <span class="ph-av" style="@AvatarPhotos.Style(Auth.Me?.UserId)">@Initials</span>
         <span class="ph-prof-m">
             <b>@Name</b>
             <small>@Auth.Me?.Email</small>
