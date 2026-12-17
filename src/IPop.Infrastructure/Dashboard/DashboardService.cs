@@ -163,7 +163,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 : i.StartAt < dayEndUtc && i.EndAt > dayStartUtc)
             .OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.StartAt).ThenBy(i => i.Title)
             .Select(i => new DashboardAgendaItem(
-                i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" => "holiday", _ => i.Kind },
+                i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" or "cuti-holiday" => "holiday", _ => i.Kind },
                 ParseFeedEntityId(i.Id), i.Title, i.Subtitle ?? "Calendar",
                 i.AllDay ? null : i.StartAt, i.AllDay ? null : i.EndAt,
                 !i.AllDay && i.EndAt < now,

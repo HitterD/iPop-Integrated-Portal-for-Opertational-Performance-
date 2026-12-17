@@ -57,3 +57,11 @@
 .how svg.lucide { width: 15px; height: 15px; flex: none; margin-top: 1px; color: var(--ink-3); }
 .lan.net { display: inline-flex; align-items: center; gap: 4px; }
 .lan.net svg.lucide { width: 11px; height: 11px; }
+
+/* General → Holidays (BIGIS #196 B1): Show Indonesian holidays + the "each holiday shows once" note */
+.cs-gi.hol { background: color-mix(in srgb, var(--danger, #dc2626) 11%, var(--surface)); color: #b91c1c; }
+:root[data-theme="dark"] .cs-gi.hol { color: #fca5a5; }
+.cs-hol-dup { gap: 10px; background: color-mix(in srgb, var(--fill) 45%, var(--surface)); }
+.cs-hol-dup > svg.lucide { width: 16px; height: 16px; color: var(--ink-3); flex: none; margin-left: 7px; }
+.cs-hol-dup small { white-space: normal; overflow: visible; text-overflow: clip; display: block; line-height: 1.4; }
+.cs-hol-dup small b { color: var(--ink-2); font-weight: 600; }

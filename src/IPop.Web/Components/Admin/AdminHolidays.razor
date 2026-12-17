@@ -1,4 +1,5 @@
-@* National and company holidays: they show on everyone's calendar and Find a time never suggests them. *@
+@* Admin → Holidays (BIGIS #196 B2): national holidays and cuti bersama come from Google's public "Hari libur di Indonesia" calendar
+   (synced daily, Sync now), the admin adds SJA company days (all sites or one site) and can hide a Google day from everyone. *@
 @using System.Net.Http.Json
 @inject AuthState Auth
 @inject ToastService Toasts
@@ -6,28 +7,46 @@
 @inject IJSRuntime JS
 
 <p class="adm-summary">
-    @if (list is null) { <span class="skel-inline"></span> }
+    @if (data is null) { <span class="skel-inline"></span> }
     else
     {
-        <span>@AdminHumanize.Plural(list.Count, "holiday") in @year</span>
-        <span>@(list.FirstOrDefault(h => h.Date.Date >= DateTime.Today) is { } next ? $"Next: {next.Title}, {next.Date:ddd d MMM}" : "No more holidays this year")</span>
+        <span>@AdminHolidayText.Summary(data.Holidays, data.Year)</span>
+        <span>@(AdminHolidayText.Next(data.Holidays, DateTime.Today) is { } next ? $"Next: {next.Title}, {next.Date:ddd d MMM}" : "No more holidays this year")</span>
     }
 </p>
 
+<div class="adm-card hol-src-card">
+    <div class="hol-src-row">
+        <span class="hol-src-ic" aria-hidden="true"><i data-lucide="globe"></i></span>
+        <span class="adm-hol-t"><b>Hari libur di Indonesia</b><small>Google public calendar · names in Indonesian · includes cuti bersama@(data is null ? "" : " · " + AdminHolidayText.SyncedLine(data.Sync, DateTime.Now))</small></span>
+        @if (data is not null)
+        {
+            @if (AdminHolidayText.Failed(data.Sync)) { <span class="hol-bad" role="status"><i data-lucide="triangle-alert"></i>Sync failed</span> }
+            else if (data.Sync.LastSyncedAt is not null) { <span class="hol-ok" role="status"><i data-lucide="check"></i>Up to date</span> }
+        }
+        <button type="button" class="cal-btn sm" disabled="@(syncing || data is null)" @onclick="SyncAsync"><i data-lucide="refresh-cw" class="@(syncing ? "spin" : "")"></i> @(syncing ? "Syncing…" : "Sync now")</button>
+    </div>
+    @if (data is not null && AdminHolidayText.Failed(data.Sync))
+    {
+        <small class="adm-hol-hint hol-err">@data.Sync.LastError Everyone still sees the holidays saved before. iPop tries again every hour.</small>
+    }
+    <small class="adm-hol-hint">Checked every day. New government dates (SKB 3 Menteri) appear on everyone's calendar without any work here.</small>
+</div>
+
 <div class="adm-card">
     <div class="adm-card-head">
-        <span class="adm-card-title">Add a holiday</span>
+        <span class="adm-card-title">Add a company holiday</span>
     </div>
     <div class="adm-hol-form">
         <AppDatePicker @bind-Value="newDate" AriaLabel="Holiday date" Compact="true" />
-        <input class="adm-hol-name" placeholder="e.g. Maulid Nabi Muhammad SAW" maxlength="120" @bind="newTitle" @bind:event="oninput" @onkeydown="OnKey" aria-label="Holiday name" />
-        <div class="cal-seg sm" role="radiogroup" aria-label="Kind">
-            <button type="button" role="radio" aria-checked="@(newKind == "national" ? "true" : "false")" class="cal-seg-item @(newKind == "national" ? "on" : "")" @onclick='() => newKind = "national"'>National</button>
-            <button type="button" role="radio" aria-checked="@(newKind == "company" ? "true" : "false")" class="cal-seg-item @(newKind == "company" ? "on" : "")" @onclick='() => newKind = "company"'>Company</button>
-        </div>
+        <input class="adm-hol-name" placeholder="e.g. Tutup buku akhir tahun" maxlength="120" @bind="newTitle" @bind:event="oninput" @onkeydown="OnKey" aria-label="Holiday name" />
+        <select class="adm-hol-site" aria-label="Who gets the day off" @bind="newSite">
+            <option value="">All sites</option>
+            @foreach (var s in data?.Sites ?? []) { <option value="@s.Id">@s.Name</option> }
+        </select>
         <button type="button" class="btn-sm accent" disabled="@(busy || string.IsNullOrWhiteSpace(newTitle))" @onclick="AddAsync"><i data-lucide="plus"></i> Add</button>
     </div>
-    <small class="adm-hol-hint">Shown on everyone's calendar. Find a time won't suggest meetings on these days.</small>
+    <small class="adm-hol-hint">Only for SJA days off. National holidays come from Google above.</small>
 </div>
 
 <div class="adm-card">
@@ -35,21 +54,43 @@
         <button type="button" class="cal-icon sm" title="Previous year" aria-label="Previous year" @onclick="() => SetYearAsync(year - 1)"><i data-lucide="chevron-left"></i></button>
         <span class="adm-card-title">@year</span>
         <button type="button" class="cal-icon sm" title="Next year" aria-label="Next year" @onclick="() => SetYearAsync(year + 1)"><i data-lucide="chevron-right"></i></button>
+        <span class="hol-filter cal-seg sm" role="tablist" aria-label="Show">
+            @foreach (var (key, label) in AdminHolidayText.Filters)
+            {
+                var fk = key;
+                <button type="button" role="tab" aria-selected="@(filter == fk ? "true" : "false")" class="cal-seg-item @(filter == fk ? "on" : "")" @onclick="() => SetFilter(fk)">@label <span>@AdminHolidayText.Count(data?.Holidays, fk)</span></button>
+            }
+        </span>
     </div>
-    @if (list is { Count: 0 })
+    @if (data is not null && Shown.Count == 0)
     {
-        <div class="adm-empty">No holidays for @year yet.</div>
+        <div class="adm-empty">@(filter == "all" ? $"No holidays for {year} yet." : $"Nothing here for {year}.")</div>
     }
-    else if (list is not null)
+    else if (data is not null)
     {
         <div class="adm-hol-list">
-            @foreach (var h in list)
+            @if (earlier > 0)
+            {
+                <button type="button" class="adm-hol-more" @onclick="() => showEarlier = true">@AdminHumanize.Plural(earlier, "more holiday") earlier in @year</button>
+            }
+            @foreach (var h in Shown.Skip(earlier))
             {
                 var hh = h;
-                <div class="adm-hol-row @(hh.Date.Date < DateTime.Today ? "past" : "") @(hh.Id == flash ? "new" : "")" @key="hh.Id">
+                <div class="adm-hol-row @(hh.Date.Date < DateTime.Today ? "past" : "") @(hh.IsHidden ? "is-hidden" : "") @(hh.Id == flash ? "new" : "")" @key="hh.Id">
                     <span class="adm-hol-date"><small>@hh.Date.ToString("MMM")</small><b>@hh.Date.Day</b></span>
-                    <span class="adm-hol-t"><b>@hh.Title</b><small>@hh.Date.ToString("dddd") · @(hh.Kind == "company" ? "Company" : "National")</small></span>
-                    <button type="button" class="cal-icon sm" title="Remove" aria-label="Remove @hh.Title" @onclick="() => RemoveAsync(hh)"><i data-lucide="trash-2"></i></button>
+                    <span class="adm-hol-t"><b>@hh.Title</b><small>@hh.Date.ToString("dddd") · @AdminHolidayText.KindLabel(hh.Kind)@if (hh.SiteName is { } sn) { <span class="hol-site"><i data-lucide="map-pin"></i>@sn only</span> }@if (hh.Source == "google") { <span class="hol-src"><i data-lucide="globe"></i>Google</span> } else { <span class="hol-src co"><i data-lucide="building-2"></i>@(hh.AddedBy is { } by ? $"Added by {AdminHolidayText.FirstName(by)}" : "Added here")</span> }@if (hh.IsHidden) { <span class="hol-hid">Hidden from everyone</span> }</small></span>
+                    @if (hh.Source != "google")
+                    {
+                        <button type="button" class="cal-icon sm" title="Remove" aria-label="Remove @hh.Title" @onclick="() => RemoveAsync(hh)"><i data-lucide="trash-2"></i></button>
+                    }
+                    else if (hh.IsHidden)
+                    {
+                        <button type="button" class="cal-btn sm" aria-label="Show @hh.Title again" @onclick='() => SetHiddenAsync(hh, "show")'><i data-lucide="eye"></i> Show again</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="cal-btn sm ghost" aria-label="Hide @hh.Title" @onclick='() => SetHiddenAsync(hh, "hide")'><i data-lucide="eye-off"></i> Hide</button>
+                    }
                 </div>
             }
         </div>
@@ -57,21 +98,26 @@
 </div>
 
 @code {
-    public record HolidayDto(Guid Id, DateTime Date, string Title, string Kind);
-
-    private List<HolidayDto>? list;
+    private AdminHolidayPage? data;
     private int year = DateTime.Today.Year;
     private DateTime newDate = DateTime.Today;
-    private string newTitle = "", newKind = "national";
-    private bool busy;
+    private string newTitle = "", newSite = "", filter = "all";
+    private bool busy, syncing, showEarlier;
     private Guid? flash;
+
+    private List<AdminHolidayRow> Shown => AdminHolidayText.Filter(data?.Holidays, filter);
+    /// Past rows folded behind "N more holidays earlier" (this year, All, more than 8 past): the latest 4 past ones stay.
+    private int earlier => showEarlier || filter != "all" || year != DateTime.Today.Year ? 0
+        : Shown.Count(h => h.Date.Date < DateTime.Today) is var past && past > 8 ? past - 4 : 0;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
     protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
 
-    private async Task LoadAsync() => list = await Auth.GetAsync<List<HolidayDto>>($"/api/calendar/holidays?year={year}") ?? [];
+    private async Task LoadAsync() => data = await Auth.GetAsync<AdminHolidayPage>($"/api/admin/calendar/holidays/?year={year}");
 
-    private async Task SetYearAsync(int y) { year = y; list = null; await LoadAsync(); }
+    private async Task SetYearAsync(int y) { year = y; data = null; showEarlier = false; await LoadAsync(); }
+
+    private void SetFilter(string f) { filter = f; }
 
     private async Task OnKey(KeyboardEventArgs e) { if (e.Key == "Enter") await AddAsync(); }
 
@@ -81,25 +127,51 @@
         busy = true;
         try
         {
-            using var res = await Auth.SendAsync(HttpMethod.Post, "/api/admin/calendar/holidays/", new { date = DateTime.SpecifyKind(newDate.Date, DateTimeKind.Utc), title = newTitle.Trim(), kind = newKind });
+            Guid? site = Guid.TryParse(newSite, out var g) ? g : null;
+            using var res = await Auth.SendAsync(HttpMethod.Post, "/api/admin/calendar/holidays/",
+                new { date = DateTime.SpecifyKind(newDate.Date, DateTimeKind.Utc), title = newTitle.Trim(), kind = "company", siteId = site });
             if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
-            var before = list?.Select(h => h.Id).ToHashSet() ?? [];
-            year = newDate.Year;
-            list = await res.Content.ReadFromJsonAsync<List<HolidayDto>>() ?? [];
-            flash = list.FirstOrDefault(h => !before.Contains(h.Id))?.Id;
-            Toasts.Show($"“{newTitle.Trim()}” added to everyone's calendar.", ToastKind.Success);
+            var before = data?.Holidays.Select(h => h.Id).ToHashSet() ?? [];
+            data = await res.Content.ReadFromJsonAsync<AdminHolidayPage>();
+            year = data?.Year ?? newDate.Year;
+            flash = data?.Holidays.FirstOrDefault(h => !before.Contains(h.Id))?.Id;
+            var who = site is null ? "everyone's calendar" : $"the calendar of everyone at {data?.Sites.FirstOrDefault(s => s.Id == site)?.Name ?? "that site"}";
+            Toasts.Show($"“{newTitle.Trim()}” added to {who}.", ToastKind.Success);
             newTitle = "";
         }
         finally { busy = false; }
     }
 
-    private async Task RemoveAsync(HolidayDto h)
+    private async Task RemoveAsync(AdminHolidayRow h)
     {
         if (!await Confirm.AskAsync($"Remove {h.Title}?", "It disappears from everyone's calendar.", "Remove", danger: true)) return;
         using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/admin/calendar/holidays/{h.Id}");
         if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
-        list = await res.Content.ReadFromJsonAsync<List<HolidayDto>>() ?? [];
+        data = await res.Content.ReadFromJsonAsync<AdminHolidayPage>();
         Toasts.Show("Holiday removed.", ToastKind.Success);
+    }
+
+    private async Task SetHiddenAsync(AdminHolidayRow h, string verb)
+    {
+        using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/admin/calendar/holidays/{h.Id}/{verb}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
+        data = await res.Content.ReadFromJsonAsync<AdminHolidayPage>();
+        Toasts.Show(verb == "hide" ? $"{h.Title} is hidden from everyone's calendar." : $"{h.Title} is back on everyone's calendar.", ToastKind.Success);
+    }
+
+    private async Task SyncAsync()
+    {
+        if (syncing) return;
+        syncing = true;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/admin/calendar/holidays/sync?year={year}");
+            if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
+            data = await res.Content.ReadFromJsonAsync<AdminHolidayPage>();
+            if (data is not null && AdminHolidayText.Failed(data.Sync)) Toasts.Show($"Sync failed. {data.Sync.LastError}", ToastKind.Error);
+            else Toasts.Show("Holidays are up to date.", ToastKind.Success);
+        }
+        finally { syncing = false; }
     }
 
     private static async Task<string> ErrorAsync(HttpResponseMessage res)

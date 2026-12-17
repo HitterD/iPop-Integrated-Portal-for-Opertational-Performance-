@@ -259,4 +259,15 @@
   .cal-hol-strip { grid-template-columns: 40px repeat(var(--cal-days), minmax(0, 1fr)); min-width: calc(40px + var(--cal-days) * 64px); }
   .cal-hol-cell { padding: 2px; }
   .cal-hol-cell .cal-hol { font-size: 10px; padding: 0 5px; }
+  /* BIGIS #196 B3: holiday dates red in the week strip (white when picked); the day opens with a red "All day" row (cuti bersama softer) */
+  .m-calendar-day.hol b, .m-calendar-day.hol small { color: #b91c1c; }
+  :root[data-theme="dark"] .m-calendar-day.hol b, :root[data-theme="dark"] .m-calendar-day.hol small { color: #fca5a5; }
+  .m-calendar-day.hol.cuti b, .m-calendar-day.hol.cuti small { color: #d0656b; }
+  .m-calendar-day.hol[aria-selected=true] b, .m-calendar-day.hol[aria-selected=true] small { color: #fff; }
+  .m-calendar-event.hol-row { --src: #b91c1c; min-height: 64px; background: color-mix(in srgb, var(--danger, #dc2626) 5%, var(--surface)); }
+  .m-calendar-event.hol-row .m-calendar-time, .m-calendar-event.hol-row .m-calendar-event-copy small { color: #b91c1c; }
+  .m-calendar-event.hol-row.cuti { --src: #e0868b; }
+  .m-calendar-event.hol-row.cuti .m-calendar-time, .m-calendar-event.hol-row.cuti .m-calendar-event-copy small { color: #c2414a; }
+  :root[data-theme="dark"] .m-calendar-event.hol-row { --src: #f87171; }
+  :root[data-theme="dark"] .m-calendar-event.hol-row .m-calendar-time, :root[data-theme="dark"] .m-calendar-event.hol-row .m-calendar-event-copy small { color: #fca5a5; }
 }

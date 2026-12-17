@@ -499,7 +499,8 @@ else
                          OnOpenMine="@(PopMine is not null ? EventCallback.Factory.Create(this, OpenPopMineAsync) : default)" />
 }
 
-<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" DisplayChanged="OnDisplayChangedAsync" ConnectedChanged="OnConnectedChangedAsync" AllowFor="allowFor" />
+<CalendarSettingsSheet Open="settingsOpen" OpenChanged="v => settingsOpen = v" Changed="OnSettingsChangedAsync" DisplayChanged="OnDisplayChangedAsync" ConnectedChanged="OnConnectedChangedAsync" AllowFor="allowFor"
+                       ShowHolidays="@(!hidden.Contains("holidays"))" ShowHolidaysChanged="SetShowHolidaysAsync" />
 
 @if (scopeTcs is not null)
 {

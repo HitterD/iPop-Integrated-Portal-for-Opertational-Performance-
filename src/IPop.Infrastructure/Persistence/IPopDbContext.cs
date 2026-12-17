@@ -1186,6 +1186,11 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => x.Date);
             e.Property(x => x.Title).HasMaxLength(120);
             e.Property(x => x.Kind).HasMaxLength(16);
+            e.Property(x => x.Source).HasMaxLength(16).HasDefaultValue("manual");
+            e.Property(x => x.ExternalUid).HasMaxLength(256);
+            e.Property(x => x.IsHidden).HasDefaultValue(false);
+            e.HasIndex(x => x.SiteId);
+            e.HasOne<Site>().WithMany().HasForeignKey(x => x.SiteId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<CalendarGroupShare>(e =>
         {
