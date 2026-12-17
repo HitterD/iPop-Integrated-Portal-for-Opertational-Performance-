@@ -156,10 +156,6 @@
   .callx-pill.m-call-pill .callx-round { width: 44px; height: 44px; flex: none; background: rgba(255, 255, 255, .14); color: #fff; }
   .callx-pill.m-call-pill .callx-round.on { background: #fff; color: #1d1d1f; }
   .callx-pill.m-call-pill .callx-round.hangup { background: #ff3b30; }
-  /* C1b for meeting rooms too: the minimised meeting is the same top pill. */
-  .mr-pill { left: 8px; right: 8px; top: calc(var(--m-safe-t) + 6px); bottom: auto; min-height: 56px; border-radius: 18px; }
-  .mr-pill .mr-pill-t { flex: 1; min-width: 0; }
-  body:has(.mr-pill) .main { padding-top: 64px; }
   .mr-meet .mr-chat-back { width: 44px; height: 44px; }
   .mr-ci { width: 44px; height: 44px; }
   /* Meeting chat composer rides on the keyboard. */

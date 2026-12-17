@@ -1,0 +1,121 @@
+@* The minimized meeting (mockup 04-07): a small window that floats over every iPop page, shows the active
+   speaker's video (or their initials) and keeps Mute, Camera and Leave one tap away. It replaces the old
+   .mr-pill. js/meeting-float.js owns its position (inline style), the edge-tab state (data-peek) and the two
+   <video> elements; Blazor never renders a style or data-peek attribute here, so a re-render keeps them. *@
+@implements IAsyncDisposable
+@inject MeetingRoomState Rooms
+@inject IJSRuntime JS
+
+@if (Rooms.Room is { } room)
+{
+    var who = target?.Person;
+    var src = target?.Source;
+    <div class="mx-float mr-r-@room.Key" id="mx-float" role="region" aria-label="Meeting @room.Name, minimized" @ref="box">
+        <div class="fv @(src is null ? "" : "has-v") @(target?.Screen == true ? "scr" : "")" aria-hidden="true" @onclick="OnRestore">
+            <video class="mxf-v" autoplay playsinline muted></video>
+            <video class="mxf-v" autoplay playsinline muted></video>
+        </div>
+        @if (src is null)
+        {
+            <div class="fav" aria-hidden="true" @onclick="OnRestore"><span class="ring @(who?.Speaking == true ? "talk" : "")">@(who is null ? "" : MeetingFloat.Initials(who))</span></div>
+        }
+        <div class="fgrad" aria-hidden="true"></div>
+        <div class="ftop">
+            <button type="button" class="grip" aria-label="Move meeting window" title="Drag to move, or use the arrow keys"
+                    aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"></button>
+            @if (who is not null)
+            {
+                <span class="who @(who.Speaking ? "talk" : "")" title="@(target!.Screen ? $"{who.Name} is sharing their screen" : who.Name)">
+                    <span class="dot" aria-hidden="true"></span>@MeetingFloat.ShortName(who)
+                    @if (target!.Screen) { <i data-lucide="monitor-up" aria-label="sharing their screen"></i> }
+                </span>
+            }
+            @if (Recording) { <span class="rec" role="status">REC</span> }
+            <button type="button" class="fx" aria-label="Back to meeting" title="Back to meeting" @onclick="OnRestore">
+                <i data-lucide="maximize-2"></i>
+                @if (Rooms.Unread > 0) { <span class="mxf-badge" aria-label="@Rooms.Unread unread">@(Rooms.Unread > 99 ? "99+" : Rooms.Unread.ToString())</span> }
+            </button>
+        </div>
+        <div class="fbar">
+            <div class="fmeta"><b>@room.Name</b><span>@MeetingRoomOverlay.Clock(DateTime.UtcNow - Rooms.JoinedAt) · @Rooms.People.Count in room</span></div>
+            @* The label names the action and changes with the state, so no aria-pressed (it would contradict it). *@
+            <button type="button" class="fb mxf-mic @(Rooms.MicOn ? "" : "off")"
+                    aria-label="@(Rooms.MicOn ? "Mute" : "Unmute")" title="@(Rooms.MicOn ? "Mute" : "Unmute")" @onclick="Rooms.ToggleMicAsync">
+                <i data-lucide="@(Rooms.MicOn ? "mic" : "mic-off")"></i>
+            </button>
+            <button type="button" class="fb mxf-cam" disabled="@(!Rooms.VideoAllowed)"
+                    aria-label="@(Rooms.CamOn ? "Stop video" : "Start video")" title="@(Rooms.VideoAllowed ? (Rooms.CamOn ? "Stop video" : "Start video") : "An admin turned video off for this room")"
+                    @onclick="Rooms.ToggleCameraAsync">
+                <i data-lucide="@(Rooms.CamOn ? "video" : "video-off")"></i>
+            </button>
+            <button type="button" class="fb leave" aria-label="Leave meeting" title="Leave meeting" @onclick="OnLeave"><i data-lucide="phone-off"></i></button>
+        </div>
+        <button type="button" class="pk" aria-label="Show meeting window @room.Name">
+            <span class="dot @(Rooms.People.Any(p => p.Speaking) ? "" : "idle")" aria-hidden="true"></span><i data-lucide="chevron-left"></i>
+        </button>
+    </div>
+}
+
+@code {
+    /// Back to the full meeting view (the parent clears Rooms.Minimized and re-renders).
+    [Parameter] public EventCallback OnRestore { get; set; }
+    /// The dock's Leave (stops a PC recording first).
+    [Parameter] public EventCallback OnLeave { get; set; }
+    /// True when the user pressed Minimize: focus then moves to "Back to meeting". Never steal focus otherwise.
+    [Parameter] public bool FocusOnOpen { get; set; }
+
+    private ElementReference box;
+    private MeetingFloat.Target? target;
+    private string? lastSpeaker;
+    private string? shown;          // "identity|source" last sent to the browser
+    private bool attached;
+    private System.Threading.Timer? tick;
+
+    private bool Recording => Rooms.RecordingPc || Rooms.RecordingServer is not null || Rooms.People.Any(p => p.RecPc);
+
+    protected override void OnInitialized()
+    {
+        Rooms.Changed += OnChanged;
+        tick = new(_ => _ = InvokeAsync(StateHasChanged), null, 1000, 1000);
+    }
+
+    protected override void OnParametersSet() => Choose();
+
+    private void OnChanged() => _ = InvokeAsync(() => { Choose(); StateHasChanged(); });
+
+    private void Choose()
+    {
+        target = MeetingFloat.Pick(Rooms.People, lastSpeaker);
+        if (target is { Screen: false } t && !t.Person.IsLocal) lastSpeaker = t.Person.Identity;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Rooms.Room is null) return;
+        try
+        {
+            if (!attached) { attached = true; await JS.InvokeVoidAsync("ipopMeetingFloat.attach", box, FocusOnOpen); }
+            var key = target is null ? "" : $"{target.Person.Identity}|{target.Source}";
+            if (key != shown)
+            {
+                shown = key;
+                await JS.InvokeVoidAsync("ipopMeetingFloat.show", target?.Person.Identity, target?.Source, target?.Person.IsLocal == true);
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        catch (JSException) { }          // script not loaded yet / stale cache: the window still works without drag or video
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Rooms.Changed -= OnChanged;
+        tick?.Dispose();
+        if (!attached) return;
+        try { await JS.InvokeVoidAsync("ipopMeetingFloat.detach"); }
+        catch (JSDisconnectedException) { }
+        catch (TaskCanceledException) { }
+        catch (InvalidOperationException) { }
+        catch (JSException) { }
+    }
+}

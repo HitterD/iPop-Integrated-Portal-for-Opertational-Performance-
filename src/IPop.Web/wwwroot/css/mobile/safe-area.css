@@ -71,11 +71,11 @@
   }
   .nt-draw-fs-stage { top: var(--m-safe-t); bottom: var(--m-safe-b); }
 
-  /* ---------- Minimised call / meeting pill ----------
+  /* ---------- Minimised call pill (a minimised meeting floats instead: meeting-float.css) ----------
      The pill sits under the status bar and pages get padding-top: 64px (calls.css), so the strip behind the clock
      is bare page. Paint it the pill's green, down to the pill's own top edge plus 12px so its rounded corners sit on
      green too. clamp(0, inset * 1000, inset + 12px) is 0 where the inset is 0 (Android, Chrome, desktop). */
-  body:has(.callx-pill.m-call-pill, .mr-pill)::before {
+  body:has(.callx-pill.m-call-pill)::before {
     content: ''; position: fixed; z-index: 1149; top: 0; left: 0; right: 0;
     height: clamp(0px, calc(var(--m-safe-t) * 1000), calc(var(--m-safe-t) + 12px));
     background: var(--ph-frame); pointer-events: none;

@@ -9,7 +9,7 @@ using Xunit;
 
 namespace IPop.Tests;
 
-/// The in-room meeting view (FaceTime-style) and its minimized pill, driven by MeetingRoomState.
+/// The in-room meeting view (FaceTime-style) and its minimized floating window, driven by MeetingRoomState.
 [Collection("AvatarPhotos")]
 public class MeetingRoomOverlayTests
 {
@@ -17,7 +17,7 @@ public class MeetingRoomOverlayTests
     public void Nothing_renders_when_not_in_a_room()
     {
         using var ctx = Context(out _);
-        Assert.Empty(ctx.Render<MeetingRoomOverlay>().FindAll(".mr-meet, .mr-pill"));
+        Assert.Empty(ctx.Render<MeetingRoomOverlay>().FindAll(".mr-meet, .mx-float"));
     }
 
     [Fact]
@@ -100,17 +100,19 @@ public class MeetingRoomOverlayTests
     }
 
     [Fact]
-    public void Minimize_shows_the_pill_and_keeps_the_media_containers()
+    public void Minimize_shows_the_floating_window_and_keeps_the_media_containers()
     {
         using var ctx = Context(out var state);
         state.SetForTest(new("kalosi", "Kalosi", "hall-kalosi", "wss://x", "t", true, "me"));
         var cut = ctx.Render<MeetingRoomOverlay>();
         cut.Find("button.mr-minimize").Click();
-        Assert.NotNull(cut.Find(".mr-pill"));
+        Assert.NotNull(cut.Find(".mx-float"));
+        Assert.Empty(cut.FindAll(".mr-pill"));               // the pill is gone for good
         Assert.NotNull(cut.Find("#mr-strip"));               // still in the DOM so video keeps playing
         Assert.NotNull(cut.Find("#mr-stage"));
         Assert.Contains("mr-hidden", cut.Find(".mr-meet").ClassName);
-        cut.Find(".mr-pill").Click();
+        cut.Find(".mx-float .fx").Click();
+        Assert.Empty(cut.FindAll(".mx-float"));
         Assert.DoesNotContain("mr-hidden", cut.Find(".mr-meet").ClassName);
     }
 
@@ -491,7 +493,7 @@ public class MeetingRoomOverlayTests
         throw new DirectoryNotFoundException("IPop.slnx not found");
     }
 
-    private static BunitContext Context(out MeetingRoomState state) => Context(out state, out _);
+    internal static BunitContext Context(out MeetingRoomState state) => Context(out state, out _);
 
     private static BunitContext Context(out MeetingRoomState state, out CallState calls, HttpMessageHandler? handler = null)
     {

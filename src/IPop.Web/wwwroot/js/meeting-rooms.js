@@ -139,6 +139,15 @@
       if (sv) sv.srcObject = null;
     }
     stage.classList.toggle('grid', !sharer);
+    window.ipopMeetingFloat?.refresh();
+  }
+
+  /// The minimized window (meeting-float.js) shows a track this room already subscribed: no second subscription.
+  function floatTrack(identity, source) {
+    if (!room) return null;
+    const p = room.localParticipant.identity === identity ? room.localParticipant : room.remoteParticipants.get(identity);
+    const pub = p?.getTrackPublication(source === 'screen' ? LK().Track.Source.ScreenShare : LK().Track.Source.Camera);
+    return pub && pub.track && !pub.isMuted ? pub.track : null;
   }
 
   function pushPeople() {
@@ -579,5 +588,5 @@
     if (el && el.value !== value) el.value = value;
   }
 
-  window.ipopRooms = { join, leave, setMic, setCamera, listCameras, flipCamera, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
+  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
 })();
