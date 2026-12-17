@@ -84,7 +84,7 @@
                     <div class="nl-row" role="row" tabindex="0" @onclick="() => Open(pp)" @onkeydown="e => OnKey(e, pp)">
                         <span class="e">@(p.Emoji ?? (p.Kind == "board" ? "🧩" : "📄"))</span>
                         <span class="t" title="@Title(p)">@Title(p)</span>
-                        <span class="m"><PersonAvatar Nik="@p.OwnerNik" Name="@p.OwnerName" Size="20" Class="nt-av s20" Decorative="true" />@p.OwnerName</span>
+                        <span class="m"><PersonAvatar Nik="@p.OwnerId?.ToString()" Name="@p.OwnerName" Size="20" Class="nt-av s20" Decorative="true" />@p.OwnerName</span>
                         <span class="m">@(p.IsShared || !p.IsMine ? "Shared" : "Only me")</span>
                         <span class="m">@Ago(p.UpdatedAt)</span>
                         <button type="button" class="nl-star @(p.IsFavorite ? "on" : "")" title="@(p.IsFavorite ? "Remove from favorites" : "Add to favorites")" aria-label="@(p.IsFavorite ? "Remove from favorites" : "Add to favorites")" aria-pressed="@(p.IsFavorite ? "true" : "false")" @onclick="() => Star(pp)" @onclick:stopPropagation>★</button>
@@ -125,7 +125,7 @@
                             <h4 title="@Title(p)">@(p.Kind == "board" && p.Emoji is { } be ? be + " " : "")@Title(p)</h4>
                             @if (p.Kind != "board") { <div class="sn">@NoteListView.Snippet(p.Excerpt)</div> }
                             <div class="ft">
-                                <PersonAvatar Nik="@p.OwnerNik" Name="@p.OwnerName" Size="20" Class="nt-av s20" Decorative="true" />
+                                <PersonAvatar Nik="@p.OwnerId?.ToString()" Name="@p.OwnerName" Size="20" Class="nt-av s20" Decorative="true" />
                                 <span class="who">@(p.IsMine ? "You" : p.OwnerName)</span>
                                 <span class="when">· @Ago(p.UpdatedAt)</span>
                                 @if (p.IsShared || !p.IsMine) { <span class="pill sh" title="Shared"><i data-lucide="users" class="sm"></i></span> }

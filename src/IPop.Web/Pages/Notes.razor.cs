@@ -23,7 +23,7 @@ public partial class Notes
     [Parameter] public Guid? Id { get; set; }
     [SupplyParameterFromQuery(Name = "b")] public string? BlockId { get; set; }
 
-    internal const string EditorModulePath = "./js/notes/notes-editor.js?v=20261120-c1";
+    internal const string EditorModulePath = "./js/notes/notes-editor.js?v=20261218-a1";
     private const string EditorModule = EditorModulePath;
 
     private enum View { Home, Page, New, Trash }
@@ -75,7 +75,7 @@ public partial class Notes
     private Guid? GuideId => sidebar?.Pages.FirstOrDefault(p => p.IsGuide && p.IsMine)?.Id;
     private string FontClass => note?.Font is "serif" or "mono" ? $"f-{note.Font}" : "";
 
-    public record PresenceUser(string Name, string? Nik, string Color);
+    public record PresenceUser(string Name, string? Id, string Color);
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -293,7 +293,7 @@ public partial class Notes
             apiBase = Http.BaseAddress?.ToString() ?? "",
             pageId = p.Id,
             access = CanWriteNotes ? p.Access : "view",
-            user = new { name = me?.Name ?? "Me", nik = me?.Nik ?? "", color = AvatarPalette.For(me?.Nik) },
+            user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId?.ToString()) },
             accent = p.Accent,
             pages = (sidebar?.Pages ?? []).Select(x => new { id = x.Id, title = DisplayTitle(x.Title), emoji = x.Emoji ?? "📄" }),
             dotnet = selfRef,
@@ -409,7 +409,7 @@ public partial class Notes
     [JSInvokable]
     public void OnPresence(List<PresenceUser> users)
     {
-        presence = users.GroupBy(u => u.Nik ?? u.Name).Select(g => g.First()).ToList();
+        presence = users.GroupBy(u => u.Id ?? u.Name).Select(g => g.First()).ToList();
         StateHasChanged();
     }
 
@@ -765,11 +765,11 @@ public partial class Notes
     // ── Formatting helpers ───────────────────────────────────────────────────
 
     private static string DisplayTitle(string? t) => string.IsNullOrWhiteSpace(t) ? "Untitled" : t;
-    /// Versions list contributors by name only; match them to a NIK from people already on screen.
-    private string? ContributorNik(string name) =>
-        presence.FirstOrDefault(u => u.Name == name)?.Nik
-        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerNik : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserNik) : null)
-        ?? (Auth.Me?.Name == name ? Auth.Me?.Nik : null);
+    /// Versions list contributors by name only; match them to a user id from people already on screen.
+    private string? ContributorKey(string name) =>
+        presence.FirstOrDefault(u => u.Name == name)?.Id
+        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerId.ToString() : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserId?.ToString()) : null)
+        ?? (Auth.Me?.Name == name ? Auth.Me?.UserId?.ToString() : null);
     private static string FirstName(string? name) => IPop.Application.PersonName.Short(name);
     private static string LevelLabel(string level) => level switch { "edit" => "Can edit", "comment" => "Can comment", _ => "Can view" };
 

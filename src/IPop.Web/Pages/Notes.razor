@@ -169,7 +169,7 @@
                     <div class="nt-avatars hide-sm" title="@string.Join(", ", presence.Select(u => u.Name)) viewing now">
                         @foreach (var u in presence.Take(4))
                         {
-                            <PersonAvatar Nik="@u.Nik" Name="@u.Name" Size="24" Color="@u.Color" Class="nt-av s24 live" Decorative="true" />
+                            <PersonAvatar Nik="@u.Id" Name="@u.Name" Size="24" Color="@u.Color" Class="nt-av s24 live" Decorative="true" />
                         }
                         @if (presence.Count > 4) { <span class="nt-av s24 more">+@(presence.Count - 4)</span> }
                     </div>
@@ -348,7 +348,7 @@
                             <input class="nt-page-title" placeholder="Untitled" value="@titleDraft" readonly="@(!CanEdit)" @ref="titleRef"
                                    @oninput="OnTitleInput" @onkeydown="OnTitleKey" @onblur="FlushTitle" aria-label="Title" />
                             <div class="nt-page-props">
-                                @if (!note.OwnerNik.Equals(Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase))
+                                @if (note.OwnerId != Auth.Me?.UserId)
                                 {
                                     <span class="nt-prop"><i data-lucide="user"></i>@note.OwnerName</span>
                                 }
@@ -718,8 +718,8 @@
                                     @foreach (var p in inviteHits)
                                     {
                                         <button type="button" @onclick="() => Invite(p)">
-                                            <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="30" Class="nt-av s30" Decorative="true" />
-                                            <span><span class="nm">@p.Name</span></span>
+                                            <PersonAvatar Nik="@p.Id.ToString()" Name="@p.Name" Size="30" Class="nt-av s30" Decorative="true" />
+                                            <span><span class="nm">@p.Name</span><span class="sub" style="display:block">@NotePersonLabel.Sub(p, inviteHits)</span></span>
                                         </button>
                                     }
                                 </div>
@@ -731,14 +731,14 @@
                             <div class="nt-plist">
                                 <div class="lbl">PEOPLE</div>
                                 <div class="nt-pr">
-                                    <PersonAvatar Nik="@shares.OwnerNik" Name="@shares.OwnerName" Size="30" Class="nt-av s30" Decorative="true" />
-                                    <div class="grow"><div class="nm">@shares.OwnerName @(shares.OwnerNik.Equals(Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase) ? "(you)" : "")</div><div class="sub">Owner</div></div>
+                                    <PersonAvatar Nik="@shares.OwnerId.ToString()" Name="@shares.OwnerName" Size="30" Class="nt-av s30" Decorative="true" />
+                                    <div class="grow"><div class="nm">@shares.OwnerName @(shares.OwnerId == Auth.Me?.UserId ? "(you)" : "")</div><div class="sub">Owner</div></div>
                                     <span class="nt-role static">Owner</span>
                                 </div>
                                 @foreach (var s in shares.Shares.Where(s => s.UserId is not null))
                                 {
                                     <div class="nt-pr">
-                                        <PersonAvatar Nik="@s.UserNik" Name="@s.UserName" Size="30" Class="nt-av s30" Decorative="true" />
+                                        <PersonAvatar Nik="@s.UserId?.ToString()" Name="@s.UserName" Size="30" Class="nt-av s30" Decorative="true" />
                                         <div class="grow"><div class="nm">@s.UserName</div><div class="sub">@(s.InheritedFromTitle is { } it ? $"From “{DisplayTitle(it)}”" : "")</div></div>
                                         @ShareRole(s)
                                     </div>
@@ -869,7 +869,7 @@
                                 <button type="button" class="hi @(selVersion == v.Id ? "on" : "")" @onclick="() => SelectVersion(v.Id)">
                                     <div class="d">@(string.IsNullOrEmpty(v.Name) ? "" : "🏷 ")@(string.IsNullOrEmpty(v.Name) ? StampDate(v.CreatedAt) : v.Name)@(string.IsNullOrEmpty(v.Name) ? "" : " · " + StampDate(v.CreatedAt))</div>
                                     <div class="w">
-                                        @foreach (var n in v.Contributors.Take(3)) { <PersonAvatar Nik="@ContributorNik(n)" Name="@n" Size="20" Class="nt-av s20" Decorative="true" /> }
+                                        @foreach (var n in v.Contributors.Take(3)) { <PersonAvatar Nik="@ContributorKey(n)" Name="@n" Size="20" Class="nt-av s20" Decorative="true" /> }
                                         <span>@string.Join(", ", v.Contributors.Select(FirstName))</span>
                                     </div>
                                 </button>
@@ -1293,8 +1293,8 @@
             @foreach (var c in t.Comments)
             {
                 <div class="nt-c-msg">
-                    @if (c.AuthorNik is null) { <span class="nt-av s24 bot">iP</span> }
-                    else { <PersonAvatar Nik="@c.AuthorNik" Name="@c.AuthorName" Size="24" Class="nt-av s24" Decorative="true" /> }
+                    @if (c.AuthorId is null) { <span class="nt-av s24 bot">iP</span> }
+                    else { <PersonAvatar Nik="@c.AuthorId?.ToString()" Name="@c.AuthorName" Size="24" Class="nt-av s24" Decorative="true" /> }
                     <div style="min-width:0">
                         <div class="who">@c.AuthorName<span class="when">@Ago(c.CreatedAt)@(c.EditedAt is not null ? " · edited" : "")</span></div>
                         @if (editingComment == c.Id)
@@ -1346,8 +1346,8 @@
             @foreach (var p in cmtMentionHits)
             {
                 <button type="button" @onclick="() => PickCommentMention(target, p)">
-                    <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="24" Class="nt-av s24" Decorative="true" />
-                    <span class="nm">@p.Name</span>
+                    <PersonAvatar Nik="@p.Id.ToString()" Name="@p.Name" Size="24" Class="nt-av s24" Decorative="true" />
+                    <span class="nm">@p.Name<span class="sub" style="display:block">@NotePersonLabel.Sub(p, cmtMentionHits)</span></span>
                     @if (p.HasAccess == false) { <span class="nt-noacc">No access</span> }
                 </button>
             }
