@@ -268,8 +268,9 @@
     const agenda = agendaText ? `<div ${I(1)}>${sect('list-ordered', 'Agenda')}${items ? `<ol class="agenda">${items.map(a => `<li>${esc(a)}</li>`).join('')}</ol>` : `<div class="agtext sel">${paras(agendaText)}</div>`}</div>` : '';
     const RS = { accept: ['y', 'Going'], maybe: ['m', 'Maybe'], decline: ['n', 'Declined'], pending: ['m', 'No reply'] };
     const people = (src.attendees || []).map(a => ({ name: a.name || a.displayName, nik: a.nik, userId: a.userId, rsvp: a.rsvpStatus || a.rsvp || 'pending', req: a.required }));
-    // The organiser: a meeting names them by id, a calendar event only by NIK (an empty NIK is nobody).
-    const isOrg = p => ident.same(p.userId, p.nik, s.mt?.organizerId, s.mt?.organizerNik || s.ev?.ownerNik);
+    // The organiser: a meeting names them by id (organizerId), a calendar event by id too (ownerId, GET api/calendar/events/{id}); the NIK
+    // (admin-only, may be empty) is only the fallback, and an empty NIK is nobody.
+    const isOrg = p => ident.same(p.userId, p.nik, s.mt?.organizerId || s.ev?.ownerId, s.mt?.organizerNik || s.ev?.ownerNik);
     const going = people.filter(p => p.rsvp === 'accept').length;
     const isMe = p => ident.isMe(p.userId, p.nik, me);
     const att = people.length ? `<div ${I(2)}>${sect('users', `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${going} going`)}<div class="attd">${people.map(p => {
