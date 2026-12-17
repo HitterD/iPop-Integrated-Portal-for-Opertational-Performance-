@@ -159,7 +159,7 @@
                                     {
                                         var person = p;
                                         <span class="ch" @key="person.UserId">
-                                            <PersonAvatar Nik="@(person.UserId.ToString())" Name="@person.Name" Size="20" Decorative="true" />
+                                            <PersonAvatar UserId="@(person.UserId)" Name="@person.Name" Size="20" Decorative="true" />
                                             @(person.Name)@(person.UserId == Auth.Me?.UserId ? " (you)" : "")
                                             <button type="button" class="x" aria-label="Remove @person.Name" @onclick="() => RemovePerson(role.Key, person.UserId)"><i data-lucide="x"></i></button>
                                         </span>
@@ -179,7 +179,7 @@
                                     var sg = s;
                                     var gone = suggestGone.Contains(sg.UserId);
                                     <button type="button" class="pv2-btn sm @(gone ? "gone" : "")" @key="sg.UserId" tabindex="@(gone ? -1 : 0)" @onclick="() => AddSuggestion(sg)">
-                                        <PersonAvatar Nik="@(sg.UserId.ToString())" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
+                                        <PersonAvatar UserId="@(sg.UserId)" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
                                     </button>
                                 }
                             </div>

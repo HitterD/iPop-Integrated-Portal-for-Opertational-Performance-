@@ -269,3 +269,57 @@ public class ProjectNikPrivacyTests
         }
     }
 }
+
+/// ProjectNikPrivacy masks by JSON property name, so every Projects DTO must name its NIK fields so the filter
+/// sees them: a string (or string list) whose name mentions "nik" must end in Nik/Niks, a text job title must be
+/// called Position, and no DTO may carry a Dictionary keyed by string (keys are never masked). Exceptions are
+/// listed explicitly. GET /meeting-invitees returns a bare string[] on purpose (NIK path for Calendar's
+/// Schedule meeting until Calendar takes user ids), so it has no DTO here.
+public class ProjectDtoNikShapeTests
+{
+    /// Type.Property → why it is allowed.
+    private static readonly Dictionary<string, string> Allowed = new()
+    {
+        // Request only (client → server): role key → user ids, no NIK.
+        ["CreateProjectFromTemplateRequest.RoleAssignments"] = "request, values are user ids",
+        // Request only: intake form answers keyed by question key, typed by the submitter.
+        ["SubmitFormRequest.Answers"] = "request, question key → answer",
+    };
+
+    private static IEnumerable<Type> Dtos() =>
+        typeof(ProjectDto).Assembly.GetTypes().Where(t => t.Namespace == "IPop.Application.Projects" && t.IsPublic && !t.IsInterface)
+            .Concat(typeof(ProjectEndpoints).GetNestedTypes().Where(t => t.IsNestedPublic))
+            .Concat(typeof(PortfolioEndpoints).GetNestedTypes().Where(t => t.IsNestedPublic));
+
+    private static bool IsText(Type t) => t == typeof(string)
+        || (t != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(t)
+            && t.IsGenericType && t.GetGenericArguments() is [var a] && a == typeof(string))
+        || t == typeof(string[]);
+
+    [Fact]
+    public void Every_projects_dto_names_nik_and_position_fields_so_the_filter_masks_them()
+    {
+        var bad = new List<string>();
+        foreach (var t in Dtos())
+            foreach (var p in t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                var id = $"{t.Name}.{p.Name}";
+                if (Allowed.ContainsKey(id)) continue;
+                var pt = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+                if (p.Name.Contains("nik", StringComparison.OrdinalIgnoreCase) && IsText(pt)
+                    && !p.Name.EndsWith("Nik", StringComparison.Ordinal) && !p.Name.EndsWith("Niks", StringComparison.Ordinal))
+                    bad.Add($"{id}: NIK field not ending in Nik/Niks");
+                if (p.Name.Contains("position", StringComparison.OrdinalIgnoreCase) && pt == typeof(string) && p.Name != "Position")
+                    bad.Add($"{id}: text position not named Position");
+                if (pt.IsGenericType && pt.GetGenericArguments() is [var k, _] && k == typeof(string)
+                    && pt.GetInterfaces().Concat([pt]).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() is var d
+                        && (d == typeof(IDictionary<,>) || d == typeof(IReadOnlyDictionary<,>))))
+                    bad.Add($"{id}: string-keyed dictionary (keys are not masked)");
+            }
+        Assert.True(bad.Count == 0, string.Join("\n", bad));
+    }
+
+    [Fact]
+    public void The_scan_sees_the_dtos_it_guards() =>
+        Assert.Contains(Dtos(), t => t == typeof(ProjectMemberDto) || t == typeof(ProjectEndpoints.TaskCommentDto));
+}

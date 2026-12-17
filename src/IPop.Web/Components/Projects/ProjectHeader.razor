@@ -29,7 +29,7 @@
             <div class="pv2-avs" aria-hidden="true">
                 @foreach (var m in shown)
                 {
-                    <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="28" Class="pv2-av" Decorative="true" />
+                    <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="28" Class="pv2-av" Decorative="true" />
                 }
                 @if (more > 0) { <span class="pv2-av-more">+@more</span> }
             </div>
@@ -109,7 +109,7 @@ else
             <span class="ph-stack">
                 @foreach (var m in Members.Take(3))
                 {
-                    <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="28" Class="ph-av" Decorative="true" />
+                    <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="28" Class="ph-av" Decorative="true" />
                 }
             </span>
             <span class="ph-lbl">Members</span><span class="ph-count">@Members.Count</span>

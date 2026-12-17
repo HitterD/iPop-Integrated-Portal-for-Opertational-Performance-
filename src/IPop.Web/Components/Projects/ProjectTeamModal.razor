@@ -38,7 +38,7 @@
                     {
                         var on = picked.ContainsKey(p.UserId);
                         <div class="ap-row" role="option" aria-selected="@(on ? "true" : "false")">
-                            <PersonAvatar Nik="@(p.UserId.ToString())" Name="@p.Name" Size="36" Class="ap-av" Decorative="true" />
+                            <PersonAvatar UserId="@(p.UserId)" Name="@p.Name" Size="36" Class="ap-av" Decorative="true" />
                             <span class="ap-who"><strong>@p.Name</strong>@if (!string.IsNullOrWhiteSpace(p.Department)) { <small>@p.Department</small> }</span>
                             <button type="button" class="ap-add @(on ? "on" : "")" @onclick="() => Toggle(p)" aria-label="@(on ? $"Remove {p.Name}" : $"Add {p.Name}")">
                                 @if (on) { <i data-lucide="check"></i><span>Added</span> } else { <i data-lucide="plus"></i><span>Add</span> }
@@ -54,7 +54,7 @@
                     @foreach (var (id, pick) in picked)
                     {
                         <span class="ap-chip">
-                            <PersonAvatar Nik="@(pick.Person.UserId.ToString())" Name="@pick.Person.Name" Size="26" Class="ap-av" Decorative="true" />
+                            <PersonAvatar UserId="@(pick.Person.UserId)" Name="@pick.Person.Name" Size="26" Class="ap-av" Decorative="true" />
                             <span class="ap-chip-name">@FirstName(pick.Person.Name)</span>
                             <select aria-label="@($"Role for {pick.Person.Name}")" value="@pick.Role" @onchange="e => SetRole(id, e.Value?.ToString())">
                                 <option value="member">Read &amp; write</option>
@@ -71,7 +71,7 @@
             @foreach (var m in Members)
             {
                 <div class="vpm-member">
-                    <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="36" Class="vpm-member-avatar" Decorative="true" />
+                    <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="36" Class="vpm-member-avatar" Decorative="true" />
                     <span class="vpm-member-text"><strong>@m.Name</strong><small>@RoleLabel(m.Role)</small></span>
                     @if (m.Role == "owner") { <span class="vpm-member-owner">Owner</span> }
                     else if (CanManage && m.Role != "manager")

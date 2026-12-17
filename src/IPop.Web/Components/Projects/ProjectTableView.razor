@@ -811,7 +811,7 @@
                                     {
                                         @foreach (var a in t.Assignees.Take(3))
                                         {
-                                            <PersonAvatar Nik="@(a.UserId.ToString())" Name="@a.Name" Size="24" Class="pv2-av" Title="@a.Name" Decorative="true" />
+                                            <PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="24" Class="pv2-av" Title="@a.Name" Decorative="true" />
                                         }
                                         @if (t.Assignees.Count > 3) { <span class="pv2-av-more">+@(t.Assignees.Count - 3)</span> }
                                     }
@@ -842,7 +842,7 @@
                                                     var isAssigned = t.Assignees.Any(a => a.UserId == m.UserId);
                                                     <div class="quick-assign-item @(isAssigned ? "assigned" : "")" role="menuitemcheckbox" tabindex="-1" aria-checked="@(isAssigned ? "true" : "false")"
                                                          @onclick="() => Mutate(() => OnToggleAssignee.InvokeAsync((t.Id, m.UserId, isAssigned)))">
-                                                        <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
+                                                        <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
                                                         <div class="quick-assign-item-info">
                                                             <div class="name">@m.Name</div>
                                                             <div class="role">@m.Role</div>

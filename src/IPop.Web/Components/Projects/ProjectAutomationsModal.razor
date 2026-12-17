@@ -217,7 +217,7 @@
 
     private RenderFragment Tok(string text, string? color = null, bool avatar = false, Guid? person = null) => __builder =>
     {
-        <span class="pv2au-t @(color is null ? "" : "s")" style="@(color is null ? "" : $"background:{ProjectStatusUi.SafeColor(color)}")">@if (avatar) { <PersonAvatar Nik="@(person?.ToString())" Name="@text" Size="18" Class="pv2-av" Decorative="true" /> }@text</span>
+        <span class="pv2au-t @(color is null ? "" : "s")" style="@(color is null ? "" : $"background:{ProjectStatusUi.SafeColor(color)}")">@if (avatar) { <PersonAvatar UserId="@(person)" Name="@text" Size="18" Class="pv2-av" Decorative="true" /> }@text</span>
     };
 
     private string StatusColor(string? label, string stage)

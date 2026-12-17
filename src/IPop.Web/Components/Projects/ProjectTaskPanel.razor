@@ -58,7 +58,7 @@
                     <span class="pv2p-owners pv2p-pop-host">
                         @foreach (var a in t.Assignees)
                         {
-                            <span class="pv2p-owner"><PersonAvatar Nik="@(a.UserId.ToString())" Name="@a.Name" Size="22" Class="pv2-av" Decorative="true" />@First(a.Name)</span>
+                            <span class="pv2p-owner"><PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="22" Class="pv2-av" Decorative="true" />@First(a.Name)</span>
                         }
                         @if (t.Assignees.Count == 0) { <span class="pv2p-muted">No owner</span> }
                         @if (!ReadOnly)
@@ -77,7 +77,7 @@
                                         var isAssigned = t.Assignees.Any(a => a.UserId == mm.UserId);
                                         <div class="quick-assign-item @(isAssigned ? "assigned" : "")" role="menuitemcheckbox" tabindex="0" aria-checked="@(isAssigned ? "true" : "false")"
                                              @onclick="() => OnToggleAssignee.InvokeAsync((t.Id, mm.UserId, isAssigned))">
-                                            <PersonAvatar Nik="@(mm.UserId.ToString())" Name="@mm.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
+                                            <PersonAvatar UserId="@(mm.UserId)" Name="@mm.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
                                             <div class="quick-assign-item-info"><div class="name">@mm.Name</div><div class="role">@mm.Role</div></div>
                                             @if (isAssigned) { <i data-lucide="check" style="width:13px;height:13px;color:var(--accent)"></i> }
                                         </div>
@@ -354,7 +354,7 @@
             var rows = await Auth.GetAsync<List<CommentRow>>($"/api/projects/tasks/{id}/comments") ?? [];
             var acts = await Auth.GetAsync<ActivityPage>($"/api/projects/tasks/{id}/activity?pageSize=50");
             if (Task?.Id != id) return;
-            comments = rows.Select(c => new TaskDiscussion.TaskCommentItem(c.Id, c.AuthorName, c.Content, c.CreatedAt, [], c.ParentCommentId, c.AuthorId?.ToString())).ToList();
+            comments = rows.Select(c => new TaskDiscussion.TaskCommentItem(c.Id, c.AuthorName, c.Content, c.CreatedAt, [], c.ParentCommentId, c.AuthorId)).ToList();
             activity = (acts?.Items ?? []).Select(a => new TaskActivityTimeline.TaskActivityItem(a.ActorName, ActivityLabel(a.Action), a.NewValue ?? a.OldValue, a.CreatedAt)).ToList();
         }
         catch { /* leave empty */ }

@@ -32,7 +32,7 @@
                 {
                     var mm = m;
                     <button type="button" role="option" class="td-mention-opt" @onmousedown:preventDefault="true" @onclick="() => PickMention(mm)">
-                        <PersonAvatar Nik="@(mm.UserId.ToString())" Name="@mm.Name" Size="20" Decorative="true" /><span>@mm.Name</span>
+                        <PersonAvatar UserId="@(mm.UserId)" Name="@mm.Name" Size="20" Decorative="true" /><span>@mm.Name</span>
                     </button>
                 }
             </div>
@@ -58,7 +58,7 @@
     [Parameter] public bool ReadOnly { get; set; }
     /// Satu komentar (atau balasan) pada tugas.
     public sealed record TaskCommentItem(Guid Id, string Author, string Text, DateTime At,
-        IReadOnlyList<string> Attachments, Guid? ParentCommentId, string? AuthorKey = null);
+        IReadOnlyList<string> Attachments, Guid? ParentCommentId, Guid? AuthorId = null);
 
     [Parameter] public IReadOnlyList<TaskCommentItem> Items { get; set; } = [];
     /// Dipanggil saat pengguna mengirim komentar/balasan baru.
@@ -114,7 +114,7 @@
     private RenderFragment RenderComment(TaskCommentItem c, bool isReply) => __builder =>
     {
         <div class="task-comment @(isReply ? "reply" : "")" @key="c.Id">
-            <PersonAvatar Nik="@c.AuthorKey" Name="@c.Author" Size="26" Class="team-avatar-circ" Decorative="true" />
+            <PersonAvatar UserId="@c.AuthorId" Name="@c.Author" Size="26" Class="team-avatar-circ" Decorative="true" />
             <div style="flex:1;min-width:0">
                 <div style="font-size:12px"><b>@c.Author</b> <span style="color:var(--ink-3);font-size:11px">· @c.At.ToLocalTime().ToString("dd MMM HH:mm")</span></div>
                 <div style="font-size:12.5px;color:var(--ink);margin-top:2px;white-space:pre-wrap">@c.Text</div>

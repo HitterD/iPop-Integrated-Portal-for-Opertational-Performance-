@@ -148,7 +148,7 @@
                                 <div class="sm">
                                     @if (m.OwnerId is not null && !string.IsNullOrWhiteSpace(m.OwnerName))
                                     {
-                                        <span class="ms-own" title="Owner: @m.OwnerName"><PersonAvatar Nik="@(m.OwnerId?.ToString())" Name="@m.OwnerName" Size="16" Class="oav" Decorative="true" />@m.OwnerName</span><span class="ms-sep">·</span>
+                                        <span class="ms-own" title="Owner: @m.OwnerName"><PersonAvatar UserId="@(m.OwnerId)" Name="@m.OwnerName" Size="16" Class="oav" Decorative="true" />@m.OwnerName</span><span class="ms-sep">·</span>
                                     }
                                     @(m.Linked == 0 ? "No linked tasks" : $"{m.Linked} linked task{(m.Linked == 1 ? "" : "s")} · {m.Done} done")
                                 </div>
@@ -392,7 +392,7 @@
                                     <span class="tn @(t.Status == "done" ? "dn" : "")">@t.Title</span>
                                     <span class="tm">
                                         @if (t.DueDate is { } due) { <span>@Short(due)</span> }
-                                        @if (a is not null) { <PersonAvatar Nik="@(a.UserId.ToString())" Name="@a.Name" Size="20" Class="tav" Title="@a.Name" /> }
+                                        @if (a is not null) { <PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="20" Class="tav" Title="@a.Name" /> }
                                     </span>
                                 </label>
                             }
@@ -460,7 +460,7 @@
     /// server's counts when a linked task is not in view, e.g. filtered out by group).
     public sealed record MsView(Guid Id, string Title, DateTime DueDate, DateTime? AchievedAt, bool Manual,
         IReadOnlyList<Guid> TaskIds, int Linked, int Done, string Status,
-        Guid? OwnerId = null, string? OwnerName = null, string? OwnerNik = null);
+        Guid? OwnerId = null, string? OwnerName = null);
 
     protected override async Task OnParametersSetAsync()
     {
@@ -503,7 +503,7 @@
             DateTime? at = m.AchievedManually ? m.AchievedAt
                 : status == MilestoneStatus.Achieved ? (known.Select(id => byId[id].CompletedAt).Max() ?? m.AchievedAt) : null;
             return new MsView(m.Id, m.Title, m.DueDate, at, m.AchievedManually, m.TaskIds, linked, done, status,
-                m.OwnerId, m.OwnerName, m.OwnerNik);
+                m.OwnerId, m.OwnerName);
         }).OrderBy(m => m.DueDate).ToList();
         if (filterId is { } f && Milestones.All(m => m.Id != f)) filterId = null;
     }
