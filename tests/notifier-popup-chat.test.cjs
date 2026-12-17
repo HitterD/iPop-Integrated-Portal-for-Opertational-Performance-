@@ -330,6 +330,15 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   assert.match(pm, /same\.MakeManual\(\)/, "an automatic card of that room that is up becomes manual");
   assert.match(pmChat, /chats\.Incoming\(n, card\.Replying \|\| card\.Manual\)/, "a manual card is not replaced by another chat");
   assert.match(pmChat, /!w\.Replying && !w\.Manual\)/, "chatRead does not close a manual window");
+  // A new message of a room that already has a window of its own (opened by hand, not the tracked card) refreshes that window;
+  // it never reaches ApplyToCard, which would replace another room's card and show this room twice.
+  assert.match(pmChat, /private NoticeWindow\? OtherWindowOfRoom\(Notice n\)/);
+  assert.match(pmChat, /w != chatCard && w\.Notice\.Module == "chat" && w\.Notice\.TargetUrl == url/);
+  const showChat = pmChat.slice(pmChat.indexOf("public void ShowChat"), pmChat.indexOf("private NoticeWindow? OtherWindowOfRoom"));
+  assert.ok(showChat.indexOf("OtherWindowOfRoom(n)") > 0 && showChat.indexOf("OtherWindowOfRoom(n)") < showChat.indexOf("ApplyToCard(card, n)"), "ShowChat checks the room's own window before the card");
+  const waiting = pmChat.slice(pmChat.indexOf("private void OpenWaiting"), pmChat.indexOf("/// Called by Open for a chat card"));
+  assert.ok(waiting.indexOf("OtherWindowOfRoom(n)") > 0 && waiting.indexOf("OtherWindowOfRoom(n)") < waiting.indexOf("ApplyToCard(card, n)"), "a queued chat does too");
+  assert.match(read(path.join(root, "src/IPop.Notifier/Windows/NoticeWindow.cs")), /MakeManual\(\) \{ Manual = true; AutoHideMs = 0; \}\r?\n\s*\/\/\/ The person is typing/, "Replying keeps its own doc comment");
   const nw = read(path.join(root, "src/IPop.Notifier/Windows/NoticeWindow.cs"));
   assert.match(nw, /manual = Manual,/); assert.match(nw, /AutoHideMs = Manual \? 0 : ms/);
   assert.match(popup, /onExpire: \(\) => closeOut\(\)/);

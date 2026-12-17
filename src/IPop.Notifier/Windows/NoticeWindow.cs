@@ -52,7 +52,8 @@ public sealed class NoticeWindow : BridgedWindow
     public bool Manual { get; private set; }
     public void SetAutoHide(int ms) => AutoHideMs = Manual ? 0 : ms;
     /// An automatic card the person then opened by hand keeps staying: from now on it is a manual one.
-    public void MakeManual() { Manual = true; AutoHideMs = 0; }    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
+    public void MakeManual() { Manual = true; AutoHideMs = 0; }
+    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
     public bool Replying { get; private set; }
     /// "Open chat" / "Mark as read" on one of the "+N other chats": that conversation is dealt with (url = /chat/{room}).
     public event Action<NoticeWindow, string>? ChatDropped;
