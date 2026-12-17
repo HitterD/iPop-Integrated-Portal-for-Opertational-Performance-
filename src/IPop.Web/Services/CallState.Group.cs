@@ -98,12 +98,13 @@ public partial class CallState
 
     /// "Add person": ring a directory user into the current call. Null on success, else the error
     /// to show. Adding to a 1:1 call switches it to LiveKit (the response carries my token).
-    public async Task<string?> InviteAsync(string nik)
+    /// key: the person's user id (a NIK still works for an older caller); it travels as "nik" for contract compatibility.
+    public async Task<string?> InviteAsync(string key)
     {
         if (Current is not { } room || IsMeeting) return "There is no call to add people to.";
         try
         {
-            using var res = await _auth.SendAsync(HttpMethod.Post, $"/api/calls/{room.Id}/invite", new { nik });
+            using var res = await _auth.SendAsync(HttpMethod.Post, $"/api/calls/{room.Id}/invite", new { nik = key });
             if (!res.IsSuccessStatusCode)
             {
                 try

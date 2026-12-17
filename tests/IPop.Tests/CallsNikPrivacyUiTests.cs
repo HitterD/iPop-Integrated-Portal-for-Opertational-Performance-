@@ -55,6 +55,39 @@ public class CallsNikPrivacyUiTests
     }
 
     [Fact]
+    public void Favorites_load_by_user_id_and_call_by_user_id()
+    {
+        var api = new Api();
+        api.Json["/api/directory/favorites"] = new[] { Peer.ToString() };
+        api.Json["/api/chat/users/"] = new DirectoryEmployeeDto("NIK-LEGACY", "Budi Santoso", null, null, null, null, null, null, "budi@x", null, null, "on", UserId: Peer);
+        using var ctx = Context(api, out var calls);
+        string? placed = null;
+        calls.PracticeCall = key => { placed = key; return true; };
+        var cut = ctx.Render<Calls>();
+
+        cut.WaitForElement(".calls-favorites button").Click();
+
+        Assert.Contains(api.Gets, u => u == "/api/directory/favorites?by=id");
+        Assert.Contains(api.Gets, u => u == $"/api/chat/users/{Peer}");
+        Assert.Equal(Peer.ToString(), placed);
+    }
+
+    [Fact]
+    public void Callee_link_with_a_user_id_calls_that_user_id()
+    {
+        var api = new Api();
+        api.Json["/api/chat/users/"] = new DirectoryEmployeeDto("NIK-LEGACY", "Budi Santoso", null, null, null, null, null, null, "budi@x", null, null, "on", UserId: Peer);
+        using var ctx = Context(api, out var calls);
+        string? placed = null;
+        calls.PracticeCall = key => { placed = key; return true; };
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo($"/calls?callee={Peer}");
+        var cut = ctx.Render<Calls>();
+
+        cut.WaitForElement(".cx-callbtn:not([disabled])").Click();
+        Assert.Equal(Peer.ToString(), placed);
+    }
+
+    [Fact]
     public void Group_call_window_finds_me_and_the_speaker_by_user_id_when_no_NIK_is_sent()
     {
         using var ctx = Context(new Api(), out var calls);
@@ -131,6 +164,7 @@ public class CallsNikPrivacyUiTests
     {
         public Dictionary<string, object?> Json { get; } = [];
         public List<(string Path, string Body)> Posts { get; } = [];
+        public List<string> Gets { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -141,6 +175,7 @@ public class CallsNikPrivacyUiTests
                 lock (Posts) Posts.Add((path, body));
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }
+            lock (Gets) Gets.Add(request.RequestUri.PathAndQuery);
             var hit = Json.FirstOrDefault(kv => path.StartsWith(kv.Key, StringComparison.Ordinal));
             return hit.Value is null
                 ? new HttpResponseMessage(HttpStatusCode.NotFound)

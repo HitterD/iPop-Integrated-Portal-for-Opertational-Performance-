@@ -77,7 +77,7 @@
         @if (favorites.Count == 0) { <span>Star people in Directory to add them here.</span> }
         @foreach (var person in favorites)
         {
-            <button title="Call @person.Name" @onclick="() => CallAgain(person.Nik)"><PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
+            <button title="Call @person.Name" @onclick="() => CallAgain(FavoriteKey(person))"><PersonAvatar Nik="@FavoriteKey(person)" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
         }
     </div>
     }
@@ -385,7 +385,8 @@
         callee = PLinks.Nik(callee);
         if (string.IsNullOrWhiteSpace(callee)) return;
         _lastHandledQuery = query;
-        selectedPeer = new MemberSearchRow(callee, await ResolvePeerNameAsync(callee), null, null);
+        // The link carries a user id (current links) or a NIK (older ones); POST /api/calls takes either.
+        selectedPeer = new MemberSearchRow(callee, await ResolvePeerNameAsync(callee), null, null, Guid.TryParse(callee, out var calleeId) ? calleeId : null);
         notice = "";
         StateHasChanged();
         await JS.InvokeVoidAsync("ipop.icons");
@@ -627,13 +628,14 @@
 
     private async Task LoadFavorites()
     {
-        var niks = await Auth.GetAsync<List<string>>("/api/directory/favorites") ?? [];
+        // ?by=id: user ids, never NIKs (office rule: NIK is admin-only); /api/chat/users takes the id.
+        var keys = await Auth.GetAsync<List<string>>("/api/directory/favorites?by=id") ?? [];
         var people = new List<DirectoryEmployeeDto>();
-        foreach (var nik in niks.Take(4))
+        foreach (var key in keys.Take(4))
         {
             DirectoryEmployeeDto? person = null;
-            try { person = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}"); } catch { }
-            if (person is not null) people.Add(person.WithKey(nik));
+            try { person = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}"); } catch { }
+            if (person is not null) people.Add(person.WithKey(key));   // /api/chat/users leaves Nik empty for non-admins
         }
         favorites = people;
     }
@@ -717,6 +719,9 @@
     }
 
     private string ChatHref(string key) => PLinks.Chat(key);
+
+    /// A favourite's key for calling and its avatar: the user id (the avatar map has user-id keys too); a NIK only from an older server.
+    private static string FavoriteKey(DirectoryEmployeeDto p) => p.UserId?.ToString() ?? p.Nik;
 
     /// peerKey: the user id (or, from an older server or link, a NIK); POST /api/calls resolves either.
     private async Task CallAgain(string peerKey)

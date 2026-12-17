@@ -669,9 +669,11 @@ public partial class CallState : IAsyncDisposable
     /// Set while practising: returns true when the call was simulated instead of placed.
     public Func<string, bool>? PracticeCall { get; set; }
 
-    public async Task<CallRoomDto?> CreateAsync(string peerNik)
+    /// peerKey: the person's user id (current callers) or a NIK (older links, practice mode); the server takes either.
+    /// It still travels as "peerNik" so the request contract stays the same for older servers.
+    public async Task<CallRoomDto?> CreateAsync(string peerKey)
     {
-        if (PracticeCall?.Invoke(peerNik) == true) return null;
+        if (PracticeCall?.Invoke(peerKey) == true) return null;
         if (HasLiveCall)
         {
             LastError = "Another call is still in progress.";
@@ -695,7 +697,7 @@ public partial class CallState : IAsyncDisposable
             }
             LastError = mic.Ok ? null : mic.Message;
 
-            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik });
+            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik = peerKey });
             if (!res.IsSuccessStatusCode)
             {
                 // Nobody is being rung: the microphone opened by the pre-call check goes off again.
