@@ -92,7 +92,7 @@
                         <div class="m-dash-card">
                             @foreach (var c in Chats.Take(4))
                             {
-                                <a class="m-dashboard-row m-dash-chat" href="@c.Url"><PersonAvatar Nik="@c.Nik" Name="@c.Title" Size="40" Decorative="true" /><span><b>@c.Title</b><small>@c.Subtitle</small></span>@if (c.Unread > 0) {<em class="m-dash-unr">@(c.Unread > 99 ? "99+" : c.Unread.ToString())</em>}</a>
+                                <a class="m-dashboard-row m-dash-chat" href="@c.Url"><PersonAvatar UserId="@c.UserId" Name="@c.Title" Size="40" Decorative="true" /><span><b>@c.Title</b><small>@c.Subtitle</small></span>@if (c.Unread > 0) {<em class="m-dash-unr">@(c.Unread > 99 ? "99+" : c.Unread.ToString())</em>}</a>
                             }
                             @if (Chats.Count == 0) { <p class="m-dashboard-empty">@(Loading ? "Loading messages…" : "No recent messages.")</p> }
                         </div>
@@ -120,7 +120,7 @@
                         @if (Team.Count > 0)
                         {
                             <header class="m-dash-sec"><h3>Team online</h3><a href="/directory">Directory</a></header>
-                            <a class="m-dash-card m-dash-team" href="/directory"><span class="m-dash-stack">@foreach (var p in Team.Take(4)) {<PersonAvatar Nik="@p.Nik" Name="@p.Title" Size="36" Decorative="true" />}</span><span><b>@OnlineCount online</b><small>@string.Join(", ", Team.Take(3).Select(t => t.Title.Split(' ')[0]))@(OnlineCount > 3 ? " and others" : "")</small></span></a>
+                            <a class="m-dash-card m-dash-team" href="/directory"><span class="m-dash-stack">@foreach (var p in Team.Take(4)) {<PersonAvatar UserId="@p.UserId" Name="@p.Title" Size="36" Decorative="true" />}</span><span><b>@OnlineCount online</b><small>@string.Join(", ", Team.Take(3).Select(t => t.Title.Split(' ')[0]))@(OnlineCount > 3 ? " and others" : "")</small></span></a>
                         }
                         break;
                 }
@@ -134,9 +134,9 @@
     public record AgendaItem(string Time, string Title, string Subtitle, string Url, string Kind, bool Done);
     public record AttentionItem(int Key, string Kind, string KindLabel, string Title, string Subtitle, string Cta);
     public record TaskItem(int Key, string Title, string Subtitle, string Url, string Due, bool Late);
-    public record ChatItem(string Title, string Subtitle, string Url, string? Nik, int Unread);
+    public record ChatItem(string Title, string Subtitle, string Url, Guid? UserId, int Unread);
     public record ProjectItem(string Title, string Subtitle, string Url, int Progress);
-    public record PersonItem(string Title, string Nik);
+    public record PersonItem(string Title, Guid UserId);
     private record Counter(string Label, string Icon, string Url, int Value, string Color, string? Badge);
 
     [Parameter] public string Name { get; set; } = "there";
