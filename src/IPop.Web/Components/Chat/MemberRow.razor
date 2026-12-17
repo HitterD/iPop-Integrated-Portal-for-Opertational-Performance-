@@ -7,7 +7,7 @@
     <div class="member-row-copy">
         <div class="name">@Member.Name</div>
         @* Second line: presence, then "Position · Department" (c-job-title mockup; Position only reaches an Admin viewer). One line, ellipsis. *@
-        <div class="role">@(IsSelf ? "You" : PresenceLabel(Member.PresenceStatus, Member.LastSeenAt))@(JobLine is null ? "" : " · " + JobLine)</div>
+        <div class="role">@(IsSelf ? "You" : PresenceLabel(Member.PresenceStatus, Member.LastSeenAt, Member.BackOn))@(JobLine is null ? "" : " · " + JobLine)</div>
     </div>
     @if (Member.Role is "owner" or "admin")
     {
@@ -78,11 +78,12 @@
             await OnProfile.InvokeAsync(Member.Nik);
     }
 
-    private static string PresenceLabel(string? status, DateTime? lastSeen) => status switch
+    private static string PresenceLabel(string? status, DateTime? lastSeen, string? backOn = null) => status switch
     {
         "on" or "online" => "Online",
         "away" => "Away",
         "busy" => "Busy",
+        "leave" => LeaveLabel.Text(backOn),
         _ => LastSeen.OfflineLabel(lastSeen)
     };
 

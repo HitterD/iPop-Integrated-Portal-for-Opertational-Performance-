@@ -8,7 +8,7 @@ namespace IPop.Infrastructure.Search;
 
 /// A matching person with the facts the three People lists show.
 public sealed record PeopleRow(Guid Id, string Nik, string Name, string Email, string? Department, string? Division,
-    string? Mark, DateTime UpdatedAt, string PresenceStatus, string? PhotoId = null, string? Position = null);
+    string? Mark, DateTime UpdatedAt, string PresenceStatus, string? PhotoId = null, string? Position = null, string? BackOn = null);
 
 /// People search shared by Ctrl+K, the phone search and the chat sidebar, so all three rank the same way:
 /// (1) exact name, (2) name starts with the text, (3) a word inside the name starts with it,
@@ -19,8 +19,11 @@ public static class PeopleSearchQuery
     /// <param name="excludeUserId">Left out of the results (the caller, in the chat sidebar).</param>
     /// <param name="excludeDmPartnersOf">Also leave out everyone this user already has a visible DM with
     /// (they show up as a conversation instead).</param>
+    /// <param name="leave">When given, a person on leave today (type shown to colleagues) comes back with status "leave" and a
+    /// BackOn day; callers that pass none (Ctrl+K) are unchanged.</param>
     public static async Task<(List<PeopleRow> Rows, int Total)> PageAsync(IPopDbContext db, string lowerQuery,
-        int skip, int take, Guid? excludeUserId, Guid? excludeDmPartnersOf, CancellationToken ct)
+        int skip, int take, Guid? excludeUserId, Guid? excludeDmPartnersOf, CancellationToken ct,
+        Calendar.ICalendarLeaveService? leave = null)
     {
         var s = PeopleSearch.NormalizeQuery(lowerQuery).ToLowerInvariant();
         if (s.Length == 0) return ([], 0);
@@ -66,10 +69,16 @@ public static class PeopleSearchQuery
             .ToHashSet();
 
         var now = DateTime.UtcNow;
-        var rows = page.Select(r => new PeopleRow(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division,
-            twins.Contains((r.Name.ToLower(), r.DepartmentId, r.DivisionId)) ? PeopleSearch.TwinLabel(r.Email, r.Nik) : null, r.UpdatedAt,
-            PresenceStatus.ComputeStatus(r.PresenceLastSeenAt, r.PresenceManualStatus, now, r.PresenceIsIdle), r.PhotoPath,
-            r.Position)).ToList();
+        var onLeave = leave is null ? null : await Chat.ChatLeave.EveryoneAsync(leave, ct);
+        var rows = page.Select(r =>
+        {
+            var (status, backOn) = Chat.ChatLeave.Overlay(
+                PresenceStatus.ComputeStatus(r.PresenceLastSeenAt, r.PresenceManualStatus, now, r.PresenceIsIdle), r.Id,
+                onLeave ?? new Dictionary<Guid, Calendar.LeaveStatus>());
+            return new PeopleRow(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division,
+                twins.Contains((r.Name.ToLower(), r.DepartmentId, r.DivisionId)) ? PeopleSearch.TwinLabel(r.Email, r.Nik) : null, r.UpdatedAt,
+                status!, r.PhotoPath, r.Position, backOn);
+        }).ToList();
         return (rows, total);
     }
 
