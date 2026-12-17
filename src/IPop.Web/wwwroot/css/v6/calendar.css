@@ -37,7 +37,7 @@
 .cal-mini-dot { position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; opacity: .55; }
 
 .cal-sources { display: grid; gap: 2px; }
-.cal-source { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; cursor: pointer; font-size: 13px; color: var(--ink); }
+.cal-source { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; cursor: pointer; font-size: 13px; color: var(--ink); }
 .cal-source:hover { background: var(--fill); }
 .cal-source input { position: absolute; opacity: 0; pointer-events: none; }
 .cal-check { width: 16px; height: 16px; border-radius: 5px; border: 2px solid var(--src); display: grid; place-items: center; color: #fff; flex: none; box-sizing: border-box; }
