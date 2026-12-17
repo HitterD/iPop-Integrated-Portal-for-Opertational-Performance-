@@ -16,6 +16,8 @@ using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -227,6 +229,44 @@ public sealed class MailNikPrivacyTests
         Assert.DoesNotContain(w.Sender.Id.ToString(), url);   // tokens, not ids, in the address bar
     }
 
+    /// Through the real filter: the refusal is a 500 with the machine code, the DTO never reaches the client, and the log names
+    /// the response type so the missing rule is easy to find. An admin and a ruled response are not affected.
+    [Fact]
+    public async Task The_filter_refuses_an_unruled_response_with_a_500_and_logs_its_type()
+    {
+        using var t = new TestDb();
+        var u = t.AddUser("NIK-U");
+        var logs = new CapturingLogs();
+        await using var host = await Host.StartAsync(t, hideNik: true, logs, app => app.MapGroup("/api/mail-test").RequireAuthorization()
+            .AddEndpointFilter<MailNikFilter>().MapGet("/unruled", () => Results.Ok(new UnruledDto("NIK-SECRET"))));
+
+        var r = await host.Get("/api/mail-test/unruled", u.Id, "User");
+        var body = await r.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, r.StatusCode);
+        Assert.Contains("nik_redaction_missing", body);
+        Assert.DoesNotContain("NIK-SECRET", body);
+        var entry = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains(typeof(UnruledDto).FullName!, entry.Message);
+        Assert.Contains("/api/mail-test/unruled", entry.Message);
+
+        // An admin is not filtered at all (the route is not a Mail response she must not see).
+        Assert.Equal(HttpStatusCode.OK, (await host.Get("/api/mail-test/unruled", u.Id, "Admin")).StatusCode);
+    }
+
+    private sealed class CapturingLogs : ILoggerProvider
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public ILogger CreateLogger(string categoryName) => new Sink(Entries);
+        public void Dispose() { }
+        private sealed class Sink(List<(LogLevel, string)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            { lock (entries) entries.Add((logLevel, formatter(state, exception))); }
+        }
+    }
+
     [Fact]
     public void A_response_that_reaches_a_nik_without_a_rule_fails_closed()
     {
@@ -276,11 +316,12 @@ public sealed class MailNikPrivacyTests
 
     private sealed class Host(WebApplication app, HttpClient client) : IAsyncDisposable
     {
-        public static async Task<Host> StartAsync(TestDb t, bool hideNik)
+        public static async Task<Host> StartAsync(TestDb t, bool hideNik, ILoggerProvider? logs = null, Action<WebApplication>? map = null)
         {
             var b = WebApplication.CreateBuilder();
             b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Logging.ClearProviders();
+            if (logs is not null) b.Logging.AddProvider(logs);
             b.Services.AddScoped(_ => new IPopDbContext(t.Options));
             b.Services.AddScoped<IMailService>(sp => new MailService(sp.GetRequiredService<IPopDbContext>()));
             b.Services.AddSingleton(typeof(IFileAccessService), Stub(typeof(IFileAccessService)));
@@ -298,6 +339,7 @@ public sealed class MailNikPrivacyTests
             app.UseAuthorization();
             app.MapMail();
             app.MapMailGroups();
+            map?.Invoke(app);
             await app.StartAsync();
             return new Host(app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) });
         }
