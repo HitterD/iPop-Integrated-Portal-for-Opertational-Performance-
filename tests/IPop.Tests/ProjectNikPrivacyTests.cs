@@ -141,17 +141,25 @@ public class ProjectNikPrivacyTests
     }
 
     [Fact]
-    public async Task Meeting_invitees_keep_the_nik_path_for_members_only()
+    public async Task Meeting_invitees_are_user_ids_without_any_nik_and_members_only()
     {
         using var t = new TestDb();
         var w = await SeedAsync(t);
         var (app, c) = await StartAsync(t);
         try
         {
-            var all = JsonSerializer.Deserialize<string[]>(await Ok(c, $"/api/projects/{w.ProjectId}/meeting-invitees", MemberNik))!;
-            Assert.Equal([OwnerNik, MemberNik, AdminNik], all);
-            var assignees = JsonSerializer.Deserialize<string[]>(await Ok(c, $"/api/projects/{w.ProjectId}/meeting-invitees?taskId={w.TaskId}", MemberNik))!;
-            Assert.Equal([OwnerNik, MemberNik], assignees);
+            // A plain member (not admin) asks: the ids come back, no NIK of anyone, 404 for a non-member.
+            var allBody = await Ok(c, $"/api/projects/{w.ProjectId}/meeting-invitees", MemberNik);
+            var all = JsonSerializer.Deserialize<Guid[]>(allBody)!;
+            Assert.Equal([w.Owner.Id, w.Member.Id, w.Admin.Id], all);
+            var assigneesBody = await Ok(c, $"/api/projects/{w.ProjectId}/meeting-invitees?taskId={w.TaskId}", MemberNik);
+            var assignees = JsonSerializer.Deserialize<Guid[]>(assigneesBody)!;
+            Assert.Equal([w.Owner.Id, w.Member.Id], assignees);
+            foreach (var nik in new[] { OwnerNik, MemberNik, AdminNik, OutsiderNik })
+            {
+                Assert.DoesNotContain(nik, allBody);
+                Assert.DoesNotContain(nik, assigneesBody);
+            }
             Assert.Equal(HttpStatusCode.NotFound, (await Get(c, $"/api/projects/{w.ProjectId}/meeting-invitees", OutsiderNik)).StatusCode);
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
@@ -273,8 +281,8 @@ public class ProjectNikPrivacyTests
 /// ProjectNikPrivacy masks by JSON property name, so every Projects DTO must name its NIK fields so the filter
 /// sees them: a string (or string list) whose name mentions "nik" must end in Nik/Niks, a text job title must be
 /// called Position, and no DTO may carry a Dictionary keyed by string (keys are never masked). Exceptions are
-/// listed explicitly. GET /meeting-invitees returns a bare string[] on purpose (NIK path for Calendar's
-/// Schedule meeting until Calendar takes user ids), so it has no DTO here.
+/// listed explicitly. GET /meeting-invitees returns a bare Guid[] (user ids for Calendar's Schedule meeting),
+/// so it has no DTO here.
 public class ProjectDtoNikShapeTests
 {
     /// Type.Property → why it is allowed.
