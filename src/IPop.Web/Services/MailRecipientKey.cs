@@ -1,8 +1,8 @@
 namespace IPop.Web.Services;
 
 /// How the New Message window tells recipients apart (office privacy rule: the NIK is not a key the client builds on).
-/// A chip is identified by the user id (dedupe, "is it me"); its photo comes from PhotoId. The one place that knows which
-/// key the compose request takes TODAY is <see cref="ToRequest"/>: swap it when the mail API accepts user ids.
+/// A chip is identified by the user id (dedupe, "is it me"); its photo comes from PhotoId. The mail API takes user ids in
+/// To/Cc/Bcc (PR #96), so <see cref="ToRequest"/> sends the id; the NIK is only a fallback for a row that has no id yet.
 public static class MailRecipientKey
 {
     /// The chip's identity: the user id when known, else (rows built from a bare NIK, until Directory fills them in) the NIK.
@@ -14,8 +14,12 @@ public static class MailRecipientKey
             ? x == y
             : string.Equals(a.Nik, b.Nik, StringComparison.OrdinalIgnoreCase);
 
-    /// The key the compose / send request addresses this person by. Today the API takes NIKs (To, Cc, Bcc, meeting attendees).
-    public static string ToRequest(MemberSearchRow r) => r.Nik;
+    /// The key the compose / send / draft request addresses this person by: the user id (Guid string), else the NIK of a row
+    /// that has no id yet (the server accepts both).
+    public static string ToRequest(MemberSearchRow r) => r.UserId is { } id ? id.ToString() : r.Nik;
+
+    /// Meeting invites go to the Calendar API, which still addresses attendees by NIK.
+    public static string ToMeetingAttendee(MemberSearchRow r) => r.Nik;
 
     /// The avatar photo of a chip: /api/photos/{PhotoId}; null shows the initials.
     public static string? PhotoUrl(Uri? baseAddress, string? photoId)

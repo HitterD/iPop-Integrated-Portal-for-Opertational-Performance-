@@ -856,8 +856,10 @@
         if (peek?.Detail is not { } d || peek.Row != row) return;
         var rows = RowsFor(row);
         foreach (var m in d.Members.Where(m => m.IsActive))
-            if (!rows.Any(x => string.Equals(x.Nik, m.Nik, StringComparison.OrdinalIgnoreCase)))
-                rows.Add(new MemberSearchRow(m.Nik, m.Name, null, m.Department));
+        {
+            var chip = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, m.Site);
+            if (!rows.Any(x => MailRecipientKey.Same(x, chip))) rows.Add(chip);
+        }
         GroupsFor(row).RemoveAll(x => x.Id == d.Id);
         peek = null;
         OnRecipientsChanged();
@@ -1325,7 +1327,7 @@
         try
         {
             // Resolve current To/Cc group membership, not stale chip counts. Bcc remains private.
-            var attendeeNiks = toRows.Concat(ccRows).Select(MailRecipientKey.ToRequest).ToList();
+            var attendeeNiks = toRows.Concat(ccRows).Select(MailRecipientKey.ToMeetingAttendee).ToList();
             foreach (var group in toGroups.Concat(ccGroups).DistinctBy(g => (g.Kind, g.Id)))
             {
                 var detail = await MailSvc.GetGroupAsync(group.Kind, group.Id);

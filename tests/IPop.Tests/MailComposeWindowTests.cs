@@ -77,8 +77,10 @@ public sealed class MailComposeWindowTests
         // A row that only has a NIK (a draft before Directory fills it in) still matches by NIK.
         Assert.True(MailRecipientKey.Same(a, P("n-001", "Budi Santoso", null)));
         Assert.StartsWith("nik:", MailRecipientKey.Identity(P("N-001", "x", null)));
-        // The compose request is still addressed by NIK today; this is the only place that says so.
-        Assert.Equal("N-001", MailRecipientKey.ToRequest(a));
+        // The compose request names people by user id (the server accepts it since #96); a row without an id falls back to its NIK.
+        Assert.Equal(id.ToString(), MailRecipientKey.ToRequest(a));
+        Assert.Equal("N-001", MailRecipientKey.ToRequest(P("N-001", "x", null)));
+        Assert.Equal("N-001", MailRecipientKey.ToMeetingAttendee(a));   // the Calendar API still takes NIKs
     }
 
     [Fact]
