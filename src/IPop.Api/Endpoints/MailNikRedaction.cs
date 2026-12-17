@@ -7,8 +7,9 @@ namespace IPop.Api.Endpoints;
 internal static class MailNikRedaction
 {
     /// The response with every foreign NIK blanked ("" keeps the field shape clients already parse), or the same
-    /// object when it carries none. me = the caller's user id (null: nothing is theirs).
-    public static object Apply(object value, Guid? me) => value switch
+    /// object when it carries none. me = the caller's user id (null: nothing is theirs). Null = FAIL CLOSED: the response
+    /// type reaches a NIK field (Nik / SenderNik) but has no rule here (a new DTO), so it must not go out as is.
+    public static object? Apply(object value, Guid? me) => value switch
     {
         MailDetailDto d => Detail(d, me),
         PagedResult<MailSummaryDto> p => p with { Items = p.Items.Select(s => Summary(s, me)).ToList() },
@@ -19,8 +20,33 @@ internal static class MailNikRedaction
         MailStatsDto s => s with { Skipped = s.Skipped.Select(x => Skipped(x, me)).ToList() },
         MailGroupEndpoints.MailGroupDetailDto g => g with { Members = g.Members.Select(m => Member(m, me)).ToList() },
         IReadOnlyList<DeliveryReadStateDto> l => l.Select(x => Delivery(x, me)).ToList(),
-        _ => value,
+        _ => CarriesNik(value.GetType()) ? null : value,
     };
+
+    /// The response types Apply has a rule for, and the DTOs whose NIK it blanks. A test keeps both in step with the real DTOs.
+    internal static readonly Type[] RuledNikDtos =
+    [
+        typeof(MailSummaryDto), typeof(MailDetailDto), typeof(MailRecipientDto), typeof(DeliveryReadStateDto), typeof(MailReaderDto),
+        typeof(SkippedRecipientDto), typeof(MailGroupEndpoints.MailGroupMemberDto),
+    ];
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> Carries = new();
+
+    /// True when the type, or anything it holds (properties, list and generic arguments, nested), has a string NIK field.
+    internal static bool CarriesNik(Type t) => Carries.GetOrAdd(t, x => Reaches(x, []));
+
+    internal static bool HasNikField(Type t) => t.GetProperties().Any(p => p.PropertyType == typeof(string) && p.Name is "Nik" or "SenderNik");
+
+    private static bool Reaches(Type t, HashSet<Type> seen)
+    {
+        if (!seen.Add(t)) return false;
+        if (t.IsArray) return Reaches(t.GetElementType()!, seen);
+        if (t.IsGenericType && t.GetGenericArguments().Any(a => Reaches(a, seen))) return true;
+        // Only DTOs and anonymous response objects are walked; framework types hold no NIK, and entities are not responses.
+        if (t.IsPrimitive || t == typeof(string) || t.Namespace?.StartsWith("System") == true || t.Namespace?.StartsWith("IPop.Core") == true) return false;
+        if (HasNikField(t)) return true;
+        return t.GetProperties().Any(p => Reaches(p.PropertyType, seen));
+    }
 
     private static string Own(string nik, Guid? owner, Guid? me) => owner is { } o && o == me ? nik : "";
 

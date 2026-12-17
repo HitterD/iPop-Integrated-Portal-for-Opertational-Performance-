@@ -113,7 +113,9 @@ public class CalendarPersonPrivacyTests
         var (s3, others) = await SendAsync(c, "S-VIEW-88", HttpMethod.Post, "/api/calendar/others", new { nik = id });
         Assert.Equal(HttpStatusCode.OK, s3);
         Assert.DoesNotContain("S-OWNER-77", others);
-        Assert.Equal(id, Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(others, Web)!).Nik);
+        var followed = Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(others, Web)!);
+        Assert.Equal(owner.Id, followed.UserId);
+        Assert.Null(followed.Nik);
         var (s4, hidden) = await SendAsync(c, "S-VIEW-88", HttpMethod.Put, $"/api/calendar/others/{id}", new { isVisible = false });
         Assert.Equal(HttpStatusCode.OK, s4);
         Assert.False(Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(hidden, Web)!).IsVisible);
@@ -153,7 +155,9 @@ public class CalendarPersonPrivacyTests
         await SendAsync(c, "S-VIEW-88", HttpMethod.Post, "/api/calendar/others", new { nik = owner.Id.ToString() });
         await SendAsync(c, "S-ADMIN-99", HttpMethod.Post, "/api/calendar/others", new { nik = "S-OWNER-77" });
         var (_, mine) = await SendAsync(c, "S-VIEW-88", HttpMethod.Get, "/api/calendar/others");
-        Assert.Equal(owner.Id.ToString(), Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(mine, Web)!).Nik);
+        var mineRow = Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(mine, Web)!);
+        Assert.Equal(owner.Id, mineRow.UserId);
+        Assert.Null(mineRow.Nik);
         var (_, theirs) = await SendAsync(c, "S-ADMIN-99", HttpMethod.Get, "/api/calendar/others");
         Assert.Equal("S-OWNER-77", Assert.Single(JsonSerializer.Deserialize<List<CalendarSharingEndpoints.OtherCalendarDto>>(theirs, Web)!).Nik);
         Assert.NotEqual(Guid.Empty, admin.Id);
@@ -188,16 +192,17 @@ public class CalendarPersonPrivacyTests
         Assert.True(bad.Count == 0, "Use .Key, not .Nik:\n" + string.Join("\n", bad));
         // Blazor has no onanimationend event: the raw "@onanimationend" attribute name throws in Chromium 141 and kills the header.
         Assert.DoesNotContain("@onanimationend", string.Join("\n", files.Select(File.ReadAllText)));
-        Assert.Contains("PLinks.Chat(pp.Key)", File.ReadAllText(Path.Combine(web, "Pages", "Calendar.razor")));
+        Assert.Contains("PLinks.Chat(pp.Id)", File.ReadAllText(Path.Combine(web, "Pages", "Calendar.razor")));
     }
 
     [Fact]
-    public void Person_info_without_a_nik_is_keyed_by_its_id()
+    public void Person_page_is_keyed_by_the_user_id_even_for_an_admin()
     {
-        var id = Guid.NewGuid();
-        var nonAdmin = new Calendar.PersonInfo(null, "Rina", null, null, null, "", false, false, null, null, id, null);
-        Assert.Equal(id.ToString(), nonAdmin.Key);
-        Assert.Equal("NIK1", new Calendar.PersonInfo("NIK1", "Rina", null, null, null, "", false, false, null, null, id).Key);
+        // Step C: the page works with PersonInfo.Id for everyone; the admin-only Nik is never a key.
+        Assert.Null(typeof(Calendar.PersonInfo).GetProperty("Key"));
+        var src = File.ReadAllText(Path.Combine(NotifierLinkTests.RepoRoot(), "src", "IPop.Web", "Pages", "Calendar.Share.cs"));
+        Assert.DoesNotContain("person.Key", src);
+        Assert.DoesNotContain("person.Nik", src);
     }
 
     [Fact]
@@ -207,9 +212,10 @@ public class CalendarPersonPrivacyTests
         var owner = Owner(t); var viewer = t.AddUser("S-VIEW-88");
         await Busy(t, owner.Id, "Standup", Day(1).AddHours(3));
         var people = await CalendarSharingEndpoints.BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], Day(0), Day(3), default);
-        Assert.Equal(owner.Id.ToString(), Assert.Single(people).Nik);
+        Assert.Null(Assert.Single(people).Nik);
+        Assert.Equal(owner.Id, Assert.Single(people).UserId);
         var fb = await CalendarSharingEndpoints.BuildFreeBusyAsync(t.Db, viewer.Id, [viewer.Id, owner.Id], Day(0), Day(3), 60, TimeZoneInfo.Utc, DateTime.UtcNow, default);
-        Assert.Contains(fb.Lanes, l => l.Nik == owner.Id.ToString());
+        Assert.Contains(fb.Lanes, l => l.UserId == owner.Id && l.Nik == null);
         Assert.Contains(fb.Lanes, l => l.Nik == "S-VIEW-88");   // my own NIK is mine to see (the page labels my lane "You")
         Assert.DoesNotContain(fb.Lanes, l => l.Nik == "S-OWNER-77");
     }

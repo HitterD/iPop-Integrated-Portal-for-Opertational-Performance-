@@ -382,14 +382,17 @@ public class MeetingKitTests
         var mid = Guid.NewGuid();
         var e = new Calendar.EventDetail(Guid.NewGuid(), "Weekly ICT", start, start.AddHours(1), false, "SJA Hall · Toraja", null, "Agenda text", 15,
             null, null, mid, null, "Alphin Host", true,
-            [new Calendar.Person(Host, HostNik, "Alphin Host", "accept"), new Calendar.Person(Me, MeNik, "Bagas Me", "pending")],
-            OwnerNik: HostNik, RecurrenceText: "Weekly on Tuesday", MeetingKind: "room", RoomKey: "toraja");
+            [new Calendar.Person(Host, null, "Alphin Host", "accept"), new Calendar.Person(Me, MeNik, "Bagas Me", "pending")],
+            RecurrenceText: "Weekly on Tuesday", MeetingKind: "room", RoomKey: "toraja", OwnerId: Host);
         var m = MeetingDetailModel.FromEvent(e, Me);
         Assert.Equal(("room", "toraja", "Agenda text", "Weekly on Tuesday", 15), (m.Kind, m.RoomKey, m.Agenda, m.RepeatText, m.ReminderMinutes));
         Assert.Equal("meeting-" + mid.ToString("N"), m.JoinRoomName);
         Assert.True(m.CanManage);
         Assert.True(m.ShowsPassword);
-        Assert.Equal(HostNik, m.OrganizerKey);
+        // Keyed by user id: a non-admin never holds the organizer's NIK.
+        Assert.Equal(Host.ToString("D"), m.OrganizerKey);
+        Assert.Equal(Host, m.OrganizerId);
+        Assert.Contains(m.People, p => p.IsOrganizer && p.UserId == Host);
 
         // Old row without a kind: inferred from the place.
         var old = MeetingDetailModel.FromEvent(e with { MeetingKind = null, RoomKey = null, Location = "Online · iPop Meeting" }, Me);

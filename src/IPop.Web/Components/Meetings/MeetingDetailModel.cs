@@ -113,7 +113,7 @@ public sealed record MeetingDetailModel
             Location = m.Location,
             Link = m.Link,
             Cancelled = m.Status == "cancelled",
-            OrganizerKey = m.OrganizerNik,
+            OrganizerKey = m.OrganizerNik ?? m.OrganizerId.ToString("D"),
             OrganizerId = m.OrganizerId,
             OrganizerName = m.OrganizerName,
             OrganizerIsMe = organizerIsMe,
@@ -122,17 +122,18 @@ public sealed record MeetingDetailModel
             ReminderMinutes = m.ReminderMinutes,
             JoinRoomName = m.RoomName,
             MyResponse = organizerIsMe ? "accept" : mine?.RsvpStatus,
-            People = Order(m.Attendees.Select(a => new MeetingDetailPerson(a.Nik, a.Name, a.RsvpStatus, a.UserId == me,
+            People = Order(m.Attendees.Select(a => new MeetingDetailPerson(a.Nik ?? a.UserId.ToString("D"), a.Name, a.RsvpStatus, a.UserId == me,
                 a.UserId == m.OrganizerId, a.Required, a.UserId))),
         };
     }
 
-    /// From the Calendar event drawer (meeting items only: MeetingId must be set). OwnerName/OwnerNik = the organizer
+    /// From the Calendar event drawer (meeting items only: MeetingId must be set). OwnerName/OwnerId = the organizer
     /// (a meeting's event row belongs to its organizer); CanEdit covers edit delegates.
     public static MeetingDetailModel FromEvent(IPop.Web.Pages.Calendar.EventDetail e, Guid? me)
     {
         var kind = CallsSchedule.KindOf(e.MeetingKind, e.Location, e.Attendees.Count > 0);
-        var ownerId = e.Attendees.FirstOrDefault(a => a.Nik == e.OwnerNik)?.UserId;
+        // OwnerNik is admin-only since item 240; the organizer is named by OwnerId.
+        var ownerId = e.OwnerId ?? e.Attendees.FirstOrDefault(a => a.Nik is not null && a.Nik == e.OwnerNik)?.UserId;
         var organizerIsMe = me is not null && ownerId == me;
         var mine = e.Attendees.FirstOrDefault(a => a.UserId == me);
         var meetingId = e.MeetingId ?? Guid.Empty;
@@ -150,7 +151,7 @@ public sealed record MeetingDetailModel
             ChatGroupName = e.RoomName,
             Visibility = e.Visibility == "private" ? "Private" : "Normal",
             Cancelled = e.MeetingStatus == "cancelled",
-            OrganizerKey = e.OwnerNik,
+            OrganizerKey = e.OwnerNik ?? ownerId?.ToString("D"),
             OrganizerId = ownerId,
             OrganizerName = e.OwnerName,
             OrganizerIsMe = organizerIsMe,
@@ -160,7 +161,7 @@ public sealed record MeetingDetailModel
             RepeatText = e.RecurrenceText,
             JoinRoomName = e.MeetingId is { } id ? $"meeting-{id:N}" : null,
             MyResponse = organizerIsMe ? "accept" : mine?.Rsvp,
-            People = Order(e.Attendees.Select(a => new MeetingDetailPerson(a.Nik, a.Name, a.Rsvp, a.UserId == me, a.Nik == e.OwnerNik, UserId: a.UserId))),
+            People = Order(e.Attendees.Select(a => new MeetingDetailPerson(a.Nik ?? a.UserId.ToString("D"), a.Name, a.Rsvp, a.UserId == me, a.UserId == ownerId, UserId: a.UserId))),
         };
     }
 

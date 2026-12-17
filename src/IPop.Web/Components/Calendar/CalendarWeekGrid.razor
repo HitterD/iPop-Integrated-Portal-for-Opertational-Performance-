@@ -28,7 +28,7 @@
                     @if (c.Person is null) { <span class="cal-col-name">You</span> }
                     else
                     {
-                        <PersonAvatar Nik="@c.Person.Nik" Name="@c.Person.Name" Size="22" Class="cal-other-av" Decorative="true" />
+                        <PersonAvatar UserId="@c.Person.UserId" Name="@c.Person.Name" Size="22" Class="cal-other-av" Decorative="true" />
                         <span class="cal-col-name" title="@c.Person.Name">@c.Person.Name</span>
                     }
                 </div>
@@ -86,7 +86,7 @@
                 colIdx++;
                 var dd = c.Day; var col = c;
                 var canDrag = !c.Split && !Host.PersonMode && c.Person is null && Host.CanCreate;
-                var mine = Host.PersonMode && !c.Split ? Host.ItemsOn(dd).Where(i => i.OwnerNik is null && !CalendarPage.IsAllDayLike(i)).ToList() : [];
+                var mine = Host.PersonMode && !c.Split ? Host.ItemsOn(dd).Where(i => i.OwnerId is null && !CalendarPage.IsAllDayLike(i)).ToList() : [];
                 <div class="cal-day-col @(dd == DateTime.Today && !c.Split ? "today" : "") @(c.Person is { } cp ? $"oc-{cp.Color} person" : "")" data-day="@dd.ToString("yyyy-MM-dd")" data-drag="@(canDrag ? "1" : null)">
                     @for (var half = 0; half < 48; half++)
                     {
@@ -97,14 +97,14 @@
                         var tab = colIdx == 0 && hf == 18 ? 0 : -1; // roving tabindex: calendar-ui.js moves the single tab stop (arrow keys move focus)
                         if (col.Person is { } who)
                         {
-                            <div class="@cls" role="button" tabindex="@tab" data-label="New meeting with @who.Name · @label" aria-label="New meeting with @who.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(who.Nik, who.Name, dd.AddMinutes(hf * 30)))"></div>
+                            <div class="@cls" role="button" tabindex="@tab" data-label="New meeting with @who.Name · @label" aria-label="New meeting with @who.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(who.UserId, who.Name, dd.AddMinutes(hf * 30)))"></div>
                             continue;
                         }
                         if (Host.PersonMode && Host.person is { } pw)
                         {
                             var slotS = dd.AddMinutes(hf * 30);
                             var busyThen = mine.Any(m => m.Start < slotS.AddMinutes(30) && m.End > slotS);
-                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Key, pw.Name, slotS))"></div>
+                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Id, pw.Name, slotS))"></div>
                             continue;
                         }
                         <div class="@cls" role="button" tabindex="@tab" data-label="@(past ? "In the past" : $"New event · {label}")" aria-label="New event at @label" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, hf, DateTime.Now)))"></div>
@@ -137,8 +137,8 @@
                             }
                             else if (!one)
                             {
-                                <span class="cal-event-time">@Host.TimeRange(item)@(item.OwnerNik is not null && !Host.SideBySideActive ? $" · {item.Subtitle}" : "")</span>
-                                @if (Host.view == "day" && p.Height >= CalendarLayout.DetailPx && (item.Location ?? (item.OwnerNik is null ? item.Subtitle : null)) is { Length: > 0 } sub)
+                                <span class="cal-event-time">@Host.TimeRange(item)@(item.OwnerId is not null && !Host.SideBySideActive ? $" · {item.Subtitle}" : "")</span>
+                                @if (Host.view == "day" && p.Height >= CalendarLayout.DetailPx && (item.Location ?? (item.OwnerId is null ? item.Subtitle : null)) is { Length: > 0 } sub)
                                 {
                                     <span class="cal-event-sub">@sub</span>
                                 }

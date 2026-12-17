@@ -7,7 +7,8 @@ namespace IPop.Web.Pages;
 
 public partial class Calendar
 {
-    public record ManagedCalendar(string Nik, string Name, string? Department, string Level);
+    /// UserId is the key; Nik is for an admin only.
+    public record ManagedCalendar(string? Nik, string Name, string? Department, string Level, Guid UserId = default);
 
     internal List<ManagedCalendar> managed = [];
     internal ManagedCalendar? managing;
@@ -17,7 +18,7 @@ public partial class Calendar
     internal string FeedUrl(DateTime from, DateTime to)
     {
         var range = $"from={Uri.EscapeDataString(from.ToUniversalTime().ToString("o"))}&to={Uri.EscapeDataString(to.ToUniversalTime().ToString("o"))}";
-        return managing is null ? $"/api/calendar/feed?{range}" : $"/api/calendar/managed/{Uri.EscapeDataString(managing.Nik)}/feed?{range}";
+        return managing is null ? $"/api/calendar/feed?{range}" : $"/api/calendar/managed/{managing.UserId}/feed?{range}";
     }
 
     internal async Task LoadManagedAsync()
@@ -28,21 +29,26 @@ public partial class Calendar
 
     internal async Task ManageAsync(ManagedCalendar? m)
     {
-        if (PersonMode) { Nav.NavigateTo(m is null ? "/calendar" : $"/calendar?manage={PLinks.Token(m.Nik)}"); return; }
-        if (managing?.Nik == m?.Nik) return;
+        if (PersonMode) { Nav.NavigateTo(m is null ? "/calendar" : $"/calendar?manage={PLinks.Token(m.UserId)}"); return; }
+        if (managing?.UserId == m?.UserId) return;
         managing = m;
         CloseDrawer();
         items = [];
         await LoadAsync();
     }
 
+    /// ?manage= carries a tab token for the user id (or, from an old tab, a NIK an admin's list still has).
+    internal ManagedCalendar? ManagedFromQuery() =>
+        PLinks.UserId(ManageQuery) is { } id ? managed.FirstOrDefault(m => m.UserId == id)
+        : PLinks.Nik(ManageQuery) is { } nik ? managed.FirstOrDefault(m => m.Nik == nik) : null;
+
     internal static string LevelLabel(string level) => level == "full" ? "You act on their behalf" : "You can edit their events";
 
     // ── Drawer: on-behalf labels and answering for the owner ──
 
     /// The invitee a full delegate may answer for (their reply row), or null. An organizer doesn't reply.
-    internal Person? BehalfRow => detail is { DelegateLevel: "full", DelegateForNik: { } nik } && nik != Auth.Me?.Nik && nik != detail.OwnerNik
-        ? detail.Attendees.FirstOrDefault(a => a.Nik == nik) : null;
+    internal Person? BehalfRow => detail is { DelegateLevel: "full", DelegateForId: { } id } && id != Auth.Me?.UserId && id != detail.OwnerId
+        ? detail.Attendees.FirstOrDefault(a => a.UserId == id) : null;
 
-    internal Task RsvpForAsync(string response) => BehalfRow is { } row ? RsvpAsync(response, row.Nik) : Task.CompletedTask;
+    internal Task RsvpForAsync(string response) => BehalfRow is { } row ? RsvpAsync(response, row.UserId.ToString()) : Task.CompletedTask;
 }

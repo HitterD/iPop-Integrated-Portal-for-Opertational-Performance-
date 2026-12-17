@@ -6,7 +6,7 @@
     @if (Followers.Count > 0)
     {
         <div class="cal-intro-faces">
-            @foreach (var f in Followers.Take(5)) { <PersonAvatar Nik="@f.Nik" Name="@f.Name" Size="22" Decorative="true" /> }
+            @foreach (var f in Followers.Take(5)) { <PersonAvatar UserId="@f.UserId" Name="@f.Name" Size="22" Decorative="true" /> }
             @if (Followers.Count > 5) { <span class="more">+@(Followers.Count - 5)</span> }
         </div>
     }

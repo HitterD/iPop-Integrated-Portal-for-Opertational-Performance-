@@ -46,7 +46,7 @@ public class CalendarSharingTests
 
         var items = await BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], Day(1), Day(4), default);
         Assert.Equal(3, items.Count);
-        Assert.All(items, i => { Assert.Equal(owner.Id.ToString(), i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
+        Assert.All(items, i => { Assert.Equal(owner.Id, i.UserId); Assert.Null(i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
         Assert.Equal(["busy", "busy", "private"], items.Select(i => i.Visibility));
     }
 
@@ -150,7 +150,10 @@ public class CalendarSharingTests
         await AddOtherAsync(t.Db, a.Id, "S1", default);
         await AddOtherAsync(t.Db, b.Id, "S1", default);
         await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S3", DelegateLevel.View, owner.Id, default);
-        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default)).Select(f => f.Nik));
+        var offered = await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default);
+        Assert.Equal([a.Id], offered.Select(f => f.UserId));
+        Assert.All(offered, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default, admin: true)).Select(f => f.Nik));
 
         Assert.False((await LoadSettingsAsync(t.Db, owner.Id, default)).SharingIntroSeen);
         await SaveSettingsAsync(t.Db, owner.Id, new SettingsDto(true, true, true), default);
@@ -166,11 +169,15 @@ public class CalendarSharingTests
         await AddOtherAsync(t.Db, b.Id, "S1", default);
         await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S3", DelegateLevel.View, owner.Id, default);
         var all = await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, owner.Id, default);
-        Assert.Equal(["S2", "S3"], all.Select(f => f.Nik));
-        Assert.Null(all.Single(f => f.Nik == "S2").Level);
-        Assert.Equal(DelegateLevel.View, all.Single(f => f.Nik == "S3").Level);
+        Assert.Equal([a.Id, b.Id], all.Select(f => f.UserId));
+        Assert.All(all, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Null(all.Single(f => f.UserId == a.Id).Level);
+        Assert.Equal(DelegateLevel.View, all.Single(f => f.UserId == b.Id).Level);
         // the one-time card still offers only the follower without access
-        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default)).Select(f => f.Nik));
+        var offered = await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default);
+        Assert.Equal([a.Id], offered.Select(f => f.UserId));
+        Assert.All(offered, f => Assert.Null(f.Nik));   // NIK is admin-only
+        Assert.Equal(["S2"], (await CalendarGroupShareEndpoints.FollowersWithoutAccessAsync(t.Db, owner.Id, default, admin: true)).Select(f => f.Nik));
         // only the caller's own followers
         Assert.Empty(await CalendarGroupShareEndpoints.AllFollowersAsync(t.Db, a.Id, default));
     }
@@ -245,7 +252,8 @@ public class CalendarSharingTests
         Assert.Equal(AddOtherResult.Added, await AddOtherAsync(t.Db, me.Id, "S2", default));   // idempotent
 
         var list = await ListOthersAsync(t.Db, me.Id, default);
-        Assert.Equal([s2.Id.ToString(), s3.Id.ToString()], list.Select(o => o.Nik));   // a non-admin never gets the NIK
+        Assert.Equal([s2.Id, s3.Id], list.Select(o => o.UserId));
+        Assert.All(list, o => Assert.Null(o.Nik));   // a non-admin never gets the NIK
         Assert.Equal(["S2", "S3"], (await ListOthersAsync(t.Db, me.Id, default, admin: true)).Select(o => o.Nik));
         Assert.Equal(["a", "b"], list.Select(o => o.Color));
     }

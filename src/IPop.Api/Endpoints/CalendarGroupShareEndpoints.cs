@@ -74,7 +74,7 @@ public static class CalendarGroupShareEndpoints
         g.MapGet("/followers", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var me = await GetUserIdAsync(http, db, ct);
-            return me is null ? Results.Unauthorized() : Results.Ok(await FollowersWithoutAccessAsync(db, me.Value, ct));
+            return me is null ? Results.Unauthorized() : Results.Ok(await FollowersWithoutAccessAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         // GET /api/calendar/all-followers — everyone who follows my calendar, with the access I gave them (Calendar settings).
@@ -82,17 +82,19 @@ public static class CalendarGroupShareEndpoints
         g.MapGet("/all-followers", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var me = await GetUserIdAsync(http, db, ct);
-            return me is null ? Results.Unauthorized() : Results.Ok(await AllFollowersAsync(db, me.Value, ct));
+            return me is null ? Results.Unauthorized() : Results.Ok(await AllFollowersAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         return app;
     }
 
-    public record FollowerAccessDto(string Nik, string Name, string? Department, string? Level);
+    /// UserId is the key; Nik is for an admin only.
+    public record FollowerAccessDto(string? Nik, string Name, string? Department, string? Level, Guid UserId = default);
 
     public record GroupShareDto(Guid Id, string Kind, Guid TargetId, string Name, int Members, string Level);
     public record SetGroupShareRequest(Guid? DepartmentId, Guid? RoomId, string? Level);
-    public record FollowerDto(string Nik, string Name, string? Department);
+    /// UserId is the key; Nik is for an admin only.
+    public record FollowerDto(string? Nik, string Name, string? Department, Guid UserId = default);
     public record ShareTargetDto(string Kind, Guid Id, string Name, int Members);
     public enum SetResult { Ok, NotFound, NotMember, TooMany, InvalidLevel }
 
@@ -146,7 +148,7 @@ public static class CalendarGroupShareEndpoints
     }
 
     /// People who follow my calendar and see only busy times — what the one-time card offers to share titles with.
-    public static async Task<List<FollowerDto>> FollowersWithoutAccessAsync(IPopDbContext db, Guid ownerId, CancellationToken ct)
+    public static async Task<List<FollowerDto>> FollowersWithoutAccessAsync(IPopDbContext db, Guid ownerId, CancellationToken ct, bool admin = false)
     {
         var followers = await db.CalendarSubscriptions.AsNoTracking()
             .Where(s => s.TargetUserId == ownerId && s.User.IsActive)
@@ -155,12 +157,12 @@ public static class CalendarGroupShareEndpoints
             .ToListAsync(ct);
         var result = new List<FollowerDto>();
         foreach (var f in followers)
-            if (await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct) is null) result.Add(new FollowerDto(f.Nik, f.Name, f.Dept));
+            if (await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct) is null) result.Add(new FollowerDto(IPop.Infrastructure.Search.PeopleViewer.Nik(admin, f.Nik), f.Name, f.Dept, f.UserId));
         return result;
     }
 
     /// Every active follower of my calendar with the level they have (null = busy times only).
-    public static async Task<List<FollowerAccessDto>> AllFollowersAsync(IPopDbContext db, Guid ownerId, CancellationToken ct)
+    public static async Task<List<FollowerAccessDto>> AllFollowersAsync(IPopDbContext db, Guid ownerId, CancellationToken ct, bool admin = false)
     {
         var followers = await db.CalendarSubscriptions.AsNoTracking()
             .Where(s => s.TargetUserId == ownerId && s.User.IsActive)
@@ -169,7 +171,8 @@ public static class CalendarGroupShareEndpoints
             .ToListAsync(ct);
         var result = new List<FollowerAccessDto>();
         foreach (var f in followers)
-            result.Add(new FollowerAccessDto(f.Nik, f.Name, f.Dept, await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct)));
+            result.Add(new FollowerAccessDto(IPop.Infrastructure.Search.PeopleViewer.Nik(admin, f.Nik), f.Name, f.Dept,
+                await CalendarAccess.LevelAsync(db, f.UserId, ownerId, ct), f.UserId));
         return result;
     }
 

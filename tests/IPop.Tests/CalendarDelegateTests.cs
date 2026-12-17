@@ -53,7 +53,10 @@ public class CalendarDelegateTests
 
         Assert.Equal(GrantResult.Granted, await GrantAsync(t.Db, gw, null, boss.Id, "P1", DelegateLevel.Edit, boss.Id, default));
         Assert.Equal(DelegateLevel.Edit, Assert.Single(await ListDelegatesAsync(t.Db, boss.Id, default)).Level);
-        Assert.Equal("B1", Assert.Single(await ListManagedAsync(t.Db, pa.Id, default)).Nik);
+        var managedRow = Assert.Single(await ListManagedAsync(t.Db, pa.Id, default));
+        Assert.Equal(boss.Id, managedRow.UserId);
+        Assert.Null(managedRow.Nik);   // NIK is admin-only
+        Assert.Equal("B1", Assert.Single(await ListManagedAsync(t.Db, pa.Id, default, admin: true)).Nik);
         // The owner did it, so only the delegate hears about it.
         Assert.Equal([pa.Id], Assert.Single(gw.Sent).To);
 
@@ -205,7 +208,8 @@ public class CalendarDelegateTests
         var seen = await LoadDetailAsync(t.Db, ev!.Id, pa.Id, default);
         Assert.NotNull(seen);
         Assert.False(seen!.CanEdit);
-        Assert.Equal("B1", seen.DelegateForNik);
+        Assert.Equal(boss.Id, seen.DelegateForId);
+        Assert.Null(seen.DelegateForNik);   // NIK is admin-only
         Assert.Equal(DelegateLevel.Full, seen.DelegateLevel);
 
         var (owner, actedBy, denied) = await ResolveOwnerAsync(t.Db, pa.Id, "B1", DelegateLevel.Full, default);

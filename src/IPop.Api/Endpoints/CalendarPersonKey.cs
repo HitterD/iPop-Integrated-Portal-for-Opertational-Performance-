@@ -32,4 +32,27 @@ public static class CalendarPersonKey
             result[u.Id] = keys.FirstOrDefault(k => k == u.Nik || (Guid.TryParse(k, out var g) && g == u.Id)) ?? u.Nik;
         return result;
     }
+
+    /// Active users named by a comma list of user ids (anything that is not a Guid is skipped), duplicates dropped.
+    public static async Task<List<Guid>> ActiveIdsAsync(IPopDbContext db, string? csv, int max, CancellationToken ct)
+    {
+        var ids = (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(k => Guid.TryParse(k, out var g) ? g : (Guid?)null).OfType<Guid>().Distinct().Take(max).ToList();
+        if (ids.Count == 0) return [];
+        return await db.Users.AsNoTracking().Where(u => u.IsActive && ids.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct);
+    }
+
+    /// The users a list of keys (NIK or user id, mixed) names, duplicates dropped. Old callers send NIKs, new ones user ids.
+    public static async Task<List<Guid>> IdsAsync(IPopDbContext db, IEnumerable<string>? keys, bool activeOnly, CancellationToken ct)
+    {
+        var list = (keys ?? []).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).Distinct().ToList();
+        if (list.Count == 0) return [];
+        var ids = list.Select(k => Guid.TryParse(k, out var g) ? g : (Guid?)null).OfType<Guid>().ToList();
+        return await db.Users.AsNoTracking().Where(u => (!activeOnly || u.IsActive) && (list.Contains(u.Nik) || ids.Contains(u.Id)))
+            .Select(u => u.Id).ToListAsync(ct);
+    }
+
+    /// The NIK a reply may carry about <paramref name="userId"/>: an admin sees everyone's, anyone else only their own
+    /// (office rule 2026-12-17: NIK and position are admin-only).
+    public static string? NikFor(bool admin, Guid viewerId, Guid userId, string? nik) => admin || userId == viewerId ? nik : null;
 }

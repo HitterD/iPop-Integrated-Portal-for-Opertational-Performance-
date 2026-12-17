@@ -16,6 +16,8 @@ using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -204,6 +206,103 @@ public sealed class MailNikPrivacyTests
         Assert.Equal(2, (await DirectoryPeople.PhotoMapCore(t.Db, byId: false, default)).Count);   // an admin's legacy map keeps both
     }
 
+    [Fact]
+    public async Task Schedule_meeting_from_mail_invites_everyone_but_me_by_user_id_with_the_flag_on()
+    {
+        using var t = new TestDb();
+        var w = await SeedAsync(t);
+        await using var host = await Host.StartAsync(t, hideNik: true);
+
+        // What the web client really receives for a normal user: no NIK anywhere, so the invitees must come from the user ids.
+        var json = await Json(host.Get($"/api/mail/{w.MailId}", w.Me.Id, "User"));
+        var detail = json.Deserialize<IPop.Web.Services.MailDetail>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.DoesNotContain("NIK-S", json.GetRawText());
+        Assert.DoesNotContain("NIK-OTH", json.GetRawText());   // my own NIK may stay
+        var invitees = IPop.Web.Services.MailAddressing.MeetingInvitees(detail, w.Me.Id);
+        Assert.Equal(new[] { w.Sender.Id, w.Other.Id }.Order(), invitees.Order());
+
+        // The link carries them as tokens, and the Calendar page reads them back as user ids.
+        var people = new IPop.Web.Services.PeopleLinks();
+        var url = new IPop.Web.Services.CalendarLinks(people).NewMeeting("Budget", userIds: invitees, from: "From mail");
+        var q = System.Web.HttpUtility.ParseQueryString(new Uri("https://ipop.test" + url).Query);
+        Assert.Equal(invitees.Order(), people.UserIds(q["people"]).Order());
+        Assert.DoesNotContain(w.Sender.Id.ToString(), url);   // tokens, not ids, in the address bar
+    }
+
+    /// Through the real filter: the refusal is a 500 with the machine code, the DTO never reaches the client, and the log names
+    /// the response type so the missing rule is easy to find. An admin and a ruled response are not affected.
+    [Fact]
+    public async Task The_filter_refuses_an_unruled_response_with_a_500_and_logs_its_type()
+    {
+        using var t = new TestDb();
+        var u = t.AddUser("NIK-U");
+        var logs = new CapturingLogs();
+        await using var host = await Host.StartAsync(t, hideNik: true, logs, app => app.MapGroup("/api/mail-test").RequireAuthorization()
+            .AddEndpointFilter<MailNikFilter>().MapGet("/unruled", () => Results.Ok(new UnruledDto("NIK-SECRET"))));
+
+        var r = await host.Get("/api/mail-test/unruled", u.Id, "User");
+        var body = await r.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.InternalServerError, r.StatusCode);
+        Assert.Contains("nik_redaction_missing", body);
+        Assert.DoesNotContain("NIK-SECRET", body);
+        var entry = Assert.Single(logs.Entries, e => e.Level == LogLevel.Error);
+        Assert.Contains(typeof(UnruledDto).FullName!, entry.Message);
+        Assert.Contains("/api/mail-test/unruled", entry.Message);
+
+        // An admin is not filtered at all (the route is not a Mail response she must not see).
+        Assert.Equal(HttpStatusCode.OK, (await host.Get("/api/mail-test/unruled", u.Id, "Admin")).StatusCode);
+    }
+
+    private sealed class CapturingLogs : ILoggerProvider
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public ILogger CreateLogger(string categoryName) => new Sink(Entries);
+        public void Dispose() { }
+        private sealed class Sink(List<(LogLevel, string)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            { lock (entries) entries.Add((logLevel, formatter(state, exception))); }
+        }
+    }
+
+    [Fact]
+    public void A_response_that_reaches_a_nik_without_a_rule_fails_closed()
+    {
+        Assert.Null(MailNikRedaction.Apply(new PagedResult<UnruledDto>([new UnruledDto("NIK-1")], 1, 1, 20), null));
+        Assert.Null(MailNikRedaction.Apply(new { Rows = new[] { new UnruledDto("NIK-1") } }, null));
+        Assert.Null(MailNikRedaction.Apply(new UnruledDto("NIK-1"), null));
+        // Responses without a NIK field pass through untouched.
+        var plain = new { shared = new[] { new MailGroupEndpoints.MailGroupSummaryDto(Guid.NewGuid(), "shared", "G", 1) } };
+        Assert.Same(plain, MailNikRedaction.Apply(plain, null));
+        Assert.NotNull(MailNikRedaction.Apply(new SendMailResult(true, Guid.NewGuid(), null), null));
+    }
+
+    private sealed record UnruledDto(string Nik);
+
+    /// A new Mail DTO with a NIK field must get a rule in MailNikRedaction: this fails until it is listed there (and
+    /// at run time such a response is refused, see the test above).
+    [Fact]
+    public void Every_mail_dto_with_a_nik_field_has_a_redaction_rule()
+    {
+        var mailTypes = typeof(MailDetailDto).Assembly.GetTypes().Where(x => x.Namespace == "IPop.Application.Mail")
+            .Concat(typeof(MailGroupEndpoints).GetNestedTypes()).Where(x => (!x.IsAbstract || x.IsSealed) && !x.Name.EndsWith("Request")).ToList();   // requests carry a key in, not a NIK out
+
+        var withNik = mailTypes.Where(MailNikRedaction.HasNikField).ToList();
+        Assert.NotEmpty(withNik);
+        Assert.Empty(withNik.Except(MailNikRedaction.RuledNikDtos));
+
+        // Types that only hold one (a page, a preview, a detail…) are the ones Apply switches on.
+        var ruledHolders = new HashSet<Type>(MailNikRedaction.RuledNikDtos)
+        {
+            typeof(ReplyAllDto), typeof(RecipientPreviewDto), typeof(MailStatsDto), typeof(MailGroupEndpoints.MailGroupDetailDto),
+        };
+        var holders = mailTypes.Where(MailNikRedaction.CarriesNik).Where(x => !x.IsGenericTypeDefinition).ToList();
+        Assert.Empty(holders.Except(ruledHolders));
+        Assert.True(typeof(PagedResult<>).IsGenericTypeDefinition);   // PagedResult<MailSummaryDto|MailReaderDto|MailRecipientDto> are ruled; any other element type fails closed
+    }
+
     // ── loopback host ──
 
     internal class NullProxy : DispatchProxy
@@ -217,11 +316,12 @@ public sealed class MailNikPrivacyTests
 
     private sealed class Host(WebApplication app, HttpClient client) : IAsyncDisposable
     {
-        public static async Task<Host> StartAsync(TestDb t, bool hideNik)
+        public static async Task<Host> StartAsync(TestDb t, bool hideNik, ILoggerProvider? logs = null, Action<WebApplication>? map = null)
         {
             var b = WebApplication.CreateBuilder();
             b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Logging.ClearProviders();
+            if (logs is not null) b.Logging.AddProvider(logs);
             b.Services.AddScoped(_ => new IPopDbContext(t.Options));
             b.Services.AddScoped<IMailService>(sp => new MailService(sp.GetRequiredService<IPopDbContext>()));
             b.Services.AddSingleton(typeof(IFileAccessService), Stub(typeof(IFileAccessService)));
@@ -239,6 +339,7 @@ public sealed class MailNikPrivacyTests
             app.UseAuthorization();
             app.MapMail();
             app.MapMailGroups();
+            map?.Invoke(app);
             await app.StartAsync();
             return new Host(app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) });
         }

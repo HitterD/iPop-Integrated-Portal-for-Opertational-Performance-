@@ -692,7 +692,7 @@
     /// Calendar everywhere: the one meeting form with everyone on this mail and its subject as the title.
     private string MeetingFromMail(MailDetail d) => CalLinks.NewMeeting(
         System.Text.RegularExpressions.Regex.Replace(d.Subject ?? "", @"^\s*((re|fw|fwd)\s*:\s*)+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase),
-        d.Recipients.Select(r => r.Nik).Append(d.SenderNik), from: $"From mail “{d.Subject}”");
+        userIds: MailAddressing.MeetingInvitees(d, Auth.Me?.UserId), from: $"From mail “{d.Subject}”");
 }
 
 @code {

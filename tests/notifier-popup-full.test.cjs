@@ -9,6 +9,7 @@ const vm = require("node:vm");
 
 const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
 const win = {};
+vm.runInNewContext(fs.readFileSync(path.join(ui, "who.js"), "utf8"), { window: win }); // popup.html loads it right after bridge.js
 vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-full.js"), "utf8"), { window: win, URL, IC: n => `<i data-lucide="${n}"></i>`, initials: n => String(n || "?").slice(0, 2).toUpperCase(), avatarColor: () => "#555" });
 const F = win.popupFull;
 const plain = x => JSON.parse(JSON.stringify(x));
@@ -85,6 +86,38 @@ const mt = { id: "m1", title: "Budget", startAt: "2026-11-21T15:58:00Z", endAt: 
 const meet = F.render({ loaded: true, nik: "0001", files, N: N({ module: "calendar", kind: "calendar", eventType: "meeting.invited" }), view: { src: { kind: "meeting", mt, invited: true } } });
 assert.match(meet, /Ruang Rapat Lt\. 2/);
 assert.doesNotMatch(meet, /meeting-53f0/, "no LiveKit room id as the place");
+// NIK hidden by the server (office rule: admin-only): "You", the organiser and my own messages come from user ids; no NIK shows up.
+{
+  const U = n => `00000000-0000-4000-8000-00000000000${n}`;
+  const me = { loaded: true, uid: U(1), nik: "", files };
+  const count = (html, re) => (html.match(re) || []).length;
+  const hmail = F.render({ ...me, N: N({ module: "mail", kind: "mail" }), view: { files: [], src: { kind: "mail", canAll: true, d: { subject: "Q4", senderName: "Lina", senderId: U(9), senderNik: "", sentAt: "2026-11-21T03:00:00Z", attachments: [],
+    recipients: [{ name: "Rudi", userId: U(1), nik: "", recipientType: "to" }, { name: "A", userId: U(2), nik: "", recipientType: "to" }] } } } });
+  assert.equal(count(hmail, />You</g), 1, "my own recipient row says You (by id), the other one does not");
+  const hmeet = F.render({ ...me, N: N({ module: "calendar", kind: "calendar", eventType: "meeting.invited" }), view: { src: { kind: "meeting", invited: true, mt: { id: "m1", title: "Budget", startAt: "2026-11-21T15:58:00Z", endAt: "2026-11-21T16:58:00Z",
+    organizerId: U(2), organizerName: "Adrio", organizerNik: "", attendees: [{ userId: U(1), name: "Rudi", nik: "", required: true, rsvpStatus: "pending" }, { userId: U(2), name: "Adrio", nik: "", required: true, rsvpStatus: "accept" }, { userId: U(3), name: "Rina", nik: "", rsvpStatus: "accept" }] } } } });
+  assert.equal(count(hmeet, /<span>Organiser<\/span>/g), 1, "blank NIKs never make everybody the organiser");
+  assert.equal(count(hmeet, /<b>You<\/b>/g), 1);
+  assert.equal(count(hmeet, /data-myrsvp/g), 1);
+  // A plain calendar event (no meeting): GET api/calendar/events/{id} names the owner by ownerId; the NIK is empty for non-admins.
+  const cal = (ownerId, ownerNik) => F.render({ ...me, N: N({ module: "calendar", kind: "calendar", eventType: "event.reminder" }), view: { src: { kind: "meeting",
+    ev: { id: "e1", title: "Standup", startAt: "2026-11-21T15:58:00Z", endAt: "2026-11-21T16:58:00Z", ownerId, ownerName: "Adrio", ownerNik,
+      attendees: [{ userId: U(1), name: "Rudi", nik: "", rsvp: "accept" }, { userId: U(2), name: "Adrio", nik: "", rsvp: "accept" }] } } } });
+  const orgRows = html => html.split('<div class="pc">').filter(r => r.includes("<span>Organiser</span>")).map(r => (r.match(/<b>([^<]*)<\/b>/) || [])[1]);
+  assert.deepEqual(orgRows(cal(U(2), "")), ["Adrio"], "event with an empty NIK: the owner id names the organiser");
+  assert.deepEqual(orgRows(cal(U(1), null)), ["You"], "the owner is me: by id, no NIK needed");
+  assert.deepEqual(orgRows(cal(U(9), "")), [], "an owner who is not an attendee makes nobody the organiser");
+  assert.deepEqual(orgRows(cal(undefined, "")), [], "no owner id and no NIK: no false Organiser");
+  assert.deepEqual(orgRows(cal(null, null)), [], "null owner id and null NIK: no false Organiser");
+  const hchat = F.render({ ...me, N: N({ module: "chat", kind: "chat" }), view: { src: { kind: "chat", dept: "", room: { type: "dm", members: [{ userId: U(1), nik: "", name: "Rudi" }, { userId: U(2), nik: "", name: "Rina" }] },
+    items: [{ id: "a", senderId: U(2), senderNik: "", senderName: "Rina", type: "text", content: "hello", createdAt: "2026-11-21T03:00:00Z" }, { id: "b", senderId: U(1), senderNik: "", senderName: "Rudi", type: "text", content: "hi Rina", createdAt: "2026-11-21T03:01:00Z" }] } } });
+  assert.equal(count(hchat, /class="cm me"/g), 1, "only my message is on my side");
+  assert.match(hchat, /Message Rina/, "the other person of the DM, not me");
+  const htask = F.render({ ...me, N: N({ module: "projects", kind: "projects", eventType: "project.task_assigned" }), view: { src: { kind: "project",
+    t: { id: "t1", title: "Switch", status: "doing", assignees: [{ userId: U(1), nik: "", name: "Rudi" }, { userId: U(2), nik: "", name: "Rina" }] }, subs: [], comments: [{ authorId: U(1), authorNik: null, authorName: "Rudi", content: "ok", createdAt: "2026-11-21T03:00:00Z" }] } } });
+  assert.match(htask, /You, Rina/);
+  assert.equal(count(htask, /class="cm me"/g), 1);
+}
 const popupJs = fs.readFileSync(path.join(ui, "popup.js"), "utf8") + fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8");
 // Projects: task stages are todo | doing | review | done (the API rejects "in_progress"); "doing" reads In progress.
 const task = F.render({ loaded: true, nik: "0001", files, N: N({ module: "projects", kind: "projects", eventType: "project.task_assigned" }), view: { src: { kind: "project",

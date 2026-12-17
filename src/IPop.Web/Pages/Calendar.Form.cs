@@ -64,12 +64,12 @@ public partial class Calendar
     /// Meeting edits resend the full list (organizer stays); personal events only send when inviting.
     private bool SendPeople(Guid? roomId) => roomId is null && (form.MeetingId is not null || form.People.Count > 0);
 
-    internal void SyncInvitees() => invitees = form.People.Select(p => new InvitePersonDto(p.Nik, p.Name, p.Department)).ToList();
+    internal void SyncInvitees() => invitees = form.People.Select(p => new InvitePersonDto(KeyOf(p), p.Name, p.Department)).ToList();
 
     internal void SetInvitees(List<InvitePersonDto> list)
     {
         invitees = list;
-        form.People = list.Select(p => new MemberSearchRow(p.Key, p.Name, null, p.Department)).ToList();
+        form.People = list.Select(RowFor).ToList();
         fat = null;
         if (form.People.Count > 0 && !form.AllDay) _ = InvokeAsync(async () => { await LoadFreeBusyAsync(); StateHasChanged(); });
     }
@@ -145,7 +145,7 @@ public partial class Calendar
             Location = CallsSchedule.IsOnline(detail.Location) || IPop.Application.Hall.HallBooking.RoomKey(detail.Location) is not null ? null : detail.Location,
             Link = detail.Link, Notes = detail.Notes, Reminder = detail.ReminderMinutes ?? 0,
             RoomIdText = detail.RoomId?.ToString() ?? "",
-            People = detail.Attendees.Where(a => a.Nik != (detail.OwnerNik ?? Auth.Me?.Nik)).Select(a => new MemberSearchRow(a.Nik, a.Name, null, null)).ToList(),
+            People = detail.Attendees.Where(a => a.UserId != (detail.OwnerId ?? Auth.Me?.UserId)).Select(a => RowFor(a.UserId, a.Name)).ToList(),
             Visibility = detail.Visibility == "private" ? "private" : "busy",
             CustomTypeId = detail.MeetingId is null ? detail.CustomTypeId : null,
         };
@@ -167,7 +167,7 @@ public partial class Calendar
 
     internal void AddPerson(MemberSearchRow row)
     {
-        if (row.Nik == Auth.Me?.Nik || form.People.Any(p => p.Nik == row.Nik)) return;
+        if (IsMe(row) || form.People.Any(p => KeyOf(p) == KeyOf(row))) return;
         form.People.Add(row);
         SyncInvitees();
         fat = null;
@@ -187,7 +187,7 @@ public partial class Calendar
     internal async Task OpenAddressBookAsync()
     {
         if (addressBook is null) return;
-        foreach (var row in await addressBook.PickAsync("Invite participants", form.People.Select(p => p.Nik)))
+        foreach (var row in await addressBook.PickAsync("Invite participants", form.People.Select(KeyOf)))
             AddPerson(row);
         StateHasChanged();
     }
@@ -231,10 +231,10 @@ public partial class Calendar
             reminderMinutes = form.Reminder > 0 ? form.Reminder : (int?)null,
             roomId, visibility = form.Visibility,
             // Managing someone's calendar: a new event belongs to them (the API records me as "on behalf").
-            ownerNik = form.Id is null ? managing?.Nik : null,
-            attendeeNiks = SendPeople(roomId) ? form.People.Select(p => p.Nik).Where(k => !Guid.TryParse(k, out _)).ToList() : null,
-            // A person added from someone's page (non-admins never hold a NIK) is named by user id.
-            attendeeIds = SendPeople(roomId) ? form.People.Select(p => Guid.TryParse(p.Nik, out var g) ? g : (Guid?)null).OfType<Guid>().ToList() : null,
+            ownerId = form.Id is null ? managing?.UserId : null,
+            // People go by user id; only a row an old link named by NIK alone still goes as a NIK.
+            attendeeNiks = SendPeople(roomId) ? form.People.Where(p => IdOf(p) is null).Select(p => p.Nik).ToList() : null,
+            attendeeIds = SendPeople(roomId) ? form.People.Select(IdOf).OfType<Guid>().ToList() : null,
             // New events only: a series is created once; later edits change it through the scope question.
             recurrence = form.Id is null ? RepeatRule : null,
             overrides,

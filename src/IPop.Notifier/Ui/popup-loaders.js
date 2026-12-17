@@ -4,11 +4,12 @@
 (function () {
   const { esc } = window.app;
 
-  // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply). People are addressed by user id: the server hides every NIK
-  // but the reader's own from a normal user, so only the own row is told apart by NIK. A server that sends no ids still gets the NIK.
-  function replyPlan(d, all, nik) {
-    const me = (nik || '').toLowerCase(), lc = v => (v || '').toLowerCase();
-    const isMe = p => !!me && lc(p.nik) === me, key = p => p.userId || p.nik;
+  // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply). People are addressed by user id (the server may hide every NIK
+  // but the reader's own); a server that sends no ids still gets the NIK. me = { nik, userId } (a plain NIK string still works):
+  // my own row is told apart by id, else by NIK (who.js).
+  function replyPlan(d, all, me) {
+    const lc = v => (v || '').toLowerCase();
+    const isMe = p => window.who.isMe(p.userId, p.nik, me), key = p => p.userId || p.nik;
     const seen = new Set(), to = [], cc = [];
     const add = (list, p) => { const k = lc(key(p)); if (k && !seen.has(k)) { seen.add(k); list.push(key(p)); } };
     const sender = { nik: d.senderNik, userId: d.senderId };
@@ -34,9 +35,10 @@
   }
 
   function make(ctx) {
-    const { N, view, NIK, ME, api, image, post, snack, id, G, openIPop, markRead, openTool, readTool, snoozeTool,
+    const { N, view, NIK, UID, ME, api, image, post, snack, id, G, openIPop, markRead, openTool, readTool, snoozeTool,
       closeOut, finish, okSnack, failSnack, departmentOf, saveRead } = ctx;
-    const plan = (d, all) => replyPlan(d, all, NIK);
+    const me = { nik: NIK, userId: UID };
+    const plan = (d, all) => replyPlan(d, all, me);
 
     async function mail() {
       const mid = id(new RegExp('mailId=' + G));
@@ -208,7 +210,7 @@
       const link = mt?.link || ev?.link;
       const canJoin = key || link;
       const invited = mt && mt.myResponse !== undefined && mt.myResponse !== 'organizer'
-        && (mt.attendees || []).some(a => (a.nik || '').toLowerCase() === (NIK || '').toLowerCase()) && (mt.organizerNik || '').toLowerCase() !== (NIK || '').toLowerCase();
+        && (mt.attendees || []).some(a => window.who.isMe(a.userId, a.nik, me)) && !window.who.isMe(mt.organizerId, mt.organizerNik, me);
       if (src) view.src = { kind: 'meeting', mt, ev, key, link, canJoin: !!canJoin, invited };
       view.fa = { join: async () => { if (key) openIPop(`/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link }); await markRead(); finish('Joining…', 'join'); } };
       view.tools = [

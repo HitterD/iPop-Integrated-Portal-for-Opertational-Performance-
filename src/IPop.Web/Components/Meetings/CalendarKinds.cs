@@ -124,5 +124,5 @@ public static class CalendarKinds
         IsKindItem(i) && i.MeetingKind == MeetingKinds.Room ? MeetingKinds.RoomName(i.RoomKey) : null;
 
     private static bool IsKindItem(IPop.Web.Pages.Calendar.FeedItem i) =>
-        i.OwnerNik is null && i.Kind == "meeting" && MeetingKinds.IsKnown(i.MeetingKind);
+        i.OwnerId is null && i.Kind == "meeting" && MeetingKinds.IsKnown(i.MeetingKind);
 }

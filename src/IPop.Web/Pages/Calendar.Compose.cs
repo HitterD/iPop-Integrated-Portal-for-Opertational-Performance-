@@ -69,17 +69,19 @@ public partial class Calendar
             form.RoomIdText = room.ToString();
             wholeGroup = true;
         }
-        foreach (var nik in PLinks.Niks(PeopleQuery).Where(n => n != Auth.Me?.Nik).Distinct().Take(100))
+        // ?people= tokens name user ids; a NIK from an older caller (Projects until its step C) still resolves.
+        foreach (var key in PLinks.Niks(PeopleQuery).Distinct().Take(100))
         {
-            var name = await PLinks.NameAsync(Auth, nik);
-            form.People.Add(new MemberSearchRow(nik, name, null, null));
+            var row = await PersonRowAsync(key);
+            if (IsMe(row) || form.People.Any(x => KeyOf(x) == KeyOf(row))) continue;
+            form.People.Add(row);
             added++;
         }
         // People picked in the booking sheet travel in memory, never in the address.
-        foreach (var p in Handoff.Take() ?? [])
+        foreach (var row in (Handoff.Take() ?? []).Select(RowFor))
         {
-            if (p.Key == Auth.Me?.Nik || form.People.Any(x => x.Nik == p.Key)) continue;
-            form.People.Add(new MemberSearchRow(p.Key, p.Name, null, p.Department));
+            if (IsMe(row) || form.People.Any(x => KeyOf(x) == KeyOf(row))) continue;
+            form.People.Add(row);
             added++;
         }
         SyncInvitees();
@@ -90,7 +92,7 @@ public partial class Calendar
                 : added > 0 ? $"{FromQuery} · {added} {(added == 1 ? "person" : "people")} added" : FromQuery;
         if (form.People.Count > 0 && !form.AllDay) await LoadFreeBusyAsync();
         // Drop the query so a reload doesn't open the form again.
-        Nav.NavigateTo($"/calendar?date={anchor:yyyy-MM-dd}" + (managing is null ? "" : $"&manage={Uri.EscapeDataString(ManageQuery ?? managing.Nik)}"), replace: true);
+        Nav.NavigateTo($"/calendar?date={anchor:yyyy-MM-dd}" + (managing is null ? "" : $"&manage={Uri.EscapeDataString(ManageQuery ?? PLinks.Token(managing.UserId))}"), replace: true);
     }
 
     internal void ClearPrefill()

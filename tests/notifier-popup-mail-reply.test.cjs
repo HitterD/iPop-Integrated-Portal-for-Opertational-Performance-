@@ -10,6 +10,7 @@ const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const win = { app: { esc } };
 const sandbox = { window: win, IC: n => n, crypto: { randomUUID: () => "u" }, timeShort: s => s, app: { plainChat: s => s }, document: {}, Date, Math, Number, Promise };
+vm.runInNewContext(fs.readFileSync(path.join(ui, "who.js"), "utf8"), sandbox);
 vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-chat.js"), "utf8"), sandbox); // popup.html loads it before the loaders
 vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8"), sandbox);
 const L = win.popupLoaders;
@@ -22,7 +23,7 @@ const mail = {
   attachments: [],
 };
 
-async function setup(sendAnswer) {
+async function setup(sendAnswer, who = {}) {
   const calls = [];
   const api = async (method, p, body) => {
     calls.push({ method, path: p, body });
@@ -32,7 +33,7 @@ async function setup(sendAnswer) {
   };
   const view = { tools: [], chips: [], fa: {} };
   const noop = () => { };
-  const loaders = L.make({ N: { id: "n1", module: "mail", targetUrl: `/mail?mailId=${MID}`, title: "x", body: "" }, view, NIK: "0001", ME: "Me", api,
+  const loaders = L.make({ N: { id: "n1", module: "mail", targetUrl: `/mail?mailId=${MID}`, title: "x", body: "" }, view, NIK: "0001", ME: "Me", UID: who.userId, api,
     image: noop, esc, post: noop, snack: noop, id: re => `/mail?mailId=${MID}`.match(re)?.[1], G: "([0-9a-fA-F-]{36})",
     openIPop: noop, markRead: () => api("POST", "api/notifications/v1/notifications/n1/read"), openTool: l => ({ label: l, run: noop }),
     readTool: { label: "Mark as read", run: noop }, snoozeTool: () => ({ label: "Snooze", run: noop }), closeOut: noop, finish: noop,
@@ -77,6 +78,24 @@ async function setup(sendAnswer) {
   sent = calls.find(c => c.path === "api/mail/send").body;
   assert.deepEqual([...sent.to], ["id-2", "id-3"]);
   assert.deepEqual([...sent.cc], ["id-4"]);
+
+  // Mail:HideNik and later every NIK blank, mine too: my own rows are told apart by user id and never get my reply.
+  Object.assign(mail, { senderId: "id-2", senderNik: "", recipients: [
+    { userId: "id-1", nik: "", name: "Me", recipientType: "to" }, { userId: "id-3", nik: "", name: "Rina", recipientType: "to" },
+    { userId: "id-4", nik: "", name: "Agus", recipientType: "cc" }, { userId: "id-1", nik: "", name: "Me", recipientType: "cc" }] });
+  ({ view, calls } = await setup({ ok: true, status: 200, json: { success: true } }, { userId: "id-1" }));
+  view.replyAll = true;
+  assert.equal(await view.send("<p>Semua</p>", []), null);
+  sent = calls.find(c => c.path === "api/mail/send").body;
+  assert.deepEqual([...sent.to], ["id-2", "id-3"]);
+  assert.deepEqual([...sent.cc], ["id-4"]);
+  // My own mail, replying: goes to the others, never to me (by id even when no NIK is left).
+  Object.assign(mail, { senderId: "id-1" });
+  ({ view, calls } = await setup({ ok: true, status: 200, json: { success: true } }, { userId: "id-1" }));
+  view.replyAll = false;
+  assert.equal(await view.send("<p>Ping</p>", []), null);
+  sent = calls.find(c => c.path === "api/mail/send").body;
+  assert.deepEqual([...sent.to], ["id-3"]);
 
   // A refused send returns the server's reason (shown under the reply box), nothing is marked read.
   ({ view, calls } = await setup({ ok: false, status: 400, json: { message: "Recipient not found" } }));

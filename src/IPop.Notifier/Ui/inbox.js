@@ -494,11 +494,11 @@
         const r = await api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=20`);
         const items = ((r.ok && (r.json?.items || r.json?.Items)) || []).filter(x => !x.isDeleted && x.type !== 'system');
         items.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
-        d.conv = items.map(x => ({ name: x.senderName, me: !!ctx.nik && x.senderNik === ctx.nik, text: app.plainChat(x.content), at: x.createdAt, atts: (x.attachments || []).map(a => a.fileName) }));
+        d.conv = items.map(x => ({ name: x.senderName, me: window.who.isMe(x.senderId, x.senderNik, ctx), text: app.plainChat(x.content), at: x.createdAt, atts: (x.attachments || []).map(a => a.fileName) }));
         d.files = items.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || ''),
           thumb: (a.mimeType || a.contentType || '').startsWith('image/') ? `api/chat/attachments/${a.id}/thumbnail` : null }))).reverse();
         d.reply = {
-          to: (items.filter(x => x.senderNik !== ctx.nik).slice(-1)[0] || {}).senderName || h.title,
+          to: (items.filter(x => !window.who.isMe(x.senderId, x.senderNik, ctx)).slice(-1)[0] || {}).senderName || h.title,
           send: async text => {
             const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
             if (res.ok) { api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room }); api('POST', `api/chat/rooms/${room}/read`); }

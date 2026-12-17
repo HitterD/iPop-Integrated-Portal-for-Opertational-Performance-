@@ -24,20 +24,22 @@ public partial class Calendar
     // ── Client-side mirrors of the API records (Web does not reference IPop.Api) ──
     public record FeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null,
+        string? Visibility = null, Guid? OwnerId = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null,
         bool IsHoliday = false, EventTypeTag? Type = null)
     {
         /// Timed items are shown in local time; all-day items are calendar dates (stored as UTC midnight).
         public DateTime Start => AllDay ? StartAt.Date : StartAt.ToLocalTime();
         public DateTime End => AllDay ? EndAt.Date : EndAt.ToLocalTime();
     }
-    public record Person(Guid UserId, string Nik, string Name, string Rsvp, string? RespondedBy = null);
+    /// Nik: admin-only (or my own); people are keyed by UserId.
+    public record Person(Guid UserId, string? Nik, string Name, string Rsvp, string? RespondedBy = null);
     public record EventDetail(Guid Id, string Title, DateTime StartAt, DateTime EndAt, bool AllDay, string? Location, string? Link,
         string? Notes, int? ReminderMinutes, Guid? RoomId, string? RoomName, Guid? MeetingId, string? MeetingStatus,
         string OwnerName, bool CanEdit, List<Person> Attendees, string Visibility = "busy",
         string? OwnerNik = null, string? CreatedBy = null, string? SentBy = null, string? UpdatedBy = null, string? DelegateLevel = null,
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
-        ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null, Guid? CustomTypeId = null, EventTypeTag? Type = null);
+        ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null, Guid? CustomTypeId = null, EventTypeTag? Type = null,
+        Guid? OwnerId = null, Guid? DelegateForId = null);
     /// Booked in iDesk (Zoom or an ICT visit): read-only here; Url manages it there. People by name only.
     /// Label: "MDaemon · Calendar" for connected calendars (#110), null for iDesk.
     public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy, string? Label = null, bool IsFree = false);
@@ -106,7 +108,7 @@ public partial class Calendar
         miniMonth = new(anchor.Year, anchor.Month, 1);
         await LoadPrefsAsync();
         await Task.WhenAll(LoadSharingAsync(), LoadManagedAsync(), LoadIntroAsync(), LoadPersonAsync(), LoadConnectedAsync(), LoadEventTypesAsync());
-        if (PLinks.Nik(ManageQuery) is { } mq && managed.FirstOrDefault(m => m.Nik == mq) is { } mc) managing = mc;
+        if (ManagedFromQuery() is { } mc) managing = mc;
         await LoadAsync();
         // Now line and "Awaiting reply" drift with the clock; refresh every minute.
         nowTimer = new System.Threading.Timer(_ => InvokeAsync(() => { clockNow = DateTime.UtcNow; StateHasChanged(); }), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
@@ -119,7 +121,7 @@ public partial class Calendar
     }
 
     /// "Invite to meeting" from a person's calendar: the form opens on the main calendar.
-    internal static (string Nik, string Name, DateTime? Start)? pendingInvite;
+    internal static (Guid UserId, string Name, DateTime? Start)? pendingInvite;
 
     internal string? lastPersonNik;
 
@@ -148,7 +150,7 @@ public partial class Calendar
         var dateChanged = DateTime.TryParseExact(DateQuery, "yyyy-MM-dd", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var d) && anchor != d.Date;
         if (dateChanged) { anchor = d.Date; miniMonth = new(anchor.Year, anchor.Month, 1); }
-        var nextManaging = PLinks.Nik(ManageQuery) is { } mq ? managed.FirstOrDefault(m => m.Nik == mq) : null;
+        var nextManaging = ManagedFromQuery();
         var managerChanged = managing != nextManaging;
         managing = nextManaging;
         if (personChanged || dateChanged || managerChanged) await LoadAsync();
@@ -164,12 +166,12 @@ public partial class Calendar
         ApplySettingsQuery();
         if (!PersonMode && pendingInvite is { } pi)
         {
-            pendingInvite = null; await MeetWithAsync(pi.Nik, pi.Name, pi.Start);
+            pendingInvite = null; await MeetWithAsync(pi.UserId, pi.Name, pi.Start);
         }
         else if (PLinks.Nik(InviteQuery) is { } inviteNik)
         {
             var who = await Auth.GetAsync<PersonInfo>($"/api/calendar/person/{Uri.EscapeDataString(inviteNik)}");
-            if (who is not null && !who.Self) await MeetWithAsync(who.Key, who.Name);
+            if (who is not null && !who.Self && who.Id != Guid.Empty) await MeetWithAsync(who.Id, who.Name);
         }
         if (EventQuery is { } eid)
         {
@@ -204,10 +206,10 @@ public partial class Calendar
         if (from == default || to <= from) return;
         try
         {
-            var who = managing?.Nik;
+            var who = managing?.UserId;
             var res = await Auth.GetAsync<List<FeedItem>>(FeedUrl(from, to));
             // A navigation-triggered load (or a switch of managed calendar) started meanwhile: it owns the result.
-            if (who != managing?.Nik) return;
+            if (who != managing?.UserId) return;
             if (res is null || loadingFeed || from != loadedFrom || to != loadedTo) return;
             items = res;
             _ = LoadPeopleAsync();
@@ -549,7 +551,7 @@ public partial class Calendar
     internal string When(FeedItem i) => IsAllDayLike(i) ? i.Start.ToString("ddd d MMM") : $"{i.Start:ddd d MMM}, {display.Time(i.Start)}";
 
     internal string Tooltip(FeedItem i) =>
-        $"{i.Title}\n{(IsAllDayLike(i) ? "All day" : TimeRange(i))} · {(i.OwnerNik is null ? SourceLabel(i.Source) : i.Subtitle)}{(i.Subtitle is null ? "" : $"\n{i.Subtitle}")}" +
+        $"{i.Title}\n{(IsAllDayLike(i) ? "All day" : TimeRange(i))} · {(i.OwnerId is null ? SourceLabel(i.Source) : i.Subtitle)}{(i.Subtitle is null ? "" : $"\n{i.Subtitle}")}" +
         (i.Rsvp == "decline" ? "\nDeclined" : i.Rsvp == "pending" ? "\nAwaiting your reply" : "");
 
     internal static string SourceLabel(string source) => Sources.FirstOrDefault(s => s.Key == source)?.Label ?? source;
@@ -600,13 +602,13 @@ public partial class Calendar
 
     internal static string RsvpLabel(string r) => r switch { "accept" => "Going", "maybe" => "Maybe", "decline" => "Declined", _ => "Invited" };
 
-    internal string? MyRsvp => detail?.Attendees.FirstOrDefault(a => a.Nik == Auth.Me?.Nik)?.Rsvp;
+    internal string? MyRsvp => detail?.Attendees.FirstOrDefault(a => a.UserId == Auth.Me?.UserId)?.Rsvp;
 
     // ── Opening items ──
 
     internal async Task OpenItemAsync(FeedItem item, MouseEventArgs? e = null)
     {
-        if (item.OwnerNik is not null) { OpenPopover(item, e); return; }
+        if (item.OwnerId is not null) { OpenPopover(item, e); return; }
         // Own/invited events open in the drawer; everything else deep-links into its module.
         if (item.EventId is { } eid) { await OpenEventAsync(eid); return; }
         if (item.Url is not null) Nav.NavigateTo(item.Url);

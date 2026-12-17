@@ -13,8 +13,8 @@ namespace IPop.Api.Endpoints;
 /// through this filter: for a non-admin it clears each NIK field (a property ending in "nik", or a list
 /// ending in "niks") except the caller's own NIK, and every text "position" (job title). Number
 /// "position" fields (sort order) are left alone. People are keyed by their user id instead.
-/// Step B of item 229; the one exception is the meeting-invitees list (a bare string array, no field
-/// names), which feeds Calendar's NIK-only "Schedule meeting" form until Calendar takes user ids.
+/// Step C of item 229: the meeting-invitees list (Schedule meeting) also carries user ids only, so there is
+/// no NIK exception left in Projects responses.
 public static class ProjectNikPrivacy
 {
     public static async ValueTask<object?> Filter(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
@@ -46,10 +46,10 @@ public static class ProjectNikPrivacy
         return TypedResults.Json(node, options, statusCode: status ?? StatusCodes.Status200OK);
     }
 
-    /// GET /api/projects/{id}/meeting-invitees?taskId= — NIKs for "Schedule meeting" (all members, or the task's
-    /// assignees). Calendar's meeting form only takes NIKs, so this one list stays on NIK for every member until
-    /// Calendar accepts user ids (owner decision 2026-12-18). A bare string array has no named NIK field, so
-    /// Filter passes it through. Remove (or switch to user ids) once Calendar is ready.
+    /// GET /api/projects/{id}/meeting-invitees?taskId= — user ids for "Schedule meeting" (all members, or the
+    /// task's assignees). Calendar's compose form takes user ids since PR #113, so no NIK leaves here for anyone.
+    /// The JSON stays a bare array of id strings, so an old client that still treats entries as NIK-like keys
+    /// passes them on as Calendar `people` tokens and Calendar resolves them as ids.
     public static void MapMeetingInvitees(RouteGroupBuilder g) =>
         g.MapGet("/{id:guid}/meeting-invitees", async (Guid id, Guid? taskId, HttpContext http, IProjectService svc,
             IPopDbContext db, CancellationToken ct) =>
@@ -60,12 +60,12 @@ public static class ProjectNikPrivacy
             if (userId is null) return Results.Unauthorized();
             if (await svc.GetProjectAsync(id, userId.Value, ct) is null)
                 return Results.Json(new { code = "project_not_found", message = "Not a member of this project." }, statusCode: 404);
-            var niks = taskId is { } tid
+            var ids = taskId is { } tid
                 ? await db.ProjectTaskAssignees.AsNoTracking().Where(a => a.TaskId == tid && a.Task.ProjectId == id && a.User.IsActive)
-                    .OrderBy(a => a.AssignedAt).Select(a => a.User.Nik).ToListAsync(ct)
+                    .OrderBy(a => a.AssignedAt).Select(a => a.UserId).ToListAsync(ct)
                 : await db.ProjectMembers.AsNoTracking().Where(m => m.ProjectId == id && m.User.IsActive)
-                    .OrderBy(m => m.JoinedAt).Select(m => m.User.Nik).ToListAsync(ct);
-            return Results.Ok(niks.Distinct().ToArray());
+                    .OrderBy(m => m.JoinedAt).Select(m => m.UserId).ToListAsync(ct);
+            return Results.Ok(ids.Distinct().ToArray());
         });
 
     /// Admin = the "Admin" role (PeopleViewer, same rule as People search). OwnNik = the caller's own NIK.

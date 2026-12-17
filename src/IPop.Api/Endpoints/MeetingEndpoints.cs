@@ -315,25 +315,27 @@ public static partial class MeetingEndpoints
         if (!allowed) return (null, "not_invited");
         if (m.Status == MeetingStatus.Cancelled) return (null, "cancelled");
 
-        var me = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Nik, u.Name }).FirstAsync(ct);
+        var name = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Name).FirstAsync(ct);
         var room = RoomNameFor(m.Id);
         string? url = null, token = null;
         if (liveKit is { IsConfigured: true })
         {
             url = liveKit.PublicUrl;
-            token = liveKit.GenerateToken(room, me.Nik, me.Name, TimeSpan.FromHours(4));
+            // LiveKit identity = the user id (never the NIK: every participant sees everyone's identity).
+            token = liveKit.GenerateToken(room, userId.ToString(), name, TimeSpan.FromHours(4));
         }
         return (new MeetingJoinDto(m.Id, m.Title, room, m.Link, url, token), null);
     }
 
-    private static async Task<MeetingDto?> LoadMeetingDto(Guid id, Guid viewerId, IPopDbContext db, CancellationToken ct) =>
-        (await ProjectAsync(db.Meetings.Where(m => m.Id == id
-            && (m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId))), viewerId, ct)).FirstOrDefault();
+    /// <paramref name="nikViewerId"/>: whose role and identity decide the NIKs in the reply (the caller), when not the viewer.
+    private static async Task<MeetingDto?> LoadMeetingDto(Guid id, Guid viewerId, IPopDbContext db, CancellationToken ct, Guid? nikViewerId = null) =>
+        (await ProjectAsync(db, db.Meetings.Where(m => m.Id == id
+            && (m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId))), viewerId, ct, nikViewerId)).FirstOrDefault();
 
     /// Upcoming (not ended, not cancelled) meetings I organise or attend, soonest first — one
     /// SQL query with attendees projected in (was one query per meeting).
     public static Task<List<MeetingDto>> LoadUpcomingAsync(IPopDbContext db, Guid userId, DateTime nowUtc, CancellationToken ct) =>
-        ProjectAsync(db.Meetings
+        ProjectAsync(db, db.Meetings
             .Where(m => m.EndAt >= nowUtc && m.Status != MeetingStatus.Cancelled
                 && (m.OrganizerId == userId || m.Attendees.Any(a => a.UserId == userId)))
             .OrderBy(m => m.StartAt)
@@ -366,7 +368,7 @@ public static partial class MeetingEndpoints
         if (hasMore) ids.RemoveAt(take);
         if (ids.Count == 0) return new([], total, false);
 
-        var dtos = (await ProjectAsync(db.Meetings.Where(m => ids.Contains(m.Id)), userId, ct)).ToDictionary(m => m.Id);
+        var dtos = (await ProjectAsync(db, db.Meetings.Where(m => ids.Contains(m.Id)), userId, ct)).ToDictionary(m => m.Id);
         var recordings = await db.MeetingRecordings.AsNoTracking()
             .Where(r => r.MeetingId != null && ids.Contains(r.MeetingId.Value) && r.Status != MeetingRecordingStatus.Deleted)
             .Select(r => new { r.Id, MeetingId = r.MeetingId!.Value, r.Status, r.StartedAt, r.DurationSeconds,
@@ -395,8 +397,12 @@ public static partial class MeetingEndpoints
         return new(items, total, hasMore);
     }
 
-    private static async Task<List<MeetingDto>> ProjectAsync(IQueryable<Meeting> query, Guid viewerId, CancellationToken ct)
+    /// OrganizerNik / attendee Nik: admin-only, or the viewer's own (office rule 2026-12-17); the keys are OrganizerId / UserId.
+    /// <paramref name="nikViewerId"/> (default the viewer): the caller whose admin role / own NIK decides which NIKs are sent.
+    private static async Task<List<MeetingDto>> ProjectAsync(IPopDbContext db, IQueryable<Meeting> query, Guid viewerId, CancellationToken ct, Guid? nikViewerId = null)
     {
+        var nikViewer = nikViewerId ?? viewerId;
+        var admin = await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, nikViewer, ct);
         var rows = await query.AsNoTracking()
             .Select(m => new
             {
@@ -408,7 +414,8 @@ public static partial class MeetingEndpoints
             .ToListAsync(ct);
         return rows.OrderBy(m => m.StartAt).Select(m => new MeetingDto(
             m.Id, m.Title, m.StartAt, m.EndAt, m.TimeZone, m.Location, m.Link,
-            m.OrganizerId, m.OrganizerName, m.OrganizerNik, m.Status, m.Attendees,
+            m.OrganizerId, m.OrganizerName, CalendarPersonKey.NikFor(admin, nikViewer, m.OrganizerId, m.OrganizerNik), m.Status,
+            m.Attendees.Select(a => a with { Nik = CalendarPersonKey.NikFor(admin, nikViewer, a.UserId, a.Nik) }).ToList(),
             m.Attendees.Count(a => a.RsvpStatus == "accept"),
             m.Attendees.Count(a => a.RsvpStatus == "maybe"),
             m.Attendees.Count(a => a.RsvpStatus == "decline"),
@@ -421,10 +428,11 @@ public static partial class MeetingEndpoints
     }
 
     /// The RSVP answer. A delegate answering for the invited owner (actedBy set) sees the meeting as the owner does, but
-    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4).
+    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4). NIKs follow the
+    /// delegate's own role, not the owner's (a non-admin delegate of an admin gets no one else's NIK).
     public static async Task<MeetingDto?> RsvpDtoAsync(IPopDbContext db, Guid id, Guid attendee, Guid? actedBy, CancellationToken ct)
     {
-        var dto = await LoadMeetingDto(id, attendee, db, ct);
+        var dto = await LoadMeetingDto(id, attendee, db, ct, actedBy ?? attendee);
         return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null } : dto;
     }
 
@@ -486,8 +494,8 @@ public static partial class MeetingEndpoints
                 .Where(m => m.RoomId == attendeeRoomId && m.LeftAt == null).Select(m => m.UserId).ToListAsync(ct));
         if (req.AttendeeIds is { Count: > 0 })
             attendeeIds.AddRange(await db.Users.Where(u => req.AttendeeIds.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
-        if (req.AttendeeNiks is { Count: > 0 })
-            attendeeIds.AddRange(await db.Users.Where(u => req.AttendeeNiks.Contains(u.Nik) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
+        if (req.AttendeeNiks is { Count: > 0 })   // keys: NIK (old callers) or user id
+            attendeeIds.AddRange(await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: true, ct));
         attendeeIds.Add(userId);
         attendeeIds = attendeeIds.Distinct().ToList();
         foreach (var uid in attendeeIds)
@@ -641,7 +649,7 @@ public static partial class MeetingEndpoints
         var attendeeIds = m.Attendees.Select(a => a.UserId).ToHashSet();
         if (req.AttendeeNiks is not null)
         {
-            var wanted = await db.Users.Where(u => req.AttendeeNiks.Contains(u.Nik)).Select(u => u.Id).ToListAsync(ct);
+            var wanted = await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: false, ct);   // NIK or user id
             wanted.Add(userId);
             attendeeIds = wanted.ToHashSet();
             foreach (var gone in m.Attendees.Where(a => !attendeeIds.Contains(a.UserId)).ToList())
@@ -730,15 +738,17 @@ public static partial class MeetingEndpoints
     public record CreateMeetingRequest(string? Title, DateTime StartAt, DateTime EndAt, string? TimeZone, string? Location, string? Link,
         IReadOnlyList<Guid>? AttendeeIds, IReadOnlyList<Guid>? RequiredIds, int? ReminderMinutes, Guid? RoomId,
         IReadOnlyList<string>? AttendeeNiks = null, Guid? SourceMailId = null, string? Agenda = null, string? Kind = null);
-    /// Kind null = infer from Location (MeetingKind.Infer).
+    /// Kind null = infer from Location (MeetingKind.Infer). AttendeeNiks: person keys, the user id or (old callers) the NIK.
     public record UpdateMeetingRequest(string? Title, DateTime StartAt, DateTime EndAt, string? Location, string? Link, string? Agenda,
         IReadOnlyList<string>? AttendeeNiks, int? ReminderMinutes, string? Kind = null);
     public record MeetingJoinDto(Guid MeetingId, string Title, string RoomName, string? ExternalLink, string? LiveKitUrl, string? LiveKitToken);
     public record RsvpRequest(string? Response, string? Note, string? OnBehalfOf = null);
     public record CreateCalendarEventRequest(string? Title, DateTime StartAt, DateTime EndAt, string? Type, Guid? RoomId);
-    public record MeetingAttendeeDto(Guid UserId, string Name, string Nik, bool Required, string RsvpStatus, string? Note);
+    /// Nik: admin-only, or the viewer's own; the key is UserId.
+    public record MeetingAttendeeDto(Guid UserId, string Name, string? Nik, bool Required, string RsvpStatus, string? Note);
+    /// OrganizerNik: admin-only, or the viewer's own; the key is OrganizerId.
     public record MeetingDto(Guid Id, string Title, DateTime StartAt, DateTime EndAt, string? TimeZone, string? Location, string? Link,
-        Guid OrganizerId, string OrganizerName, string OrganizerNik, string Status, IReadOnlyList<MeetingAttendeeDto> Attendees,
+        Guid OrganizerId, string OrganizerName, string? OrganizerNik, string Status, IReadOnlyList<MeetingAttendeeDto> Attendees,
         int AcceptCount, int MaybeCount, int DeclineCount, int PendingCount, string MyResponse,
         string? Agenda = null, string? RoomName = null, Guid? RoomId = null, int? ReminderMinutes = null, string? RoomPassword = null,
         string? Kind = null, string? RoomKey = null);
