@@ -166,9 +166,9 @@ public class CalendarKindTests
     public void Legend_lists_the_event_types_with_room_swatches_and_a_key()
     {
         using var ctx = Context(new Api());
-        var cut = ctx.Render<CalendarMeetingLegend>();
-        // #109 S5: "Event types" (not "Meetings", which is also a source), Event first, plus a Key line.
-        Assert.Equal("Event types", cut.Find(".cal-lg-t").TextContent.Trim());
+        var cut = ctx.Render<CalendarMeetingLegend>(p => p.Add(c => c.Open, true));
+        // #109 S5: "Event types" (not "Meetings", which is also a source), Event first, plus a Key line (#206: inside a fold).
+        Assert.Equal("Event types", cut.Find(".cal-lg-t .cal-src-toggle").TextContent.Trim());
         var rows = cut.FindAll(".cal-lg-row");
         Assert.Equal(4, rows.Count);
         Assert.Contains("Event", rows[0].TextContent); Assert.Contains("Just a time on the calendar", rows[0].TextContent);

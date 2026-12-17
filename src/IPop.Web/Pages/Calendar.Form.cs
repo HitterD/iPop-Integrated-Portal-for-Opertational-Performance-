@@ -74,6 +74,7 @@ public partial class Calendar
     internal void SetFormKind(string kind)
     {
         form.Kind = kind ?? "";
+        form.CustomTypeId = null;
         formError = null; roomCheck = null;
         if (!IPop.Web.Components.Meetings.CalendarKinds.AllDayAllowed(form.Kind)) form.AllDay = false;
     }
@@ -100,6 +101,8 @@ public partial class Calendar
         public string RoomIdText { get; set; } = "";
         public List<MemberSearchRow> People { get; set; } = [];
         public string Visibility { get; set; } = "busy";
+        /// An Admin event type (Cuti, Sakit, …, #206); the Kind is then "" and the event is just for the owner.
+        public Guid? CustomTypeId { get; set; }
     }
 
     /// New event from the rail button, the phone FAB or "N": the next free hour today, or 09:00 of the day being looked at
@@ -141,6 +144,7 @@ public partial class Calendar
             RoomIdText = detail.RoomId?.ToString() ?? "",
             People = detail.Attendees.Where(a => a.Nik != (detail.OwnerNik ?? Auth.Me?.Nik)).Select(a => new MemberSearchRow(a.Nik, a.Name, null, null)).ToList(),
             Visibility = detail.Visibility == "private" ? "private" : "busy",
+            CustomTypeId = detail.MeetingId is null ? detail.CustomTypeId : null,
         };
         (form.Kind, form.RoomKey) = IPop.Web.Components.Meetings.CalendarKinds.FormKind(detail.MeetingKind, detail.RoomKey, detail.Location,
             detail.Attendees.Count > 0, isMeeting: detail.MeetingId is not null);
@@ -230,6 +234,7 @@ public partial class Calendar
             // New events only: a series is created once; later edits change it through the scope question.
             recurrence = form.Id is null ? RepeatRule : null,
             overrides,
+            customTypeId = form.CustomTypeId,
         };
         var scope = "this";
         if (form.Id is not null && InSeries)
@@ -253,7 +258,9 @@ public partial class Calendar
             var saved = await res.Content.ReadFromJsonAsync<EventDetail>();
             var repeats = form.Id is null && RepeatRule is not null;
             Toasts.Show(form.Id is null
-                ? repeats ? $"{RepeatOccurrences} {(saved?.MeetingId is null ? "events" : "meetings")} created · {RepeatLabel}" : IPop.Web.Components.Meetings.CalendarKinds.CreatedToast(saved?.MeetingKind ?? kind, saved?.MeetingId is not null)
+                ? repeats ? $"{RepeatOccurrences} {(saved?.MeetingId is null ? "events" : "meetings")} created · {RepeatLabel}"
+                    : saved?.Type is { } st ? $"{st.Name} added to your calendar."
+                    : IPop.Web.Components.Meetings.CalendarKinds.CreatedToast(saved?.MeetingKind ?? kind, saved?.MeetingId is not null)
                 : scope == "this" ? "Event updated." : scope == "all" ? "All meetings in the series updated." : "This and the following meetings updated.", ToastKind.Success);
             editing = false;
             detail = saved;

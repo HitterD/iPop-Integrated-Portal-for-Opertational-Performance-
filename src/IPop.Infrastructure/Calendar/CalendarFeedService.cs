@@ -47,7 +47,7 @@ public static class CalendarFeedService
         var dayTo = to.Date.AddDays(1);
 
         // 1) Event pribadi (tanpa rapat).
-        var personal = await db.CalendarEvents.AsNoTracking()
+        var personal = await db.CalendarEvents.AsNoTracking().Include(e => e.CustomType)
             .Where(e => e.OwnerId == userId && e.MeetingId == null && e.StartAt < to && e.EndAt > from)
             .ToListAsync(ct);
         var holidayKeys = personal.Any(e => e.Source is CalendarSources.Mdaemon or CalendarSources.Google)
@@ -62,7 +62,7 @@ public static class CalendarFeedService
             // Imported from a connected calendar (#110): read-only, its own colour and toggle per account calendar.
             CalendarSources.Mdaemon or CalendarSources.Google => ConnectedItem(e, holidayKeys),
             _ => new CalendarFeedItem($"event:{e.Id}", "personal", e.Type == "rapat" ? "meeting" : "event", e.Title, e.StartAt, e.EndAt, e.AllDay,
-                null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility),
+                null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility, Type: TagOf(e.CustomType)),
         }));
 
         // 2) Rapat yang saya ikuti/selenggarakan (termasuk event ruang chat), kecuali dibatalkan.
@@ -248,6 +248,10 @@ public static class CalendarFeedService
 
         return items.OrderBy(i => i.StartAt).ThenBy(i => i.Title).ToList();
     }
+
+    /// The Admin event type (#206) of an event as the feed and the sharing views send it; null for a plain event.
+    public static EventTypeTag? TagOf(CalendarEventType? t) =>
+        t is null ? null : new EventTypeTag(t.Slug, t.Name, t.Icon, t.Color, t.CountsAsBusy);
 
     private static string TypeLabel(string type) => type switch
     {

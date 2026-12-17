@@ -84,6 +84,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<CompanyHoliday> CompanyHolidays => Set<CompanyHoliday>();
     public DbSet<ExternalCalendarAccount> ExternalCalendarAccounts => Set<ExternalCalendarAccount>();
     public DbSet<CalendarIcsFeed> CalendarIcsFeeds => Set<CalendarIcsFeed>();
+    public DbSet<CalendarEventType> CalendarEventTypes => Set<CalendarEventType>();
 
     // Mail entities (use fully-qualified name to avoid shadowing by sibling namespace IPop.Infrastructure.Mail)
     public DbSet<IPop.Core.Entities.Mail> Mails => Set<IPop.Core.Entities.Mail>();
@@ -219,6 +220,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         b.UseOpenIddict(); RemoteModelConfiguration.Apply(b); // remote help v3 parts live in RemoteModelConfiguration.cs
         b.ApplyConfiguration(new AppReleasePilotConfiguration());
         ExternalCalendarModelConfiguration.Apply(b); // connected calendars + ICS feed (#110)
+        CalendarEventTypeModelConfiguration.Apply(b); // Admin → Event types (#206)
         b.Entity<HallRoom>(e =>
         {
             e.HasIndex(x => x.Key).IsUnique();

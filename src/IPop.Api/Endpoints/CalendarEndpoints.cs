@@ -79,9 +79,10 @@ public static partial class CalendarEndpoints
         });
 
         // PUT /api/calendar/events/{id}?scope=this|following|all — "following"/"all" apply to a repeating series.
-        g.MapPut("/events/{id:guid}", async (Guid id, string? scope, SaveEventRequest req, HttpContext http, IPopDbContext db,
+        g.MapPut("/events/{id:guid}", async (Guid id, string? scope, System.Text.Json.JsonElement body, HttpContext http, IPopDbContext db,
             INotificationGatewayService? notifs, IRealtime realtime, CancellationToken ct) =>
         {
+            if (ReadUpdate(body, http) is not { } req) return Results.BadRequest();
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             if (scope is "following" or "all" && await ExternalOwnerAsync(db, id, ct) is not null) return Error(SaveResult.External);
@@ -156,6 +157,7 @@ public static partial class CalendarEndpoints
             return Results.NoContent();
         });
 
+        app.MapCalendarEventTypes();   // Admin → Event types (#206), mapped here so Program.cs stays as it is
         return app;
     }
 
@@ -186,14 +188,16 @@ public static partial class CalendarEndpoints
         var items = await IPop.Infrastructure.Calendar.CalendarFeedService.BuildAsync(db, userId, from, to,
             new IPop.Application.Calendar.CalendarFeedAccess(access.Projects, access.Mail, access.Chat, access.News, access.Tickets, access.Notes), ct);
         return items.Select(i => new CalendarFeedItem(i.Id, i.Source, i.Kind, i.Title, i.StartAt, i.EndAt, i.AllDay,
-            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey, i.ExtKey, i.IsHoliday)).ToList();
+            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey, i.ExtKey, i.IsHoliday,
+            i.Type)).ToList();
     }
 
     // ── Event CRUD ────────────────────────────────────────────────────────────
 
     /// NothingToSave: a series whose overrides skip every date.
+    /// InvalidEventType: an unknown or disabled Admin event type; EventTypePersonal: an event type with people, a group or a meeting kind (#206).
     public enum SaveResult { Ok, NotFound, Forbidden, InvalidTitle, InvalidRange, NotRoomMember, Cancelled, External, RoomBooked, InvalidKind, RoomRequired,
-        InvalidRoomRange, NothingToSave }
+        InvalidRoomRange, NothingToSave, InvalidEventType, EventTypePersonal }
 
     /// Details of a refused save for the HTTP answer. Reason: the RoomBookingRules code of InvalidRoomRange.
     /// Date: the local date of the occurrence that failed in a series (room_booked / invalid_range).
@@ -241,6 +245,8 @@ public static partial class CalendarEndpoints
         SaveResult.NothingToSave => Results.Json(new { code = "nothing_to_save", message = "Every date is skipped. Keep at least one." }, statusCode: 400),
         SaveResult.InvalidKind => MeetingKindRules.KindError(MeetingKindRules.KindResult.InvalidKind),
         SaveResult.RoomRequired => MeetingKindRules.KindError(MeetingKindRules.KindResult.RoomRequired),
+        SaveResult.InvalidEventType => Results.Json(new { code = "invalid_event_type", message = "That event type is not available any more. Pick another kind." }, statusCode: 422),
+        SaveResult.EventTypePersonal => Results.Json(new { code = "event_type_personal", message = "Event types from Admin are just for you: remove the participants and chat group, or pick another kind." }, statusCode: 422),
         _ => Results.StatusCode(500),
     };
 
@@ -304,6 +310,9 @@ public static partial class CalendarEndpoints
     public static async Task<(SaveResult, CalendarEvent?, IReadOnlyList<Guid>)> CreateEventAsync(IPopDbContext db, Guid userId, SaveEventRequest req, CancellationToken ct,
         Guid? actedBy = null, SaveIssue? issue = null, DateTime? limitsFrom = null)
     {
+        var (tr, type) = await CalendarEventTypeEndpoints.CheckForSaveAsync(db, req, null, ct);
+        if (tr != SaveResult.Ok) return (tr, null, []);
+        if (type is { AutoAllDay: true }) req = req with { AllDay = true };
         var (r, title, start, end) = Normalize(req);
         if (r != SaveResult.Ok) return (r, null, []);
         if (CheckKind(req) is var kr && kr != SaveResult.Ok) return (kr, null, []);
@@ -322,6 +331,7 @@ public static partial class CalendarEndpoints
         {
             Id = Guid.NewGuid(), Title = title, OwnerId = userId, RoomId = req.RoomId, CreatedAt = DateTime.UtcNow, Type = "kerja",
             Visibility = await CalendarSharingEndpoints.DefaultEventVisibilityAsync(db, userId, ct), CreatedById = actedBy,
+            CustomTypeId = type?.Id,
         };
         ApplyDetails(ev, req, title, start, end);
 
@@ -364,6 +374,11 @@ public static partial class CalendarEndpoints
         if (ev is null) return (SaveResult.NotFound, null, []);
         if (ev.OwnerId != userId) return (SaveResult.Forbidden, null, []);
         if (ev.Source is not null) return (SaveResult.External, null, []);   // mirrored: details come from the other system
+        // A PUT without "customTypeId" keeps the event's type; an explicit null clears it (#206 review).
+        if (req.CustomTypeIdOmitted) req = req with { CustomTypeId = ev.CustomTypeId, CustomTypeIdOmitted = false };
+        var (tr, type) = await CalendarEventTypeEndpoints.CheckForSaveAsync(db, req, ev, ct);
+        if (tr != SaveResult.Ok) return (tr, null, []);
+        if (type is { AutoAllDay: true }) req = req with { AllDay = true };
         var (r, title, start, end) = Normalize(req);
         if (r != SaveResult.Ok) return (r, null, []);
         if (CheckKind(req) is var kr && kr != SaveResult.Ok) return (kr, null, []);
@@ -408,6 +423,7 @@ public static partial class CalendarEndpoints
                 return (SaveResult.RoomBooked, null, []);
             ApplyDetails(ev, req, title, start, end);
             ev.UpdatedById = actedBy;
+            ev.CustomTypeId = type?.Id;
             // Menambah peserta/grup ke event pribadi menjadikannya rapat.
             if (req.RoomId is not null || req.HasAttendees || hallRoom || req.Kind is not null)
             {
@@ -567,12 +583,29 @@ public static partial class CalendarEndpoints
                     IPop.Infrastructure.Tickets.IdeskCalendarSync.People(ev.ExternalPeople)
                         .Select(p => new ExternalPersonDto(p.Name, p.UserId, p.Booker, p.UserId == viewerId)).ToList(),
                     ev.OwnerId == viewerId);
+        var type = ev.CustomTypeId is { } tid
+            ? IPop.Infrastructure.Calendar.CalendarFeedService.TagOf(await db.CalendarEventTypes.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tid, ct))
+            : null;
         return new CalendarEventDetailDto(ev.Id, ev.Title, ev.StartAt, ev.EndAt, ev.AllDay, ev.Location, ev.Link, ev.Notes,
             ev.ReminderMinutes, ev.RoomId, roomName, ev.MeetingId, status, NameOf(ev.OwnerId) ?? "", canEdit, people, visibility,
             names.GetValueOrDefault(ev.OwnerId)?.Nik, NameOf(ev.CreatedById), NameOf(sentById), NameOf(ev.UpdatedById), delegateLevel,
             delegateFor is { } df ? names.GetValueOrDefault(df)?.Nik : null, NameOf(delegateFor),
             ev.SeriesId, ev.Recurrence, CalendarRecurrence.Parse(ev.Recurrence)?.Describe(ev.StartAt.ToLocalTime()), external,
-            meetingKind, roomKey);
+            meetingKind, roomKey, ev.CustomTypeId, type);
+    }
+
+    /// The PUT body as a <see cref="SaveEventRequest"/>, noting whether "customTypeId" was sent at all (absent keeps the type).
+    internal static SaveEventRequest? ReadUpdate(System.Text.Json.JsonElement body, HttpContext http)
+    {
+        if (body.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+        var opts = http.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()?.Value.SerializerOptions
+            ?? new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        SaveEventRequest? req;
+        try { req = System.Text.Json.JsonSerializer.Deserialize<SaveEventRequest>(body, opts); }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (req is null) return null;
+        var sent = body.EnumerateObject().Any(p => string.Equals(p.Name, nameof(SaveEventRequest.CustomTypeId), StringComparison.OrdinalIgnoreCase));
+        return req with { CustomTypeIdOmitted = !sent };
     }
 
     private static DateTime AsUtc(DateTime dt) => dt.Kind switch
@@ -595,14 +628,18 @@ public static partial class CalendarEndpoints
     /// Kind = sub-type for icon/colour. Url = where clicking goes (null → open the event drawer).
     public record CalendarFeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null, bool IsHoliday = false);
+        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null, bool IsHoliday = false,
+        IPop.Application.Calendar.EventTypeTag? Type = null);
     /// Kind (v3 §1): voice | room | inperson, or null = infer from the place (a personal event stays personal).
     public record SaveEventRequest(string? Title, DateTime StartAt, DateTime EndAt, bool AllDay = false, string? Location = null,
         string? Link = null, string? Notes = null, int? ReminderMinutes = null, IReadOnlyList<Guid>? AttendeeIds = null,
         Guid? RoomId = null, string? Type = null, IReadOnlyList<string>? AttendeeNiks = null, string? Visibility = null,
-        string? OwnerNik = null, string? Recurrence = null, string? Kind = null, IReadOnlyList<OccurrenceOverride>? Overrides = null)
+        string? OwnerNik = null, string? Recurrence = null, string? Kind = null, IReadOnlyList<OccurrenceOverride>? Overrides = null,
+        Guid? CustomTypeId = null)
     {
         public bool HasAttendees => AttendeeIds is { Count: > 0 } || AttendeeNiks is { Count: > 0 };
+        /// PUT only: the body had no "customTypeId" at all, so the event keeps the type it has (an explicit null clears it).
+        [System.Text.Json.Serialization.JsonIgnore] public bool CustomTypeIdOmitted { get; init; }
     }
     /// v3 §3, per date of a new series (the occurrence's local date): Skip = do not create it; RoomKey = book that date in this
     /// hall room instead (same time, title, people). Dates not in the series are ignored.
@@ -621,7 +658,8 @@ public static partial class CalendarEndpoints
         string OwnerName, bool CanEdit, IReadOnlyList<CalendarPersonDto> Attendees, string Visibility = CalendarVisibility.Busy,
         string? OwnerNik = null, string? CreatedBy = null, string? SentBy = null, string? UpdatedBy = null, string? DelegateLevel = null,
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
-        ExternalDto? External = null, string? MeetingKind = null, string? RoomKey = null);
+        ExternalDto? External = null, string? MeetingKind = null, string? RoomKey = null, Guid? CustomTypeId = null,
+        IPop.Application.Calendar.EventTypeTag? Type = null);
     /// An entry mirrored from iDesk: where to manage it and who is in it (names; user id when they use iPop).
     /// CanSetPrivacy = the owner may still switch it between Normal and Private. IsFree = "Show as Free" upstream:
     /// on the owner's calendar but never busy for anyone else.

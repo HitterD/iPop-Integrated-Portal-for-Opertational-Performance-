@@ -20,4 +20,9 @@ public sealed record CalendarFeedAccess(bool Projects, bool Mail, bool Chat, boo
 /// IsHoliday: a national/company holiday or an event of a connected holiday calendar; the grid shows it as a red label on the date.
 public record CalendarFeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
     string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-    string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null, bool IsHoliday = false);
+    string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null, bool IsHoliday = false,
+    EventTypeTag? Type = null);
+
+/// The Admin event type of an entry (#206): Cuti, Sakit, Dinas luar, WFH or a custom one. Slug is a CSS-safe key, Color "#rrggbb".
+/// CountsAsBusy false = Free for everyone else (WFH).
+public record EventTypeTag(string Slug, string Name, string Icon, string Color, bool CountsAsBusy = true);

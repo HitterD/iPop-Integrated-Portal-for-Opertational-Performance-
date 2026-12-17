@@ -5,6 +5,7 @@
 @namespace IPop.Web.Components.Meetings
 @using IPop.Application.Hall
 @using IPop.Application.MeetingRooms
+@using IPop.Web.Components.Calendar
 @implements IDisposable
 @inject AuthState Auth
 @inject IJSRuntime JS
@@ -15,14 +16,34 @@
         @foreach (var (value, cls, icon, label, sub) in Tiles)
         {
             var v = value;
-            var on = (Kind ?? "") == v;
+            var on = CustomTypeId is null && (Kind ?? "") == v;
             <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="@($"mkp-ktile {(on ? "on" : "")}")" @onclick="() => SetKindAsync(v)">
                 <span class="@($"mk-kt {cls}")" aria-hidden="true"><i data-lucide="@icon"></i></span><b>@label</b><span class="mkp-ks">@sub</span>
             </button>
         }
     </div>
+    @if (Types.Count > 0)
+    {
+        @* #206: Admin's event types under the standard tiles, compact (mockup s2). *@
+        <div class="mkp-sub">From Admin <em>· Event types</em></div>
+        <div class="mkp-ktiles custom" role="radiogroup" aria-label="Event types from Admin">
+            @foreach (var t in Types)
+            {
+                var id = t.Id;
+                var on = CustomTypeId == id;
+                <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="@($"mkp-ktile cp {(on ? "on" : "")}")" @onclick="() => CustomTypeIdChanged.InvokeAsync(id)">
+                    <span class="@($"mk-kt {CalendarEventTypeUi.Css(t.Slug)}")" aria-hidden="true"><i data-lucide="@t.Icon"></i></span><span class="cp-t"><b>@t.Name</b><span class="mkp-ks">@CalendarEventTypeUi.Hint(t)</span></span>
+                </button>
+            }
+        </div>
+    }
 
-    @if (Kind == MeetingKinds.Room)
+    @if (Types.FirstOrDefault(t => t.Id == CustomTypeId) is { } picked)
+    {
+        <div class="@($"mkp-kinfo ktype {CalendarEventTypeUi.Css(picked.Slug)}")" role="status"><span class="mk-kt" aria-hidden="true"><i data-lucide="@picked.Icon"></i></span>
+            <span>@TypeBanner(picked)</span></div>
+    }
+    else if (Kind == MeetingKinds.Room)
     {
         <div class="mkp-gh">Room · for @WhenText</div>
         <div class="mkp-rtiles" role="radiogroup" aria-label="Meeting room">
@@ -81,6 +102,10 @@
     /// The meeting being edited: its own booking doesn't make its room busy.
     [Parameter] public Guid? ExceptMeeting { get; set; }
     [Parameter] public DateTime? Now { get; set; }
+    /// Admin's event types (#206); picking one reports its id (the host then clears the standard kind).
+    [Parameter] public IReadOnlyList<EventTypeDto> Types { get; set; } = [];
+    [Parameter] public Guid? CustomTypeId { get; set; }
+    [Parameter] public EventCallback<Guid> CustomTypeIdChanged { get; set; }
     [Parameter] public TimeZoneInfo? Zone { get; set; }
 
     private static readonly (string Value, string Cls, string Icon, string Label, string Sub)[] Tiles =
@@ -151,6 +176,19 @@
     }
 
     private Task SetKindAsync(string v) => KindChanged.InvokeAsync(v);
+
+    /// "All day automatically · Colleagues see "Cuti" · Chat status switches to "On leave" · Find a time skips these dates."
+    private static RenderFragment TypeBanner(EventTypeDto t) => b =>
+    {
+        var parts = new List<string>();
+        if (t.ShowLabelToColleagues) parts.Add($"Colleagues see “{t.Name}”");
+        else parts.Add(t.CountsAsBusy ? "Colleagues see Busy" : "Colleagues see you as free");
+        if (t.SetChatOnLeave) parts.Add("Chat status switches to “On leave”");
+        parts.Add(t.CountsAsBusy ? "Find a time skips these dates" : "Find a time still offers these times");
+        b.OpenElement(0, "b"); b.AddContent(1, t.AutoAllDay ? "All day automatically" : t.Name); b.CloseElement();
+        b.AddContent(2, " · " + string.Join(" · ", parts) + ".");
+        if (t.ShowLabelToColleagues) { b.OpenElement(3, "small"); b.AddContent(4, "Private events still show as Busy."); b.CloseElement(); }
+    };
     private Task SetRoomAsync(string k) => RoomKeyChanged.InvokeAsync(k);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
