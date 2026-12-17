@@ -46,6 +46,18 @@ async function newPage(browser, viewport) {
   return { page, errors };
 }
 
+// Waits on what the page really shows, never on a fixed delay (CI runners are slow).
+const range = page => page.locator('.cal-range').innerText();
+async function showView(page, v) {
+  await page.locator('.cal-seg [role="tab"]', { hasText: new RegExp(`^${v}$`) }).click();
+  await page.locator('.cal-seg [role="tab"][aria-selected="true"]', { hasText: new RegExp(`^${v}$`) }).waitFor();
+  if (v === 'Month') await page.locator('#cal-month').waitFor();
+  else if (v === 'Agenda') await page.locator('.cal-agenda').waitFor();
+  else await page.waitForFunction(() => (document.getElementById('cal-grid-scroll')?.scrollTop || 0) > 0, null, { timeout: 15000 });
+  if (v === 'Month' || v === 'Agenda') await page.locator('#cal-grid-scroll').waitFor({ state: 'detached' });
+  else await page.locator('#cal-month, .cal-agenda').waitFor({ state: 'detached' });
+}
+
 // Everything that could carry the page: the viewport itself, html, body, the shell and every layout ancestor of the grid.
 const measure = () => {
   const m = el => el ? { top: Math.round(el.getBoundingClientRect().top), st: Math.round(el.scrollTop), sh: el.scrollHeight, ch: el.clientHeight } : null;
@@ -99,15 +111,18 @@ async function assertPageStill(page, label, { grid = false } = {}) {
 
       // Every view, Today and the period arrows.
       for (const v of ['Day', 'Week', 'Month', 'Agenda', 'Week']) {
-        await page.locator('.cal-seg [role="tab"]', { hasText: new RegExp(`^${v}$`) }).click();
-        await page.waitForTimeout(500);
+        await showView(page, v);
         await assertPageStill(page, `${tag} view ${v}`, { grid: v === 'Day' || v === 'Week' });
       }
-      await page.locator('.cal-nav button[aria-label="Next"]').click(); await page.waitForTimeout(500);
-      await assertPageStill(page, `${tag} next period`);
-      await page.locator('.cal-today').click(); await page.waitForTimeout(500);
-      await assertPageStill(page, `${tag} Today`);
-      await page.waitForTimeout(300);
+      const thisWeek = await range(page);
+      await page.locator('.cal-nav button[aria-label="Next"]').click();
+      await page.waitForFunction(t => document.querySelector('.cal-range').innerText !== t, thisWeek);   // the header moved to the next week
+      await page.waitForFunction(() => (document.getElementById('cal-grid-scroll')?.scrollTop || 0) > 0, null, { timeout: 15000 });
+      await assertPageStill(page, `${tag} next period`, { grid: true });
+      await page.locator('.cal-today').click();
+      await page.waitForFunction(t => document.querySelector('.cal-range').innerText === t, thisWeek);   // and back
+      await page.waitForFunction(() => (document.getElementById('cal-grid-scroll')?.scrollTop || 0) > 0, null, { timeout: 15000 });
+      await assertPageStill(page, `${tag} Today`, { grid: true });
       await shot(page, `${name}-3-after`);
 
       // Navigating from another page by the sidebar link.
@@ -118,7 +133,9 @@ async function assertPageStill(page, label, { grid = false } = {}) {
       await page.waitForFunction(() => document.getElementById('cal-grid-scroll').scrollTop > 0, null, { timeout: 15000 });
       await assertPageStill(page, `${tag} via sidebar`, { grid: true });
       await page.setViewportSize({ width: w, height: h - 60 });   // resize
-      await page.waitForTimeout(300);
+      // Settled: .cal-page is calc(100vh - 96px) (min 520px) and the sidebar's own height transition has finished.
+      await page.waitForFunction(([hh]) => innerHeight === hh && Math.round(document.querySelector('.cal-page').getBoundingClientRect().height) === Math.max(hh - 96, 520)
+        && document.querySelector('.sidebar').getBoundingClientRect().bottom <= hh, [h - 60]);
       await assertPageStill(page, `${tag} resized`, { grid: true });
       assert.deepEqual(errors, [], `${tag}: no uncaught errors`);
       await page.close();
@@ -131,10 +148,10 @@ async function assertPageStill(page, label, { grid = false } = {}) {
       await page.waitForSelector('.m-calendar-screen', { timeout: 60000 });
       const skip = page.locator('.m-onboarding header button', { hasText: 'Skip' });
       if (await skip.waitFor({ timeout: 4000 }).then(() => true, () => false)) await skip.click();
-      await page.waitForTimeout(800);
+      await page.locator('.m-calendar-day').first().waitFor();   // the week strip is drawn
       await assertPageStill(page, 'phone open');
       await page.locator('button[aria-label="Calendar options"]').click();   // the phone's options sheet lists the sources too
-      await page.waitForTimeout(500);
+      await page.getByText('Calendar options', { exact: true }).waitFor();   // the sheet is open
       await page.evaluate(() => { const i = [...document.querySelectorAll('.cal-source input')].pop(); i && i.focus(); });
       await assertPageStill(page, 'phone focus last source');
       await shot(page, 'phone-1-open');
