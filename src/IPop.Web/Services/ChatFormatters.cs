@@ -16,7 +16,7 @@ public static class ChatFormatters
     /// row on either side, or the "New messages" divider sitting between the two.
     public static bool ContinuesRun(MessageDto? prev, MessageDto msg, Guid? unreadDividerMsgId) =>
         prev is not null
-        && prev.SenderNik == msg.SenderNik
+        && prev.SenderId == msg.SenderId
         && msg.Id != unreadDividerMsgId
         && msg.Type is not ("system" or "emergency")
         && prev.Type is not ("system" or "emergency")

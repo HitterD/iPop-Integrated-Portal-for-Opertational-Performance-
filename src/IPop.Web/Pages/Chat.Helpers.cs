@@ -15,13 +15,14 @@ public partial class Chat
 {
     // ---- Helpers ----
 
-    private string GetCurrentUserNik() => Auth.Me?.Nik ?? "";
+    /// The signed-in user's id: the one identity every "is this me?" check in Chat uses (a NIK is admin-only data).
+    private Guid GetCurrentUserId() => Auth.Me?.UserId ?? Guid.Empty;
 
     private static string TruncateStr(string s, int max) => s.Length <= max ? s : s[..max] + "...";
 
     private string GetRoomName(IPop.Application.Chat.RoomListDto room)
         => room.Type == "dm"
-            ? (!string.IsNullOrWhiteSpace(room.RecipientName) ? IPop.Application.PersonName.Display(room.RecipientName) : (!string.IsNullOrWhiteSpace(room.RecipientNik) ? room.RecipientNik : "Direct Message"))
+            ? (!string.IsNullOrWhiteSpace(room.RecipientName) ? IPop.Application.PersonName.Display(room.RecipientName) : "Direct Message")
             : (room.Name ?? "Group");
 
     private string GetActiveRoomName()
@@ -29,7 +30,7 @@ public partial class Chat
         if (ChatSvc.ActiveRoom is null) return "";
         if (ChatSvc.ActiveRoom.Type == "dm")
         {
-            var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+            var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
             return other is null ? "Direct Message" : IPop.Application.PersonName.Display(other.Name);
         }
         return ChatSvc.ActiveRoom.Name ?? "Group";
@@ -37,7 +38,7 @@ public partial class Chat
 
     private string GetRoomInitials(IPop.Application.Chat.RoomListDto room)
     {
-        var name = room.Type == "dm" ? (room.RecipientName ?? room.RecipientNik ?? "?") : (room.Name ?? "G");
+        var name = room.Type == "dm" ? (room.RecipientName ?? "?") : (room.Name ?? "G");
         return GetInitialsFromName(name);
     }
 
@@ -71,7 +72,7 @@ public partial class Chat
 
     private static string GetRoomColor(IPop.Application.Chat.RoomListDto room)
         => WithPhoto(!string.IsNullOrWhiteSpace(room.AvatarColor) ? room.AvatarColor : ColorForHash(room.Id.GetHashCode()),
-            room.Type == "dm" ? room.RecipientNik : null);
+            room.Type == "dm" ? room.RecipientUserId : null);
 
     private string GetActiveRoomColor()
     {
@@ -79,14 +80,14 @@ public partial class Chat
         var color = !string.IsNullOrWhiteSpace(ChatSvc.ActiveRoom.AvatarColor)
             ? ChatSvc.ActiveRoom.AvatarColor : ColorForHash(ChatSvc.ActiveRoom.Id.GetHashCode());
         var peer = ChatSvc.ActiveRoom.Type == "dm"
-            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik())?.Nik : null;
+            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId())?.UserId : null;
         return WithPhoto(color, peer);
     }
 
     /// DM header avatar: the full-size photo when the peer has one, otherwise their profile.
-    private async Task OpenHeaderAvatar(string? nik, string? name)
+    private async Task OpenHeaderAvatar(Guid? userId, string? name)
     {
-        if (!PhotoViewer.Open(nik, name)) await OpenUserProfile(nik);
+        if (!PhotoViewer.Open(userId is { } id ? IPop.Web.Models.AvatarPhotos.Key(id) : null, name)) await OpenUserProfile(userId);
     }
 
     /// Group photo URLs are API-relative; the WASM host is a different origin.
@@ -94,8 +95,8 @@ public partial class Chat
 
     /// Room avatars are rendered as style="background:@…", so a DM peer's photo rides along
     /// in the returned value: the colour stays underneath and the initials turn transparent.
-    private static string WithPhoto(string color, string? nik)
-        => IPop.Web.Models.AvatarPhotos.Url(nik) is { } url
+    private static string WithPhoto(string color, Guid? userId)
+        => IPop.Web.Models.AvatarPhotos.Url(userId) is { } url
             ? $"{color} url('{url}') center/cover no-repeat;color:transparent"
             : color;
 
@@ -270,7 +271,12 @@ public partial class Chat
 
     // ---- @user mention in a bubble → that person's profile (called from JS) ----
     [JSInvokable]
-    public Task OnMentionUserClick(string nik) => OpenUserProfile(nik);
+    public async Task OnMentionUserClick(string key)
+    {
+        // data-userid is a user id; a span an older build rendered may still carry a NIK, which resolves through the same lookup.
+        if (Guid.TryParse(key, out var id)) { await OpenUserProfile(id); return; }
+        if (await LookupUserAsync(key) is { } user) await OpenUserProfile(user.Id);
+    }
 
     // ---- ipop-22: Project/Task mention chip navigation (called from JS) ----
     [JSInvokable]

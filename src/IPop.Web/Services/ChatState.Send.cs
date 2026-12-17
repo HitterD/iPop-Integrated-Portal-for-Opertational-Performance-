@@ -238,8 +238,8 @@ public partial class ChatState
                 ? new ReplyPreviewDto(src.SenderName, ReplyQuote.Text(src.Type, src.Content, src.IsDeleted, attachmentMime: src.Attachments.FirstOrDefault()?.MimeType, attachmentCount: src.Attachments.Count))
                 : null;
         var bubble = new MessageDto(
-            tempId, roomId, Guid.Empty,
-            _auth.Me?.Name ?? "You", _auth.Me?.Nik ?? "",
+            tempId, roomId, _auth.Me?.UserId ?? Guid.Empty,
+            _auth.Me?.Name ?? "You", "",
             type ?? "text", content, DateTime.UtcNow, null, false, null,
             replyToId, replyPreview, null, 0, null,
             attachments ?? [], [], [], false, key, LinkPreviewOff: linkPreviewOff);
@@ -368,9 +368,9 @@ public partial class ChatState
     private void PersistOutbox()
     {
         // Not before this account's stored entries were read back, or an early write would wipe them.
-        if (_js is null || _outboxOwner is not { } nik || _auth.Me?.Nik != nik) return;
+        if (_js is null || _outboxOwner is not { } owner || _auth.Me?.UserId?.ToString("D") != owner) return;
         var items = SnapshotOutbox();
-        var key = OutboxKeyPrefix + nik;
+        var key = OutboxKeyPrefix + owner;
         _ = (items.Count == 0
                 ? _js.InvokeVoidAsync("localStorage.removeItem", key)
                 : _js.InvokeVoidAsync("localStorage.setItem", key, System.Text.Json.JsonSerializer.Serialize(items)))
@@ -381,12 +381,25 @@ public partial class ChatState
     /// resends them; anything past the retention window is dropped.
     private async Task RestoreOutboxAsync()
     {
-        if (_js is null || _auth.Me?.Nik is not { Length: > 0 } nik || _outboxOwner == nik) return;
+        if (_js is null || _auth.Me?.UserId is not { } myId || myId == Guid.Empty || _outboxOwner == myId.ToString("D")) return;
+        var owner = myId.ToString("D");
         string? json = null;
-        try { json = await _js.InvokeAsync<string?>("localStorage.getItem", OutboxKeyPrefix + nik); }
+        string? legacyKey = null;
+        try
+        {
+            json = await _js.InvokeAsync<string?>("localStorage.getItem", OutboxKeyPrefix + owner);
+            // Before item 237 the outbox was stored under the account's NIK: read it once, then the next persist writes the id key.
+            if (string.IsNullOrEmpty(json) && !string.IsNullOrEmpty(_auth.Me?.Nik))
+            {
+                legacyKey = OutboxKeyPrefix + _auth.Me!.Nik;
+                json = await _js.InvokeAsync<string?>("localStorage.getItem", legacyKey);
+            }
+        }
         catch { }
-        if (_auth.Me?.Nik != nik) return;
-        _outboxOwner = nik;
+        if (_auth.Me?.UserId != myId) return;
+        _outboxOwner = owner;
+        if (legacyKey is not null && !string.IsNullOrEmpty(json))
+            _ = _js.InvokeVoidAsync("localStorage.removeItem", legacyKey).AsTask().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         List<StoredOutgoing>? stored = null;
         try { if (!string.IsNullOrEmpty(json)) stored = System.Text.Json.JsonSerializer.Deserialize<List<StoredOutgoing>>(json); }
         catch { }
@@ -402,7 +415,7 @@ public partial class ChatState
         {
             if (now - s.CreatedAt > OutboxRetention || !known.Add((s.RoomId, s.Key))) continue;
             var bubble = new MessageDto(
-                s.TempId, s.RoomId, Guid.Empty, _auth.Me?.Name ?? "You", _auth.Me?.Nik ?? "",
+                s.TempId, s.RoomId, _auth.Me?.UserId ?? Guid.Empty, _auth.Me?.Name ?? "You", "",
                 s.Type ?? "text", s.Content, s.CreatedAt, null, false, null,
                 s.ReplyToId, null, null, 0, null,
                 s.Attachments ?? [], [], [], false, s.Key, LinkPreviewOff: s.LinkPreviewOff);

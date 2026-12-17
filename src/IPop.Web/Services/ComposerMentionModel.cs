@@ -193,8 +193,8 @@ public static class ComposerMentionModel
     {
         var filtered = string.IsNullOrEmpty(query)
             ? candidates.ToList()
-            : candidates.Where(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || c.Nik.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
-        return filtered.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Nik, StringComparer.OrdinalIgnoreCase).Take(take).ToList();
+            : candidates.Where(c => c.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();   // by name only: typing a NIK must not find a colleague
+        return filtered.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.UserId).Take(take).ToList();
     }
 
     // Requirement 2.x / 3.x: Composer key decisions (popup navigation, atomic token deletion, cursor skip)

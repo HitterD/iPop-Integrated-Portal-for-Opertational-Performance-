@@ -14,7 +14,7 @@
             {
                 var reply = r;
                 <div class="msg recv thread-reply">
-                    <PersonAvatar Nik="@reply.SenderNik" Name="@reply.SenderName" Size="20" Class="msg-avatar avatar thread-avatar" Decorative="true" />
+                    <PersonAvatar UserId="@reply.SenderId" Name="@reply.SenderName" Size="20" Class="msg-avatar avatar thread-avatar" Decorative="true" />
                     <div class="bubble-wrap"><div class="sender">@reply.SenderName</div><div class="bubble thread-bubble">@reply.Content<span class="time">@reply.CreatedAt.ToLocalTime().ToString("HH:mm")</span></div></div>
                 </div>
             }

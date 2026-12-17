@@ -55,7 +55,7 @@
                 @foreach (var m in picked)
                 {
                     <div class="nc-row static">
-                        <PersonAvatar Nik="@m.Nik" Photo="@AvatarPhotos.ById(m.PhotoId)" Color="@m.AvatarColor" Name="@m.Name" Size="32" Decorative="true" />
+                        <PersonAvatar UserId="@m.Id" Photo="@AvatarPhotos.ById(m.PhotoId)" Color="@m.AvatarColor" Name="@m.Name" Size="32" Decorative="true" />
                         <div class="nc-info">
                             <div class="nc-name">@m.Name</div>
                             <div class="nc-pos">@Subtitle(m)</div>
@@ -84,7 +84,7 @@
                 {
                     var person = m;
                     <span class="nc-chip" title="@IPop.Application.PersonName.Display(person.Name)">
-                        <PersonAvatar Nik="@person.Nik" Photo="@AvatarPhotos.ById(person.PhotoId)" Color="@person.AvatarColor" Name="@person.Name" Size="20" Decorative="true" />
+                        <PersonAvatar UserId="@person.Id" Photo="@AvatarPhotos.ById(person.PhotoId)" Color="@person.AvatarColor" Name="@person.Name" Size="20" Decorative="true" />
                         <span class="nc-chip-name">@IPop.Application.PersonName.Display(person.Name)</span>
                         <button type="button" @onclick="() => Remove(person.Id)" aria-label="@($"Remove {person.Name}")"><i data-lucide="x"></i></button>
                     </span>
@@ -132,7 +132,7 @@
                     var on = IsPicked(p.Id);
                     <button type="button" class="nc-row @(on ? "on" : "")" role="listitem" aria-pressed="@(step == NewChatStep.Members ? (on ? "true" : "false") : null)"
                             disabled="@(startingDm is not null)" @onclick="() => OnPersonClick(p)">
-                        <PersonAvatar Nik="@p.Nik" Photo="@AvatarPhotos.ById(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="40" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
+                        <PersonAvatar UserId="@p.Id" Photo="@AvatarPhotos.ById(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="40" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
                         <div class="nc-info">
                             <div class="nc-name">@p.Name</div>
                             <div class="nc-pos">@Subtitle(p)</div>

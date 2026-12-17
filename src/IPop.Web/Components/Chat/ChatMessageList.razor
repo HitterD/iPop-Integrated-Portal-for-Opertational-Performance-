@@ -49,11 +49,11 @@ else if (Room is not null && RoomError == ChatLoadError.None)
         </p>
         @if (Room.Type == "dm")
         {
-            var otherDm = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
+            var otherDm = Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId);
             if (otherDm is not null)
             {
                 <div class="conv-start-actions">
-                    <button type="button" class="conv-start-btn" @onclick="() => OnOpenProfile.InvokeAsync(otherDm.Nik)">
+                    <button type="button" class="conv-start-btn" @onclick="() => OnOpenProfile.InvokeAsync(otherDm.UserId)">
                         <i data-lucide="user"></i> View Profile
                     </button>
                 </div>
@@ -83,7 +83,7 @@ else if (Room is not null && RoomError == ChatLoadError.None)
 
     <ChatMessageRow @key="msg.Id"
                     Message="msg"
-                    CurrentUserNik="@CurrentUserNik"
+                    CurrentUserId="@CurrentUserId"
                     RoomType="@roomType"
                     IsGrouped="isGrouped"
                     ContinuesNext="continuesNext"

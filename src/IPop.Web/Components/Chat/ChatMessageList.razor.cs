@@ -12,7 +12,7 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public Guid? RoomId { get; set; }
     [Parameter] public ChatRoomDto? Room { get; set; }
     [Parameter] public IReadOnlyList<MessageDto> Messages { get; set; } = Array.Empty<MessageDto>();
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public ChatLoadError RoomError { get; set; }
     [Parameter] public ChatLoadError OlderError { get; set; }
     [Parameter] public bool IsLoadingMessages { get; set; }
@@ -52,7 +52,7 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public EventCallback<(Guid, string)> OnQuickReact { get; set; }
     [Parameter] public EventCallback<Guid> OnStartReply { get; set; }
     [Parameter] public EventCallback<Guid> OnPin { get; set; }
-    [Parameter] public EventCallback<string> OnOpenProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnOpenProfile { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenThread { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenForward { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenReply { get; set; }

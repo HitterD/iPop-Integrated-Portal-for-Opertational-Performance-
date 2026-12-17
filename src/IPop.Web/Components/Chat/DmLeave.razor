@@ -3,7 +3,7 @@
 @* DM partner on leave (mockup 3C): the soft pill next to the header name, or the quiet strip at the end of the thread.
    One component, so Chat.razor takes a single line for each. Nothing renders unless the open room is a DM whose partner is "leave". *@
 @{
-    var other = Room is { Type: "dm" } ? Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik) : null;
+    var other = Room is { Type: "dm" } ? Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId) : null;
 }
 @if (other is not null && LeaveLabel.Is(other.PresenceStatus))
 {
@@ -21,7 +21,7 @@
 
 @code {
     [Parameter] public ChatRoomDto? Room { get; set; }
-    [Parameter] public string? CurrentUserNik { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
     /// True = the strip in the thread; false = the header pill.
     [Parameter] public bool Strip { get; set; }
 }

@@ -32,14 +32,14 @@ public class LivePresenceTests
     }
 
     private static RoomListDto Dm(string nik, string status) => new(Guid.NewGuid(), "dm", null, nik, $"User {nik}",
-        null, null, 0, false, false, false, status, false, false, null);
+        null, null, 0, false, false, false, status, false, false, null, RecipientUserId: ChatTestIds.Of(nik));
 
     [Fact]
     public void Presence_push_patches_only_the_matching_dm()
     {
-        var rooms = new List<RoomListDto> { Dm("A", "off"), Dm("B", "off"), Dm("C", "on") with { Type = "group", RecipientNik = "A" } };
+        var rooms = new List<RoomListDto> { Dm("A", "off"), Dm("B", "off"), Dm("C", "on") with { Type = "group", RecipientNik = "A", RecipientUserId = ChatTestIds.Of("A") } };
 
-        var patched = ChatState.PatchRoomPresence(rooms, "a", "on");
+        var patched = ChatState.PatchRoomPresence(rooms, ChatTestIds.Of("A"), "on");
 
         Assert.Equal("on", patched[0].PresenceStatus);
         Assert.Equal("off", patched[1].PresenceStatus);
@@ -51,7 +51,7 @@ public class LivePresenceTests
     public void Presence_push_for_unknown_nik_returns_same_list()
     {
         var rooms = new List<RoomListDto> { Dm("A", "off") };
-        Assert.Same(rooms, ChatState.PatchRoomPresence(rooms, "Z", "on"));
+        Assert.Same(rooms, ChatState.PatchRoomPresence(rooms, ChatTestIds.Of("Z"), "on"));
     }
 
     [Fact]
@@ -59,20 +59,20 @@ public class LivePresenceTests
     {
         var room = new ChatRoomDto(Guid.NewGuid(), "group", "G", null, 3, 1,
             [
-                new MemberDto(Guid.NewGuid(), "A", "A", "owner", "on"),
-                new MemberDto(Guid.NewGuid(), "B", "B", "member", "off"),
-                new MemberDto(Guid.NewGuid(), "C", "C", "member", "away"),
+                new MemberDto(ChatTestIds.Of("A"), "A", "A", "owner", "on"),
+                new MemberDto(ChatTestIds.Of("B"), "B", "B", "member", "off"),
+                new MemberDto(ChatTestIds.Of("C"), "C", "C", "member", "away"),
             ], "owner", []);
 
-        var up = ChatState.PatchMemberPresence(room, "B", "on");
+        var up = ChatState.PatchMemberPresence(room, ChatTestIds.Of("B"), "on");
         Assert.Equal("on", up.Members[1].PresenceStatus);
         Assert.Equal(2, up.OnlineCount);
 
         // away/busy do not count as online (server rule: status == "on").
-        var away = ChatState.PatchMemberPresence(up, "A", "away");
+        var away = ChatState.PatchMemberPresence(up, ChatTestIds.Of("A"), "away");
         Assert.Equal(1, away.OnlineCount);
 
-        Assert.Same(away, ChatState.PatchMemberPresence(away, "A", "away"));
+        Assert.Same(away, ChatState.PatchMemberPresence(away, ChatTestIds.Of("A"), "away"));
     }
 
     [Fact]

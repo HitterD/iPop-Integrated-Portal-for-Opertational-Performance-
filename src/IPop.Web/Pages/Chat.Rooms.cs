@@ -288,7 +288,7 @@ public partial class Chat
             dmUserBlocked = false;
             if (ChatSvc.ActiveRoom?.Type == "dm")
             {
-                var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                var other = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                 if (other is not null)
                 {
                     var blocked = await Auth.GetAsync<List<Guid>>("/api/chat/blocked-users");
@@ -382,9 +382,10 @@ public partial class Chat
     private double? anchorFromBottom;
     private int anchorBaseCount;
 
-    private async Task OpenDmByNik(string nik)
+    /// key: a user id (current links) or, for an old link, a NIK.
+    private async Task OpenDmWith(string key)
     {
-        var user = await LookupUserAsync(nik);
+        var user = await LookupUserAsync(key);
         if (user is not null)
             await CreateDmWith(user);
     }
@@ -395,11 +396,12 @@ public partial class Chat
     {
         StartNewGroup();
         var found = new List<NewChatPerson>();
-        var niks = PLinks.Niks(QueryValue("members"));
-        foreach (var nik in niks)
+        // Ids first; a NIK from an old link still resolves.
+        foreach (var key in PLinks.Niks(QueryValue("members")))
         {
-            if (nik == GetCurrentUserNik()) continue;
-            var user = await LookupUserAsync(nik);
+            if (Guid.TryParse(key, out var keyId) && keyId == GetCurrentUserId()) continue;
+            if (key.Equals(Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase)) continue;
+            var user = await LookupUserAsync(key);
             if (user is not null && newChatPreselected.All(m => m.Id != user.Id))
                 found.Add(new NewChatPerson(user.Id, user.Nik, user.Name, user.Email, null, null, "off", user.PhotoId, user.AvatarColor));
         }
@@ -409,14 +411,13 @@ public partial class Chat
     }
 
     /// Exact lookup (search no longer matches NIKs for non-admins).
-    private async Task<UserSearchResult?> LookupUserAsync(string nik)
+    private async Task<UserSearchResult?> LookupUserAsync(string key)
     {
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}");
             if (d?.UserId is not { } id) return null;
-            d = IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, nik);   // the server leaves Nik empty for non-admins; the caller asked by it, so it keeps it
-            return new UserSearchResult(id, d.Nik, d.Name, d.Email, d.PhotoPath, d.AvatarColor);
+            return new UserSearchResult(id, d.Nik ?? "", d.Name, d.Email, d.PhotoPath, d.AvatarColor);
         }
         catch { return null; }
     }

@@ -82,7 +82,7 @@ public class ChatRunsFixtureTests
         // What the server sends: Department to everyone; Position only to an Admin viewer (admin fixture). Dimas has neither, so his runs
         // carry no line and no empty space. Hendra's Department is long on purpose (one line, ellipsis).
         MemberDto M(string nik, string name, string role, string? position = null, string? department = null) => new(
-            new Guid(int.Parse(nik[1..]) + 100, 0, 0, new byte[8]), nik, name, role, "on", null, admin ? position : null, department);
+            ChatTestIds.Of(nik), nik, name, role, "on", null, admin ? position : null, department);
         var room = new ChatRoomDto(new Guid(900, 0, 0, new byte[8]), roomType, roomType == "group" ? "Line 2 Daily" : null, null, 4, 2,
             [M("U0", "Me", "member", "Operator", "Production"), M("U1", "Rina Kartika", "member", "Supervisor", "Production"), M("U2", "Dimas Prasetyo", "member"),
              M("U3", "Hendra Wijaya", "owner", "Asst. Manager 1", "ICT")], "member", []);
@@ -92,7 +92,7 @@ public class ChatRunsFixtureTests
         var photo2 = new AttachmentDto(new Guid(802, 0, 0, new byte[8]), "layout.jpg", 2048, "image/jpeg", "/thumb/2.jpg");
         var seq = 0;
         MessageDto Msg(string nik, string name, DateTime at, string text, string type = "text", AttachmentDto? a = null, ReplyPreviewDto? rp = null) => new(
-            new Guid(++seq, 0, 0, new byte[8]), room.Id, Guid.NewGuid(), name, nik, type, text, at, null, false, null,
+            new Guid(++seq, 0, 0, new byte[8]), room.Id, ChatTestIds.Of(nik), name, nik, type, text, at, null, false, null,
             rp is null ? null : new Guid(700, 0, 0, new byte[8]), rp, null, 0, null, a is null ? [] : [a], [], [], false, new Guid(1000 + seq, 0, 0, new byte[8]));
         // Ids 1..17 in order; tests/chat-message-runs.browser.cjs names each one's expected head and why.
         var msgs = new List<MessageDto>
@@ -123,7 +123,7 @@ public class ChatRunsFixtureTests
                 Msg("U3", "Hendra Wijaya", At(1, 16, 7), "Thanks, keep me posted."),
             ];
         var cut = ctx.Render<ChatMessageList>(p => p
-            .Add(c => c.RoomId, room.Id).Add(c => c.Room, room).Add(c => c.Messages, msgs).Add(c => c.CurrentUserNik, "U0")
+            .Add(c => c.RoomId, room.Id).Add(c => c.Room, room).Add(c => c.Messages, msgs).Add(c => c.CurrentUserId, ChatTestIds.Of("U0"))
             .Add(c => c.ExpandedThreadId, withThread ? msgs[0].Id : null)
             .Add(c => c.FormatDateSep, dt => dt.ToLocalTime().Day == 1 ? "Yesterday" : "Today"));
         if (withThread) cut.WaitForAssertion(() => Assert.Contains("thread-reply", cut.Markup), TimeSpan.FromSeconds(5));
@@ -157,7 +157,7 @@ public class ChatRunsFixtureTests
                     .Add(c => c.JobLine, ChatJobLine.Of(m)));
                 html.Append($"<div data-case=\"dm-{who}-{m.Nik}\">{line.Markup}</div>");
             }
-            var rows = string.Concat(members.Select(m => ctx.Render<MemberRow>(p => p.Add(c => c.Member, m).Add(c => c.CurrentUserNik, "U1").Add(c => c.CurrentUserRole, "member")).Markup));
+            var rows = string.Concat(members.Select(m => ctx.Render<MemberRow>(p => p.Add(c => c.Member, m).Add(c => c.CurrentUserId, ChatTestIds.Of("U1")).Add(c => c.CurrentUserRole, "member")).Markup));
             html.Append($"<div data-case=\"members-{who}\">{rows}</div>");
         }
         return Normalize(html.ToString());

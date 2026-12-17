@@ -201,7 +201,6 @@ public partial class Chat
     private async Task<List<GlobalDrawerCard>> LoadGlobalMentionsAsync()
     {
         await ChatSvc.LoadRoomsAsync();
-        var myNik = Auth.Me?.Nik;
         try
         {
             var page = await Auth.GetAsync<PagedResult<MessageDto>>("/api/chat/mentions/unread?page=1&pageSize=50");
@@ -224,7 +223,7 @@ public partial class Chat
                     var page = await Auth.GetAsync<PagedResult<MessageDto>>($"/api/chat/rooms/{r.Id}/messages?page=1&pageSize=50");
                     return (page?.Items ?? (IReadOnlyList<MessageDto>)[])
                         .Where(m => !m.IsDeleted && m.Type != "system" &&
-                                    (m.MentionsAll || (myNik != null && m.MentionedNiks.Contains(myNik, StringComparer.OrdinalIgnoreCase))))
+                                    ChatIdentity.MentionsMe(m, Auth.Me))
                         .Select(m => Card(m.RoomId, m.Id, m.SenderName, m.Content, m.CreatedAt, null));
                 }
                 catch
@@ -263,13 +262,13 @@ public partial class Chat
         var r = ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms).FirstOrDefault(x => x.Id == roomId);
         if (r is null) return "Conversation";
         return r.Type == "dm"
-            ? (r.RecipientName ?? r.RecipientNik ?? "Direct message")
+            ? (r.RecipientName ?? "Direct message")
             : (r.Name ?? "Group");
     }
 
     private static string Snippet(string content)
     {
-        var text = content.StartsWith("[forwarded]") ? content["[forwarded]".Length..].TrimStart() : content;
+        var text = content.StartsWith("[forwarded]", StringComparison.Ordinal) ? content["[forwarded]".Length..].TrimStart() : content;
         return text.Length <= 160 ? text : text[..160] + "…";
     }
 

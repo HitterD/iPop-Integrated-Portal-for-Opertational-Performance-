@@ -84,7 +84,7 @@
                                     <div class="notif-row-t">
                                         @msg.SenderName
                                         <span class="tag" style="background:var(--accent-soft);color:var(--accent-ink)">@RoomLabel(msg.RoomId)</span>
-                                        @if (msg.Content?.StartsWith("[forwarded]") == true)
+                                        @if (msg.Content?.StartsWith("[forwarded]", StringComparison.Ordinal) == true)
                                         {
                                             <span class="tag" style="background:var(--tray);color:var(--ink-2)"><i data-lucide="forward" style="width:10px;height:10px"></i> Forwarded</span>
                                         }
@@ -168,7 +168,7 @@
     {
         roomNames = ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms)
             .ToDictionary(r => r.Id, r => r.Type == "dm"
-                ? (r.RecipientName ?? r.RecipientNik ?? "Direct message")
+                ? (r.RecipientName ?? "Direct message")
                 : (r.Name ?? "Group"));
     }
 
@@ -249,7 +249,7 @@
     private static string Snippet(string? content)
     {
         if (string.IsNullOrWhiteSpace(content)) return "(attachment)";
-        var text = content.StartsWith("[forwarded]") ? content["[forwarded]".Length..].TrimStart() : content;
+        var text = content.StartsWith("[forwarded]", StringComparison.Ordinal) ? content["[forwarded]".Length..].TrimStart() : content;
         return text.Length <= 160 ? text : text[..160] + "…";
     }
 

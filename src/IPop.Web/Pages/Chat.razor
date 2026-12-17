@@ -352,9 +352,9 @@
                 </button>
                 @if (ChatSvc.ActiveRoom.Type == "dm")
                 {
-                    var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-                    var hasPhoto = IPop.Web.Models.AvatarPhotos.Url(dmMember?.Nik) is not null;
-                    <button type="button" class="header-avatar-btn person-av @(hasPhoto ? "avatar-viewable" : "")" style="background:@GetActiveRoomColor()" title="@(hasPhoto ? "View photo" : "View profile")" aria-label="@(hasPhoto ? "View photo" : "View profile")" @onclick="() => OpenHeaderAvatar(dmMember?.Nik, dmMember?.Name)">
+                    var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+                    var hasPhoto = IPop.Web.Models.AvatarPhotos.Url(dmMember?.UserId) is not null;
+                    <button type="button" class="header-avatar-btn person-av @(hasPhoto ? "avatar-viewable" : "")" style="background:@GetActiveRoomColor()" title="@(hasPhoto ? "View photo" : "View profile")" aria-label="@(hasPhoto ? "View photo" : "View profile")" @onclick="() => OpenHeaderAvatar(dmMember?.UserId, dmMember?.Name)">
                         @GetActiveRoomInitials()
                     </button>
                 }
@@ -374,12 +374,12 @@
                         {
                             <span class="mute-chip" title="Notifications muted"><i data-lucide="bell-off"></i></span>
                         }
-                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserNik="@GetCurrentUserNik()" />
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserId="@GetCurrentUserId()" />
                     </div>
                     <div class="header-status-line">
                         @if (ChatSvc.ActiveRoom.Type == "dm")
                         {
-                            var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                            var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                             if (dmMember is not null)
                             {
                                 <DmStatusLine Status="@dmMember.PresenceStatus" Presence="@PresenceLabel(dmMember.PresenceStatus, dmMember.LastSeenAt, dmMember.BackOn)" JobLine="@DmHeaderJobLine(dmMember)" />
@@ -387,7 +387,7 @@
                         }
                         else
                         {
-                            <span class="status-txt">@ChatSvc.ActiveRoom.MemberCount members · @ChatSvc.ActiveRoom.OnlineCount online · @string.Join(", ", ChatSvc.ActiveRoom.Members.Take(3).Select(m => m.Nik == GetCurrentUserNik() ? "You" : IPop.Application.PersonName.Short(m.Name)))</span>
+                            <span class="status-txt">@ChatSvc.ActiveRoom.MemberCount members · @ChatSvc.ActiveRoom.OnlineCount online · @string.Join(", ", ChatSvc.ActiveRoom.Members.Take(3).Select(m => m.UserId == GetCurrentUserId() ? "You" : IPop.Application.PersonName.Short(m.Name)))</span>
                         }
                     </div>
                 </div>
@@ -403,10 +403,10 @@
                     </button>
                     @if (ChatSvc.ActiveRoom.Type == "dm")
                     {
-                        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                         if (dmMember is not null)
                         {
-                            <button type="button" class="header-icon-btn" title="Call" aria-label="Start call" @onclick="() => StartCallWith(dmMember.Nik)">
+                            <button type="button" class="header-icon-btn" title="Call" aria-label="Start call" @onclick="() => StartCallWith(dmMember.UserId)">
                                 <i data-lucide="phone"></i>
                             </button>
                         }
@@ -537,7 +537,7 @@
                                          RoomId="ChatSvc.ActiveRoomId"
                                          Room="ChatSvc.ActiveRoom"
                                          Messages="ChatSvc.ActiveMessages"
-                                         CurrentUserNik="@GetCurrentUserNik()"
+                                         CurrentUserId="@GetCurrentUserId()"
                                          RoomError="ChatSvc.RoomError"
                                          OlderError="ChatSvc.OlderError"
                                          IsLoadingMessages="ChatSvc.IsLoadingMessages"
@@ -593,7 +593,7 @@
                                 </div>
                             </EditTemplate>
                         </ChatMessageList>
-                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserNik="@GetCurrentUserNik()" Strip="true" />
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserId="@GetCurrentUserId()" Strip="true" />
                     </div>
 
                     <JumpToLatestButton @ref="jumpButton" Away="showJumpToLatest" NewCount="newBelowCount" OnJump="JumpToLatest" />
@@ -676,7 +676,7 @@
                                           IsOpen="mentionPopupOpen"
                                           Query="@mentionFilter"
                                           Candidates="@mentionSuggestions"
-                                          CurrentUserNik="@GetCurrentUserNik()"
+                                          CurrentUserId="@GetCurrentUserId()"
                                           ShowAll="mentionShowAll"
                                           AllCount="MentionAllCount"
                                           AllOff="MentionAllOff"
@@ -818,7 +818,7 @@
                             @if (composerOverlayOpen && mentionPopupOpen && activeMention is not null)
                             {
                                 <MentionPopup @ref="mentionPopupRef" IsOpen="mentionPopupOpen" Query="@mentionFilter"
-                                    Candidates="@mentionSuggestions" CurrentUserNik="@GetCurrentUserNik()"
+                                    Candidates="@mentionSuggestions" CurrentUserId="@GetCurrentUserId()"
                                     ShowAll="mentionShowAll" AllCount="MentionAllCount" AllOff="MentionAllOff"
                                     AllQuota="mentionAllQuota" OnPick="HandleMentionPick" />
                             }
@@ -859,9 +859,9 @@
                                     @if (profilePerson is not null)
                                     {
                                         <ContactCard Person="profilePerson"
-                                                     OnMessage="() => MessagePerson(profilePerson?.Nik)"
-                                                     OnMail="() => MailPerson(profilePerson?.Nik)"
-                                                     OnCall="() => StartCallWith(profilePerson?.Nik)" />
+                                                     OnMessage="() => MessagePerson(profilePerson?.UserId)"
+                                                     OnMail="() => MailPerson(profilePerson?.UserId)"
+                                                     OnCall="() => StartCallWith(profilePerson?.UserId)" />
                                     }
                                     else
                                     {
@@ -892,7 +892,7 @@
                                                         {
                                                             var u = user;
                                                             <div class="add-user-item" @onclick="() => AddMemberToGroup(u)">
-                                                                <PersonAvatar Nik="@u.Nik" Photo="@AvatarPhotos.ById(u.PhotoId)" Color="@u.AvatarColor" Name="@u.Name" Size="26" Class="avatar avatar-26" Decorative="true" />
+                                                                <PersonAvatar UserId="@u.Id" Photo="@AvatarPhotos.ById(u.PhotoId)" Color="@u.AvatarColor" Name="@u.Name" Size="26" Class="avatar avatar-26" Decorative="true" />
                                                                 <span class="name">@u.Name</span>
                                                                 <i data-lucide="plus" class="plus-icon"></i>
                                                             </div>
@@ -907,8 +907,7 @@
                                         @{
                                             var members = ChatSvc.ActiveRoom.Members
                                                 .Where(m => string.IsNullOrWhiteSpace(memberFilter) ||
-                                                            m.Name.Contains(memberFilter, StringComparison.OrdinalIgnoreCase) ||
-                                                            m.Nik.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
+                                                            m.Name.Contains(memberFilter, StringComparison.OrdinalIgnoreCase))
                                                 .OrderBy(m => RoleRank(m.Role)).ThenBy(m => m.Name)
                                                 .ToList();
                                         }
@@ -916,7 +915,7 @@
                                         {
                                             var member = m;
                                             <MemberRow Member="member"
-                                                       CurrentUserNik="@GetCurrentUserNik()"
+                                                       CurrentUserId="@GetCurrentUserId()"
                                                        CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")"
                                                        ShowActions="@(ChatSvc.ActiveRoom?.Type == "group")"
                                                        OnRemove="RemoveGroupMember"
@@ -1071,7 +1070,7 @@
                             else if (Phone.IsPhone)
                             {
                                 @* Phone (Wave 2, CH1): one grouped list; desktop keeps the column below. *@
-                                var infoDm = ChatSvc.ActiveRoom.Type == "dm" ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik()) : null;
+                                var infoDm = ChatSvc.ActiveRoom.Type == "dm" ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId()) : null;
                                 <IPop.Web.Components.Phone.Chat.ChatInfoPhone Room="ChatSvc.ActiveRoom" Title="@GetActiveRoomName()"
                                     Subtitle="@InfoSubtitle(infoDm)" LeaveStatus="@infoDm?.PresenceStatus" LeaveBackOn="@infoDm?.BackOn"
                                     PinnedCount="pinnedMessages.Count" Muted="IsActiveRoomMuted" MeetingHref="@MeetingFromRoom()"
@@ -1113,14 +1112,14 @@
                                     <!-- Hero: a DM shows the shared contact card; a group keeps the room hero -->
                                     @if (ChatSvc.ActiveRoom.Type == "dm")
                                     {
-                                        var cardOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                                        var cardOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                                         var cardPerson = DmCardPerson(cardOther);
                                         @if (cardPerson is not null)
                                         {
                                             <ContactCard Person="cardPerson"
-                                                         OnMessage="() => MessagePerson(cardPerson.Nik)"
-                                                         OnMail="() => MailPerson(cardPerson.Nik)"
-                                                         OnCall="() => StartCallWith(cardPerson.Nik)" />
+                                                         OnMessage="() => MessagePerson(cardPerson.UserId)"
+                                                         OnMail="() => MailPerson(cardPerson.UserId)"
+                                                         OnCall="() => StartCallWith(cardPerson.UserId)" />
                                         }
                                     }
                                     else
@@ -1141,7 +1140,7 @@
                                             <div class="panel-hero-meta">
                                                 @if (ChatSvc.ActiveRoom.Type == "dm")
                                                 {
-                                                    var dmOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                                                    var dmOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
                                                     @if (IPop.Web.Models.LeaveLabel.Is(dmOther?.PresenceStatus))
                                                     {
                                                         <LeavePill Status="@dmOther?.PresenceStatus" BackOn="@dmOther?.BackOn" />
@@ -1208,7 +1207,7 @@
                                                     {
                                                         var member = m;
                                                         <MemberRow Member="member"
-                                                                   CurrentUserNik="@GetCurrentUserNik()"
+                                                                   CurrentUserId="@GetCurrentUserId()"
                                                                    CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")"
                                                                    ShowActions="false"
                                                                    OnProfile="OpenUserProfile" />
@@ -1306,9 +1305,9 @@
                                         <!-- Plan: calendar + meeting (moved out of the header) -->
                                         <div class="inset-group">
                                             <div class="inset-box">
-                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik()) is { } calPeer)
+                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId()) is { } calPeer)
                                                 {
-                                                    <a class="inset-action-row" href="@PLinks.Calendar(calPeer.Nik)">
+                                                    <a class="inset-action-row" href="@PLinks.Calendar(calPeer.UserId)">
                                                         <div class="inset-action-left"><i data-lucide="calendar-search"></i><span>View calendar</span></div>
                                                         <i data-lucide="chevron-right" class="inset-action-chev"></i>
                                                     </a>
@@ -1360,7 +1359,7 @@
                                                 <button type="button" class="inset-action-row" @onclick="ClearRoomHistory">
                                                     <div class="inset-action-left"><i data-lucide="eraser"></i><span>Clear my history</span></div>
                                                 </button>
-                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.Any(m => m.Nik != GetCurrentUserNik()))
+                                                @if (ChatSvc.ActiveRoom?.Type == "dm" && ChatSvc.ActiveRoom.Members.Any(m => m.UserId != GetCurrentUserId()))
                                                 {
                                                     <button type="button" class="inset-action-row" @onclick="ToggleBlockDmUser">
                                                         <div class="inset-action-left"><i data-lucide="user-x"></i><span>@(dmUserBlocked ? "Unblock contact" : "Block contact")</span></div>
@@ -1715,14 +1714,14 @@
 
 @if (phoneInfoMsgId is { } piId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == piId) is { } piMsg)
 {
-    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(piMsg.SenderNik == GetCurrentUserNik())"
+    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(piMsg.SenderId == GetCurrentUserId())"
         IsGroup="@(ChatSvc.ActiveRoom?.Type == "group")" OnClose="() => phoneInfoMsgId = null"
         Preview="@(piMsg.IsDeleted || IsAttachmentPlaceholder(piMsg) ? (piMsg.Attachments.Count > 0 ? "Attachment" : null) : IPop.Application.Chat.Mentions.MentionPlainText.Project(piMsg.Content, 140))" />
 }
 
 @if (phoneActsMsgId is { } paId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == paId) is { } paMsg)
 {
-    var paOwn = paMsg.SenderNik == GetCurrentUserNik();
+    var paOwn = paMsg.SenderId == GetCurrentUserId();
     <IPop.Web.Components.Phone.Chat.MessageActionsSheet Open="true" OnClose="() => phoneActsMsgId = null"
         Preview="@(paMsg.IsDeleted || IsAttachmentPlaceholder(paMsg) ? (paMsg.Attachments.Count > 0 ? "Attachment" : null) : TruncateStr(paMsg.Content, 140))" Own="paOwn"
         Reactions="ReactEmoji" Mine="@(paMsg.Reactions.Where(r => r.CurrentUserReacted).Select(r => r.Emoji).ToList())"

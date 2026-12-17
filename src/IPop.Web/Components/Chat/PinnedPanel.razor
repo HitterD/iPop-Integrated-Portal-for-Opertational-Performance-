@@ -154,7 +154,7 @@
                 try
                 {
                     var pins = await Auth.GetAsync<List<PinnedMessageDto>>($"/api/chat/rooms/{r.Id}/pins");
-                    var label = r.Type == "dm" ? (r.RecipientName ?? r.RecipientNik ?? "Direct message") : (r.Name ?? "Group");
+                    var label = r.Type == "dm" ? (r.RecipientName ?? "Direct message") : (r.Name ?? "Group");
                     return (pins ?? []).Select(p => new PinnedCard(r.Id, p.MessageId, p.SenderName, p.Content, p.PinnedAt, label));
                 }
                 catch { return Enumerable.Empty<PinnedCard>(); }
@@ -210,7 +210,7 @@
     private static string Snippet(string? content)
     {
         if (string.IsNullOrWhiteSpace(content)) return "(attachment)";
-        var text = content.StartsWith("[forwarded]") ? content["[forwarded]".Length..].TrimStart() : content;
+        var text = content.StartsWith("[forwarded]", StringComparison.Ordinal) ? content["[forwarded]".Length..].TrimStart() : content;
         return text.Length <= 160 ? text : text[..160] + "…";
     }
 }
