@@ -18,12 +18,15 @@ public record WebRtcSignalDto(Guid CallId, string Type, string Payload, string? 
 /// A participant in a call (with name resolved for the UI).
 /// JoinedAt: when they joined — or, while "invited", when their ring started (per-invitee timeout).
 /// InvitedById: who added them to a running call ("Add person"); null for the original invitees.
+/// Nik: office rule, admin-only. A non-admin gets only their OWN NIK (older clients find themselves by it),
+/// null for everyone else; clients key people by UserId. PhotoId: the opaque /api/photos/{id} of their picture.
 public record CallParticipantDto(
-    Guid UserId, string Nik, string Name, string Status,
+    Guid UserId, string? Nik, string Name, string Status,
     bool IsMuted, bool IsScreenSharing, DateTime? LeftAt,
-    DateTime? JoinedAt = null, Guid? InvitedById = null);
+    DateTime? JoinedAt = null, Guid? InvitedById = null, string? PhotoId = null);
 
-/// "Add person": invite a directory user (by NIK) into a running call.
+/// "Add person": invite a directory user into a running call. Nik carries the user id (current clients)
+/// or, for older clients, a NIK; the service resolves either.
 public record InviteToCallRequest(string Nik);
 
 /// Room state returned by invite/accept/decline/leave + hub broadcasts.
@@ -59,13 +62,17 @@ public record CallHistoryDto(
     DateTime StartedAt,
     DateTime EndedAt,
     string PeerName,
+    // Admin-only (office rule): null for everyone else. Clients call back / link by PeerUserId.
     string? PeerNik = null,
-    // Group calls: the chat group (PeerName is then the group name and PeerNik is null).
+    // Group calls: the chat group (PeerName is then the group name and PeerNik/PeerUserId are null).
     Guid? ChatRoomId = null,
     // False only for a missed incoming call the user hasn't seen yet (bold + dot on /calls).
     bool Seen = true,
     // Worst link quality measured during the call ("fair" | "poor"), null when fine or unknown.
-    string? Quality = null);
+    string? Quality = null,
+    // 1:1 calls: the other person's user id (call back, chat, profile) and opaque photo id; null for group/ad-hoc.
+    Guid? PeerUserId = null,
+    string? PeerPhotoId = null);
 
 public record CallHistoryPage(IReadOnlyList<CallHistoryDto> Items, int Total, int Page, int PageSize);
 

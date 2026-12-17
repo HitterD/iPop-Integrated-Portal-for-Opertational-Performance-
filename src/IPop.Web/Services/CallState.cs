@@ -93,10 +93,27 @@ public partial class CallState : IAsyncDisposable
     public string? LastError { get; private set; }
 
     public CallParticipantDto? ActiveMe =>
-        Current?.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        Current?.Participants.FirstOrDefault(IsMe);
 
     public CallParticipantDto? RemotePeer =>
-        Current?.Participants.FirstOrDefault(p => p.Nik != _auth.Me?.Nik);
+        Current?.Participants.FirstOrDefault(p => !IsMe(p));
+
+    /// Is this participant me? By user id: a NIK is admin-only, so the server sends other people's as null.
+    /// The NIK is only the fallback for rows without an id (a scheduled meeting whose LiveKit identity is a NIK).
+    public bool IsMe(CallParticipantDto p)
+    {
+        if (_auth.Me is not { } me) return false;
+        if (p.UserId != Guid.Empty && me.UserId is { } myId) return p.UserId == myId;
+        return !string.IsNullOrEmpty(p.Nik) && p.Nik == me.Nik;
+    }
+
+    /// The key of a participant in <see cref="GroupMedia"/>: the LiveKit identity, which is the user id
+    /// (a NIK only for a scheduled meeting row that has no user id).
+    public static string MediaKey(CallParticipantDto p) => p.UserId != Guid.Empty ? p.UserId.ToString() : p.Nik ?? "";
+
+    /// Absolute URL of an opaque photo id (/api/photos/{id}); null = no photo, the avatar shows initials.
+    public string? PhotoUrl(string? photoId) =>
+        string.IsNullOrEmpty(photoId) ? null : new Uri(_http.BaseAddress ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
 
     public bool IsIncomingRing =>
         (Current?.Status == CallStatus.Ringing || (IsGroup && Current?.Status == CallStatus.Active))
@@ -335,7 +352,7 @@ public partial class CallState : IAsyncDisposable
     {
         if (Current is null || Current.Id == room.Id) return false;
         if (!(HasLiveCall && (IsActiveCall || IsOutgoingRing || IsInGroupCall || IsMeeting))) return false;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        var mine = room.Participants.FirstOrDefault(IsMe);
         return mine?.Status == CallParticipantStatus.Invited;
     }
 
@@ -371,7 +388,7 @@ public partial class CallState : IAsyncDisposable
         {
             // Another device of mine owns this call; only a fresh ring for me is news here.
             if (_elsewhereCallId == room.Id
-                && room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.Status != CallParticipantStatus.Invited)
+                && room.Participants.FirstOrDefault(IsMe)?.Status != CallParticipantStatus.Invited)
                 return;
             await HandleGroupRoomAsync(room);
             return;
@@ -385,7 +402,7 @@ public partial class CallState : IAsyncDisposable
             return;
 
         if (_elsewhereCallId == room.Id) return;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        var mine = room.Participants.FirstOrDefault(IsMe);
         bool mineIsCaller = mine is not null && room.CreatorId == mine.UserId;
         if (_ownedCallId != room.Id)
         {
@@ -543,7 +560,7 @@ public partial class CallState : IAsyncDisposable
         }
         _ownedCallId = room.Id;
         _elsewhereCallId = null;
-        var wasMuted = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted == true;
+        var wasMuted = room.Participants.FirstOrDefault(IsMe)?.IsMuted == true;
         // Only the hub blipped (same tab, audio still flowing peer to peer): keep the media as it is.
         try
         {

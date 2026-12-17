@@ -137,7 +137,11 @@ public sealed partial class CallService
         if (room.Kind == CallKind.User && room.Status != CallStatus.Active)
             return Fail(CallErrors.InvalidSignal, "Wait until the call is answered to add someone.");
 
-        var target = await db.Users.FirstOrDefaultAsync(u => u.Nik == nik.Trim() && u.IsActive, ct);
+        // Current clients send the user id (NIK is admin-only); older ones still send a NIK.
+        var key = nik.Trim();
+        var target = Guid.TryParse(key, out var targetId)
+            ? await db.Users.FirstOrDefaultAsync(u => u.Id == targetId && u.IsActive, ct)
+            : await db.Users.FirstOrDefaultAsync(u => u.Nik == key && u.IsActive, ct);
         if (target is null) return Fail(CallErrors.PeerNotFound, "That person was not found or is inactive.");
 
         var now = DateTime.UtcNow;

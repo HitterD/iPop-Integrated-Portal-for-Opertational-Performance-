@@ -122,7 +122,7 @@
                         @foreach (var h in g)
                         {
                             <div class="calls-history-row @(detailCall?.CallId == h.CallId ? "selected" : "") @(h.Seen ? "" : "unseen")" role="button" tabindex="0" @onclick="() => OpenCall(h)" @onkeydown="e => SelectCallOnKey(e, h)">
-                                <PersonAvatar Nik="@h.PeerNik" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
+                                <PersonAvatar Nik="@h.PeerNik" Photo="@PeerPhoto(h)" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
                                 <span class="calls-history-info">
                                     <strong class="@(h.Result == "missed" ? "missed" : "")">@h.PeerName</strong>
                                     <small class="calls-result @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</small>
@@ -133,10 +133,10 @@
                                 }
                                 <time>@h.StartedAt.ToLocalTime().ToString("HH:mm")</time>
                                 <span class="calls-row-actions">
-                                    <button type="button" title="Call @h.PeerName" aria-label="Call @h.PeerName" disabled="@(string.IsNullOrWhiteSpace(h.PeerNik))" @onclick="() => CallAgain(h.PeerNik!)" @onclick:stopPropagation="true"><i data-lucide="phone"></i></button>
-                                    @if (!string.IsNullOrWhiteSpace(h.PeerNik))
+                                    <button type="button" title="Call @h.PeerName" aria-label="Call @h.PeerName" disabled="@(PeerKey(h) is null)" @onclick="() => CallAgain(PeerKey(h)!)" @onclick:stopPropagation="true"><i data-lucide="phone"></i></button>
+                                    @if (PeerKey(h) is { } rowKey)
                                     {
-                                        <a href="@ChatHref(h.PeerNik)" title="Message @h.PeerName" aria-label="Message @h.PeerName" @onclick:stopPropagation="true"><i data-lucide="message-circle"></i></a>
+                                        <a href="@ChatHref(rowKey)" title="Message @h.PeerName" aria-label="Message @h.PeerName" @onclick:stopPropagation="true"><i data-lucide="message-circle"></i></a>
                                     }
                                 </span>
                             </div>
@@ -175,20 +175,22 @@
         else if (detailCall is { } h)
         {
             <div class="calls-detail-hero">
-                <PersonAvatar Nik="@h.PeerNik" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="true" />
+                @* The full-size viewer looks photos up by NIK, which only an admin gets: everyone else sees the avatar, not the viewer. *@
+                <PersonAvatar Nik="@h.PeerNik" Photo="@PeerPhoto(h)" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="@(h.PeerNik is not null)" />
                 <h2>@h.PeerName</h2>
                 <p><span class="calls-result-chip @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</span></p>
                 <p>@h.StartedAt.ToLocalTime().ToString("dddd, MMM d, yyyy · HH:mm", System.Globalization.CultureInfo.InvariantCulture)</p>
             </div>
             <div class="calls-detail-actions call-actions">
-                <button type="button" disabled="@(string.IsNullOrWhiteSpace(h.PeerNik) || CallSvc.HasLiveCall)" @onclick="() => CallAgain(h.PeerNik!)"><i data-lucide="phone"></i>Call</button>
-                @if (!string.IsNullOrWhiteSpace(h.PeerNik))
+                <button type="button" disabled="@(PeerKey(h) is null || CallSvc.HasLiveCall)" @onclick="() => CallAgain(PeerKey(h)!)"><i data-lucide="phone"></i>Call</button>
+                @if (PeerKey(h) is { } detailKey)
                 {
-                    <a href="@ChatHref(h.PeerNik)"><i data-lucide="message-circle"></i>Chat</a>
-                    <a href="@PLinks.Profile(h.PeerNik)"><i data-lucide="contact-round"></i>Profile</a>
+                    <a href="@ChatHref(detailKey)"><i data-lucide="message-circle"></i>Chat</a>
+                    <a href="@PLinks.Profile(detailKey)"><i data-lucide="contact-round"></i>Profile</a>
                 }
             </div>
-            var withPeer = historyRows.Where(x => !string.IsNullOrWhiteSpace(h.PeerNik) && x.PeerNik == h.PeerNik).ToList();
+            var peerKey = PeerKey(h);
+            var withPeer = historyRows.Where(x => peerKey is not null && PeerKey(x) == peerKey).ToList();
             var talked = withPeer.Where(x => x.Result == "completed").Sum(x => x.DurationSeconds);
             <div class="calls-detail-stats">
                 <div><strong>@withPeer.Count</strong><span>Calls</span></div>
@@ -196,8 +198,8 @@
                 <div><strong>@withPeer.Count(x => x.Result == "missed")</strong><span>Missed</span></div>
                 <div><strong>@FormatSeconds(talked)</strong><span>Talk time</span></div>
             </div>
-            <div class="calls-detail-block calls-contact-history"><strong>CALL HISTORY</strong><span>@historyRows.Count(x => x.PeerNik == h.PeerNik && !string.IsNullOrWhiteSpace(h.PeerNik)) calls</span>
-                @foreach (var entry in historyRows.Where(x => x.PeerNik == h.PeerNik && !string.IsNullOrWhiteSpace(h.PeerNik)).Take(5))
+            <div class="calls-detail-block calls-contact-history"><strong>CALL HISTORY</strong><span>@withPeer.Count calls</span>
+                @foreach (var entry in withPeer.Take(5))
                 {
                     <div class="calls-contact-row @ResultClass(entry)"><i data-lucide="@CallIcon(entry)"></i><span>@HistoryDirection(entry) · @ResultLabel(entry)<small>@entry.StartedAt.ToLocalTime().ToString("MMM d, HH:mm", System.Globalization.CultureInfo.InvariantCulture)</small></span><time>@(entry.Result == "completed" ? DurationLabel(entry) : "—")</time></div>
                 }
@@ -444,7 +446,7 @@
     private async Task CallPeer()
     {
         if (selectedPeer is null) return;
-        var room = await CallSvc.CreateAsync(selectedPeer.Nik);
+        var room = await CallSvc.CreateAsync(selectedPeer.UserId?.ToString() ?? selectedPeer.Nik);
         if (room is null) { Toasts.Show(CallSvc.LastError ?? "Couldn't start the call. Try again.", ToastKind.Error); return; }
         notice = $"Calling {selectedPeer.Name}…";
         StateHasChanged();
@@ -714,11 +716,12 @@
         finally { rsvpBusy = false; }
     }
 
-    private string ChatHref(string nik) => PLinks.Chat(nik);
+    private string ChatHref(string key) => PLinks.Chat(key);
 
-    private async Task CallAgain(string peerNik)
+    /// peerKey: the user id (or, from an older server or link, a NIK); POST /api/calls resolves either.
+    private async Task CallAgain(string peerKey)
     {
-        var room = await CallSvc.CreateAsync(peerNik);
+        var room = await CallSvc.CreateAsync(peerKey);
         if (room is null)
         {
             var msg = !string.IsNullOrWhiteSpace(CallSvc.LastError) ? CallSvc.LastError : "Couldn't start the call.";

@@ -1,0 +1,150 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Bunit;
+using IPop.Application.Calls;
+using IPop.Web.Components.Calls;
+using IPop.Web.Pages;
+using IPop.Web.Services;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace IPop.Tests;
+
+/// The client side of "NIK is admin-only": with the server sending no NIK for other people, Recents still calls back,
+/// opens chat and profile by user id, draws the photo from its opaque id, the call window still finds "me" and the
+/// speaker by user id, and Add person invites by user id.
+[Collection("AvatarPhotos")]
+public class CallsNikPrivacyUiTests
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+    private static readonly Guid Me = Guid.Parse("11111111-1111-4111-8111-111111111111");
+    private static readonly Guid Peer = Guid.Parse("22222222-2222-4222-8222-222222222222");
+    private const string Photo = "3f0c1a52-55e8-4e3c-9d0b-5f1d2b3a4c5d";
+
+    [Fact]
+    public void Recents_calls_back_and_links_chat_and_profile_by_user_id_without_a_NIK()
+    {
+        var api = new Api();
+        api.Json["/api/calls/history"] = new CallHistoryPage(
+            [new CallHistoryDto(Guid.NewGuid(), "incoming", "completed", 42, DateTime.UtcNow.AddMinutes(-9), DateTime.UtcNow.AddMinutes(-8),
+                "Budi Santoso", PeerNik: null, PeerUserId: Peer, PeerPhotoId: Photo)], 1, 1, 50);
+        using var ctx = Context(api, out var calls);
+        string? placed = null;
+        calls.PracticeCall = key => { placed = key; return true; };
+        var links = ctx.Services.GetRequiredService<PeopleLinks>();
+        var cut = ctx.Render<Calls>();
+
+        var row = cut.WaitForElement(".calls-history-row");
+        Assert.Contains($"/api/photos/{Photo}", row.QuerySelector(".calls-history-av")!.GetAttribute("style"));
+        var call = row.QuerySelector(".calls-row-actions button")!;
+        Assert.False(call.HasAttribute("disabled"));
+        call.Click();
+        Assert.Equal(Peer.ToString(), placed);
+        Assert.Equal(Peer.ToString(), links.Nik(Token(row.QuerySelector(".calls-row-actions a")!.GetAttribute("href")!)));
+
+        row.Click();
+        var detail = cut.WaitForElement(".calls-detail-actions");
+        var profile = detail.QuerySelectorAll("a").Single(a => a.TextContent.Contains("Profile"));
+        Assert.Equal(Peer.ToString(), links.Nik(profile.GetAttribute("href")!.Split('/').Last()));
+        Assert.Contains("1 calls", cut.Find(".calls-contact-history").TextContent);
+        placed = null;
+        detail.QuerySelector("button")!.Click();
+        Assert.Equal(Peer.ToString(), placed);
+    }
+
+    [Fact]
+    public void Group_call_window_finds_me_and_the_speaker_by_user_id_when_no_NIK_is_sent()
+    {
+        using var ctx = Context(new Api(), out var calls);
+        var room = new CallRoomDto(Guid.NewGuid(), CallKind.Group, CallStatus.Active, null, Me, DateTime.UtcNow, DateTime.UtcNow, null, null,
+            [new CallParticipantDto(Me, "NIK990001", "Bagas Tyo", CallParticipantStatus.Accepted, false, false, null),
+             new CallParticipantDto(Peer, null, "Budi Santoso", CallParticipantStatus.Accepted, false, false, null, PhotoId: Photo)],
+            ChatRoomId: Guid.NewGuid(), Title: "ICT");
+        typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, room);
+        typeof(CallState).GetField("_groupMedia", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(calls, new Dictionary<string, GroupMediaParticipant> { [Peer.ToString()] = new(Peer.ToString(), "Budi Santoso", false, true, false, 0.8) });
+
+        var cut = ctx.Render<GlobalCallOverlay>();
+
+        var tiles = cut.FindAll(".callx-tile");
+        Assert.Equal("You", tiles.Single(t => t.GetAttribute("data-uid") == Me.ToString()).QuerySelector(".callx-tile-name")!.TextContent);
+        var peer = tiles.Single(t => t.GetAttribute("data-uid") == Peer.ToString());
+        Assert.Contains("is-speaking", peer.ClassName);
+        Assert.Contains($"/api/photos/{Photo}", peer.QuerySelector(".callx-avatar")!.GetAttribute("style"));
+        Assert.DoesNotContain("data-nik", cut.Markup);
+    }
+
+    [Fact]
+    public void Add_person_invites_by_user_id()
+    {
+        var api = new Api();
+        api.Json["/api/directory/member-search"] = new[] { new MemberSearchRow("NIK-X", "Citra Dewi", null, "ICT", Peer) };
+        api.Json["/api/calls/"] = null;   // invite: 404 is fine, only the request body is checked
+        using var ctx = Context(api, out var calls);
+        var room = new CallRoomDto(Guid.NewGuid(), CallKind.User, CallStatus.Active, null, Me, DateTime.UtcNow, DateTime.UtcNow, null, null,
+            [new CallParticipantDto(Me, "NIK990001", "Bagas Tyo", CallParticipantStatus.Accepted, false, false, null)]);
+        typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, room);
+        var cut = ctx.Render<CallAddPerson>();
+
+        cut.Find("input").Input("Citra");
+        cut.WaitForElement(".callx-add-opt").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains(api.Posts, p => p.Path == $"/api/calls/{room.Id}/invite" && p.Body.Contains($"\"{Peer}\"")));
+    }
+
+    private static string Token(string href) => href[(href.IndexOf("p=", StringComparison.Ordinal) + 2)..];
+
+    private static BunitContext Context(Api api, out CallState calls)
+    {
+        var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.JSInterop.Setup<bool>("ipop.mobile.isMobile").SetResult(false);
+        var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") };
+        var js = ctx.JSInterop.JSRuntime;
+        var auth = new AuthState(http, js);
+        typeof(AuthState).GetProperty(nameof(AuthState.Me))!.SetValue(auth,
+            new DirectoryEmployeeDto("NIK990001", "Bagas Tyo", null, null, null, null, null, null, "me@x", null, null, "on", UserId: Me));
+        var toasts = new ToastService();
+        calls = new CallState(auth, http, js);
+        ctx.Services.AddSingleton(auth);
+        ctx.Services.AddSingleton(http);
+        ctx.Services.AddSingleton(toasts);
+        ctx.Services.AddSingleton(calls);
+        ctx.Services.AddSingleton(new NotificationState(auth, http, toasts, js));
+        ctx.Services.AddSingleton(new BadgeState(auth));
+        ctx.Services.AddSingleton(new ConfirmService());
+        ctx.Services.AddSingleton<PeopleLinks>();
+        ctx.Services.AddSingleton<CalendarLinks>();
+        ctx.Services.AddSingleton(new InviteApi(auth));
+        ctx.Services.AddSingleton(new MeetingDraftHandoff());
+        ctx.Services.AddSingleton(new PhoneState(js));
+        ctx.Services.AddScoped<PhotoViewerState>();
+        ctx.Services.AddScoped<OverlayStack>();
+        ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("/calls");
+        return ctx;
+    }
+
+    /// GET answers by path prefix from Json (null value = 404); every POST is recorded.
+    private sealed class Api : HttpMessageHandler
+    {
+        public Dictionary<string, object?> Json { get; } = [];
+        public List<(string Path, string Body)> Posts { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method == HttpMethod.Post)
+            {
+                var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+                lock (Posts) Posts.Add((path, body));
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            var hit = Json.FirstOrDefault(kv => path.StartsWith(kv.Key, StringComparison.Ordinal));
+            return hit.Value is null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(hit.Value, Web), Encoding.UTF8, "application/json") };
+        }
+    }
+}

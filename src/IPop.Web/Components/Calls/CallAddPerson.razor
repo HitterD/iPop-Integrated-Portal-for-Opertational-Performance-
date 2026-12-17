@@ -31,13 +31,13 @@
         <ul class="callx-add-list" role="listbox" aria-label="People">
             @foreach (var r in Rows)
             {
-                var calling = IsCalling(r.Nik);
+                var calling = IsCalling(r);
                 <li>
-                    <button type="button" class="callx-add-opt" role="option" aria-selected="false" disabled="@(calling || busyNik is not null)"
+                    <button type="button" class="callx-add-opt" role="option" aria-selected="false" disabled="@(calling || busyKey is not null)"
                             @onclick="() => Add(r)">
                         <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="28" Decorative="true" />
                         <span class="callx-add-txt"><strong>@r.Name</strong><small>@r.PositionLabel</small></span>
-                        <span class="callx-add-state">@(calling ? "Calling…" : busyNik == r.Nik ? "Adding…" : "Add")</span>
+                        <span class="callx-add-state">@(calling ? "Calling…" : busyKey == Key(r) ? "Adding…" : "Add")</span>
                     </button>
                 </li>
             }
@@ -51,19 +51,25 @@
     private string query = "";
     private List<MemberSearchRow> results = [];
     private bool loading;
-    private string? busyNik;
+    private string? busyKey;
     private ElementReference inputRef;
     private CancellationTokenSource? cts;
     private bool focused;
 
     /// Search hits minus people already in the call (accepted); invitees stay listed as "Calling…".
     private List<MemberSearchRow> Rows =>
-        results.Where(r => r.Nik != Auth.Me?.Nik && Participant(r.Nik)?.Status != CallParticipantStatus.Accepted).ToList();
+        results.Where(r => !IsMe(r) && Participant(r)?.Status != CallParticipantStatus.Accepted).ToList();
 
-    private CallParticipantDto? Participant(string nik) =>
-        CallSvc.Current?.Participants.FirstOrDefault(p => p.Nik == nik);
+    /// Who to invite: the user id (a NIK is admin-only); the NIK only for a search row without an id.
+    private static string Key(MemberSearchRow r) => r.UserId?.ToString() ?? r.Nik;
 
-    private bool IsCalling(string nik) => Participant(nik) is { } p && CallSvc.IsRinging(p);
+    private bool IsMe(MemberSearchRow r) =>
+        r.UserId is { } id && Auth.Me?.UserId is { } me ? id == me : !string.IsNullOrEmpty(r.Nik) && r.Nik == Auth.Me?.Nik;
+
+    private CallParticipantDto? Participant(MemberSearchRow r) =>
+        CallSvc.Current?.Participants.FirstOrDefault(p => r.UserId is { } id ? p.UserId == id : !string.IsNullOrEmpty(r.Nik) && p.Nik == r.Nik);
+
+    private bool IsCalling(MemberSearchRow r) => Participant(r) is { } p && CallSvc.IsRinging(p);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -99,13 +105,13 @@
 
     private async Task Add(MemberSearchRow r)
     {
-        busyNik = r.Nik;
+        busyKey = Key(r);
         try
         {
-            var error = await CallSvc.InviteAsync(r.Nik);
+            var error = await CallSvc.InviteAsync(Key(r));
             if (error is null) Toasts.Show($"Calling {r.Name}…", ToastKind.Success);
             else Toasts.Show(error, ToastKind.Error);
         }
-        finally { busyNik = null; }
+        finally { busyKey = null; }
     }
 }

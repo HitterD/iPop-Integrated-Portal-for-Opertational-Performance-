@@ -19,8 +19,7 @@ public static class CallBroadcast
                 await IPop.Api.Endpoints.CallEndpoints.BroadcastGroupAsync(hub, db, room, ct);
                 continue;
             }
-            foreach (var p in room.Participants)
-                await hub.Clients.Group($"user:{p.UserId}").SendAsync("callStateChanged", room, ct);
+            await CallPrivacy.SendAsync(hub, db, room, room.Participants.Select(p => p.UserId), ct);
         }
     }
 }

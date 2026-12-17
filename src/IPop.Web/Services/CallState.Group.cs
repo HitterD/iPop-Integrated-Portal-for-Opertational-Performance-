@@ -60,7 +60,7 @@ public partial class CallState
     private string AdHocName(CallRoomDto room)
     {
         var names = room.Participants
-            .Where(p => p.Nik != _auth.Me?.Nik && p.Status is CallParticipantStatus.Accepted or CallParticipantStatus.Invited)
+            .Where(p => !IsMe(p) && p.Status is CallParticipantStatus.Accepted or CallParticipantStatus.Invited)
             .Select(p => FirstNameOf(p.Name)).ToList();
         if (names.Count == 0) return "Call";
         var shown = string.Join(", ", names.Take(2));
@@ -196,7 +196,7 @@ public partial class CallState
         if (!await _groupGate.WaitAsync(0)) return;
         try
         {
-            var wasMuted = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted == true;
+            var wasMuted = room.Participants.FirstOrDefault(IsMe)?.IsMuted == true;
             Current = room;
             LastError = null;
             LastEndReason = null;
@@ -220,7 +220,7 @@ public partial class CallState
             if (ok && wasMuted)
             {
                 await _js.InvokeVoidAsync("ipopGroupCall.setMuted", true);
-                if (joined.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted != true)
+                if (joined.Participants.FirstOrDefault(IsMe)?.IsMuted != true)
                     await SignalAsync(joined.Id, "update", muted: true);
             }
         }
@@ -240,7 +240,7 @@ public partial class CallState
     public bool IsInGroupCall =>
         IsGroup && HasLiveCall && ActiveMe?.Status == CallParticipantStatus.Accepted;
 
-    /// LiveKit participants keyed by identity (NIK): speaking / muted / level.
+    /// LiveKit participants keyed by identity (the user id; see MediaKey): speaking / muted / level.
     public IReadOnlyDictionary<string, GroupMediaParticipant> GroupMedia => _groupMedia;
     private Dictionary<string, GroupMediaParticipant> _groupMedia = [];
 
@@ -408,8 +408,7 @@ public partial class CallState
     private async Task HandleGroupRoomAsync(CallRoomDto room)
     {
         TrackGroupCall(room);
-        var myNik = _auth.Me?.Nik;
-        var me = room.Participants.FirstOrDefault(p => p.Nik == myNik);
+        var me = room.Participants.FirstOrDefault(IsMe);
         var live = room.Status is CallStatus.Ringing or CallStatus.Active;
 
         if (Current?.Id == room.Id)
@@ -464,7 +463,7 @@ public partial class CallState
         _groupRingCts = new CancellationTokenSource();
         var token = _groupRingCts.Token;
         var left = TimeSpan.FromSeconds(RingTimeoutSeconds)
-            - (DateTime.UtcNow - RingStart(room, room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)));
+            - (DateTime.UtcNow - RingStart(room, room.Participants.FirstOrDefault(IsMe)));
         if (left < TimeSpan.Zero) left = TimeSpan.Zero;
         _ = Task.Delay(left, token).ContinueWith(async t =>
         {
@@ -559,5 +558,5 @@ public partial class CallState
     }
 }
 
-/// One LiveKit participant as reported by livekit-call.js (identity = NIK).
+/// One LiveKit participant as reported by livekit-call.js (identity = the user id; a NIK in a scheduled meeting until its server sends ids).
 public record GroupMediaParticipant(string Identity, string Name, bool IsLocal, bool Speaking, bool Muted, double Level);
