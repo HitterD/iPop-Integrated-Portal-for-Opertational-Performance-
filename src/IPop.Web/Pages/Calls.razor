@@ -631,7 +631,7 @@
         {
             DirectoryEmployeeDto? person = null;
             try { person = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}"); } catch { }
-            if (person is not null) people.Add(person);
+            if (person is not null) people.Add(person.WithKey(nik));
         }
         favorites = people;
     }

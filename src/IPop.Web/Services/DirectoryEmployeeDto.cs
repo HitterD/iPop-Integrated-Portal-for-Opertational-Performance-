@@ -9,7 +9,7 @@ public record DirectoryEmployeeDto(
     string? Site, string? SiteCode, string? Manager, string Email, string? Extension,
     string? Location, string Status, string[]? Roles = null, string? PhotoPath = null,
     bool IsFavorite = false, string? ManagerNik = null, Guid? UserId = null, string? Section = null,
-    DateTime? LastSeenAt = null, string? UnitKey = null, string? UnitName = null, Guid? ManagerId = null);
+    DateTime? LastSeenAt = null, string? UnitKey = null, string? UnitName = null, Guid? ManagerId = null, string? AvatarColor = null);
 
 public record DirectoryDepartmentDto(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySiteDto(string Code, string Name);
@@ -62,3 +62,12 @@ public record DirectorySiteNodeDto(string Code, string Name, int MemberCount, Di
 public record DirectoryDepartmentNodeDto(string Code, string Name, int MemberCount, DirectoryDivisionNodeDto[] Divisions,
     DirectoryDepartmentNodeDto[]? Children = null);
 public record DirectoryDivisionNodeDto(string Code, string Name, int MemberCount);
+
+public static class DirectoryEmployeeKeys
+{
+    /// /api/chat/users/{key} leaves Nik empty for everyone but an Admin (office rule: no NIK on the wire).
+    /// A caller that asked by NIK already had it, so it keeps working with that; one that asked by user id keeps the id
+    /// as the person's key (chat links, the calendar and /directory/person accept an id).
+    public static DirectoryEmployeeDto WithKey(this DirectoryEmployeeDto d, string requestedKey)
+        => string.IsNullOrEmpty(d.Nik) ? d with { Nik = requestedKey } : d;
+}

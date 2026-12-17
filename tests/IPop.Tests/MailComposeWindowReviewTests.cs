@@ -1,9 +1,12 @@
+using System.Net;
+using System.Net.Http.Json;
 using Bunit;
 using IPop.Api.Endpoints;
 using IPop.Application.Mail;
 using IPop.Core.Entities;
 using IPop.Web.Components.Mail;
 using IPop.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace IPop.Tests;
@@ -153,5 +156,61 @@ public sealed class MailComposeWindowReviewTests
         // Saving still wins while a retry is running; a good save shows the time again.
         Assert.Contains("Saving", ctx.Render<MailDraftPill>(p => p.Add(c => c.Saving, true).Add(c => c.Failed, true)).Find(".mc-saved").TextContent);
         Assert.Contains("14:33", ctx.Render<MailDraftPill>(p => p.Add(c => c.SavedAt, new DateTime(2026, 12, 18, 14, 33, 0))).Find(".mc-saved").TextContent);
+    }
+
+    // ── one chip per person: dedupe by user id (a mailto: row and a picker row) ──
+
+    private sealed class SearchHandler(MemberSearchRow row) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromResult(request.RequestUri!.AbsolutePath == "/api/directory/member-search"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { row }) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public void Rows_of_one_user_id_are_the_same_person_even_with_different_or_empty_NIKs()
+    {
+        var id = Guid.NewGuid();
+        var fromMailto = new MemberSearchRow("", "Budi Santoso", null, null, id);
+        var fromPicker = new MemberSearchRow("N-1", "Budi Santoso", null, "ICT", id);
+        Assert.True(MailRecipientKey.Same(fromMailto, fromPicker));
+        Assert.True(MailRecipientKey.Same(fromPicker, fromMailto));
+        Assert.False(MailRecipientKey.Same(fromMailto, new MemberSearchRow("", "Budi Santoso", null, null, Guid.NewGuid())));
+        // Two rows with no id and no NIK are not "the same" just because both are empty.
+        Assert.False(MailRecipientKey.Same(new MemberSearchRow("", "A", null, null), new MemberSearchRow("", "B", null, null)));
+    }
+
+    [Fact]
+    public async Task A_person_added_by_a_mailto_link_and_then_from_the_picker_stays_one_chip()
+    {
+        var id = Guid.NewGuid();
+        using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var http = new HttpClient(new SearchHandler(new MemberSearchRow("N-1", "Budi Santoso", null, "ICT", id, "budi@santos.co.id", "Sepanjang"))) { BaseAddress = new Uri("http://localhost/") };
+        var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
+        var phone = new PhoneState(ctx.JSInterop.JSRuntime);
+        phone.OnPhoneChanged(false);
+        ctx.Services.AddSingleton(phone);
+        ctx.Services.AddSingleton(http);
+        ctx.Services.AddSingleton(auth);
+        ctx.Services.AddSingleton(new MailTagService(auth));
+        ctx.Services.AddSingleton(new MailService(auth, http));
+        ctx.Services.AddSingleton(new ToastService());
+        ctx.Services.AddSingleton(new ConfirmService());
+        ctx.Services.AddScoped<OverlayStack>();
+        ctx.Services.AddScoped<PhotoViewerState>();
+        var cut = ctx.Render<MailComposer>(p => p.Add(c => c.IsOpen, true));
+        // What mailto:?to= hands over: the user id, no NIK.
+        await cut.InvokeAsync(() => cut.Instance.OpenNew(initialTo: [new MemberSearchRow("", "Budi Santoso", null, null, id)]));
+        Assert.Single(cut.FindAll(".mc-pc"));
+
+        var input = cut.Find(".recipient-row .member-picker input");
+        await input.InputAsync(new() { Value = "bud" });
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")), TimeSpan.FromSeconds(3));
+        input.KeyDown("Enter");
+        await Task.Delay(100);
+
+        Assert.Single(cut.FindAll(".mc-pc"));   // not two Budis
     }
 }

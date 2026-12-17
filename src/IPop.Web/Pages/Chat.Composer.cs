@@ -684,7 +684,7 @@ public partial class Chat
         {
             var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
             // Ignore a late answer if the user already moved on.
-            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d);
+            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, nik));
         }
         catch { profilePerson = null; }
         StateHasChanged();

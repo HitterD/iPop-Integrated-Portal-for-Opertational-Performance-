@@ -80,7 +80,7 @@ public sealed class MailComposeWindowTests
         // The compose request names people by user id (the server accepts it since #96); a row without an id falls back to its NIK.
         Assert.Equal(id.ToString(), MailRecipientKey.ToRequest(a));
         Assert.Equal("N-001", MailRecipientKey.ToRequest(P("N-001", "x", null)));
-        Assert.Equal("N-001", MailRecipientKey.ToMeetingAttendee(a));   // the Calendar API still takes NIKs
+        Assert.Equal(id.ToString(), MailRecipientKey.ToMeetingAttendee(a));   // the meeting API takes user ids too
     }
 
     [Fact]
