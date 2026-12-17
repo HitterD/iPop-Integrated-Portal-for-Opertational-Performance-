@@ -200,6 +200,7 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
             row.StartAt = ev.StartUtc;
             row.EndAt = ev.EndUtc;
             row.AllDay = ev.AllDay;
+            row.IsFree = ev.Transparent;
             row.ExternalCalendarName = Trim(cal.Name, 200);
             row.ReminderMinutes = null;
         }

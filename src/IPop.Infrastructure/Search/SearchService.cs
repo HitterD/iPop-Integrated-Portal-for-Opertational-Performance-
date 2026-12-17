@@ -53,11 +53,11 @@ public class SearchService(IPopDbContext db, IEnumerable<ISearchModuleProvider>?
             .Take(5)
             .ToListAsync(ct);
 
-        // Busy right now (personal events or meetings they didn't decline), for the "Free now" hint.
+        // Busy right now (personal events not shown as Free, or meetings they didn't decline), for the "Free now" hint.
         var ids = users.Select(u => u.Id).ToList();
         var nowUtc = DateTime.UtcNow;
         var busyEvents = await db.CalendarEvents.AsNoTracking()
-            .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && !e.AllDay && e.StartAt <= nowUtc && e.EndAt > nowUtc)
+            .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && !e.AllDay && !e.IsFree && e.StartAt <= nowUtc && e.EndAt > nowUtc)
             .Select(e => new { UserId = e.OwnerId, e.EndAt }).ToListAsync(ct);
         var busyMeetings = await db.MeetingAttendees.AsNoTracking()
             .Where(a => ids.Contains(a.UserId) && a.RsvpStatus != "decline" && a.Meeting.Status != "cancelled" && a.Meeting.StartAt <= nowUtc && a.Meeting.EndAt > nowUtc)

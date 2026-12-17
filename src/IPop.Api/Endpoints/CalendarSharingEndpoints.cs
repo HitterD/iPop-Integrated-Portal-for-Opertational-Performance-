@@ -222,11 +222,13 @@ public static class CalendarSharingEndpoints
         string Visibility, string Title, string? Location, Guid? EventId, Guid? MeetingId);
 
     /// What counts as busy: personal events, plus meetings the person organizes or answered accept/maybe;
-    /// unanswered invites are tentative. Declined/cancelled meetings, tasks, mail and news never show.
+    /// unanswered invites are tentative. Declined/cancelled meetings, tasks, mail and news never show, nor do
+    /// "Show as Free" events (CalendarEvent.IsFree, e.g. a connected Google holiday calendar): those stay on the
+    /// owner's own calendar only, so Find a time, Free now, Preview and person overlays never see them as busy.
     internal static async Task<List<Block>> LoadBlocksAsync(IPopDbContext db, IReadOnlyCollection<Guid> ownerIds, DateTime from, DateTime to, CancellationToken ct)
     {
         var blocks = await db.CalendarEvents.AsNoTracking()
-            .Where(e => ownerIds.Contains(e.OwnerId) && e.MeetingId == null && e.StartAt < to && e.EndAt > from)
+            .Where(e => ownerIds.Contains(e.OwnerId) && e.MeetingId == null && !e.IsFree && e.StartAt < to && e.EndAt > from)
             .Select(e => new Block(e.OwnerId, "event:" + e.Id, e.StartAt, e.EndAt, e.AllDay, false, e.Visibility, e.Title, e.Location, e.Id, null))
             .ToListAsync(ct);
         var meetings = await db.MeetingAttendees.AsNoTracking()

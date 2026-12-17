@@ -234,7 +234,7 @@ else
                 @if (detail.Notes is not null) { <div class="cal-detail-notes">@detail.Notes</div> }
                 @if (detail.External is { Label: not null } cn)
                 {
-                    <CalendarExternalNote Source="@cn.Source" Visibility="@detail.Visibility" CanSetPrivacy="cn.CanSetPrivacy" OnVisibility="SetExternalVisibilityAsync" />
+                    <CalendarExternalNote Source="@cn.Source" Visibility="@detail.Visibility" CanSetPrivacy="cn.CanSetPrivacy" IsFree="cn.IsFree" OnVisibility="SetExternalVisibilityAsync" />
                 }
                 else if (detail.External is { } ex)
                 {

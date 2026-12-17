@@ -29,14 +29,14 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
         };
         var (rows, total) = await SearchPaging.PageAsync(tiers, q.Skip, q.PageSize, ct);
 
-        // Busy right now (personal events or meetings they didn't decline) for the "Free now" hint.
+        // Busy right now (personal events not shown as Free, or meetings they didn't decline) for the "Free now" hint.
         var ids = rows.Select(r => r.Id).ToList();
         var now = DateTime.UtcNow;
         var busyUntil = new Dictionary<Guid, DateTime>();
         if (ids.Count > 0)
         {
             var events = await db.CalendarEvents.AsNoTracking()
-                .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && !e.AllDay && e.StartAt <= now && e.EndAt > now)
+                .Where(e => ids.Contains(e.OwnerId) && e.MeetingId == null && !e.AllDay && !e.IsFree && e.StartAt <= now && e.EndAt > now)
                 .Select(e => new { UserId = e.OwnerId, e.EndAt }).ToListAsync(ct);
             var meetings = await db.MeetingAttendees.AsNoTracking()
                 .Where(a => ids.Contains(a.UserId) && a.RsvpStatus != "decline" && a.Meeting.Status != "cancelled" && a.Meeting.StartAt <= now && a.Meeting.EndAt > now)

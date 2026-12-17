@@ -316,4 +316,64 @@ public class CalendarSharingTests
         Assert.Empty(editing.Lanes[0].Blocks);
         Assert.Single(editing.Lanes[1].Blocks);
     }
+    /// A "Show as Free" mirror (CalendarEvent.IsFree, e.g. a Google holiday calendar) as the sync writes it.
+    private static CalendarEvent Free(TestDb t, Guid owner, string title, DateTime start, DateTime end, bool allDay = false)
+    {
+        var e = new CalendarEvent
+        {
+            Id = Guid.NewGuid(), OwnerId = owner, Title = title, StartAt = start, EndAt = end, AllDay = allDay, IsFree = true,
+            Visibility = CalendarVisibility.Public, Source = CalendarSources.Google, ExternalId = "cal:" + Guid.NewGuid(),
+            ExternalCalendarName = "Holidays in Indonesia", CreatedAt = DateTime.UtcNow,
+        };
+        t.Db.CalendarEvents.Add(e);
+        t.Db.SaveChanges();
+        return e;
+    }
+
+    /// First weekday (in WIB) at least five days ahead, as its UTC midnight.
+    private static DateTime Weekday()
+    {
+        for (var n = 5; ; n++)
+            if (Day(n).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) return Day(n);
+    }
+
+    [Fact]
+    public async Task Show_as_free_events_never_make_the_owner_busy_for_anyone()
+    {
+        using var t = new TestDb();
+        var owner = t.AddUser("S1"); var viewer = t.AddUser("S2");
+        var now = DateTime.UtcNow;
+        var day = Weekday();
+        // Public detail granted on purpose: even then a free event is not a block.
+        await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, owner.Id, "S2", DelegateLevel.Titles, owner.Id, default);
+        Free(t, owner.Id, "Christmas Day", day, day.AddDays(1), allDay: true);
+        Free(t, owner.Id, "Gym (free)", day.AddHours(1), day.AddHours(3));          // 08:00–10:00 WIB
+        Free(t, owner.Id, "Out of office? no, free", now.AddMinutes(-30), now.AddMinutes(30));
+        await Event(t, owner.Id, "Dentist", day.AddHours(6));                          // 13:00 WIB, busy
+
+        // /calendar/person/{nik} overlay and "My calendar as they see it": only the busy event.
+        var people = await BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], day.AddHours(-7), day.AddHours(17), default);
+        Assert.Equal("Dentist", Assert.Single(people).Title);
+        var preview = await BuildPreviewAsync(t.Db, owner.Id, DelegateLevel.Titles, day.AddHours(-7), day.AddHours(17), default);
+        Assert.Equal("Dentist", Assert.Single(preview).YourTitle);
+
+        // Find a time: one busy block on the lane, and the 08:00 WIB slot (under the free event) is suggested.
+        var fb = await BuildFreeBusyAsync(t.Db, viewer.Id, [owner.Id, viewer.Id], day.AddHours(-7), day.AddHours(17), 60, Wib, Day(0), default);
+        var lane = Assert.Single(fb.Lanes, l => l.Nik == "S1");
+        Assert.Equal(day.AddHours(6), Assert.Single(lane.Blocks).StartAt);
+        Assert.Contains(day.AddHours(1), fb.Suggestions);
+        Assert.DoesNotContain(day.AddHours(6), fb.Suggestions);
+
+        // Free now: person card and People search both say free while only a free event is running.
+        var p = await LoadPersonAsync(t.Db, viewer.Id, "S1", default);
+        Assert.Null(p!.NowBusyUntil);
+        var hit = Assert.Single(await new IPop.Infrastructure.Search.SearchService(t.Verify()).SearchAsync(viewer.Id, "User S1", default),
+            r => r.Group == "People");
+        Assert.Equal("free", hit.Status);
+
+        // A busy (opaque) event at the same moment still counts.
+        Assert.Equal(SaveResult.Ok, (await CreateEventAsync(t.Db, owner.Id,
+            new SaveEventRequest("Call", now.AddMinutes(-10), now.AddMinutes(50)), default)).Item1);
+        Assert.NotNull((await LoadPersonAsync(t.Db, viewer.Id, "S1", default))!.NowBusyUntil);
+    }
 }

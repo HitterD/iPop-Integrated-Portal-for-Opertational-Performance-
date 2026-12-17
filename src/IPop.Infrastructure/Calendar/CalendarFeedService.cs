@@ -13,13 +13,14 @@ public sealed record CalendarNewsViewer(string Nik, string? DepartmentCode, IRea
 /// Shared calendar aggregation, including module and news-target visibility.
 public static class CalendarFeedService
 {
-    /// A mirrored MDaemon/Google event: Source "ext-mdaemon" | "ext-google", subtitle "MDaemon · Calendar · Read-only".
+    /// A mirrored MDaemon/Google event: Source "ext-mdaemon" | "ext-google", subtitle "MDaemon · Calendar · Read-only"
+    /// ("Google · Holidays in Indonesia · Free · Read-only" when it is shown as free upstream).
     public static CalendarFeedItem ConnectedItem(CalendarEvent e)
     {
         var provider = e.Source == CalendarSources.Google ? ExternalCalendarProviders.Google : ExternalCalendarProviders.Mdaemon;
         var calendar = e.ExternalCalendarName ?? "Calendar";
         return new CalendarFeedItem($"event:{e.Id}", "ext-" + provider, provider, e.Title, e.StartAt, e.EndAt, e.AllDay,
-            null, $"{ExternalCalendarProviders.Label(provider)} · {calendar} · Read-only", e.Id, null, null, false, e.Location, null, e.Visibility,
+            null, $"{ExternalCalendarProviders.Label(provider)} · {calendar} · {(e.IsFree ? "Free · " : "")}Read-only", e.Id, null, null, false, e.Location, null, e.Visibility,
             ExtKey: $"ext:{e.ExternalAccountId}:{calendar}");
     }
 

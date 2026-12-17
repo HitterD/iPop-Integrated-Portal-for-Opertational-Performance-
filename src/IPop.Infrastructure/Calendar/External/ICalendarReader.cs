@@ -8,8 +8,9 @@ namespace IPop.Infrastructure.Calendar.External;
 public sealed record ICalEvent(string Uid, string? RecurrenceId, string Summary, string? Location, string? Description,
     DateTime StartUtc, DateTime EndUtc, bool AllDay, bool Transparent, bool Cancelled, bool DeclinedByMe, bool HasRule)
 {
-    /// Free time, cancelled or declined: no Busy block in iPop.
-    public bool Skip => Transparent || Cancelled || DeclinedByMe;
+    /// Cancelled or declined: not imported. "Show as Free" (Transparent) events ARE imported (holiday calendars mark
+    /// every event transparent) and stored with CalendarEvent.IsFree, which keeps them out of every Busy check.
+    public bool Skip => Cancelled || DeclinedByMe;
 }
 
 /// A small, strict iCalendar reader for what CalDAV servers return (no NuGet package): line unfolding, parameters,
