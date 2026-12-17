@@ -203,9 +203,6 @@ object Notifier {
         val answerPi = PendingIntent.getActivity(c, ("a" + tag).hashCode(), answer, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val declinePi = actionIntent(c, ActionReceiver.DECLINE, dd)
         val caller = Person.Builder().setName(name).setKey(name).setImportant(true).build()
-        // Call waiting: already on a call in the app (the ongoing-call service runs). No ringtone over the
-        // conversation; the notification still shows and the page plays its soft beep.
-        val waiting = OngoingCallService.active
 
         val n = base(c, Channels.CALLS)
             .setContentTitle(name)
@@ -219,16 +216,15 @@ object Notifier {
             .setOngoing(true)
             .setAutoCancel(false)
             .setTimeoutAfter(CALL_TIMEOUT_MS)
-            .setSilent(waiting)
             .build()
         // The CALLS channel sound is the ringtone; insistent = the system loops it (and the vibration) until the
         // notification is cancelled: answer, decline, close push or the 45 s timeout. Works with our process
         // frozen or killed, and follows silent / vibrate / DND because the system plays it.
-        if (!waiting) n.flags = n.flags or Notification.FLAG_INSISTENT
+        n.flags = n.flags or Notification.FLAG_INSISTENT
         val posted = notify(c, tag, n)
         // The system did not take the notification for a technical reason: ring from the app instead. notify() is
         // asynchronous, so "not active" right after it may only be late: look again before ringing a second tone.
-        if (!waiting && CallRing.appRingerNeeded(posted.outcome)) Handler(Looper.getMainLooper()).postDelayed({
+        if (CallRing.appRingerNeeded(posted.outcome)) Handler(Looper.getMainLooper()).postDelayed({
             if (!isActive(c, tag)) Ringer.start(c, tag, CALL_TIMEOUT_MS)
         }, FALLBACK_RING_CHECK_MS)
         if (posted.outcome != "shown") return posted.copy(detail = "call ${posted.detail}")
