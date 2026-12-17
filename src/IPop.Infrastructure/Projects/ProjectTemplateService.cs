@@ -215,7 +215,7 @@ public sealed class ProjectTemplateService(IPopDbContext db, IProjectService pro
         if (deadline is not null) deadline = UtcDates.AsUtcDate(deadline.Value);
         var statuses = ParseStatuses(tpl.StatusesJson);
         var createReq = new CreateProjectRequest(string.IsNullOrWhiteSpace(req.Name) ? tpl.Name : req.Name, req.Description ?? tpl.Description,
-            req.Year ?? startDate.Year, req.OwnerId ?? actorId, startDate, deadline, null, null,
+            req.Year ?? startDate.Year, req.OwnerId ?? Guid.Empty, startDate, deadline, null, null,
             string.IsNullOrWhiteSpace(req.OwnerNik) ? null : req.OwnerNik, req.Color);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var created = await projects.CreateProjectAsync(actorId, createReq, ct);

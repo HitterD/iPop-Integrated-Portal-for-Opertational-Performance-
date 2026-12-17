@@ -29,7 +29,7 @@
             <div class="pv2-avs" aria-hidden="true">
                 @foreach (var m in shown)
                 {
-                    <PersonAvatar Nik="@m.Nik" Name="@m.Name" Size="28" Class="pv2-av" Decorative="true" />
+                    <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="28" Class="pv2-av" Decorative="true" />
                 }
                 @if (more > 0) { <span class="pv2-av-more">+@more</span> }
             </div>
@@ -45,7 +45,7 @@
                 {
                     <div class="ph-menu-backdrop" @onclick="() => showMore = false"></div>
                     <div class="ph-menu pv2-menu" role="menu" @onclick:stopPropagation="true">
-                        <button type="button" role="menuitem" @onclick="() => { showMore = false; ScheduleTeam(); }"><i data-lucide="calendar-plus"></i>Schedule team meeting</button>
+                        <button type="button" role="menuitem" @onclick="async () => { showMore = false; await ScheduleTeam(); }"><i data-lucide="calendar-plus"></i>Schedule team meeting</button>
                         <button type="button" role="menuitem" @onclick="() => Run(OnOpenEditModal)"><i data-lucide="pencil"></i>Edit project details</button>
                         <button type="button" role="menuitem" @onclick="() => Run(OnEditStatuses)"><i data-lucide="list-checks"></i>Statuses…</button>
                         <button type="button" role="menuitem" @onclick="() => Run(OnExport)"><i data-lucide="download"></i>Export to Excel (CSV)</button>
@@ -109,7 +109,7 @@ else
             <span class="ph-stack">
                 @foreach (var m in Members.Take(3))
                 {
-                    <PersonAvatar Nik="@m.Nik" Name="@m.Name" Size="28" Class="ph-av" Decorative="true" />
+                    <PersonAvatar Nik="@(m.UserId.ToString())" Name="@m.Name" Size="28" Class="ph-av" Decorative="true" />
                 }
             </span>
             <span class="ph-lbl">Members</span><span class="ph-count">@Members.Count</span>
@@ -125,7 +125,7 @@ else
             {
                 <div class="ph-menu-backdrop" @onclick="() => showMore = false"></div>
                 <div class="ph-menu" role="menu" @onclick:stopPropagation="true">
-                    <button type="button" role="menuitem" @onclick="() => { showMore = false; ScheduleTeam(); }"><i data-lucide="calendar-plus"></i>Schedule team meeting</button>
+                    <button type="button" role="menuitem" @onclick="async () => { showMore = false; await ScheduleTeam(); }"><i data-lucide="calendar-plus"></i>Schedule team meeting</button>
                     <button type="button" role="menuitem" @onclick="() => Run(OnOpenEditModal)"><i data-lucide="pencil"></i>Edit project details</button>
                     <button type="button" role="menuitem" @onclick="() => Run(OnEditStatuses)"><i data-lucide="list-checks"></i>Statuses…</button>
                     <button type="button" role="menuitem" @onclick="() => Run(OnExport)"><i data-lucide="download"></i>Export to Excel (CSV)</button>
@@ -306,7 +306,8 @@ else
         catch (InvalidOperationException) { }
     }
 
-    private void ScheduleTeam() => Nav.NavigateTo(CalLinks.NewMeeting($"{Project.Name} meeting", Members.Select(m => m.Nik), from: $"From project {Project.Name}"));
+    private async Task ScheduleTeam() => Nav.NavigateTo(CalLinks.NewMeeting($"{Project.Name} meeting",
+        await ProjectMeetingInvitees.GetAsync(Auth, Project.Id), from: $"From project {Project.Name}"));
 
     private static List<AppOption>? statusOptions;
     private static List<AppOption> StatusOptions => statusOptions ??= [new("planning", "Planning"), new("active", "Active"), new("on_hold", "On hold"), new("completed", "Completed")];

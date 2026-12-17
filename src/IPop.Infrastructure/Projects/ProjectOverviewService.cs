@@ -35,7 +35,7 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             .Select(t => new
             {
                 t.Id, t.Title, t.Status, t.StatusOptionId, t.StartDate, t.DueDate, t.CompletedAt,
-                Owner = t.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik }).FirstOrDefault()
+                Owner = t.Assignees.OrderBy(a => a.AssignedAt).Select(a => new { a.User.Name, a.User.Nik, a.UserId }).FirstOrDefault()
             }).ToListAsync(ct);
         var memberCount = await db.ProjectMembers.CountAsync(m => m.ProjectId == projectId, ct);
         var hasBaseline = await db.ProjectBaselines.AnyAsync(b => b.ProjectId == projectId, ct);
@@ -100,13 +100,13 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
         foreach (var t in tasks.Where(t => t.Status != "done" && t.DueDate.HasValue && t.DueDate.Value.Date < today).OrderBy(t => t.DueDate).Take(10))
         {
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "late", t.Owner?.Name, t.Owner?.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "late", t.Owner?.Name, t.Owner?.Nik, t.Owner?.UserId));
         }
         foreach (var t in tasks.Where(t => t.Status != "done" && t.StatusOptionId is { } o && optionById.TryGetValue(o, out var op) && op.Label.Equals("Stuck", StringComparison.OrdinalIgnoreCase)
             && !attention.Any(a => a.TaskId == t.Id)).Take(10))
         {
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "stuck", t.Owner?.Name, t.Owner?.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "stuck", t.Owner?.Name, t.Owner?.Nik, t.Owner?.UserId));
         }
         var load = await BuildWorkloadAsync(projectId, thisWeek, 1, ct);
         foreach (var p in load.People.Where(p => p.Weeks[0].Hours > CapacityHours))
@@ -116,13 +116,13 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             var t = tasks.FirstOrDefault(x => x.Id == biggest.TaskId);
             if (t is null) continue;
             var (l, c) = Look(t.StatusOptionId, t.Status);
-            attention.Add(new(t.Id, t.Title, l, c, "overloaded", p.Name, p.Nik));
+            attention.Add(new(t.Id, t.Title, l, c, "overloaded", p.Name, p.Nik, p.UserId));
         }
 
         var activities = await db.ProjectTaskActivities.AsNoTracking().Where(a => a.Task.ProjectId == projectId)
             .OrderByDescending(a => a.CreatedAt).Take(8)
-            .Select(a => new { a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Task.Title, Actor = a.Actor.Name, ActorNik = a.Actor.Nik }).ToListAsync(ct);
-        var updates = activities.Select(a => new OverviewUpdateDto(a.Actor, a.ActorNik, Humanise(a.Action, a.Title, a.OldValue, a.NewValue), a.CreatedAt)).ToList();
+            .Select(a => new { a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Task.Title, Actor = a.Actor.Name, ActorNik = a.Actor.Nik, a.ActorId }).ToListAsync(ct);
+        var updates = activities.Select(a => new OverviewUpdateDto(a.Actor, a.ActorNik, Humanise(a.Action, a.Title, a.OldValue, a.NewValue), a.CreatedAt, a.ActorId)).ToList();
 
         return Ok(new ProjectOverviewDto(project.Goal, project.StartDate, project.Deadline, finish == default ? null : finish, project.OwnerName,
             null, checklist, statusCounts, new OverviewBurnUpDto(labels, plan, done), msDtos, attention, updates));

@@ -391,7 +391,7 @@
     [Parameter] public bool MyTasksOnly { get; set; }
     [Parameter] public bool OverdueOnly { get; set; }
     [Parameter] public string? PriorityFilter { get; set; }
-    [Parameter] public string? CurrentUserNik { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
     /// Changes whenever the page refreshed this project (live update): the Gantt reloads quietly.
     [Parameter] public int Version { get; set; }
     /// The project's "dependents_follow" automation: "Move all" is the highlighted default of the drag confirmation.
@@ -448,7 +448,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        var sig = $"{SearchQuery}|{MyTasksOnly}|{OverdueOnly}|{PriorityFilter}|{CurrentUserNik}";
+        var sig = $"{SearchQuery}|{MyTasksOnly}|{OverdueOnly}|{PriorityFilter}|{CurrentUserId}";
         var filterChanged = sig != filterSig;
         filterSig = sig;
         if (ProjectId == Guid.Empty) return;
@@ -509,7 +509,7 @@
         {
             if (q.Length > 0 && !r.Title.Contains(q, StringComparison.OrdinalIgnoreCase)) return false;
             if (lq.Length > 0 && !r.Title.Contains(lq, StringComparison.OrdinalIgnoreCase)) return false;
-            if (MyTasksOnly && (string.IsNullOrEmpty(CurrentUserNik) || !r.Assignees.Any(a => a.Nik.Equals(CurrentUserNik, StringComparison.OrdinalIgnoreCase)))) return false;
+            if (MyTasksOnly && (CurrentUserId is null || !r.Assignees.Any(a => a.UserId == CurrentUserId))) return false;
             if (OverdueOnly && !(r.DueDate.HasValue && r.DueDate.Value.Date < today && r.StageStatus != "done")) return false;
             if (!string.IsNullOrWhiteSpace(PriorityFilter) && !string.Equals(r.Priority, PriorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
             return true;

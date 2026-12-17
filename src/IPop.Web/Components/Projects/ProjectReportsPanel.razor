@@ -148,7 +148,7 @@
                                 <div class="sm">
                                     @if (m.OwnerId is not null && !string.IsNullOrWhiteSpace(m.OwnerName))
                                     {
-                                        <span class="ms-own" title="Owner: @m.OwnerName"><PersonAvatar Nik="@m.OwnerNik" Name="@m.OwnerName" Size="16" Class="oav" Decorative="true" />@m.OwnerName</span><span class="ms-sep">·</span>
+                                        <span class="ms-own" title="Owner: @m.OwnerName"><PersonAvatar Nik="@(m.OwnerId?.ToString())" Name="@m.OwnerName" Size="16" Class="oav" Decorative="true" />@m.OwnerName</span><span class="ms-sep">·</span>
                                     }
                                     @(m.Linked == 0 ? "No linked tasks" : $"{m.Linked} linked task{(m.Linked == 1 ? "" : "s")} · {m.Done} done")
                                 </div>
@@ -392,7 +392,7 @@
                                     <span class="tn @(t.Status == "done" ? "dn" : "")">@t.Title</span>
                                     <span class="tm">
                                         @if (t.DueDate is { } due) { <span>@Short(due)</span> }
-                                        @if (a is not null) { <PersonAvatar Nik="@a.Nik" Name="@a.Name" Size="20" Class="tav" Title="@a.Name" /> }
+                                        @if (a is not null) { <PersonAvatar Nik="@(a.UserId.ToString())" Name="@a.Name" Size="20" Class="tav" Title="@a.Name" /> }
                                     </span>
                                 </label>
                             }

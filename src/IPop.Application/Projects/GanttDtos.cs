@@ -15,8 +15,8 @@ public record BaselineDto(Guid Id, string Name, DateTime CreatedAt, string Creat
 public record GanttV2ProjectDto(Guid Id, string Name, DateTime? Start, DateTime? Deadline);
 public record GanttWindowDto(DateTime Start, DateTime End);
 public record GanttGroupDto(Guid Id, string Name, string Color, int SortOrder);
-/// Nik is only the avatar key; never display it.
-public record GanttAssigneeDto(Guid UserId, string Name, string Nik);
+/// Nik: legacy, admins only; UserId is the key (avatar too).
+public record GanttAssigneeDto(Guid UserId, string Name, string? Nik);
 public record GanttLinkDto(Guid TaskId, string LinkType, int LagDays);
 
 /// One task row. Status is the label shown (custom status name when set, else the stage name),

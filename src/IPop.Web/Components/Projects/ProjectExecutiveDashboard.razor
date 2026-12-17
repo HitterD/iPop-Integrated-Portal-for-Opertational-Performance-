@@ -79,7 +79,7 @@
             {
                 var row = a;
                 <div class="ov-activity-row">
-                    <PersonAvatar Nik="@(row.ActorNik ?? Members.FirstOrDefault(m => m.Name == row.ActorName)?.Nik)" Name="@row.ActorName" Size="28" Class="ov-activity-av" Decorative="true" />
+                    <PersonAvatar Nik="@((row.ActorId ?? Members.FirstOrDefault(m => m.Name == row.ActorName)?.UserId)?.ToString())" Name="@row.ActorName" Size="28" Class="ov-activity-av" Decorative="true" />
                     <span class="ov-activity-text"><b>@row.ActorName</b> @ActivityText(row)</span>
                     <span class="ov-activity-time">@FormatWhen(row.CreatedAt)</span>
                 </div>
@@ -97,7 +97,7 @@
         {
             var member = m;
             <div class="ov-member-row">
-                <PersonAvatar Nik="@member.Nik" Name="@member.Name" Size="30" Class="ov-member-av" Decorative="true" />
+                <PersonAvatar Nik="@(member.UserId.ToString())" Name="@member.Name" Size="30" Class="ov-member-av" Decorative="true" />
                 <div class="ov-member-info">
                     <span class="ov-member-name">@member.Name</span>
                     <span class="ov-member-role">@RoleLabel(member.Role)</span>
@@ -166,7 +166,7 @@
     [Parameter] public EventCallback OnOpenBoard { get; set; }
     [Parameter] public EventCallback OnOpenTeamModal { get; set; }
 
-    private record ActivityRow(Guid Id, string TaskTitle, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null);
+    private record ActivityRow(Guid Id, string TaskTitle, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null, Guid? ActorId = null);
     private record StatusRow(string Name, string Color, int Count, double Width);
     private record AttentionRow(ProjectTaskDto Task, string Note, string Color, string Bg);
 

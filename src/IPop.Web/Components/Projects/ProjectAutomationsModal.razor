@@ -215,9 +215,9 @@
     private static string RunText(AutomationDto r) => !r.IsEnabled ? "Off" : r.Kind == ProjectAutomationCatalogue.FormToIntake && r.RunCount == 0 ? "Open for requests"
         : $"Ran {r.RunCount}× so far" + (r.LastRunAt is { } at ? $" · last {at.ToLocalTime():d MMM}" : "");
 
-    private RenderFragment Tok(string text, string? color = null, bool avatar = false, string? nik = null) => __builder =>
+    private RenderFragment Tok(string text, string? color = null, bool avatar = false, Guid? person = null) => __builder =>
     {
-        <span class="pv2au-t @(color is null ? "" : "s")" style="@(color is null ? "" : $"background:{ProjectStatusUi.SafeColor(color)}")">@if (avatar) { <PersonAvatar Nik="@nik" Name="@text" Size="18" Class="pv2-av" Decorative="true" /> }@text</span>
+        <span class="pv2au-t @(color is null ? "" : "s")" style="@(color is null ? "" : $"background:{ProjectStatusUi.SafeColor(color)}")">@if (avatar) { <PersonAvatar Nik="@(person?.ToString())" Name="@text" Size="18" Class="pv2-av" Decorative="true" /> }@text</span>
     };
 
     private string StatusColor(string? label, string stage)
@@ -235,7 +235,7 @@
         {
             case ProjectAutomationCatalogue.StuckNotifyLead:
                 var lbl = Str(r.Config, "statusLabel") ?? "Stuck";
-                <text>When </text>@Tok("Status", StatusColor(lbl, "doing"))<text> changes to </text>@Tok(lbl, StatusColor(lbl, "doing"))<text>, notify </text>@Tok(LeadName ?? "Project lead", null, true, Members.FirstOrDefault(m => m.Role == "owner")?.Nik)
+                <text>When </text>@Tok("Status", StatusColor(lbl, "doing"))<text> changes to </text>@Tok(lbl, StatusColor(lbl, "doing"))<text>, notify </text>@Tok(LeadName ?? "Project lead", null, true, Members.FirstOrDefault(m => m.Role == "owner")?.UserId)
                 break;
             case ProjectAutomationCatalogue.DueTomorrowRemind:
                 <text>When a task is </text>@Tok("due tomorrow")<text> and not </text>@Tok(Options.FirstOrDefault(o => o.Stage == "done")?.Label ?? "Done", StatusColor(null, "done"))<text>, remind </text>@Tok("its owner")<text> at </text>@Tok("08:00")
@@ -252,7 +252,7 @@
                 var aid = Str(r.Config, "assigneeId");
                 var who = Guid.TryParse(aid, out var g) ? Members.FirstOrDefault(m => m.UserId == g) : null;
                 <text>Every </text>@Tok($"{Weekday(wd)} 07:30")<text>, create </text>@Tok(string.IsNullOrWhiteSpace(title) ? "a weekly task" : title)
-                @if (who is not null) { <text> for </text>@Tok(who.Name, null, true, who.Nik) }
+                @if (who is not null) { <text> for </text>@Tok(who.Name, null, true, who.UserId) }
                 break;
             default:
                 <text>When a task moves later, move </text>@Tok("the tasks that wait for it")<text> and tell </text>@Tok("their owners")

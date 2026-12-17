@@ -175,7 +175,7 @@
     [Parameter] public bool MyTasksOnly { get; set; }
     [Parameter] public bool OverdueOnly { get; set; }
     [Parameter] public string? PriorityFilter { get; set; }
-    [Parameter] public string? CurrentUserNik { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
     [Parameter] public EventCallback<TimelineTaskDto> OnTaskClick { get; set; }
     [Parameter] public EventCallback OnAddTask { get; set; }
 
@@ -239,7 +239,7 @@
         if (!string.IsNullOrWhiteSpace(PriorityFilter) &&
             !string.Equals(task.Priority, PriorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
         if (OverdueOnly && (!task.DueDate.HasValue || task.DueDate.Value.Date >= DateTime.Today || task.Status == "done")) return false;
-        if (MyTasksOnly && (fullTask is null || !ProjectUiHelpers.IsAssignedToUser(fullTask, CurrentUserNik))) return false;
+        if (MyTasksOnly && (fullTask is null || !ProjectUiHelpers.IsAssignedToUser(fullTask, CurrentUserId))) return false;
         return true;
     }
 

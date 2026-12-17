@@ -85,7 +85,7 @@
                     var person = p;
                     <div class="pv2w-row" role="row" @key="person.UserId">
                         <div role="rowheader">
-                            <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="28" Class="pv2-av" Decorative="true" />
+                            <PersonAvatar Nik="@(person.UserId.ToString())" Name="@person.Name" Size="28" Class="pv2-av" Decorative="true" />
                             <div><b>@person.Name</b><div class="role">@RoleLabel(person.Role)</div></div>
                         </div>
                         @for (var i = 0; i < dto.Weeks.Count && i < person.Weeks.Count; i++)

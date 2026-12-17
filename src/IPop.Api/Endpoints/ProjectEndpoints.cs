@@ -13,6 +13,9 @@ public static class ProjectEndpoints
     public static IEndpointRouteBuilder MapProjects(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/projects").RequireAuthorization().RequirePermission("projects.read");
+        // NIK and position are admin-only: every response here is masked for everyone else.
+        g.AddEndpointFilter(ProjectNikPrivacy.Filter);
+        ProjectNikPrivacy.MapMeetingInvitees(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // Projects
@@ -240,7 +243,8 @@ public static class ProjectEndpoints
         // GET /api/projects/{id}/people?q= — the "Add people" dialog. With q: every word must match
         // (full names with spaces), names starting with q first. Without q: suggestions — people the
         // caller shares other projects with, then colleagues from the caller's department.
-        // Current members are never returned. Department is the second line; NIK is not shown.
+        // Current members are never returned. Department is the second line; Email and Site tell twin names
+        // apart. NIK is cleared for non-admins by ProjectNikPrivacy.
         g.MapGet("/{id:guid}/people", async (Guid id, string? q,
             HttpContext http, IProjectService svc, IPopDbContext db, CancellationToken ct) =>
         {
@@ -260,7 +264,8 @@ public static class ProjectEndpoints
                 return Results.Ok(await people
                     .OrderBy(u => u.Name.ToLower().StartsWith(query) ? 0 : u.Name.ToLower().StartsWith(first) ? 1 : u.Name.ToLower().Contains(" " + first) ? 2 : 3)
                     .ThenBy(u => u.Name).Take(12)
-                    .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null))
+                    .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null, u.Email,
+                        u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null)))
                     .ToListAsync(ct));
             }
             if (query.Length > 0) return Results.Ok(Array.Empty<ProjectPersonDto>());
@@ -275,7 +280,8 @@ public static class ProjectEndpoints
                 .OrderBy(u => u.Name).Take(6).Select(u => u.Id).ToListAsync(ct);
             var ids = coworkers.Concat(sameDept).Take(6).ToList();
             var rows = await people.Where(u => ids.Contains(u.Id))
-                .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null))
+                .Select(u => new ProjectPersonDto(u.Id, u.Nik, u.Name, u.Department != null ? u.Department.Name : null, u.Email,
+                        u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null)))
                 .ToListAsync(ct);
             return Results.Ok(ids.Select(i => rows.FirstOrDefault(r => r.UserId == i)).Where(r => r is not null));
         });
@@ -803,7 +809,7 @@ public static class ProjectEndpoints
                 .Where(c => c.TaskId == taskId && !c.IsDeleted)
                 .Include(c => c.Author)
                 .OrderBy(c => c.CreatedAt)
-                .Select(c => new TaskCommentDto(c.Id, c.Author.Name, c.Author.Nik, c.Content, c.ParentCommentId, c.CreatedAt))
+                .Select(c => new TaskCommentDto(c.Id, c.Author.Name, c.Author.Nik, c.Content, c.ParentCommentId, c.CreatedAt, c.AuthorId))
                 .ToListAsync(ct);
             return Results.Ok(rows);
         });
@@ -842,7 +848,7 @@ public static class ProjectEndpoints
             var author = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
             await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, userId.Value, comment.Content, ct);
             await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
-            return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt));
+            return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt, comment.AuthorId));
         }).RequirePermission("projects.write");
 
         // DELETE /api/projects/tasks/{taskId}/comments/{id} — hapus (penulis atau pemilik proyek).
@@ -1197,7 +1203,7 @@ public static class ProjectEndpoints
                 .OrderByDescending(a => a.CreatedAt)
                 .Take(take)
                 .Select(a => new ProjectActivityDto(a.Id, a.TaskId, a.Task.Title, a.Actor.Name,
-                    a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Actor.Nik))
+                    a.Action, a.OldValue, a.NewValue, a.CreatedAt, a.Actor.Nik, a.ActorId))
                 .ToListAsync(ct);
             return Results.Ok(rows);
         });
@@ -1929,14 +1935,16 @@ public static class ProjectEndpoints
     public record AssignRequest(Guid UserId, string? Role);
     // Diskusi Tugas (Fase 2)
     public record AddTaskCommentRequest(string Content, Guid? ParentCommentId);
-    public record TaskCommentDto(Guid Id, string AuthorName, string AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt);
+    /// AuthorId is the person key; AuthorNik is legacy (admins and the author only).
+    public record TaskCommentDto(Guid Id, string AuthorName, string? AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt,
+        Guid? AuthorId = null);
     public record TaskActivityDto(Guid Id, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt);
     public record PagedActivities(IReadOnlyList<TaskActivityDto> Items, int TotalCount, int Page, int PageSize);
 
     /// Project-wide activity row: carries the task title so the Overview feed can render
     /// "<who> <what> on <task>" without an extra lookup per row.
     public record ProjectActivityDto(Guid Id, Guid TaskId, string TaskTitle, string ActorName,
-        string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null);
+        string Action, string? OldValue, string? NewValue, DateTime CreatedAt, string? ActorNik = null, Guid? ActorId = null);
     // Lampiran berkas tugas (referensi NAS)
     public record AddTaskAttachmentRequest(string FileName, long Size, string Server, string Path);
     public record TaskAttachmentDto(Guid Id, string FileName, long FileSize, string UploadedByName, string Server, string Path, DateTime CreatedAt);

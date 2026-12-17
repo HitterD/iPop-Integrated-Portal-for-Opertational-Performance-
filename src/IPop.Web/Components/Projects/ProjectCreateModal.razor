@@ -159,7 +159,7 @@
                                     {
                                         var person = p;
                                         <span class="ch" @key="person.UserId">
-                                            <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="20" Decorative="true" />
+                                            <PersonAvatar Nik="@(person.UserId.ToString())" Name="@person.Name" Size="20" Decorative="true" />
                                             @(person.Name)@(person.UserId == Auth.Me?.UserId ? " (you)" : "")
                                             <button type="button" class="x" aria-label="Remove @person.Name" @onclick="() => RemovePerson(role.Key, person.UserId)"><i data-lucide="x"></i></button>
                                         </span>
@@ -179,7 +179,7 @@
                                     var sg = s;
                                     var gone = suggestGone.Contains(sg.UserId);
                                     <button type="button" class="pv2-btn sm @(gone ? "gone" : "")" @key="sg.UserId" tabindex="@(gone ? -1 : 0)" @onclick="() => AddSuggestion(sg)">
-                                        <PersonAvatar Nik="@sg.Nik" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
+                                        <PersonAvatar Nik="@(sg.UserId.ToString())" Name="@sg.Name" Size="20" Decorative="true" />@(sg.Name)@(string.IsNullOrWhiteSpace(sg.Department) ? "" : " · " + sg.Department) <i data-lucide="plus"></i>
                                     </button>
                                 }
                             </div>
@@ -210,7 +210,8 @@
         int Year,
         DateTime? Deadline,
         string? Goal,
-        string? OwnerNik,
+        /// The chosen owner's user id; null = the creator.
+        Guid? OwnerId,
         string? Color = null,
         /// Set when a template is chosen: POST /api/projects/from-template.
         Guid? TemplateId = null,
@@ -250,7 +251,7 @@
     private List<PersonRef> suggestions = [];
     private readonly HashSet<Guid> suggestGone = [];
 
-    private sealed record PersonRef(Guid UserId, string Nik, string Name, string? Department);
+    private sealed record PersonRef(Guid UserId, string Name, string? Department);
 
     private DateTime StartDay => DateTime.TryParseExact(startText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (Today ?? DateTime.Today).Date;
     private bool IsBlank => selectedId == Guid.Empty;
@@ -523,14 +524,14 @@
     {
         var me = Auth.Me ?? await Auth.LoadMeAsync();
         if (me?.UserId is { } id && Roles.FirstOrDefault(r => r.Key == "lead") is { } lead && !picked.ContainsKey(lead.Key))
-            picked[lead.Key] = [new PersonRef(id, me.Nik, me.Name, me.Department)];
+            picked[lead.Key] = [new PersonRef(id, me.Name, me.Department)];
         if (suggestions.Count == 0 && !string.IsNullOrWhiteSpace(me?.DepartmentCode))
         {
             try
             {
                 var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?departmentCode={Uri.EscapeDataString(me.DepartmentCode)}&pageSize=12");
                 suggestions = (page?.Items ?? []).Where(x => x.UserId is not null && x.UserId != me.UserId)
-                    .Take(6).Select(x => new PersonRef(x.UserId!.Value, x.Nik, x.Name, x.Department)).ToList();
+                    .Take(6).Select(x => new PersonRef(x.UserId!.Value, x.Name, x.Department)).ToList();
             }
             catch { }
         }
@@ -597,7 +598,7 @@
     private void AddPerson(string key, MemberSearchRow? row)
     {
         if (row?.UserId is not { } id) return;
-        AddTo(key, new PersonRef(id, row.Nik, row.Name, row.Department));
+        AddTo(key, new PersonRef(id, row.Name, row.Department));
     }
 
     private void AddTo(string key, PersonRef p)
@@ -637,7 +638,7 @@
             createName.Trim(), start.Year,
             IsBlank ? createDeadline : null,
             string.IsNullOrWhiteSpace(createGoal) ? null : createGoal.Trim(),
-            createOwner?.Nik, selectedColor,
+            createOwner?.UserId, selectedColor,
             IsBlank ? null : selectedId, start, roles));
     }
 

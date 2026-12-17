@@ -56,7 +56,7 @@
                 var color = ProjectStatusUi.SafeColor(project.Color);
                 <div class="pv2pf-row" role="row" tabindex="0" data-pid="@project.ProjectId" @key="project.ProjectId" @onclick="() => OnOpenProject.InvokeAsync(project.ProjectId)" @onkeydown="e => RowKey(e, project)">
                     <div role="cell"><span class="pv2pf-dot" style="background:@color"></span><b class="pv2pf-name" title="@project.Name">@project.Name</b>
-                        @if (!string.IsNullOrEmpty(project.OwnerNik)) { <PersonAvatar Nik="@project.OwnerNik" Name="@project.OwnerName" Size="22" Class="pv2-av" Decorative="true" /> }</div>
+                        @if (project.OwnerId is { } ownerId) { <PersonAvatar Nik="@ownerId.ToString()" Name="@project.OwnerName" Size="22" Class="pv2-av" Decorative="true" /> }</div>
                     <div role="cell" class="pv2pf-dept">@(project.DepartmentName ?? "·")</div>
                     <div role="cell"><span class="pv2-health @h.Css"><i class="pv2-hdot"></i>@h.Label</span></div>
                     <div role="cell"><div class="pv2-pbar"><b><i style="width:@Math.Clamp(project.Progress, 0, 100)%"></i></b><span class="pv2-num">@Math.Clamp(project.Progress, 0, 100)%</span></div></div>

@@ -10,7 +10,8 @@ public record PortfolioDto(string Scope, bool IsSuperAdmin, int ActiveProjects, 
 public record PortfolioProjectDto(Guid ProjectId, string Name, string Status, int Progress,
     DateTime? Deadline, int TaskCount, int DoneCount, int OverdueCount, string Health,
     DateTime? StartDate = null, string? NextMilestoneTitle = null, DateTime? NextMilestoneDate = null,
-    string? OwnerName = null, string? OwnerNik = null, string? DepartmentName = null, string? Color = null);
+    string? OwnerName = null, string? OwnerNik = null, string? DepartmentName = null, string? Color = null,
+    Guid? OwnerId = null);
 
 public record PortfolioPersonDto(Guid UserId, string Name, int OverdueCount, int OpenTaskCount,
     decimal EstimatedHours, int CapacityTasks, bool OverCapacity);

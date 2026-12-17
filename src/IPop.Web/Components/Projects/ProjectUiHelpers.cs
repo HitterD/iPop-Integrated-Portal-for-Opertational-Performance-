@@ -53,11 +53,9 @@ public static class ProjectUiHelpers
         return days < 0 ? "overdue" : days <= 3 ? "soon" : "";
     }
 
-    public static bool IsAssignedToUser(ProjectTaskDto t, string? userNik)
-    {
-        if (t.Assignees.Count == 0 || string.IsNullOrEmpty(userNik)) return false;
-        return t.Assignees.Any(a => a.Nik.Equals(userNik, StringComparison.OrdinalIgnoreCase));
-    }
+    /// People are matched by user id (NIK is admin-only and no longer sent to everyone).
+    public static bool IsAssignedToUser(ProjectTaskDto t, Guid? userId) =>
+        userId is { } id && t.Assignees.Any(a => a.UserId == id);
 
     public static DateTime StartOfWeek(DateTime dt)
     {
