@@ -11,15 +11,15 @@ namespace IPop.Api.Endpoints;
 public static class ChatUserEndpoints
 {
     /// One /users/search hit. Nik is filled for an Admin only; everyone else identifies the person by Id (and Email).
-    public sealed record SearchHit(Guid Id, string? Nik, string Name, string? Email);
+    public sealed record SearchHit(Guid Id, string? Nik, string Name, string? Email, string? PhotoId, string AvatarColor);
 
     /// One /users/directory row. Nik is admin-only; the avatar comes from PhotoId (the opaque photo guid, as in /api/chat/people)
     /// and AvatarColor (tint the server derives from the NIK so the client does not need it).
     public sealed record DirectoryRow(Guid Id, string? Nik, string Name, string? Email, string? Department, string PresenceStatus,
         string? PhotoId, string AvatarColor);
 
-    public static List<SearchHit> ShapeSearch(IEnumerable<(Guid Id, string Nik, string Name, string? Email)> rows, bool admin) =>
-        rows.Select(u => new SearchHit(u.Id, PeopleViewer.Nik(admin, u.Nik), u.Name, u.Email)).ToList();
+    public static List<SearchHit> ShapeSearch(IEnumerable<(Guid Id, string Nik, string Name, string? Email, string? PhotoPath)> rows, bool admin) =>
+        rows.Select(u => new SearchHit(u.Id, PeopleViewer.Nik(admin, u.Nik), u.Name, u.Email, u.PhotoPath, PeopleAvatar.ColorFor(u.Nik))).ToList();
 
     public static DirectoryRow ShapeDirectory(Guid id, string nik, string name, string? email, string? department, string presence,
         string? photoPath, bool admin) =>
@@ -48,10 +48,10 @@ public static class ChatUserEndpoints
                     (EF.Functions.ILike(u.Name, pat) || EF.Functions.ILike(u.Email, pat)))
                 .OrderBy(u => u.Name)
                 .Take(20)
-                .Select(u => new { u.Id, u.Nik, u.Name, u.Email })
+                .Select(u => new { u.Id, u.Nik, u.Name, u.Email, u.PhotoPath })
                 .ToListAsync(ct);
 
-            return Results.Ok(ShapeSearch(users.Select(u => (u.Id, u.Nik, u.Name, (string?)u.Email)), ChatEndpoints.CanSeePositions(http)));
+            return Results.Ok(ShapeSearch(users.Select(u => (u.Id, u.Nik, u.Name, (string?)u.Email, u.PhotoPath)), ChatEndpoints.CanSeePositions(http)));
         });
 
         // GET /api/chat/users/directory?q= — the new-conversation picker shows the whole

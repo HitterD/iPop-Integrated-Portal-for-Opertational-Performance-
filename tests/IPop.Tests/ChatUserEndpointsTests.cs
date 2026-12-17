@@ -141,11 +141,13 @@ public class ChatUserEndpointsTests
     public void Search_rows_carry_the_nik_for_an_admin_only_and_the_json_has_no_trace_of_it_otherwise()
     {
         var id = Guid.NewGuid();
-        var rows = new[] { (id, Secret, "Ratna Dewi", (string?)"ratna.dewi@ipop.co.id") };
+        var rows = new[] { (id, Secret, "Ratna Dewi", (string?)"ratna.dewi@ipop.co.id", (string?)PhotoGuid) };
         var ordinary = JsonSerializer.Serialize(ChatUserEndpoints.ShapeSearch(rows, admin: false), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.DoesNotContain(Secret, ordinary);
         Assert.Contains(id.ToString(), ordinary);
         Assert.Contains("ratna.dewi@ipop.co.id", ordinary);
+        Assert.Contains(PhotoGuid, ordinary);
+        Assert.Matches("\"avatarColor\":\"#[0-9a-f]{6}\"", ordinary);
         var admin = JsonSerializer.Serialize(ChatUserEndpoints.ShapeSearch(rows, admin: true), new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Contains(Secret, admin);
     }

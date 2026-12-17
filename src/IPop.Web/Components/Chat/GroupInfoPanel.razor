@@ -43,7 +43,7 @@
                     {
                         var user = u;
                         <div class="group-add-row" @onclick="() => AddMember(user)">
-                            <PersonAvatar Nik="@user.Nik" Name="@user.Name" Size="24" Class="avatar avatar-24" Decorative="true" />
+                            <PersonAvatar Nik="@user.Nik" Photo="@AvatarPhotos.UrlForId(user.PhotoId)" Color="@user.AvatarColor" Name="@user.Name" Size="24" Class="avatar avatar-24" Decorative="true" />
                             <span class="group-add-name">@user.Name</span>
                         </div>
                     }
@@ -121,7 +121,7 @@
         }
     }
 
-    private record UserSearchResult(Guid Id, string Nik, string Name, string? Email);
+    private record UserSearchResult(Guid Id, string? Nik, string Name, string? Email, string? PhotoId = null, string? AvatarColor = null);
 
     private bool IsPinned => ChatSvc.GroupRooms.Concat(ChatSvc.DirectRooms).FirstOrDefault(r => r.Id == ChatSvc.ActiveRoom?.Id)?.IsPinned ?? false;
 
@@ -161,7 +161,7 @@
         if (addMemberQuery.Length < 2) { addMemberResults = []; return; }
         var res = await Auth.GetAsync<List<UserSearchResult>>($"/api/chat/users/search?q={Uri.EscapeDataString(addMemberQuery)}");
         var activeIds = (ChatSvc.ActiveRoom?.Members.Select(m => m.UserId).ToHashSet()) ?? new HashSet<Guid>();
-        addMemberResults = (res ?? []).Where(u => !activeIds.Contains(u.Id) && u.Nik != Auth.Me?.Nik).Take(10).ToList();
+        addMemberResults = (res ?? []).Where(u => !activeIds.Contains(u.Id) && u.Id != Auth.Me?.UserId).Take(10).ToList();
     }
 
     private async Task AddMember(UserSearchResult user)

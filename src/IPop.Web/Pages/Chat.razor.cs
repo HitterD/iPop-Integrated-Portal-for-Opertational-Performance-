@@ -144,7 +144,7 @@ public partial class Chat
         try
         {
             var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(dmMember.Nik)}");
-            if (d is not null) dmPerson = MapEmployee(d);
+            if (d is not null) dmPerson = MapEmployee(IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, dmMember.Nik));
         }
         catch { dmPerson = null; }
         StateHasChanged();
@@ -516,7 +516,7 @@ public partial class Chat
     // ---- Profile Drawer (click avatar) ----
     private IPop.Web.Models.Employee? profilePerson;
 
-    private record UserSearchResult(Guid Id, string Nik, string Name, string? Email);
+    private record UserSearchResult(Guid Id, string? Nik, string Name, string? Email, string? PhotoId = null, string? AvatarColor = null);
 
     private enum RoomFilter { All, Unread, Groups }
 

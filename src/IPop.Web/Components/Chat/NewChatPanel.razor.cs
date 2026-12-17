@@ -8,8 +8,9 @@ namespace IPop.Web.Components.Chat;
 
 /// Directory row for the new-chat panel: position and department feed the second line
 /// ("Packing Machine Operator · Production").
-public sealed record NewChatPerson(Guid Id, string Nik, string Name, string? Email,
-    string? Position, string? Department, string PresenceStatus);
+/// Nik arrives for an Admin only (office rule); everyone else tells people apart by Id, and the avatar comes from PhotoId + AvatarColor.
+public sealed record NewChatPerson(Guid Id, string? Nik, string Name, string? Email,
+    string? Position, string? Department, string PresenceStatus, string? PhotoId = null, string? AvatarColor = null);
 
 /// What the page needs to create a group: name, members and an optional photo that is
 /// uploaded right after the room exists (the avatar endpoint needs a room id).

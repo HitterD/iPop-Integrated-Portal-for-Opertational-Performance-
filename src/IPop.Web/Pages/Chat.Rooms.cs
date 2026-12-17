@@ -401,7 +401,7 @@ public partial class Chat
             if (nik == GetCurrentUserNik()) continue;
             var user = await LookupUserAsync(nik);
             if (user is not null && newChatPreselected.All(m => m.Id != user.Id))
-                found.Add(new NewChatPerson(user.Id, user.Nik, user.Name, user.Email, null, null, "off"));
+                found.Add(new NewChatPerson(user.Id, user.Nik, user.Name, user.Email, null, null, "off", user.PhotoId, user.AvatarColor));
         }
         // New list instance so the panel's parameter change is noticed.
         newChatPreselected = [.. newChatPreselected, .. found];
@@ -414,7 +414,10 @@ public partial class Chat
         try
         {
             var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
-            return d?.UserId is { } id ? new UserSearchResult(id, d.Nik, d.Name, d.Email) : null;
+            if (d?.UserId is not { } id) return null;
+            d = IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, nik);   // the server leaves Nik empty for non-admins; the caller asked by it, so it keeps it
+            var tint = Guid.TryParse(d.Nik, out _) ? null : IPop.Application.Search.PeopleAvatar.ColorFor(d.Nik);
+            return new UserSearchResult(id, d.Nik, d.Name, d.Email, d.PhotoPath, tint);
         }
         catch { return null; }
     }

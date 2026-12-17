@@ -8,6 +8,8 @@ public static class AvatarPhotos
     private static Dictionary<string, string> _urls = [];
     private static Dictionary<string, string> _large = [];
 
+    private static Uri? _apiBase;
+
     public static event Action? Changed;
 
     /// Bumped on every Set/Clear. A component that skips re-rendering while its own inputs are unchanged
@@ -16,6 +18,7 @@ public static class AvatarPhotos
 
     public static void Set(Uri apiBase, IReadOnlyDictionary<string, string>? photoIds)
     {
+        _apiBase = apiBase;
         _urls = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}").ToString()) ?? [];
         _large = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}/large").ToString()) ?? [];
         Version++;
@@ -23,6 +26,10 @@ public static class AvatarPhotos
     }
 
     public static void Clear() { _urls = []; _large = []; Version++; Changed?.Invoke(); }
+
+    /// Photo URL for a person known only by an opaque photo id (People/New chat rows for non-admins carry no NIK).
+    public static string? UrlForId(string? photoId)
+        => string.IsNullOrEmpty(photoId) ? null : new Uri(_apiBase ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
 
     public static string? Url(string? nik) => nik is not null && _urls.TryGetValue(nik, out var u) ? u : null;
 

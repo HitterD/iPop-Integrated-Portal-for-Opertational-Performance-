@@ -1052,7 +1052,7 @@
             toEmail = toEmail.Trim();
             var hit = await FindUserByEmailAsync(toEmail);
             if (hit is not null)
-                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null)]);
+                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null, hit.Id)]);
             else
             {
                 OpenComposer();
@@ -1098,14 +1098,22 @@
         }
     }
 
-    private sealed record EmailUserHit(Guid Id, string Nik, string Name, string? Email);
+    private sealed record EmailUserHit(Guid Id, string? Nik, string Name, string? Email);
+    private sealed record FoundUser(Guid Id, string Nik, string Name);
 
-    private async Task<EmailUserHit?> FindUserByEmailAsync(string email)
+    /// /api/chat/users/search leaves Nik out for non-admins (office rule); mail recipients are still NIK-keyed,
+    /// so a hit without one is matched by user id in the directory's name search.
+    private async Task<FoundUser?> FindUserByEmailAsync(string email)
     {
         try
         {
             var rows = await Auth.GetAsync<List<EmailUserHit>>($"/api/chat/users/search?q={Uri.EscapeDataString(email)}");
-            return rows?.FirstOrDefault(r => string.Equals(r.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
+            var hit = rows?.FirstOrDefault(r => string.Equals(r.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
+            if (hit is null) return null;
+            if (!string.IsNullOrEmpty(hit.Nik)) return new FoundUser(hit.Id, hit.Nik, hit.Name);
+            var byName = await Auth.GetAsync<List<MemberSearchRow>>($"/api/directory/member-search?q={Uri.EscapeDataString(hit.Name)}");
+            var row = byName?.FirstOrDefault(r => r.UserId == hit.Id);
+            return row is null ? null : new FoundUser(hit.Id, row.Nik, hit.Name);
         }
         catch { return null; }
     }
