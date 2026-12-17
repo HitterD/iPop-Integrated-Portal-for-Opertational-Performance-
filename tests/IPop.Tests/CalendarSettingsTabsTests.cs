@@ -44,6 +44,8 @@ public class CalendarSettingsTabsTests
 
     private sealed class Server(string accountsJson) : HttpMessageHandler
     {
+        /// False = the user has no sharing link yet (GET says so; POST makes one).
+        public bool IcsExists { get; set; } = true;
         public List<(HttpMethod Method, string Path, string? Body)> Requests { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -53,6 +55,8 @@ public class CalendarSettingsTabsTests
             {
                 "/api/calendar/external/accounts" => accountsJson,
                 "/api/calendar/settings" => """{"notifyDelegateChanges":true,"notifyShareRequests":true,"sharingIntroSeen":true}""",
+                "/api/calendar/external/ics" when request.Method == HttpMethod.Post => """{"url":"https://ipop.santos.co.id/api/calendar/ics/FULLTOKEN123.ics","includeDetails":false,"maskedUrl":"https://ipop.santos.co.id/api/calendar/ics/•••123.ics"}""",
+                "/api/calendar/external/ics" when !IcsExists => """{"exists":false,"includeDetails":false,"lastFetchedAt":null,"createdAt":null,"maskedUrl":null}""",
                 "/api/calendar/external/ics" => """{"exists":true,"includeDetails":false,"lastFetchedAt":null,"createdAt":"2026-12-01T00:00:00Z","maskedUrl":"https://ipop.santos.co.id/api/calendar/feed/9fK2…c7a1.ics"}""",
                 _ when request.Method == HttpMethod.Patch && path.StartsWith("/api/calendar/external/accounts/") => """{"id":"11111111-1111-1111-1111-111111111111"}""",
                 _ => "[]",
@@ -310,17 +314,41 @@ public class CalendarSettingsTabsTests
         var body = cut.Find(".cs-body").TextContent;
         Assert.Contains("Share my calendar", body);
         Assert.Contains("Share on Outlook or MDaemon", body);
-        Assert.Contains("Office network only", body);
+        Assert.Contains("Internal link", body);
+        Assert.Contains("Anyone who has this link can open it, from any network. Share it with care.", body);
+        Assert.DoesNotContain("Office network", body);          // the server does not check the network (PR #60): never promise it
+        Assert.DoesNotContain("inside the office", body);
         Assert.Contains("What people can see", body);
         Assert.Contains("Show Busy only", body);
         Assert.Contains("Show titles & locations", body);
-        Assert.Contains("Copy link", body);
+        // Only a masked preview exists: nothing to copy, and no button that says Copy but resets the link.
+        Assert.DoesNotContain("Copy link", body);
+        Assert.Equal(1, cut.FindAll(".feed-body button").Count(b => b.TextContent.Trim() == "Reset link"));
         Assert.Contains("Reset link", body);
         Assert.Contains("Turn off", body);
         Assert.Contains("Not opened yet", body);
         Assert.Contains("gives you a new link and the old one stops working", body);
-        foreach (var jargon in new[] { "ICS", "URL", "Regenerate", "Revoke", "Internal", "Include", "Details", "Last fetched", "Calendar feed" })
+        foreach (var jargon in new[] { "ICS", "URL", "Regenerate", "Revoke", "Internal URL", "Include", "Details", "Last fetched", "Calendar feed" })
             Assert.DoesNotContain(jargon, body);
         Assert.Equal("true", cut.FindAll(".share-pick .cal-seg-item")[0].GetAttribute("aria-pressed"));
+    }
+
+    [Fact]
+    public void A_new_sharing_link_shows_Copy_link_once_and_says_it_opens_from_any_network()
+    {
+        var (ctx, server) = Context(Accounts());
+        using var _c = ctx;
+        server.IcsExists = false;
+        var cut = Open(ctx);
+        cut.WaitForElement("[role=tab]");
+        Tab(cut, "Share (ICS)");
+        cut.WaitForElement(".feed-body .cal-btn");
+        cut.FindAll(".feed-body button").First(b => b.TextContent.Contains("Create link")).Click();
+        cut.WaitForElement(".urlbox-in");
+
+        Assert.Equal("https://ipop.santos.co.id/api/calendar/ics/FULLTOKEN123.ics", cut.Find(".urlbox-in").GetAttribute("value"));
+        Assert.Contains("Copy link", cut.Find(".urlbox").TextContent);
+        Assert.Contains("shows the full link only once", cut.Find(".feed-once").TextContent);
+        Assert.DoesNotContain("Office network", cut.Find(".cs-body").TextContent);
     }
 }

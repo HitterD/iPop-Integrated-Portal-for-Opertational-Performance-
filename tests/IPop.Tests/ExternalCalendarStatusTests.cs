@@ -32,8 +32,14 @@ public class ExternalCalendarStatusTests
         public Task<string> RefreshAsync(string refreshToken, CancellationToken ct) => Task.FromResult("access");
         public Task<IReadOnlyList<GoogleCalendarInfo>> ListCalendarsAsync(string accessToken, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<GoogleCalendarInfo>>([new("me@gmail.com", "me@gmail.com", true, "#039be5"), new(Family, "Family", false, "#0b8043")]);
-        public Task<IReadOnlyList<ICalEvent>> ListEventsAsync(string accessToken, string calendarId, DateTime f, DateTime t, CancellationToken ct) =>
-            Fail.TryGetValue(calendarId, out var ex) ? throw ex : Task.FromResult<IReadOnlyList<ICalEvent>>(Events.GetValueOrDefault(calendarId) ?? []);
+        /// Calendar id → a gate its read waits on (a sync that is busy on the network); <see cref="Reading"/> fires when one is reached.
+        public Dictionary<string, TaskCompletionSource> Gate { get; } = [];
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<IReadOnlyList<ICalEvent>> ListEventsAsync(string accessToken, string calendarId, DateTime f, DateTime t, CancellationToken ct)
+        {
+            if (Gate.TryGetValue(calendarId, out var gate)) { Reading.TrySetResult(); await gate.Task; }
+            return Fail.TryGetValue(calendarId, out var ex) ? throw ex : Events.GetValueOrDefault(calendarId) ?? [];
+        }
         public Task RevokeAsync(string token, CancellationToken ct) => Task.CompletedTask;
     }
 
@@ -170,6 +176,82 @@ public class ExternalCalendarStatusTests
         Assert.Equal("Server error", ExternalCalendarSync.FailureReason(new HttpRequestException("x", null, HttpStatusCode.BadGateway)));
         Assert.Equal("Network timeout", ExternalCalendarSync.FailureReason(new TaskCanceledException()));
         Assert.Equal("Couldn't reach server", ExternalCalendarSync.FailureReason(new HttpRequestException("down")));
+    }
+
+    // ── A pick made while a sync is reading ──
+
+    private static async Task<(ExternalCalendarAccount Account, FakeGoogle Google, TestDb Db, User Me)> SyncedWithFamilyAsync()
+    {
+        var t = new TestDb();
+        var me = t.AddUser("100");
+        var a = AddGoogle(t, me.Id, new ExternalCalendarEntry("me@gmail.com", "Personal", true), new ExternalCalendarEntry(Family, "Family", true));
+        var google = new FakeGoogle();
+        google.Events["me@gmail.com"] = [Ev("p1", Today.AddDays(1).AddHours(3))];
+        google.Events[Family] = [Ev("f1", Today.AddDays(2).AddHours(3), "Family dinner")];
+        await Sync(t, google).SyncAsync(a.Id, default);
+        return (a, google, t, me);
+    }
+
+    private static async Task<(string Name, bool Selected, string? Status)[]> PicksAsync(TestDb t, Guid accountId) =>
+        ExternalCalendarSync.Calendars(await t.Verify().ExternalCalendarAccounts.SingleAsync(x => x.Id == accountId))
+            .Select(c => (c.Name, c.Selected, c.Status)).ToArray();
+
+    [Fact]
+    public async Task Switching_a_calendar_off_while_a_sync_is_reading_waits_for_it_and_is_not_written_back()
+    {
+        var (a, google, t, me) = await SyncedWithFamilyAsync();
+        using var _t = t;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        google.Gate[Family] = release;
+        using var syncDb = t.Verify();
+        var sync = new ExternalCalendarSync(syncDb, new NoCalDav(), google, Secrets()).SyncAsync(a.Id, default);
+        await google.Reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var patchDb = t.Verify();
+        var patch = ExternalCalendarEndpoints.PatchAsync(patchDb, me.Id, a.Id, new(SelectedCalendarIds: ["me@gmail.com"]), default);
+        await Task.Delay(300);
+        Assert.False(patch.IsCompleted);   // takes the same per-account lock as the sync
+
+        release.SetResult();
+        Assert.Equal(ExternalSyncOutcome.Synced, await sync.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True((await patch.WaitAsync(TimeSpan.FromSeconds(10))).Found);
+
+        var picks = await PicksAsync(t, a.Id);
+        Assert.Equal(("Family", false, (string?)null), picks.Single(p => p.Name == "Family"));
+        Assert.Equal("synced", picks.Single(p => p.Name == "Personal").Status);
+        Assert.DoesNotContain("Family dinner", await t.Verify().CalendarEvents.Where(e => e.ExternalAccountId == a.Id).Select(e => e.Title).ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_sync_never_re_picks_or_re_imports_a_calendar_switched_off_meanwhile_even_without_the_lock()
+    {
+        var (a, google, t, me) = await SyncedWithFamilyAsync();
+        using var _t = t;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        google.Gate[Family] = release;
+        google.Events[Family] = [Ev("f1", Today.AddDays(2).AddHours(3), "Family dinner"), Ev("f2", Today.AddDays(4).AddHours(3), "Family picnic")];
+        using var syncDb = t.Verify();
+        var sync = new ExternalCalendarSync(syncDb, new NoCalDav(), google, Secrets()).SyncAsync(a.Id, default);
+        await google.Reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Another writer (not taking the lock) switches Family off and removes its mirrors while the sync is still on the network.
+        using (var other = t.Verify())
+        {
+            var acc = await other.ExternalCalendarAccounts.SingleAsync(x => x.Id == a.Id);
+            acc.CalendarsJson = ExternalCalendarSync.CalendarsToJson(ExternalCalendarSync.Calendars(acc).Select(c => c.Id == Family ? c with { Selected = false, Status = null } : c));
+            await other.SaveChangesAsync();
+            await other.CalendarEvents.Where(e => e.ExternalAccountId == a.Id && e.Title == "Family dinner").ExecuteDeleteAsync();
+        }
+        release.SetResult();
+        Assert.Equal(ExternalSyncOutcome.Synced, await sync.WaitAsync(TimeSpan.FromSeconds(10)));
+
+        var picks = await PicksAsync(t, a.Id);
+        Assert.Equal(("Family", false, (string?)null), picks.Single(p => p.Name == "Family"));
+        Assert.Equal("synced", picks.Single(p => p.Name == "Personal").Status);
+        var titles = await t.Verify().CalendarEvents.Where(e => e.ExternalAccountId == a.Id).Select(e => e.Title).ToListAsync();
+        Assert.DoesNotContain("Family dinner", titles);
+        Assert.DoesNotContain("Family picnic", titles);
+        Assert.Single(titles);
     }
 
     // ── API list + patch ──

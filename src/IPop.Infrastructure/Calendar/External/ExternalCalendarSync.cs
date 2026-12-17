@@ -86,9 +86,10 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
 
     public static string Sha256Hex(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 
-    /// One sync per account at a time (the 10-minute worker and "Sync now" can meet); the API runs as one replica.
+    /// One sync per account at a time (the 10-minute worker and "Sync now" can meet); the API runs as one replica. A change to the
+    /// account's picked calendars or a disconnect takes the same lock, so it can never be overwritten by a sync that was already reading.
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> Locks = new();
-    internal static SemaphoreSlim LockFor(Guid accountId) => Locks.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+    public static SemaphoreSlim LockFor(Guid accountId) => Locks.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
 
     public async Task<ExternalSyncOutcome> SyncAsync(Guid accountId, CancellationToken ct)
     {
@@ -158,7 +159,7 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
             await SaveFailureAsync(account, selected, failed, colors, ct);
             return ExternalSyncOutcome.Failed;
         }
-        try { await ReconcileAsync(account, selected, fetched, failed, colors, from, to, ct); }
+        try { if (!await ReconcileAsync(account, selected, fetched, failed, colors, from, to, ct)) return ExternalSyncOutcome.Skipped; }
         catch (DbUpdateException ex)
         {
             // Someone else wrote the same mirror key meanwhile (unique OwnerId/Source/ExternalId): start over once from the database.
@@ -166,7 +167,7 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
             db.ChangeTracker.Clear();
             account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.Id == accountId, ct);
             if (account is null || account.IsInvalid) return ExternalSyncOutcome.Skipped;
-            try { await ReconcileAsync(account, selected, fetched, failed, colors, from, to, ct); }
+            try { if (!await ReconcileAsync(account, selected, fetched, failed, colors, from, to, ct)) return ExternalSyncOutcome.Skipped; }
             catch (DbUpdateException again)
             {
                 _log.LogWarning("External calendar account {Account}: reconcile failed twice ({Error}); next pass retries", accountId, again.GetType().Name);
@@ -227,10 +228,24 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
     private async Task SaveFailureAsync(ExternalCalendarAccount account, List<ExternalCalendarEntry> selected,
         Dictionary<string, string> failed, Dictionary<string, string> colors, CancellationToken ct)
     {
-        account.CalendarsJson = WithStatuses(account, selected, failed, colors);
+        if (await RefreshPicksAsync(account, selected, ct) is not { } current) return;
+        account.CalendarsJson = WithStatuses(account, current, failed, colors);
         account.LastError = Trim($"Couldn't reach {ExternalCalendarProviders.Label(account.Provider)}. Trying again soon.", 300);
         account.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+    }
+
+    /// Re-reads the account's calendars from the database just before a write and narrows what this sync read to the calendars still
+    /// picked there: a calendar switched off while the sync was reading is neither re-picked, re-statused nor re-imported, and the
+    /// owner's newer picks are never overwritten with the list this sync started from. Null = the account is gone.
+    private async Task<List<ExternalCalendarEntry>?> RefreshPicksAsync(ExternalCalendarAccount account, List<ExternalCalendarEntry> read, CancellationToken ct)
+    {
+        var json = await db.ExternalCalendarAccounts.AsNoTracking().Where(a => a.Id == account.Id).Select(a => a.CalendarsJson).FirstOrDefaultAsync(ct);
+        if (json is null) return null;
+        account.CalendarsJson = json;
+        db.Entry(account).Property(a => a.CalendarsJson).IsModified = true;
+        var current = ParseCalendars(json);
+        return read.Where(r => current.Any(c => c.Id == r.Id && c.Selected)).ToList();
     }
 
     /// Stops the account and removes every mirror it made (CalDAV 401 / Google invalid_grant).
@@ -245,12 +260,15 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
         _log.LogInformation("External calendar account {Account} ({Provider}) invalidated; mirrors removed", account.Id, account.Provider);
     }
 
-    private async Task ReconcileAsync(ExternalCalendarAccount account, List<ExternalCalendarEntry> selected,
+    /// False when the account was removed while the sync was reading (nothing is written then).
+    private async Task<bool> ReconcileAsync(ExternalCalendarAccount account, List<ExternalCalendarEntry> selected,
         List<(ExternalCalendarEntry Cal, ICalEvent Ev)> fetched, Dictionary<string, string> failed, Dictionary<string, string> colors,
         DateTime from, DateTime to, CancellationToken ct)
     {
+        if (await RefreshPicksAsync(account, selected, ct) is not { } stillPicked) return false;
+        selected = stillPicked;
         var desired = new Dictionary<string, (ExternalCalendarEntry Cal, ICalEvent Ev)>();
-        foreach (var f in fetched)
+        foreach (var f in fetched.Where(f => selected.Any(c => c.Id == f.Cal.Id)))
         {
             if (f.Ev.Skip || f.Ev.EndUtc <= from || f.Ev.StartUtc >= to) continue;
             desired[ExternalIdFor(f.Cal.Id, f.Ev.Uid, f.Ev.RecurrenceId)] = f;
@@ -300,6 +318,7 @@ public sealed class ExternalCalendarSync(IPopDbContext db, ICalDavClient caldav,
         account.LastError = null;
         account.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        return true;
     }
 
     /// Single-line trim with a hard cap; control characters other than newlines/tabs are dropped.

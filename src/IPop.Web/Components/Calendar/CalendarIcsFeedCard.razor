@@ -7,7 +7,8 @@
 @inject IJSRuntime JS
 
 @* Settings › Share (ICS), in plain English (settings v2, mockup §5): "Share my calendar" lets Outlook or MDaemon show the user's busy
-   times through a private link that only works inside the office network. The full link is shown only right after it is made
+   times through a private link. The link is a secret address on the internal host; the server does not check the network, so
+   anyone who has it can open it from anywhere (PR #60): the card says so and never promises "office network only". The full link is shown only right after it is made
    (the server keeps only a hash); later a masked preview. "Show Busy only" (default) or "Show titles & locations"; Private events and
    events from connected calendars are never shared. *@
 <section class="cs-sec" aria-label="Share my calendar">
@@ -16,7 +17,7 @@
     <div class="cs-group feed" style="margin-top:0">
         <div class="cs-row">
             <span class="cs-gi" aria-hidden="true"><i data-lucide="link"></i></span>
-            <span class="cs-t" style="gap:3px"><b style="overflow:visible">Share on Outlook or MDaemon<span class="lan net"><i data-lucide="building-2" aria-hidden="true"></i>Office network only</span></b><small style="white-space:normal">Works inside the office network. Anyone who has this link can open it, so share it with care.</small></span>
+            <span class="cs-t" style="gap:3px"><b style="overflow:visible">Share on Outlook or MDaemon<span class="lan net"><i data-lucide="building-2" aria-hidden="true"></i>Internal link</span></b><small style="white-space:normal">Anyone who has this link can open it, from any network. Share it with care.</small></span>
         </div>
         <div class="feed-body">
             @if (status is null)
@@ -38,8 +39,8 @@
                     }
                     else
                     {
+                        @* Only a masked preview is left: copying is not possible (the server keeps a hash), so there is no Copy button here, only Reset link below. *@
                         <span title="iPop shows the full link only once. Reset link makes a new one.">@status.MaskedUrl</span>
-                        <button type="button" class="cal-btn" title="iPop shows the full link only once. Reset link makes a new one." @onclick="RegenerateAsync"><i data-lucide="copy"></i> Copy link</button>
                     }
                 </div>
                 @if (fullUrl is not null) { <small class="cs-hint feed-once"><i data-lucide="info" aria-hidden="true"></i>Copy it now. For safety, iPop shows the full link only once.</small> }

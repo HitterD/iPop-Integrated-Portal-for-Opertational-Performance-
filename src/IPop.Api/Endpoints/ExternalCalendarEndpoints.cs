@@ -174,6 +174,16 @@ public static class ExternalCalendarEndpoints
     /// moves the account's existing mirrors to it too. Returns (found, needs a sync for newly picked calendars).
     public static async Task<(bool Found, bool Resync)> PatchAsync(IPopDbContext db, Guid userId, Guid id, PatchAccountRequest req, CancellationToken ct)
     {
+        // Same per-account lock as a sync: a pick made while a sync is reading waits for it, so the sync can never write the old picks
+        // back or re-import the mirrors this call just deleted.
+        var gate = ExternalCalendarSync.LockFor(id);
+        await gate.WaitAsync(ct);
+        try { return await PatchLockedAsync(db, userId, id, req, ct); }
+        finally { gate.Release(); }
+    }
+
+    private static async Task<(bool Found, bool Resync)> PatchLockedAsync(IPopDbContext db, Guid userId, Guid id, PatchAccountRequest req, CancellationToken ct)
+    {
         var account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.Id == id && a.UserId == userId, ct);
         if (account is null) return (false, false);
         var resync = false;
@@ -208,9 +218,15 @@ public static class ExternalCalendarEndpoints
     public static async Task<bool> DisconnectAsync(IPopDbContext db, Guid userId, Guid id, CancellationToken ct)
     {
         if (!await db.ExternalCalendarAccounts.AnyAsync(a => a.Id == id && a.UserId == userId, ct)) return false;
-        await db.CalendarEvents.Where(e => e.ExternalAccountId == id).ExecuteDeleteAsync(ct);
-        await db.ExternalCalendarAccounts.Where(a => a.Id == id).ExecuteDeleteAsync(ct);
-        return true;
+        var gate = ExternalCalendarSync.LockFor(id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            await db.CalendarEvents.Where(e => e.ExternalAccountId == id).ExecuteDeleteAsync(ct);
+            await db.ExternalCalendarAccounts.Where(a => a.Id == id).ExecuteDeleteAsync(ct);
+            return true;
+        }
+        finally { gate.Release(); }
     }
 
     public static async Task<List<AccountDto>> ListAsync(IPopDbContext db, Guid userId, CancellationToken ct)
