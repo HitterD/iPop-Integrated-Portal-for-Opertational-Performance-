@@ -79,7 +79,7 @@ public class RealtimeTests
         await new PresenceBroadcaster(rt).BroadcastAsync("90001", "busy");
 
         Assert.Equal(
-            [("all", "directoryChanged", 0), ("all", "auditChanged", 0), ("all", "presenceChanged", 2)],
+            [("all", "directoryChanged", 0), ("all", "auditChanged", 0), ("group:presence-legacy", "presenceChanged", 2)],
             hub.Sent.Select(s => (s.Target, s.Method, s.Args.Length)).ToList());
         Assert.Equal(["90001", "busy"], hub.Sent[2].Args);
     }
@@ -94,7 +94,7 @@ public class RealtimeTests
 
         await new PresenceBroadcaster(Rt(hub)).BroadcastAsync("90001", id, "away");
 
-        Assert.Equal([("all", "presenceChangedById", 2), ("all", "presenceChanged", 2)],
+        Assert.Equal([("all", "presenceChangedById", 2), ("group:presence-legacy", "presenceChanged", 2)],
             hub.Sent.Select(s => (s.Target, s.Method, s.Args.Length)).ToList());
         Assert.Equal(new object?[] { id, "away" }, hub.Sent[0].Args);
         Assert.DoesNotContain((object?)"90001", hub.Sent[0].Args);

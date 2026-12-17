@@ -6,6 +6,10 @@ public static class PeopleAvatar
 {
     private static readonly string[] Colors = ["#2e7d5b", "#7d5ba6", "#8a6d3b", "#b3543f", "#4f6d8f", "#5b7d2e"];
 
+    /// Item 230 step C: a person's tint is keyed by user id ("D" format), the same key IPop.Web.Models.AvatarPalette.For(Guid?)
+    /// and PersonAvatar UserId= use, so a server-shaded hit and a client-shaded avatar of one person match.
+    public static string ColorFor(Guid userId) => ColorFor(userId.ToString("D"));
+
     public static string ColorFor(string? key)
     {
         if (string.IsNullOrEmpty(key)) return Colors[0];

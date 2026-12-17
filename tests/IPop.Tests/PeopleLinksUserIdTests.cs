@@ -33,4 +33,19 @@ public class PeopleLinksUserIdTests
         Assert.Equal([Id], links.UserIds($"{links.Token(Id)},{token},junk"));
         Assert.Equal(["90001", Id.ToString()], links.Niks($"{token},{links.Token(Id)}"));
     }
+
+    /// Step C: a person without a key (null NIK for a non-admin, missing id) must not take the page down.
+    [Fact]
+    public void Missing_keys_give_an_empty_token_instead_of_throwing()
+    {
+        var links = new PeopleLinks();
+        Assert.Equal("", links.Token((string?)null));
+        Assert.Equal("", links.Token("  "));
+        Assert.Equal("", links.Token((Guid?)null));
+        Assert.Equal("", links.Token((Guid?)Guid.Empty));
+        Assert.Equal(links.Token(Id), links.Token((Guid?)Id));
+        Assert.Equal("/directory/person/", links.Profile((string)null!));
+        Assert.Equal(links.Token("90001"), links.Tokens(new string?[] { null, "90001", "" }));
+        Assert.Null(links.Nik(""));
+    }
 }

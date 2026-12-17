@@ -8,6 +8,11 @@ public static class RealtimeEvents
     // remove in step C (it puts every user's NIK on every client).
     public const string PresenceChanged = "presenceChanged";   // (nik, status)
     public const string PresenceChangedById = "presenceChangedById"; // (userId, status) — no NIK
+    // Item 230 step C (opt-out): legacy presenceChanged(nik, ..) goes only to this group. Every /hubs/app connection
+    // joins it on connect; a client whose presence consumers all read PresenceChangedById calls the hub method
+    // PresenceIdOnly after every (re)connect to leave it. Admins always stay (NIK is visible to admins).
+    public const string PresenceLegacyGroup = "presence-legacy";
+    public const string PresenceIdOnlyMethod = "PresenceIdOnly";
     public const string DirectoryChanged = "directoryChanged"; // ()
     public const string AuditChanged = "auditChanged";         // ()
     public const string BadgeChanged = "badgeChanged";         // (key, count)

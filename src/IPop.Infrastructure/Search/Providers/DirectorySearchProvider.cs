@@ -40,7 +40,7 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
             r.Id.ToString(), Info.Key, r.Name, PeopleSubtitle(r),
             !r.Name.Contains(s, StringComparison.OrdinalIgnoreCase) && r.Email.Contains(s, StringComparison.OrdinalIgnoreCase) ? r.Email : null,
             $"/directory/person/{r.Id}", "user", r.UpdatedAt, SearchMatch.Classify(r.Name, s),
-            AvatarColor: PeopleAvatar.ColorFor(r.Nik), Initials: SearchPaging.Initials(r.Name), Nik: PeopleViewer.LinkKey(admin, r.Id, r.Nik),
+            AvatarColor: PeopleAvatar.ColorFor(r.Id), Initials: SearchPaging.Initials(r.Name), Nik: PeopleViewer.LinkKey(admin, r.Id, r.Nik),
             Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", Mark: r.Mark,
             Person: new SearchPerson(r.Email, r.Department, r.Division, r.PhotoId, r.PresenceStatus,
                 admin ? r.Position : null, PeopleViewer.Nik(admin, r.Nik)))).ToList();

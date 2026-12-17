@@ -35,7 +35,9 @@ public class LeavePresenceTests
         }
         public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
         public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
-        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        // Item 230 step C: legacy presenceChanged goes to the presence-legacy group instead of to all.
+        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) =>
+            ToAllAsync(evt, payload, ct);
     }
 
     internal static CalendarEvent Leave(TestDb t, Guid owner, DateTime from, DateTime to, Guid? type = null, string vis = CalendarVisibility.Busy,
