@@ -45,7 +45,7 @@
 .lv-strip svg, .lv-strip i { width: 16px; height: 16px; flex: none; color: var(--lv-ring); }
 .lv-strip b { color: var(--ink); font-weight: 600; }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .lv-strip { margin: 6px 10px 10px; }
   /* Phone header: the compact pill shrinks before the name does. */
   .header-name-row .leave-pill.compact { margin-left: 6px; min-width: 0; }
