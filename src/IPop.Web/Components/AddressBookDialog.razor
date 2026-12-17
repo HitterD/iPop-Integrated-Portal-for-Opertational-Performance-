@@ -138,7 +138,7 @@
             {
                 <div class="ab-filters">
                     <label class="ab-search"><i data-lucide="search"></i>
-                        <input type="search" placeholder="Search by name or NIK" aria-label="Search by name or NIK" @bind="query" @bind:event="oninput" @bind:after="OnQueryChanged" @ref="searchRef" />
+                        <input type="search" placeholder="@SearchHint" aria-label="@SearchHint" @bind="query" @bind:event="oninput" @bind:after="OnQueryChanged" @ref="searchRef" />
                     </label>
                     @MultiSelect("dept", "Department", "All departments", departments.Select(d => (d.Code, d.Name)).ToList(), deptCodes)
                     @MultiSelect("site", "Site", "All sites", sites.Select(s => (s.Code, s.Name)).ToList(), siteCodes)
@@ -272,6 +272,9 @@
     private HashSet<string> existing = new(StringComparer.OrdinalIgnoreCase);
     /// Already chosen by the caller: its list may name people by NIK (Calendar) or by user id (Mail).
     private bool Has(MemberSearchRow r) => existing.Contains(r.Nik) || (r.UserId is { } id && existing.Contains(id.ToString()));
+
+    /// A normal user matches on name only (the NIK is admin-only), so the hint must not offer a NIK search.
+    private string SearchHint => Auth.IsAdmin ? "Search by name or NIK" : "Search by name";
     private HashSet<Guid> existingGroups = [];
     // Insertion order = the order chips are added in.
     private readonly Dictionary<string, MemberSearchRow> picked = new(StringComparer.OrdinalIgnoreCase);
