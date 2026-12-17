@@ -1,0 +1,21 @@
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@* The list of the six parts: the left column on a desktop, the "home" screen on a phone. Real links, so Back and a reload keep the place. *@
+<nav class="ms-nav" aria-label="Mail settings sections">
+    <a class="ms-back" href="/mail"><i data-lucide="chevron-left"></i>Back to Mail</a>
+    <h2>Mail settings</h2>
+    @foreach (var s in MailSettingsSections.All)
+    {
+        var on = Active == s.Key;
+        <a class="ms-sn @(on ? "on" : "")" href="@MailSettingsSections.Href(s.Key)" aria-current="@(on ? "page" : null)">
+            <span class="ms-tile"><i data-lucide="@s.Icon"></i></span>
+            <span class="ms-sn-t"><b>@s.Title</b><small>@s.Blurb</small></span>
+            <i class="ms-chev" data-lucide="chevron-right"></i>
+        </a>
+    }
+</nav>
+
+@code {
+    /// Key of the open part; empty on the phone home screen, where nothing is open yet.
+    [Parameter] public string? Active { get; set; }
+}

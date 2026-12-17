@@ -25,7 +25,22 @@ public partial class Mail
         if (_tagSvc is { } t) t.Changed -= OnTagsChanged;
     }
 
-    private void OnTagsChanged() { if (!_disposed) _ = InvokeAsync(StateHasChanged); }
+    private void OnTagsChanged()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            // The tag being filtered on was deleted (here, or in Settings or Admin): drop the filter and show the
+            // folder again instead of leaving a pill over an empty list.
+            if (tagFilter is not null && TagSvc is { Loaded: true } t && t.Find(tagFilter) is null)
+            {
+                tagFilter = null;
+                UpdateHeader();
+                await LoadPage(1);
+            }
+            StateHasChanged();
+        });
+    }
 
     private Task LoadTagsAsync() => TagSvc?.LoadAsync() ?? Task.CompletedTask;
 

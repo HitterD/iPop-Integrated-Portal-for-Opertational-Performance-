@@ -33,9 +33,7 @@
         {
             <IPop.Web.Components.Phone.Mail.MailboxesSheet Open="true" OnClose="() => mFolderSheet = false"
                 Boxes="PhoneBoxes" Labels="DisplayLabels" ActiveLabel="@labelFilter"
-                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSheetSection"
-                DensityLabel="@(density == MailListDensity.Compact ? "Comfortable rows" : "Compact rows")" OnDensity="PhoneToggleDensity"
-                OnEmptyTrash="() => { mFolderSheet = false; return EmptyTrashFromMenu(); }" />
+                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSheetSection" />
         }
         else if (mFolderSheet)
         {
@@ -86,8 +84,7 @@
                     @TagsSection
                 </div>
                 <div class="mlx-foot">
-                    @SettingsMenu
-                    <button type="button" class="mlx-setbtn @(settingsMenuOpen ? "on" : "")" aria-haspopup="menu" aria-expanded="@(settingsMenuOpen ? "true" : "false")" @onclick="() => settingsMenuOpen = !settingsMenuOpen">
+                    <button type="button" class="mlx-setbtn" @onclick='() => OpenSettings("display")'>
                         <i data-lucide="settings"></i><span>Mail settings</span>
                     </button>
                 </div>
@@ -112,8 +109,7 @@
                 }
                 <span class="mlx-sp"></span>
                 <span class="mlx-railset">
-                    @SettingsMenu
-                    <button type="button" class="mlx-rb @(settingsMenuOpen ? "on" : "")" title="Mail settings" aria-label="Mail settings" aria-haspopup="menu" @onclick="() => settingsMenuOpen = !settingsMenuOpen"><i data-lucide="settings"></i></button>
+                    <button type="button" class="mlx-rb" title="Mail settings" aria-label="Mail settings" @onclick='() => OpenSettings("display")'><i data-lucide="settings"></i></button>
                 </span>
             </div>
         </section>
@@ -268,10 +264,7 @@
                 <div class="mlx-trash" role="note">
                     <i data-lucide="info"></i>
                     <span>Deleting a message from Trash removes it forever. Use Restore to move it back.</span>
-                    @if (Items.Count > 0)
-                    {
-                        <button type="button" class="mlx-linkbtn" @onclick="ConfirmEmptyTrash">Empty Trash</button>
-                    }
+                    <button type="button" class="mlx-linkbtn" title="Empty Trash lives in Mail settings › Display › Maintenance" @onclick='() => OpenSettings("display")'>Trash settings</button>
                 </div>
             }
 
@@ -576,14 +569,6 @@
 
 @* ============ FLOATING DOCKED COMPOSER ============ *@
 @MyTagsDialog
-@if (settingsSection is not null)
-{
-    <MailSettingsModal Section="@settingsSection"
-                       OnClose="CloseSettings"
-                       OnLabelsChanged="OnLabelsEdited"
-                       OnUseTemplate="UseTemplateFromSettings" />
-}
-
 @if (kbdSheetOpen)
 {
     <div class="mail-kbd-backdrop" @onclick="() => kbdSheetOpen = false"></div>
@@ -796,13 +781,6 @@
     // List density: Compact (2 lines) by default, Comfortable (3 lines) — per user per device.
     private string density = MailListDensity.Compact;
     private bool scrollReaderTop;
-
-    private async Task SetDensity(string d)
-    {
-        density = MailListDensity.Parse(d);
-        await Auth.SetUserSettingAsync(MailListDensity.Key, density);
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
 
     private void OnCheckKey(KeyboardEventArgs e) { if (e.Key is " " or "Enter") ToggleSelectAll(); }
 
@@ -1020,11 +998,11 @@
             else parsed[Uri.UnescapeDataString(part[..eq])] = Uri.UnescapeDataString(part[(eq + 1)..]);
         }
 
-        if (parsed.TryGetValue("settings", out var settingsVal) && settingsVal is "signature" or "ooo" or "rules" or "labels" or "templates")
+        // Older links (/mail?settings=ooo) open the settings panel on that part.
+        if (parsed.TryGetValue("settings", out var settingsVal) && MailSettingsSections.Canonical(settingsVal) is not null)
         {
             _lastHandledQuery = query;
-            settingsSection = settingsVal;
-            StateHasChanged();
+            OpenSettings(settingsVal);
             return;
         }
 
@@ -1253,18 +1231,6 @@
         return await c;
     }
 
-    /// Labels changed in Settings: a deleted label that is open leaves its view.
-    private async Task OnLabelsEdited()
-    {
-        await LoadLabelsAsync();
-        if (labelFilter is { } open && !serverLabels.Any(l => l.Name == open))
-        {
-            labelFilter = null; advLabel = "";
-            UpdateHeader();
-            await LoadPage(1);
-        }
-    }
-
     private async Task LoadLabelsAsync()
     {
         try
@@ -1357,8 +1323,6 @@
         mFolderSheet = false;
         OpenSettings(section);
     }
-
-    private Task PhoneToggleDensity() => SetDensity(density == MailListDensity.Compact ? MailListDensity.Comfortable : MailListDensity.Compact);
 
     /// <summary>Phone Back (popstate): close the composer first, else the reader.</summary>
     [JSInvokable]
@@ -2099,7 +2063,6 @@
                 else if (moreMenuOpen) moreMenuOpen = false;
                 else if (labelMenuOpen) labelMenuOpen = false;
                 else if (bulkLabelOpen) bulkLabelOpen = false;
-                else if (settingsMenuOpen) settingsMenuOpen = false;
                 else return;
                 break;
             case "?": kbdSheetOpen = !kbdSheetOpen; break;
@@ -2233,50 +2196,8 @@
         }
     }
 
-    private async Task ConfirmEmptyTrash()
-    {
-        var ok = await Confirm.AskAsync("Empty Trash?", "Messages in Trash will be deleted forever.", "Empty Trash", danger: true);
-        if (!ok) return;
-
-        var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/empty-trash");
-        if (res.IsSuccessStatusCode)
-        {
-            Toasts.Show("Trash emptied.", ToastKind.Success);
-            detail = null;
-            selectedMail = null;
-            await ReloadAll();
-        }
-        else Toasts.Show("Could not empty Trash.", ToastKind.Error);
-    }
-
-    // ── Mail settings popover (mockup v6) ──
-    private bool settingsMenuOpen;
-    private string? settingsSection;
-
-    private void OpenSettings(string section)
-    {
-        settingsMenuOpen = false;
-        settingsSection = section;
-    }
-
-    private Task CloseSettings()
-    {
-        settingsSection = null;
-        StateHasChanged();
-        return Task.CompletedTask;
-    }
-
-    private async Task EmptyTrashFromMenu()
-    {
-        settingsMenuOpen = false;
-        await ConfirmEmptyTrash();
-    }
-
-    private void UseTemplateFromSettings((string Subject, string Body) tpl)
-    {
-        settingsSection = null;
-        OpenComposer(initialSubject: tpl.Subject, initialBody: tpl.Body);
-    }
+    // ── Mail settings: a full panel at /mail/settings/<part> (Display has density and Empty Trash) ──
+    private void OpenSettings(string section) => Nav.NavigateTo(MailSettingsSections.Href(section));
 
     private record MuteResponseDto(bool Muted);
 
@@ -2462,34 +2383,5 @@
         <button type="button" class="@(item.IsPinned ? "active" : "")" title="@(item.IsPinned ? "Unpin" : "Pin")" aria-label="@(item.IsPinned ? "Unpin" : "Pin")" @onclick="() => TogglePin(item.Id)"><i data-lucide="pin"></i></button>
         <button type="button" class="@(item.IsStarred ? "active" : "")" title="@(item.IsStarred ? "Unstar" : "Star")" aria-label="@(item.IsStarred ? "Unstar" : "Star")" @onclick="() => ToggleStar(item.Id)"><i data-lucide="star"></i></button>
         <button type="button" title="@(item.IsRead ? "Mark unread" : "Mark read")" aria-label="@(item.IsRead ? "Mark unread" : "Mark read")" @onclick="() => QuickToggleRead(item)"><i data-lucide="@(item.IsRead ? "mail-x" : "mail-check")"></i></button>
-    };
-
-    /// Mail settings popover (Mailboxes footer and the rail): list density, the settings pages, pane reset.
-    private RenderFragment SettingsMenu => __builder =>
-    {
-        if (!settingsMenuOpen) return;
-        <div class="mlx-catch" @onclick="() => settingsMenuOpen = false"></div>
-        <div class="mlx-pop mlx-spop" role="menu" aria-label="Mail settings">
-            <div class="mlx-mhd">List density</div>
-            <div class="mlx-seg" role="radiogroup" aria-label="List density">
-                <button type="button" role="radio" class="@(density == MailListDensity.Compact ? "on" : "")" aria-checked="@(density == MailListDensity.Compact ? "true" : "false")"
-                        @onclick="() => SetDensity(MailListDensity.Compact)"><i data-lucide="rows-2"></i>Compact</button>
-                <button type="button" role="radio" class="@(density == MailListDensity.Comfortable ? "on" : "")" aria-checked="@(density == MailListDensity.Comfortable ? "true" : "false")"
-                        @onclick="() => SetDensity(MailListDensity.Comfortable)"><i data-lucide="rows-3"></i>Comfortable</button>
-            </div>
-            <div class="mlx-dprev">
-                @if (density == MailListDensity.Compact) { <b>2 lines</b><text> · sender + date / subject — preview. More mail on screen.</text> }
-                else { <b>3 lines</b><text> · sender + date / subject / preview. Easier to scan.</text> }
-            </div>
-            <div class="mlx-msep" role="separator"></div>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("signature")'><i data-lucide="pen-line"></i><span>Signature</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("ooo")'><i data-lucide="plane"></i><span>Out of office</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("rules")'><i data-lucide="list-filter"></i><span>Rules &amp; filters</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("labels")'><i data-lucide="tag"></i><span>Manage labels</span></button>
-            <button type="button" class="mlx-mi" role="menuitem" @onclick='() => OpenSettings("templates")'><i data-lucide="layout-template"></i><span>Templates</span></button>
-            <div class="mlx-msep" role="separator"></div>
-            <button type="button" class="mlx-mi" role="menuitem" data-mlx-act="reset" @onclick="() => settingsMenuOpen = false"><i data-lucide="rotate-ccw"></i><span>Reset pane widths</span></button>
-            <button type="button" class="mlx-mi danger" role="menuitem" @onclick="EmptyTrashFromMenu"><i data-lucide="trash-2"></i><span>Empty Trash</span></button>
-        </div>
     };
 }

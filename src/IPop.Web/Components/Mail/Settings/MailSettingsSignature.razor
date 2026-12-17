@@ -1,0 +1,62 @@
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@* Signature: plain text kept on this device (ipop.mail.signature); the composer's Signature button inserts it as "--" + the text. *@
+<MailSettingsPane Part="@Part" Dirty="Dirty" CanSave="Dirty" Saving="Busy" OnSave="SaveAsync" OnCancel="Revert" PreviewTitle="Preview · as sent">
+    <ChildContent>
+        <div class="ms-card">
+            @if (Loading) { <div class="ms-empty">Loading…</div> }
+            else
+            {
+                <div>
+                    <label class="ms-fl" for="ms-sig">Signature text</label>
+                    <textarea id="ms-sig" class="ms-ta" rows="6" maxlength="1000" @bind="text" @bind:event="oninput" placeholder="@Placeholder"></textarea>
+                    <div class="ms-hint">Plain text. Line breaks are kept. Leave it empty to use your name and department.</div>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard ms-mail">
+            <p>Hi team,</p>
+            <p>Please confirm your numbers by Friday.</p>
+            <p class="ms-sig">--<br />
+            @if (string.IsNullOrWhiteSpace(text))
+            {
+                <b>@Auth.Me?.Name</b><br />@Auth.Me?.Department<br />@:PT Santos Jaya Abadi
+            }
+            else
+            {
+                @((MarkupString)System.Net.WebUtility.HtmlEncode(text.Trim()).Replace("\r", "").Replace("\n", "<br />"))
+            }
+            </p>
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private const string Placeholder = "Best regards,\nYour Name\nDepartment\nPT Santos Jaya Abadi";
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("signature");
+    private string text = "", saved = "";
+    private bool Dirty => text.Trim() != saved;
+
+    protected override Task OnInitializedAsync() => LoadAsync(async () =>
+    {
+        saved = (await Auth.GetUserSettingAsync("ipop.mail.signature") ?? "").Trim();
+        text = saved;
+    }, "Could not load your signature.");
+
+    private async Task SaveAsync()
+    {
+        Busy = true;
+        try
+        {
+            saved = text.Trim();
+            await Auth.SetUserSettingAsync("ipop.mail.signature", saved);
+            text = saved;
+            Toasts.Show("Signature saved.", ToastKind.Success);
+        }
+        finally { Busy = false; }
+    }
+
+    private void Revert() => text = saved;
+}

@@ -90,6 +90,8 @@
         if (res.Tag is null) { error = res.Error; return; }
         newName = ""; newDesc = "";
         Toasts.Show($"Official tag {res.Tag.Name} added", ToastKind.Success);
+        if (res.Replaced > 0)
+            Toasts.Show($"{res.Replaced} {(res.Replaced == 1 ? "person had" : "people had")} their own tag named {res.Tag.Name}. It is switched off; they see the official tag instead.", ToastKind.Warning);
         await LoadAsync();
     }
 }
