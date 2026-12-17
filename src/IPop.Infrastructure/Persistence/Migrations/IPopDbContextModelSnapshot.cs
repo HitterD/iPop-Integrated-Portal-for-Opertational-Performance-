@@ -366,6 +366,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<bool>("IsFree")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("Link")
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");

@@ -15,7 +15,7 @@ namespace IPop.Tests;
 /// #110 connected calendars: secrets at rest, the iCalendar reader (Windows TZID, all-day, free/cancelled/declined),
 /// sync + reconcile, a rejected credential stopping the account and deleting its mirrors, the owner's
 /// Private/Normal-only control, free/busy for others, Google OAuth state binding, SSRF guard and the ICS feed.
-public class ExternalCalendarTests
+public partial class ExternalCalendarTests
 {
     private const string Email = "bagas@kapalapi.co.id";
     private const string CalHref = "/webdav/caldav/kapalapi.co.id/bagas/b64=Q2FsZW5kYXI/";
@@ -129,7 +129,10 @@ public class ExternalCalendarTests
             + E("other-declined", "ATTENDEE;PARTSTAT=DECLINED:mailto:someone@kapalapi.co.id\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:bagas@kapalapi.co.id\r\n")
             + E("busy", "TRANSP:OPAQUE\r\n") + "END:VCALENDAR\r\n";
         var list = ICalendarReader.Read(ics, Email).ToDictionary(e => e.Uid);
-        Assert.True(list["free"].Skip);
+        // Free time is imported (IsFree), never skipped; only cancelled and declined-by-me are.
+        Assert.True(list["free"].Transparent);
+        Assert.False(list["free"].Skip);
+        Assert.False(list["busy"].Transparent);
         Assert.True(list["cancel"].Skip);
         Assert.True(list["declined"].Skip);
         Assert.False(list["other-declined"].Skip);
@@ -174,7 +177,7 @@ public class ExternalCalendarTests
     // ── Sync ──
 
     [Fact]
-    public async Task Sync_imports_busy_events_private_by_default_and_skips_free_ones()
+    public async Task Sync_imports_busy_and_free_events_private_by_default()
     {
         using var t = new TestDb();
         var me = t.AddUser("100");
@@ -192,8 +195,11 @@ public class ExternalCalendarTests
         Assert.Equal(ExternalSyncOutcome.Synced, await Sync(t, caldav).SyncAsync(a.Id, default));
 
         var rows = await t.Verify().CalendarEvents.Where(e => e.ExternalAccountId == a.Id).ToListAsync();
-        var row = Assert.Single(rows);
-        Assert.Equal("Supplier call", row.Title);
+        Assert.Equal(2, rows.Count);
+        var free = rows.Single(r => r.Title == "Lunch");
+        Assert.True(free.IsFree);
+        var row = rows.Single(r => r.Title == "Supplier call");
+        Assert.False(row.IsFree);
         Assert.Equal(CalendarSources.Mdaemon, row.Source);
         Assert.Equal(CalendarVisibility.Private, row.Visibility);
         Assert.Equal("Calendar", row.ExternalCalendarName);
@@ -290,7 +296,9 @@ public class ExternalCalendarTests
         var items = doc.RootElement.GetProperty("items").EnumerateArray().Select(HttpGoogleCalendarClient.ParseEvent).ToList();
         Assert.True(items[0]!.AllDay);
         Assert.Equal(2, (items[0]!.EndUtc - items[0]!.StartUtc).TotalDays);
-        Assert.True(items[1]!.Skip);
+        Assert.True(items[1]!.Transparent);
+        Assert.False(items[1]!.Skip);
+        Assert.False(items[0]!.Transparent);
         Assert.Equal(new DateTime(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc), items[1]!.StartUtc);
         Assert.True(items[2]!.DeclinedByMe);
     }

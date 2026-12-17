@@ -39,7 +39,7 @@ public partial class Calendar
         ExternalInfo? External = null, string? MeetingKind = null, string? RoomKey = null);
     /// Booked in iDesk (Zoom or an ICT visit): read-only here; Url manages it there. People by name only.
     /// Label: "MDaemon · Calendar" for connected calendars (#110), null for iDesk.
-    public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy, string? Label = null);
+    public record ExternalInfo(string Source, string? Url, List<ExternalPerson> People, bool CanSetPrivacy, string? Label = null, bool IsFree = false);
     public record ExternalPerson(string Name, Guid? UserId, bool Booker, bool Me);
 
     internal sealed record SourceDef(string Key, string Label, string Icon);
@@ -486,12 +486,17 @@ public partial class Calendar
 
     internal static bool IsAllDayLike(FeedItem i) => i.AllDay || (i.End - i.Start).TotalHours >= 24;
 
+    /// Whether an item shows on a local calendar day. All-day items are dates with an exclusive end (a Google holiday
+    /// 2026-12-25..2026-12-26 is on the 25th only, whatever the browser's zone); a zero-length item shows on its start day.
+    internal static bool OccursOn(FeedItem i, DateTime day) =>
+        i.Start < day.AddDays(1) && (i.End > day || (i.End == i.Start && i.Start.Date == day));
+
     /// withOthers adds the checked people's busy blocks (day/week/month grids only); col narrows to
     /// one person's column in Day "Side by side".
     internal IEnumerable<FeedItem> ItemsOn(DateTime day, bool withOthers = false, GridCol? col = null) =>
         (withOthers ? Visible.Concat(OverlayItems) : Visible)
         .Where(i => InCol(col, i))
-        .Where(i => i.Start < day.AddDays(1) && (i.End > day || (i.End == i.Start && i.Start.Date == day)))
+        .Where(i => OccursOn(i, day))
         .OrderBy(i => IsAllDayLike(i) ? 0 : 1).ThenBy(i => i.Start).ThenBy(i => i.Title);
 
     internal IEnumerable<FeedItem> AllDayOn(DateTime day, GridCol? col = null) => ItemsOn(day, true, col).Where(IsAllDayLike);

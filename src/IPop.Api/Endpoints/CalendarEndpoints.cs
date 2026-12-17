@@ -562,7 +562,7 @@ public static partial class CalendarEndpoints
         var external = ev.Source is null ? null
             : CalendarSources.IsConnected(ev.Source)
                 ? new ExternalDto(ev.Source, null, [], ev.OwnerId == viewerId,
-                    $"{ExternalCalendarProviders.Label(ev.Source)} · {ev.ExternalCalendarName ?? "Calendar"}")
+                    $"{ExternalCalendarProviders.Label(ev.Source)} · {ev.ExternalCalendarName ?? "Calendar"}", ev.IsFree)
                 : new ExternalDto(ev.Source, IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(ev.ExternalUrl),
                     IPop.Infrastructure.Tickets.IdeskCalendarSync.People(ev.ExternalPeople)
                         .Select(p => new ExternalPersonDto(p.Name, p.UserId, p.Booker, p.UserId == viewerId)).ToList(),
@@ -623,8 +623,9 @@ public static partial class CalendarEndpoints
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
         ExternalDto? External = null, string? MeetingKind = null, string? RoomKey = null);
     /// An entry mirrored from iDesk: where to manage it and who is in it (names; user id when they use iPop).
-    /// CanSetPrivacy = the owner may still switch it between Normal and Private.
+    /// CanSetPrivacy = the owner may still switch it between Normal and Private. IsFree = "Show as Free" upstream:
+    /// on the owner's calendar but never busy for anyone else.
     /// Label: "MDaemon · Calendar" / "Google · Personal" for connected calendars (#110), null for iDesk.
-    public record ExternalDto(string Source, string? Url, IReadOnlyList<ExternalPersonDto> People, bool CanSetPrivacy, string? Label = null);
+    public record ExternalDto(string Source, string? Url, IReadOnlyList<ExternalPersonDto> People, bool CanSetPrivacy, string? Label = null, bool IsFree = false);
     public record ExternalPersonDto(string Name, Guid? UserId, bool Booker, bool Me);
 }

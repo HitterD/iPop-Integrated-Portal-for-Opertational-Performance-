@@ -112,6 +112,10 @@ public class CalendarEvent
     public Guid? MeetingId { get; set; }
     /// Sepanjang hari: StartAt/EndAt menandai tanggal, jam diabaikan di tampilan.
     public bool AllDay { get; set; }
+    /// "Show as Free" (iCalendar TRANSP:TRANSPARENT / Google transparency "transparent", e.g. Google's holiday
+    /// calendars): shown on the owner's calendar but never a Busy block in Find a time, Free now, shared overlays or
+    /// conflict checks. False (Busy) for everything made in iPop and for rows older than this column.
+    public bool IsFree { get; set; }
     public string? Location { get; set; }
     public string? Link { get; set; }
     public string? Notes { get; set; }

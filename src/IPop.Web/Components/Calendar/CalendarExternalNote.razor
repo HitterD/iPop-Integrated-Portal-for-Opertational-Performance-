@@ -11,6 +11,7 @@
 }
 else
 {
+    @if (IsFree) { <div class="cal-detail-row"><i data-lucide="calendar-check" aria-hidden="true"></i><span>Shown as free · doesn't block your time</span></div> }
     <div class="cal-ext-note" role="note"><i data-lucide="info" aria-hidden="true"></i><span>From @Provider · Read-only. Change it in @Provider; iPop updates on the next sync.</span></div>
     @if (CanSetPrivacy)
     {
@@ -21,7 +22,7 @@ else
                 <button type="button" class="cal-seg-item @(!IsPrivate ? "on" : "")" aria-pressed="@(!IsPrivate ? "true" : "false")" @onclick="() => OnVisibility.InvokeAsync(NormalValue)">Normal</button>
             </div>
         </div>
-        <small class="cal-ext-vis-hint">@(IsPrivate ? "Others see Busy, without the title." : "Others see what your sharing settings allow.")</small>
+        <small class="cal-ext-vis-hint">@(IsFree ? "Shown as free, so others never see it as busy." : IsPrivate ? "Others see Busy, without the title." : "Others see what your sharing settings allow.")</small>
     }
 }
 
@@ -35,6 +36,8 @@ else
     [Parameter] public string? Label { get; set; }
     [Parameter] public string Visibility { get; set; } = NormalValue;
     [Parameter] public bool CanSetPrivacy { get; set; }
+    /// "Show as Free" upstream (e.g. a holiday calendar): a quiet note here, and never busy for others.
+    [Parameter] public bool IsFree { get; set; }
     /// True = the header line above the title; false = the note and the Visibility switch.
     [Parameter] public bool Header { get; set; }
     [Parameter] public EventCallback<string> OnVisibility { get; set; }

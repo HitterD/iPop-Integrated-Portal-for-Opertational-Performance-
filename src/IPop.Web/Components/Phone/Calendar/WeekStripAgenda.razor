@@ -55,7 +55,7 @@
     private bool nowShown;
     private DotNetObjectReference<WeekStripAgenda>? self;
     private IEnumerable<DateTime> Days => Enumerable.Range(0, 7).Select(i => Anchor.Date.AddDays(-(((int)Anchor.DayOfWeek - (WeekStartsSunday ? 0 : 1) + 7) % 7)).AddDays(i));
-    private static bool OnDate(CalendarPage.FeedItem i, DateTime day) => i.Start < day.AddDays(1) && (i.End > day || i.End == i.Start && i.Start.Date == day);
+    private static bool OnDate(CalendarPage.FeedItem i, DateTime day) => CalendarPage.OccursOn(i, day);
     private IEnumerable<CalendarPage.FeedItem> DayItems => Items.Where(i => OnDate(i, Anchor.Date)).OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.Start);
     protected override void OnParametersSet() => nowShown = false;
     protected override async Task OnAfterRenderAsync(bool firstRender) { if (firstRender) { self = DotNetObjectReference.Create(this); await JS.InvokeVoidAsync("ipop.phone.calendarSwipe", root, self); } }

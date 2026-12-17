@@ -1155,6 +1155,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.ExternalId).HasMaxLength(512);
             e.Property(x => x.ExternalUrl).HasMaxLength(500);
             e.Property(x => x.ExternalPeople).HasMaxLength(8000);
+            e.Property(x => x.IsFree).HasDefaultValue(false);
             e.HasIndex(x => new { x.Source, x.ExternalId, x.OwnerId }).IsUnique().HasFilter("\"Source\" IS NOT NULL");
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Meeting).WithMany().HasForeignKey(x => x.MeetingId).OnDelete(DeleteBehavior.SetNull);
