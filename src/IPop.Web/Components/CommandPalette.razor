@@ -71,10 +71,10 @@
                         if (st.Status == "ready" && rows.Count == 0 && !(m.Key == PeopleKey && flat.Count > 0)) continue;
                         @if (m.Key == "people")
                         {
-                            <PeopleScroll Class="@(filter is null ? "pp-bounded pp-cp" : "pp-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
+                            <PeopleScroll Class="@(filter is null ? "ppl-bounded ppl-cp" : "ppl-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
                                           Loading="@(st.Status == "searching" || st.LoadingMore)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
                                 @foreach (var r in rows) { @Hit(r) }
-                                @if (rows.Count == 0) { <div class="cp-none pp-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
+                                @if (rows.Count == 0) { <div class="cp-none ppl-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
                             </PeopleScroll>
                         }
                         else
@@ -478,14 +478,14 @@
                     </span>
                 }
                 <span class="txt">
-                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
+                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.ShowNik) { <span class="ppl-nik">NIK @r.Nik</span> }@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
                     @if (!string.IsNullOrEmpty(r.Snippet))
                     {
                         <span class="s cp-snip">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet, query)</span>
                     }
                     @if (!string.IsNullOrEmpty(r.Subtitle))
                     {
-                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Subtitle, query)@if (r.ShowNik) { <span class="pp-nik">NIK @r.Nik</span> }@if (StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
+                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Subtitle, query)@if (StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
                     }
                 </span>
                 @if (r.Nik is not null)

@@ -1,0 +1,35 @@
+/* People results (PeopleScroll): Ctrl+K, the phone search and the chat sidebar share one list.
+   Sticky "People · N" header on a solid background (no blur), rows skip rendering while off-screen,
+   and no entrance animation past the first rows so long lists stay smooth. */
+.ppl { position: relative; }
+.ppl-head {
+  position: sticky; top: 0; z-index: 2; background: var(--surface);
+  padding: 8px 10px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3);
+}
+.ppl-loading { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; font-size: 11.5px; color: var(--ink-3); }
+.ppl-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: ppl-turn .8s linear infinite; }
+@keyframes ppl-turn { to { transform: rotate(360deg); } }
+/* Invisible strip below the last row: scrolling it into view asks for the next 20. */
+.ppl-end { height: 120px; margin-top: -120px; pointer-events: none; visibility: hidden; }
+.ppl-nik { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ppl .cp-row, .ppl .room-person, .ppl .m-search-hit { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.ppl .cp-row:nth-child(n+10) { animation: none; }
+.ppl-none { margin: 4px 6px 8px; }
+
+/* Ctrl+K "All": People get their own scroll box (about 60% of the screen) so the other modules stay reachable below. */
+.ppl-bounded { max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; margin: 0 -6px; padding: 0 6px; }
+.ppl-bounded .ppl-head { margin: 0 -6px; padding-left: 16px; padding-right: 16px; }
+/* Filtered to People: the palette's own results box scrolls, the header sticks to its top edge (it has 6px padding). */
+.cp-results > .ppl-cp:not(.ppl-bounded) > .ppl-head { top: -6px; margin: 0 -6px; padding-left: 16px; padding-right: 16px; }
+
+/* Chat sidebar: the room list scrolls; the header sticks to its top. */
+.ppl-side { padding: 0 4px 8px; margin-top: 6px; }
+.ppl-side .ppl-head { padding-left: 10px; }
+.ppl-side .nc-name { display: flex; align-items: baseline; min-width: 0; }
+.ppl-side .nc-name .ppl-nik { flex: none; }
+
+/* Phone: the full-screen search scrolls; header on the phone surface. */
+.ppl-phone .ppl-head { padding: 14px 20px 8px; font-size: 13px; background: var(--surface); }
+.ppl-phone .ppl-loading { padding: 14px; }
+.ppl-phone .m-search-hit small .ppl-nik, .ppl-phone .m-search-hit b .ppl-nik { font-style: normal; }
+@media (prefers-reduced-motion: reduce) { .ppl-spin { animation-duration: 2s; } }

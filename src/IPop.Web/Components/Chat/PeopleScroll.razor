@@ -4,11 +4,11 @@
 @* A People list: sticky "People · N" header, the rows the host renders, a "Loading…" line and an invisible
    end marker that asks the host for the next page (20 at a time) when the reader scrolls near the end.
    Shared by Ctrl+K, the phone search and the chat sidebar; each host brings its own row markup. *@
-<div class="pp @Class" @ref="root" role="group" aria-label="People">
-    <div class="pp-head"><span>People · @Total</span></div>
+<div class="ppl @Class" @ref="root" role="group" aria-label="People">
+    <div class="ppl-head"><span>People · @Total</span></div>
     @ChildContent
-    @if (Loading) { <div class="pp-loading" role="status"><span class="pp-spin" aria-hidden="true"></span>Loading…</div> }
-    @if (HasMore && !Loading) { <div class="pp-end" @ref="sentinel" aria-hidden="true"></div> }
+    @if (Loading) { <div class="ppl-loading" role="status"><span class="ppl-spin" aria-hidden="true"></span>Loading…</div> }
+    @if (HasMore && !Loading) { <div class="ppl-end" @ref="sentinel" aria-hidden="true"></div> }
 </div>
 
 @code {
@@ -16,14 +16,14 @@
     [Parameter] public int Total { get; set; }
     [Parameter] public bool HasMore { get; set; }
     [Parameter] public bool Loading { get; set; }
-    /// Extra classes: pp-bounded (own scroll box), pp-cp (Ctrl+K), pp-side (chat sidebar), pp-phone.
+    /// Extra classes: ppl-bounded (own scroll box), ppl-cp (Ctrl+K), ppl-side (chat sidebar), ppl-phone.
     [Parameter] public string? Class { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public EventCallback OnLoadMore { get; set; }
     /// Bump to scroll the active row into view (keyboard arrows in Ctrl+K). Mouse hover must not bump it.
     [Parameter] public int RevealTick { get; set; }
     /// CSS selector of the active row inside this list.
-    [Parameter] public string ActiveSelector { get; set; } = ".pp-on";
+    [Parameter] public string ActiveSelector { get; set; } = ".ppl-on";
 
     private ElementReference root, sentinel;
     private IJSObjectReference? module;
