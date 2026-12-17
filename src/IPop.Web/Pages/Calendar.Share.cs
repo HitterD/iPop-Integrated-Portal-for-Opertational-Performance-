@@ -71,6 +71,8 @@ public partial class Calendar
         await AddOtherAsync(new MemberSearchRow(person.Key, person.Name, null, person.Department));
         person = person with { Following = true };
         followPop = true;
+        // Blazor has no animation-end event (a raw attribute name with @ makes older Chromium throw while rendering): drop the pop class on a timer.
+        _ = Task.Delay(700).ContinueWith(_ => InvokeAsync(() => { followPop = false; StateHasChanged(); }));
         Toasts.Show($"{person.Name} is in your Calendars list.", ToastKind.Success);
     }
 

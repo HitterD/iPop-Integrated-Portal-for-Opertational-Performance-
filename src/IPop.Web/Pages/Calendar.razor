@@ -88,7 +88,7 @@ else
                 </div>
                 <span class="cal-who-sp"></span>
                 <a class="cal-btn" href="@PLinks.Chat(pp.Key)"><i data-lucide="message-circle"></i><span>Chat</span></a>
-                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync" @onanimationend="() => followPop = false">
+                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync">
                     <i data-lucide="@(pp.Following ? "check" : "eye")"></i><span>@(pp.Following ? "Following" : "Follow")</span>
                 </button>
                 <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Key, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>

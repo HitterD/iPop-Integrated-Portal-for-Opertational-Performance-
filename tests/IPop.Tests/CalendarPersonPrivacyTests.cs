@@ -186,6 +186,8 @@ public class CalendarPersonPrivacyTests
             .Where(x => read.IsMatch(x.l) && !x.l.Contains("<PersonAvatar") && !(x.f.EndsWith("CalendarWeekGrid.razor") && x.l.Contains("who.Nik")))   // the grid's `who` is a followed OtherCalendar, keyed by id
             .Select(x => $"{Path.GetFileName(x.f)}:{x.i + 1}: {x.l.Trim()}").ToList();
         Assert.True(bad.Count == 0, "Use .Key, not .Nik:\n" + string.Join("\n", bad));
+        // Blazor has no onanimationend event: the raw "@onanimationend" attribute name throws in Chromium 141 and kills the header.
+        Assert.DoesNotContain("@onanimationend", string.Join("\n", files.Select(File.ReadAllText)));
         Assert.Contains("PLinks.Chat(pp.Key)", File.ReadAllText(Path.Combine(web, "Pages", "Calendar.razor")));
     }
 
