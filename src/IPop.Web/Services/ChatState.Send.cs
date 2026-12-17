@@ -365,16 +365,22 @@ public partial class ChatState
             o.Bubble.Attachments, o.LinkPreviewOff, o.State, o.Error, o.CreatedAt))
         .ToList();
 
-    private void PersistOutbox()
+    private void PersistOutbox() => _ = PersistOutboxAsync();
+
+    /// The write, as a task: true when it was stored (or there was nothing to write), false when it failed or was skipped.
+    private async Task<bool> PersistOutboxAsync()
     {
         // Not before this account's stored entries were read back, or an early write would wipe them.
-        if (_js is null || _outboxOwner is not { } owner || _auth.Me?.UserId?.ToString("D") != owner) return;
+        if (_js is null || _outboxOwner is not { } owner || _auth.Me?.UserId?.ToString("D") != owner) return false;
         var items = SnapshotOutbox();
         var key = OutboxKeyPrefix + owner;
-        _ = (items.Count == 0
-                ? _js.InvokeVoidAsync("localStorage.removeItem", key)
-                : _js.InvokeVoidAsync("localStorage.setItem", key, System.Text.Json.JsonSerializer.Serialize(items)))
-            .AsTask().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+        try
+        {
+            if (items.Count == 0) await _js.InvokeVoidAsync("localStorage.removeItem", key);
+            else await _js.InvokeVoidAsync("localStorage.setItem", key, System.Text.Json.JsonSerializer.Serialize(items));
+            return true;
+        }
+        catch { return false; }
     }
 
     /// Reads this account's unsent messages back (once per account) so the caller's drain
@@ -398,13 +404,16 @@ public partial class ChatState
         catch { }
         if (_auth.Me?.UserId != myId) return;
         _outboxOwner = owner;
-        if (legacyKey is not null && !string.IsNullOrEmpty(json))
-            _ = _js.InvokeVoidAsync("localStorage.removeItem", legacyKey).AsTask().ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         List<StoredOutgoing>? stored = null;
         try { if (!string.IsNullOrEmpty(json)) stored = System.Text.Json.JsonSerializer.Deserialize<List<StoredOutgoing>>(json); }
         catch { }
         RestoreOutbox(stored ?? [], DateTime.UtcNow);
-        PersistOutbox();
+        // The id key is written FIRST; the old NIK key goes only after that write really succeeded, so a failure in between loses nothing.
+        var stored2 = await PersistOutboxAsync();
+        if (stored2 && legacyKey is not null && !string.IsNullOrEmpty(json))
+        {
+            try { await _js.InvokeVoidAsync("localStorage.removeItem", legacyKey); } catch { }
+        }
         StateChanged?.Invoke();
     }
 

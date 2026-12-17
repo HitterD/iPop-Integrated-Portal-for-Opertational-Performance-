@@ -141,7 +141,7 @@
     [Parameter] public EventCallback<Guid> OnRetryFailed { get; set; }
     [Parameter] public EventCallback<Guid> OnRestoreFailed { get; set; }
 
-    private bool IsSent => Message.SenderId == CurrentUserId;
+    private bool IsSent => ChatIdentity.IsOwn(Message, CurrentUserId);
 
     private string RowCssClass
     {

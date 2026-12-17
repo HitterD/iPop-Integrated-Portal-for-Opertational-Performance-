@@ -469,7 +469,7 @@
 
     protected override bool ShouldRender()
     {
-        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(Message.SenderId), ContinuesPrev);
+        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(SenderKey), ContinuesPrev);
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;

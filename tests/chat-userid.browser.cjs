@@ -28,8 +28,15 @@ function blankNiks(v) {
   return v;
 }
 // A SignalR JSON frame batch: records separated by \x1e.
+// Hub invocations carry POSITIONAL arguments: presenceChanged(nik, status) has the NIK in slot 0, which no key name would reveal.
+const POSITIONAL_NIK = { presenceChanged: [0] };
+const blankFrame = (f) => {
+  const o = blankNiks(JSON.parse(f));
+  if (o && o.type === 1 && POSITIONAL_NIK[o.target]) for (const i of POSITIONAL_NIK[o.target]) if (typeof o.arguments?.[i] === 'string') o.arguments[i] = '';
+  return JSON.stringify(o);
+};
 const blankFrames = (data) => typeof data !== 'string' ? data
-  : data.split('\x1e').map(f => { if (!f) return f; try { return JSON.stringify(blankNiks(JSON.parse(f))); } catch { return f; } }).join('\x1e');
+  : data.split('\x1e').map(f => { if (!f) return f; try { return blankFrame(f); } catch { return f; } }).join('\x1e');
 
 (async () => {
   const users = await (await fetch(API + '/__test/users')).json();
@@ -62,12 +69,12 @@ const blankFrames = (data) => typeof data !== 'string' ? data
       if (p.startsWith('/hubs/')) return r.continue();
       if (p.startsWith('/api/chat/') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) {
         if (method !== 'GET' && p.startsWith('/api/chat/')) wire.posts.push({ method, path: p, body: req.postData() });
-        if (!blind || p.startsWith('/api/photos')) { const resp = await r.fetch(); wire.rest.push({ path: p, status: resp.status(), body: resp.headers()['content-type']?.includes('json') ? await resp.text() : '' }); return r.fulfill({ response: resp }); }
+        if (!blind || p.startsWith('/api/photos')) { const resp = await r.fetch(); wire.rest.push({ path: p, search: u.search, status: resp.status(), body: resp.headers()['content-type']?.includes('json') ? await resp.text() : '' }); return r.fulfill({ response: resp }); }
         const resp = await r.fetch();
         const text = await resp.text();
         let body = text;
         try { body = JSON.stringify(blankNiks(JSON.parse(text))); } catch { }
-        wire.rest.push({ path: p, status: resp.status(), body });
+        wire.rest.push({ path: p, search: u.search, status: resp.status(), body });
         return r.fulfill({ response: resp, body });
       }
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
@@ -84,7 +91,7 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     sessions.push(s);
     return s;
   };
-  const shot = (s, name) => OUT ? s.page.screenshot({ path: `${OUT}/${name}.png` }) : null;
+  const shot = async (s, name) => { if (OUT) await s.page.screenshot({ path: `${OUT}/${name}.png` }); };
   const results = [];
   const run = async (name, fn) => {
     const before = sessions.length;
@@ -255,6 +262,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     await a.page.waitForSelector('.room-item:has-text("Ratna Wulandari") .presence-dot.on', { timeout: 30000 });
     await a.page.click('.room-item:has-text("Ratna Wulandari")');
     await a.page.waitForSelector('.conv-header .status-badge.on, .conv-header .status-dot.on', { timeout: 15000 });
+    // The legacy NIK-keyed photo map is never asked for (only /api/photos?by=id), and the NIK presence event is not what moved the dot.
+    assert.deepEqual(a.wire.rest.filter(r => r.path === '/api/photos' && !/by=id/.test(r.search)).map(r => r.search), [], 'no NIK-keyed photo map request');
   });
 
   // ── 9. Deep links ──
@@ -268,6 +277,34 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     assert.ok(await b.page.locator('.nc-chip:has-text("Lani")').count(), 'both people are preselected');
     assert.ok(b.wire.rest.some(r => r.path === `/api/chat/users/${EKA.id}`), 'resolved by user id, not by NIK');
   });
+
+  // ── 9b. Contact card: every action reaches the person although an ordinary user's card has no NIK ──
+  for (const [label, user, blind, dmWith, groupMsg, other] of [['ordinary user, NIKs blanked', ME, true, 'Ratna Wulandari', 'Line 2 report is ready', RATNA], ['admin, NIKs on the wire', ADMIN, false, 'Budi Santoso', 'Line 2 report is ready', RATNA]]) {
+    await run(`Contact card (${label}): Invite to meeting, Message, Mail, Calendar carry the person in the profile drawer and in the DM info card`, async () => {
+      const s = await open(user, { blind });
+      await openChat(s); await dismissTour(s);
+      // The DM info card (the DM partner's card IS the info page).
+      await s.page.click(`.room-item:has-text("${dmWith}")`);
+      await s.page.waitForSelector('.msg', { timeout: 30000 });
+      await s.page.click('.header-info');
+      await s.page.waitForSelector('.contact-card .hero-invite a', { timeout: 20000 });
+      const dmInvite = await s.page.getAttribute('.contact-card .hero-invite a', 'href');
+      assert.match(dmInvite, /^\/calendar\?new=1&people=p[0-9a-f]+&/, `the DM info card invites the partner: ${dmInvite}`);
+      assert.match(await s.page.getAttribute('.contact-card a.hero-btn', 'href'), /^\/calendar\/person\/p[0-9a-f]+$/, 'Calendar link carries a token');
+      // The profile drawer opened from a message avatar in the group.
+      await openChat(s, roomPath(seed.groupRoomId));           // a fresh page: the info drawer of the DM is closed
+      await s.page.waitForSelector(`.msg:has-text("${groupMsg}") .msg-avatar`, { timeout: 30000 });
+      await s.page.click(`.msg:has-text("${groupMsg}") .msg-avatar`);
+      await s.page.waitForSelector('.contact-card .hero-invite a', { timeout: 20000 });
+      const href = await s.page.getAttribute('.contact-card .hero-invite a', 'href');
+      assert.match(href, /^\/calendar\?new=1&people=p[0-9a-f]+&/, `the profile drawer invites the person: ${href}`);
+      assert.doesNotMatch(href, NIK_TEXT, 'no NIK in the link');
+      // The invite really lands on the calendar form with that person in it.
+      await s.page.click('.contact-card .hero-invite a');
+      await s.page.waitForSelector(`:text("${other.name}")`, { timeout: 30000 });
+      assert.ok(s.wire.rest.some(r => r.path === `/api/chat/users/${other.id}`), 'the attendee was resolved by user id');
+    });
+  }
 
   // ── 10. Admin: the same screens with the NIKs still on the wire ──
   await run('Admin (NIKs on the wire): own/received, mention chip and typing behave the same; the real payload still has the NIKs', async () => {

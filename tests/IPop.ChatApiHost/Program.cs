@@ -24,6 +24,12 @@ using Microsoft.Extensions.Options;
 // Sign in by sending "Authorization: Bearer test.<NIK>" (SignalR sends it as ?access_token=). ADM-1 is an Admin; every other NIK is an ordinary user.
 // GET /__test/users lists the seeded people with their ids (a test-only endpoint). Only the loopback is ever listened on.
 var url = args.FirstOrDefault() ?? "http://127.0.0.1:5295";
+// Everything here is allow-all (permissions, CORS, "Bearer test.<NIK>" sign-in): it must never listen beyond this machine.
+if (!Uri.TryCreate(url, UriKind.Absolute, out var listen) || !(listen.IsLoopback))
+{
+    Console.Error.WriteLine($"IPop.ChatApiHost listens on a loopback address only (127.0.0.1, localhost or ::1); got '{url}'.");
+    return 2;
+}
 var b = WebApplication.CreateBuilder();
 b.WebHost.UseUrls(url);
 b.Logging.ClearProviders();
@@ -82,6 +88,7 @@ app.MapGet("/api/photos/{photoId}/{size?}", (string photoId, string? size) => Re
 await app.StartAsync();
 Console.WriteLine($"READY {app.Urls.First()}");
 await app.WaitForShutdownAsync();
+return 0;
 
 
 static Guid IdOf(string nik) => new(MD5.HashData(Encoding.UTF8.GetBytes("chatapihost:" + nik)));

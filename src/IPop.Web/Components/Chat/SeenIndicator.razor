@@ -83,7 +83,7 @@
 
     private bool shouldShow =>
         RoomType == "group"
-        && Message.SenderId == CurrentUserId
+        && ChatIdentity.IsOwn(Message, CurrentUserId)
         && Message.Type != "system"
         && readCount > 0;
 
@@ -99,7 +99,7 @@
     protected override async Task OnParametersSetAsync()
     {
         ChatSvc.SeenUpdated -= OnSeenUpdate;
-        if (RoomType != "group" || Message.SenderId != CurrentUserId || Message.Type == "system") return;
+        if (RoomType != "group" || !ChatIdentity.IsOwn(Message, CurrentUserId) || Message.Type == "system") return;
         ChatSvc.SeenUpdated += OnSeenUpdate;
         if (Message.ReadCount is not null || loadedFor == Message.Id) return;
         loadedFor = Message.Id;

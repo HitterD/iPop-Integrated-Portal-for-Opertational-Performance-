@@ -47,13 +47,13 @@
                         <div class="hero-btn-ic"><i data-lucide="phone"></i></div>
                         <span>Call</span>
                     </button>
-                    <a class="hero-btn" href="@(Person.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(Person.Nik))" title="View calendar" aria-label="View @Person.Name's calendar">
+                    <a class="hero-btn" href="@(Person.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(Person.Key))" title="View calendar" aria-label="View @Person.Name's calendar">
                         <div class="hero-btn-ic"><i data-lucide="calendar-search"></i></div>
                         <span>Calendar</span>
                     </a>
                 </div>
                 <div class="hero-invite">
-                    <a href="@CalLinks.NewMeeting(niks: [Person.Nik], from: $"Meeting with {Person.Name}")"><i data-lucide="calendar-plus"></i>Invite to meeting</a>
+                    <a href="@CalLinks.NewMeeting(niks: [Person.Key], from: $"Meeting with {Person.Name}")"><i data-lucide="calendar-plus"></i>Invite to meeting</a>
                 </div>
             }
         </div>
@@ -158,9 +158,9 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            Nav.NavigateTo(PLinks.Chat(Person.Nik));
+            Nav.NavigateTo(PLinks.Chat(Person.Key));
         }
     }
 
@@ -172,9 +172,9 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            Nav.NavigateTo(PLinks.Mail(Person.Nik));
+            Nav.NavigateTo(PLinks.Mail(Person.Key));
         }
     }
 
@@ -186,9 +186,9 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            var room = await CallSvc.CreateAsync(Person.Nik);
+            var room = await CallSvc.CreateAsync(Person.Key);
             if (room is null)
             {
                 Toasts.Show(!string.IsNullOrWhiteSpace(CallSvc.LastError)

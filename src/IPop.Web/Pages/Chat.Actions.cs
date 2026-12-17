@@ -119,7 +119,7 @@ public partial class Chat
     private bool CanEditMsg(Guid msgId)
     {
         var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        return m is not null && m.SenderId == GetCurrentUserId() && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
+        return m is not null && ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
     }
 
     // ---- Forward (Task 13.4) ----

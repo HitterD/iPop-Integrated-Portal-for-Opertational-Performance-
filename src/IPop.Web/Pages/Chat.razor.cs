@@ -62,7 +62,7 @@ public partial class Chat
 
         var me = GetCurrentUserId();
         var candidates = ChatSvc.ActiveMessages
-            .Where(m => m.SenderId != me && m.Type != "system")
+            .Where(m => !ChatIdentity.IsOwn(m, me) && m.Type != "system")
             .ToList();
         if (candidates.Count == 0) return;
 

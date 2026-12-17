@@ -219,7 +219,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-userid.browser.cjs
       - name: Web host log
         if: failure()
-        run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true
+        run: tail -n 80 "$RUNNER_TEMP/webhost.log" "$RUNNER_TEMP/chatapi.log" || true
 
   draw-editor:
     name: Drawing bundle tests (whiteboard canvas + old Excalidraw)

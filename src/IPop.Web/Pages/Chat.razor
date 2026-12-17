@@ -1714,14 +1714,14 @@
 
 @if (phoneInfoMsgId is { } piId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == piId) is { } piMsg)
 {
-    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(piMsg.SenderId == GetCurrentUserId())"
+    <IPop.Web.Components.Phone.Chat.MessageInfoSheet Message="piMsg" Own="@(ChatIdentity.IsOwn(piMsg, GetCurrentUserId()))"
         IsGroup="@(ChatSvc.ActiveRoom?.Type == "group")" OnClose="() => phoneInfoMsgId = null"
         Preview="@(piMsg.IsDeleted || IsAttachmentPlaceholder(piMsg) ? (piMsg.Attachments.Count > 0 ? "Attachment" : null) : IPop.Application.Chat.Mentions.MentionPlainText.Project(piMsg.Content, 140))" />
 }
 
 @if (phoneActsMsgId is { } paId && ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == paId) is { } paMsg)
 {
-    var paOwn = paMsg.SenderId == GetCurrentUserId();
+    var paOwn = ChatIdentity.IsOwn(paMsg, GetCurrentUserId());
     <IPop.Web.Components.Phone.Chat.MessageActionsSheet Open="true" OnClose="() => phoneActsMsgId = null"
         Preview="@(paMsg.IsDeleted || IsAttachmentPlaceholder(paMsg) ? (paMsg.Attachments.Count > 0 ? "Attachment" : null) : TruncateStr(paMsg.Content, 140))" Own="paOwn"
         Reactions="ReactEmoji" Mine="@(paMsg.Reactions.Where(r => r.CurrentUserReacted).Select(r => r.Emoji).ToList())"

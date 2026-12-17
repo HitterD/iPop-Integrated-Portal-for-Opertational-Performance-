@@ -101,6 +101,11 @@ public class ChatClientIdentityTests
         var timers = (System.Collections.IDictionary)typeof(ChatState).GetField("_typingCts", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(chat)!;
         Assert.Equal(2, timers.Count);                                          // by name there would have been one
         Assert.Contains(ChatTestIds.Of("B1").ToString("D"), timers.Keys.Cast<string>());
+        Assert.Equal(["Budi", "Budi"], chat.TypingUsers.ToList());              // both are listed, the same name twice
+        on.Invoke(chat, [new TypingDto(room, "", "Budi", false, ChatTestIds.Of("B1")), false]);
+        Assert.Equal(["Budi"], chat.TypingUsers.ToList());                      // one stopped: the other is still typing
+        on.Invoke(chat, [new TypingDto(room, "", "Budi", true, ChatTestIds.Of("B1")), true]);
+        Assert.Equal(2, chat.TypingUsers.Count);
         on.Invoke(chat, [new TypingDto(room, "", "Me", true, Me), true]);
         Assert.Equal(2, timers.Count);                                          // my own echo never starts one
     }
@@ -114,6 +119,24 @@ public class ChatClientIdentityTests
         var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
         typeof(AuthState).GetProperty(nameof(AuthState.Me))!.SetValue(auth, Self(nik));
         return (ctx, new ChatState(auth, http, drafts: null, js: ctx.JSInterop.JSRuntime));
+    }
+
+    [Fact]
+    public async Task The_old_NIK_key_is_removed_only_after_the_id_key_was_written()
+    {
+        var legacy = ChatState.OutboxKeyPrefix + "ME-1";
+        var (ctx, chat) = Outbox("ME-1", c =>
+        {
+            c.JSInterop.Setup<string?>("localStorage.getItem", legacy).SetResult(
+                $$"""[{"TempId":"{{Guid.NewGuid()}}","Key":"{{Guid.NewGuid()}}","RoomId":"{{Guid.NewGuid()}}","Content":"keep me","State":1,"CreatedAt":"{{DateTime.UtcNow:O}}"}]""");
+            c.JSInterop.SetupVoid("localStorage.setItem", _ => true).SetException(new InvalidOperationException("quota"));   // the id key cannot be written
+        });
+        using var _ = ctx;
+
+        await Restore(chat);
+
+        Assert.Contains("keep me", chat.SnapshotOutbox().Select(o => o.Content));
+        Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier == "localStorage.removeItem" && (string)i.Arguments[0]! == legacy);   // the only copy survives
     }
 
     private static Task Restore(ChatState chat) =>

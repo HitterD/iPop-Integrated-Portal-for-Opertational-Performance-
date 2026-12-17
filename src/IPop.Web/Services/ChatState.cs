@@ -179,7 +179,7 @@ public partial class ChatState : IAsyncDisposable
         _roomCacheOrder.Remove(roomId);
     }
     public int TotalUnread => DirectRooms.Sum(r => r.UnreadCount) + GroupRooms.Sum(r => r.UnreadCount);
-    public HashSet<string> TypingUsers { get; } = [];
+    public TypingSet TypingUsers { get; } = new();
 
     // ---- Events (subscribed by Blazor components) ----
 
@@ -1207,9 +1207,9 @@ public partial class ChatState : IAsyncDisposable
         if (_typingCts.TryGetValue(key, out var old)) { old.Cancel(); old.Dispose(); _typingCts.Remove(key); }
 
         if (isTyping)
-            TypingUsers.Add(dto.DisplayName);
+            TypingUsers.Add(key, dto.DisplayName);
         else
-            TypingUsers.Remove(dto.DisplayName);
+            TypingUsers.Remove(key);
 
         TypingChanged?.Invoke();
         StateChanged?.Invoke();
@@ -1217,13 +1217,12 @@ public partial class ChatState : IAsyncDisposable
         if (!isTyping) return;
         var cts = new CancellationTokenSource();
         _typingCts[key] = cts;
-        var name = dto.DisplayName;
         var token = cts.Token;
         _ = Task.Delay(8000, token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
             _typingCts.Remove(key);
-            if (TypingUsers.Remove(name))
+            if (TypingUsers.Remove(key))
             {
                 TypingChanged?.Invoke();
                 StateChanged?.Invoke();
