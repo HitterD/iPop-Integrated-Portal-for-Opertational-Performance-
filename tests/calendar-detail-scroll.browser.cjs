@@ -66,20 +66,34 @@ const geo = () => {
 };
 const inside = (b, g) => b && b.top >= g.top - 0.5 && b.bottom <= g.bottom + 0.5;
 
+// Never a fixed sleep: frames are the clock. Resolves once the scroller's scrollTop held still for 10 frames in a row (a wheel's
+// smooth scroll or a touch fling is over); `moved` first waits (up to 1.5 s) for it to leave `from`, since scrolling at an end moves nothing.
+const frame = page => page.evaluate(() => new Promise(requestAnimationFrame));
+async function settle(page, from) {
+  await page.waitForFunction(st => (document.querySelector('.ph-sheet-body') || document.querySelector('.cal-drawer-body')).scrollTop !== st, from, { timeout: 1500 }).catch(() => {});
+  await page.evaluate(() => new Promise(done => {
+    const el = (document.querySelector('.ph-sheet-body') || document.querySelector('.cal-drawer-body')); let last = -1, still = 0;
+    const tick = () => { still = el.scrollTop === last ? still + 1 : 0; last = el.scrollTop; still >= 10 ? done() : requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }));
+}
+
 // Wheel on desktop; a real finger drag (touchStart/Move/End) on a phone.
 async function scrollBy(page, touch, vp, dy) {
-  if (!touch) { await page.mouse.move(vp.width - 200, vp.height / 2 + 100); await page.mouse.wheel(0, dy); }
+  const from = await page.evaluate(() => (document.querySelector('.ph-sheet-body') || document.querySelector('.cal-drawer-body')).scrollTop);
+  if (!touch) { await page.mouse.move(vp.width - 200, vp.height / 2 + 100); await page.mouse.wheel(0, dy); await settle(page, from); }
   else {
     const cdp = await page.context().newCDPSession(page), down = dy > 0;
     for (let done = 0; done < Math.abs(dy); done += 380) {
+      const before = await page.evaluate(() => (document.querySelector('.ph-sheet-body') || document.querySelector('.cal-drawer-body')).scrollTop);
       let y = down ? 640 : 230;
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 330, y }] });
-      for (let i = 0; i < 19; i++) { y += down ? -20 : 20; await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 330, y }] }); await page.waitForTimeout(16); }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(450);
+      for (let i = 0; i < 19; i++) { y += down ? -20 : 20; await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 330, y }] }); await frame(page); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await settle(page, before);
     }
     await cdp.detach();
   }
-  await page.waitForTimeout(700);
 }
 
 (async () => {
@@ -97,7 +111,9 @@ async function scrollBy(page, touch, vp, dy) {
     }
     await chip.click();
     await page.locator('.cal-mdetail .rsvp').waitFor({ timeout: 20000 });
-    await page.waitForTimeout(700);
+    // the drawer's / bottom sheet's slide-in (every finite animation) is over and the 14 people are listed
+    await page.waitForFunction(() => document.querySelectorAll('.cal-mdetail .prow').length === 14
+      && document.getAnimations().every(a => a.effect.getTiming().iterations === Infinity || a.playState !== 'running'));
 
     const g0 = await page.evaluate(geo);
     assert.equal(g0.rows, 14, `${label}: 14 invited people listed`);
