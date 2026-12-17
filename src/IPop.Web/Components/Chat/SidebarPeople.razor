@@ -12,7 +12,7 @@
             <div class="nc-row static room-person" role="listitem" @key="p.Id">
                 <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
                 <div class="nc-info">
-                    <div class="nc-name" title="@p.Name">@SearchHighlight.Mark(p.Name, Query)@if (p.ShowNik) { <span class="ppl-nik">NIK @p.Nik</span> }</div>
+                    <div class="nc-name" title="@p.Name">@SearchHighlight.Mark(p.Name, Query)@if (p.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@p.Mark">@p.Mark</span> }</div>
                     @if (PeopleSearch.Line(p.Department, p.Division) is { Length: > 0 } line) { <div class="nc-pos" title="@line">@line</div> }
                 </div>
                 <button type="button" class="chat-now-btn" disabled="@(Starting is not null)" @onclick="() => OnChatNow.InvokeAsync(p)" aria-label="@($"Chat now with {p.Name}")">

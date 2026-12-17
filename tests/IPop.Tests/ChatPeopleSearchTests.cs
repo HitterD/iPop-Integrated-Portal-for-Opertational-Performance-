@@ -129,7 +129,7 @@ public class ChatPeopleSearchTests
     }
 
     [Fact]
-    public async Task Rows_carry_department_and_division_and_only_twins_in_the_same_unit_ask_for_the_nik()
+    public async Task Rows_carry_department_and_division_and_only_twins_in_the_same_unit_get_a_mark_and_it_is_the_email_not_the_nik()
     {
         using var t = new TestDb();
         Person(t, "T1", "Ratna Dewi", dept: "Finance", division: "Accounting");
@@ -140,11 +140,12 @@ public class ChatPeopleSearchTests
         var (rows, _) = await PeopleSearchQuery.PageAsync(t.Verify(), "ratna", 0, 20, null, null, Ct);
 
         var finance = rows.Single(r => r.Nik == "T1");
-        Assert.Equal(("Finance", "Accounting", false), (finance.Department, finance.Division, finance.ShowNik));
-        Assert.True(rows.Single(r => r.Nik == "T2").ShowNik);
-        Assert.True(rows.Single(r => r.Nik == "T3").ShowNik);
+        Assert.Equal(("Finance", "Accounting", (string?)null), (finance.Department, finance.Division, finance.Mark));
+        Assert.Equal("t2@t.co", rows.Single(r => r.Nik == "T2").Mark);
+        Assert.Equal("t3@t.co", rows.Single(r => r.Nik == "T3").Mark);
+        Assert.All(rows, r => Assert.DoesNotContain("NIK", r.Mark ?? ""));   // office rule: no NIK printed for ordinary users
         var solo = rows.Single(r => r.Nik == "T4");
-        Assert.Equal(("ICT", null, false), (solo.Department, solo.Division, solo.ShowNik));
+        Assert.Equal(("ICT", (string?)null, (string?)null), (solo.Department, solo.Division, solo.Mark));
     }
 
     [Fact]
@@ -158,7 +159,16 @@ public class ChatPeopleSearchTests
         var (page1, _) = await PeopleSearchQuery.PageAsync(t.Verify(), "ratna dewi", 0, 2, null, null, Ct);
 
         Assert.Equal(["W1", "W2"], page1.Select(r => r.Nik));
-        Assert.All(page1, r => Assert.True(r.ShowNik));
+        Assert.All(page1, r => Assert.NotNull(r.Mark));
+    }
+
+    [Fact]
+    public void Twin_label_is_one_switch_email_by_default_and_blank_without_an_address()
+    {
+        Assert.Equal(TwinMark.Email, PeopleSearch.Twins);
+        Assert.Equal("a@b.co", PeopleSearch.TwinLabel(" a@b.co ", "19-0101"));
+        Assert.Null(PeopleSearch.TwinLabel(null, "19-0101"));
+        Assert.Null(PeopleSearch.TwinLabel("  ", "19-0101"));
     }
 
     [Fact]

@@ -40,7 +40,7 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
             !r.Name.Contains(s, StringComparison.OrdinalIgnoreCase) && r.Email.Contains(s, StringComparison.OrdinalIgnoreCase) ? r.Email : null,
             $"/directory/person/{r.Id}", "user", r.UpdatedAt, SearchMatch.Classify(r.Name, s),
             AvatarColor: SearchPaging.AvatarColorFor(r.Nik), Initials: SearchPaging.Initials(r.Name), Nik: r.Nik,
-            Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", ShowNik: r.ShowNik)).ToList();
+            Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", Mark: r.Mark)).ToList();
         return SearchPage.Ready(Info.Key, hits, total, q.Page, q.PageSize);
     }
 

@@ -10,7 +10,8 @@
 @keyframes ppl-turn { to { transform: rotate(360deg); } }
 /* Invisible strip below the last row: scrolling it into view asks for the next 20. */
 .ppl-end { height: 120px; margin-top: -120px; pointer-events: none; visibility: hidden; }
-.ppl-nik { margin-left: 6px; font-size: 11px; font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Twin tiebreaker next to the name (email by default): one line, cut with an ellipsis. */
+.ppl-mark { display: inline-block; max-width: 55%; margin-left: 6px; vertical-align: bottom; font-size: 11px; font-weight: 500; font-style: normal; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ppl .cp-row, .ppl .room-person, .ppl .m-search-hit { content-visibility: auto; contain-intrinsic-size: auto 52px; }
 .ppl .cp-row:nth-child(n+10) { animation: none; }
 .ppl-none { margin: 4px 6px 8px; }
@@ -30,12 +31,12 @@
 
 /* Chat sidebar: the room list scrolls; the header sticks to its top. */
 .ppl-side { padding: 0 4px 8px; margin-top: 6px; }
-.ppl-side .ppl-head { padding-left: 10px; }
-.ppl-side .nc-name { display: flex; align-items: baseline; min-width: 0; }
-.ppl-side .nc-name .ppl-nik { flex: none; }
+.ppl-side .ppl-head { padding-left: 10px; background: var(--bg); }   /* the room pane is --bg, not --surface */
 
 /* Phone: the full-screen search scrolls; header on the phone surface. */
-.ppl-phone .ppl-head { padding: 14px 20px 8px; font-size: 13px; background: var(--surface); }
+/* "All" on the phone: People get their own scroll box (60% of the screen) so Chat, Mail... stay reachable below; the People chip shows the full list. */
+.ppl-phone.ppl-bounded { max-height: 60dvh; margin: 0; padding: 0; }
+.ppl-phone.ppl-bounded .ppl-head { margin: 0; }
+.ppl-phone .ppl-head { padding: 14px 20px 8px; font-size: 13px; font-weight: 400; letter-spacing: normal; background: var(--surface); }
 .ppl-phone .ppl-loading { padding: 14px; }
-.ppl-phone .m-search-hit small .ppl-nik, .ppl-phone .m-search-hit b .ppl-nik { font-style: normal; }
 @media (prefers-reduced-motion: reduce) { .ppl-spin { animation-duration: 2s; } }

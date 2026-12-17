@@ -79,8 +79,9 @@ public record SearchHit(
     /// People only: NIK for the calendar/invite actions, and the free/busy hint.
     string? Nik = null,
     string? Status = null,
-    /// People only: another colleague shares this name, department and division, so the row shows the NIK.
-    bool ShowNik = false);
+    /// People only: another colleague shares this name, department and division, so the row shows this text
+    /// (PeopleSearch.TwinLabel) next to the name to tell them apart.
+    string? Mark = null);
 
 public record SearchPage(
     string Module,

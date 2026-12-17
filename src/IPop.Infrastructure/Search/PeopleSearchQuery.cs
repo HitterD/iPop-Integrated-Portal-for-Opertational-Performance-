@@ -8,7 +8,7 @@ namespace IPop.Infrastructure.Search;
 
 /// A matching person with the facts the three People lists show.
 public sealed record PeopleRow(Guid Id, string Nik, string Name, string Email, string? Department, string? Division,
-    bool ShowNik, DateTime UpdatedAt, string PresenceStatus);
+    string? Mark, DateTime UpdatedAt, string PresenceStatus);
 
 /// People search shared by Ctrl+K, the phone search and the chat sidebar, so all three rank the same way:
 /// (1) exact name, (2) name starts with the text, (3) a word inside the name starts with it,
@@ -52,7 +52,7 @@ public static class PeopleSearchQuery
             .ToListAsync(ct);
 
         // Same name in the same department and division anywhere in the directory (not only on this page):
-        // those rows need the NIK to be told apart.
+        // those rows get a Mark (email by default) to be told apart.
         var names = page.Select(r => r.Name.ToLower()).Distinct().ToList();
         var twins = (await db.Users.AsNoTracking()
                 .Where(u => u.IsActive && names.Contains(u.Name.ToLower()))
@@ -65,7 +65,7 @@ public static class PeopleSearchQuery
 
         var now = DateTime.UtcNow;
         var rows = page.Select(r => new PeopleRow(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division,
-            twins.Contains((r.Name.ToLower(), r.DepartmentId, r.DivisionId)), r.UpdatedAt,
+            twins.Contains((r.Name.ToLower(), r.DepartmentId, r.DivisionId)) ? PeopleSearch.TwinLabel(r.Email, r.Nik) : null, r.UpdatedAt,
             PresenceStatus.ComputeStatus(r.PresenceLastSeenAt, r.PresenceManualStatus, now, r.PresenceIsIdle))).ToList();
         return (rows, total);
     }

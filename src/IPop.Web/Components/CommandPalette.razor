@@ -478,7 +478,7 @@
                     </span>
                 }
                 <span class="txt">
-                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.ShowNik) { <span class="ppl-nik">NIK @r.Nik</span> }@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
+                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@r.Mark">@r.Mark</span> }@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
                     @if (!string.IsNullOrEmpty(r.Snippet))
                     {
                         <span class="s cp-snip">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet, query)</span>
@@ -577,7 +577,7 @@
     public record SearchModuleInfoDto(string Key, string Label, string Icon, int Order);
     public record SearchHitDto(string Id, string Module, string Title, string? Subtitle, string? Snippet, string Url, string Icon,
         DateTime? UpdatedAt, string Match, bool Draft = false, string? AvatarColor = null, string? Initials = null, string? Nik = null, string? Status = null,
-        bool ShowNik = false);
+        string? Mark = null);
     public record SearchPageDto(string Module, string Status, List<SearchHitDto> Items, int Total, int Page, int PageSize, bool HasMore,
         string? Message = null, bool Partial = false, string? ActionUrl = null);
     public record SearchHistoryItemDto(Guid Id, string Query, DateTime SearchedAt);

@@ -1,8 +1,9 @@
 namespace IPop.Application.Search;
 
 /// One person in a People search (chat sidebar, Ctrl+K and the phone search all share this shape).
-/// ShowNik is true when another active colleague has the same name in the same department and
-/// division, so the row needs the NIK to tell them apart.
+/// Mark is set only when another active colleague has the same name in the same department and
+/// division: a short text (see PeopleSearch.TwinLabel) that tells the two apart. Null otherwise.
+/// Nik stays here for the avatar and for opening the DM; it is never printed in these lists.
 public sealed record PeoplePersonDto(
     Guid Id,
     string Nik,
@@ -10,14 +11,28 @@ public sealed record PeoplePersonDto(
     string? Email,
     string? Department,
     string? Division,
-    bool ShowNik,
+    string? Mark,
     string PresenceStatus);
 
 /// One page of People. Total counts every match, not just this page.
 public sealed record PeoplePageDto(IReadOnlyList<PeoplePersonDto> Items, int Total, int Page, int PageSize, bool HasMore);
 
+/// What tells two same-name colleagues in the same unit apart.
+public enum TwinMark { None, Email, Nik }
+
 public static class PeopleSearch
 {
+    /// The one switch for the twin tiebreaker. Email while the office rule (no NIK shown to ordinary users) stands;
+    /// flip to Nik only if the owner allows it. Nothing else needs to change: the server fills Mark, every list prints it.
+    public const TwinMark Twins = TwinMark.Email;
+
+    public static string? TwinLabel(string? email, string nik) => Twins switch
+    {
+        TwinMark.Email => string.IsNullOrWhiteSpace(email) ? null : email.Trim(),
+        TwinMark.Nik => string.IsNullOrWhiteSpace(nik) ? null : $"NIK {nik.Trim()}",
+        _ => null,
+    };
+
     /// Rows loaded per request; the client asks for the next page when the list is scrolled near its end.
     public const int PageSize = 20;
     public const int MaxPageSize = 50;

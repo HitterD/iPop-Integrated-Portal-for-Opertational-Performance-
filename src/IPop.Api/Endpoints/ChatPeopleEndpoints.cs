@@ -26,7 +26,7 @@ public static class ChatPeopleEndpoints
             var p = Math.Max(1, page ?? 1);
             var size = Math.Clamp(pageSize ?? PeopleSearch.PageSize, 1, PeopleSearch.MaxPageSize);
             var (rows, total) = await PeopleSearchQuery.PageAsync(db, text, (p - 1) * size, size, me, me, ct);
-            var items = rows.Select(r => new PeoplePersonDto(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division, r.ShowNik, r.PresenceStatus)).ToList();
+            var items = rows.Select(r => new PeoplePersonDto(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division, r.Mark, r.PresenceStatus)).ToList();
             return Results.Ok(new PeoplePageDto(items, total, p, size, p * size < total));
         });
     }
