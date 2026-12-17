@@ -194,29 +194,25 @@ call the page never ended unless the ongoing-call service still runs, and a call
 Pilot builds (`channel: "pilot"`) get a Pilot badge and note. TLS pinning: none (the host serves a Let's Encrypt
 chain on some networks and the bundled SJA root on others, so a pin would cut off the native API).
 
-### Manifest public key (placeholder in the repo)
+### Manifest public key (real key installed)
 
-`app/src/main/res/raw/update_pub.der` is a **placeholder text file, not a key**: with it every manifest is rejected
-and the app shows "Update can't be verified". The private key never goes into the repo, the PVC or the build
-machine. Before building a release that should update itself, the owner puts the real public key in place:
+`app/src/main/res/raw/update_pub.der` is the real manifest public key (ECDSA P-256, X.509 SPKI DER, 91 bytes, created
+2026-12-17), SHA-256 fingerprint `ff9ac91892612d351673f7ba1fbd4bedd049a1f62607bda30f780d8cc13026c8`. Builds from this
+commit on accept manifests signed with the matching private key and reject everything else ("Update can't be verified").
+The private key never goes into the repo, the PVC or the build machine (see *Publish & channels*).
 
-```powershell
-# on the operator machine that holds the private key (PEM, prime256v1)
-openssl ec -in manifest-signing.pem -pubout -outform DER -out update_pub.der
-# copy ONLY update_pub.der to android\native\app\src\main\res\raw\update_pub.der, then build
-```
-
-For a key rotation add the new key as `update_pub_next.der` in one release, sign with it later, then make it
-`update_pub.der`. `res/raw/keep.xml` keeps both from resource shrinking. Check before shipping:
-`.\gradlew.bat :checks:updaterChecks` must not print "is the PLACEHOLDER".
+Key rotation: add the new public key as `res/raw/update_pub_next.der` in one release (max two keys; made by
+`keygen-manifest-key.ps1`, or `openssl ec -in new-key.pem -pubout -outform DER -out update_pub_next.der`), sign with the
+new key in a later publish, then make it `update_pub.der`. `res/raw/keep.xml` keeps both from resource shrinking.
+Check before shipping: `.\gradlew.bat :checks:updaterChecks` must pass (it fails if `update_pub.der` is not exactly one P-256 key).
 
 ### JVM checks
 
 `.\gradlew.bat :checks:updaterChecks` (also part of `check`): compiles `UpdateJson.kt`, `UpdateManifest.kt` and
 `UpdateFile.kt` from `:app` on the JVM and runs signature / rotation / expiry / anti-downgrade / url / payload /
 SHA-256 / size / certificate rules plus an `openssl`-signed fixture (public key only). Keys are generated per run.
-No test library; `main()` exits 1 on a failure. `update_pub.der` must be either the placeholder (then every manifest
-is rejected, and the run says so) or exactly one P-256 public key.
+No test library; `main()` exits 1 on a failure. `update_pub.der` must be exactly one P-256 public key (a placeholder
+or a missing file fails the run).
 
 ## Delivery receipts (2.0.1)
 

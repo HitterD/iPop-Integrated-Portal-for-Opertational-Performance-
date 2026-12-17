@@ -228,6 +228,10 @@ public static class IpopCredTest {
       [IpopCredTest]::Write($target, 'a-different-wrong-passphrase')
       Reject { & $publisher -ApkPath (MakeApk 'cred2.apk' 10 '3.3.0') -Channel stable @viaStore } 'stored under'
     } finally { [IpopCredTest]::Delete($target) }
+    # no such credential -> falls back to the interactive prompt (a -NonInteractive child proves the prompt was reached)
+    $child = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $publisher -ApkPath (MakeApk 'nocred.apk' 11 '3.4.0') -Channel stable -KeyPath $keyFile -OutDir (Join-Path $root 'nocred-stage') -ExpectedCertSha256 $cert -Apksigner $apksigner -Aapt2 $aapt2 -CredentialTarget ('ipop-test-missing-' + [guid]::NewGuid().ToString('N')) 2>&1 | Out-String
+    Assert ($child -match 'NonInteractive|non-interactive') 'missing credential did not fall back to the prompt'
+    Assert (-not (Test-Path (Join-Path $root 'nocred-stage/release.json'))) 'nothing may be published without a passphrase'
   }
   Write-Host "android-publish tests: $passed checks passed"
 } finally {

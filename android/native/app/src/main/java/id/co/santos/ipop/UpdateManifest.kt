@@ -58,7 +58,7 @@ internal object UpdateManifest {
         data class Rejected(val reason: Reason, val detail: String = "") : Verdict()
     }
 
-    /** X.509 SubjectPublicKeyInfo DER blobs -> EC P-256 keys. Invalid blobs (the committed placeholder) are skipped. */
+    /** X.509 SubjectPublicKeyInfo DER blobs -> EC P-256 keys. Invalid blobs are skipped. */
     fun loadKeys(ders: List<ByteArray>): List<PublicKey> = ders.mapNotNull { der ->
         try {
             val k = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
