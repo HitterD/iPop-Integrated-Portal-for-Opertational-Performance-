@@ -374,6 +374,7 @@
                         {
                             <span class="mute-chip" title="Notifications muted"><i data-lucide="bell-off"></i></span>
                         }
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserNik="@GetCurrentUserNik()" />
                     </div>
                     <div class="header-status-line">
                         @if (ChatSvc.ActiveRoom.Type == "dm")
@@ -381,7 +382,7 @@
                             var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
                             if (dmMember is not null)
                             {
-                                <DmStatusLine Status="@dmMember.PresenceStatus" Presence="@PresenceLabel(dmMember.PresenceStatus, dmMember.LastSeenAt)" JobLine="@DmHeaderJobLine(dmMember)" />
+                                <DmStatusLine Status="@dmMember.PresenceStatus" Presence="@PresenceLabel(dmMember.PresenceStatus, dmMember.LastSeenAt, dmMember.BackOn)" JobLine="@DmHeaderJobLine(dmMember)" />
                             }
                         }
                         else
@@ -592,6 +593,7 @@
                                 </div>
                             </EditTemplate>
                         </ChatMessageList>
+                        <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserNik="@GetCurrentUserNik()" Strip="true" />
                     </div>
 
                     <JumpToLatestButton @ref="jumpButton" Away="showJumpToLatest" NewCount="newBelowCount" OnJump="JumpToLatest" />
@@ -1071,7 +1073,7 @@
                                 @* Phone (Wave 2, CH1): one grouped list; desktop keeps the column below. *@
                                 var infoDm = ChatSvc.ActiveRoom.Type == "dm" ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik()) : null;
                                 <IPop.Web.Components.Phone.Chat.ChatInfoPhone Room="ChatSvc.ActiveRoom" Title="@GetActiveRoomName()"
-                                    Subtitle="@(infoDm is null ? null : PresenceLabel(infoDm.PresenceStatus, infoDm.LastSeenAt) + (dmPerson is not null && !string.IsNullOrWhiteSpace(dmPerson.Department) && dmPerson.Department != "—" ? $" · {dmPerson.Department}" : ""))"
+                                    Subtitle="@InfoSubtitle(infoDm)" LeaveStatus="@infoDm?.PresenceStatus" LeaveBackOn="@infoDm?.BackOn"
                                     PinnedCount="pinnedMessages.Count" Muted="IsActiveRoomMuted" MeetingHref="@MeetingFromRoom()"
                                     CallDisabled="@(ChatSvc.ActiveRoom.Type == "group" && (groupCallBusy || CallStateSvc.IsInGroupCall))"
                                     OnCall="PhoneInfoCall" OnSearch="() => { CloseDetail(); searchOpen = true; }" OnMute="ToggleMuteRoom"
@@ -1140,9 +1142,16 @@
                                                 @if (ChatSvc.ActiveRoom.Type == "dm")
                                                 {
                                                     var dmOther = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+                                                    @if (IPop.Web.Models.LeaveLabel.Is(dmOther?.PresenceStatus))
+                                                    {
+                                                        <LeavePill Status="@dmOther?.PresenceStatus" BackOn="@dmOther?.BackOn" />
+                                                    }
+                                                    else
+                                                    {
                                                     <span class="presence-badge @(dmOther?.PresenceStatus ?? "off")">
                                                         <span class="dot"></span> @PresenceLabel(dmOther?.PresenceStatus, dmOther?.LastSeenAt)
                                                     </span>
+                                                    }
                                                 }
                                                 else
                                                 {

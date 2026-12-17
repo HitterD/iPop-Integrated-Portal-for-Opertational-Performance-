@@ -47,7 +47,9 @@ public record RoomListDto(Guid Id, string Type, string? Name, string? RecipientN
     /// Warna avatar grup pilihan admin; null = palet default dari nama.
     string? AvatarColor = null,
     /// URL foto grup (relatif ke API); null = avatar inisial.
-    string? AvatarUrl = null);
+    string? AvatarUrl = null,
+    /// DM partner on leave (PresenceStatus "leave") and the label is shown to colleagues: first working day back, "yyyy-MM-dd". Null otherwise.
+    string? BackOn = null);
 public record ChatRoomDto(Guid Id, string Type, string? Name, string? Description, int MemberCount,
     int OnlineCount, IReadOnlyList<MemberDto> Members, string? CurrentUserRole, IReadOnlyList<MentionUserDto> MentionDirectory,
     /// Current user's per-room setting for read receipts (reciprocal for DMs).
@@ -103,7 +105,9 @@ public record MemberDto(Guid UserId, string Nik, string Name, string Role, strin
     DateTime? LastSeenAt = null,
     /// Admin-filled Position, else the HRIS one; admin callers only.
     string? Position = null,
-    string? Department = null);
+    string? Department = null,
+    /// With PresenceStatus "leave": first working day back, "yyyy-MM-dd" (server-side privacy applied). Null otherwise.
+    string? BackOn = null);
 public record MemberChangeDto(Guid RoomId, string Action, string ActorName, string TargetName, Guid? TargetUserId);
 
 // Pinned DTOs

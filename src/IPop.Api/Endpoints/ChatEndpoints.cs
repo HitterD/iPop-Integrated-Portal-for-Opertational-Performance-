@@ -1,10 +1,12 @@
 using IPop.Api.Chat;
+using IPop.Api.Presence;
 using IPop.Api.Rbac;
 using IPop.Application.Chat;
 using IPop.Application.Files;
 using IPop.Application.Rbac;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;

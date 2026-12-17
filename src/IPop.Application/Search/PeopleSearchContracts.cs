@@ -16,7 +16,9 @@ public sealed record PeoplePersonDto(
     string? Mark,
     string? PhotoId,
     string AvatarColor,
-    string PresenceStatus);
+    string PresenceStatus,
+    /// With PresenceStatus "leave": first working day back, "yyyy-MM-dd" (server-side privacy applied). Null otherwise.
+    string? BackOn = null);
 
 /// One page of People. Total counts every match, not just this page.
 public sealed record PeoplePageDto(IReadOnlyList<PeoplePersonDto> Items, int Total, int Page, int PageSize, bool HasMore);
