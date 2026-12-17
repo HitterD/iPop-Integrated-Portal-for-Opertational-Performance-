@@ -157,8 +157,8 @@ public partial class Chat
             // and user mentions get proper active/inactive treatment. Legacy loose @word still get .legacy spans.
             var dir = new ChatDir(ChatSvc?.ActiveRoom);
             var isGroup = ChatSvc?.ActiveRoom?.Type == "group";
-            var legacy = ChatSvc?.ActiveRoom?.MentionDirectory?.Select(d => (d.Nik, d.Name)).ToList();
-            var html = MentionRenderer.ToHtml(content, dir, isGroup, Auth?.Me?.Nik, legacy);
+            var legacy = ChatSvc?.ActiveRoom?.MentionDirectory?.Select(d => new LegacyMention(d.Nik, d.Name, d.UserId)).ToList();
+            var html = MentionRenderer.ToHtml(content, dir, isGroup, Auth?.Me?.Nik, legacy, Auth?.Me?.UserId);
             return html.Replace("\n", "<br />");
         }
         catch

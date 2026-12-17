@@ -362,6 +362,7 @@ public sealed partial class ChatService
 
             string? dmName = null;
             string? dmNik = null;
+            Guid? dmUserId = null;
             string? presenceStatus = null;
             string? backOn = null;
             if (r.Type == "dm")
@@ -370,6 +371,7 @@ public sealed partial class ChatService
                 {
                     dmName = other.Name;
                     dmNik = other.Nik;
+                    dmUserId = other.UserId;
                     presenceStatus = PresenceStatus.ComputeStatus(
                         other.LastSeen,
                         other.ManualStatus,
@@ -406,7 +408,8 @@ public sealed partial class ChatService
                 readReceiptsEnabled,
                 r.AvatarColor,
                 r.AvatarUrl,
-                backOn));
+                backOn,
+                dmUserId));
         }
 
         return new PagedResult<RoomListDto>(roomDtos, totalCount, page, pageSize);

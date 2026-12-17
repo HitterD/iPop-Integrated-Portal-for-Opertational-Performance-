@@ -54,15 +54,15 @@ public class ChatGroupFeatureTests
 
         var first = await svc.VotePollAsync(member.Id, msg.Id, 0, default);
         Assert.True(first.Success, first.Error);
-        Assert.Equal(["B"], Votes(first.Message!)["0"]);
+        Assert.Equal([member.Id.ToString()], Votes(first.Message!)["0"]);
 
         var switched = await svc.VotePollAsync(member.Id, msg.Id, 1, default);
         var votes = Votes(switched.Message!);
         Assert.False(votes.ContainsKey("0"));
-        Assert.Equal(["B"], votes["1"]);
+        Assert.Equal([member.Id.ToString()], votes["1"]);
 
         var ownerVote = await svc.VotePollAsync(owner.Id, msg.Id, 1, default);
-        Assert.Equal(["B", "A"], Votes(ownerVote.Message!)["1"]);
+        Assert.Equal([member.Id.ToString(), owner.Id.ToString()], Votes(ownerVote.Message!)["1"]);
     }
 
     [Fact]
@@ -92,8 +92,8 @@ public class ChatGroupFeatureTests
         var both = await svc.VotePollAsync(member.Id, msg.Id, 1, default);
 
         var votes = Votes(both.Message!);
-        Assert.Equal(["B"], votes["0"]);
-        Assert.Equal(["B"], votes["1"]);
+        Assert.Equal([member.Id.ToString()], votes["0"]);
+        Assert.Equal([member.Id.ToString()], votes["1"]);
     }
 
     [Fact]

@@ -3,6 +3,9 @@ using IPop.Application.Links;
 
 namespace IPop.Application.Chat.Mentions;
 
+/// A room member the legacy "@Full Name" text may refer to. Nik may be empty (non-admin clients no longer receive it).
+public readonly record struct LegacyMention(string Nik, string Name, Guid UserId);
+
 public static class MentionRenderer
 {
     // Legacy plain-text "@word" (pre-token messages). The look-behind skips e-mail addresses.
@@ -11,11 +14,12 @@ public static class MentionRenderer
     public static string ToHtml(string content, IMentionDirectory directory, bool isGroupRoom)
         => ToHtml(content, directory, isGroupRoom, null, null);
 
-    /// <param name="currentUserNik">Viewer's NIK: their own mentions get the "me" class.</param>
-    /// <param name="legacyMembers">Room members (NIK, full name). Legacy "@Full Name" text that
+    /// <param name="currentUserNik">Viewer's own NIK (old clients): their own mentions get the "me" class.</param>
+    /// <param name="legacyMembers">Room members. Legacy "@Full Name" text that
     /// matches one exactly is highlighted as one clickable unit instead of just the first word.</param>
+    /// <param name="currentUserId">Viewer's user id (item 237): the "me" class matches on it too. Spans carry data-userid.</param>
     public static string ToHtml(string content, IMentionDirectory directory, bool isGroupRoom,
-        string? currentUserNik, IReadOnlyList<(string Nik, string Name)>? legacyMembers)
+        string? currentUserNik, IReadOnlyList<LegacyMention>? legacyMembers, Guid? currentUserId = null)
     {
         var legacyRx = BuildLegacyRx(legacyMembers, out var byName);
         var segs = MentionParser.Parse(content);
@@ -25,7 +29,7 @@ public static class MentionRenderer
             switch (seg)
             {
                 case MentionSegment.Text t:
-                    AppendText(sb, t.Value, legacyRx, byName, currentUserNik);
+                    AppendText(sb, t.Value, legacyRx, byName, currentUserNik, currentUserId);
                     break;
                 case MentionSegment.User u:
                     var escName = Escape(u.Name);
@@ -33,7 +37,7 @@ public static class MentionRenderer
                     if (!directory.TryResolve(u.UserId, out var nik, out _, out var active) || !active)
                         sb.Append($"<span class=\"mention inactive\">@{escName}</span>");
                     else
-                        sb.Append(UserSpan(nik, "@" + escName, IsMe(nik, currentUserNik), legacy: false));
+                        sb.Append(UserSpan(nik, u.UserId, "@" + escName, IsMe(nik, u.UserId, currentUserNik, currentUserId), legacy: false));
                     break;
                 case MentionSegment.All:
                     sb.Append("<span class=\"mention mention-all-tag\" title=\"Everyone in this group\">@all</span>");
@@ -54,7 +58,7 @@ public static class MentionRenderer
     /// Plain text run: links are found on the RAW text (before escaping), then every piece is
     /// escaped on its own. Non-link pieces keep legacy "@word" highlighting.
     private static void AppendText(System.Text.StringBuilder sb, string raw, Regex? legacyRx,
-        Dictionary<string, string> byName, string? me)
+        Dictionary<string, LegacyMention> byName, string? me, Guid? meId)
     {
         var at = 0;
         foreach (var link in LinkDetector.Find(raw))
@@ -62,11 +66,11 @@ public static class MentionRenderer
             if (link.Start < at) continue;
             var anchor = LinkAnchor(link);
             if (anchor is null) continue; // left as text in the next gap
-            if (link.Start > at) sb.Append(RenderLegacy(Escape(raw[at..link.Start]), legacyRx, byName, me));
+            if (link.Start > at) sb.Append(RenderLegacy(Escape(raw[at..link.Start]), legacyRx, byName, me, meId));
             sb.Append(anchor);
             at = link.Start + link.Length;
         }
-        if (at < raw.Length) sb.Append(RenderLegacy(Escape(raw[at..]), legacyRx, byName, me));
+        if (at < raw.Length) sb.Append(RenderLegacy(Escape(raw[at..]), legacyRx, byName, me, meId));
     }
 
     /// Absolute http(s) URL of the first web link in a message's plain text (mention tokens are
@@ -107,20 +111,22 @@ public static class MentionRenderer
         }
     }
 
-    private static bool IsMe(string nik, string? me)
-        => !string.IsNullOrEmpty(me) && string.Equals(nik, me, StringComparison.OrdinalIgnoreCase);
+    private static bool IsMe(string nik, Guid userId, string? me, Guid? meId)
+        => (meId is { } id && id != Guid.Empty && id == userId)
+           || (!string.IsNullOrEmpty(me) && !string.IsNullOrEmpty(nik) && string.Equals(nik, me, StringComparison.OrdinalIgnoreCase));
 
-    private static string UserSpan(string nik, string escapedLabel, bool me, bool legacy)
-        => $"<span class=\"mention user-mention{(legacy ? " legacy" : "")}{(me ? " me" : "")}\" data-nik=\"{Escape(nik)}\" role=\"button\" tabindex=\"0\" title=\"View profile\">{escapedLabel}</span>";
+    /// data-userid is the key clients use (profile click, me); data-nik is only written while the member list still carries a NIK.
+    private static string UserSpan(string nik, Guid userId, string escapedLabel, bool me, bool legacy)
+        => $"<span class=\"mention user-mention{(legacy ? " legacy" : "")}{(me ? " me" : "")}\"{(string.IsNullOrEmpty(nik) ? "" : $" data-nik=\"{Escape(nik)}\"")} data-userid=\"{userId:D}\" role=\"button\" tabindex=\"0\" title=\"View profile\">{escapedLabel}</span>";
 
-    private static Regex? BuildLegacyRx(IReadOnlyList<(string Nik, string Name)>? members, out Dictionary<string, string> byName)
+    private static Regex? BuildLegacyRx(IReadOnlyList<LegacyMention>? members, out Dictionary<string, LegacyMention> byName)
     {
-        byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        byName = new Dictionary<string, LegacyMention>(StringComparer.OrdinalIgnoreCase);
         if (members is null || members.Count == 0) return null;
-        foreach (var (nik, name) in members)
+        foreach (var m in members)
         {
-            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrEmpty(nik)) continue;
-            byName.TryAdd(Escape(name.Trim()), nik);
+            if (string.IsNullOrWhiteSpace(m.Name) || m.UserId == Guid.Empty) continue;
+            byName.TryAdd(Escape(m.Name.Trim()), m);
         }
         if (byName.Count == 0) return null;
         // Longest first so "@Ann Lee" beats "@Ann".
@@ -128,15 +134,15 @@ public static class MentionRenderer
         return new Regex($@"(?<![\w.@])@(?:(?<name>{alternation})(?![\w])|\w+)", RegexOptions.IgnoreCase);
     }
 
-    private static string RenderLegacy(string escaped, Regex? namesRx, Dictionary<string, string> byName, string? me)
+    private static string RenderLegacy(string escaped, Regex? namesRx, Dictionary<string, LegacyMention> byName, string? me, Guid? meId)
     {
         if (namesRx is null)
             return LegacyRx.Replace(escaped, m => $"<span class=\"mention legacy\">{m.Value}</span>");
         return namesRx.Replace(escaped, m =>
         {
             var g = m.Groups["name"];
-            if (g.Success && byName.TryGetValue(g.Value, out var nik))
-                return UserSpan(nik, m.Value, IsMe(nik, me), legacy: true);
+            if (g.Success && byName.TryGetValue(g.Value, out var who))
+                return UserSpan(who.Nik, who.UserId, m.Value, IsMe(who.Nik, who.UserId, me, meId), legacy: true);
             return $"<span class=\"mention legacy\">{m.Value}</span>";
         });
     }

@@ -25,7 +25,9 @@ public record MessageDto(Guid Id, Guid RoomId, Guid SenderId, string SenderName,
     int? ReadTotal = null,
     IReadOnlyList<SeenByDto>? ReadPreview = null,
     /// True when the sender removed the link preview card; clients then show no preview.
-    bool LinkPreviewOff = false);
+    bool LinkPreviewOff = false,
+    /// Item 237: user ids of the people @mentioned directly (the id twin of MentionedNiks; clients move to this one).
+    IReadOnlyList<Guid>? MentionedUserIds = null);
 /// Where a forwarded message's "Forwarded · Name" label leads for this viewer. Kind: "original"
 /// (open RoomId and jump to MessageId), "deleted" (open RoomId; the original is gone),
 /// "dm" (the origin chat is closed to the viewer: open a DM with the original sender) or "none".
@@ -49,7 +51,9 @@ public record RoomListDto(Guid Id, string Type, string? Name, string? RecipientN
     /// URL foto grup (relatif ke API); null = avatar inisial.
     string? AvatarUrl = null,
     /// DM partner on leave (PresenceStatus "leave") and the label is shown to colleagues: first working day back, "yyyy-MM-dd". Null otherwise.
-    string? BackOn = null);
+    string? BackOn = null,
+    /// Item 237: the DM partner's user id (the id twin of RecipientNik); null for groups.
+    Guid? RecipientUserId = null);
 public record ChatRoomDto(Guid Id, string Type, string? Name, string? Description, int MemberCount,
     int OnlineCount, IReadOnlyList<MemberDto> Members, string? CurrentUserRole, IReadOnlyList<MentionUserDto> MentionDirectory,
     /// Current user's per-room setting for read receipts (reciprocal for DMs).
@@ -95,7 +99,8 @@ public record SeenListDto(IReadOnlyList<SeenByDto> Readers, int TotalReaders, in
     IReadOnlyList<SeenByDto>? Pending = null);
 
 // Typing DTOs
-public record TypingDto(Guid RoomId, string UserNik, string DisplayName, bool IsTyping);
+/// UserId (item 237) is the id twin of UserNik: clients key typing by it.
+public record TypingDto(Guid RoomId, string UserNik, string DisplayName, bool IsTyping, Guid UserId = default);
 
 // Member DTOs
 /// Department is shared with every member (like NewChatPerson). Position is office-policy admin-only: the SERVER leaves it null

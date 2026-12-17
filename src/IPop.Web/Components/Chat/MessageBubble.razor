@@ -367,7 +367,7 @@
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
             var text = Message.Content.StartsWith("[forwarded]") ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
             var dir = CachedDir(room);
-            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room));
+            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room), Auth.Me?.UserId);
             if (plainAll) html = html.Replace(MentionAllChip, "<span class=\"mention plain\">@all</span>", StringComparison.Ordinal);
             (_htmlFor, _htmlRoom, _htmlPlainAll, _html) = (Message.Content, room, plainAll, ChatFormatters.FormatMarkdown(html));
             return _html;
@@ -494,9 +494,9 @@
 
     /// Room members' full names, so legacy plain-text "@Full Name" highlights as one unit.
     /// Only needed when the message actually has a loose '@' that is not a token.
-    private IReadOnlyList<(string Nik, string Name)>? LegacyMentionNames(ChatRoomDto? room)
+    private IReadOnlyList<LegacyMention>? LegacyMentionNames(ChatRoomDto? room)
         => room?.MentionDirectory is { Count: > 0 } dir && Message.Content.Replace("@[", "").Contains('@')
-            ? dir.Select(d => (d.Nik, d.Name)).ToList()
+            ? dir.Select(d => new LegacyMention(d.Nik, d.Name, d.UserId)).ToList()
             : null;
 
     private static ChatRoomDto? _cachedDirRoom;
