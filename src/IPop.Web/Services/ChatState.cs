@@ -1241,6 +1241,7 @@ public partial class ChatState : IAsyncDisposable
         ArchivedRooms = PatchRoomPresence(ArchivedRooms, nik, status);
         if (ActiveRoom is not null) ActiveRoom = PatchMemberPresence(ActiveRoom, nik, status);
         StateChanged?.Invoke();
+        RefreshBackOn(nik, status);
     }
 
     internal static List<RoomListDto> PatchRoomPresence(List<RoomListDto> rooms, string nik, string status)
@@ -1252,7 +1253,7 @@ public partial class ChatState : IAsyncDisposable
         for (; i < copy.Count; i++)
             if (copy[i].Type == "dm" && string.Equals(copy[i].RecipientNik, nik, StringComparison.OrdinalIgnoreCase)
                 && copy[i].PresenceStatus != status)
-                copy[i] = copy[i] with { PresenceStatus = status };
+                copy[i] = copy[i] with { PresenceStatus = status, BackOn = KeepBackOn(status, copy[i].BackOn) };
         return copy;
     }
 
@@ -1264,7 +1265,7 @@ public partial class ChatState : IAsyncDisposable
         var members = room.Members
             .Select(m => string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase)
                 // Going offline live: they were here until just now.
-                ? m with { PresenceStatus = status, LastSeenAt = status == "off" ? DateTime.UtcNow : m.LastSeenAt }
+                ? m with { PresenceStatus = status, LastSeenAt = status == "off" ? DateTime.UtcNow : m.LastSeenAt, BackOn = KeepBackOn(status, m.BackOn) }
                 : m)
             .ToList();
         return room with { Members = members, OnlineCount = members.Count(m => m.PresenceStatus == "on") };

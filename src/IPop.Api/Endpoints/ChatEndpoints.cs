@@ -1,10 +1,12 @@
 using IPop.Api.Chat;
+using IPop.Api.Presence;
 using IPop.Api.Rbac;
 using IPop.Application.Chat;
 using IPop.Application.Files;
 using IPop.Application.Rbac;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -1072,7 +1074,7 @@ public static partial class ChatEndpoints
         // GET /api/chat/users/directory?q= — the new-conversation picker shows the whole
         // staff list (not just recent chats), so it needs position + department up front.
         // Excludes the caller: you cannot open a conversation with yourself.
-        g.MapGet("/users/directory", async (string? q, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        g.MapGet("/users/directory", async (string? q, HttpContext http, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -1104,7 +1106,8 @@ public static partial class ChatEndpoints
                 })
                 .ToListAsync(ct);
 
-            // ComputeStatus is not translatable, so presence is resolved after the query.
+            // ComputeStatus is not translatable, so presence is resolved after the query (one cached leave read for all rows).
+            var onLeave = await LeavePresence.EveryoneAsync(leave, ct);
             return Results.Ok(rows.Select(u => new
             {
                 u.Id,
@@ -1112,8 +1115,9 @@ public static partial class ChatEndpoints
                 u.Name,
                 u.Email,
                 u.Department,
-                PresenceStatus = IPop.Core.Presence.PresenceStatus.ComputeStatus(
-                    u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle)
+                PresenceStatus = IPop.Core.Presence.PresenceStatus.ComputeStatusWithLeave(
+                    u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle, onLeave.For(u.Id).OnLeave),
+                BackOn = onLeave.For(u.Id).BackOn
             }));
         });
 
@@ -1121,7 +1125,7 @@ public static partial class ChatEndpoints
         // Returns a DirectoryEmployee-shaped row (camelCase) so the client reuses ProfileDrawer
         // verbatim. Manager resolved Nik → Name via a second lookup (1 row, no N+1).
         // Accepts the user id (deep links carry it instead of the NIK) or, for older callers, a NIK.
-        g.MapGet("/users/{nik}", async (string nik, IPopDbContext db, CancellationToken ct) =>
+        g.MapGet("/users/{nik}", async (string nik, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var users = db.Users.Include(x => x.Department).Include(x => x.Site).AsNoTracking();
             var u = Guid.TryParse(nik, out var uid)
@@ -1134,11 +1138,12 @@ public static partial class ChatEndpoints
             if (!string.IsNullOrEmpty(u.ManagerNik))
                 manager = await db.Users.AsNoTracking().Where(x => x.Nik == u.ManagerNik).Select(x => x.Name).FirstOrDefaultAsync(ct);
 
-            var status = IPop.Core.Presence.PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, DateTime.UtcNow, u.PresenceIsIdle);
+            var (onLeave, backOn) = (await LeavePresence.EveryoneAsync(leave, ct)).For(u.Id);
+            var status = IPop.Core.Presence.PresenceStatus.ComputeStatusWithLeave(u.PresenceLastSeenAt, u.PresenceManualStatus, DateTime.UtcNow, u.PresenceIsIdle, onLeave);
             return Results.Ok(new IPop.Application.Hris.DirectoryEmployee(
                 u.Nik, u.Name, null, u.Department?.Name, u.Department?.Code,
                 u.Site?.Name, u.Site?.Code, manager, u.Email, u.Extension, u.Location, status, null, u.PhotoPath, UserId: u.Id,
-                LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt)));
+                LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt), BackOn: backOn));
         });
 
         return app;
