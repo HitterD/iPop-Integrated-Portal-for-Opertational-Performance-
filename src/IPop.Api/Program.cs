@@ -652,6 +652,7 @@ app.MapMail();
 app.MapMailGroups();
 app.MapMailInlineImages();
 app.MapMailTags();
+app.MapMailSettings();
 app.MapProjects();
 app.MapProjectFields();
 app.MapProjectTime();

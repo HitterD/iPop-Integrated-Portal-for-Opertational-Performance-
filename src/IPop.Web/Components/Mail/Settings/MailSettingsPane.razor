@@ -1,0 +1,59 @@
+@using IPop.Web.Services
+@inject IJSRuntime JS
+@*
+    One part of the Mail settings panel (mockup docs/mockups/mail-settings-panel.html): header with what the part does,
+    the controls on the left, a live preview on the right. On a phone the header becomes a back bar ("‹ Settings … Save").
+    Parts that save (Signature, Out of office) pass OnSave; the rest apply each action at once.
+*@
+<section class="ms-sec" aria-labelledby="ms-h-@Part.Key" data-ms-part="@Part.Key">
+    <div class="ms-mback">
+        <a href="@MailSettingsSections.Root" class="ms-mb-l"><i data-lucide="chevron-left"></i>Settings</a>
+        <b>@Part.Title</b>
+        @if (OnSave.HasDelegate)
+        {
+            <button type="button" class="ms-mb-r" disabled="@(Saving || !CanSave)" @onclick="OnSave">Save</button>
+        }
+        else { <span class="ms-mb-r"></span> }
+    </div>
+    <div class="ms-shd">
+        <span class="ms-tile"><i data-lucide="@Part.Icon"></i></span>
+        <div><h1 id="ms-h-@Part.Key">@Part.Title</h1><p>@Part.Intro</p></div>
+    </div>
+    <div class="ms-cols">
+        <div class="ms-main">
+            @ChildContent
+            @if (OnSave.HasDelegate)
+            {
+                <div class="ms-sbar">
+                    <small aria-live="polite">@(Dirty ? "Unsaved changes" : "")</small>
+                    <button type="button" class="ms-btn" disabled="@(Saving || !Dirty)" @onclick="OnCancel">Cancel</button>
+                    <button type="button" class="ms-btn pri" disabled="@(Saving || !CanSave)" @onclick="OnSave"><i data-lucide="check"></i>Save</button>
+                </div>
+            }
+        </div>
+        @if (Preview is not null)
+        {
+            <aside class="ms-pv" aria-label="Preview">
+                <div class="ms-pt"><i data-lucide="eye"></i>@PreviewTitle</div>
+                @Preview
+            </aside>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public MailSettingsSection Part { get; set; } = default!;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Preview { get; set; }
+    [Parameter] public string PreviewTitle { get; set; } = "Preview";
+    [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public bool Dirty { get; set; }
+    [Parameter] public bool CanSave { get; set; } = true;
+    [Parameter] public bool Saving { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (JSException) { }
+    }
+}

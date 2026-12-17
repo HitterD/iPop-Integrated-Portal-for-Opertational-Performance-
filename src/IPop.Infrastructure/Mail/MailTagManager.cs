@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Mail;
 
-public sealed record MailTagResult(bool Ok, string? Code, string? Message, MailTagDto? Tag = null)
+/// Replaced = official-tag create only: personal tags of the same name that the new official tag took over (switched off, kept).
+public sealed record MailTagResult(bool Ok, string? Code, string? Message, MailTagDto? Tag = null, int Replaced = 0)
 {
     public static MailTagResult Fail(string code, string message) => new(false, code, message);
 }
@@ -52,7 +53,7 @@ public sealed class MailTagManager(IPopDbContext db)
         var now = DateTime.UtcNow;
         var tag = new MailTag { Id = Guid.NewGuid(), OwnerUserId = userId, Name = clean, NormalizedName = key, Color = c, SortOrder = 100, IsActive = true, CreatedAt = now, UpdatedAt = now };
         db.MailTags.Add(tag);
-        await db.SaveChangesAsync(ct);
+        if (await TrySaveAsync(ct) is { } clash) { db.Entry(tag).State = EntityState.Detached; return clash; }
         return new MailTagResult(true, null, null, MailTagCatalog.ToDto(tag));
     }
 
@@ -70,6 +71,8 @@ public sealed class MailTagManager(IPopDbContext db)
                     return MailTagResult.Fail("official_name", "That name is an official tag. Use the official tag instead.");
                 if (await db.MailTags.AnyAsync(t => t.OwnerUserId == userId && t.NormalizedName == key && t.Id != id, ct)) return Duplicate();
             }
+            // A tag an official one had switched off works again under a name of its own.
+            if (key != tag.NormalizedName) tag.IsActive = true;
             tag.Name = clean;
             tag.NormalizedName = key;
         }
@@ -79,7 +82,7 @@ public sealed class MailTagManager(IPopDbContext db)
             tag.Color = c;
         }
         tag.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        if (await TrySaveAsync(ct) is { } clash) return clash;
         return new MailTagResult(true, null, null, MailTagCatalog.ToDto(tag));
     }
 
@@ -116,8 +119,13 @@ public sealed class MailTagManager(IPopDbContext db)
         var now = DateTime.UtcNow;
         var tag = new MailTag { Id = Guid.NewGuid(), Name = clean, NormalizedName = key, Color = c, Description = desc, SortOrder = (all.Count == 0 ? 0 : all.Max()) + 10, IsActive = true, CreatedAt = now, UpdatedAt = now };
         db.MailTags.Add(tag);
-        await db.SaveChangesAsync(ct);
-        return new MailTagResult(true, null, null, MailTagCatalog.ToDto(tag));
+        // An official name wins over a personal tag of the same name (MailSubjectTags.Index), which would leave that
+        // person's tag silently dead. Switch those tags off on purpose (kept, so they can rename or delete them: the
+        // list shows "replaced by the official tag") and tell Admin how many people it touched.
+        var shadowed = await db.MailTags.Where(t => t.OwnerUserId != null && t.NormalizedName == key && t.IsActive).ToListAsync(ct);
+        foreach (var p in shadowed) { p.IsActive = false; p.UpdatedAt = now; }
+        if (await TrySaveAsync(ct) is { } clash) { db.Entry(tag).State = EntityState.Detached; return clash; }
+        return new MailTagResult(true, null, null, MailTagCatalog.ToDto(tag), shadowed.Count);
     }
 
     /// The name is fixed once created (subjects already use it); meaning, colour, order and on/off can change.
@@ -141,6 +149,24 @@ public sealed class MailTagManager(IPopDbContext db)
         tag.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return new MailTagResult(true, null, null, MailTagCatalog.ToDto(tag));
+    }
+
+    /// Two people saving the same name at once both pass the "already exists" check; the unique index lets one win.
+    /// The loser gets the same 422 "already exists" instead of a 500.
+    private async Task<MailTagResult?> TrySaveAsync(CancellationToken ct)
+    {
+        try { await db.SaveChangesAsync(ct); return null; }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex)) { return Duplicate(); }
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException ex)
+    {
+        for (var e = ex.InnerException; e is not null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException { SqlState: "23505" }) return true;
+            if (e.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)) return true;   // SQLite (tests)
+        }
+        return false;
     }
 
     private static string? CleanDescription(string? d) => string.IsNullOrWhiteSpace(d) ? null : d.Trim();

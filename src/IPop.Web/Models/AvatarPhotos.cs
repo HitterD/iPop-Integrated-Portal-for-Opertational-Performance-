@@ -8,17 +8,17 @@ public static class AvatarPhotos
     private static Dictionary<string, string> _urls = [];
     private static Dictionary<string, string> _large = [];
 
-    private static Uri? _apiBase;
-
     public static event Action? Changed;
 
     /// Bumped on every Set/Clear. A component that skips re-rendering while its own inputs are unchanged
     /// (chat rows) puts this in its change check, so a photo map that arrives late still redraws it.
     public static int Version { get; private set; }
 
+    private static Uri? _base;
+
     public static void Set(Uri apiBase, IReadOnlyDictionary<string, string>? photoIds)
     {
-        _apiBase = apiBase;
+        _base = apiBase;
         _urls = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}").ToString()) ?? [];
         _large = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}/large").ToString()) ?? [];
         Version++;
@@ -27,11 +27,11 @@ public static class AvatarPhotos
 
     public static void Clear() { _urls = []; _large = []; Version++; Changed?.Invoke(); }
 
-    /// Photo URL for a person known only by an opaque photo id (People/New chat rows for non-admins carry no NIK).
-    public static string? UrlForId(string? photoId)
-        => string.IsNullOrEmpty(photoId) ? null : new Uri(_apiBase ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
-
     public static string? Url(string? nik) => nik is not null && _urls.TryGetValue(nik, out var u) ? u : null;
+
+    /// The photo URL for a payload that carries a photo id instead of a NIK (People search, Frequently contacted).
+    public static string? ById(string? photoId) => string.IsNullOrEmpty(photoId) ? null
+        : _base is null ? $"/api/photos/{Uri.EscapeDataString(photoId)}" : new Uri(_base, $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
 
     /// Up-to-1024px copy for the photo viewer (the API falls back to the 256px avatar).
     public static string? LargeUrl(string? nik) => nik is not null && _large.TryGetValue(nik, out var u) ? u : null;

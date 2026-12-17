@@ -1,0 +1,159 @@
+@using IPop.Application.Mail
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@implements IDisposable
+@* Rules & filters: "if the sender contains X, add label Y". Each rule reads as a sentence; the preview shows how many of the
+   reader's latest 200 received messages it would label (GET /api/mail/rule-preview), so a rule is tried before it is saved. *@
+<MailSettingsPane Part="@Part" PreviewTitle="@PreviewTitle">
+    <ChildContent>
+        <div class="ms-card">
+            <div class="ms-ch"><h3>Your rules</h3>
+                @if (!formOpen && labels.Count > 0) { <button type="button" class="ms-btn sm" @onclick="OpenForm"><i data-lucide="plus"></i>New rule</button> }
+            </div>
+            @if (Loading) { <div class="ms-empty">Loading…</div> }
+            else if (labels.Count == 0)
+            {
+                <div class="ms-callout"><i data-lucide="tag"></i><span>Rules sort mail into labels. Create a label first.</span><a class="ms-link" href="@MailSettingsSections.Href("labels-tags")">Manage labels</a></div>
+            }
+            @if (formOpen)
+            {
+                <form class="ms-form" @onsubmit="AddAsync" @onsubmit:preventDefault>
+                    <div><label class="ms-fl" for="ms-rname">Rule name</label><input id="ms-rname" class="ms-inp" maxlength="200" @bind="name" @bind:event="oninput" placeholder="e.g. HR mail" autocomplete="off" /></div>
+                    <div class="ms-two">
+                        <div><label class="ms-fl" for="ms-rsender">When the sender contains</label><input id="ms-rsender" class="ms-inp" maxlength="200" value="@sender" @oninput="OnSenderInput" placeholder="e.g. hr@@company.com" autocomplete="off" /></div>
+                        <div><label class="ms-fl" for="ms-rlabel">Add label</label>
+                            <AppSelect Id="ms-rlabel" Value="@labelId.ToString()" ValueChanged="v => labelId = Guid.TryParse(v, out var g) ? g : Guid.Empty"
+                                       Options="@labels.Select(l => new AppOption(l.Id.ToString(), l.Name)).ToList()" Label="Add label" Block="true" /></div>
+                    </div>
+                    <div class="ms-acts">
+                        <button type="button" class="ms-btn" @onclick="CloseForm">Cancel</button>
+                        <button type="submit" class="ms-btn pri" disabled="@(Busy || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(sender) || labelId == Guid.Empty)">Add rule</button>
+                    </div>
+                </form>
+            }
+            @if (!Loading && rules.Count == 0 && labels.Count > 0 && !formOpen) { <div class="ms-empty">No rules yet. Rules label incoming mail automatically.</div> }
+            @foreach (var r in rules)
+            {
+                var rule = r;
+                <div class="ms-row @(rule.Id == selected && !formOpen ? "sel" : "")">
+                    <button type="button" class="ms-rowmain" aria-pressed="@(rule.Id == selected && !formOpen ? "true" : "false")" @onclick="() => Select(rule)">
+                        <span class="ms-tx"><b>@rule.Name</b><small>If sender contains <em>@rule.SenderContains</em> then label <span class="ms-lab" style="--c:@ColorOf(rule.LabelName)">@rule.LabelName</span></small></span>
+                    </button>
+                    <button type="button" class="apple-switch @(rule.IsEnabled ? "on" : "")" role="switch" aria-checked="@(rule.IsEnabled ? "true" : "false")"
+                            aria-label="@(rule.IsEnabled ? "Turn off" : "Turn on") @rule.Name" @onclick="() => ToggleAsync(rule)"><span class="apple-switch-knob"></span></button>
+                    <button type="button" class="ms-ib" aria-label="Delete @rule.Name" @onclick="() => DeleteAsync(rule)"><i data-lucide="trash-2"></i></button>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard">
+            @if (needle.Length == 0) { <div class="ms-hint ms-nomargin">@(formOpen ? "Type what the sender contains to try the rule." : "Pick a rule to see what it would match.")</div> }
+            else if (preview is null) { <div class="ms-hint ms-nomargin">Checking your latest messages…</div> }
+            else
+            {
+                <b class="ms-pvh">Would match @preview.Matched of your last @preview.Scanned @(preview.Scanned == 1 ? "message" : "messages")</b>
+                @foreach (var m in preview.Samples)
+                {
+                    <span class="ms-mr"><b>@Hl(m.SenderName)@if (!string.IsNullOrEmpty(m.SenderEmail)) { <text> · </text>@Hl(m.SenderEmail) }</b><span>@m.Subject</span></span>
+                }
+                @if (preview.Matched > preview.Samples.Count) { <div class="ms-hint ms-nomargin">+ @(preview.Matched - preview.Samples.Count) more.</div> }
+                <div class="ms-hint ms-nomargin">Nothing is moved or deleted; only the label is added. Rules read the sender's name and address.</div>
+            }
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("rules");
+    private record RuleRow(Guid Id, string Name, string SenderContains, string LabelName, bool IsEnabled);
+    private List<MailLabel> labels = [];
+    private List<RuleRow> rules = [];
+    private bool formOpen;
+    private string name = "", sender = "";
+    private Guid labelId, selected;
+    private MailRulePreviewDto? preview;
+    private CancellationTokenSource? previewCts;
+
+    // What the preview is about: the rule being typed, else the selected one.
+    private string needle => (formOpen ? sender : rules.FirstOrDefault(r => r.Id == selected)?.SenderContains ?? "").Trim();
+    private string PreviewTitle => formOpen ? "Preview · new rule" : rules.FirstOrDefault(r => r.Id == selected) is { } r ? $"Preview · “{r.Name}”" : "Preview";
+    private string ColorOf(string label) => labels.FirstOrDefault(l => l.Name == label)?.Color ?? "#8e8e93";
+
+    protected override Task OnInitializedAsync() => LoadAsync(async () =>
+    {
+        labels = await Auth.GetAsync<List<MailLabel>>("/api/mail/labels") ?? [];
+        rules = await Auth.GetAsync<List<RuleRow>>("/api/mail/rules") ?? [];
+        if (rules.Count > 0) selected = rules[0].Id;
+        await RefreshPreviewAsync(0);
+    }, "Could not load rules.");
+
+    /// The part of a sender's name or address the rule matched, marked.
+    private RenderFragment Hl(string text) => __builder =>
+    {
+        var i = needle.Length == 0 ? -1 : text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+        if (i < 0)
+        {
+            <text>@text</text>
+        }
+        else
+        {
+            <text>@text[..i]</text><mark class="ms-hl">@text.Substring(i, needle.Length)</mark><text>@text[(i + needle.Length)..]</text>
+        }
+    };
+
+    private async Task RefreshPreviewAsync(int delayMs = 350)
+    {
+        previewCts?.Cancel();
+        previewCts = new CancellationTokenSource();
+        var ct = previewCts.Token;
+        preview = null;
+        if (needle.Length == 0) return;
+        try
+        {
+            if (delayMs > 0) await Task.Delay(delayMs, ct);
+            var found = await Auth.GetAsync<MailRulePreviewDto>($"/api/mail/rule-preview?senderContains={Uri.EscapeDataString(needle)}", ct);
+            if (!ct.IsCancellationRequested) { preview = found; await InvokeAsync(StateHasChanged); }
+        }
+        catch (OperationCanceledException) { }
+        catch { preview = null; }
+    }
+
+    private Task OnSenderInput(ChangeEventArgs e) { sender = e.Value?.ToString() ?? ""; return RefreshPreviewAsync(); }
+    private Task Select(RuleRow r) { selected = r.Id; formOpen = false; return RefreshPreviewAsync(0); }
+    private void OpenForm() { labelId = labels.FirstOrDefault()?.Id ?? Guid.Empty; name = sender = ""; formOpen = true; preview = null; }
+    private Task CloseForm() { formOpen = false; return RefreshPreviewAsync(0); }
+
+    private async Task AddAsync()
+    {
+        if (labelId == Guid.Empty) return;
+        Busy = true;
+        using var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/rules", new { name = name.Trim(), senderContains = sender.Trim(), labelId });
+        Busy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not add rule.", ToastKind.Error); return; }
+        formOpen = false; name = sender = "";
+        rules = await Auth.GetAsync<List<RuleRow>>("/api/mail/rules") ?? rules;
+        Toasts.Show("Rule added.", ToastKind.Success);
+        await RefreshPreviewAsync(0);
+    }
+
+    private async Task ToggleAsync(RuleRow r)
+    {
+        using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/mail/rules/{r.Id}", new { isEnabled = !r.IsEnabled });
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not update rule.", ToastKind.Error); return; }
+        rules[rules.IndexOf(r)] = r with { IsEnabled = !r.IsEnabled };
+    }
+
+    private async Task DeleteAsync(RuleRow r)
+    {
+        if (!await Confirm.AskAsync($"Delete rule “{r.Name}”?", "Incoming mail will no longer be labeled by this rule.", "Delete")) return;
+        using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/mail/rules/{r.Id}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not delete rule.", ToastKind.Error); return; }
+        rules.Remove(r);
+        if (selected == r.Id) selected = rules.FirstOrDefault()?.Id ?? Guid.Empty;
+        Toasts.Show("Rule deleted.", ToastKind.Success);
+        await RefreshPreviewAsync(0);
+    }
+
+    public void Dispose() { previewCts?.Cancel(); previewCts?.Dispose(); }
+}

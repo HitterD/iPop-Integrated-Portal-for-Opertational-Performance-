@@ -418,7 +418,13 @@ public class MailLayoutTests
         Assert.Contains("New mail", page);
         Assert.Contains("data-mlx-act=\"collapse\"", page);
         Assert.Contains("data-mlx-act=\"expand\"", page);
-        Assert.Contains("data-mlx-act=\"reset\"", page);
+        // Reset pane widths and Empty Trash moved from the popup menu to Mail settings > Display > Maintenance.
+        Assert.DoesNotContain("data-mlx-act=\"reset\"", page);
+        Assert.DoesNotContain("mlx-spop", page);
+        var display = Read("src/IPop.Web/Components/Mail/Settings/MailSettingsDisplay.razor");
+        Assert.Contains("Maintenance", display);
+        Assert.Contains("Empty Trash", display);
+        Assert.Contains("mail-settings.js", display);
         Assert.Contains("ipopMailLayout.bind", page);
         Assert.Contains("MailListDensity", page);
         Assert.Contains("<MailListRow", page);

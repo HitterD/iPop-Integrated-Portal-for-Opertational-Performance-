@@ -1,0 +1,67 @@
+@page "/mail/settings"
+@page "/mail/settings/{Section}"
+@implements IDisposable
+@inject NavigationManager Nav
+@inject IPop.Web.Services.PhoneState Phone
+@using IPop.Web.Components.Mail.Settings
+@using IPop.Web.Services
+@*
+    Mail settings as a full panel (mockup docs/mockups/mail-settings-panel.html), no longer a popup menu with a small modal per item.
+    /mail/settings/<part>: display, signature, out-of-office, rules, labels-tags, templates. A key it does not know shows Display;
+    an older alias (ooo, labels) is rewritten to the real one. On a phone /mail/settings is the list of parts, then one screen per part.
+*@
+<div class="ms-page" data-phone="@(Phone.IsPhone ? "true" : "false")" data-home="@(isHome ? "true" : "false")">
+    <MailSettingsNav Active="@(isHome && Phone.IsPhone ? null : part.Key)" />
+    <div class="ms-cont">
+        @if (!(isHome && Phone.IsPhone))
+        {
+            @* @key: moving between parts builds a fresh component, so one part's draft never leaks into the next. *@
+            <div @key="part.Key">
+            @switch (part.Key)
+            {
+                case "signature": <MailSettingsSignature /> break;
+                case "out-of-office": <MailSettingsOutOfOffice /> break;
+                case "rules": <MailSettingsRules /> break;
+                case "labels-tags": <MailSettingsLabelsTags /> break;
+                case "templates": <MailSettingsTemplates /> break;
+                default: <MailSettingsDisplay /> break;
+            }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public string? Section { get; set; }
+    [CascadingParameter] public IPop.Web.Layout.MainLayout? Layout { get; set; }
+
+    private bool isHome;
+    private MailSettingsSection part = MailSettingsSections.Resolve(null);
+
+    protected override void OnInitialized() => Phone.Changed += OnPhone;
+
+    protected override async Task OnInitializedAsync() => await Phone.StartAsync();
+
+    protected override void OnParametersSet()
+    {
+        isHome = string.IsNullOrWhiteSpace(Section);
+        part = MailSettingsSections.Resolve(Section);
+        // /mail/settings/ooo and other old keys land on the real address; an unknown key shows Display.
+        if (!isHome && MailSettingsSections.Canonical(Section) != Section)
+        {
+            Nav.NavigateTo(MailSettingsSections.Href(part.Key), replace: true);
+            return;
+        }
+        // SetHeader re-renders the layout, which re-sets this page's parameters: only call it when the title really changes.
+        var sub = isHome && Phone.IsPhone ? "Choose a section" : part.Title;
+        if (sub == lastSub) return;
+        lastSub = sub;
+        Layout?.SetHeader("Mail settings", sub);
+    }
+
+    private string? lastSub;
+
+    private void OnPhone() => _ = InvokeAsync(() => { OnParametersSet(); StateHasChanged(); });
+
+    public void Dispose() => Phone.Changed -= OnPhone;
+}

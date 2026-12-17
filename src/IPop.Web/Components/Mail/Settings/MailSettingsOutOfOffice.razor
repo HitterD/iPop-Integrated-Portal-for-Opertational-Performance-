@@ -1,0 +1,80 @@
+@using System.Globalization
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@* Out of office: the existing /api/mail/auto-reply. The preview is the mail a sender gets: "Re: <their subject>" + your message. *@
+<MailSettingsPane Part="@Part" Dirty="Dirty" CanSave="@(Dirty && !BadRange)" Saving="Busy" OnSave="SaveAsync" OnCancel="Revert" PreviewTitle="Preview · what senders get">
+    <ChildContent>
+        <div class="ms-card">
+            @if (Loading) { <div class="ms-empty">Loading…</div> }
+            else
+            {
+                <div class="ms-trow">
+                    <div><b id="ms-ooo-l">Send automatic replies</b><small>@(enabled ? $"On · {Day(firstDay)} to {Day(lastDay)}" : "Off · nobody receives an automatic reply")</small></div>
+                    <button type="button" class="apple-switch @(enabled ? "on" : "")" role="switch" aria-labelledby="ms-ooo-l" aria-checked="@(enabled ? "true" : "false")" @onclick="() => enabled = !enabled"><span class="apple-switch-knob"></span></button>
+                </div>
+                <div class="ms-two @(enabled ? "" : "ms-off")">
+                    <div><label class="ms-fl" for="ms-from">First day</label><AppDatePicker Id="ms-from" @bind-Value="firstDay" Disabled="@(!enabled)" /></div>
+                    <div><label class="ms-fl" for="ms-until">Last day</label><AppDatePicker Id="ms-until" @bind-Value="lastDay" Disabled="@(!enabled)" /></div>
+                </div>
+                @if (enabled && BadRange) { <span class="ms-err" role="alert">The last day must be on or after the first day.</span> }
+                <div class="@(enabled ? "" : "ms-off")">
+                    <label class="ms-fl" for="ms-msg">Message</label>
+                    <textarea id="ms-msg" class="ms-ta" rows="5" maxlength="2000" disabled="@(!enabled)" @bind="message" @bind:event="oninput"
+                              placeholder="I'm out of office until Sep 30. For urgent matters please contact…"></textarea>
+                    <div class="ms-hint">Each person gets it once a day. Left empty, they get “@Fallback”.</div>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard @(enabled ? "" : "ms-dim")">
+            <span class="ms-mr ms-pad"><b>Re: Q4 target review</b><span class="ms-wrap">@(string.IsNullOrWhiteSpace(message) ? Fallback : message.Trim())</span></span>
+            <div class="ms-hint ms-nomargin">@(enabled ? $"Sent from {Day(firstDay)} to {Day(lastDay)} (until the end of that day)." : "Automatic replies are off, so nothing is sent.")</div>
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private const string Fallback = "I'm currently out of the office.";
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("out-of-office");
+    private record AutoReplyDto(bool IsEnabled, DateTime? FromDate, DateTime? UntilDate, string? Message);
+    private bool enabled, savedEnabled;
+    private DateTime firstDay = DateTime.Today, lastDay = DateTime.Today.AddDays(7), savedFirst, savedLast;
+    private string message = "", savedMessage = "";
+
+    private bool BadRange => lastDay.Date < firstDay.Date;
+    private bool Dirty => enabled != savedEnabled || firstDay.Date != savedFirst.Date || lastDay.Date != savedLast.Date || message.Trim() != savedMessage;
+    private static string Day(DateTime d) => d.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
+    protected override Task OnInitializedAsync() => LoadAsync(async () =>
+    {
+        var o = await Auth.GetAsync<AutoReplyDto>("/api/mail/auto-reply");
+        if (o is not null)
+        {
+            enabled = o.IsEnabled;
+            if (o.FromDate.HasValue) firstDay = o.FromDate.Value.ToLocalTime().Date;
+            if (o.UntilDate.HasValue) lastDay = o.UntilDate.Value.ToLocalTime().Date;
+            message = (o.Message ?? "").Trim();
+        }
+        Snapshot();
+    }, "Could not load out-of-office settings.");
+
+    private void Snapshot() { savedEnabled = enabled; savedFirst = firstDay; savedLast = lastDay; savedMessage = message.Trim(); }
+
+    private void Revert() { enabled = savedEnabled; firstDay = savedFirst; lastDay = savedLast; message = savedMessage; }
+
+    private async Task SaveAsync()
+    {
+        Busy = true;
+        try
+        {
+            using var res = await Auth.SendAsync(HttpMethod.Put, "/api/mail/auto-reply",
+                new { isEnabled = enabled, fromDate = firstDay.ToUniversalTime(), untilDate = lastDay.ToUniversalTime(), message = message.Trim() });
+            if (!res.IsSuccessStatusCode) { Toasts.Show("Could not save out-of-office settings.", ToastKind.Error); return; }
+            Snapshot();
+            Toasts.Show(enabled ? "Out-of-office reply turned on." : "Out-of-office reply turned off.", ToastKind.Success);
+        }
+        catch { Toasts.Show("Could not save out-of-office settings.", ToastKind.Error); }
+        finally { Busy = false; }
+    }
+}

@@ -73,7 +73,10 @@ public static class MailTagEndpoints
         return Result(r);
     }
 
+    /// replacedPersonal rides along on an official create that switched off people's own tags of the same name.
     private static IResult Result(MailTagResult r)
-        => r.Ok ? Results.Ok(r.Tag)
+        => r.Ok && r.Replaced > 0 && r.Tag is { } t
+            ? Results.Ok(new { t.Id, t.Name, t.Color, t.Description, t.IsOfficial, t.SortOrder, t.IsActive, replacedPersonal = r.Replaced })
+        : r.Ok ? Results.Ok(r.Tag)
         : Results.Json(new { code = r.Code, message = r.Message }, statusCode: r.Code == "not_found" ? 404 : 422);
 }
