@@ -52,6 +52,7 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
     if (p === '/api/search/history') return json([]);
     if (p === '/api/search/modules' || p.startsWith('/api/search/modules/') || p === '/api/chat/people') {
       const resp = await r.fetch({ url: SEARCH_API + p + u.search });
+      if (!resp.ok()) console.log('search API', resp.status(), p + u.search, (await resp.text()).slice(0, 300));
       const m = p.match(/^\/api\/search\/modules\/(\w+)$/);
       if (m) reqs.push(`${m[1]}:${q.get('page')}:${q.get('pageSize')}`);
       if (p === '/api/chat/people') {

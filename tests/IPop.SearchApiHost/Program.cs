@@ -20,9 +20,12 @@ var b = WebApplication.CreateBuilder();
 b.WebHost.UseUrls(url);
 b.Logging.ClearProviders();
 
-var conn = new SqliteConnection("Data Source=:memory:");
-conn.Open();
-var options = new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(conn).Options;
+// Shared-cache in-memory SQLite: every request gets its own connection (several endpoints run at once; one shared connection
+// throws when two requests overlap). The sentinel connection keeps the database alive.
+const string cs = "Data Source=file:searchapihost?mode=memory&cache=shared";
+var sentinel = new SqliteConnection(cs);
+sentinel.Open();
+var options = new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(cs).Options;
 using (var db = new IPopDbContext(options)) { db.Database.EnsureCreated(); Seed(db); }
 
 b.Services.AddScoped(_ => new IPopDbContext(options));
