@@ -124,6 +124,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/emoji-picker.browser.cjs
           # Chat message toolbar: real mouse from bubble to button never drops the bar; 32px buttons; app tooltips (BIGIS 97).
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-toolbar.browser.cjs
+          # Chat message runs: real Blazor markup (tests/fixtures) in real CSS - photo/name only on the first bubble, 2px/10px rhythm, break rules, 390px.
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-message-runs.browser.cjs
           # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
 

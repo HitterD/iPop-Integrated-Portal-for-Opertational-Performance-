@@ -7,13 +7,13 @@ namespace IPop.Web.Services;
 public static class ChatFormatters
 {
     /// How long a gap may be before a same-sender run is broken into a new block.
-    /// 5 minutes matches Slack's default; long enough to keep a burst together,
-    /// short enough that a reply hours later still gets its own header.
-    public const double GroupWindowMinutes = 5;
+    /// 10 minutes (owner decision, Dec 2026): a back-and-forth that is still one conversation
+    /// keeps its single name + photo, while a reply after a real pause gets its own header.
+    public const double GroupWindowMinutes = 10;
 
-    /// True when <paramref name="msg"/> continues <paramref name="prev"/>'s run: same sender,
-    /// same local day, inside the window, neither is a system/emergency row, and the unread
-    /// divider doesn't sit between them.
+    /// True when <paramref name="msg"/> continues <paramref name="prev"/>'s run. A run breaks on:
+    /// another sender, a gap of GroupWindowMinutes or more, a new local day, a system/emergency
+    /// row on either side, or the "New messages" divider sitting between the two.
     public static bool ContinuesRun(MessageDto? prev, MessageDto msg, Guid? unreadDividerMsgId) =>
         prev is not null
         && prev.SenderNik == msg.SenderNik

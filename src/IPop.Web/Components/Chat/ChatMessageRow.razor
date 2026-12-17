@@ -64,6 +64,7 @@
     else
     {
         <MessageBubble Message="Message" Bare="true"
+                       ContinuesPrev="IsGrouped"
                        IsPinned="IsPinned"
                        IsGroup="@(RoomType == "group" && Message.Type != "system" && !Message.IsDeleted)"
                        OnCtx="OnCtx"
@@ -155,6 +156,7 @@
             if (IsPending) cls += " pending";
             if (IsFailed) cls += " failed";
             if (IsGrouped) cls += " grouped";
+            if (RoomType == "group") cls += " in-group"; // continuation rows keep the photo column (message-runs.css)
             if (Message.Type is not ("system" or "emergency")) cls += " " + ChatFormatters.RunClass(IsGrouped, ContinuesNext);
             if (IsFresh) cls += " fresh";
             if (IsMTools) cls += " m-tools";

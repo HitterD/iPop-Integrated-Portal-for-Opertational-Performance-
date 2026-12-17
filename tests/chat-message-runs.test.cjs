@@ -1,0 +1,29 @@
+// Sender-name colours in the chat list (chat people grouping, part B): 12 per person, readable on every bubble they can sit on.
+// Reads the real css/modules/chat/message-runs.css; no browser. WCAG 2.x contrast >= 4.5:1 for 12.5px/650 text.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const css = fs.readFileSync(path.join(__dirname, '../src/IPop.Web/wwwroot/css/modules/chat/message-runs.css'), 'utf8');
+const block = (re) => { const m = css.match(re); assert.ok(m, `block ${re} missing`); return m[1]; };
+const vars = (b) => Object.fromEntries([...b.matchAll(/--nm-(\d+):\s*(#[0-9a-fA-F]{6})/g)].map(m => [Number(m[1]), m[2]]));
+const light = vars(block(/:root\s*\{([^}]*)\}/)), dark = vars(block(/\[data-theme="dark"\]\s*\{([^}]*)\}/));
+
+const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255); };
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+// Received bubble per theme: #E9E9EB (v6/chat.css), white (Christmas surface, jumbo-emoji name chip); dark --surface-3 #2a2f33, --surface #1e2225 / #201f1c (core/tokens.css, ipop.css).
+const LIGHT_BG = ['#E9E9EB', '#FFFFFF'], DARK_BG = ['#2a2f33', '#1e2225', '#201f1c'];
+
+for (const [name, set, bgs] of [['light', light, LIGHT_BG], ['dark', dark, DARK_BG]]) {
+  assert.equal(Object.keys(set).length, 12, `${name}: 12 colours`);
+  assert.equal(new Set(Object.values(set).map(h => h.toLowerCase())).size, 12, `${name}: 12 distinct colours`);
+  for (const [i, hex] of Object.entries(set)) for (const bg of bgs)
+    assert.ok(ratio(hex, bg) >= 4.5, `${name} --nm-${i} ${hex} on ${bg}: ${ratio(hex, bg).toFixed(2)}:1 < 4.5:1`);
+}
+// Every slot has its class, so AvatarPalette.NameIndex(0..11) always lands on a colour.
+for (let i = 0; i < 12; i++) assert.ok(css.includes(`.b-name.nm-${i} { color: var(--nm-${i}); }`), `.nm-${i} rule missing`);
+// Nothing in the file may animate, blur or filter: the message list must scroll at a steady 60 fps.
+assert.ok(!/backdrop-filter|animation|transition|filter\s*:/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'message-runs.css must not use backdrop-filter, animation, transition or filter');
+console.log('ok   chat message-run name colours: 12 per theme, contrast >= 4.5:1');

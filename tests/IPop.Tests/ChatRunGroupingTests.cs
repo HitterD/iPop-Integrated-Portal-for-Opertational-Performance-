@@ -23,11 +23,31 @@ public class ChatRunGroupingTests
         var a = Msg("U1", T0);
         Assert.False(ChatFormatters.ContinuesRun(null, a, null));
         Assert.False(ChatFormatters.ContinuesRun(a, Msg("U2", T0.AddMinutes(1)), null));
-        Assert.False(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(6)), null));
+        Assert.False(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(10)), null));
         var afterDivider = Msg("U1", T0.AddMinutes(1));
         Assert.False(ChatFormatters.ContinuesRun(a, afterDivider, afterDivider.Id));
         Assert.False(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(1), "system"), null));
         Assert.False(ChatFormatters.ContinuesRun(Msg("U1", T0, "emergency"), Msg("U1", T0.AddMinutes(1)), null));
+    }
+
+    [Fact]
+    public void Window_is_ten_minutes_exclusive()
+    {
+        Assert.Equal(10, ChatFormatters.GroupWindowMinutes);
+        var a = Msg("U1", T0);
+        Assert.True(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(9).AddSeconds(59)), null));
+        Assert.False(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(10)), null));
+        // 8 minutes used to start a new block (old window 5); it is now one conversation.
+        Assert.True(ChatFormatters.ContinuesRun(a, Msg("U1", T0.AddMinutes(8)), null));
+    }
+
+    [Fact]
+    public void Run_breaks_when_the_local_day_changes_even_inside_the_window()
+    {
+        var before = new DateTime(2026, 10, 2, 23, 58, 0, DateTimeKind.Local).ToUniversalTime();
+        var after = new DateTime(2026, 10, 3, 0, 2, 0, DateTimeKind.Local).ToUniversalTime();
+        Assert.False(ChatFormatters.ContinuesRun(Msg("U1", before), Msg("U1", after), null));
+        Assert.True(ChatFormatters.ContinuesRun(Msg("U1", before.AddMinutes(-3)), Msg("U1", before), null));
     }
 
     [Theory]

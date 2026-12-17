@@ -1,0 +1,64 @@
+/* Message runs, WhatsApp-style (chat people grouping, part B; approved mockup b-message-runs).
+   A run = same sender, < 10 min apart, same day, no system row or "New messages" divider between
+   (ChatFormatters.ContinuesRun). Its first bubble carries the photo (left, top-aligned) and the sender's
+   name inside the bubble; later bubbles render neither. Their photo column is kept by padding, not by a
+   hidden button, so a long run costs no extra elements. Nothing here animates, blurs or filters:
+   scroll must stay at a steady 60 fps on low-spec PCs.
+   Markup: MessageBubble.razor (SenderHead, ShowRunHead) and ChatMessageRow.razor (.in-group). */
+
+/* ---- Name colours: 12 per person (AvatarPalette.NameIndex, hash of the NIK), same everywhere ----
+   Light: >= 4.5:1 on the grey received bubble (#E9E9EB), the worst case; dark: >= 4.5:1 on --surface-3.
+   tests/chat-message-runs.test.cjs checks both. */
+:root {
+  --nm-0: #2a7554; --nm-1: #765499; --nm-2: #80613a; --nm-3: #a94d38; --nm-4: #486688; --nm-5: #527227;
+  --nm-6: #a83e73; --nm-7: #147085; --nm-8: #4b5fc7; --nm-9: #a65209; --nm-10: #b53545; --nm-11: #9b3f9f;
+}
+[data-theme="dark"] {
+  --nm-0: #6cc39b; --nm-1: #b89ae0; --nm-2: #d2b27a; --nm-3: #ec9a85; --nm-4: #93b3da; --nm-5: #a5c870;
+  --nm-6: #ee91bb; --nm-7: #62c0d6; --nm-8: #9aa9f2; --nm-9: #f0a15e; --nm-10: #f08a96; --nm-11: #d68fd8;
+}
+.b-name.nm-0 { color: var(--nm-0); } .b-name.nm-1 { color: var(--nm-1); } .b-name.nm-2 { color: var(--nm-2); }
+.b-name.nm-3 { color: var(--nm-3); } .b-name.nm-4 { color: var(--nm-4); } .b-name.nm-5 { color: var(--nm-5); }
+.b-name.nm-6 { color: var(--nm-6); } .b-name.nm-7 { color: var(--nm-7); } .b-name.nm-8 { color: var(--nm-8); }
+.b-name.nm-9 { color: var(--nm-9); } .b-name.nm-10 { color: var(--nm-10); } .b-name.nm-11 { color: var(--nm-11); }
+
+/* Colour of a received bubble, for the frame around a first-of-run picture (matches v6/chat.css + christmas.css). */
+.chat-area { --run-bubble-bg: #E9E9EB; }
+[data-theme="dark"] .chat-area { --run-bubble-bg: var(--surface-3); }
+html.theme-xmas .chat-area { --run-bubble-bg: var(--surface); }
+
+/* ---- Photo: left, top-aligned, first bubble only ---- */
+.chat-area .msg.recv .msg-avatar { align-self: flex-start; margin: 0; }
+/* The photo column of a later bubble in a group: 28px photo + the row's 8px gap. DMs have no photos, so no column. */
+.chat-area .messages > .msg.recv.in-group.grouped > .msg-inner { padding-left: calc(28px + var(--space-2)); }
+
+/* ---- Rhythm: 2px inside a run (v6/chat.css), 10px between runs ---- */
+.chat-area .messages > .msg:not(.grouped):not(.system):not(.emergency) { margin-top: 10px; }
+
+/* ---- Name line, first bubble of a run ---- */
+.chat-area .msg .b-head { display: flex; align-items: center; min-width: 0; max-width: 100%; margin: -2px 0 2px; }
+.chat-area .msg .b-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; line-height: 1.3; }
+.chat-area .msg .b-head .role-badge { flex: none; margin-left: 6px; }
+/* The small line under the name (job title, task C). Kept to one row, ellipsis. */
+.chat-area .msg .b-title { margin: -1px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--ink-3); }
+[data-theme="dark"] .chat-area .msg .b-title { color: var(--ink-2); }
+/* Big emoji and stickers have no bubble to hold a name: it sits above them on a solid chip so the wallpaper never fights it. */
+.chat-area .msg .b-head.out { align-self: flex-start; width: max-content; margin: 0 0 3px; }
+.chat-area .msg .b-head.out .b-name { padding: 1px 8px; border-radius: 999px; background: var(--surface); }
+
+/* ---- First bubble is a picture or a card: a thin frame in the bubble colour gives the name a home ----
+   Still .media-only (so every media rule keeps working); these win over its !important padding/background. */
+.chat-area .msg .bubble.media-only.media-framed {
+  padding: 5px !important; border-radius: var(--bubble-radius) !important; background: var(--run-bubble-bg) !important;
+}
+.chat-area .msg.recv.grp-first .bubble.media-only.media-framed { border-bottom-left-radius: var(--bubble-grouped-radius) !important; }
+.chat-area .msg .bubble.media-only.media-image-only.media-framed { width: 258px; }
+.chat-area .msg .bubble.media-framed .b-head { margin: 2px 0 4px; padding: 0 7px; }
+.chat-area .msg .bubble.media-framed .b-title { margin-bottom: 5px; padding: 0 7px; }
+.chat-area .msg .bubble.media-framed .msg-attachments { overflow: hidden; border-radius: 11px; }
+/* The time pill sits on the picture, not on the frame. */
+.chat-area .msg .bubble.media-only.media-image-only.media-framed .bmeta.media { right: 13px; bottom: 12px; }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .chat-area .msg .bubble.media-only.media-image-only.media-framed { width: 234px; }
+}
