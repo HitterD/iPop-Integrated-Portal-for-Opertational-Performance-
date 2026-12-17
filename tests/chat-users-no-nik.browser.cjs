@@ -160,14 +160,14 @@ const ROOM = g(900);
     assert.deepEqual(posts.map(x => [x.p, x.body]), [[`/api/chat/rooms/${ROOM}/members`, { userId: indah.id }]], 'the member is added by user id');
   });
 
-  await run('Profile drawer: opened with the NIK a message still carries, the answer has none, the drawer shows the person', async (page, { wire }) => {
+  await run('Profile drawer: opened by the user id of the message sender (item 237), the answer has no NIK, the drawer shows the person', async (page, { wire }) => {
     await openChat(page, `/chat/${ROOM}`);
-    const answered = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat/users/19-0100', { timeout: 20000 });
+    const answered = page.waitForResponse(r => new URL(r.url()).pathname === `/api/chat/users/${ratna.id}`, { timeout: 20000 });
     await page.click('.msg-avatar >> nth=0');
     await answered;
     await page.waitForSelector('.panel-title:has-text("Contact info"), :text("Contact info")', { timeout: 20000 });
     await page.waitForSelector('text=Add to Favorites', { timeout: 20000 });
-    const w = wire.find(x => x.path === '/api/chat/users/19-0100');
+    const w = wire.find(x => x.path === `/api/chat/users/${ratna.id}`);
     assert.ok(w && w.status === 200, `the profile was fetched: ${JSON.stringify(wire.map(x => x.path))}`);
     assert.ok(!NIK_SHAPE.test(w.body), 'the profile payload has no NIK');
     const j = JSON.parse(w.body);

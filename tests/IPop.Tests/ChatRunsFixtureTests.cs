@@ -68,7 +68,7 @@ public class ChatRunsFixtureTests
         HttpClient Http() => new(new ThreadHandler(() => threadReplies)) { BaseAddress = new Uri("http://localhost/") };
         var auth = new AuthState(Http(), ctx.JSInterop.JSRuntime);
         typeof(AuthState).GetProperty(nameof(AuthState.Me))!.SetValue(auth, System.Text.Json.JsonSerializer.Deserialize<DirectoryEmployeeDto>(
-            """{"nik":"U0","name":"Me"}""", new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+            $$"""{"nik":"U0","name":"Me","userId":"{{ChatTestIds.Of("U0")}}"}""", new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
         var chat = new ChatState(auth, Http());
         ctx.Services.AddSingleton(auth);
         ctx.Services.AddSingleton(chat);
@@ -139,7 +139,7 @@ public class ChatRunsFixtureTests
         ctx.Services.AddScoped<PhotoViewerState>();
         var html = new System.Text.StringBuilder();
         MemberDto M(int n, string name, string role, string? status, string? position, string? department, bool admin) => new(
-            new Guid(n + 100, 0, 0, new byte[8]), $"U{n}", name, role, status, null, admin ? position : null, department);
+            ChatTestIds.Of($"U{n}"), $"U{n}", name, role, status, null, admin ? position : null, department);
         foreach (var admin in new[] { false, true })
         {
             var who = admin ? "admin" : "user";
