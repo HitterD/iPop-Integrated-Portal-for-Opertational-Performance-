@@ -12,7 +12,8 @@ namespace IPop.Api.Chat;
 /// Chat real-time hub. Group name pattern: "chat:{roomId}".
 /// Handles messaging, typing indicators, delivery/read receipts.
 /// </summary>
-public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbContext db, IPermissionEvaluator perms, IRealtime realtime) : Hub
+public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbContext db, IPermissionEvaluator perms, IRealtime realtime,
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null) : Hub
 {
     // Typing state: roomId → { userNik → lastTypingBroadcast }
     private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, DateTime>> TypingState = new();
@@ -202,14 +203,19 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
         if (userId is null) return;
 
         if (!await chatService.RecordReadAsync(userId.Value, messageId, Context.ConnectionAborted)) return;
+        var readAdvanced = chatService is IPop.Infrastructure.Chat.ChatService { LastReadAdvanced: true };
         var receiptsChanged = chatService is not IPop.Infrastructure.Chat.ChatService { LastReceiptChanged: false };
+
+        // The reader's own Notifier closes this room's popup/toast. Only when the read position really moved, and sent
+        // regardless of the reader's read-receipt setting (it goes to the reader alone, not to the room). Fire-and-forget.
+        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(Context.ConnectionAborted);
+        if (readAdvanced) _ = ChatReadSignal.Send(desktop, log, userId.Value, readRoom);
 
         // The reader's other tabs clear this room's unread badge (debounced reload client-side).
         if (GetNik() is { } nik)
             await realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomsChanged, ct: Context.ConnectionAborted);
 
         // The room's history row on /notifications and in the Notifier follows the chat: read here = read there.
-        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(Context.ConnectionAborted);
         if (readRoom != Guid.Empty && await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, readRoom, Context.ConnectionAborted)
             && GetNik() is { } nik2)
             await realtime.ToUserAsync(nik2, RealtimeEvents.NotificationsChanged, ct: Context.ConnectionAborted);
