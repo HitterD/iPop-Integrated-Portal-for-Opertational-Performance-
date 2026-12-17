@@ -27,6 +27,10 @@ public static class MailAddressing
         return new ReplyPlan(basePlan.To, basePlan.Cc, notice) { ToGroups = toGroups, CcGroups = ccGroups };
     }
 
+    /// Everyone on the mail but me, by user id (a normal user's detail carries no NIK): the people "Schedule meeting" invites.
+    public static List<Guid> MeetingInvitees(MailDetail d, Guid? myId)
+        => d.Recipients.Select(r => r.UserId).Append(d.SenderId).Where(id => id != myId).Distinct().ToList();
+
     public static string ToNames(MailDetail d)
         => string.Join(", ", d.Recipients.Where(r => r.RecipientType == "to").Select(r => r.Name));
 
