@@ -66,7 +66,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         await hub.Clients.Group(Group(roomId)).SendAsync("seenUpdate", dto, ct);
     }
 
-    public Task NotifyTypingAsync(Guid roomId, string userNik, string displayName, bool isTyping, string? excludingConnectionId, CancellationToken ct)
+    public Task NotifyTypingAsync(Guid roomId, Guid userId, string userNik, string displayName, bool isTyping, string? excludingConnectionId, CancellationToken ct)
     {
         // Exclude the typing caller so their own name never echoes back — "is typing" is only for others.
         var clients = excludingConnectionId is null
@@ -74,7 +74,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
             : hub.Clients.GroupExcept(Group(roomId), excludingConnectionId);
         return clients.SendAsync(
             isTyping ? "typingStarted" : "typingStopped",
-            new TypingDto(roomId, userNik, displayName, isTyping),
+            new TypingDto(roomId, userNik, displayName, isTyping, userId),
             ct);
     }
 

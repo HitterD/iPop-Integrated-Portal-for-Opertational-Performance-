@@ -532,6 +532,7 @@ public sealed partial class ChatService
         foreach (var r in rooms)
         {
             string? recipientNik = null;
+            Guid? recipientUserId = null;
             string? recipientName = null;
             string? presenceStatus = null;
             string? backOn = null;
@@ -539,6 +540,7 @@ public sealed partial class ChatService
             if (r.Type == "dm" && dmOthers.TryGetValue(r.Id, out var otherMember))
             {
                 recipientNik = otherMember.User.Nik;
+                recipientUserId = otherMember.UserId;
                 recipientName = otherMember.User.Name;
                 presenceStatus = PresenceStatus.ComputeStatus(
                     otherMember.User.PresenceLastSeenAt,
@@ -550,7 +552,7 @@ public sealed partial class ChatService
                 r.Id, r.Type, r.Name, recipientNik, recipientName,
                 null, r.LastMessageAt == default ? null : r.LastMessageAt,
                 0, false, false, false, presenceStatus, false, searchMentionIds.Contains(r.Id), null,
-                true, r.AvatarColor, r.AvatarUrl, backOn
+                true, r.AvatarColor, r.AvatarUrl, backOn, recipientUserId
             ));
         }
 

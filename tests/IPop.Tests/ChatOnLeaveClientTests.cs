@@ -28,7 +28,8 @@ public class ChatOnLeaveClientTests
     {
         using var w = new ChatLeaveWorld();
         var (app, _) = await w.StartAsync();
-        using var http = new HttpClient(new AsUser("ME-L")) { BaseAddress = new Uri(app.Urls.First()) };
+        var gate = new HoldableUser("ME-L");
+        using var http = new HttpClient(gate) { BaseAddress = new Uri(app.Urls.First()) };
         try
         {
             using var ctx = new BunitContext();
@@ -48,6 +49,8 @@ public class ChatOnLeaveClientTests
             Assert.Empty(ctx.Render<DmLeave>(p => p.Add(c => c.Room, chat.ActiveRoom).Add(c => c.CurrentUserNik, "ME-L").Add(c => c.Strip, true)).Markup.Trim());
 
             // The calendar saves a Cuti for Budi: the cache is dropped (as every calendar write does) and presenceChanged("BU-L","leave") arrives.
+            // The server's answers are held back until released, so "from the event alone" below is a fact and not a race against the reload.
+            gate.Hold();
             Leave(w.T, budi.Id, Day(-1), Day(3));
             using (var scope = app.Services.CreateScope()) scope.ServiceProvider.GetRequiredService<ICalendarLeaveService>().Invalidate();
             Fire(chat, budi.Nik, "leave");
@@ -65,10 +68,12 @@ public class ChatOnLeaveClientTests
             var row = ctx.Render<MemberRow>(p => p.Add(c => c.Member, member).Add(c => c.CurrentUserNik, "ME-L").Add(c => c.CurrentUserRole, "member"));
             Assert.Contains("On leave", row.Markup);
 
-            // Then the debounced reload (room list + open room) brings the back-on day from the real server.
-            var deadline = DateTime.UtcNow.AddSeconds(8);
-            while (DateTime.UtcNow < deadline && (Row(chat, budi.Nik).BackOn is null || chat.ActiveRoom!.Members.Single(m => m.Nik == budi.Nik).BackOn is null))
-                await Task.Delay(50);
+            gate.Release();
+
+            // Then the debounced reload (room list + open room) brings the back-on day from the real server. Wait for that
+            // CONDITION, not for a stretch of time: on a busy machine the 300 ms debounce and two HTTP round trips can take far longer.
+            await Until(() => Row(chat, budi.Nik).BackOn is not null && chat.ActiveRoom!.Members.Single(m => m.Nik == budi.Nik).BackOn is not null,
+                "the back-on day to reach the room list and the open room");
             var (status, backOn) = Row(chat, budi.Nik);
             Assert.Equal("leave", status);
             var day = LeaveLabel.Day(backOn);
@@ -87,6 +92,31 @@ public class ChatOnLeaveClientTests
             Assert.Empty(ctx.Render<DmLeave>(p => p.Add(c => c.Room, chat.ActiveRoom).Add(c => c.CurrentUserNik, "ME-L").Add(c => c.Strip, true)).Markup.Trim());
         }
         finally { await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    /// The signed-in user's header (as AsUser) plus a valve: while held, requests wait until released.
+    private sealed class HoldableUser(string nik) : DelegatingHandler(new HttpClientHandler())
+    {
+        private volatile TaskCompletionSource? _held;
+        public void Hold() => _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => Interlocked.Exchange(ref _held, null)?.SetResult();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.Headers.TryAddWithoutValidation("X-Test-Nik", nik);
+            if (_held is { } held) await held.Task.WaitAsync(ct);
+            return await base.SendAsync(request, ct);
+        }
+    }
+
+    /// Polls an explicit condition. The ceiling only stops a hung run; it is not the thing being measured.
+    private static async Task Until(Func<bool> condition, string what)
+    {
+        var ceiling = DateTime.UtcNow.AddSeconds(90);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > ceiling) throw new Xunit.Sdk.XunitException($"Gave up waiting for {what}.");
+            await Task.Delay(25);
+        }
     }
 
     private static (string? Status, string? BackOn) Row(ChatState chat, string nik)

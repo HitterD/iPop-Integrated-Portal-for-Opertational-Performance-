@@ -60,13 +60,14 @@ public sealed partial class ChatService : IChatService
     // ──────────────────────────────────────────────────────────────────────────
 
     private MessageDto MapToMessageDto(ChatMessage m, Guid currentUserId,
-        IReadOnlyDictionary<Guid, (IReadOnlyList<string> Niks, bool All)>? mentionInfo = null)
+        IReadOnlyDictionary<Guid, MentionInfo>? mentionInfo = null,
+        IReadOnlyDictionary<string, Guid>? pollNikToId = null)
     {
         var content = m.IsDeleted
             ? m.DeletedByType == "admin"
                 ? "This message was deleted by an admin"
                 : "This message was deleted"
-            : m.Content;
+            : PollVotes.Normalize(m.Content, pollNikToId);
 
         ReplyPreviewDto? replyPreview = null;
         if (m.ReplyTo is not null)
@@ -134,7 +135,7 @@ public sealed partial class ChatService : IChatService
             }
         }
 
-        (IReadOnlyList<string> Niks, bool All) mentions = ([], false);
+        var mentions = MentionInfo.None;
         if (!m.IsDeleted && mentionInfo is not null && mentionInfo.TryGetValue(m.Id, out var mi))
             mentions = mi;
 
@@ -151,7 +152,8 @@ public sealed partial class ChatService : IChatService
                 ?? (m.Content.StartsWith("[forwarded]", StringComparison.Ordinal) ? "" : null),
             ReadCount: groupReadCount,
             ReadTotal: groupReadTotal,
-            LinkPreviewOff: m.LinkPreviewOff);
+            LinkPreviewOff: m.LinkPreviewOff,
+            MentionedUserIds: mentions.UserIds);
     }
 
     private static string Truncate(string value, int maxLength)
@@ -216,33 +218,52 @@ public sealed partial class ChatService : IChatService
         return MentionResolver.Resolve(new MentionResolutionInput(senderId, roomType, segs, dict, mayAll));
     }
 
-    /// Mention facts for a batch of messages in ONE query (no N+1): the NIKs mentioned
+    /// Mention facts for a batch of messages in ONE query (no N+1): the NIKs and user ids mentioned
     /// directly, and whether the message fanned out via @all. Feeds MessageDto so the
     /// client can ring "mentions me" bubbles.
-    private async Task<Dictionary<Guid, (IReadOnlyList<string> Niks, bool All)>> LoadMentionInfoAsync(
+    private async Task<Dictionary<Guid, MentionInfo>> LoadMentionInfoAsync(
         IReadOnlyCollection<Guid> messageIds, CancellationToken ct)
     {
-        var result = new Dictionary<Guid, (IReadOnlyList<string>, bool)>();
+        var result = new Dictionary<Guid, MentionInfo>();
         if (messageIds.Count == 0) return result;
         var rows = await db.ChatMentions.AsNoTracking()
             .Where(cm => messageIds.Contains(cm.MessageId))
-            .Select(cm => new { cm.MessageId, cm.User.Nik, cm.IsAllMention })
+            .Select(cm => new { cm.MessageId, cm.UserId, cm.User.Nik, cm.IsAllMention })
             .ToListAsync(ct);
         foreach (var g in rows.GroupBy(r => r.MessageId))
-            result[g.Key] = (
-                g.Where(r => !r.IsAllMention).Select(r => r.Nik).Distinct().ToList(),
+        {
+            var direct = g.Where(r => !r.IsAllMention).ToList();
+            result[g.Key] = new MentionInfo(
+                direct.Select(r => r.Nik).Distinct().ToList(),
+                direct.Select(r => r.UserId).Distinct().ToList(),
                 g.Any(r => r.IsAllMention));
+        }
         return result;
     }
 
     private async Task<List<MessageDto>> MapWithMentionsAsync(IReadOnlyList<ChatMessage> messages, Guid currentUserId, CancellationToken ct)
     {
         var info = await LoadMentionInfoAsync(messages.Select(m => m.Id).ToList(), ct);
-        return messages.Select(m => MapToMessageDto(m, currentUserId, info)).ToList();
+        var polls = await PollNikMapAsync(messages, ct);
+        return messages.Select(m => MapToMessageDto(m, currentUserId, info, polls)).ToList();
     }
 
     private async Task<MessageDto> MapWithMentionsAsync(ChatMessage message, Guid currentUserId, CancellationToken ct)
-        => MapToMessageDto(message, currentUserId, await LoadMentionInfoAsync([message.Id], ct));
+        => MapToMessageDto(message, currentUserId, await LoadMentionInfoAsync([message.Id], ct), await PollNikMapAsync([message], ct));
+
+    /// NIK -> user id for the legacy voters of the polls in this batch: ONE query, and none at all unless a poll
+    /// still holds NIK entries (rows written before item 237). Null when there is nothing to map.
+    private async Task<IReadOnlyDictionary<string, Guid>?> PollNikMapAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
+    {
+        HashSet<string>? niks = null;
+        foreach (var m in messages)
+            if (!m.IsDeleted && PollVotes.IsPoll(m.Content))
+                foreach (var k in PollVotes.LegacyKeys(m.Content)) (niks ??= new(StringComparer.OrdinalIgnoreCase)).Add(k);
+        if (niks is null) return null;
+        var list = niks.ToList();
+        var rows = await db.Users.AsNoTracking().Where(u => list.Contains(u.Nik)).Select(u => new { u.Nik, u.Id }).ToListAsync(ct);
+        return rows.GroupBy(r => r.Nik, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+    }
 
     private async Task<string?> ValidateProjectTaskMentionsAsync(Guid senderId, string content, CancellationToken ct)
     {
