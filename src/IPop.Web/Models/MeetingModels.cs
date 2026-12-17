@@ -19,5 +19,5 @@ public record PastMeetingInfo(MeetingInfo Meeting, int? Attended, IReadOnlyList<
 /// A page of past meetings, newest first; the next page asks with before = the last StartAt.
 public record PastMeetingsPageInfo(IReadOnlyList<PastMeetingInfo> Items, int Total, bool HasMore);
 
-/// A person for avatar stacks: Key = opaque (NIK) for the photo lookup, never printed.
-public record MeetingPersonRef(string Key, string Name);
+/// A person for avatar stacks: UserId for the photo/colour (step C); Key (opaque NIK) only when there is no id. Never printed.
+public record MeetingPersonRef(string Key, string Name, Guid? UserId = null);

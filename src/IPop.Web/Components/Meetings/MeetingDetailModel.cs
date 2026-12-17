@@ -5,7 +5,8 @@ using IPop.Web.Pages;
 namespace IPop.Web.Components.Meetings;
 
 /// One person on the detail's People list. Key is opaque (photo/colour lookup only).
-public record MeetingDetailPerson(string Key, string Name, string Rsvp, bool IsMe, bool IsOrganizer, bool Required = true);
+/// UserId: the avatar key (item 230 step C); Key (a NIK) stays only as the fallback for rows without an id.
+public record MeetingDetailPerson(string Key, string Name, string Rsvp, bool IsMe, bool IsOrganizer, bool Required = true, Guid? UserId = null);
 
 /// What <see cref="MeetingDetail"/> shows, built from a Calls MeetingDto (<see cref="FromMeeting"/>) or a Calendar
 /// event detail (<see cref="FromEvent"/>), so both screens render the same panel (meeting scheduling v3 §5/§6).
@@ -29,6 +30,8 @@ public sealed record MeetingDetailModel
     public string? Visibility { get; init; }
     public bool Cancelled { get; init; }
     public string? OrganizerKey { get; init; }
+    /// The organizer's user id: avatar and "Message host" link by id; OrganizerKey only when it is unknown.
+    public Guid? OrganizerId { get; init; }
     public required string OrganizerName { get; init; }
     public bool OrganizerIsMe { get; init; }
     /// Organizer, or a delegate who may edit (Calendar CanEdit): Edit, Cancel and Change room.
@@ -111,6 +114,7 @@ public sealed record MeetingDetailModel
             Link = m.Link,
             Cancelled = m.Status == "cancelled",
             OrganizerKey = m.OrganizerNik,
+            OrganizerId = m.OrganizerId,
             OrganizerName = m.OrganizerName,
             OrganizerIsMe = organizerIsMe,
             CanManage = organizerIsMe,
@@ -119,7 +123,7 @@ public sealed record MeetingDetailModel
             JoinRoomName = m.RoomName,
             MyResponse = organizerIsMe ? "accept" : mine?.RsvpStatus,
             People = Order(m.Attendees.Select(a => new MeetingDetailPerson(a.Nik, a.Name, a.RsvpStatus, a.UserId == me,
-                a.UserId == m.OrganizerId, a.Required))),
+                a.UserId == m.OrganizerId, a.Required, a.UserId))),
         };
     }
 
@@ -147,6 +151,7 @@ public sealed record MeetingDetailModel
             Visibility = e.Visibility == "private" ? "Private" : "Normal",
             Cancelled = e.MeetingStatus == "cancelled",
             OrganizerKey = e.OwnerNik,
+            OrganizerId = ownerId,
             OrganizerName = e.OwnerName,
             OrganizerIsMe = organizerIsMe,
             CanManage = organizerIsMe || e.CanEdit,
@@ -155,7 +160,7 @@ public sealed record MeetingDetailModel
             RepeatText = e.RecurrenceText,
             JoinRoomName = e.MeetingId is { } id ? $"meeting-{id:N}" : null,
             MyResponse = organizerIsMe ? "accept" : mine?.Rsvp,
-            People = Order(e.Attendees.Select(a => new MeetingDetailPerson(a.Nik, a.Name, a.Rsvp, a.UserId == me, a.Nik == e.OwnerNik))),
+            People = Order(e.Attendees.Select(a => new MeetingDetailPerson(a.Nik, a.Name, a.Rsvp, a.UserId == me, a.Nik == e.OwnerNik, UserId: a.UserId))),
         };
     }
 

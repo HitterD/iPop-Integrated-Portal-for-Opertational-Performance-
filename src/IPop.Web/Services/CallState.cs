@@ -92,12 +92,6 @@ public partial class CallState : IAsyncDisposable
     public string? WebRtcState { get; private set; }
     public string? LastError { get; private set; }
 
-    public CallParticipantDto? ActiveMe =>
-        Current?.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
-
-    public CallParticipantDto? RemotePeer =>
-        Current?.Participants.FirstOrDefault(p => p.Nik != _auth.Me?.Nik);
-
     public bool IsIncomingRing =>
         (Current?.Status == CallStatus.Ringing || (IsGroup && Current?.Status == CallStatus.Active))
         && ActiveMe?.Status == CallParticipantStatus.Invited;
@@ -335,7 +329,7 @@ public partial class CallState : IAsyncDisposable
     {
         if (Current is null || Current.Id == room.Id) return false;
         if (!(HasLiveCall && (IsActiveCall || IsOutgoingRing || IsInGroupCall || IsMeeting))) return false;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        var mine = room.Participants.FirstOrDefault(IsMe);
         return mine?.Status == CallParticipantStatus.Invited;
     }
 
@@ -371,7 +365,7 @@ public partial class CallState : IAsyncDisposable
         {
             // Another device of mine owns this call; only a fresh ring for me is news here.
             if (_elsewhereCallId == room.Id
-                && room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.Status != CallParticipantStatus.Invited)
+                && room.Participants.FirstOrDefault(IsMe)?.Status != CallParticipantStatus.Invited)
                 return;
             await HandleGroupRoomAsync(room);
             return;
@@ -385,7 +379,7 @@ public partial class CallState : IAsyncDisposable
             return;
 
         if (_elsewhereCallId == room.Id) return;
-        var mine = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik);
+        var mine = room.Participants.FirstOrDefault(IsMe);
         bool mineIsCaller = mine is not null && room.CreatorId == mine.UserId;
         if (_ownedCallId != room.Id)
         {
@@ -543,7 +537,7 @@ public partial class CallState : IAsyncDisposable
         }
         _ownedCallId = room.Id;
         _elsewhereCallId = null;
-        var wasMuted = room.Participants.FirstOrDefault(p => p.Nik == _auth.Me?.Nik)?.IsMuted == true;
+        var wasMuted = room.Participants.FirstOrDefault(IsMe)?.IsMuted == true;
         // Only the hub blipped (same tab, audio still flowing peer to peer): keep the media as it is.
         try
         {
@@ -652,9 +646,11 @@ public partial class CallState : IAsyncDisposable
     /// Set while practising: returns true when the call was simulated instead of placed.
     public Func<string, bool>? PracticeCall { get; set; }
 
-    public async Task<CallRoomDto?> CreateAsync(string peerNik)
+    /// peerKey: the person's user id (current callers) or a NIK (older links, practice mode); the server takes either.
+    /// It still travels as "peerNik" so the request contract stays the same for older servers.
+    public async Task<CallRoomDto?> CreateAsync(string peerKey)
     {
-        if (PracticeCall?.Invoke(peerNik) == true) return null;
+        if (PracticeCall?.Invoke(peerKey) == true) return null;
         if (HasLiveCall)
         {
             LastError = "Another call is still in progress.";
@@ -678,7 +674,7 @@ public partial class CallState : IAsyncDisposable
             }
             LastError = mic.Ok ? null : mic.Message;
 
-            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik });
+            using var res = await _auth.SendAsync(HttpMethod.Post, "/api/calls", new { peerNik = peerKey });
             if (!res.IsSuccessStatusCode)
             {
                 // Nobody is being rung: the microphone opened by the pre-call check goes off again.

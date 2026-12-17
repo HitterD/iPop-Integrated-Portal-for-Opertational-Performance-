@@ -63,7 +63,7 @@ public partial class CallState
             LastError = null;
             LastEndReason = null;
             Current = new CallRoomDto(join.MeetingId, CallKind.Group, CallStatus.Active, null, Guid.Empty, now, now, null, null,
-                [new CallParticipantDto(Guid.Empty, me?.Nik ?? "", me?.Name ?? "You", CallParticipantStatus.Accepted, false, false, null)],
+                [new CallParticipantDto(me?.UserId ?? Guid.Empty, me?.Nik ?? "", me?.Name ?? "You", CallParticipantStatus.Accepted, false, false, null)],
                 join.LiveKitUrl, join.LiveKitToken, null, join.Title, null, null, join.RoomName);
             WebRtcState = "connecting";
             StateChanged?.Invoke();
@@ -114,7 +114,7 @@ public partial class CallState
         var muted = !(me?.IsMuted ?? false);
         await _js.InvokeVoidAsync("ipopGroupCall.setMuted", muted);
         if (Current is { } room && me is not null)
-            Current = room with { Participants = room.Participants.Select(p => p.Nik == me.Nik ? p with { IsMuted = muted } : p).ToList() };
+            Current = room with { Participants = room.Participants.Select(p => IsMe(p) ? p with { IsMuted = muted } : p).ToList() };
         StateChanged?.Invoke();
     }
 
@@ -125,9 +125,15 @@ public partial class CallState
         var me = ActiveMe;
         var people = new List<CallParticipantDto>();
         if (me is not null) people.Add(me);
-        foreach (var p in list.Where(p => !p.IsLocal && p.Identity != me?.Nik).GroupBy(p => p.Identity).Select(g => g.First()))
-            people.Add(new CallParticipantDto(Guid.Empty, p.Identity, string.IsNullOrWhiteSpace(p.Name) ? p.Identity : p.Name,
-                CallParticipantStatus.Accepted, p.Muted, false, null));
+        foreach (var p in list.Where(p => !p.IsLocal).GroupBy(p => p.Identity).Select(g => g.First()))
+        {
+            // Identity = user id (Calls, Meeting Rooms); an older meetings server still sends a NIK, which stays only a key.
+            var row = Guid.TryParse(p.Identity, out var uid)
+                ? new CallParticipantDto(uid, null, p.Name, CallParticipantStatus.Accepted, p.Muted, false, null)
+                : new CallParticipantDto(Guid.Empty, p.Identity, p.Name, CallParticipantStatus.Accepted, p.Muted, false, null);
+            if (IsMe(row)) continue;
+            people.Add(row with { Name = string.IsNullOrWhiteSpace(p.Name) ? "Participant" : p.Name });
+        }
         Current = room with { Participants = people };
     }
 }

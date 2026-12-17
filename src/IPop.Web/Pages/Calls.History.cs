@@ -44,6 +44,11 @@ public partial class Calls
         _ => "muted",
     };
 
+    /// Who a 1:1 row is with, for Call / Chat / Profile: the user id (a NIK is admin-only, the server sends it to
+    /// admins alone), the NIK only from an older server. Null for group and ad-hoc rows (no single person).
+    internal static string? PeerKey(CallHistoryDto h) =>
+        h.PeerUserId is { } id ? id.ToString() : string.IsNullOrWhiteSpace(h.PeerNik) ? null : h.PeerNik;
+
     private static string FormatSeconds(int s) =>
         s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60}s" : $"{s / 3600}h {(s % 3600) / 60}m";
     private static string DateGroupLabel(DateTime date) => date.Date == DateTime.Today ? "Today" : date.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : date.ToString("dddd, MMM d", System.Globalization.CultureInfo.InvariantCulture);
