@@ -3,7 +3,7 @@
 // stylesheets in index.html's order, so the break rules (other sender, >= 10 min, new day, system row) are checked as rendered, and the
 // look (photo top-left on the first bubble only, name inside it, 2px inside a run, 10px between runs, 12 name colours) as laid out.
 // CHAT_RUNS_WWW points at another wwwroot (e.g. a checkout of main), CHAT_RUNS_FIXTURE_DIR at another fixture dir, PW_CHROME at a local Chrome.
-// CHAT_RUNS_PERF=1 also scrolls a ~200-row list (CHAT_RUNS_COPIES x 17; a chat window is about 200 rows) with the real mouse wheel and prints frame times (numbers only, never an assertion).
+// CHAT_RUNS_PERF_ONLY=1 skips the layout cases. CHAT_RUNS_PERF=1 also scrolls a ~200-row list (CHAT_RUNS_COPIES x 17; a chat window is about 200 rows) with the real mouse wheel and prints frame times (numbers only, never an assertion).
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -57,7 +57,7 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a}
     return { ctx, page };
   };
 
-  for (const dark of [false, true]) for (const xmas of [false, true]) for (const width of [820, 390]) {
+  if (process.env.CHAT_RUNS_PERF_ONLY !== '1') for (const dark of [false, true]) for (const xmas of [false, true]) for (const width of [820, 390]) {
     const tag = `${dark ? 'dark' : 'light'}${xmas ? '+xmas' : ''} ${width}px`;
     const opts = { dark, xmas };
 
