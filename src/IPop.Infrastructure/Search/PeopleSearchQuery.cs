@@ -22,7 +22,8 @@ public static class PeopleSearchQuery
     public static async Task<(List<PeopleRow> Rows, int Total)> PageAsync(IPopDbContext db, string lowerQuery,
         int skip, int take, Guid? excludeUserId, Guid? excludeDmPartnersOf, CancellationToken ct)
     {
-        var s = lowerQuery.Trim().ToLowerInvariant();
+        var s = PeopleSearch.NormalizeQuery(lowerQuery).ToLowerInvariant();
+        if (s.Length == 0) return ([], 0);
         var users = db.Users.AsNoTracking().Where(u => u.IsActive &&
             (u.Name.ToLower().Contains(s) || (u.Email != null && u.Email.ToLower().Contains(s))));
         if (excludeUserId is { } self) users = users.Where(u => u.Id != self);

@@ -13,6 +13,9 @@
 /* Twin tiebreaker next to the name (email by default): one line, cut with an ellipsis. */
 .ppl-mark { display: inline-block; max-width: 55%; margin-left: 6px; vertical-align: bottom; font-size: 11px; font-weight: 500; font-style: normal; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ppl .cp-row, .ppl .room-person, .ppl .m-search-hit { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+/* Keyboard moves (ArrowUp/Down, Tab) scroll the row "nearest"; the margin keeps it clear of the sticky header. */
+.ppl .cp-row, .ppl .room-person, .ppl .m-search-hit { scroll-margin-top: 36px; }
+.ppl-phone .m-search-hit { scroll-margin-top: 48px; }
 .ppl .cp-row:nth-child(n+10) { animation: none; }
 .ppl-none { margin: 4px 6px 8px; }
 
