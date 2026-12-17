@@ -1,4 +1,4 @@
-@* Meeting Rooms: the FaceTime-style in-room view and its minimized pill. Mounted once in MainLayout so a
+@* Meeting Rooms: the FaceTime-style in-room view and, minimized, its floating window (MeetingFloatWindow). Mounted once in MainLayout so a
    meeting keeps running while the user moves between modules. js/meeting-rooms.js owns #mr-stage's video
    and every tile inside #mr-strip; Blazor never renders children into #mr-strip and keeps #mr-stage's class
    constant, so the JS-set "sharing"/"grid" classes survive re-renders. *@
@@ -177,13 +177,7 @@
     </div>
     @if (Rooms.Minimized)
     {
-        <button type="button" class="mr-pill mr-r-@room.Key" @onclick="Restore" aria-label="Back to @room.Name">
-            <span class="mr-sw" aria-hidden="true"></span>
-            <span class="mr-pill-t"><b>@room.Name</b><small>@PeopleCount(Rooms.People.Count)</small></span>
-            @if (Rooms.RecordingPc || Rooms.RecordingServer is not null || Rooms.People.Any(p => p.RecPc)) { <span class="mr-pill-rec">REC</span> }
-            @if (Rooms.Unread > 0) { <span class="mr-badge mr-pill-badge" aria-label="@Rooms.Unread unread">@(Rooms.Unread > 99 ? "99+" : Rooms.Unread.ToString())</span> }
-            <i data-lucide="maximize-2"></i>
-        </button>
+        <MeetingFloatWindow OnRestore="Restore" OnLeave="LeaveAsync" />
     }
 }
 
