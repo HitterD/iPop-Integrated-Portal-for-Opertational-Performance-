@@ -71,7 +71,7 @@
     private RenderFragment TagChips => __builder =>
     {
         if (Parsed.Tags.Count == 0) return;
-        <span class="mtgs">@foreach (var t in Parsed.Tags) { <MailTagChip Tag="t" /> }</span>
+        <span class="mtags">@foreach (var t in Parsed.Tags) { <MailTagChip Tag="t" /> }</span>
     };
 
     private RenderFragment Text(string? s) => Highlight is null ? b => b.AddContent(0, s) : Highlight(s);

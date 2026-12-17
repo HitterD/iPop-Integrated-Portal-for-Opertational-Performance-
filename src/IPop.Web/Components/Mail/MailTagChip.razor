@@ -2,16 +2,16 @@
 @*
     One subject tag as a square, bold, capitalised chip (mockup docs/mockups/mail-tags.html): labels stay soft round
     pills with a dot, tags are corner-cut and uppercase. Reusable: the list row, the reading pane title, the sidebar,
-    the Admin table and (later) the composer all render this. Classes are mtg-* only.
+    the Admin table and (later) the composer all render this. Classes are mtag-* only.
 *@
 @if (OnClick.HasDelegate)
 {
-    <button type="button" class="mtg @(Large ? "lg" : "") @(On ? "on" : "")" style="--c:@Tag.Color" title="@Title" aria-pressed="@(On ? "true" : "false")"
+    <button type="button" class="mtag @(Large ? "lg" : "") @(On ? "on" : "")" style="--c:@Tag.Color" title="@Title" aria-pressed="@(On ? "true" : "false")"
             @onclick="OnClick" @onclick:stopPropagation>@Tag.Name</button>
 }
 else
 {
-    <span class="mtg @(Large ? "lg" : "")" style="--c:@Tag.Color" title="@Title">@Tag.Name</span>
+    <span class="mtag @(Large ? "lg" : "")" style="--c:@Tag.Color" title="@Title">@Tag.Name</span>
 }
 
 @code {

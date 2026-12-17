@@ -1,4 +1,5 @@
 @using IPop.Application.Mail
+@using IPop.Web.Components.Mail
 @inject MailTagService Tags
 @inject ToastService Toasts
 @inject IJSRuntime JS
@@ -13,11 +14,11 @@
 </p>
 
 <div class="adm-card">
-    @if (rows is null && !failed) { <div class="mtg-adm-empty"><span class="skel-inline"></span></div> }
-    else if (failed) { <div class="mtg-adm-empty" role="alert">Couldn't load the tags. <button type="button" class="btn-sm" @onclick="LoadAsync">Try again</button></div> }
+    @if (rows is null && !failed) { <div class="mtag-adm-empty"><span class="skel-inline"></span></div> }
+    else if (failed) { <div class="mtag-adm-empty" role="alert">Couldn't load the tags. <button type="button" class="btn-sm" @onclick="LoadAsync">Try again</button></div> }
     else
     {
-        <div class="mtg-adm-scroll"><table class="mtg-adm-tbl">
+        <div class="mtag-adm-scroll"><table class="mtag-adm-tbl">
             <thead><tr><th>Tag</th><th>Meaning (shown to users)</th><th>Colour</th><th class="num">Used, 30 days</th><th>On</th></tr></thead>
             <tbody>
             @foreach (var r in rows!)
@@ -25,13 +26,13 @@
                 var t = r.Tag;
                 <tr class="@(t.IsActive ? "" : "off")">
                     <td><MailTagChip Tag="t" Large="true" /></td>
-                    <td><input class="adm-email-input mtg-adm-desc" aria-label="Meaning of @t.Name" maxlength="200" value="@t.Description"
+                    <td><input class="adm-email-input mtag-adm-desc" aria-label="Meaning of @t.Name" maxlength="200" value="@t.Description"
                                @onchange="e => SaveDescAsync(t, e.Value?.ToString())" /></td>
-                    <td><span class="mtg-sws" role="radiogroup" aria-label="Colour of @t.Name">
+                    <td><span class="mtag-sws" role="radiogroup" aria-label="Colour of @t.Name">
                         @foreach (var c in MailSubjectTags.Palette)
                         {
                             var col = c;
-                            <button type="button" role="radio" class="mtg-sw @(string.Equals(t.Color, col, StringComparison.OrdinalIgnoreCase) ? "on" : "")" style="--c:@col"
+                            <button type="button" role="radio" class="mtag-sw @(string.Equals(t.Color, col, StringComparison.OrdinalIgnoreCase) ? "on" : "")" style="--c:@col"
                                     aria-checked="@(string.Equals(t.Color, col, StringComparison.OrdinalIgnoreCase) ? "true" : "false")" aria-label="@col for @t.Name" @onclick="() => SaveAsync(t, color: col)"></button>
                         }
                     </span></td>
@@ -42,9 +43,9 @@
             }
             </tbody>
         </table></div>
-        <form class="mtg-adm-add" @onsubmit="AddAsync" @onsubmit:preventDefault>
+        <form class="mtag-adm-add" @onsubmit="AddAsync" @onsubmit:preventDefault>
             <input class="adm-email-input" aria-label="New official tag name" maxlength="@MailSubjectTags.MaxNameLength" placeholder="New tag, e.g. FINANCE" autocomplete="off" @bind="newName" @bind:event="oninput" />
-            <input class="adm-email-input mtg-adm-desc" aria-label="Meaning of the new tag" maxlength="200" placeholder="What it means" autocomplete="off" @bind="newDesc" @bind:event="oninput" />
+            <input class="adm-email-input mtag-adm-desc" aria-label="Meaning of the new tag" maxlength="200" placeholder="What it means" autocomplete="off" @bind="newDesc" @bind:event="oninput" />
             <button type="submit" class="btn-sm accent" disabled="@(busy || string.IsNullOrWhiteSpace(newName))"><i data-lucide="plus"></i> New official tag</button>
             <small>Up to @MailSubjectTags.MaxNameLength characters: letters, numbers, spaces, dash. The name cannot change later.</small>
         </form>

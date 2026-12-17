@@ -1,4 +1,5 @@
 using IPop.Api.Rbac;
+using IPop.Core.Entities;
 using IPop.Application.Mail;
 using IPop.Infrastructure.Mail;
 using IPop.Infrastructure.Persistence;
@@ -41,11 +42,11 @@ public static class MailTagEndpoints
 
         admin.MapGet("", async (MailTagManager svc, CancellationToken ct) => Results.Ok(await svc.ListOfficialAsync(ct)));
 
-        admin.MapPost("", async (OfficialTagRequest req, MailTagManager svc, CancellationToken ct) =>
-            Result(await svc.CreateOfficialAsync(req.Name, req.Description, req.Color, ct))).RequireRateLimiting(RateLimitPolicy);
+        admin.MapPost("", async (OfficialTagRequest req, HttpContext http, IPopDbContext db, MailTagManager svc, CancellationToken ct) =>
+            await AuditedAsync(http, db, "admin.mail-tag.create", await svc.CreateOfficialAsync(req.Name, req.Description, req.Color, ct), ct)).RequireRateLimiting(RateLimitPolicy);
 
-        admin.MapPut("/{id:guid}", async (Guid id, OfficialTagRequest req, MailTagManager svc, CancellationToken ct) =>
-            Result(await svc.UpdateOfficialAsync(id, req.Description, req.Color, req.SortOrder, req.IsActive, ct))).RequireRateLimiting(RateLimitPolicy);
+        admin.MapPut("/{id:guid}", async (Guid id, OfficialTagRequest req, HttpContext http, IPopDbContext db, MailTagManager svc, CancellationToken ct) =>
+            await AuditedAsync(http, db, "admin.mail-tag.update", await svc.UpdateOfficialAsync(id, req.Description, req.Color, req.SortOrder, req.IsActive, ct), ct)).RequireRateLimiting(RateLimitPolicy);
 
         return app;
     }
@@ -55,6 +56,21 @@ public static class MailTagEndpoints
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;
         var nik = http.User.FindFirst("nik")?.Value;
         return string.IsNullOrEmpty(nik) ? null : (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik))?.Id;
+    }
+
+    /// Official tags change what everyone sees, so each admin change leaves an audit entry.
+    private static async Task<IResult> AuditedAsync(HttpContext http, IPopDbContext db, string action, MailTagResult r, CancellationToken ct)
+    {
+        if (r.Ok && r.Tag is not null)
+        {
+            db.AuditLogs.Add(new AuditLog
+            {
+                ActorNik = http.User.FindFirst("nik")?.Value, Action = action, Entity = "MailTag", EntityId = r.Tag.Id.ToString(),
+                IpAddress = http.Connection.RemoteIpAddress?.ToString(), CreatedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        return Result(r);
     }
 
     private static IResult Result(MailTagResult r)

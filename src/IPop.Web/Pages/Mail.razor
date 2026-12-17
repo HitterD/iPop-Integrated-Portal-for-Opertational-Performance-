@@ -33,7 +33,7 @@
         {
             <IPop.Web.Components.Phone.Mail.MailboxesSheet Open="true" OnClose="() => mFolderSheet = false"
                 Boxes="PhoneBoxes" Labels="DisplayLabels" ActiveLabel="@labelFilter"
-                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSection"
+                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSheetSection"
                 DensityLabel="@(density == MailListDensity.Compact ? "Comfortable rows" : "Compact rows")" OnDensity="PhoneToggleDensity"
                 OnEmptyTrash="() => { mFolderSheet = false; return EmptyTrashFromMenu(); }" />
         }
@@ -133,7 +133,6 @@
                     <b class="mlx-title">@ListTitle</b>
                     <small class="mlx-count">@(Phone.IsPhone && activeFolder == MailFolder.Inbox && labelFilter is null ? $"{FolderBadge(MailFolder.Inbox):N0} unread" : AllCount.ToString("N0"))</small>
                     @if (NewCount > 0 && activeFolder == MailFolder.Inbox && labelFilter is null) { <span class="mlx-new">@NewCount new</span> }
-                    @TagPill
                 </div>
                 <div class="mlx-search-wrap">
                     <label class="mlx-search" @onkeydown="OnSearchKey">
@@ -285,7 +284,7 @@
                         @if (!string.IsNullOrWhiteSpace(search)) { <text> for "@search"</text> }
                         @if (tabFilter != "all") { <text> · @(tabFilter == "unread" ? "Unread" : "Starred")</text> }
                         @if (labelFilter is not null) { <span class="mlr-chip k1" style="--c:@LabelColor(labelFilter);margin-left:4px"><i></i><span>@labelFilter</span></span> }
-                        @if (tagFilter is not null) { <text> · Tag </text>@TagFilterChip }
+                        @TagPill
                     </span>
                     <button type="button" class="mlx-linkbtn" @onclick="ResetAdvancedSearch"><i data-lucide="rotate-ccw"></i> Reset</button>
                 </div>
@@ -436,7 +435,7 @@
                     </button>
 
                     <div class="mlx-rhead">
-                        <h2 class="mlx-subj">@DetailTagChips@SubjectText</h2>
+                        <h2 class="mlx-subj">@DetailTagChips @SubjectText</h2>
                         <span class="mlx-schips">
                             @if (detail.Importance == "high") { <span class="mlx-imp high">High importance</span> }
                             else if (detail.Importance == "low") { <span class="mlx-imp">Low importance</span> }
@@ -766,19 +765,19 @@
 
     // ── Subject tags: markup pieces (logic in Mail.Tags.cs) ──
     private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Sheet="true" Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
     private RenderFragment TagStrip => @<text>@if (TagSvc is not null && Phone.IsPhone) { <MailTagStrip Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" /> }</text>;
     private RenderFragment MyTagsDialog => @<text>@if (myTagsOpen && TagSvc is not null) { <MailMyTagsDialog OnClose="CloseMyTags" /> }</text>;
-    private RenderFragment TagPill => @<text>@if (tagFilter is not null && !Phone.IsPhone)
+    private RenderFragment TagPill => @<text>@if (tagFilter is not null)
     {
-        <span class="mtg-pill"><i data-lucide="tag"></i>Tag: @tagFilter<button type="button" class="mlx-ib" title="Clear tag filter" aria-label="Clear tag filter" @onclick="ClearTagFilter"><i data-lucide="x"></i></button></span>
+        <span class="mtag-pill"><i data-lucide="tag"></i>Tag: @tagFilter<button type="button" class="mlx-ib" title="Clear tag filter" aria-label="Clear tag filter" @onclick="ClearTagFilter"><i data-lucide="x"></i></button></span>
     }</text>;
-    private RenderFragment TagFilterChip => @<text>@if (tagFilter is not null) { @if (TagSvc?.Find(tagFilter) is { } ft) { <MailTagChip Tag="ft" /> } else { @tagFilter } }</text>;
     /// The tag chips before the title in the reading pane; clicking one filters the list by it.
     private RenderFragment DetailTagChips => @<text>@if (detail is not null) { @foreach (var t in ParseSubject(detail.Subject).Tags) { var tag = t; <MailTagChip Tag="tag" Large="true" OnClick="() => PickTag(tag.Name)" /> } }</text>;
     /// "KPI · meaning" under the title for an official tag in the subject.
     private RenderFragment DetailTagInfo => @<text>@if (detail is not null && ParseSubject(detail.Subject).Tags.FirstOrDefault(t => t.IsOfficial && !string.IsNullOrWhiteSpace(t.Description)) is { } first)
     {
-        <div class="mtg-info"><b>@first.Name</b> · @first.Description · click the tag to show only these mails</div>
+        <div class="mtag-info"><b>@first.Name</b> · @first.Description · click the tag to show only these mails</div>
     }</text>;
 
     private string SubjectText => string.IsNullOrWhiteSpace(detail?.Subject) ? "(no subject)" : DetailSubjectText(detail!.Subject);

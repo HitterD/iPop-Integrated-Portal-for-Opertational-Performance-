@@ -1,67 +1,66 @@
 /* Mail subject tags: [KPI] [SIGN]… Mockup docs/mockups/mail-tags.html. Tags are square, bold, capitalised chips;
    labels stay soft round pills with a dot. Colour comes from --c (one of the fixed palette colours). */
-.mtg {
+.mtag {
   --c: #6f8290; display: inline-flex; align-items: center; gap: 4px; height: 17px; padding: 0 6px; border: 0; border-radius: 5px; flex: none;
   font: inherit; font-size: 10.5px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; vertical-align: 1px; line-height: 1;
   background: color-mix(in srgb, var(--c) 14%, transparent); color: color-mix(in srgb, var(--c) 84%, var(--ink, #1d1d1f));
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--c) 30%, transparent);
 }
-.mtg.lg { height: 21px; padding: 0 8px; font-size: 11.5px; border-radius: 6px; }
-button.mtg { cursor: pointer; }
-button.mtg:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
-button.mtg.on { background: var(--c); color: #fff; }
-.mtgs { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
-.mlx-subj + .mtg, .mlx-rhead .mtg.lg { margin-right: 6px; vertical-align: 3px; }
-.mlx-rhead h2 .mtg.lg { margin-right: 6px; vertical-align: 3px; }
+.mtag.lg { height: 21px; padding: 0 8px; font-size: 11.5px; border-radius: 6px; }
+button.mtag { cursor: pointer; }
+button.mtag:hover { background: color-mix(in srgb, var(--c) 24%, transparent); }
+button.mtag.on { background: var(--c); color: #fff; }
+.mtags { display: inline-flex; gap: 3px; margin-right: 6px; vertical-align: middle; }
+.mlx-rhead h2 .mtag.lg { margin-right: 2px; vertical-align: 3px; }
 
 /* Sidebar */
-.mlx .mtg-sec-h { padding-top: 12px; }
-.mlx .mtg-sub { display: flex; align-items: center; gap: 5px; padding: 5px 9px 1px; font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); flex: none; }
-.mlx .mtg-sub .lucide { width: 10px; height: 10px; }
-.mlx .mtg-tn { height: 28px; min-height: 28px; }
-.mlx .mtg-tn .mtg { pointer-events: none; }
+.mlx .mtag-sec-h { padding-top: 12px; }
+.mlx .mtag-sub { display: flex; align-items: center; gap: 5px; padding: 5px 9px 1px; font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); flex: none; }
+.mlx .mtag-sub .lucide { width: 10px; height: 10px; }
+.mlx .mtag-tn { height: 28px; min-height: 28px; }
+.mlx .mtag-tn .mtag { pointer-events: none; }
 
 /* Filter pill in the list header + the banner chip + the meaning line under the reading title */
-.mlx .mtg-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 8px; border-radius: 8px; background: var(--mlx-green-soft, rgba(46,158,91,.12)); font-size: 12px; font-weight: 600; color: var(--ink-2); }
-.mlx .mtg-pill .lucide { width: 12px; height: 12px; }
-.mlx .mtg-pill .mlx-ib { width: 20px; height: 20px; }
-.mlx .mtg-info { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
-.mlx .mtg-info b { color: var(--ink-2); font-weight: 650; }
+.mlx .mtag-pill { display: inline-flex; margin-left: 6px; vertical-align: middle; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 8px; border-radius: 8px; background: var(--mlx-green-soft, rgba(46,158,91,.12)); font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.mlx .mtag-pill .lucide { width: 12px; height: 12px; }
+.mlx .mtag-pill .mlx-ib { width: 20px; height: 20px; }
+.mlx .mtag-info { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+.mlx .mtag-info b { color: var(--ink-2); font-weight: 650; }
 
 /* Phone filter strip (under the search box) */
-.mtg-strip { display: none; }
-.mtg-sb { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 14px; flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ink);
+.mtag-strip { display: none; }
+.mtag-sb { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 14px; flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--ink);
   background: var(--fill-2, rgba(118,118,128,.07)); box-shadow: inset 0 0 0 .5px var(--hair, rgba(60,60,67,.16)); cursor: pointer; }
-.mtg-sb.on { background: var(--green-soft, rgba(46,158,91,.12)); box-shadow: inset 0 0 0 1.2px var(--green, #2e9e5b); }
-.mtg-sb small { color: var(--ink-3); font-weight: 550; }
-.mtg-sb .mtg { pointer-events: none; }
+.mtag-sb.on { background: var(--green-soft, rgba(46,158,91,.12)); box-shadow: inset 0 0 0 1.2px var(--green, #2e9e5b); }
+.mtag-sb small { color: var(--ink-3); font-weight: 550; }
+.mtag-sb .mtag { pointer-events: none; }
 
 /* "My tags" dialog */
-.mtg-dlg .mtg-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
-.mtg-pal, .mtg-sws { display: flex; flex-wrap: wrap; gap: 8px; }
-.mtg-sw { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer; }
-.mtg-sw.on { box-shadow: 0 0 0 2px var(--surface, #fff), 0 0 0 3.5px var(--c); }
-.mtg-sw:focus-visible { outline: 3px solid rgba(10,132,255,.55); outline-offset: 2px; }
-.mtg-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.mtg-sec { margin: 14px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
-.mtg-sec small { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--ink-4); margin-left: 4px; }
-.mtg-row { display: flex; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); }
-.mtg-row:last-child { border-bottom: 0; }
-.mtg-sp { flex: 1; }
-.mtg-meaning { font-size: 12.5px; color: var(--ink-3); min-width: 0; }
-.mtg-ib { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer; }
-.mtg-ib:hover { background: var(--fill, rgba(118,118,128,.12)); color: var(--ink); }
-.mtg-ib.dng:hover { color: var(--danger-ink, #d92d20); }
-.mtg-ib .lucide { width: 15px; height: 15px; }
+.mtag-dlg .mtag-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 6px; }
+.mtag-pal, .mtag-sws { display: flex; flex-wrap: wrap; gap: 8px; }
+.mtag-sw { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer; }
+.mtag-sw.on { box-shadow: 0 0 0 2px var(--surface, #fff), 0 0 0 3.5px var(--c); }
+.mtag-sw:focus-visible { outline: 3px solid rgba(10,132,255,.55); outline-offset: 2px; }
+.mtag-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mtag-sec { margin: 14px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.mtag-sec small { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--ink-4); margin-left: 4px; }
+.mtag-row { display: flex; align-items: center; gap: 8px; min-height: 38px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); }
+.mtag-row:last-child { border-bottom: 0; }
+.mtag-sp { flex: 1; }
+.mtag-meaning { font-size: 12.5px; color: var(--ink-3); min-width: 0; }
+.mtag-ib { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.mtag-ib:hover { background: var(--fill, rgba(118,118,128,.12)); color: var(--ink); }
+.mtag-ib.dng:hover { color: var(--danger-ink, #d92d20); }
+.mtag-ib .lucide { width: 15px; height: 15px; }
 
 /* Admin → Mail → official tags */
-.mtg-adm-scroll { overflow-x: auto; }
-.mtg-adm-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-.mtg-adm-tbl th { text-align: left; white-space: nowrap; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); padding: 10px 14px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); }
-.mtg-adm-tbl td { padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); vertical-align: middle; }
-.mtg-adm-tbl .num { text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.mtg-adm-tbl tr.off .mtg, .mtg-adm-tbl tr.off .mtg-adm-desc { opacity: .5; }
-.mtg-adm-desc { width: 100%; min-width: 180px; }
-.mtg-adm-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
-.mtg-adm-add small { flex: 1 1 100%; font-size: 12px; color: var(--ink-3); }
-.mtg-adm-empty { padding: 22px; text-align: center; color: var(--ink-3); }
+.mtag-adm-scroll { overflow-x: auto; }
+.mtag-adm-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mtag-adm-tbl th { text-align: left; white-space: nowrap; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); padding: 10px 14px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); }
+.mtag-adm-tbl td { padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line-soft, rgba(60,60,67,.12)); vertical-align: middle; }
+.mtag-adm-tbl .num { text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mtag-adm-tbl tr.off .mtag, .mtag-adm-tbl tr.off .mtag-adm-desc { opacity: .5; }
+.mtag-adm-desc { width: 100%; min-width: 180px; }
+.mtag-adm-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
+.mtag-adm-add small { flex: 1 1 100%; font-size: 12px; color: var(--ink-3); }
+.mtag-adm-empty { padding: 22px; text-align: center; color: var(--ink-3); }

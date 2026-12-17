@@ -4,9 +4,23 @@
     each with its unread Inbox count. Click = filter the open list by that tag; click again = clear. Presentational:
     Mail.razor owns the filter. Reused as the phone Mailboxes sheet section (Phone="true") and the phone filter strip.
 *@
-@if (Official.Count > 0 || Mine.Count > 0 || OnManage.HasDelegate)
+@if (Sheet)
 {
-    <div class="mlx-tsec mtg-sec-h">Tags
+    @* Phone Mailboxes sheet: same rows as the Labels group above it. *@
+    <div class="ph-sec m-mail-lbls-h"><span>Tags</span>
+        @if (OnManage.HasDelegate) { <button type="button" class="ph-ib" aria-label="Manage my tags" @onclick="OnManage"><i data-lucide="plus"></i></button> }
+    </div>
+    <div class="ph-group m-mail-lbls">
+        @if (Official.Count > 0) { <p class="m-mail-none mtag-subh"><i data-lucide="lock"></i>Official · set by Admin</p> }
+        @foreach (var t in Official) { @SheetRow(t) }
+        <p class="m-mail-none mtag-subh"><i data-lucide="user"></i>My tags</p>
+        @if (Mine.Count == 0) { <p class="m-mail-none">No tags of your own yet</p> }
+        @foreach (var t in Mine) { @SheetRow(t) }
+    </div>
+}
+else if (Official.Count > 0 || Mine.Count > 0 || OnManage.HasDelegate)
+{
+    <div class="mlx-tsec mtag-sec-h">Tags
         @if (OnManage.HasDelegate)
         {
             <button type="button" class="mlx-ib" title="My tags" aria-label="Manage my tags" @onclick="OnManage"><i data-lucide="plus"></i></button>
@@ -14,10 +28,10 @@
     </div>
     @if (Official.Count > 0)
     {
-        <div class="mtg-sub"><i data-lucide="lock"></i>Official · set by Admin</div>
+        <div class="mtag-sub"><i data-lucide="lock"></i>Official · set by Admin</div>
         @foreach (var t in Official) { @Row(t) }
     }
-    <div class="mtg-sub"><i data-lucide="user"></i>My tags</div>
+    <div class="mtag-sub"><i data-lucide="user"></i>My tags</div>
     @if (Mine.Count == 0) { <div class="mlx-empty">No tags of your own</div> }
     @foreach (var t in Mine) { @Row(t) }
 }
@@ -30,12 +44,25 @@
     [Parameter] public string? Active { get; set; }
     [Parameter] public EventCallback<string> OnPick { get; set; }
     [Parameter] public EventCallback OnManage { get; set; }
+    /// Render as the phone Mailboxes sheet section instead of the desktop sidebar section.
+    [Parameter] public bool Sheet { get; set; }
+
+    private RenderFragment SheetRow(MailTagDto t) => __builder =>
+    {
+        var on = string.Equals(Active, t.Name, StringComparison.OrdinalIgnoreCase);
+        var n = Unread.GetValueOrDefault(t.Id);
+        <button type="button" class="ph-row @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => OnPick.InvokeAsync(t.Name)">
+            <MailTagChip Large="true" Tag="t" />
+            <span class="ph-row-main"></span>
+            @if (n > 0) { <span class="ph-row-meta">@n.ToString("N0")</span> }
+        </button>
+    };
 
     private RenderFragment Row(MailTagDto t) => __builder =>
     {
         var on = string.Equals(Active, t.Name, StringComparison.OrdinalIgnoreCase);
         var n = Unread.GetValueOrDefault(t.Id);
-        <button type="button" class="mlx-tn mtg-tn @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")"
+        <button type="button" class="mlx-tn mtag-tn @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")"
                 title="@(n > 0 ? $"{n} unread in Inbox" : "No unread mail")" @onclick="() => OnPick.InvokeAsync(t.Name)">
             <MailTagChip Tag="t" />
             @if (n > 0) { <span class="mlx-n">@n.ToString("N0")</span> }

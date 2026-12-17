@@ -355,11 +355,11 @@
 
 /* Subject tags on the phone (mail-tags.css owns the chip): a filter strip under the search, bigger chips in the sheet. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
-  .mlx .mtg-strip { display: flex; flex: 1 1 100%; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; }
-  .mlx .mtg-strip::-webkit-scrollbar { display: none; }
-  .mlx .mtg-strip .mtg { height: 16px; }
-  .mlr .mtgs { margin-right: 5px; }
-  .m-mail-mbx .mtg-tn { height: 44px; min-height: 44px; }
-  .m-mail-mbx .mtg { height: 19px; font-size: 11px; }
-  .mtg-adm-add > input { flex: 1 1 100%; }
+  .mlx .mtag-strip { display: flex; flex: 1 1 100%; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 0 2px; }
+  .mlx .mtag-strip::-webkit-scrollbar { display: none; }
+  .mlx .mtag-strip .mtag { height: 16px; }
+  .mlr .mtags { margin-right: 5px; }
+  .m-mail-mbx .mtag-subh { display: flex; align-items: center; gap: 6px; padding: 10px 16px 2px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-4); }
+  .m-mail-mbx .mtag-subh .lucide { width: 12px; height: 12px; }
+  .mtag-adm-add > input { flex: 1 1 100%; }
 }
