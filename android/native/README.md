@@ -37,6 +37,10 @@ The app's self-update trusts a **signed manifest**, not the server. Two PowerShe
    PKCS#8 PEM (your passphrase, prompted), readable by that user only, and is never printed. Only the public key is printed and
    written as `update_pub.der` (X.509 SPKI): commit that file to `app/src/main/res/raw/` in the app PR. The script refuses a
    folder inside any git checkout. Never put the private key, passphrase or keystore secret in the repo, the PVC, CI or a build machine.
+   The real key was created on 2026-12-17 (SHA-256 of `update_pub.der`: `ff9ac91892612d351673f7ba1fbd4bedd049a1f62607bda30f780d8cc13026c8`).
+   On the operator PC its passphrase is a random 40-character value in Windows Credential Manager (generic credential
+   `orca-bigis-android-manifest-key`), so `publish-android.ps1` needs no input there; elsewhere it prompts. `-KeyPassphrase` /
+   `-Passphrase` exist for tests only: never pass a real passphrase on a command line.
 2. **Pilot.** Build `assembleRelease`, then (cert = the SHA-256 in *Build* above, also via env `IPOP_ANDROID_CERT_SHA256`):
    `.\publish-android.ps1 -ApkPath app\build\outputs\apk\release\app-release.apk -KeyPath D:\secure\ipop-manifest-key\manifest-signing.key.pem -ExpectedCertSha256 d13ea89e...d111 -Notes 'What changed' [-Mandatory] [-MinSupported <code>]`
    It checks the APK certificate (`apksigner`), reads package/versionCode/versionName (`aapt2`), hashes the file, signs the
@@ -51,7 +55,8 @@ The app's self-update trusts a **signed manifest**, not the server. Two PowerShe
 5. **Rotation.** Ship an app that carries the new public key as `update_pub_next.der` (max two keys), then sign with the new key.
    Manifests expire (`-ExpiresInDays`, default 365): publish again before that.
 6. **Backup.** Keep `ipop-release.keystore` (+ its secret) and the manifest private key (+ passphrase) as separate offline,
-   encrypted copies. Losing the keystore means no in-place update ever again (users would have to uninstall and lose data).
+   encrypted copies (the passphrase lives only in Credential Manager of the operator PC: export it into the password vault, or losing
+   that Windows profile means a key rotation). Losing the keystore means no in-place update ever again (users would have to uninstall and lose data).
 
 ## Server endpoints the app calls
 

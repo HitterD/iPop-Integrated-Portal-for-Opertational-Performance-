@@ -20,7 +20,9 @@ param(
   [ValidateRange(0, 999999999)][int]$MinSupported = 0,
   [string[]]$Notes = @(),
   [Parameter(Mandatory)][string]$KeyPath,
+  # Test hook only. Normal use: the passphrase is read from Windows Credential Manager (-CredentialTarget), else prompted.
   [securestring]$KeyPassphrase,
+  [string]$CredentialTarget = 'orca-bigis-android-manifest-key',
   [string]$OutDir = 'C:/ipop-ops/android',
   # SHA-256 of the APK signing certificate (published in README / assetlinks.json); or env IPOP_ANDROID_CERT_SHA256.
   [string]$ExpectedCertSha256 = $env:IPOP_ANDROID_CERT_SHA256,
@@ -144,19 +146,55 @@ if ($expectedCert -notmatch '^[0-9a-f]{64}$') { throw 'Give the expected APK cer
 Assert-OutsideRepo $KeyPath
 if (-not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) { throw "Key file not found: $KeyPath" }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
+Assert-SafeArg $OutDir '-OutDir'
 $Apksigner = Find-BuildTool $Apksigner 'apksigner'
 $Aapt2 = Find-BuildTool $Aapt2 'aapt2'
 $releasePath = Join-Path $OutDir 'release.json'
 $apply = $PSCmdlet.ShouldProcess($OutDir, $(if ($Release) { 'promote pilot to stable' } else { "publish $Channel" }))
 
-# ---- key (passphrase is prompted, never printed) ----
+# ---- key (passphrase: Credential Manager on Windows, else prompted; never printed) ----
+$fromStore = $false
+if (-not $KeyPassphrase -and $IsWindows) {
+  # CredRead only (generic credential written by the owner's key setup); no extra module. Absent = fall back to the prompt.
+  if (-not ('IpopCredRead' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security;
+public static class IpopCredRead {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct CREDENTIAL {
+    public uint Flags; public uint Type; public string TargetName; public string Comment;
+    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+    public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist;
+    public uint AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName;
+  }
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CredRead(string target, uint type, uint flags, out IntPtr cred);
+  [DllImport("advapi32.dll")] static extern void CredFree(IntPtr p);
+  public static SecureString Read(string target) {
+    IntPtr p;
+    if (!CredRead(target, 1, 0, out p)) return null;   // 1 = CRED_TYPE_GENERIC
+    try {
+      CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+      SecureString s = new SecureString();
+      for (int i = 0; i < (int)c.CredentialBlobSize / 2; i++) s.AppendChar((char)Marshal.ReadInt16(c.CredentialBlob, i * 2));
+      s.MakeReadOnly();
+      return s;
+    } finally { CredFree(p); }
+  }
+}
+'@
+  }
+  $KeyPassphrase = [IpopCredRead]::Read($CredentialTarget)
+  $fromStore = [bool]$KeyPassphrase
+}
 if (-not $KeyPassphrase) { $KeyPassphrase = Read-Host -AsSecureString 'Passphrase of the manifest signing key' }
 $ec = [Security.Cryptography.ECDsa]::Create()
 $lock = $null
 $snapshot = $null
 try {
   try { $ec.ImportFromEncryptedPem([IO.File]::ReadAllText($KeyPath), [Net.NetworkCredential]::new('', $KeyPassphrase).Password) }
-  catch { throw 'Cannot open the signing key (wrong passphrase or not an encrypted PKCS#8 PEM).' }
+  catch { throw "Cannot open the signing key (wrong passphrase$(if ($fromStore) { " - the one stored under '$CredentialTarget'" }) or not an encrypted PKCS#8 PEM)." }
   if ($ec.KeySize -ne 256) { throw 'The signing key must be ECDSA P-256.' }
 
   # ---- serialise publishers, then read the state under the lock ----
