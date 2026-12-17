@@ -45,6 +45,9 @@ class AudioRouter(private val a: MainActivity) {
         active = true
         prevMode = am.mode
         am.mode = AudioManager.MODE_IN_COMMUNICATION
+        // Volume keys change the call volume (not media) for the whole call, also when Android 12+ hands the
+        // mode back early or Chromium plays the far end on another usage. Reset in reset().
+        a.volumeControlStream = CallRing.volumeStream(callActive = true)
         known = devices()
         am.registerAudioDeviceCallback(deviceCallback, main)
         if (Build.VERSION.SDK_INT >= 31) am.addOnCommunicationDeviceChangedListener({ main.post(it) }, commListener as AudioManager.OnCommunicationDeviceChangedListener)
@@ -78,6 +81,7 @@ class AudioRouter(private val a: MainActivity) {
             try { am.clearCommunicationDevice() } catch (_: Exception) { }
         } else legacyClear()
         am.mode = AudioRoutes.modeToRestore(prevMode)
+        a.volumeControlStream = CallRing.volumeStream(callActive = false)
         choice = null
         known = emptyList()
         lastJson = ""

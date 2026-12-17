@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -24,6 +26,7 @@ object Notifier {
     const val ID = 1
     const val KEY_REPLY = "reply_text"
     private const val CALL_TIMEOUT_MS = 45_000L
+    private const val FALLBACK_RING_CHECK_MS = 1_500L
 
     private fun nm(c: Context) = c.getSystemService(NotificationManager::class.java)
     private fun accent(c: Context) = c.getColor(R.color.accent)
@@ -214,8 +217,16 @@ object Notifier {
             .setAutoCancel(false)
             .setTimeoutAfter(CALL_TIMEOUT_MS)
             .build()
+        // The CALLS channel sound is the ringtone; insistent = the system loops it (and the vibration) until the
+        // notification is cancelled: answer, decline, close push or the 45 s timeout. Works with our process
+        // frozen or killed, and follows silent / vibrate / DND because the system plays it.
+        n.flags = n.flags or Notification.FLAG_INSISTENT
         val posted = notify(c, tag, n)
-        Ringer.start(c, tag, CALL_TIMEOUT_MS)
+        // The system did not take the notification for a technical reason: ring from the app instead. notify() is
+        // asynchronous, so "not active" right after it may only be late: look again before ringing a second tone.
+        if (CallRing.appRingerNeeded(posted.outcome)) Handler(Looper.getMainLooper()).postDelayed({
+            if (!isActive(c, tag)) Ringer.start(c, tag, CALL_TIMEOUT_MS)
+        }, FALLBACK_RING_CHECK_MS)
         if (posted.outcome != "shown") return posted.copy(detail = "call ${posted.detail}")
         // 34+: without full-screen permission the system only shows the CallStyle heads-up.
         if (Build.VERSION.SDK_INT >= 34 && !nm(c).canUseFullScreenIntent())
@@ -244,6 +255,17 @@ object Notifier {
         }
     }
 
+    /**
+     * A call or Meeting Room went live in the app (Bridge.callStarted): silence every ringing call. Answering in the
+     * page would otherwise keep the insistent ringtone going until the server's close push arrives.
+     */
+    fun stopRinging(c: Context) {
+        Ringer.stop(null)
+        val nm = nm(c)
+        val ringing = try { nm.activeNotifications.filter { it.id == ID && it.tag?.startsWith("call:") == true } } catch (_: Exception) { emptyList() }
+        for (sbn in ringing) nm.cancel(sbn.tag, ID)
+    }
+
     fun remindLater(c: Context, d: Map<String, String>) {
         val name = callerName(d)
         val n = base(c, Channels.SYSTEM)
@@ -256,6 +278,9 @@ object Notifier {
             .build()
         notify(c, "remind:${d["tag"]}", n)
     }
+
+    private fun isActive(c: Context, tag: String): Boolean =
+        try { nm(c).activeNotifications.any { it.tag == tag && it.id == ID } } catch (_: Exception) { false }
 
     /** Post and verify: the notification must be in getActiveNotifications() right after notify(). */
     private fun notify(c: Context, tag: String, n: Notification): Result {
@@ -272,7 +297,7 @@ object Notifier {
         } catch (e: SecurityException) {
             return Result("security-exception", channelId, e.message ?: "")
         }
-        val active = try { nm.activeNotifications.any { it.tag == tag && it.id == ID } } catch (_: Exception) { false }
+        val active = isActive(c, tag)
         val info = "priority=${n.priority} category=${n.category} fsi=${n.fullScreenIntent != null}" +
             (if (Build.VERSION.SDK_INT >= 30) " shortcut=${n.shortcutId ?: "-"}" else "")
         return Result(if (active) "shown" else "not-active-after-notify", channelId, info)

@@ -1,10 +1,10 @@
-# iPop native Android app (2.1.0)
+# iPop native Android app (2.1.1)
 
 Native Kotlin shell that replaces the TWA. Kotlin owns notifications, calls, ringtone, CA trust and
 updates; every page is the existing Blazor app in an in-app WebView from `https://ipop.santos.co.id`.
 Visual spec: `docs/mockups/android-native-app.html` (frames 1–6).
 
-Package `id.co.santos.ipop`, versionCode 4 (2.1.0), signed with the TWA key, so it installs over the TWA.
+Package `id.co.santos.ipop`, versionCode 5 (2.1.1), signed with the TWA key, so it installs over the TWA.
 The launcher component keeps the TWA's name (`.LauncherActivity`, an alias), so existing home-screen
 icons and the pinned Chat/Mail/Calendar shortcuts keep working.
 
@@ -103,7 +103,7 @@ Exposed only to pages on `https://ipop.santos.co.id` (every method re-checks the
 | `openSettings(kind)` | – | `notifications` \| `fullscreen` \| `battery` (anything else = app details) |
 | `getPermissionState()` | JSON string | `{notifications, fullscreen, battery, mic, camera}` → `granted` \| `denied` \| `default` |
 | `setBadge(n)` | – | no-op (launcher badges follow notifications) |
-| `callStarted(name)` / `callEnded()` | – | "Sedang menelepon" notification with Tutup / Bisukan (mic foreground service when mic is granted, else a plain ongoing notification) |
+| `callStarted(name)` / `callEnded()` | – | "Sedang menelepon" notification with Tutup / Bisukan (mic foreground service when mic is granted, else a plain ongoing notification). 2.1.1: `callStarted` also silences any ringing incoming call and points the volume keys at the call volume until `callEnded` |
 | `getAudioRoutes()` | JSON string | 2.1.0. `[{"id","type","label","active"}]`, `type` = `earpiece` \| `speaker` \| `bluetooth` \| `headset` (wired / USB). Only what the phone has now: no earpiece on a tablet, Bluetooth / headset only while connected. `id` is `earpiece`, `speaker` or `bluetooth:<n>` / `headset:<n>` |
 | `setAudioRoute(typeOrId)` | boolean | 2.1.0. Route id from the list, or a bare type (first device of that type). `false` = not available or the OS refused. Puts `AudioManager.mode` in `MODE_IN_COMMUNICATION` on first use |
 | `resetAudioRoute()` | – | 2.1.0. Back to the system route and the previous audio mode. `callEnded()`, `onSignedOut()` and closing the app do this too |
@@ -124,6 +124,15 @@ once, and only when a Bluetooth device is connected during a call.
 `audioRoutes()` (array or `null`), `setAudioRoute(typeOrId)` (boolean), `resetAudioRoute()`,
 `onAudioRoutes(fn)` (returns an unsubscribe function). Pure rules live in `AudioRoutes.kt` (no `android.*`), the
 AudioManager side in `AudioRouter.kt`.
+
+**Volume keys (2.1.1).** From `callStarted` (1:1 call or Meeting Room) to `callEnded` / sign-out / closing the app,
+MainActivity's `volumeControlStream` is `STREAM_VOICE_CALL`, so the keys change the call volume on every route
+(earpiece, speaker, wired; Bluetooth SCO uses the same voice-call index); afterwards it is back to
+`USE_DEFAULT_STREAM_TYPE`. Limit: the WebView (Chromium) owns its audio output and picks the usage of the far-end
+audio itself; the app cannot set `USAGE_VOICE_COMMUNICATION` on it. Check on a phone with
+`adb shell dumpsys audio` → *playback activity*: the iPop player should show `usage=USAGE_VOICE_COMMUNICATION`
+during a call. If it shows `USAGE_MEDIA`, the keys change the call volume but the far end follows media volume.
+The incoming-call screen sets `STREAM_RING`.
 
 Tutup / Bisukan arrive in the page as
 `window.dispatchEvent(new CustomEvent('ipop-native', {detail:{action:'hangup'|'mute'}}))`.
@@ -149,11 +158,16 @@ Navigation from a notification: if the page is loaded, native calls `Blazor.navi
   multiple when the input allows it.
 - **Mic/camera:** WebView `onPermissionRequest` from the iPop origin → runtime permission → grant.
 - **Links:** other hosts open in a Custom Tab; `tel:`/`mailto:`/`intent:` go to the system.
-- **Channels:** chat, mail, calls (silent; the call screen rings), meetings, tickets, news, system, ongoing_call.
+- **Channels:** chat, mail, calls (`calls_v3`: the default ringtone, see Calls), meetings, tickets, news, system, ongoing_call.
 - **Chat notifications:** one MessagingStyle notification per `tag`, last 6 messages kept, Balas (RemoteInput)
   and Tandai dibaca when a session token is stored; without one, Balas opens the conversation.
 - **Calls:** CallStyle notification with full-screen intent (45 s timeout) → `IncomingCallActivity` over the
-  lock screen, looping default ringtone (respects silent/vibrate) + vibration `[0,800,400,800]`. Angkat
+  lock screen. 2.1.1: the ring is the `calls_v3` channel sound (`Settings.System.DEFAULT_RINGTONE_URI`,
+  `USAGE_NOTIFICATION_RINGTONE` = ring volume) + vibration `[0,800,400,800]`, looped by `FLAG_INSISTENT`. The
+  system plays it, so it rings with the app in the background, frozen or killed, and applies silent (nothing),
+  vibrate (vibration only) and Do Not Disturb (the phone's own rule for calls; no DND bypass). It stops when the
+  notification goes: Angkat, Tolak, `close` push, 45 s timeout, or the page starting a call. The in-app `Ringer`
+  only plays when the system did not take the notification (`not-active-after-notify` / `security-exception`). Angkat
   dismisses the keyguard and opens `/calls?answer={id}`; Tolak posts decline and leaves the phone locked;
   Ingatkan declines and posts a reminder ~5 min later (inexact `AlarmManager`); a `close` push stops it all.
 - **First run:** shown on first launch and whenever notifications or full-screen intent are off, at most
@@ -214,6 +228,10 @@ SHA-256 / size / certificate rules plus an `openssl`-signed fixture (public key 
 No test library; `main()` exits 1 on a failure. `update_pub.der` must be exactly one P-256 public key (a placeholder
 or a missing file fails the run).
 
+`.\gradlew.bat :checks:callChecks` (2.1.1, also part of `check`): `CallRing.kt` rules (app ringer only on a
+technical notify failure, ringer mode → sound / vibration, volume-key stream) and its AudioManager constants
+against `platforms/android-36/android.jar` from `sdk.dir`.
+
 ## Delivery receipts (2.0.1)
 
 Every push is shown first, then reported. Outcomes: `shown` (notify() ok and present in
@@ -224,7 +242,9 @@ shortcut, areNotificationsEnabled, POST_NOTIFICATIONS, canUseFullScreenIntent, D
 battery-optimisation exemption, isBackgroundRestricted, standby bucket, screen interactive, coldStart
 (first push within 10 s of process start) and the FCM priority. Logcat tag `iPopReceipt`.
 
-Channels moved to `*_v2` ids in 2.0.1 (old ids deleted) so settings reach existing installs.
+Channels moved to `*_v2` ids in 2.0.1 (old ids deleted) so settings reach existing installs; calls moved to
+`calls_v3` in 2.1.1 (a channel's sound cannot change after creation; `calls_v2` is deleted, so a user's custom
+setting on the old silent channel is reset).
 Chat notifications carry a long-lived conversation shortcut (`conv:{roomId}`) + LocusId.
 
 ## Debug QA (debug builds only, `src/debug`)
