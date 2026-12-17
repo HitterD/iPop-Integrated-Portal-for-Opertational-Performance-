@@ -110,7 +110,7 @@
                 apiBase = Http.BaseAddress?.ToString() ?? "",
                 pageId = curNote.Id,
                 access = CanWriteNotes ? curNote.Access : "view",
-                user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId?.ToString()) },
+                user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId) },
                 accent = curNote.Accent,
                 pages = Array.Empty<object>(),
                 dotnet = selfRef,

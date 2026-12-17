@@ -75,7 +75,7 @@ public partial class Notes
     private Guid? GuideId => sidebar?.Pages.FirstOrDefault(p => p.IsGuide && p.IsMine)?.Id;
     private string FontClass => note?.Font is "serif" or "mono" ? $"f-{note.Font}" : "";
 
-    public record PresenceUser(string Name, string? Id, string Color);
+    public record PresenceUser(string Name, string? Id, string Color) { public Guid? UserId => Guid.TryParse(Id, out var g) ? g : null; }
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -293,7 +293,7 @@ public partial class Notes
             apiBase = Http.BaseAddress?.ToString() ?? "",
             pageId = p.Id,
             access = CanWriteNotes ? p.Access : "view",
-            user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId?.ToString()) },
+            user = new { name = me?.Name ?? "Me", id = me?.UserId?.ToString() ?? "", color = AvatarPalette.For(me?.UserId) },
             accent = p.Accent,
             pages = (sidebar?.Pages ?? []).Select(x => new { id = x.Id, title = DisplayTitle(x.Title), emoji = x.Emoji ?? "📄" }),
             dotnet = selfRef,
@@ -766,10 +766,10 @@ public partial class Notes
 
     private static string DisplayTitle(string? t) => string.IsNullOrWhiteSpace(t) ? "Untitled" : t;
     /// Versions list contributors by name only; match them to a user id from people already on screen.
-    private string? ContributorKey(string name) =>
-        presence.FirstOrDefault(u => u.Name == name)?.Id
-        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerId.ToString() : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserId?.ToString()) : null)
-        ?? (Auth.Me?.Name == name ? Auth.Me?.UserId?.ToString() : null);
+    private Guid? ContributorUserId(string name) =>
+        presence.FirstOrDefault(u => u.Name == name)?.UserId
+        ?? (shares is { } sh ? (sh.OwnerName == name ? sh.OwnerId : sh.Shares.FirstOrDefault(s => s.UserName == name)?.UserId) : null)
+        ?? (Auth.Me?.Name == name ? Auth.Me?.UserId : null);
     private static string FirstName(string? name) => IPop.Application.PersonName.Short(name);
     private static string LevelLabel(string level) => level switch { "edit" => "Can edit", "comment" => "Can comment", _ => "Can view" };
 
