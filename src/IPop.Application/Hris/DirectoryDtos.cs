@@ -19,7 +19,9 @@ public record DirectoryEmployee(
     string? UnitKey = null,
     string? UnitName = null,
     /// Only with Status "leave" (#206): the first working day back, serialized "yyyy-MM-dd".
-    DateOnly? BackOn = null);
+    DateOnly? BackOn = null,
+    /// Avatar tint derived from the NIK on the server, set only by /api/chat/users/{key} so a client without the NIK draws the same colour.
+    string? AvatarColor = null);
 
 public record DirectoryDepartment(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySite(string Code, string Name);

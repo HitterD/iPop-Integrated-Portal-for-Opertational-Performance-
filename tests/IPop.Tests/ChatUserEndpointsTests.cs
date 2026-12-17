@@ -117,6 +117,7 @@ public class ChatUserEndpointsTests
             var j = JsonSerializer.Deserialize<JsonElement>(body);
             Assert.Equal(p.Id, j.GetProperty("userId").GetGuid());
             Assert.Equal("Ratna Dewi", j.GetProperty("name").GetString());
+            Assert.Equal(IPop.Application.Search.PeopleAvatar.ColorFor(Secret), j.GetProperty("avatarColor").GetString());
             Assert.Equal("Budi Santoso", j.GetProperty("manager").GetString());
             Assert.Equal("ratna.dewi@ipop.co.id", j.GetProperty("email").GetString());
         }

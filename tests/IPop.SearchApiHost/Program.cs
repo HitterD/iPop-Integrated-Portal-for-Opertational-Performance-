@@ -46,6 +46,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapDashboardAndSearch();
 ChatPeopleEndpoints.Map(app.MapGroup("/api/chat").RequireAuthorization());
+ChatUserEndpoints.Map(app.MapGroup("/api/chat").RequireAuthorization());   // /users/directory and /users/{key} (tests/chat-users-no-nik.browser.cjs); /users/search needs Npgsql ILike
 await app.StartAsync();
 Console.WriteLine($"READY {app.Urls.First()}");
 await app.WaitForShutdownAsync();
@@ -84,7 +85,7 @@ static void Seed(IPopDbContext db)
         var u = Add($"19-{100 + i:0000}", names[i], email, dept, div);
         if (i == 0) { partner = u; u.Position = "Asst. Manager 1"; }   // admin-only fact (never in an ordinary user's payload)
     }
-    Add("19-0999", "Indah Permatasari", "ratna.indah@ipop.co.id", "HR", "Recruitment");   // matches by email only: 30 people in all
+    Add("19-0999", "Indah Permatasari", "ratna.indah@ipop.co.id", "HR", "Recruitment").PhotoPath = "0f1e2d3c-4b5a-4968-8776-655443322110";   // matches by email only: 30 people in all
     var admin = Add("ADM-1", "Site Admin", "admin@ipop.co.id", "ICT");
     db.SaveChanges();
     db.Roles.Add(new Role { Id = Guid.NewGuid(), Name = "Admin" });
@@ -137,7 +138,8 @@ sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFac
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var nik = Request.Headers.ContainsKey("X-Test-Admin") ? "ADM-1" : "ME-1";
-        var claims = new[] { new Claim("nik", nik), new Claim(ClaimTypes.Name, nik) };
+        var claims = new List<Claim> { new("nik", nik), new(ClaimTypes.Name, nik) };
+        if (nik == "ADM-1") claims.Add(new Claim(ClaimTypes.Role, "Admin"));   // IsInRole("Admin"): what ChatEndpoints.CanSeePositions reads
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")), "test")));
     }
 }

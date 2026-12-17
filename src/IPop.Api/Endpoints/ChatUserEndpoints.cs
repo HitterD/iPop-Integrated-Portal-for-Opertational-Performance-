@@ -30,7 +30,8 @@ public static class ChatUserEndpoints
     public static DirectoryEmployee ShapeProfile(Core.Entities.User u, string? manager, string status, bool admin) => new(
         admin ? u.Nik : "", u.Name, null, u.Department?.Name, u.Department?.Code,
         u.Site?.Name, u.Site?.Code, manager, u.Email, u.Extension, u.Location, status, null, u.PhotoPath, UserId: u.Id,
-        LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt));
+        LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt),
+        AvatarColor: PeopleAvatar.ColorFor(u.Nik));
 
     public static void Map(RouteGroupBuilder g)
     {
