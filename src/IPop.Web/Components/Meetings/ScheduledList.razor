@@ -150,7 +150,7 @@
                     else
                     {
                         @if (mine) { <span class="mk-org mine">You organise</span> }
-                        else { <span class="mk-org"><PersonAvatar Nik="@m.OrganizerNik" Name="@m.OrganizerName" Size="18" Decorative="true" />@FirstName(m.OrganizerName)</span> }
+                        else { <span class="mk-org"><PersonAvatar UserId="@m.OrganizerId" Name="@m.OrganizerName" Size="18" Decorative="true" />@FirstName(m.OrganizerName)</span> }
                     }
                 </span>
                 @if (model is not null) { <AttendeeStatus People="model.People" /> }

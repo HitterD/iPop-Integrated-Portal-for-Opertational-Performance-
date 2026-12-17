@@ -19,7 +19,7 @@
             {
                 var (cls, icon, label) = Mark(p);
                 <span class="cx-av" title="@($"{p.Name}: {label}")">
-                    <PersonAvatar Nik="@p.Key" Name="@p.Name" Size="22" Decorative="true" />
+                    <PersonAvatar UserId="@p.UserId" Nik="@(p.UserId is null ? p.Key : null)" Name="@p.Name" Size="22" Decorative="true" />
                     <span class="@($"cx-st {cls}")" aria-hidden="true"><i data-lucide="@icon"></i></span>
                 </span>
             }

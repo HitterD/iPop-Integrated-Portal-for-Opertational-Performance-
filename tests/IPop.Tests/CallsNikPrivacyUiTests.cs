@@ -52,6 +52,28 @@ public class CallsNikPrivacyUiTests
         placed = null;
         detail.QuerySelector("button")!.Click();
         Assert.Equal(Peer.ToString(), placed);
+
+        // The full-size photo viewer now opens for a non-admin too: the photo is looked up by user id.
+        cut.Find(".calls-detail-avatar").Click();
+        var viewer = ctx.Services.GetRequiredService<PhotoViewerState>();
+        Assert.True(viewer.IsOpen);
+        Assert.Contains($"/api/photos/{Photo}/large", viewer.Url);
+    }
+
+    [Fact]
+    public void Meeting_detail_draws_people_and_links_the_host_by_user_id()
+    {
+        using var ctx = Context(new Api(), out _);
+        var links = ctx.Services.GetRequiredService<PeopleLinks>();
+        var start = DateTime.UtcNow.AddHours(2);
+        var info = new IPop.Web.Models.MeetingInfo(Guid.NewGuid(), "Weekly ICT", start, start.AddHours(1), null, "Online", null, Peer, "Budi Santoso", "",
+            "aktif", [new(Peer, "Budi Santoso", "", true, "accept", null), new(Me, "Bagas Tyo", "NIK990001", true, "accept", null)],
+            2, 0, 0, 0, "accept", null, "meeting-x", null, 10, null, "voice");
+        var cut = ctx.Render<IPop.Web.Components.Meetings.MeetingDetail>(p => p.Add(c => c.Model, IPop.Web.Components.Meetings.MeetingDetailModel.FromMeeting(info, Me)));
+
+        Assert.Contains(cut.FindAll(".pav, [class*='avatar'], span[style]"), e => (e.GetAttribute("style") ?? "").Contains($"/api/photos/{Photo}"));
+        var host = cut.FindAll("a").First(a => a.TextContent.Contains("Message host"));
+        Assert.Equal(Peer.ToString(), links.UserId(host.GetAttribute("href")!.Split("p=").Last()).ToString());
     }
 
     [Fact]
@@ -156,6 +178,8 @@ public class CallsNikPrivacyUiTests
         ctx.Services.AddScoped<PhotoViewerState>();
         ctx.Services.AddScoped<OverlayStack>();
         ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("/calls");
+        // The avatar map is keyed by user id (/api/photos?by=id): no NIK anywhere.
+        IPop.Web.Models.AvatarPhotos.Set(new Uri("http://localhost/"), new Dictionary<string, string> { [Peer.ToString("D")] = Photo });
         return ctx;
     }
 

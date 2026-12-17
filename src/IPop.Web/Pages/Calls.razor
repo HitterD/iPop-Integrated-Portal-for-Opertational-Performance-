@@ -77,7 +77,7 @@
         @if (favorites.Count == 0) { <span>Star people in Directory to add them here.</span> }
         @foreach (var person in favorites)
         {
-            <button title="Call @person.Name" @onclick="() => CallAgain(FavoriteKey(person))"><PersonAvatar Nik="@FavoriteKey(person)" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
+            <button title="Call @person.Name" @onclick="() => CallAgain(FavoriteKey(person))"><PersonAvatar UserId="@person.UserId" Nik="@(person.UserId is null ? person.Nik : null)" Name="@person.Name" Size="44" Class="calls-fav-avatar" Decorative="true" />@person.Name</button>
         }
     </div>
     }
@@ -122,7 +122,7 @@
                         @foreach (var h in g)
                         {
                             <div class="calls-history-row @(detailCall?.CallId == h.CallId ? "selected" : "") @(h.Seen ? "" : "unseen")" role="button" tabindex="0" @onclick="() => OpenCall(h)" @onkeydown="e => SelectCallOnKey(e, h)">
-                                <PersonAvatar Nik="@h.PeerNik" Photo="@PeerPhoto(h)" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
+                                <PersonAvatar UserId="@h.PeerUserId" Nik="@(h.PeerUserId is null ? h.PeerNik : null)" Name="@h.PeerName" Size="40" Class="calls-history-av" Decorative="true" />
                                 <span class="calls-history-info">
                                     <strong class="@(h.Result == "missed" ? "missed" : "")">@h.PeerName</strong>
                                     <small class="calls-result @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</small>
@@ -175,8 +175,7 @@
         else if (detailCall is { } h)
         {
             <div class="calls-detail-hero">
-                @* The full-size viewer looks photos up by NIK, which only an admin gets: everyone else sees the avatar, not the viewer. *@
-                <PersonAvatar Nik="@h.PeerNik" Photo="@PeerPhoto(h)" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="@(h.PeerNik is not null)" />
+                <PersonAvatar UserId="@h.PeerUserId" Nik="@(h.PeerUserId is null ? h.PeerNik : null)" Name="@h.PeerName" Size="84" Class="calls-detail-avatar" Viewable="true" />
                 <h2>@h.PeerName</h2>
                 <p><span class="calls-result-chip @ResultClass(h)"><i data-lucide="@CallIcon(h)"></i> @HistoryDirection(h) · @ResultLabel(h)</span></p>
                 <p>@h.StartedAt.ToLocalTime().ToString("dddd, MMM d, yyyy · HH:mm", System.Globalization.CultureInfo.InvariantCulture)</p>
@@ -382,7 +381,8 @@
             callee = Uri.UnescapeDataString(part[(eq + 1)..]);
             break;
         }
-        callee = PLinks.Nik(callee);
+        // Receiving side of /calls?callee=: a user id (token or raw Guid) first, a NIK only from an old link.
+        callee = PLinks.UserId(callee)?.ToString("D") ?? PLinks.Nik(callee);
         if (string.IsNullOrWhiteSpace(callee)) return;
         _lastHandledQuery = query;
         // The link carries a user id (current links) or a NIK (older ones); POST /api/calls takes either.

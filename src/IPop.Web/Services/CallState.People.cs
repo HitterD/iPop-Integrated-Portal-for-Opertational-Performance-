@@ -25,9 +25,9 @@ public partial class CallState
     /// (a NIK only for a scheduled meeting row that has no user id).
     public static string MediaKey(CallParticipantDto p) => p.UserId != Guid.Empty ? p.UserId.ToString() : p.Nik ?? "";
 
-    /// Absolute URL of an opaque photo id (/api/photos/{id}); null = no photo, the avatar shows initials.
-    public string? PhotoUrl(string? photoId) =>
-        string.IsNullOrEmpty(photoId) ? null : new Uri(_http.BaseAddress ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
+    /// The user id to hand an avatar (photo, colour and full-size viewer by id); null for a row without one
+    /// (a scheduled meeting whose LiveKit identity is still a NIK), which then falls back to <see cref="AvatarNik"/>.
+    public static Guid? AvatarId(CallParticipantDto? p) => p is null || p.UserId == Guid.Empty ? null : p.UserId;
 
     /// The NIK to hand an avatar: null when the server left it empty, so the avatar colour falls back to the name
     /// instead of every hidden person getting the colour of "".
