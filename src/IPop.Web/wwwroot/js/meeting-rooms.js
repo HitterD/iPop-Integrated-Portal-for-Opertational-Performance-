@@ -52,6 +52,8 @@
   const LK = () => window.LivekitClient;
   let room = null, ref = null, opts = null, rec = null, peopleTimer = 0, lastVideoAllowed = null, micChanging = false, session = 0;
   let shareChanging = null, cameraChanging = null;
+  let cameraCount = 0, mutedSpeech = false;   // cameras on this device (self-view Flip) / the local "You're muted" check hears a voice
+  const audio = () => window.ipopMeetingAudio;   // sound settings + muted check (meeting-audio.js); optional, like ipopCallDevices
   // navigator.mediaDevices 'devicechange' → .NET OnDevicesChanged (Flip shows only with >1 camera). One listener per room.
   let deviceWatch = null;
   function watchDevices(dotnetRef, isCurrent) {
@@ -72,7 +74,12 @@
   // headset that is plugged in mid-meeting. Missing in the unit-test harness, hence the optional chaining.
   const devices = () => window.ipopCallDevices;
   const pipe = {
-    input: async (id) => !room || (await room.switchActiveDevice('audioinput', id || 'default')) !== false,
+    input: async (id) => {
+      if (!room) return true;
+      const ok = (await room.switchActiveDevice('audioinput', id || 'default')) !== false;
+      if (ok) syncMuted();   // muted: the "You're muted" check listens on the new microphone too
+      return ok;
+    },
     output: async (id) => {
       if (!room) return true;
       if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
@@ -95,6 +102,10 @@
 
   function el(id) { return document.getElementById(id); }
 
+  // lucide switch-camera, inline: these tiles are built here, not by Blazor, so ipop.icons() never sees them
+  const SVG = (cls, d) => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const FLIP = SVG('lucide', '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>');
+
   function tileFor(identity, name, isLocal) {
     const strip = el(opts.stripId); if (!strip) return null;
     let t = strip.querySelector(`[data-identity="${CSS.escape(identity)}"]`);
@@ -102,6 +113,10 @@
       t = document.createElement('div');
       t.className = 'mr-tile'; t.dataset.identity = identity;
       t.innerHTML = `<div class="mr-tile-av"></div><video autoplay playsinline muted></video><span class="mr-tile-nm"></span>`;
+      if (isLocal) {
+        t.insertAdjacentHTML('beforeend', `<button type="button" class="mx-fl" aria-label="Flip camera">${FLIP}</button>`);
+        t.querySelector('.mx-fl').addEventListener('click', flipTap);
+      }
       strip.appendChild(t);
     }
     t.querySelector('.mr-tile-av').textContent = (name || '?').split(/\s+/).map(s => s[0] || '').join('').slice(0, 2).toUpperCase();
@@ -126,6 +141,12 @@
       if (cam && cam.track && !cam.isMuted) { if (v.srcObject !== cam.track.mediaStream) cam.track.attach(v); t.classList.add('cam'); }
       else { v.srcObject = null; t.classList.remove('cam'); }
       t.classList.toggle('speaking', p.isSpeaking);
+      if (p === room.localParticipant) {
+        const mic = p.getTrackPublication(LK().Track.Source.Microphone);
+        t.classList.toggle('mic-off', !mic || mic.isMuted);
+        t.classList.toggle('speaking-muted', mutedSpeech);
+        t.classList.toggle('can-flip', !!(cam && cam.track && !cam.isMuted) && cameraCount > 1 && canCamera());
+      }
       const share = p.getTrackPublication(LK().Track.Source.ScreenShare);
       if (share && share.track && !share.isMuted) sharer = { p, track: share.track };
     }
@@ -170,6 +191,7 @@
     render();
     clearTimeout(peopleTimer);
     peopleTimer = setTimeout(pushPeople, 150);
+    syncMuted();
   }
 
   function canCamera() {
@@ -189,7 +211,7 @@
       videoCaptureDefaults: { resolution: L.VideoPresets.h720.resolution },
       publishDefaults: { videoEncoding: L.VideoPresets.h720.encoding, simulcast: true,
         videoSimulcastLayers: [L.VideoPresets.h180, L.VideoPresets.h360] },
-      audioCaptureDefaults: { deviceId: wantedInput || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audioCaptureDefaults: audio()?.captureOptions(wantedInput) || { deviceId: wantedInput || undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     const current = room;
     const E = L.RoomEvent;
@@ -267,7 +289,7 @@
       mic = await L.createLocalAudioTrack(current.options.audioCaptureDefaults);
       await mic.mute();
       if (ticket !== session || room !== current) { mic.stop(); return false; }
-      await current.localParticipant.publishTrack(mic);
+      await current.localParticipant.publishTrack(mic, audio()?.publishOptions());
     } catch { mic?.stop(); /* microphone permission may be denied; joining listen-only still works */ }
     if (ticket !== session || room !== current) return false;
     if (room.metadata) ref.invokeMethodAsync('OnRoomMetadata', room.metadata).catch(() => {});
@@ -285,7 +307,8 @@
     if (rec) stopPcRecording();
     const oldRef = ref, oldOpts = opts;
     room = null; ref = null; opts = null; lastVideoAllowed = null;
-    shareChanging = null; cameraChanging = null;
+    shareChanging = null; cameraChanging = null; mutedSpeech = false; cameraCount = 0;
+    audio()?.watchMuted(false);
     [...remoteAudio.keys()].forEach(detachAudio);
     document.querySelectorAll('[data-mr-audio]').forEach(a => a.remove());
     const strip = oldOpts && el(oldOpts.stripId); if (strip) strip.innerHTML = '';
@@ -294,6 +317,7 @@
     devices()?.detach(pipe, false);
     if (disconnect) await r.disconnect().catch(() => {});
     oldRef?.invokeMethodAsync('OnRoomState', 'disconnected').catch(() => {});
+    oldRef?.invokeMethodAsync('OnMutedSpeech', false).catch(() => {});   // the next room starts without a stale prompt
   }
 
   async function leave() { await teardown(room, true); }
@@ -302,6 +326,7 @@
     if (!room) return false;
     const current = room;
     micChanging = true;
+    if (on) audio()?.pauseWatch();   // unmuting re-acquires the mic if a sound change is pending: the check's own input must be closed first
     try { await current.localParticipant.setMicrophoneEnabled(on); }
     catch { return false; }
     finally { micChanging = false; }
@@ -324,7 +349,9 @@
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       if (room !== current) return 0;
-      return devices.filter(d => d.kind === 'videoinput').length;
+      cameraCount = devices.filter(d => d.kind === 'videoinput').length;
+      render();   // the self-view Flip button follows the count
+      return cameraCount;
     } catch { return 0; }
   }
 
@@ -373,6 +400,77 @@
       return failure;
     } finally { if (cameraChanging === r) cameraChanging = null; }
   }
+
+  /// Tap on the self-view Flip button (phone). A failure is told by the overlay's toast.
+  async function flipTap() {
+    const res = await flipCamera();
+    if (!res.success) ref?.invokeMethodAsync('OnRoomNotice', 'flip_failed', null).catch(() => {});
+  }
+
+  /// Meeting settings → Camera: the device list ({ id, label, facing, on }); labels and ids appear after camera permission.
+  async function listCameraDevices() {
+    const r = room;
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      if (room !== r) return [];
+      const track = r?.localParticipant.getTrackPublication(LK().Track.Source.Camera)?.track;
+      const wanted = r?.options.videoCaptureDefaults.deviceId;
+      const now = (track && r.localParticipant.isCameraEnabled && track.mediaStreamTrack.getSettings().deviceId) || wanted?.exact || wanted?.ideal || wanted || '';
+      const seen = new Set();
+      return all.filter(d => d.kind === 'videoinput' && d.deviceId && !seen.has(d.deviceId) && seen.add(d.deviceId))
+        .map(d => ({ id: d.deviceId, label: d.label || '', facing: cameraFacing(d), on: d.deviceId === now }));
+    } catch { return []; }
+  }
+
+  /// Pick a camera by id. Camera on: the track moves (like Flip); camera off: it is used when the camera turns on.
+  async function setCameraDevice(id) {
+    const r = room;
+    if (!r || !id || !canCamera() || cameraChanging === r) return false;
+    cameraChanging = r;
+    try {
+      if (r.localParticipant.isCameraEnabled && (await r.switchActiveDevice('videoinput', id)) === false) return false;
+      if (room !== r) return false;
+      r.options.videoCaptureDefaults.deviceId = { ideal: id };   // ideal, not exact: a camera that went away must not make the next turn-on fail
+      delete r.options.videoCaptureDefaults.facingMode;
+      changed(); return true;
+    } catch { return false; }
+    finally { if (cameraChanging === r) cameraChanging = null; }
+  }
+
+  /// Show the live camera in the settings preview (no extra capture: it is the track the room already publishes).
+  function previewCamera(id) {
+    const v = el(id), pub = room?.localParticipant.getTrackPublication(LK().Track.Source.Camera);
+    if (!v) return false;
+    if (pub?.track && !pub.isMuted) {
+      if (v.srcObject !== pub.track.mediaStream) v.srcObject = pub.track.mediaStream;
+      v.play?.().catch(() => {});
+      return true;
+    }
+    v.srcObject = null; return false;
+  }
+
+  // Sound settings (meeting-audio.js decides and remembers; this applies to the live room, one change at a time).
+  let soundChain = Promise.resolve();
+  function applySound() {
+    const r = room;
+    soundChain = soundChain.then(() => audio()?.applyToRoom(r, LK().Track.Source.Microphone)).catch(e => console.warn('[IPop Calls] sound settings failed:', e));
+    return soundChain;
+  }
+  async function setSound(patch) { const a = audio(); if (!a) return null; a.set(patch); await applySound(); syncMuted(); return a.get(); }
+  async function resetSound() { const a = audio(); if (!a) return null; a.reset(); await applySound(); syncMuted(); return a.get(); }
+
+  /// "You're muted": while the mic is muted (and the switch is on) a local-only check listens for a voice; the overlay shows the prompt.
+  function syncMuted() {
+    const a = audio(), r = room;
+    if (!a || !r || !ref) return;
+    const mic = r.localParticipant.getTrackPublication(LK().Track.Source.Microphone);
+    a.watchMuted(!!mic && mic.isMuted, { deviceId: mic?.track ? a.deviceIdOf(mic.track) : undefined, onChange: on => {
+      if (room !== r) return;
+      mutedSpeech = on; render();
+      ref?.invokeMethodAsync('OnMutedSpeech', on).catch(() => {});
+    } });
+  }
+  function dismissMuted() { audio()?.dismiss(); mutedSpeech = false; render(); }
 
   async function setShare(on, takeover) {
     const r = room;
@@ -588,5 +686,5 @@
     if (el && el.value !== value) el.value = value;
   }
 
-  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
+  window.ipopRooms = { join, leave, floatTrack, setMic, setCamera, listCameras, flipCamera, listCameraDevices, setCameraDevice, previewCamera, setSound, resetSound, dismissMuted, setShare, startPcRecording, stopPcRecording, setRecordingAttr, tileLayout, reveal, download, seek, focus, setValue };
 })();

@@ -1,0 +1,124 @@
+@inject MeetingRoomState Rooms
+@inject IJSRuntime JS
+
+@* Meeting settings -> Sound (Meeting Room). Noise suppression, Echo cancellation and Auto volume are ON by default and each one
+   can be turned off; Audio quality is Standard (24 kbps) or High (48 kbps, the default, Standard on mobile data / Data Saver
+   unless picked by hand); "Tell me if I talk while muted" is a local-only check (js/meeting-audio.js). A change reaches the
+   live microphone at once (no reconnect) and is remembered on this browser. Lives in Components/Phone: the phone variant
+   uses the kit's ph-* rows (tests/phone-kit-scope.test.cjs). *@
+@if (s is not null)
+{
+    @if (Phone)
+    {
+        <div class="mx-soundp">
+        <div class="ph-sec">Voice clarity</div>
+        <div class="ph-group">
+            @foreach (var r in Switches)
+            {
+                <div class="ph-row" data-k="@r.Key">
+                    <span class="ph-row-lead cas-ico"><i data-lucide="@r.Icon"></i></span>
+                    <span class="ph-row-main"><span class="ph-row-title">@r.Title</span><span class="ph-row-sub">@r.Hint</span></span>
+                    <button type="button" class="ph-sw @(r.On ? "on" : "")" role="switch" aria-checked="@(r.On ? "true" : "false")" aria-label="@r.Title" @onclick="() => Toggle(r.Key)"><i></i></button>
+                </div>
+            }
+        </div>
+        <div class="ph-sec">Audio quality</div>
+        <div class="mx-qualp" role="radiogroup" aria-label="Audio quality">
+            @foreach (var q in Qualities)
+            {
+                var on = s.Quality == q.Key;
+                <button type="button" role="radio" class="@(on ? "on" : "")" aria-checked="@(on ? "true" : "false")" @onclick="() => PickQuality(q.Key)">
+                    <b>@q.Title@if (on) { <i data-lucide="check"></i> }</b><small>@q.Hint</small>
+                </button>
+            }
+        </div>
+        @if (s.QualityAuto && s.Metered) { <p class="ph-note" role="note">Standard is on to save mobile data. Pick High any time.</p> }
+        <div class="ph-sec">Mic check</div>
+        <div class="ph-group">
+            <div class="ph-row" data-k="hint">
+                <span class="ph-row-lead cas-ico"><i data-lucide="mic-off"></i></span>
+                <span class="ph-row-main"><span class="ph-row-title">Tell me if I talk while muted</span><span class="ph-row-sub">Checked on this phone only. Nothing is sent while you are muted. Your browser's microphone indicator stays on while this is on.</span></span>
+                <button type="button" class="ph-sw @(s.Hint ? "on" : "")" role="switch" aria-checked="@(s.Hint ? "true" : "false")" aria-label="Tell me if I talk while muted" @onclick='() => Toggle("hint")'><i></i></button>
+            </div>
+        </div>
+        <p class="ph-note">Applies right away and is remembered on this phone. High uses about 2× the data of Standard. <button type="button" class="ph-txtb mx-reset" @onclick="ResetAsync">Reset to defaults</button></p>
+        </div>
+    }
+    else
+    {
+        <div class="cap-sec">Voice clarity</div>
+        @foreach (var r in Switches)
+        {
+            <div class="mx-row" data-k="@r.Key">
+                <div class="t"><b>@r.Title</b><small>@r.Hint</small></div>
+                <button type="button" class="mx-sw @(r.On ? "on" : "")" role="switch" aria-checked="@(r.On ? "true" : "false")" aria-label="@r.Title" @onclick="() => Toggle(r.Key)"></button>
+            </div>
+        }
+        <div class="cap-sec">Audio quality</div>
+        <div class="mx-qual" role="radiogroup" aria-label="Audio quality">
+            @foreach (var q in Qualities)
+            {
+                var on = s.Quality == q.Key;
+                <button type="button" role="radio" class="@(on ? "on" : "")" aria-checked="@(on ? "true" : "false")" @onclick="() => PickQuality(q.Key)">
+                    <b>@q.Title@if (on) { <i data-lucide="check"></i> }</b><small>@q.Hint</small>
+                </button>
+            }
+        </div>
+        @if (s.QualityAuto && s.Metered) { <p class="cap-foot" role="note">Standard is on to save mobile data. Pick High any time.</p> }
+        <div class="cap-sec">Mic check</div>
+        <div class="mx-row" data-k="hint">
+            <div class="t"><b>Tell me if I talk while muted</b><small>Checked on this computer only. Nothing is sent while you are muted. Your browser's microphone indicator stays on while this is on.</small></div>
+            <button type="button" class="mx-sw @(s.Hint ? "on" : "")" role="switch" aria-checked="@(s.Hint ? "true" : "false")" aria-label="Tell me if I talk while muted" @onclick='() => Toggle("hint")'></button>
+        </div>
+        <p class="cap-foot">Applies right away · remembered on this computer. <button type="button" class="mx-reset" @onclick="ResetAsync">Reset to defaults</button></p>
+    }
+}
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+
+    private SoundSettings? s;
+    private bool busy;
+
+    private sealed record Switch(string Key, string Icon, string Title, string Hint, bool On);
+    private sealed record Quality(string Key, string Title, string Hint);
+
+    private static readonly Quality[] Qualities =
+    [
+        new("standard", "Standard", "Saves data · 24 kbps"),
+        new("high", "High", "Clearer voice · 48 kbps"),
+    ];
+
+    private IEnumerable<Switch> Switches =>
+    [
+        new("ns", "wand-sparkles", "Noise suppression", "Filters out fans, typing and room noise.", s!.Ns),
+        new("ec", "ear-off", "Echo cancellation", "Stops people hearing themselves through your speaker.", s.Ec),
+        new("agc", "gauge", "Auto volume", "Keeps your voice at an even level.", s.Agc),
+    ];
+
+    protected override async Task OnInitializedAsync() => s = await Rooms.GetSoundAsync();
+
+    private async Task Toggle(string key)
+    {
+        if (s is null || busy) return;
+        var next = key switch { "ns" => !s.Ns, "ec" => !s.Ec, "agc" => !s.Agc, _ => !s.Hint };
+        await Apply(new Dictionary<string, object> { [key] = next });
+    }
+
+    private Task PickQuality(string key) => s is null || (s.Quality == key && !s.QualityAuto) ? Task.CompletedTask : Apply(new Dictionary<string, object> { ["quality"] = key });
+
+    private Task ResetAsync() => Apply(null);
+
+    private async Task Apply(object? patch)
+    {
+        busy = true;
+        try { s = (patch is null ? await Rooms.ResetSoundAsync() : await Rooms.SetSoundAsync(patch)) ?? s; }
+        finally { busy = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

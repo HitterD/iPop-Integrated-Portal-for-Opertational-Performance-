@@ -7,16 +7,23 @@
 @* The Audio menu of a call: a bottom sheet on phones, a dropdown above the button on desktop. "Speaker" is the earpiece /
    loudspeaker / Bluetooth / headset list in the native Android app, the browser's own output list elsewhere (setSinkId),
    and a note on iPhone, where only Control Center can move the sound. "Microphone" is the input list. The tick shows what
-   the call uses right now, read from js/call-devices.js, which also remembers the choice on this device. *@
+   the call uses right now, read from js/call-devices.js, which also remembers the choice on this device.
+   Meeting Room: the same panel is "Meeting settings" with two tabs, Devices (Camera, Speaker, Microphone) and Sound
+   (MeetingSoundTab); the dock's Audio button and the header gear both open it, on the tab used last. *@
 @if (Open && view is not null)
 {
     var speakers = view.SpeakerRows();
     var mics = view.MicrophoneRows();
     @if (Phone.IsPhone)
     {
-        <BottomSheet Open="true" OpenChanged="SheetChanged" Title="Audio" Class="callx-audio-sheet">
+        <BottomSheet Open="true" OpenChanged="SheetChanged" Title="@(Meeting ? "Meeting settings" : "Audio")" Class="@(Meeting ? "callx-audio-sheet mx-sheet" : "callx-audio-sheet")">
             <Trailing><button type="button" class="ph-txtb b" @onclick="Close">Done</button></Trailing>
             <ChildContent>
+                @if (Meeting) { <SegmentedControl Items="Tabs" Value="@tab" ValueChanged="SetTab" Label="Meeting settings" /> }
+                @if (Meeting && tab == "sound") { <MeetingSoundTab Phone="true" /> }
+                else
+                {
+                @if (Meeting) { <MeetingCameraSection Phone="true" /> }
                 <section>
                     <div class="ph-sec">Speaker</div>
                     <div class="ph-group" role="radiogroup" aria-label="Speaker">
@@ -49,13 +56,30 @@
                     </div>
                 </section>
                 <p class="ph-note">@(view.IsIos ? "Microphone choice is remembered on this iPhone." : view.HasRoutes ? "Your choice is remembered on this phone. We switch automatically when a headset connects." : "Your choice is remembered on this phone.")</p>
+                }
             </ChildContent>
         </BottomSheet>
     }
     else
     {
         <div class="callx-audio-scrim" @onclick="Close"></div>
-        <div id="call-audio-pop" tabindex="-1" class="callx-audio-pop @(Meeting ? "mr-audio-pop" : "")" role="dialog" aria-label="Audio">
+        <div id="call-audio-pop" tabindex="-1" class="callx-audio-pop @(Meeting ? "mr-audio-pop mx-set" : "") @(Meeting && FromTop ? "from-top" : "")" role="dialog" aria-label="@(Meeting ? "Meeting settings" : "Audio")">
+            @if (Meeting)
+            {
+                <div class="mx-set-h">
+                    <h4><i data-lucide="settings"></i>Meeting settings</h4>
+                    <div class="mx-tabs" role="tablist" aria-label="Meeting settings">
+                        @foreach (var t in Tabs)
+                        {
+                            <button type="button" role="tab" class="@(t.Value == tab ? "on" : "")" aria-selected="@(t.Value == tab ? "true" : "false")" @onclick="() => SetTab(t.Value)">@t.Label</button>
+                        }
+                    </div>
+                </div>
+            }
+            @if (Meeting && tab == "sound") { <MeetingSoundTab Phone="false" /> }
+            else
+            {
+            @if (Meeting) { <MeetingCameraSection Phone="false" /> }
             <div class="cap-sec">Speaker</div>
             <div role="radiogroup" aria-label="Speaker">
                 @foreach (var r in speakers)
@@ -79,6 +103,7 @@
                 @if (mics.Count == 0) { <div class="cap-opt static" role="note"><i data-lucide="mic-off"></i><span>No microphone found</span></div> }
             </div>
             <p class="cap-foot">Remembered on this computer.</p>
+            }
             <OverlayHook OnClose="Close" />
         </div>
     }
@@ -89,6 +114,12 @@
     [Parameter] public EventCallback<bool> OpenChanged { get; set; }
     /// The Meeting Room dock: the dropdown sits above the dock instead of inside the call window.
     [Parameter] public bool Meeting { get; set; }
+    /// Meeting Room, desktop: opened from the header gear, so the dropdown hangs below the gear instead of sitting above the dock.
+    [Parameter] public bool FromTop { get; set; }
+
+    private static readonly IReadOnlyList<SegmentItem> Tabs = [new("devices", "Devices"), new("sound", "Sound")];
+    private string tab = "devices";
+    private void SetTab(string value) => tab = value;
 
     private AudioPanel? view;
     private int seenVersion = -1;
@@ -96,7 +127,7 @@
     private bool focusPending;
 
     /// The Audio button (CallAudioButton) this panel hands focus back to when it closes.
-    public static string ButtonId(bool meeting) => meeting ? "mr-audio-btn" : "call-audio-btn";
+    public static string ButtonId(bool meeting, bool fromTop = false) => meeting ? (fromTop ? "mr-settings-btn" : "mr-audio-btn") : "call-audio-btn";
 
     /// iPhone: the one row that is NOT a button. iOS decides where call sound plays; the user changes it from Control Center.
     /// Other browsers without setSinkId play on the system default speaker.
@@ -125,7 +156,7 @@
     {
         if (Open && !wasOpen) { await Load(); focusPending = !Phone.IsPhone; }
         // Keyboard users: the dropdown takes focus when it opens and gives it back to the Audio button when it closes.
-        else if (!Open && wasOpen && !Phone.IsPhone) _ = FocusAsync(ButtonId(Meeting));
+        else if (!Open && wasOpen && !Phone.IsPhone) _ = FocusAsync(ButtonId(Meeting, FromTop));
         wasOpen = Open;
     }
 

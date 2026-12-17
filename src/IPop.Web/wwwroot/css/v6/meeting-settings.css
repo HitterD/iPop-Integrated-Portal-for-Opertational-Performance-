@@ -1,0 +1,146 @@
+/* Meeting settings (Meeting Room): the header gear, the Devices | Sound panel (the Audio panel, extended), Flip on the self-view,
+   and the "You're muted" prompt. Same tokens and palette as call-audio.css / meeting-rooms.css; only additions. Prefix mx-.
+   Loaded after call-audio.css. Mockup: reports/meeting-better-mockup (pairs 01, 02, 03, 08, 09). */
+
+/* ---------- Header gear (desktop; the phone gear is .m-meet-top .mx-gear) ---------- */
+.mr-meet .mr-right { align-items: center; }
+.mr-meet .mx-ib { width: 36px; padding: 0; justify-content: center; }
+.mr-meet .mx-ib.on { background: #fff !important; color: #1d1d1f; }
+
+/* ---------- Mic: full red when muted; a ring while "You're muted" is up ---------- */
+.mr-meet .mr-ctl.mr-mic.muted .mr-ci { background: #ff3b30; }
+.mr-meet .mr-ctl.mr-mic.muted .mr-ci svg { color: #fff; }
+.mr-meet .mr-ctl.mr-mic.muted { color: #ff8a80 !important; }
+:root { --mx-mic-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='2' x2='22' y1='2' y2='22'/%3E%3Cpath d='M18.89 13.23A7.12 7.12 0 0 0 19 12v-2'/%3E%3Cpath d='M5 10v2a7 7 0 0 0 12 5'/%3E%3Cpath d='M15 9.34V5a3 3 0 0 0-5.68-1.33'/%3E%3Cpath d='M9 9v3a3 3 0 0 0 5.12 2.12'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3C/svg%3E"); }
+.mr-meet .mr-ctl.mx-nudge .mr-ci { box-shadow: 0 0 0 0 rgba(255, 214, 10, .6); animation: mx-ring 1.4s ease-out infinite; }
+@keyframes mx-ring { 0% { box-shadow: 0 0 0 0 rgba(255, 214, 10, .6); } 80%, 100% { box-shadow: 0 0 0 12px rgba(255, 214, 10, 0); } }
+
+/* ---------- Self-view: mic-off mark, amber ring while you talk muted, Flip (phone only, see below) ---------- */
+.mr-tile.mic-off .mr-tile-nm::before {   /* lucide mic-off, as a mask so the tile's text node stays the only child */
+  content: ""; width: 13px; height: 13px; flex: none; background: #ff6961;
+  -webkit-mask: var(--mx-mic-off) center / contain no-repeat; mask: var(--mx-mic-off) center / contain no-repeat;
+}
+.mr-tile.speaking-muted::after { box-shadow: inset 0 0 0 2.5px #ffb340; }
+.mr-tile .mx-fl { display: none; }
+
+/* ---------- "You're muted" ---------- */
+.mx-muted-live { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
+.mr-meet .mx-muted {
+  position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; pointer-events: auto;
+  padding: 8px 8px 8px 12px; border-radius: 999px; background: rgba(44, 44, 46, .96); border: .5px solid rgba(255, 214, 10, .45);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .5); color: #f5f5f7; white-space: nowrap; animation: mr-pop .3s var(--mr-ease);
+}
+.mx-muted .ic { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 59, 48, .2); color: #ff6961; flex: none; }
+.mx-muted b { display: block; font-size: 13.5px; font-weight: 650; line-height: 1.2; }
+.mx-muted small { display: block; font-size: 12px; color: #a1a1a6; }
+.mr-meet .mx-muted .mx-un { height: 34px; padding: 0 16px; border-radius: 999px; background: #2e9e5b; color: #fff; font-weight: 650; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+.mr-meet .mx-muted .mx-un svg.lucide { width: 16px; height: 16px; }
+.mr-meet .mx-muted .x { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #8e8e93; }
+.mx-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; margin-left: 6px; vertical-align: middle; }
+.mx-wave i { width: 2.5px; border-radius: 2px; background: #ffb340; animation: mx-wave 1s ease-in-out infinite; }
+.mx-wave i:nth-child(1) { height: 5px; } .mx-wave i:nth-child(2) { height: 12px; animation-delay: .15s; } .mx-wave i:nth-child(3) { height: 8px; animation-delay: .3s; }
+.mx-wave i:nth-child(4) { height: 12px; animation-delay: .45s; } .mx-wave i:nth-child(5) { height: 5px; animation-delay: .6s; }
+@keyframes mx-wave { 50% { transform: scaleY(.45); } }
+@media (prefers-reduced-motion: reduce) {
+  .mr-meet .mx-muted, .mx-wave i, .mr-meet .mr-ctl.mx-nudge .mr-ci { animation: none; }
+  .mr-meet .mr-ctl.mx-nudge .mr-ci { box-shadow: 0 0 0 3px rgba(255, 214, 10, .7); }   /* a still ring instead of the pulse */
+}
+
+/* ---------- Settings panel, desktop: the Audio dropdown with tabs ---------- */
+.callx-audio-pop.mx-set { width: 372px; padding: 6px 8px 8px; }
+@media (max-height: 760px) { .callx-audio-pop.mx-set { max-height: calc(100vh - 150px); overflow-y: auto; } }   /* short windows: the panel scrolls (its pointer is clipped then) */
+.mr-audio-pop.mx-set { bottom: 128px; }
+.mx-set.from-top { position: absolute; top: 68px; right: 22px; left: auto; bottom: auto; transform: none; z-index: 8; }
+.mx-set.from-top::before { content: ""; position: absolute; top: -7px; right: 246px; width: 12px; height: 12px; transform: rotate(45deg); background: var(--surface); border-left: 1px solid var(--line-soft); border-top: 1px solid var(--line-soft); }
+.mx-set-h { display: flex; align-items: center; gap: 8px; padding: 6px 4px 8px; }
+.mx-set-h h4 { margin: 0; flex: 1; font-size: 15px; font-weight: 700; color: var(--ink); letter-spacing: -.015em; display: flex; align-items: center; gap: 8px; }
+.mx-set-h h4 svg { width: 17px; height: 17px; color: var(--ink-3); }
+.mr-meet .mx-tabs { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--fill); }
+.mr-meet .mx-tabs button { height: 28px; padding: 0 13px; border-radius: 7px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.mr-meet .mx-tabs button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+.mx-prev, .mx-prevp { position: relative; overflow: hidden; background: #2c2c2e; }
+.mx-prev { margin: 2px 4px 6px; height: 118px; border-radius: 12px; }
+.mx-prev video, .mx-prevp video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
+.mx-prev .lb, .mx-prevp .lb { position: absolute; left: 8px; bottom: 8px; height: 22px; padding: 0 9px; border-radius: 999px; display: flex; align-items: center; background: rgba(0, 0, 0, .5); color: #fff; font-size: 11.5px; font-weight: 600; }
+.mr-meet .mx-flipbtn { position: absolute; right: 8px; bottom: 8px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; display: flex; align-items: center; gap: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; font-weight: 600; }
+.mr-meet .mx-flipbtn svg.lucide { width: 15px; height: 15px; }
+.mx-prev-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #c7c7cc; font-size: 12.5px; }
+.mx-prev-off svg.lucide { width: 20px; height: 20px; }
+.mr-meet .mx-prev-on { height: 32px; padding: 0 14px; border-radius: 999px; background: #2e9e5b; color: #fff; font-size: 12.5px; font-weight: 650; }
+.mx-row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 9px; }
+.mx-row .t { flex: 1; min-width: 0; }
+.mx-row b { display: block; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.mx-row small { display: block; font-size: 11.5px; line-height: 1.35; color: var(--ink-3); margin-top: 1px; }
+.mr-meet .mx-sw { position: relative; flex: none; width: 38px; height: 22px; border-radius: 11px; background: var(--line-2, #cfd3cf); transition: background .2s; }
+.mr-meet .mx-sw::before { content: ""; position: absolute; inset: -13px -5px; }   /* a 48 px tall hit box around the 22 px switch */
+.mr-meet .mx-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .2s; }
+.mr-meet .mx-sw.on { background: #2e9e5b; }
+.mr-meet .mx-sw.on::after { transform: translateX(16px); }
+.mx-qual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 10px 6px; }
+.mr-meet .mx-qual button { text-align: left; padding: 9px 11px; border-radius: 11px; border: 1.5px solid var(--line-soft); background: var(--surface); color: var(--ink); }
+.mr-meet .mx-qual button.on { border-color: #2e9e5b; background: rgba(46, 158, 91, .1); }
+.mx-qual b { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; font-weight: 650; }
+.mx-qual b svg { width: 15px; height: 15px; color: #2e9e5b; stroke-width: 2.8; }
+.mx-qual small { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-3); }
+.mr-meet .mx-reset { padding: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
+.mr-meet .mx-reset:hover { text-decoration: underline; }
+.mx-set :focus-visible, .mx-sheet :focus-visible { outline: 2px solid #2e9e5b; outline-offset: 2px; }
+
+/* ---------- Phone ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .m-meet-top { gap: 2px; }
+  .m-meet-top button.mx-gear { color: #fff; }
+
+  /* Flip on the self-view: a 30 px disc with a 48 px hit area, shown while the camera is on and the device has two cameras */
+  .mr-meet .mr-tile.local.can-flip .mx-fl {
+    position: absolute; z-index: 5; top: 6px; right: 6px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; padding: 0;
+    background: rgba(0, 0, 0, .55); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: .5px solid rgba(255, 255, 255, .25);
+  }
+  .mr-meet .mr-tile.local .mx-fl::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+  .mr-meet .mr-tile.local .mx-fl svg.lucide { width: 16px; height: 16px; }
+
+  /* "You're muted": under the header like the other call toasts (decision: ui/calls-mobile) */
+  .mr-meet .mx-muted { top: calc(var(--m-safe-t) + 60px); bottom: auto; left: 10px; right: 10px; transform: none; border-radius: 18px; z-index: 12; }
+  .mr-meet .mx-muted .t { flex: 1; min-width: 0; }
+  .mr-meet .mx-muted .mx-un { height: 48px; padding: 0 16px; }
+  .mr-meet .mx-muted .x { width: 48px; height: 48px; }
+  .mx-muted small { white-space: normal; line-height: 1.25; }
+
+  /* Settings sheet: the Audio sheet, with a Devices | Sound switch */
+  .callx-audio-sheet.mx-sheet .ph-sheet-body { padding-bottom: 8px; }
+  .mx-sheet .mx-prevp { height: 150px; margin: 0 16px 12px; border-radius: 14px; }
+  .mx-sheet .mx-prevp .lb { left: 10px; bottom: 10px; height: 24px; padding: 0 10px; font-size: 12px; }
+  .mr-meet .mx-sheet .mx-flipbtn { right: 10px; bottom: 10px; height: 48px; padding: 0 18px 0 14px; gap: 8px; border: .5px solid rgba(255, 255, 255, .3); font-size: 15px; backdrop-filter: blur(10px); }
+  .mr-meet .mx-sheet .mx-flipbtn svg.lucide { width: 20px; height: 20px; }
+  .mr-meet .mx-sheet .mx-prev-on { height: 48px; padding: 0 18px; font-size: 15px; }
+  .mx-sheet .mx-prev-off { font-size: 14px; }
+  .mx-sheet .ph-row .ph-row-sub { white-space: normal; font-size: 13.5px; line-height: 1.3; }
+  .mx-sheet .ph-sw { margin-left: 8px; }
+  .mx-sheet .mx-qualp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 16px; }
+  .mr-meet .mx-sheet .mx-qualp button { text-align: left; padding: 12px 14px; min-height: 64px; border-radius: 14px; border: 2px solid transparent; background: var(--ph-card); color: var(--ph-ink); font: inherit; }
+  .mr-meet .mx-sheet .mx-qualp button.on { border-color: var(--ph-green); background: var(--ph-green-soft); }
+  .mx-sheet .mx-qualp b { display: flex; justify-content: space-between; font-size: 16px; font-weight: 650; }
+  .mx-sheet .mx-qualp b svg { width: 18px; height: 18px; color: var(--ph-green); stroke-width: 2.8; }
+  .mx-sheet .mx-qualp small { display: block; margin-top: 2px; font-size: 13px; color: var(--ph-ink-3); }
+  .mr-meet .mx-sheet .ph-seg { height: 48px; }
+  .mr-meet .mx-sheet .ph-seg button { color: var(--ph-ink-2); height: 48px; }   /* the kit's 44 px -> the 48 px touch target */
+  .mr-meet .mx-sheet .ph-seg button.on { color: var(--ph-ink); background-color: var(--ph-card); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .12)); }   /* the dark meeting chrome flattens buttons */
+  .mx-sheet .ph-row-title { white-space: normal; }
+  .mx-sheet .ph-sw::after { content: ""; position: absolute; inset: -2px -6px; }   /* 48 px tall hit box around the 44 px kit switch */
+  .mr-meet .mx-sheet .ph-sheet-trail .ph-txtb { min-height: 48px; min-width: 56px; }
+  .mr-meet .mx-sheet .ph-note .mx-reset { display: inline; min-height: 48px; color: var(--ph-green); }
+}
+
+/* ---------- Phone, landscape: rail on the right (call-audio.css); the toast and prompt stop before it; sheet columns ---------- */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .mr-meet .mx-muted { right: calc(var(--m-safe-r) + 84px); left: calc(var(--m-safe-l) + 10px); }
+  .mr-meet .mr-tile.local.can-flip .mx-fl { top: 4px; right: 4px; }
+  /* rail groups: Mic Camera Audio | Share Chat | Leave, a hairline above Share and Leave */
+  .mr-meet .mr-dock .mr-div { display: none; }
+  .mr-meet .mr-dock .mr-share-btn, .mr-meet .mr-dock .mr-leave { position: relative; margin-top: 6px; }
+  .mr-meet .mr-dock .mr-share-btn::before, .mr-meet .mr-dock .mr-leave::before { content: ""; position: absolute; top: -6px; left: 10px; right: 10px; height: .5px; background: rgba(255, 255, 255, .22); }
+  .mx-sheet .ph-seg, .mx-sheet .mx-soundp { grid-column: 1 / -1; }
+  .mx-sheet .mx-cam { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px; align-content: start; }
+  .mx-sheet .mx-cam > .ph-sec, .mx-sheet .mx-cam > .ph-note { grid-column: 1 / -1; }
+  .mx-sheet .mx-prevp { margin: 0 0 0 16px; height: 130px; }
+}
