@@ -74,7 +74,12 @@
   // headset that is plugged in mid-meeting. Missing in the unit-test harness, hence the optional chaining.
   const devices = () => window.ipopCallDevices;
   const pipe = {
-    input: async (id) => !room || (await room.switchActiveDevice('audioinput', id || 'default')) !== false,
+    input: async (id) => {
+      if (!room) return true;
+      const ok = (await room.switchActiveDevice('audioinput', id || 'default')) !== false;
+      if (ok) syncMuted();   // muted: the "You're muted" check listens on the new microphone too
+      return ok;
+    },
     output: async (id) => {
       if (!room) return true;
       if ((await room.switchActiveDevice('audiooutput', id || 'default')) === false) return false;
@@ -321,6 +326,7 @@
     if (!room) return false;
     const current = room;
     micChanging = true;
+    if (on) audio()?.pauseWatch();   // unmuting re-acquires the mic if a sound change is pending: the check's own input must be closed first
     try { await current.localParticipant.setMicrophoneEnabled(on); }
     catch { return false; }
     finally { micChanging = false; }
@@ -409,7 +415,7 @@
       if (room !== r) return [];
       const track = r?.localParticipant.getTrackPublication(LK().Track.Source.Camera)?.track;
       const wanted = r?.options.videoCaptureDefaults.deviceId;
-      const now = (track && r.localParticipant.isCameraEnabled && track.mediaStreamTrack.getSettings().deviceId) || wanted?.exact || wanted || '';
+      const now = (track && r.localParticipant.isCameraEnabled && track.mediaStreamTrack.getSettings().deviceId) || wanted?.exact || wanted?.ideal || wanted || '';
       const seen = new Set();
       return all.filter(d => d.kind === 'videoinput' && d.deviceId && !seen.has(d.deviceId) && seen.add(d.deviceId))
         .map(d => ({ id: d.deviceId, label: d.label || '', facing: cameraFacing(d), on: d.deviceId === now }));
@@ -424,7 +430,7 @@
     try {
       if (r.localParticipant.isCameraEnabled && (await r.switchActiveDevice('videoinput', id)) === false) return false;
       if (room !== r) return false;
-      r.options.videoCaptureDefaults.deviceId = { exact: id };
+      r.options.videoCaptureDefaults.deviceId = { ideal: id };   // ideal, not exact: a camera that went away must not make the next turn-on fail
       delete r.options.videoCaptureDefaults.facingMode;
       changed(); return true;
     } catch { return false; }
@@ -447,7 +453,7 @@
   let soundChain = Promise.resolve();
   function applySound() {
     const r = room;
-    soundChain = soundChain.then(() => audio()?.applyToRoom(r, LK().Track.Source.Microphone, devices()?.selected().input)).catch(e => console.warn('[IPop Calls] sound settings failed:', e));
+    soundChain = soundChain.then(() => audio()?.applyToRoom(r, LK().Track.Source.Microphone)).catch(e => console.warn('[IPop Calls] sound settings failed:', e));
     return soundChain;
   }
   async function setSound(patch) { const a = audio(); if (!a) return null; a.set(patch); await applySound(); syncMuted(); return a.get(); }
@@ -458,7 +464,7 @@
     const a = audio(), r = room;
     if (!a || !r || !ref) return;
     const mic = r.localParticipant.getTrackPublication(LK().Track.Source.Microphone);
-    a.watchMuted(!!mic && mic.isMuted, { deviceId: devices()?.selected().input, onChange: on => {
+    a.watchMuted(!!mic && mic.isMuted, { deviceId: mic?.track ? a.deviceIdOf(mic.track) : undefined, onChange: on => {
       if (room !== r) return;
       mutedSpeech = on; render();
       ref?.invokeMethodAsync('OnMutedSpeech', on).catch(() => {});

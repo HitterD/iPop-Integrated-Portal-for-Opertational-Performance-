@@ -20,6 +20,7 @@
     minDb: -48,          // never below this, however quiet the room is
     pollMs: 100,
   };
+  const FAIL_COOLDOWN = 15000;   // after a refused / failed input: no retry for this long (every room update would ask again)
 
   // ── Pure rules (node tests) ────────────────────────────────────────────────
   const flag = (v, d) => (typeof v === 'boolean' ? v : d);
@@ -86,7 +87,7 @@
 
   // ── Storage ────────────────────────────────────────────────────────────────
   function stored() {
-    try { const v = JSON.parse(localStorage.getItem(STORE) || 'null'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+    try { const v = JSON.parse(localStorage.getItem(STORE) || 'null'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
   }
 
   function write(sound) {
@@ -120,7 +121,7 @@
     const e = env || {};
     const nowFn = e.now || (() => Date.now());
     const mediaDevices = () => (typeof navigator !== 'undefined' ? navigator.mediaDevices : null);
-    let run = null, ticket = 0, det = null, notify = null, starting = false;
+    let run = null, ticket = 0, det = null, notify = null, starting = false, startingFor = '', failedUntil = 0;
 
     function stop() {
       ++ticket; starting = false;
@@ -132,11 +133,11 @@
     }
 
     async function start(opts) {
-      const my = ++ticket;
+      const my = ++ticket, id = opts.deviceId || '';
       const AC = e.AudioContext || (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext));
       const gum = e.getUserMedia || (mediaDevices()?.getUserMedia ? c => mediaDevices().getUserMedia(c) : null);
       if (!AC || !gum) return false;
-      starting = true;
+      starting = true; startingFor = id;
       let stream, ctx;
       try {
         // Echo cancellation + noise suppression ON (voices from our own speakers must not count as ours), auto gain OFF (it lifts silence).
@@ -157,11 +158,14 @@
           const out = det && det.feed(levelDb(buf), nowFn());
           if (out && notify) notify(out === 'show');
         }, DETECT.pollMs);
-        run = { stream, ctx, stopTimer: () => clear(timer) };   // clearInterval must not be called as a method (Illegal invocation)
+        run = { stream, ctx, deviceId: id, stopTimer: () => clear(timer) };   // clearInterval must not be called as a method (Illegal invocation)
+        // The microphone was unplugged or taken away: close, and let the next room update open the right one (not at once).
+        stream.getTracks().forEach(t => t.addEventListener && t.addEventListener('ended', () => { if (run && run.stream === stream) { stop(); failedUntil = nowFn() + 3000; } }));
         return true;
-      } catch {   // permission denied, no input, no AudioContext: no prompt and no error
+      } catch {   // permission denied, no input, no AudioContext: no prompt and no error, and no retry on every room update
         stream?.getTracks().forEach(t => t.stop());
         try { ctx?.close(); } catch { /* ignore */ }
+        failedUntil = nowFn() + FAIL_COOLDOWN;
         return false;
       } finally { if (my === ticket) starting = false; }
     }
@@ -171,7 +175,11 @@
       async watch(on, opts) {
         if (!on) { const was = det && det.visible; const cb = notify; stop(); notify = null; if (was && cb) cb(false); return false; }
         notify = (opts && opts.onChange) || null;
+        const id = (opts && opts.deviceId) || '';
+        // the microphone changed (manual pick, headset hot-swap) while muted: listen on the new one
+        if ((run && run.deviceId !== id) || (starting && startingFor !== id)) { const keep = notify; stop(); notify = keep; }
         if (run || starting) return true;
+        if (nowFn() < failedUntil) return false;
         return start(opts || {});
       },
       /// Close the input but keep the callback: the next watch(true) opens it again (see applyToRoom).
@@ -183,25 +191,39 @@
 
   const watcher = createWatcher();
 
-  /// Apply the current settings to a live room WITHOUT leaving it: the mic track is re-captured (applyConstraints, else
-  /// restartTrack → replaceTrack, no renegotiation) and the Opus bitrate moves on the sender. A muted track stays muted.
-  async function applyToRoom(room, source, deviceId) {
+  /// The microphone this track is (or, while muted with a pending change, is about to be) on.
+  function deviceIdOf(track) {
+    const c = track.constraints && track.constraints.deviceId;
+    const id = typeof c === 'string' ? c : c && (c.exact || c.ideal);
+    return id || (track.mediaStreamTrack.getSettings().deviceId) || undefined;
+  }
+
+  /// Apply the current settings to a live room WITHOUT leaving it. Unmuted: the mic track is re-captured (applyConstraints,
+  /// else restartTrack → replaceTrack, no renegotiation). MUTED: never restarted: LiveKit puts the new track on the sender
+  /// before it mutes it, so a re-capture would send a frame of audio while the screen says muted. The new constraints are
+  /// stored on the track and LiveKit re-acquires with them when the mic is unmuted (pendingDeviceChange). The Opus bitrate
+  /// moves on the sender either way.
+  async function applyToRoom(room, source) {
     if (!room) return;
     const s = get();
-    const cap = captureOptions(s, deviceId);
-    Object.assign(room.options.audioCaptureDefaults, cap);
+    Object.assign(room.options.audioCaptureDefaults, { echoCancellation: s.ec, noiseSuppression: s.ns, autoGainControl: s.agc });
     room.options.publishDefaults.audioPreset = { maxBitrate: s.bitrate };
     const pub = room.localParticipant.getTrackPublication(source), track = pub && pub.track;
     if (!track) return;
     const want = { echoCancellation: s.ec, noiseSuppression: s.ns, autoGainControl: s.agc };
     const matches = () => { const cur = track.mediaStreamTrack.getSettings(); return Object.keys(want).every(k => cur[k] === want[k]); };
     if (!matches()) {
-      // Chrome gives a second capture of the same microphone the processing of the one that is still open, so the muted
-      // check's own input is closed first; the caller opens it again afterwards (it is only open while muted).
-      watcher.pause();
       try { await track.applyConstraints(want); } catch { /* some browsers refuse: re-capture below */ }
-      if (!matches()) { try { await track.restartTrack(cap); } catch (err) { console.warn('[IPop Calls] mic re-capture failed:', err); } }
-      track.mediaStreamTrack.enabled = !pub.isMuted;   // a re-capture must never un-mute
+    }
+    if (!matches()) {
+      if (pub.isMuted) {
+        if (track.constraints) { Object.assign(track.constraints, want); track.pendingDeviceChange = true; }
+      } else {
+        // Chrome gives a second capture of the same microphone the processing of the one that is still open, so the muted
+        // check's own input is closed first; the caller opens it again afterwards (it is only open while muted).
+        watcher.pause();
+        try { await track.restartTrack({ deviceId: deviceIdOf(track), ...want }); } catch (err) { console.warn('[IPop Calls] mic re-capture failed:', err); }
+      }
     }
     const sender = track.sender;
     if (sender && sender.getParameters) {
@@ -213,12 +235,23 @@
     }
   }
 
+  // The check is paused while nobody can see its prompt: the meeting is minimized (the page tells us) or the tab is hidden.
+  let appHold = false, last = null;
+  const held = () => appHold || (typeof document !== 'undefined' && !!document.hidden);
+  function reapply() {
+    if (!last) return;
+    if (held()) watcher.pause(); else watcher.watch(last.on, last.opts);
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', reapply);
+
   const api = {
     get, set, reset, captureOptions: deviceId => captureOptions(get(), deviceId), publishOptions: () => publishOptions(get().quality),
-    watchMuted: (on, opts) => watcher.watch(on && get().hint, opts), dismiss: () => watcher.dismiss(), watching: () => watcher.active,
-    applyToRoom,
+    watchMuted: (on, opts) => { last = { on: !!on && get().hint, opts }; return held() ? (watcher.pause(), Promise.resolve(false)) : watcher.watch(last.on, opts); },
+    setHold: v => { appHold = !!v; reapply(); },
+    dismiss: () => watcher.dismiss(), watching: () => watcher.active,
+    applyToRoom, deviceIdOf,
   };
   api.pauseWatch = () => watcher.pause();
-  if (typeof module !== 'undefined') { module.exports = { DEFAULTS, DETECT, BITRATE, normalize, metered, resolveQuality, captureOptions, publishOptions, levelDb, createDetector, createWatcher, applyToRoom }; return; }
+  if (typeof module !== 'undefined') { module.exports = { DEFAULTS, DETECT, BITRATE, normalize, metered, resolveQuality, captureOptions, publishOptions, levelDb, createDetector, createWatcher, applyToRoom, deviceIdOf }; return; }
   window.ipopMeetingAudio = api;
 })();

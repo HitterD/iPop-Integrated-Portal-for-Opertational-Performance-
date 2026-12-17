@@ -131,6 +131,7 @@ function rig(opts = {}) {
   const w = M.createWatcher(env);
   return {
     w, log, events, cb: on => events.push(on),
+    advance: ms => { clock += ms; },
     speak: ms => { level = 0.05; for (let i = 0; i < ms / 100; i++) { clock += 100; tick && tick(); } },
     quiet: ms => { level = 0.0001; for (let i = 0; i < ms / 100; i++) { clock += 100; tick && tick(); } },
     get ticking() { return !!tick; },
@@ -267,10 +268,11 @@ function liveRoom({ honours = true, muted = false } = {}) {
   const settings = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   const calls = [];
   const sender = { params: { encodings: [{ maxBitrate: 48000 }] }, getParameters() { return JSON.parse(JSON.stringify(this.params)); }, async setParameters(p) { calls.push(['setParameters', p.encodings[0].maxBitrate]); this.params = p; } };
-  const mediaStreamTrack = { enabled: !muted, getSettings: () => ({ ...settings }) };
-  const track = { mediaStreamTrack, sender,
+  const mediaStreamTrack = { enabled: !muted, getSettings: () => ({ ...settings, deviceId: 'mic-live' }) };
+  sender.replaceTrack = async t => { calls.push(['replaceTrack', t && t.enabled]); };
+  const track = { mediaStreamTrack, sender, constraints: { deviceId: 'mic-live', echoCancellation: true, noiseSuppression: true, autoGainControl: true }, pendingDeviceChange: false,
     async applyConstraints(c) { calls.push(['applyConstraints', c]); if (honours) Object.assign(settings, c); },
-    async restartTrack(c) { calls.push(['restartTrack', c]); Object.assign(settings, { echoCancellation: c.echoCancellation, noiseSuppression: c.noiseSuppression, autoGainControl: c.autoGainControl }); mediaStreamTrack.enabled = true; } };
+    async restartTrack(c) { calls.push(['restartTrack', c]); Object.assign(settings, { echoCancellation: c.echoCancellation, noiseSuppression: c.noiseSuppression, autoGainControl: c.autoGainControl }); mediaStreamTrack.enabled = true; } };   // like LiveKit: the new track is enabled when it goes on the sender
   const room = { options: { audioCaptureDefaults: { echoCancellation: true }, publishDefaults: {} },
     localParticipant: { getTrackPublication: () => ({ track, isMuted: muted }) } };
   return { room, calls, track, settings, mediaStreamTrack, sender };
@@ -280,12 +282,12 @@ test('turning a switch off re-captures the live mic with applyConstraints, no re
   const b = browser({ connection: { type: 'wifi' } });
   const live = liveRoom();
   b.api.set({ ns: false, quality: 'standard' });
-  await b.api.applyToRoom(live.room, 'mic', 'mic-9');
+  await b.api.applyToRoom(live.room, 'mic');
   assert.deepEqual(plain(live.calls[0]), ['applyConstraints', { echoCancellation: true, noiseSuppression: false, autoGainControl: true }]);
+  assert.equal(live.calls.some(c => c[0] === 'replaceTrack'), false);
   assert.equal(live.calls.some(c => c[0] === 'restartTrack'), false);
   assert.deepEqual(live.calls.at(-1), ['setParameters', 24000]);
   assert.equal(live.room.options.audioCaptureDefaults.noiseSuppression, false);   // used again after an unmute that re-opens the mic
-  assert.equal(live.room.options.audioCaptureDefaults.deviceId, 'mic-9');
   assert.deepEqual(plain(live.room.options.publishDefaults.audioPreset), { maxBitrate: 24000 });
 });
 
@@ -293,24 +295,46 @@ test('a browser that ignores applyConstraints gets a restartTrack (replaceTrack,
   const b = browser();
   const live = liveRoom({ honours: false });
   b.api.set({ ec: false });
-  await b.api.applyToRoom(live.room, 'mic', undefined);
+  await b.api.applyToRoom(live.room, 'mic');
   assert.deepEqual(live.calls.map(c => c[0]), ['applyConstraints', 'restartTrack']);
   assert.equal(live.settings.echoCancellation, false);
+  assert.equal(live.calls[1][1].deviceId, 'mic-live');   // the microphone the track is on, not a stale selection
 });
 
-test('re-capturing never un-mutes a muted mic', async () => {
+test('a MUTED mic is never re-captured: LiveKit would put the new enabled track on the sender before muting it', async () => {
   const b = browser();
   const live = liveRoom({ honours: false, muted: true });
   b.api.set({ agc: false });
-  await b.api.applyToRoom(live.room, 'mic', undefined);
-  assert.equal(live.calls.some(c => c[0] === 'restartTrack'), true);
+  await b.api.applyToRoom(live.room, 'mic');
+  assert.equal(live.calls.some(c => c[0] === 'restartTrack' || c[0] === 'replaceTrack'), false);   // nothing reaches the sender
   assert.equal(live.mediaStreamTrack.enabled, false);
+  // LiveKit re-acquires with the track's constraints when the mic is unmuted (pendingDeviceChange)
+  assert.equal(live.track.pendingDeviceChange, true);
+  assert.deepEqual(plain(live.track.constraints), { deviceId: 'mic-live', echoCancellation: true, noiseSuppression: true, autoGainControl: false });
+});
+
+test('a muted mic still gets the new Opus bitrate at once (that sends nothing new)', async () => {
+  const b = browser();
+  const live = liveRoom({ muted: true });
+  b.api.set({ quality: 'standard' });
+  await b.api.applyToRoom(live.room, 'mic');
+  assert.deepEqual(live.calls.at(-1), ['setParameters', 24000]);
+});
+
+test('deviceIdOf: the microphone a track is on, or is about to move to while muted', () => {
+  const settings = { deviceId: 'live-id' };
+  const t = c => ({ constraints: c, mediaStreamTrack: { getSettings: () => settings } });
+  assert.equal(M.deviceIdOf(t({ deviceId: 'new-id' })), 'new-id');          // switchActiveDevice while muted: pending, the capture is still the old one
+  assert.equal(M.deviceIdOf(t({ deviceId: { exact: 'x' } })), 'x');
+  assert.equal(M.deviceIdOf(t({ deviceId: { ideal: 'y' } })), 'y');
+  assert.equal(M.deviceIdOf(t({})), 'live-id');
+  assert.equal(M.deviceIdOf({ mediaStreamTrack: { getSettings: () => ({}) } }), undefined);
 });
 
 test('nothing to change: no capture work and no bitrate call', async () => {
   const b = browser();
   const live = liveRoom();
-  await b.api.applyToRoom(live.room, 'mic', undefined);
+  await b.api.applyToRoom(live.room, 'mic');
   assert.deepEqual(live.calls, []);
   await b.api.applyToRoom(null, 'mic');   // not in a room: no-op
 });
@@ -328,9 +352,116 @@ test('a capture change closes the muted check first (Chrome shares processing be
   assert.deepEqual([log.opened, log.stopped, a.watching()], [1, 0, true]);
   const live = liveRoom({ honours: false });
   a.set({ ns: false });
-  await a.applyToRoom(live.room, 'mic', undefined);
+  await a.applyToRoom(live.room, 'mic');
   assert.deepEqual([log.stopped, a.watching()], [1, false]);   // closed before the re-capture
   assert.equal(live.calls.some(c => c[0] === 'restartTrack'), true);
   await a.watchMuted(true, { onChange() {} });                 // the room's next update opens it again
   assert.deepEqual([log.opened, a.watching()], [2, true]);
+});
+
+// ── follows the microphone, refused input, hold ─────────────────────────────
+function rig2() {
+  const log = { opened: [], tracks: [] };
+  let clock = 0;
+  const env = {
+    now: () => clock,
+    getUserMedia: async c => {
+      log.opened.push(c.audio.deviceId && c.audio.deviceId.ideal);
+      if (log.deny) throw new Error('NotAllowedError');
+      const listeners = {};
+      const tr = { stopped: false, stop() { this.stopped = true; }, addEventListener(ev, fn) { listeners[ev] = fn; }, end() { listeners.ended && listeners.ended(); } };
+      log.tracks.push(tr);
+      return { getTracks: () => [tr] };
+    },
+    AudioContext: class { createAnalyser() { return { getFloatTimeDomainData() {} }; } createMediaStreamSource() { return { connect() {} }; } close() {} },
+    setInterval: () => 1, clearInterval() {},
+  };
+  return { w: M.createWatcher(env), log, advance: ms => { clock += ms; } };
+}
+
+test('watcher: a manual mic pick or a headset hot-swap while muted moves the check to the new microphone', async () => {
+  const r = rig2();
+  await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });
+  await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });          // a room update with the same microphone: nothing
+  assert.deepEqual(r.log.opened, ['mic-a']);
+  await r.w.watch(true, { deviceId: 'mic-b', onChange() {} });
+  assert.deepEqual(r.log.opened, ['mic-a', 'mic-b']);
+  assert.equal(r.log.tracks[0].stopped, true);                           // the old input is closed, not left open
+  assert.equal(r.log.tracks[1].stopped, false);
+  assert.equal(r.w.active, true);
+});
+
+test('watcher: a microphone that ends (unplugged) closes the check; it is not reopened on the very next update', async () => {
+  const r = rig2();
+  await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });
+  r.log.tracks[0].end();
+  assert.equal(r.w.active, false);
+  assert.equal(r.log.tracks[0].stopped, true);
+  await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });
+  assert.equal(r.log.opened.length, 1);                                  // a few seconds of quiet first
+  r.advance(3100);
+  await r.w.watch(true, { deviceId: 'mic-b', onChange() {} });
+  assert.deepEqual(r.log.opened, ['mic-a', 'mic-b']);
+});
+
+test('watcher: a refused input is not asked for again on every room update (15 s)', async () => {
+  const r = rig2();
+  r.log.deny = true;
+  for (let i = 0; i < 5; i++) await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });
+  assert.equal(r.log.opened.length, 1);
+  r.advance(15100);
+  await r.w.watch(true, { deviceId: 'mic-a', onChange() {} });
+  assert.equal(r.log.opened.length, 2);
+});
+
+function holdBrowser() {
+  const opened = [], stopped = [];
+  const listeners = {};
+  const document = { hidden: false, addEventListener: (ev, fn) => { listeners[ev] = fn; } };
+  const store = new Map();
+  const window = { AudioContext: class { createAnalyser() { return { getFloatTimeDomainData() {} }; } createMediaStreamSource() { return { connect() {} }; } close() {} } };
+  vm.runInNewContext(SOURCE, { window, document, console, setInterval: () => 1, clearInterval() {}, Float32Array,
+    navigator: { mediaDevices: { getUserMedia: async () => { opened.push(1); const t = { stop() { stopped.push(1); } }; return { getTracks: () => [t] }; } } },
+    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } });
+  return { a: window.ipopMeetingAudio, document, listeners, opened, stopped };
+}
+
+test('hold: a minimized meeting closes the check and restoring opens it again; the prompt is told to go', async () => {
+  const h = holdBrowser(); const events = [];
+  await h.a.watchMuted(true, { onChange: v => events.push(v) });
+  assert.equal(h.a.watching(), true);
+  h.a.setHold(true);
+  assert.deepEqual([h.a.watching(), h.stopped.length], [false, 1]);
+  await h.a.watchMuted(true, { onChange: v => events.push(v) });       // room updates while minimized must not open it
+  assert.equal(h.opened.length, 1);
+  h.a.setHold(false);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual([h.a.watching(), h.opened.length], [true, 2]);
+});
+
+test('hold: a hidden tab pauses the check and showing it again resumes', async () => {
+  const h = holdBrowser();
+  await h.a.watchMuted(true, { onChange() {} });
+  h.document.hidden = true; h.listeners.visibilitychange();
+  assert.equal(h.a.watching(), false);
+  h.document.hidden = false; h.listeners.visibilitychange();
+  await new Promise(r => setImmediate(r));
+  assert.equal(h.a.watching(), true);
+});
+
+test('hold: unmuted (or the switch off) stays closed after a restore', async () => {
+  const h = holdBrowser();
+  await h.a.watchMuted(false, {});
+  h.a.setHold(true); h.a.setHold(false);
+  await new Promise(r => setImmediate(r));
+  assert.equal(h.opened.length, 0);
+});
+
+test('a stored array is not a settings object', () => {
+  const store = new Map([['ipop.call.audio.v1', '[1,2]']]);
+  const window = {};
+  vm.runInNewContext(SOURCE, { window, navigator: {}, console, setInterval, clearInterval, Float32Array,
+    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } });
+  window.ipopMeetingAudio.set({ ns: false });
+  assert.deepEqual(JSON.parse(store.get('ipop.call.audio.v1')), { sound: { ns: false, ec: true, agc: true, hint: true, quality: null } });
 });

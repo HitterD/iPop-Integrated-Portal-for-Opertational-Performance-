@@ -37,7 +37,7 @@
         <div class="ph-group">
             <div class="ph-row" data-k="hint">
                 <span class="ph-row-lead cas-ico"><i data-lucide="mic-off"></i></span>
-                <span class="ph-row-main"><span class="ph-row-title">Tell me if I talk while muted</span><span class="ph-row-sub">Checked on this phone only. Nothing is sent while you are muted.</span></span>
+                <span class="ph-row-main"><span class="ph-row-title">Tell me if I talk while muted</span><span class="ph-row-sub">Checked on this phone only. Nothing is sent while you are muted. Your browser's microphone indicator stays on while this is on.</span></span>
                 <button type="button" class="ph-sw @(s.Hint ? "on" : "")" role="switch" aria-checked="@(s.Hint ? "true" : "false")" aria-label="Tell me if I talk while muted" @onclick='() => Toggle("hint")'><i></i></button>
             </div>
         </div>
@@ -67,7 +67,7 @@
         @if (s.QualityAuto && s.Metered) { <p class="cap-foot" role="note">Standard is on to save mobile data. Pick High any time.</p> }
         <div class="cap-sec">Mic check</div>
         <div class="mx-row" data-k="hint">
-            <div class="t"><b>Tell me if I talk while muted</b><small>Checked on this computer only. Nothing is sent while you are muted.</small></div>
+            <div class="t"><b>Tell me if I talk while muted</b><small>Checked on this computer only. Nothing is sent while you are muted. Your browser's microphone indicator stays on while this is on.</small></div>
             <button type="button" class="mx-sw @(s.Hint ? "on" : "")" role="switch" aria-checked="@(s.Hint ? "true" : "false")" aria-label="Tell me if I talk while muted" @onclick='() => Toggle("hint")'></button>
         </div>
         <p class="cap-foot">Applies right away · remembered on this computer. <button type="button" class="mx-reset" @onclick="ResetAsync">Reset to defaults</button></p>

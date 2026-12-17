@@ -350,6 +350,49 @@ public class MeetingSettingsTests
         Assert.Contains("Could not switch the camera.", cut.Find(".mr-toast").TextContent);
     }
 
+    // ── the muted check follows what can be seen ─────────────────────────────────
+
+    [Fact]
+    public void The_muted_check_is_paused_while_the_meeting_is_minimized_and_released_on_restore()
+    {
+        var (ctx, rooms) = Context(false);
+        using var _c = ctx;
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier == "ipopMeetingAudio.setHold");   // visible: nothing to do
+        rooms.Minimized = true;
+        cut.InvokeAsync(() => rooms.OnRoomPeople([]));                  // any room update re-renders the overlay
+        cut.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations["ipopMeetingAudio.setHold"], i => (bool)i.Arguments[0]!));
+        rooms.Minimized = false;
+        cut.InvokeAsync(() => rooms.OnRoomPeople([]));
+        cut.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations["ipopMeetingAudio.setHold"], i => !(bool)i.Arguments[0]!));
+    }
+
+    [Fact]
+    public void Leaving_while_minimized_releases_the_hold()
+    {
+        var (ctx, _) = Context(false);
+        using var _c = ctx;
+        var cut = ctx.Render<MeetingWatchHold>(p => p.Add(x => x.Minimized, true));
+        Assert.Equal(true, Assert.Single(ctx.JSInterop.Invocations["ipopMeetingAudio.setHold"]).Arguments[0]);
+        ctx.DisposeComponentsAsync().GetAwaiter().GetResult();
+        Assert.True(SpinWait.SpinUntil(() => ctx.JSInterop.Invocations["ipopMeetingAudio.setHold"].Count == 2, 3000));
+        Assert.Equal([true, false], ctx.JSInterop.Invocations["ipopMeetingAudio.setHold"].Select(i => (bool)i.Arguments[0]!));
+    }
+
+    [Fact]
+    public void The_muted_check_switch_says_the_browser_microphone_indicator_stays_on()
+    {
+        foreach (var phone in new[] { false, true })
+        {
+            var (ctx, _) = Context(phone);
+            using var _c = ctx;
+            var cut = ctx.Render<MeetingRoomOverlay>();
+            if (phone) { cut.Find(".m-meet-top .mx-gear").Click(); cut.FindAll(".ph-seg [role=tab]")[1].Click(); }
+            else { cut.Find("#mr-settings-btn").Click(); cut.FindAll(".mx-tabs [role=tab]")[1].Click(); }
+            Assert.Contains("Nothing is sent while you are muted. Your browser's microphone indicator stays on while this is on.", cut.Find("[data-k=hint]").TextContent);
+        }
+    }
+
     private sealed class NotFound : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
