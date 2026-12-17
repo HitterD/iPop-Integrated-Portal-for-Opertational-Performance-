@@ -43,6 +43,12 @@ public record MemberSearchRow(string Nik, string Name, string? Position, string?
         : Position;
     public string AvatarColor => AvatarPalette.For(Nik);
 
+    /// How the person is addressed to the API: the user id when known (what Mail sends), else the NIK.
+    public string Key => MailRecipientKey.ToRequest(this);
+
+    /// True when both rows are the same person (user id when both have one, NIK otherwise): see MailRecipientKey.Same.
+    public bool Is(MemberSearchRow other) => MailRecipientKey.Same(this, other);
+
     /// "Department · Site" for the non-admin pickers; "Directory" when neither is known.
     public string PlacementLabel =>
         string.Join(" · ", new[] { Department, Site }.Where(x => !string.IsNullOrWhiteSpace(x))) is { Length: > 0 } s ? s : "Directory";

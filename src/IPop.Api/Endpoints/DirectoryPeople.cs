@@ -138,14 +138,17 @@ public static class DirectoryPeople
                 u.PhotoPath)).ToArrayAsync(ct);
     }
 
-    /// GET /api/photos: which people have a photo. Default (legacy, #96) = NIK and user id keys in one map;
-    /// byId = user id keys only, no NIK.
-    internal static async Task<Dictionary<string, string>> PhotoMapCore(IPopDbContext db, bool byId, CancellationToken ct)
+    /// GET /api/photos: which people have a photo. Default (legacy) = NIK keys, plus user id keys when
+    /// withIdsInLegacy (admins only: one map holding both keys with the same photo id pairs every NIK with
+    /// its user id, the map must not hand that to a normal user). byId = user id keys only, no NIK.
+    internal static async Task<Dictionary<string, string>> PhotoMapCore(IPopDbContext db, bool byId, CancellationToken ct,
+        bool withIdsInLegacy = true)
     {
         var rows = await db.Users.AsNoTracking().Where(u => u.PhotoPath != null && u.IsActive)
             .Select(u => new { u.Id, u.Nik, u.PhotoPath }).ToListAsync(ct);
         var map = byId ? [] : rows.ToDictionary(u => u.Nik, u => u.PhotoPath!);
-        foreach (var u in rows) map[u.Id.ToString()] = u.PhotoPath!;
+        if (byId || withIdsInLegacy)
+            foreach (var u in rows) map[u.Id.ToString()] = u.PhotoPath!;
         return map;
     }
 }

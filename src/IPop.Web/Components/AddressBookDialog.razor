@@ -138,7 +138,7 @@
             {
                 <div class="ab-filters">
                     <label class="ab-search"><i data-lucide="search"></i>
-                        <input type="search" placeholder="Search by name or NIK" aria-label="Search by name or NIK" @bind="query" @bind:event="oninput" @bind:after="OnQueryChanged" @ref="searchRef" />
+                        <input type="search" placeholder="@SearchHint" aria-label="@SearchHint" @bind="query" @bind:event="oninput" @bind:after="OnQueryChanged" @ref="searchRef" />
                     </label>
                     @MultiSelect("dept", "Department", "All departments", departments.Select(d => (d.Code, d.Name)).ToList(), deptCodes)
                     @MultiSelect("site", "Site", "All sites", sites.Select(s => (s.Code, s.Name)).ToList(), siteCodes)
@@ -162,7 +162,7 @@
                     @if (picked.Count > 0) { <button type="button" class="ab-link muted" @onclick="ClearPicked">Clear selection</button> }
                     @if (!loading && rows.Count > 0)
                     {
-                        var addable = rows.Count(r => !Has(r) && !picked.ContainsKey(r.Nik));
+                        var addable = rows.Count(r => !Has(r) && !picked.ContainsKey(r.Key));
                         <button type="button" class="ab-link ab-all" disabled="@(addable == 0)" @onclick="SelectAllAsync">Select all (@addable)</button>
                     }
                 </div>
@@ -172,10 +172,10 @@
                         <p class="ab-empty">No one matches.</p>
                     }
                     <Virtualize Items="rows" ItemSize="48" Context="r">
-                        @{ var already = Has(r); var on = already || picked.ContainsKey(r.Nik); }
+                        @{ var already = Has(r); var on = already || picked.ContainsKey(r.Key); }
                         <label class="ab-row @(already ? "already" : "")" role="option" aria-selected="@(on ? "true" : "false")">
                             <input type="checkbox" checked="@on" disabled="@already" @onchange="() => Toggle(r)" />
-                            <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="30" Decorative="true" />
+                            <PersonAvatar UserId="@r.UserId" Nik="@r.Nik" Name="@r.Name" Size="30" Decorative="true" />
                             <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.PlacementLabel)</small></span>
                         </label>
                     </Virtualize>
@@ -230,7 +230,7 @@
                     }
                     @foreach (var p in picked.Values.Reverse().Take(ChipCap))
                     {
-                        <span class="ab-chip">@p.Name<button type="button" aria-label="Remove @p.Name" title="Remove" @onclick="() => picked.Remove(p.Nik)"><i data-lucide="x"></i></button></span>
+                        <span class="ab-chip">@p.Name<button type="button" aria-label="Remove @p.Name" title="Remove" @onclick="() => picked.Remove(p.Key)"><i data-lucide="x"></i></button></span>
                     }
                     @if (picked.Count > ChipCap) { <span class="ab-chip more">+@(picked.Count - ChipCap) more</span> }
                 </div>
@@ -272,6 +272,9 @@
     private HashSet<string> existing = new(StringComparer.OrdinalIgnoreCase);
     /// Already chosen by the caller: its list may name people by NIK (Calendar) or by user id (Mail).
     private bool Has(MemberSearchRow r) => existing.Contains(r.Nik) || (r.UserId is { } id && existing.Contains(id.ToString()));
+
+    /// A normal user matches on name only (the NIK is admin-only), so the hint must not offer a NIK search.
+    private string SearchHint => Auth.IsAdmin ? "Search by name or NIK" : "Search by name";
     private HashSet<Guid> existingGroups = [];
     // Insertion order = the order chips are added in.
     private readonly Dictionary<string, MemberSearchRow> picked = new(StringComparer.OrdinalIgnoreCase);
@@ -456,16 +459,16 @@
 
     private void Toggle(MemberSearchRow r)
     {
-        if (picked.Remove(r.Nik)) return;
+        if (picked.Remove(r.Key)) return;
         if (maxPeople is { } max && picked.Count >= max) { Toasts.Show($"Select up to {max} colleagues.", ToastKind.Warning); return; }
-        picked[r.Nik] = r;
+        picked[r.Key] = r;
     }
 
     private void ClearPicked() => picked.Clear();
 
     private async Task SelectAllAsync()
     {
-        var add = rows.Where(r => !Has(r) && !picked.ContainsKey(r.Nik)).ToList();
+        var add = rows.Where(r => !Has(r) && !picked.ContainsKey(r.Key)).ToList();
         if (maxPeople is { } max) add = add.Take(Math.Max(0, max - picked.Count)).ToList();
         if (add.Count > 20)
         {
@@ -473,7 +476,7 @@
             if (!await Confirm.AskAsync($"Add {add.Count:N0} people?", $"Everyone in {scope} will be selected. You can still untick people afterwards.", $"Select {add.Count:N0}", danger: false))
                 return;
         }
-        foreach (var r in add) picked.TryAdd(r.Nik, r);
+        foreach (var r in add) picked.TryAdd(r.Key, r);
     }
 
     // ── Groups tab ──
@@ -535,7 +538,10 @@
         if (detail is null) { Toasts.Show("That group no longer exists.", ToastKind.Error); await LoadGroupsAsync(); return; }
         picked.Clear();
         foreach (var m in detail.Members.Where(m => m.IsActive))
-            picked[m.Nik] = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
+        {
+            var row = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
+            picked[row.Key] = row;
+        }
         editingGroup = g;
         groupName = g.Name;
         tab = "people";

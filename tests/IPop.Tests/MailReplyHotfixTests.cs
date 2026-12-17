@@ -17,10 +17,10 @@ public class MailReplyHotfixTests
 {
     private const string Me = "ME01";
 
-    private static WebMail.MailRecipient R(string nik, string name, string type) => new(Guid.NewGuid(), name, nik, $"{nik}@x.co", type);
+    private static WebMail.MailRecipient R(string nik, string name, string type) => new(MailIds.Of(nik), name, nik, $"{nik}@x.co", type);
 
     private static MailDetail Mail(string senderNik, string senderName, params WebMail.MailRecipient[] recipients) => new(
-        Guid.NewGuid(), Guid.NewGuid(), senderName, senderNik, "Budget", "<p>body</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(senderNik), senderName, senderNik, "Budget", "<p>body</p>", true, null,
         DateTime.UtcNow, null, null, 0, false, true, "inbox", null, null,
         recipients, [], []);
 
@@ -42,7 +42,7 @@ public class MailReplyHotfixTests
     public void Reply_to_someone_elses_mail_goes_to_the_sender()
     {
         var d = Mail("S1", "Sender", R(Me, "Me", "to"), R("C1", "Cici", "cc"));
-        var p = MailAddressing.ForReply(d, Me, all: false);
+        var p = MailAddressing.ForReply(d, MailIds.Of(Me), all: false);
         Assert.Equal(["S1"], Niks(p.To));
         Assert.Empty(p.Cc);
         Assert.Null(p.Notice);
@@ -52,11 +52,11 @@ public class MailReplyHotfixTests
     public void Reply_to_my_own_sent_mail_goes_to_its_recipients_not_to_me()
     {
         var d = Mail(Me, "Me", R("T1", "Tono", "to"), R("T2", "Tini", "to"), R("C1", "Cici", "cc"), R("B1", "Hidden", "bcc"), R(Me, "Me", "from"));
-        var p = MailAddressing.ForReply(d, Me, all: false);
+        var p = MailAddressing.ForReply(d, MailIds.Of(Me), all: false);
         Assert.Equal(["T1", "T2"], Niks(p.To));
         Assert.Empty(p.Cc);
 
-        var all = MailAddressing.ForReply(d, Me, all: true);
+        var all = MailAddressing.ForReply(d, MailIds.Of(Me), all: true);
         Assert.Equal(["T1", "T2"], Niks(all.To));
         Assert.Equal(["C1"], Niks(all.Cc));   // never the Bcc, never me
     }
@@ -65,7 +65,7 @@ public class MailReplyHotfixTests
     public void Reply_to_my_own_mail_sent_only_as_cc_uses_the_cc_people()
     {
         var d = Mail(Me, "Me", R("C1", "Cici", "cc"));
-        Assert.Equal(["C1"], Niks(MailAddressing.ForReply(d, Me, all: false).To));
+        Assert.Equal(["C1"], Niks(MailAddressing.ForReply(d, MailIds.Of(Me), all: false).To));
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class MailReplyHotfixTests
     {
         var d = Mail("S1", "Sender", R(Me, "Me", "to"), R("T2", "Tini", "to"), R("S1", "Sender", "to"),
             R("C1", "Cici", "cc"), R(me(), "Me", "cc"), R("T2", "Tini", "cc"), R("B1", "Hidden", "bcc"));
-        var p = MailAddressing.ForReply(d, Me, all: true);
+        var p = MailAddressing.ForReply(d, MailIds.Of(Me), all: true);
         // Reply all: the sender is the To; everyone else on the mail is Cc (my own address, in any case, is left out).
         Assert.Equal(["S1"], Niks(p.To));
         Assert.Equal(["T2", "C1"], Niks(p.Cc));
@@ -85,7 +85,7 @@ public class MailReplyHotfixTests
     {
         var inactive = Mail("EPOP-ABC", "Payroll Staff", R(Me, "Me", "to")) with { SenderIsActive = false };
 
-        var p = MailAddressing.ForReply(inactive, Me, all: false);
+        var p = MailAddressing.ForReply(inactive, MailIds.Of(Me), all: false);
         Assert.Empty(p.To);
         Assert.NotNull(p.Notice);
         Assert.Contains("Payroll Staff", p.Notice);
@@ -97,18 +97,18 @@ public class MailReplyHotfixTests
     {
         var root = Mail(Me, "Me", R("T1", "Tono", "to"));
         var older = root with { Subject = "Re: Budget" };
-        var req = MailAddressing.QuickReply(older, "  ok\nthanks ", Me);
+        var req = MailAddressing.QuickReply(older, "  ok\nthanks ", MailIds.Of(Me));
         Assert.Equal(older.Id, req.InReplyToId);
         Assert.Equal(older.Id, req.ThreadRootId);           // a root is its own thread key
-        Assert.Equal(["T1"], req.To);                       // own mail → its recipients, not me
+        Assert.Equal([MailIds.Key("T1")], req.To);                       // own mail → its recipients, not me
         Assert.Equal("Re: Budget", req.Subject);            // no "Re: Re:"
         Assert.StartsWith("<p>ok<br/>thanks</p>", req.Body);
         Assert.Contains("mail-quote", req.Body);
 
         var reply = Mail("S1", "Sender", R(Me, "Me", "to")) with { ThreadRootId = root.Id };
-        var r2 = MailAddressing.QuickReply(reply, "x", Me);
+        var r2 = MailAddressing.QuickReply(reply, "x", MailIds.Of(Me));
         Assert.Equal(root.Id, r2.ThreadRootId);
-        Assert.Equal(["S1"], r2.To);
+        Assert.Equal([MailIds.Key("S1")], r2.To);
         Assert.Equal("Re: Budget", r2.Subject);
     }
 
@@ -181,7 +181,7 @@ public class MailReplyHotfixTests
         MailReplyStart? sent = null;
         var cut = ctx.Render<MailThreadStack>(p => p
             .Add(c => c.Detail, reply)
-            .Add(c => c.MyNik, Me)
+            .Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.OnForward, d => forwarded = d)
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
 
@@ -206,9 +206,9 @@ public class MailReplyHotfixTests
         cut.WaitForAssertion(() => Assert.Equal(root.Id, sent?.Target.Id));
         Assert.True(sent!.All);
         // My own sent message: Reply all goes to its recipients (To Tono, Cc Cici), never to me.
-        var req = MailAddressing.QuickReply(sent.Target, sent.Text, Me, sent.All);
-        Assert.Equal(["T1"], req.To);
-        Assert.Equal(["C1"], req.Cc);
+        var req = MailAddressing.QuickReply(sent.Target, sent.Text, MailIds.Of(Me), sent.All);
+        Assert.Equal([MailIds.Key("T1")], req.To);
+        Assert.Equal([MailIds.Key("C1")], req.Cc);
 
         AngleSharp.Dom.IElement Item(Guid id, string label) =>
             cut.FindAll($".thr-msg[data-thr-id=\"{id}\"] [role=menuitem]").Single(b => b.TextContent.Trim() == label);
@@ -219,13 +219,13 @@ public class MailReplyHotfixTests
     {
         var mass = Mail("S1", "Sender", R(Me, "Me", "to")) with { CanReplyAll = false };
         var solo = Mail("S1", "Sender", R(Me, "Me", "to"));
-        Assert.False(MailAddressing.ReplyAllReachesMore(mass, Me));
-        Assert.False(MailAddressing.ReplyAllReachesMore(solo, Me));
+        Assert.False(MailAddressing.ReplyAllReachesMore(mass, MailIds.Of(Me)));
+        Assert.False(MailAddressing.ReplyAllReachesMore(solo, MailIds.Of(Me)));
         var group = Mail("S1", "Sender", R(Me, "Me", "to"), R("C1", "Cici", "cc"));
-        Assert.True(MailAddressing.ReplyAllReachesMore(group, Me));
+        Assert.True(MailAddressing.ReplyAllReachesMore(group, MailIds.Of(Me)));
 
         using var ctx = Ctx(_ => null);
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, solo).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, solo).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
         cut.Find("button[aria-label=\"More actions for this message\"]").Click();
         var labels = cut.FindAll("[role=menuitem]").Select(b => b.TextContent.Trim()).ToList();

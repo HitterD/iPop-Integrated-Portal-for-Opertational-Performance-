@@ -4,23 +4,27 @@
 (function () {
   const { esc } = window.app;
 
-  // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply).
+  // Same rules as the web (IPop.Web/Services/MailAddressing.ForReply). People are addressed by user id: the server hides every NIK
+  // but the reader's own from a normal user, so only the own row is told apart by NIK. A server that sends no ids still gets the NIK.
   function replyPlan(d, all, nik) {
-    const me = (nik || '').toLowerCase(), isMe = n => (n || '').toLowerCase() === me;
-    const seen = new Set([me]), to = [], cc = [];
-    const of = t => (d.recipients || []).filter(r => r.recipientType === t && !isMe(r.nik));
+    const me = (nik || '').toLowerCase(), lc = v => (v || '').toLowerCase();
+    const isMe = p => !!me && lc(p.nik) === me, key = p => p.userId || p.nik;
+    const seen = new Set(), to = [], cc = [];
+    const add = (list, p) => { const k = lc(key(p)); if (k && !seen.has(k)) { seen.add(k); list.push(key(p)); } };
+    const sender = { nik: d.senderNik, userId: d.senderId };
+    const of = t => (d.recipients || []).filter(r => r.recipientType === t && !isMe(r));
     let notice = null;
-    if (isMe(d.senderNik)) {
+    if (isMe(sender)) {
       const toP = of('to'), primary = toP.length ? toP : of('cc');
-      primary.forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
-      if (all && toP.length) of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
+      primary.forEach(r => add(to, r));
+      if (all && toP.length) of('cc').forEach(r => add(cc, r));
       return { to, cc, count: to.length + cc.length, notice: to.length ? null : 'This mail has no other recipients to reply to.' };
     }
-    if (d.senderIsActive) { seen.add((d.senderNik || '').toLowerCase()); to.push(d.senderNik); }
-    else notice = `${d.senderName} doesn't have an active iPop account, so a reply can't reach them. Reply in iPop and add who should get it.`;
+    if (d.senderIsActive) add(to, sender);
+    else { add([], sender); notice = `${d.senderName} doesn't have an active iPop account, so a reply can't reach them. Reply in iPop and add who should get it.`; }
     if (all && d.canReplyAll) {
-      of('to').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); to.push(r.nik); } });
-      of('cc').forEach(r => { if (!seen.has(r.nik.toLowerCase())) { seen.add(r.nik.toLowerCase()); cc.push(r.nik); } });
+      of('to').forEach(r => add(to, r));
+      of('cc').forEach(r => add(cc, r));
     }
     return { to, cc, count: to.length + cc.length, notice };
   }

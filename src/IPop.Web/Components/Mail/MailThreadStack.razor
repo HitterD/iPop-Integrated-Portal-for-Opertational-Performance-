@@ -44,10 +44,10 @@
             {
                 <div class="thr-sndr thr-head @(isNewest ? "" : "thr-fold")" role="@(isNewest ? null : "button")" tabindex="@(isNewest ? null : "0")"
                      title="@(isNewest ? null : "Collapse")" @onclick="() => HeadClick(m.Id, isNewest)" @onkeydown="e => OnHeadKey(e, m.Id, isNewest)">
-                    <PersonAvatar Nik="@m.SenderNik" Name="@Title(m.SenderName)" Size="32" Class="thr-av" Viewable="true" />
+                    <PersonAvatar UserId="@m.SenderId" Name="@Title(m.SenderName)" Size="32" Class="thr-av" Viewable="true" />
                     <div class="thr-who">
                         <div class="thr-nl">
-                            <span class="thr-name" tabindex="0">@(IsMe(m.SenderNik) ? "You" : Title(m.SenderName))</span>
+                            <span class="thr-name" tabindex="0">@(IsMe(m.SenderId) ? "You" : Title(m.SenderName))</span>
                             @if (body is not null && MailRecipientLine.SenderEmail(body) is { } email)
                             {
                                 <span class="thr-em">@email</span>
@@ -66,7 +66,7 @@
                         {
                             <div class="thr-rl" @onclick:stopPropagation>
                                 <span class="thr-rcp">
-                                    @{ var parts = MailRecipientLine.Compact(body, MyNik); }
+                                    @{ var parts = MailRecipientLine.Compact(body, MyId); }
                                     @for (var p = 0; p < parts.Count; p++)
                                     {
                                         var part = parts[p];
@@ -74,7 +74,7 @@
                                         <span class="thr-part">@part.Label @part.Names</span>
                                         if (part.More > 0)
                                         {
-                                            <MailRecipientsHeader Detail="body" MyNik="@MyNik" MoreCount="part.More" />
+                                            <MailRecipientsHeader Detail="body" MyId="@MyId" MoreCount="part.More" />
                                         }
                                     }
                                 </span>
@@ -97,11 +97,11 @@
                 </div>
                 @if (body is not null && details.Contains(m.Id))
                 {
-                    <div class="thr-dtl"><MailDetailsTable Mail="body" MyNik="@MyNik" /></div>
+                    <div class="thr-dtl"><MailDetailsTable Mail="body" MyId="@MyId" /></div>
                 }
                 @* data-mail-seen: js/mail-seen.js records the read receipt once this shown body stayed on screen,
                    tab visible + focused, for 2 s. Only someone else's delivered message, once its body is loaded. *@
-                <div class="thr-body" data-mail-seen="@(body is not null && MailSeen.Applies(body, MyNik) ? m.Id.ToString() : null)">
+                <div class="thr-body" data-mail-seen="@(body is not null && MailSeen.Applies(body, MyId) ? m.Id.ToString() : null)">
                     @if (body is null)
                     {
                         <div class="thr-loading"><span class="skeleton"></span><span class="skeleton"></span></div>
@@ -117,8 +117,8 @@
             {
                 <div class="thr-head thr-row" role="button" tabindex="0" title="Show this message"
                      @onclick="() => Toggle(m.Id)" @onkeydown="e => OnHeadKey(e, m.Id, false)">
-                    <PersonAvatar Nik="@m.SenderNik" Name="@Title(m.SenderName)" Size="26" Class="thr-av" Decorative="true" />
-                    <span class="thr-who"><span class="thr-name">@(IsMe(m.SenderNik) ? "You" : Title(m.SenderName))</span><span class="thr-snip">@m.Snippet</span></span>
+                    <PersonAvatar UserId="@m.SenderId" Name="@Title(m.SenderName)" Size="26" Class="thr-av" Decorative="true" />
+                    <span class="thr-who"><span class="thr-name">@(IsMe(m.SenderId) ? "You" : Title(m.SenderName))</span><span class="thr-snip">@m.Snippet</span></span>
                     <span class="thr-when">
                         @if (ShowsReceipts(m)) { <MailReceiptTick MailId="m.Id" /> }
                         @if (m.HasAttachment) { <i data-lucide="paperclip" class="thr-clip" title="Has attachment"></i> }
@@ -136,7 +136,7 @@
 
         if (isNewest && CanReply)
         {
-            <MailQuickReply @ref="quick" @key="@("quick-reply")" Newest="Newest" Detail="Detail" MyNik="@MyNik" Send="QuickSend" OnOpenFull="OnOpenFull" OnModeChanged="OnQuickMode" />
+            <MailQuickReply @ref="quick" @key="@("quick-reply")" Newest="Newest" Detail="Detail" MyId="@MyId" Send="QuickSend" OnOpenFull="OnOpenFull" OnModeChanged="OnQuickMode" />
         }
     }
 
@@ -154,7 +154,7 @@
     [Parameter, EditorRequired] public MailDetail Detail { get; set; } = default!;
 
     /// The reader's NIK (never displayed): decides who a reply to one's own message goes to.
-    [Parameter] public string? MyNik { get; set; }
+    [Parameter] public Guid? MyId { get; set; }
     /// The opened mail is from the EPop archive (its thread items are too).
     [Parameter] public bool FromEpop { get; set; }
     /// Drafts and scheduled mail have nothing to reply to yet.
@@ -251,7 +251,7 @@
                 if (!await FetchNextPageAsync(openedId)) return;
             }
             // The pane follows the selected message: replies newer than it are not shown (after the reader's own reply: only his).
-            (stack, hidden) = MailThreadWindow.From(stack, openedId, keepMine: expandLatest, MyNik);
+            (stack, hidden) = MailThreadWindow.From(stack, openedId, keepMine: expandLatest, MyId);
         }
         totalCount = Math.Max(totalCount, stack.Count + hidden);
 
@@ -345,7 +345,7 @@
         <span class="thr-acts2" @onclick:stopPropagation>
             @if (CanReply)
             {
-                <button type="button" class="thr-ib" title="Reply to @(IsMe(m.SenderNik) ? "this message" : Title(m.SenderName))" aria-label="Reply to this message"
+                <button type="button" class="thr-ib" title="Reply to @(IsMe(m.SenderId) ? "this message" : Title(m.SenderName))" aria-label="Reply to this message"
                         @onclick="() => ReplyIcon(m.Id)"><i data-lucide="reply"></i></button>
             }
             <button type="button" class="thr-ib @(menuFor == m.Id ? "on" : "")" title="More" aria-label="More actions for this message" aria-haspopup="menu"
@@ -366,7 +366,7 @@
                 @if (CanReply)
                 {
                     <button type="button" class="thr-mi" role="menuitem" @onclick="() => MenuQuick(body, false)"><i data-lucide="reply"></i>Reply</button>
-                    @if (MailAddressing.ReplyAllReachesMore(body, MyNik))
+                    @if (MailAddressing.ReplyAllReachesMore(body, MyId))
                     {
                         <button type="button" class="thr-mi" role="menuitem" @onclick="() => MenuQuick(body, true)"><i data-lucide="reply-all"></i>Reply all</button>
                     }
@@ -480,7 +480,7 @@
 
     // ───────── helpers ─────────
 
-    private bool IsMe(string? nik) => nik is not null && MyNik is not null && nik.Equals(MyNik, StringComparison.OrdinalIgnoreCase);
+    private bool IsMe(Guid id) => MyId is not null && id == MyId;
     private static string Title(string? name) => MailReceiptView.TitleCase(name);
 
     /// Receipts exist for delivered mail only (not drafts / scheduled-not-sent).

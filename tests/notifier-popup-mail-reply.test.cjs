@@ -67,6 +67,17 @@ async function setup(sendAnswer) {
   assert.deepEqual([...sent.cc], ["0004"]);
   assert.deepEqual([...sent.attachmentIds], ["att-1"]);
 
+  // The server stops sending other people's NIK to a normal user (Mail:HideNik): the reply goes by user id, my own NIK still marks me.
+  Object.assign(mail, { senderId: "id-2", senderNik: "", recipients: [
+    { userId: "id-1", nik: "0001", name: "Me", recipientType: "to" }, { userId: "id-3", nik: "", name: "Rina", recipientType: "to" },
+    { userId: "id-4", nik: "", name: "Agus", recipientType: "cc" }, { userId: "id-1", nik: "0001", name: "Me", recipientType: "cc" }] });
+  ({ view, calls } = await setup({ ok: true, status: 200, json: { success: true } }));
+  view.replyAll = true;
+  assert.equal(await view.send("<p>Semua</p>", []), null);
+  sent = calls.find(c => c.path === "api/mail/send").body;
+  assert.deepEqual([...sent.to], ["id-2", "id-3"]);
+  assert.deepEqual([...sent.cc], ["id-4"]);
+
   // A refused send returns the server's reason (shown under the reply box), nothing is marked read.
   ({ view, calls } = await setup({ ok: false, status: 400, json: { message: "Recipient not found" } }));
   assert.equal(await view.send("<p>x</p>", []), "Recipient not found");

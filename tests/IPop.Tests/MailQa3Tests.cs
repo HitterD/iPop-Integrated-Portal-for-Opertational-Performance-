@@ -17,10 +17,10 @@ public class MailQa3Tests
 {
     private const string Me = "ME01";
 
-    private static WebMail.MailRecipient R(string nik, string name, string type) => new(Guid.NewGuid(), name, nik, $"{nik}@x.co", type);
+    private static WebMail.MailRecipient R(string nik, string name, string type) => new(MailIds.Of(nik), name, nik, $"{nik}@x.co", type);
 
     private static MailDetail Detail(string sender, params WebMail.MailRecipient[] r) => new(
-        Guid.NewGuid(), Guid.NewGuid(), sender, sender, "Re: CA Online", "<p>x</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(sender), sender, sender, "Re: CA Online", "<p>x</p>", true, null,
         DateTime.UtcNow, null, null, 0, false, true, "inbox", null, null, r, [], []);
 
     private static RecipientGroupCount G(string name, int count = 1) => new("to", "epop", Guid.Empty, name, count);
@@ -83,7 +83,7 @@ public class MailQa3Tests
     public void Epop_to_line_shows_you_then_whole_readable_chips_then_more()
     {
         using var ctx = Ctx();
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, Epop()).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, Epop()).Add(c => c.MyId, MailIds.Of(Me)));
         var to = cut.Find(".mrh-line[data-field=to]");
         var shown = to.QuerySelectorAll(":scope > .mrh-it").Select(e => e.TextContent.Trim().TrimEnd(',')).ToList();
         // Before the browser measures: you + the first two groups, the rest behind +N.
@@ -97,7 +97,7 @@ public class MailQa3Tests
     public void Measured_fit_from_the_browser_sets_how_many_whole_items_show()
     {
         using var ctx = Ctx();
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, Epop()).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, Epop()).Add(c => c.MyId, MailIds.Of(Me)));
         // The measuring row carries every item so the browser can size them; it is hidden from people and AT.
         var measure = cut.Find(".mrh-line[data-field=to] .mrh-msr");
         Assert.Equal("true", measure.GetAttribute("aria-hidden"));
@@ -137,19 +137,19 @@ public class MailQa3Tests
     [Fact]
     public void Thread_to_line_reads_you_and_title_case_groups_with_a_count_that_never_truncates()
     {
-        var line = MailRecipientLine.ThreadTo(Epop(), Me);
+        var line = MailRecipientLine.ThreadTo(Epop(), MailIds.Of(Me));
         Assert.Equal("you, SJA Jakarta", line.Names);
         Assert.Equal(4, line.More);
         Assert.Equal("you", line.Narrow);        // a phone row: one whole item, then the count
         Assert.Equal(5, line.NarrowMore);
 
         var plain = Detail("S1", R("T1", "Tono", "to"), R("C1", "Cici", "cc"));
-        var p = MailRecipientLine.ThreadTo(plain, Me);
+        var p = MailRecipientLine.ThreadTo(plain, MailIds.Of(Me));
         Assert.Equal("Tono, Cici", p.Names);
         Assert.Equal(0, p.More);
 
         var hidden = Detail("S1") with { HideRecipients = true, RecipientTotal = 30 };
-        Assert.Equal("undisclosed recipients", MailRecipientLine.ThreadTo(hidden, Me).Names);
+        Assert.Equal("undisclosed recipients", MailRecipientLine.ThreadTo(hidden, MailIds.Of(Me)).Names);
     }
 
     [Fact]

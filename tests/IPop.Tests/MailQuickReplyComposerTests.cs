@@ -16,10 +16,10 @@ public sealed class MailQuickReplyComposerTests
 {
     private const string Me = "ME01";
 
-    private static WebMail.MailRecipient R(string nik, string name, string type) => new(Guid.NewGuid(), name, nik, $"{nik}@x.co", type);
+    private static WebMail.MailRecipient R(string nik, string name, string type) => new(MailIds.Of(nik), name, nik, $"{nik}@x.co", type);
 
     private static MailDetail Mail(params WebMail.MailRecipient[] r) => new(
-        Guid.NewGuid(), Guid.NewGuid(), "Sender", "S1", "Budget", "<p>body</p>", true, null,
+        Guid.NewGuid(), MailIds.Of("S1"), "Sender", "S1", "Budget", "<p>body</p>", true, null,
         DateTime.UtcNow, null, null, 0, false, true, "inbox", null, null, r, [], []);
 
     private sealed class FakeApi : HttpMessageHandler
@@ -45,7 +45,7 @@ public sealed class MailQuickReplyComposerTests
 
     private static IRenderedComponent<MailQuickReply> Open(BunitContext ctx, MailDetail d, Func<MailReplyStart, Task<bool>>? send = null)
     {
-        var cut = ctx.Render<MailQuickReply>(p => p.Add(c => c.Newest, d).Add(c => c.Detail, d).Add(c => c.MyNik, Me).Add(c => c.Send, send));
+        var cut = ctx.Render<MailQuickReply>(p => p.Add(c => c.Newest, d).Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)).Add(c => c.Send, send));
         cut.Find("button.mqr-in").Click();
         cut.WaitForElement("#mail-quick-reply");
         return cut;
@@ -110,7 +110,7 @@ public sealed class MailQuickReplyComposerTests
         Assert.Equal(["S1"], sent.To!.Select(r => r.Nik));
         Assert.Equal(["C1"], sent.Cc!.Select(r => r.Nik));
         var req = MailAddressing.QuickReply(sent.Target, sent.Text, sent.To!, sent.Cc!, sent.Bcc!, null);
-        Assert.Equal(["C1"], req.Cc);
+        Assert.Equal([MailIds.Key("C1")], req.Cc);
     }
 
     [Fact]
@@ -131,11 +131,11 @@ public sealed class MailQuickReplyComposerTests
     public void Reply_all_reaches_more_for_a_group_or_unlisted_people_but_not_for_mass_mail()
     {
         var one = Mail(R(Me, "Me", "to"));
-        Assert.False(MailAddressing.ReplyAllReachesMore(one, Me));
+        Assert.False(MailAddressing.ReplyAllReachesMore(one, MailIds.Of(Me)));
         var group = one with { RecipientGroups = [new RecipientGroupCount("to", "shared", Guid.NewGuid(), "ICT", 12)] };
-        Assert.True(MailAddressing.ReplyAllReachesMore(group, Me));
-        Assert.True(MailAddressing.ReplyAllReachesMore(one with { RecipientTotal = 80 }, Me));
-        Assert.False(MailAddressing.ReplyAllReachesMore(group with { CanReplyAll = false }, Me));
+        Assert.True(MailAddressing.ReplyAllReachesMore(group, MailIds.Of(Me)));
+        Assert.True(MailAddressing.ReplyAllReachesMore(one with { RecipientTotal = 80 }, MailIds.Of(Me)));
+        Assert.False(MailAddressing.ReplyAllReachesMore(group with { CanReplyAll = false }, MailIds.Of(Me)));
     }
 
     [Fact]

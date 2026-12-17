@@ -65,11 +65,13 @@ public static class ProfileEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
-        // Which people have a photo. Default (legacy): nik → photo id AND user id (Guid, "D" format) → photo id in one map,
-        // so NIK-keyed clients and user-id clients (Mail, #96) both find avatars. With ?by=id (item 230): user id → photo id
-        // only, no NIK. The client caches it and renders avatars from it, so no list DTO has to carry photo fields.
-        app.MapGet("/api/photos", async (string? by, IPopDbContext db, CancellationToken ct) =>
-            await DirectoryPeople.PhotoMapCore(db, string.Equals(by, "id", StringComparison.OrdinalIgnoreCase), ct))
+        // Which people have a photo. Default (legacy): nik → photo id for NIK-keyed clients (an admin also gets the user id keys).
+        // With ?by=id: user id → photo id only, no NIK, for everyone. A normal user never gets one map with both keys:
+        // the shared photo id would pair every NIK with its user id. The client caches it and renders avatars from it,
+        // so no list DTO has to carry photo fields.
+        app.MapGet("/api/photos", async (string? by, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            await DirectoryPeople.PhotoMapCore(db, string.Equals(by, "id", StringComparison.OrdinalIgnoreCase), ct,
+                withIdsInLegacy: http.User.IsInRole("Admin")))
             .RequireAuthorization();
 
         // Anonymous on purpose: <img> cannot send a bearer token. The id is a random GUID that

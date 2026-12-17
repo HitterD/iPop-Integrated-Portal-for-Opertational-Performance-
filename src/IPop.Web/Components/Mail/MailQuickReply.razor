@@ -76,7 +76,7 @@
     [Parameter, EditorRequired] public MailDetail Newest { get; set; } = default!;
     /// The mail that was opened from the list; its conversation owns the draft.
     [Parameter, EditorRequired] public MailDetail Detail { get; set; } = default!;
-    [Parameter] public string? MyNik { get; set; }
+    [Parameter] public Guid? MyId { get; set; }
     /// Sends it; true when it went out (the box then clears and collapses).
     [Parameter] public Func<MailReplyStart, Task<bool>>? Send { get; set; }
     /// "Open full editor": the composer takes over with the text, the recipients and the files.
@@ -98,8 +98,8 @@
             <div class="mqr-chips">
                 @foreach (var r in rows)
                 {
-                    <span class="mqr-pc @(fresh.Contains(r.Nik) ? "new" : "")">
-                        <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="20" Decorative="true" />
+                    <span class="mqr-pc @(fresh.Contains(r.Key) ? "new" : "")">
+                        <PersonAvatar UserId="@r.UserId" Nik="@r.Nik" Name="@r.Name" Size="20" Decorative="true" />
                         <span>@MailReceiptView.TitleCase(r.Name)</span>
                         <button type="button" title="Remove" aria-label="@($"Remove {r.Name}")" @onclick="() => RemoveRecipient(label, r)"><i data-lucide="x"></i></button>
                     </span>

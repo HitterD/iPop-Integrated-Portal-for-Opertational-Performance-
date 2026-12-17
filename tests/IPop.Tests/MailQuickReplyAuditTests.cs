@@ -17,9 +17,9 @@ public sealed class MailQuickReplyAuditTests
     private const string Me = "ME01";
 
     private static MailDetail Mail(string senderNik = "S1", Guid? root = null) => new(
-        Guid.NewGuid(), Guid.NewGuid(), "Sender", senderNik, "Budget", "<p>body</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(senderNik), "Sender", senderNik, "Budget", "<p>body</p>", true, null,
         DateTime.UtcNow, null, root, 0, false, true, "inbox", null, null,
-        [new WebMail.MailRecipient(Guid.NewGuid(), "Me", Me, "me@x.co", "to")], [], []);
+        [new WebMail.MailRecipient(MailIds.Of(Me), "Me", Me, "me@x.co", "to")], [], []);
 
     private static MailSummary Sum(MailDetail d) => new(d.Id, d.SenderId, d.SenderName, d.SenderNik, d.Subject, "snip", d.SentAt,
         true, false, false, d.ThreadCount, d.ThreadRootId is null, d.ThreadRootId);
@@ -63,7 +63,7 @@ public sealed class MailQuickReplyAuditTests
         var d = Mail();
         using (var ctx = await CtxAsync(_ => null))
         {
-            var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+            var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
             cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
             cut.Find("button.mqr-in").Click();
             cut.Find("textarea#mail-quick-reply-text").Input("halo dulu");
@@ -75,7 +75,7 @@ public sealed class MailQuickReplyAuditTests
         }
 
         using var again = await CtxAsync(_ => null, savedDraft: "halo dulu");
-        var cut2 = again.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut2 = again.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         cut2.WaitForAssertion(() => Assert.Single(cut2.FindAll("span.mqr-draft")));
         cut2.Find("button.mqr-in").Click();
         Assert.Equal("halo dulu", cut2.Find("textarea#mail-quick-reply-text").GetAttribute("value"));
@@ -86,7 +86,7 @@ public sealed class MailQuickReplyAuditTests
     {
         var d = Mail();
         using var ctx = await CtxAsync(_ => null);
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
         cut.Find("button.mqr-in").Click();
         var box = cut.Find("textarea#mail-quick-reply-text");
@@ -100,7 +100,7 @@ public sealed class MailQuickReplyAuditTests
     {
         var d = Mail();
         using var ctx = await CtxAsync(_ => null);
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me)
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, _ => Task.FromResult(true)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
         cut.Find("button.mqr-in").Click();
@@ -112,7 +112,7 @@ public sealed class MailQuickReplyAuditTests
     [Fact]
     public void Quick_reply_without_text_still_builds_a_valid_mail_with_the_quote()
     {
-        var req = MailAddressing.QuickReply(Mail(), "   ", Me, false, [Guid.NewGuid()]);
+        var req = MailAddressing.QuickReply(Mail(), "   ", MailIds.Of(Me), false, [Guid.NewGuid()]);
         Assert.StartsWith("<p><br/></p>", req.Body);
         Assert.Contains("mail-quote", req.Body);
         Assert.Single(req.AttachmentIds!);
@@ -128,7 +128,7 @@ public sealed class MailQuickReplyAuditTests
             : url == $"/api/mail/{newest.Id}" ? newest
             : url == $"/api/mail/{root.Id}" ? root : null);
         MailReplyStart? sent = null;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, root).Add(c => c.MyNik, Me)
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, root).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".thr-msg.newest.open .mrd-body")));
         Assert.Single(cut.FindAll(".thr-msg"));   // the newer reply is not shown

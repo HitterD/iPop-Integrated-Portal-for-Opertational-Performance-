@@ -274,10 +274,10 @@ public class MailReceiptsUiTests
 
     // ───────────── recipients header ─────────────
 
-    private static WebMail.MailRecipient R(string nik, string name, string type) => new(Guid.NewGuid(), name, nik, $"{nik}@x.co", type);
+    private static WebMail.MailRecipient R(string nik, string name, string type) => new(MailIds.Of(nik), name, nik, $"{nik}@x.co", type);
 
     private static MailDetail Detail(string sender, params WebMail.MailRecipient[] r) => new(
-        Guid.NewGuid(), Guid.NewGuid(), sender, sender, "Webinar", "<p>x</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(sender), sender, sender, "Webinar", "<p>x</p>", true, null,
         DateTime.UtcNow, null, null, 0, false, true, "inbox", null, null, r, [], []);
 
     [Fact]
@@ -288,7 +288,7 @@ public class MailReceiptsUiTests
             with { RecipientTotal = 16, RecipientGroups = [new RecipientGroupCount("to", "shared", Guid.NewGuid(), "Plant · SJA Karawang", 10)] };
         var (ctx, _) = Ctx(_ => null);
         using var _c = ctx;
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         var to = cut.Find(".mrh-line[data-field=to]");
         var items = to.QuerySelectorAll(":scope > .mrh-it").Select(e => e.TextContent.Trim()).ToList();
         Assert.Equal(["you", "Sulastri Basrewan", "Rikki Rinaldo", "Plant · SJA Karawang"], items);
@@ -311,7 +311,7 @@ public class MailReceiptsUiTests
         ], [new MailReceiptGroup("to", "shared", "ICT · SJA Karawang", 2, 0, ["g1", "g2"])]) with { MailId = d.Id };
         var (ctx, _) = Ctx(req => req.RequestUri!.PathAndQuery == $"/api/mail/{d.Id}/receipts" ? rc : null);
         using var _c = ctx;
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         cut.Find(".mrh-line[data-field=to] .mrh-more").Click();
         cut.WaitForAssertion(() => Assert.Contains("7 · To 6 · Cc 1", cut.Find(".mrh-panel .mrh-ph").TextContent));
         Assert.Equal(7, cut.FindAll(".mrh-ppl .mrh-pr").Count);
@@ -331,7 +331,7 @@ public class MailReceiptsUiTests
             with { RecipientTotal = 1000, IsMass = true, RecipientGroups = [new RecipientGroupCount("to", "shared", Guid.NewGuid(), "All employees · PT Santos Jaya Abadi", 1000)] };
         var (ctx, _) = Ctx(_ => null);
         using var _c = ctx;
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         var to = cut.Find(".mrh-line[data-field=to]");
         Assert.Contains("All employees · PT Santos Jaya Abadi", to.TextContent);
         Assert.Contains("1,000", to.TextContent);
@@ -343,11 +343,11 @@ public class MailReceiptsUiTests
         var d = Detail(Me, R("T1", "Fildzah", "to"), R("B1", "Yudi Arta", "bcc"));
         var (ctx, _) = Ctx(_ => null);
         using var _c = ctx;
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         Assert.Contains("Only you can see this", cut.Find(".mrh-line[data-field=bcc]").TextContent);
 
         var other = Detail("S1", R(Me, "Bagastyo", "to"));
-        var cut2 = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, other).Add(c => c.MyNik, Me));
+        var cut2 = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, other).Add(c => c.MyId, MailIds.Of(Me)));
         Assert.Empty(cut2.FindAll(".mrh-line[data-field=bcc]"));
     }
 
@@ -357,7 +357,7 @@ public class MailReceiptsUiTests
         var d = Detail("S1", R(Me, "Bagastyo", "to")) with { HideRecipients = true, RecipientTotal = 30 };
         var (ctx, _) = Ctx(_ => null);
         using var _c = ctx;
-        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailRecipientsHeader>(p => p.Add(c => c.Detail, d).Add(c => c.MyId, MailIds.Of(Me)));
         Assert.Contains("undisclosed recipients", cut.Markup);
         Assert.Empty(cut.FindAll(".mrh-more"));
     }

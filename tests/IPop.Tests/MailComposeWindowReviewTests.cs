@@ -65,16 +65,17 @@ public sealed class MailComposeWindowReviewTests
     {
         var sender = Guid.NewGuid();
         var other = Guid.NewGuid();
-        var d = ReplyDetail(sender, other);
-        var plan = MailAddressing.ForReply(d, "ME", all: true);
+        var me = Guid.NewGuid();
+        var d = ReplyDetail(sender, other, me);
+        var plan = MailAddressing.ForReply(d, me, all: true);
         Assert.Equal(sender, Assert.Single(plan.To).UserId);
         Assert.Equal(other, Assert.Single(plan.Cc).UserId);
     }
 
-    private static MailDetail ReplyDetail(Guid senderId, Guid otherId) => new(
+    private static MailDetail ReplyDetail(Guid senderId, Guid otherId, Guid meId) => new(
         Guid.NewGuid(), senderId, "Rina Wijaya", "N-RINA", "Q4", "<p>x</p>", true, null,
         DateTime.UtcNow, null, null, 1, false, true, "inbox", null, null,
-        [new IPop.Web.Services.MailRecipient(Guid.NewGuid(), "Me", "ME", "me@t.co", "to"), new IPop.Web.Services.MailRecipient(otherId, "Agus Pratama", "N-AGUS", "agus@t.co", "cc")],
+        [new IPop.Web.Services.MailRecipient(meId, "Me", "ME", "me@t.co", "to"), new IPop.Web.Services.MailRecipient(otherId, "Agus Pratama", "N-AGUS", "agus@t.co", "cc")],
         [], [])
     { RecipientTotal = 2 };
 

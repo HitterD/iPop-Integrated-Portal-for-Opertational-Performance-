@@ -23,7 +23,7 @@ public partial class MailQuickReply
     private MailDetail Target => target ?? Newest;
     private IReadOnlyList<MailUploadItem> InFlight => up.Items.Where(i => i.State != MailUploadState.Done).ToList();
     private bool CanSend => !string.IsNullOrWhiteSpace(text) || up.Attached.Count > 0 || mode == MailReplyMode.Forward && toRows.Count > 0;
-    private string ToLabel(MailDetail d, bool all) => MailAddressing.ReplyToLabel(d, MyNik, all);
+    private string ToLabel(MailDetail d, bool all) => MailAddressing.ReplyToLabel(d, MyId, all);
 
     protected override void OnInitialized() => up.Changed += OnUploadChanged;
 
@@ -59,20 +59,20 @@ public partial class MailQuickReply
             Toasts.Show($"This mail went to many people, so replies go to {MailReceiptView.TitleCase(t.SenderName)} only.", ToastKind.Info);
             wanted = MailReplyMode.Reply;
         }
-        var before = ccRows.Select(r => r.Nik).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var before = ccRows.Select(r => r.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         mode = wanted;
         if (wanted == MailReplyMode.Forward && fwdFiles.Count == 0 && t.Attachments.Count > 0) fwdFiles = t.Attachments.ToList();
         Recompute();
-        var added = ccRows.Where(r => !before.Contains(r.Nik)).ToList();
+        var added = ccRows.Where(r => !before.Contains(r.Key)).ToList();
         if (announce)
         {
-            if (wanted == MailReplyMode.ReplyAll && !MailAddressing.ReplyAllReachesMore(t, MyNik))
+            if (wanted == MailReplyMode.ReplyAll && !MailAddressing.ReplyAllReachesMore(t, MyId))
                 Flash("Reply all: nobody else to add");
             else if (wanted == MailReplyMode.ReplyAll && (t.RecipientGroups.Count > 0 || t.RecipientTotal > t.Recipients.Count(r => r.RecipientType != "from")))
                 Flash("Includes a group: the full list opens when you send");
             else if (added.Count > 0)
             {
-                fresh = added.Select(r => r.Nik).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                fresh = added.Select(r => r.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 Flash($"+{added.Count} in Cc");
             }
         }

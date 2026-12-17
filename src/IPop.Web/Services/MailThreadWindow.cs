@@ -10,7 +10,7 @@ public static class MailThreadWindow
     /// `keepMine` (after the reader sent a reply) keeps the reader's own newer messages, so the reply that was just
     /// sent is visible. When `selected` is not in the list (a draft, a message paged too far back) nothing is dropped.
     public static (List<MailSummary> Shown, int Hidden) From(
-        IReadOnlyList<MailSummary> newestFirst, Guid selected, bool keepMine = false, string? myNik = null)
+        IReadOnlyList<MailSummary> newestFirst, Guid selected, bool keepMine = false, Guid? myId = null)
     {
         var at = -1;
         for (var i = 0; i < newestFirst.Count && at < 0; i++)
@@ -19,12 +19,12 @@ public static class MailThreadWindow
 
         var shown = new List<MailSummary>(newestFirst.Count - at);
         for (var i = 0; i < at; i++)
-            if (keepMine && IsMine(newestFirst[i], myNik)) shown.Add(newestFirst[i]);
+            if (keepMine && IsMine(newestFirst[i], myId)) shown.Add(newestFirst[i]);
         var hidden = at - shown.Count;
         for (var i = at; i < newestFirst.Count; i++) shown.Add(newestFirst[i]);
         return (shown, hidden);
     }
 
-    private static bool IsMine(MailSummary m, string? myNik)
-        => myNik is not null && string.Equals(m.SenderNik, myNik, StringComparison.OrdinalIgnoreCase);
+    private static bool IsMine(MailSummary m, Guid? myId)
+        => myId is not null && m.SenderId == myId;
 }
