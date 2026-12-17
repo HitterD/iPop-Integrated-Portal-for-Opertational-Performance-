@@ -135,6 +135,30 @@ public class GlobalSearchPaletteTests
         Assert.Empty(cut.FindAll(".cp-cal"));   // Calendar/Invite left the row for the preview
     }
 
+    /// The preview's Call goes through CallState.CreateAsync, the one 1:1 entry the Chat header, Directory, ContactCard and Calls use,
+    /// so the microphone is checked (ipopAudio.prepareMic) before anyone is rung. Here the check answers "blocked": nobody is called.
+    [Fact]
+    public async Task Call_from_the_preview_takes_the_usual_StartCall_path_with_the_microphone_check_first()
+    {
+        var api = new Api(); api.FilesGate.SetResult();
+        var (ctx, palette) = Context(api);
+        using var _ = ctx;
+        var http = new HttpClient(api) { BaseAddress = new("http://localhost/") };
+        var calls = new CallState(new AuthState(http, ctx.JSInterop.JSRuntime), http, ctx.JSInterop.JSRuntime);   // no real call: the mic check below says "blocked"
+        ctx.Services.AddSingleton(calls);
+        ctx.JSInterop.Setup<MicCheck>("ipopAudio.prepareMic", _ => true).SetResult(new MicCheck(false, "denied", "Microphone blocked"));
+        var cut = await OpenAsync(ctx, palette, "ratna");
+        cut.WaitForAssertion(() => Assert.Contains("Call", cut.Find(".gs-pv-p").TextContent), Wait);
+
+        await cut.Find(".gs-pv-p .gs-btn:nth-child(2)").ClickAsync(new MouseEventArgs());
+
+        cut.WaitForAssertion(() => Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "ipopAudio.prepareMic"), Wait);
+        Assert.False(palette.IsOpen);                                   // the palette closed before the call started
+        Assert.Equal("Microphone blocked", calls.LastError);            // CreateAsync's own pre-call check answered
+        Assert.Contains("/api/calls/config", api.Calls);                // CreateAsync's config refresh ran first
+        Assert.DoesNotContain("/api/calls", api.Calls);                 // and nobody was rung (no POST /api/calls)
+    }
+
     [Fact]
     public async Task An_admin_sees_the_NIK_in_the_row_and_an_Admin_only_block_with_position_and_NIK()
     {
