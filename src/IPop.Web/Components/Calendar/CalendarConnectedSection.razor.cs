@@ -18,16 +18,22 @@ public partial class CalendarConnectedSection
 
     /// Fired after an account was connected, changed, synced or disconnected.
     [Parameter] public EventCallback Changed { get; set; }
+    /// Fired after every reload: true when an account, a calendar or the holiday calendars need the user's attention (the tab's orange dot).
+    [Parameter] public EventCallback<bool> AttentionChanged { get; set; }
 
     private record Problem(string? Code, string? Message);
     private record StartDto(string Url);
 
     private ExtAccountsInfo? info;
-    private bool loadFailed, busy, formOpen;
+    private bool loadFailed, busy, formOpen, chooserOpen;
     private string? formEmail;
     private Guid? syncing;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        keepBoth = ExternalCalendarText.ParseKeepBoth(await Auth.GetUserSettingAsync(ExternalCalendarText.KeepBothKey));
+        await LoadAsync();
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
 
@@ -35,7 +41,48 @@ public partial class CalendarConnectedSection
     {
         try { info = await Auth.GetAsync<ExtAccountsInfo>("/api/calendar/external/accounts"); loadFailed = info is null; }
         catch { loadFailed = true; }
+        await AttentionChanged.InvokeAsync(ExternalCalendarText.NeedsAttention(info, keepBoth));
     }
+
+    private void ToggleChooser() => chooserOpen = !chooserOpen;
+    private void CloseChooser() => chooserOpen = false;
+
+    private void ChooseMdaemon()
+    {
+        if (info is { MdaemonConfigured: false }) { Toasts.Show("MDaemon is not configured by the administrator yet.", ToastKind.Info); return; }
+        chooserOpen = false;
+        OpenForm(null);
+    }
+
+    private async Task ChooseGoogleAsync()
+    {
+        if (info is { GoogleConfigured: false }) { Toasts.Show("Google Calendar is not configured by the administrator yet", ToastKind.Info); return; }
+        chooserOpen = false;
+        await ConnectGoogleAsync();
+    }
+
+    /// "14 events" (or what a calendar says instead of a count).
+    private static string Meta(ExtAccountInfo a, ExtCalendarInfo c) =>
+        a.IsInvalid || !c.Selected ? "Not syncing" : c.Status == "pending" ? "Waiting for the first sync" : ExternalCalendarText.EventCount(c.Count);
+
+    private static RenderFragment Status(ExtAccountInfo a, ExtCalendarInfo c) => b =>
+    {
+        var (css, text) = a.IsInvalid ? ("off", "Paused") : !c.Selected ? ("off", "Off") : c.Status switch
+        {
+            "pending" => ("wait", "Pending"),
+            "failed" => ("fail", c.Error is { Length: > 0 } why ? $"Failed · {why}" : "Failed"),
+            _ => ("ok", "Synced"),
+        };
+        b.OpenElement(0, "span");
+        b.AddAttribute(1, "class", "s " + css);
+        if (css == "fail")
+        {
+            b.OpenElement(2, "i"); b.AddAttribute(3, "data-lucide", "triangle-alert"); b.AddAttribute(4, "aria-hidden", "true"); b.CloseElement();
+            b.OpenElement(5, "span"); b.AddAttribute(6, "title", text); b.AddContent(7, text); b.CloseElement();
+        }
+        else b.AddContent(8, text);
+        b.CloseElement();
+    };
 
     private static string InvalidReason(ExtAccountInfo a) => a.Provider == "google" ? "Token expired" : "App Password rejected";
 
@@ -79,10 +126,12 @@ public partial class CalendarConnectedSection
         finally { busy = false; }
     }
 
+    private List<string> keepBoth = [];
+
     private Task ToggleCalendarAsync(ExtAccountInfo a, ExtCalendarInfo c)
     {
         var ids = a.Calendars.Where(x => x.Id == c.Id ? !x.Selected : x.Selected).Select(x => x.Id).ToList();
-        return PatchAsync(a, new { selectedCalendarIds = ids }, c.Selected ? $"{c.Name} is no longer imported" : $"{c.Name} is imported now");
+        return PatchAsync(a, new { selectedCalendarIds = ids }, c.Selected ? $"Sync is off for {c.Name}" : $"Sync is on for {c.Name}");
     }
 
     private Task SetPrivateAsync(ExtAccountInfo a, bool value) =>

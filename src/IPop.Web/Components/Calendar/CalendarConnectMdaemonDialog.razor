@@ -3,19 +3,29 @@
 @using IPop.Web.Services
 @inject AuthState Auth
 
-@* #110 s9 "Connect MDaemon": office email + an App Password (never the mailbox password). The server checks it
-   against MDaemon at once and stores it encrypted; the password is never shown or sent back. *@
-<section class="cs-sec cs-conn-form" aria-label="Connect MDaemon">
+@* Connect MDaemon (settings v2, mockup §4): "< Connected calendars" back link, the 4 numbered steps to make an App Password, then office
+   email + App Password (never the mailbox password). The server checks it against MDaemon at once and stores it encrypted; the
+   password is never shown or sent back. *@
+<button type="button" class="cs-back" @onclick="() => OnCancel.InvokeAsync()" disabled="@busy"><i data-lucide="chevron-left"></i> Connected calendars</button>
+<section class="cs-sec cs-conn-form" style="margin-top:0" aria-label="Connect MDaemon">
     <h3><i data-lucide="plug"></i> @(Reconnect ? "Reconnect MDaemon" : "Connect MDaemon")</h3>
-    <p>Use an App Password, not your mailbox password. iPop stores it encrypted.</p>
-    <form class="cs-group" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+    <p>An App Password is a separate password just for iPop. Make one in MDaemon first, then paste it here.</p>
+    <div class="cs-group">
+        <ol class="cs-steps" aria-label="How to make an App Password">
+            <li><span class="n" aria-hidden="true">1</span><span><b>Open MDaemon Webmail</b> and sign in with your office email.</span></li>
+            <li><span class="n" aria-hidden="true">2</span><span><span class="path">Go to <em>Options</em><i data-lucide="chevron-right" aria-hidden="true"></i><em>Security</em><i data-lucide="chevron-right" aria-hidden="true"></i><em>App Passwords</em></span></span></li>
+            <li><span class="n" aria-hidden="true">3</span><span><b>Create a new App Password.</b> Name it "iPop" so you can find it later.<small>MDaemon shows the password only once, so copy it right away.</small></span></li>
+            <li><span class="n" aria-hidden="true">4</span><span><b>Paste it below</b> and select Connect.</span></li>
+        </ol>
+    </div>
+    <form class="cs-group" style="margin-top:12px" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
         <div class="cs-form-body">
             <label class="cs-fld">Email
                 <input type="email" class="cs-in" autocomplete="username" maxlength="320" required @bind="email" @bind:event="oninput" readonly="@Reconnect" />
             </label>
             <label class="cs-fld">App Password
                 <input type="password" class="cs-in" autocomplete="new-password" maxlength="256" required @bind="password" @bind:event="oninput" />
-                <small>Create one in MDaemon Webmail → Options → Security → App Passwords, then paste it here.</small>
+                <small>iPop stores it encrypted and never shows it again.</small>
             </label>
             @if (error is not null) { <div class="cs-form-err" role="alert"><i data-lucide="circle-alert" aria-hidden="true"></i>@error</div> }
             <div class="acct-acts end">

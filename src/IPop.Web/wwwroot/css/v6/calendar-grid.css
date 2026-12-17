@@ -115,3 +115,19 @@ svg.lucide.cal-cont { width: 11px !important; height: 11px !important; margin-le
   .cal-grid-empty { left: 40px; }
   .cal-slot.hour, .cal-slot { height: calc(var(--cal-hour) / 2); }
 }
+
+/* ── Holidays: a red label on the date (Month) and a slim strip under the day header (Week, Day) ── */
+.cal-hol { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; height: 18px; padding: 0 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--danger, #dc2626) 11%, var(--surface)); color: #b91c1c; font: inherit; font-size: 11px; font-weight: 650; line-height: 1; white-space: nowrap; cursor: pointer; }
+.cal-hol:hover { background: color-mix(in srgb, var(--danger, #dc2626) 18%, var(--surface)); }
+.cal-hol:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cal-hol > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root[data-theme="dark"] .cal-hol { color: #fca5a5; background: color-mix(in srgb, var(--danger, #dc2626) 22%, var(--surface)); }
+.cal-month-head { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: 2px; }
+.cal-month-head .cal-month-num { margin-bottom: 0; flex: none; }
+.cal-month-cell.holiday:not(.today) .cal-month-num { color: #b91c1c; }
+:root[data-theme="dark"] .cal-month-cell.holiday:not(.today) .cal-month-num { color: #fca5a5; }
+.cal-hol-strip { display: grid; grid-template-columns: 56px repeat(var(--cal-days), minmax(0, 1fr)); border-bottom: 1px solid var(--line-soft); overflow-y: hidden; scrollbar-gutter: stable; }
+.cal-hol-strip .cal-gutter { text-transform: none; }
+.cal-hol-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 26px; padding: 3px; border-left: 1px solid var(--line-soft); box-sizing: border-box; }
+.cal-hol-cell .cal-hol { width: 100%; justify-content: center; }
+.cal-grid-wrap[style*="--cal-days:1"] .cal-hol-cell .cal-hol { height: 22px; justify-content: flex-start; padding: 0 10px; font-size: 12px; }

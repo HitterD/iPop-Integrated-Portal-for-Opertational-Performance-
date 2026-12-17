@@ -6,9 +6,10 @@
 @inject ConfirmService Confirm
 @inject IJSRuntime JS
 
-@* ⚙ Calendar settings — one scrolling page, no tabs (approved mockup docs/mockups/ipop-apple/calendar-access.html §2):
-   who can see my calendar (fixed "Everyone · See when I'm busy" row + people / departments / chat groups, one level
-   each), a preview through someone else's eyes, and notifications. Every change saves at once. *@
+@* ⚙ Calendar settings — the same right-hand drawer with four tabs (approved mockup docs/mockups/ipop-apple/calendar-settings-v2.html §1):
+   General (who can see my calendar: a fixed "Everyone · See when I'm busy" row + people / departments / chat groups, one level each;
+   a preview through someone else's eyes; Display), Connected calendars (an orange dot when something needs attention),
+   Share (ICS) and Notifications. Every change saves at once. *@
 
 @if (Open)
 {
@@ -19,7 +20,20 @@
             <h2><i data-lucide="settings"></i> Calendar settings</h2>
             <button type="button" class="cal-icon" title="Close" aria-label="Close" @onclick="CloseAsync"><i data-lucide="x"></i></button>
         </header>
-        <div class="cs-body">
+        <div class="cs-tabs">
+            <div class="cal-seg" role="tablist" aria-label="Calendar settings sections">
+                @foreach (var (key, label) in Tabs)
+                {
+                    var tk = key;
+                    <button type="button" class="cal-seg-item @(tab == tk ? "on" : "")" role="tab" id="cs-tab-@tk" aria-selected="@(tab == tk ? "true" : "false")" aria-controls="cs-panel" @onclick="() => SelectTab(tk)">
+                        @label@if (tk == "connected" && connectedAttention) { <span class="cal-recon-dot" role="img" aria-label="Needs attention" title="A connected calendar needs attention"></span> }
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="cs-body" id="cs-panel" role="tabpanel" aria-labelledby="cs-tab-@tab" @key="tab">
+            @if (tab == "general")
+            {
             <section class="cs-sec">
                 <h3><i data-lucide="eye"></i> Who can see my calendar</h3>
                 <p>Everyone can see <b>when</b> you're busy, so they can plan meetings. Only people you add below see more.</p>
@@ -196,8 +210,17 @@
                 </div>
             </section>
 
-            <CalendarConnectedSection Changed="() => ConnectedChanged.InvokeAsync()" />
-
+            }
+            else if (tab == "connected")
+            {
+                <CalendarConnectedSection Changed="() => ConnectedChanged.InvokeAsync()" AttentionChanged="v => connectedAttention = v" />
+            }
+            else if (tab == "share")
+            {
+                <CalendarIcsFeedCard />
+            }
+            else
+            {
             <section class="cs-sec">
                 <h3><i data-lucide="bell"></i> Notifications</h3>
                 <div class="cs-group">
@@ -211,6 +234,7 @@
                     </div>
                 </div>
             </section>
+            }
         </div>
         <footer class="cs-foot">
             <span class="cs-saved @(savedPulse ? "on" : "")">@(busy ? "Saving…" : "Changes save automatically")</span>
@@ -253,6 +277,9 @@
     /// Open straight into "Share with…" for this person at this level (from an Allow link).
     [Parameter] public (string Nik, string Name)? AllowFor { get; set; }
 
+    private static readonly (string Key, string Label)[] Tabs = [("general", "General"), ("connected", "Connected calendars"), ("share", "Share (ICS)"), ("notifications", "Notifications")];
+    private string tab = "general";
+    private bool connectedAttention;
     private List<Row>? rows;
     private bool busy, adding, savedPulse, notifyAsk = true, notifyChange = true, wasOpen;
     private string? ladderFor, flashKey, leavingKey, previewLevel;
@@ -271,8 +298,8 @@
         if (Open && !wasOpen)
         {
             wasOpen = true;
-            adding = false; ladderFor = null; previewLevel = null;
-            await Task.WhenAll(LoadRowsAsync(), LoadSettingsAsync(), LoadPreviewAsync(), LoadFollowersAsync(), LoadDisplayAsync());
+            adding = false; ladderFor = null; previewLevel = null; tab = "general";
+            await Task.WhenAll(LoadRowsAsync(), LoadSettingsAsync(), LoadPreviewAsync(), LoadFollowersAsync(), LoadDisplayAsync(), LoadAttentionAsync());
             if (AllowFor is { } a) await AllowAsync(a.Nik, a.Name);
         }
         else if (!Open) wasOpen = false;
@@ -317,6 +344,21 @@
     {
         try { followers = await Auth.GetAsync<List<FollowerRow>>("/api/calendar/all-followers") ?? []; }
         catch { followers = []; }
+    }
+
+    private void SelectTab(string key) { tab = key; ladderFor = null; adding = false; }
+
+    /// The orange dot on "Connected calendars" before that tab is opened (the tab itself keeps it up to date afterwards).
+    private async Task LoadAttentionAsync()
+    {
+        try
+        {
+            var info = await Auth.GetAsync<IPop.Web.Models.ExtAccountsInfo>("/api/calendar/external/accounts");
+            var keepBoth = IPop.Web.Models.ExternalCalendarText.ParseKeepBoth(await Auth.GetUserSettingAsync(IPop.Web.Models.ExternalCalendarText.KeepBothKey));
+            connectedAttention = IPop.Web.Models.ExternalCalendarText.NeedsAttention(info, keepBoth);
+        }
+        // The dot is only a hint: when the list can't be read the Connected tab itself says "Couldn't load connected calendars."
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException) { connectedAttention = false; }
     }
 
     private async Task LoadDisplayAsync() => display = CalendarDisplay.Parse(await Auth.GetUserSettingAsync(CalendarDisplay.Key)) ?? CalendarDisplay.Default;

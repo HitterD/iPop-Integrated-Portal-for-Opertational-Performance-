@@ -15,13 +15,27 @@ public static class CalendarFeedService
 {
     /// A mirrored MDaemon/Google event: Source "ext-mdaemon" | "ext-google", subtitle "MDaemon · Calendar · Read-only"
     /// ("Google · Holidays in Indonesia · Free · Read-only" when it is shown as free upstream).
-    public static CalendarFeedItem ConnectedItem(CalendarEvent e)
+    /// holidayKeys: <see cref="External.ExternalCalendarSync.CalendarKey"/> of the account's holiday calendars (by Google id such as
+    /// "...#holiday@group.v.calendar.google.com"); the calendar's name is checked too, so an item of a "Holidays in …" calendar is flagged
+    /// <see cref="CalendarFeedItem.IsHoliday"/> either way.
+    public static CalendarFeedItem ConnectedItem(CalendarEvent e, IReadOnlySet<string>? holidayKeys = null)
     {
         var provider = e.Source == CalendarSources.Google ? ExternalCalendarProviders.Google : ExternalCalendarProviders.Mdaemon;
         var calendar = e.ExternalCalendarName ?? "Calendar";
         return new CalendarFeedItem($"event:{e.Id}", "ext-" + provider, provider, e.Title, e.StartAt, e.EndAt, e.AllDay,
             null, $"{ExternalCalendarProviders.Label(provider)} · {calendar} · {(e.IsFree ? "Free · " : "")}Read-only", e.Id, null, null, false, e.Location, null, e.Visibility,
-            ExtKey: $"ext:{e.ExternalAccountId}:{calendar}");
+            ExtKey: $"ext:{e.ExternalAccountId}:{calendar}",
+            IsHoliday: HolidayCalendars.IsHoliday(null, e.ExternalCalendarName)
+                || (holidayKeys is { Count: > 0 } && e.ExternalId is { } xid && holidayKeys.Any(k => xid.StartsWith(k + ":", StringComparison.Ordinal))));
+    }
+
+    /// Keys of the user's connected calendars that are holiday calendars, found by Google id or name (only when a mirrored event exists).
+    private static async Task<HashSet<string>> HolidayKeysAsync(IPopDbContext db, Guid userId, CancellationToken ct)
+    {
+        var json = await db.ExternalCalendarAccounts.AsNoTracking().Where(a => a.UserId == userId).Select(a => a.CalendarsJson).ToListAsync(ct);
+        return json.SelectMany(External.ExternalCalendarSync.ParseCalendars)
+            .Where(c => c.Selected && HolidayCalendars.IsHoliday(c.Id, c.Name))
+            .Select(c => External.ExternalCalendarSync.CalendarKey(c.Id)).ToHashSet();
     }
 
     public static async Task<List<CalendarFeedItem>> BuildAsync(IPopDbContext db, Guid userId, DateTime from, DateTime to, CalendarFeedAccess access, CancellationToken ct,
@@ -36,6 +50,8 @@ public static class CalendarFeedService
         var personal = await db.CalendarEvents.AsNoTracking()
             .Where(e => e.OwnerId == userId && e.MeetingId == null && e.StartAt < to && e.EndAt > from)
             .ToListAsync(ct);
+        var holidayKeys = personal.Any(e => e.Source is CalendarSources.Mdaemon or CalendarSources.Google)
+            ? await HolidayKeysAsync(db, userId, ct) : [];
         items.AddRange(personal.Select(e => e.Source switch
         {
             // Mirrored from iDesk: read-only here, managed there.
@@ -44,7 +60,7 @@ public static class CalendarFeedService
             CalendarSources.IdeskVisit => new CalendarFeedItem($"event:{e.Id}", "idesk", "idesk-visit", e.Title, e.StartAt, e.EndAt, e.AllDay,
                 null, "ICT visit", e.Id, null, null, false, e.Location, null, e.Visibility),
             // Imported from a connected calendar (#110): read-only, its own colour and toggle per account calendar.
-            CalendarSources.Mdaemon or CalendarSources.Google => ConnectedItem(e),
+            CalendarSources.Mdaemon or CalendarSources.Google => ConnectedItem(e, holidayKeys),
             _ => new CalendarFeedItem($"event:{e.Id}", "personal", e.Type == "rapat" ? "meeting" : "event", e.Title, e.StartAt, e.EndAt, e.AllDay,
                 null, null, e.Id, null, null, true, e.Location, e.Link, e.Visibility),
         }));
@@ -166,7 +182,7 @@ public static class CalendarFeedService
         items.AddRange(holidays.Select(h => new CalendarFeedItem(
             $"holiday:{h.Id}", "holidays", h.Kind == "company" ? "company-holiday" : "holiday", h.Title,
             h.Date.Date, h.Date.Date.AddDays(1), true, null, h.Kind == "company" ? "Company holiday" : "National holiday",
-            null, null, null, false, null, null)));
+            null, null, null, false, null, null, IsHoliday: true)));
 
         // 7) My open iDesk tickets with a target date (SLA) or a scheduled visit.
         if (access.Tickets)
