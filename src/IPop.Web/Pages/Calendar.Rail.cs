@@ -58,12 +58,12 @@ public partial class Calendar
 
     internal MemberSearchRow? findPicked;
 
-    internal void FindColleague(MemberSearchRow row) => findPicked = row.Nik == Auth.Me?.Nik ? null : row;
+    internal void FindColleague(MemberSearchRow row) => findPicked = IsMe(row) ? null : row;
 
     internal void ViewColleague(MemberSearchRow row)
     {
         findPicked = null;
-        Nav.NavigateTo(PLinks.Calendar(row.Nik));
+        Nav.NavigateTo(PLinks.Calendar(KeyOf(row)));
     }
 
     internal async Task FollowColleagueAsync(MemberSearchRow row)
@@ -74,15 +74,15 @@ public partial class Calendar
         Toasts.Show($"{row.Name} is in your Calendars list.", ToastKind.Success);
     }
 
-    internal bool IsFollowed(string nik) => others.Any(o => o.Nik == nik);
+    internal bool IsFollowed(MemberSearchRow row) => IdOf(row) is { } id && others.Any(o => o.UserId == id);
 
     // ── Chips ──
 
     /// Own event marked Private (others see Busy): the chip carries a lock.
-    internal static bool IsPrivateOwn(FeedItem i) => i.OwnerNik is null && i.Visibility == "private";
+    internal static bool IsPrivateOwn(FeedItem i) => i.OwnerId is null && i.Visibility == "private";
 
     /// Items that leave Calendar when opened (Projects, Tickets, News…): the chip shows a small ↗ on hover.
-    internal static bool NavigatesOut(FeedItem i) => i.OwnerNik is null && i.EventId is null && i.Url is not null;
+    internal static bool NavigatesOut(FeedItem i) => i.OwnerId is null && i.EventId is null && i.Url is not null;
 
     internal static string OutLabel(FeedItem i) => $"Opens in {SourceLabel(i.Source)}";
 

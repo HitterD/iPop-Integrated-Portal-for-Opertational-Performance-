@@ -141,9 +141,9 @@ public class CalendarKindTests
 
     // ---------------------------------------------------------------- calendar items
 
-    private static Calendar.FeedItem Item(string source, string kind, string? meetingKind = null, string? roomKey = null, string? owner = null) =>
+    private static Calendar.FeedItem Item(string source, string kind, string? meetingKind = null, string? roomKey = null, Guid? owner = null) =>
         new("x", source, kind, "Weekly ICT", At(10), At(11), false, null, null, Guid.NewGuid(), Guid.NewGuid(), null, true, null, null,
-            OwnerNik: owner, MeetingKind: meetingKind, RoomKey: roomKey);
+            OwnerId: owner, MeetingKind: meetingKind, RoomKey: roomKey);
 
     [Fact]
     public void Meeting_items_are_coloured_by_kind_with_their_icon_and_other_items_are_unchanged()
@@ -157,7 +157,7 @@ public class CalendarKindTests
         Assert.Equal("", CalendarKinds.ItemClass(Item("personal", "event")));
         Assert.Null(CalendarKinds.ItemIcon(Item("personal", "event")));
         // Someone else's busy block keeps the person's colour.
-        Assert.Equal("", CalendarKinds.ItemClass(Item("other", "busy", "room", "kalosi", owner: "NIK1")));
+        Assert.Equal("", CalendarKinds.ItemClass(Item("other", "busy", "room", "kalosi", owner: Guid.NewGuid())));
         Assert.Equal("Kalosi", CalendarKinds.RoomLine(Item("meetings", "meeting", "room", "kalosi")));
         Assert.Null(CalendarKinds.RoomLine(Item("meetings", "meeting", "voice")));
     }
@@ -186,8 +186,10 @@ public class CalendarKindTests
     // ---------------------------------------------------------------- busy popover
 
     private static Calendar.FeedItem Busy(string visibility = "busy", string title = "Busy", string kind = "busy") =>
-        new("other:NIK1:1", "other", kind, title, At(11), At(12), false, null, "Jason Kristanto", null, null, null, false, null, null,
-            Visibility: visibility, OwnerNik: "NIK700001");
+        new($"other:{BusyOwner}:1", "other", kind, title, At(11), At(12), false, null, "Jason Kristanto", null, null, null, false, null, null,
+            Visibility: visibility, OwnerId: BusyOwner);
+
+    private static readonly Guid BusyOwner = Guid.Parse("7a9e0f5c-1d2b-4c3e-8f40-5a6b7c8d9e01");
 
     private static IRenderedComponent<CalendarBusyPopover> Pop(BunitContext ctx, Calendar.FeedItem item, List<string> log, bool asked = false) =>
         ctx.Render<CalendarBusyPopover>(p => p.Add(c => c.Item, item).Add(c => c.Name, "Jason Kristanto").Add(c => c.Department, "ICT")
@@ -208,8 +210,9 @@ public class CalendarKindTests
         Assert.Equal("Find another time", cut.Find(".cal-bp-find").TextContent.Trim());
         var chat = cut.Find("a.cal-bp-chat");
         Assert.Equal("Chat", chat.TextContent.Trim());
-        Assert.DoesNotContain("NIK700001", chat.GetAttribute("href"));
-        Assert.DoesNotContain("NIK700001", cut.Markup);
+        // The Chat link carries a per-tab token for the user id, never the id or a NIK itself.
+        Assert.DoesNotContain(BusyOwner.ToString(), chat.GetAttribute("href"));
+        Assert.StartsWith("/chat?p=p", chat.GetAttribute("href"));
         cut.Find(".cal-bp-ask").Click(); cut.Find(".cal-bp-find").Click(); cut.Find(".cal-bp-x").Click();
         Assert.Equal(["ask", "find", "close"], log);
 

@@ -252,7 +252,7 @@ public class MeetingEventKindTests
         var s = start ?? DateTime.UtcNow.AddDays(2);
         return new Calendar.EventDetail(Guid.NewGuid(), "Vendor review", s, s.AddHours(1), false, location, link, null, reminder,
             chat is null ? null : Guid.NewGuid(), chat, Guid.NewGuid(), "aktif", "YUDI ARTA TRIRENSILA", canEdit,
-            [new(Org, "ORG1", "YUDI ARTA TRIRENSILA", "accept"), new(Me, "ME1", "Bagas Me", "pending")], visibility, "ORG1", MeetingKind: kind);
+            [new(Org, null, "YUDI ARTA TRIRENSILA", "accept"), new(Me, "ME1", "Bagas Me", "pending")], visibility, null, MeetingKind: kind, OwnerId: Org);
     }
 
     private static IRenderedComponent<MeetingDetail> Render(BunitContext ctx, Calendar.EventDetail e, Guid? me, DateTime? now = null)

@@ -59,8 +59,8 @@ public static partial class CalendarEndpoints
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
-            // ownerNik = a delegate creating on someone else's calendar (they become the owner/organizer).
-            var (ownerId, actedBy, denied) = await CalendarDelegateEndpoints.ResolveOwnerAsync(db, userId.Value, req.OwnerNik, DelegateLevel.Edit, ct);
+            // ownerId (or ownerNik from old callers) = a delegate creating on someone else's calendar (they become the owner/organizer).
+            var (ownerId, actedBy, denied) = await CalendarDelegateEndpoints.ResolveOwnerAsync(db, userId.Value, req.OwnerId?.ToString() ?? req.OwnerNik, DelegateLevel.Edit, ct);
             if (denied is not null) return denied;
             if (!string.IsNullOrWhiteSpace(req.Recurrence))
             {
@@ -391,13 +391,10 @@ public static partial class CalendarEndpoints
             if (m is null) return (SaveResult.NotFound, null, []);
             if (m.OrganizerId != userId) return (SaveResult.Forbidden, null, []);
             if (m.Status == MeetingStatus.Cancelled) return (SaveResult.Cancelled, null, []);
+            // The meeting update takes keys (user id or NIK): ids go as they are, NIKs from old callers too.
             List<string>? niks = null;
             if (m.RoomId is null && (req.AttendeeIds is not null || req.AttendeeNiks is not null))
-            {
-                var ids = req.AttendeeIds ?? [];
-                niks = await db.Users.Where(u => ids.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct);
-                niks.AddRange(req.AttendeeNiks ?? []);
-            }
+                niks = [.. (req.AttendeeIds ?? []).Select(i => i.ToString()), .. req.AttendeeNiks ?? []];
             // No kind in the form = the place decides (MeetingKind.Infer); "event" stays event.
             var upd = new MeetingEndpoints.UpdateMeetingRequest(title, start, end, req.Location, req.Link, req.Notes, niks, req.ReminderMinutes ?? 0, req.Kind);
             var (res, added, _) = await MeetingEndpoints.ApplyUpdateAsync(db, meetingId, userId, upd, ct, issue: issue, seriesFirstUtc: seriesFirstUtc);
@@ -493,8 +490,8 @@ public static partial class CalendarEndpoints
         }
         if (req.AttendeeIds is { Count: > 0 })
             ids.AddRange(await db.Users.AsNoTracking().Where(u => req.AttendeeIds.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
-        if (req.AttendeeNiks is { Count: > 0 })
-            ids.AddRange(await db.Users.AsNoTracking().Where(u => req.AttendeeNiks.Contains(u.Nik) && u.IsActive).Select(u => u.Id).ToListAsync(ct));
+        if (req.AttendeeNiks is { Count: > 0 })   // old callers: NIKs (a user id here works too)
+            ids.AddRange(await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: true, ct));
         return (true, ids.Distinct().ToList());
     }
 
@@ -532,17 +529,20 @@ public static partial class CalendarEndpoints
     {
         var ev = await db.CalendarEvents.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id, ct);
         if (ev is null) return null;
+        // NIK and position are admin-only (office rule 2026-12-17): others get Nik only for themselves and work with UserId.
+        var admin = await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, viewerId, ct);
         List<CalendarPersonDto> people = [];
         string? status = null, roomName = null, meetingKind = null, roomKey = null;
         var visibility = ev.Visibility;
         Guid? sentById = null;
         if (ev.MeetingId is { } mid)
         {
-            people = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == mid)
+            people = (await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == mid)
                 .OrderBy(a => a.User.Name)
                 .Select(a => new CalendarPersonDto(a.UserId, a.User.Nik, a.User.Name, a.RsvpStatus,
                     a.RespondedById != null ? db.Users.Where(u => u.Id == a.RespondedById).Select(u => u.Name).FirstOrDefault() : null))
-                .ToListAsync(ct);
+                .ToListAsync(ct))
+                .Select(p => p with { Nik = CalendarPersonKey.NikFor(admin, viewerId, p.UserId, p.Nik) }).ToList();
             var meta = await db.Meetings.AsNoTracking().Where(m => m.Id == mid)
                 .Select(m => new { m.Status, m.Visibility, m.SentById, m.Kind, m.Location }).FirstOrDefaultAsync(ct);
             status = meta?.Status;
@@ -575,6 +575,7 @@ public static partial class CalendarEndpoints
         var nameIds = new[] { ev.OwnerId, ev.CreatedById, ev.UpdatedById, sentById, delegateFor }.OfType<Guid>().Distinct().ToList();
         var names = await db.Users.AsNoTracking().Where(u => nameIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => new { u.Name, u.Nik }, ct);
         string? NameOf(Guid? id) => id is { } x ? names.GetValueOrDefault(x)?.Name : null;
+        string? NikOf(Guid id) => CalendarPersonKey.NikFor(admin, viewerId, id, names.GetValueOrDefault(id)?.Nik);
         var canEdit = ev.Source is null && (ev.OwnerId == viewerId || (delegateFor == ev.OwnerId && DelegateLevel.CanEdit(delegateLevel)));
         var external = ev.Source is null ? null
             : CalendarSources.IsConnected(ev.Source)
@@ -589,10 +590,10 @@ public static partial class CalendarEndpoints
             : null;
         return new CalendarEventDetailDto(ev.Id, ev.Title, ev.StartAt, ev.EndAt, ev.AllDay, ev.Location, ev.Link, ev.Notes,
             ev.ReminderMinutes, ev.RoomId, roomName, ev.MeetingId, status, NameOf(ev.OwnerId) ?? "", canEdit, people, visibility,
-            names.GetValueOrDefault(ev.OwnerId)?.Nik, NameOf(ev.CreatedById), NameOf(sentById), NameOf(ev.UpdatedById), delegateLevel,
-            delegateFor is { } df ? names.GetValueOrDefault(df)?.Nik : null, NameOf(delegateFor),
+            NikOf(ev.OwnerId), NameOf(ev.CreatedById), NameOf(sentById), NameOf(ev.UpdatedById), delegateLevel,
+            delegateFor is { } df ? NikOf(df) : null, NameOf(delegateFor),
             ev.SeriesId, ev.Recurrence, CalendarRecurrence.Parse(ev.Recurrence)?.Describe(ev.StartAt.ToLocalTime()), external,
-            meetingKind, roomKey, ev.CustomTypeId, type);
+            meetingKind, roomKey, ev.CustomTypeId, type, ev.OwnerId, delegateFor);
     }
 
     /// The PUT body as a <see cref="SaveEventRequest"/>, noting whether "customTypeId" was sent at all (absent keeps the type).
@@ -636,7 +637,7 @@ public static partial class CalendarEndpoints
         string? Link = null, string? Notes = null, int? ReminderMinutes = null, IReadOnlyList<Guid>? AttendeeIds = null,
         Guid? RoomId = null, string? Type = null, IReadOnlyList<string>? AttendeeNiks = null, string? Visibility = null,
         string? OwnerNik = null, string? Recurrence = null, string? Kind = null, IReadOnlyList<OccurrenceOverride>? Overrides = null,
-        Guid? CustomTypeId = null)
+        Guid? CustomTypeId = null, Guid? OwnerId = null)
     {
         public bool HasAttendees => AttendeeIds is { Count: > 0 } || AttendeeNiks is { Count: > 0 };
         /// PUT only: the body had no "customTypeId" at all, so the event keeps the type it has (an explicit null clears it).
@@ -652,15 +653,16 @@ public static partial class CalendarEndpoints
     public record SeriesOccurrenceDto(DateOnly Date, DateTime StartAt, DateTime EndAt, bool Free, string? BookedBy, IReadOnlyList<string> FreeRooms,
         string? Reason = null);
     public record SeriesPreviewDto(int Total, int Booked, IReadOnlyList<SeriesOccurrenceDto> Occurrences);
-    /// RespondedBy = the delegate who answered on this person's behalf.
-    public record CalendarPersonDto(Guid UserId, string Nik, string Name, string Rsvp, string? RespondedBy = null);
+    /// RespondedBy = the delegate who answered on this person's behalf. Nik: admin-only (or the viewer's own); the key is UserId.
+    public record CalendarPersonDto(Guid UserId, string? Nik, string Name, string Rsvp, string? RespondedBy = null);
+    /// OwnerNik / DelegateForNik: admin-only (or the viewer's own NIK); everyone else works with OwnerId / DelegateForId.
     public record CalendarEventDetailDto(Guid Id, string Title, DateTime StartAt, DateTime EndAt, bool AllDay, string? Location,
         string? Link, string? Notes, int? ReminderMinutes, Guid? RoomId, string? RoomName, Guid? MeetingId, string? MeetingStatus,
         string OwnerName, bool CanEdit, IReadOnlyList<CalendarPersonDto> Attendees, string Visibility = CalendarVisibility.Busy,
         string? OwnerNik = null, string? CreatedBy = null, string? SentBy = null, string? UpdatedBy = null, string? DelegateLevel = null,
         string? DelegateForNik = null, string? DelegateForName = null, Guid? SeriesId = null, string? Recurrence = null, string? RecurrenceText = null,
         ExternalDto? External = null, string? MeetingKind = null, string? RoomKey = null, Guid? CustomTypeId = null,
-        IPop.Application.Calendar.EventTypeTag? Type = null);
+        IPop.Application.Calendar.EventTypeTag? Type = null, Guid? OwnerId = null, Guid? DelegateForId = null);
     /// An entry mirrored from iDesk: where to manage it and who is in it (names; user id when they use iPop).
     /// CanSetPrivacy = the owner may still switch it between Normal and Private. IsFree = "Show as Free" upstream:
     /// on the owner's calendar but never busy for anyone else.

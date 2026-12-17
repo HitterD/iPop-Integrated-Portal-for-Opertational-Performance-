@@ -40,8 +40,9 @@ const at = h => { const d = new Date(day); d.setHours(h); return d.toISOString()
     if (p === '/api/directory/me') return json(ME);
     if (p.startsWith('/api/calendar/person/')) return json({ nik: null, name: 'Rina Owner', department: 'ICT', site: 'HQ', access: null,
       accessLabel: "You can see when they're busy", following: false, self: false, nowBusyUntil: null, nextBusyAt: null, id: PID, leave: null });
-    if (p === '/api/calendar/people') return json([{ nik: PID, id: 'event:1', startAt: at(10), endAt: at(11), allDay: false, tentative: false, visibility: 'busy', title: null, location: null, meetingId: null, type: null }]);
-    if (p === '/api/calendar/others') return json(method === 'POST' ? [{ nik: PID, name: 'Rina Owner', department: 'ICT', color: 'a', isVisible: true, access: null }] : []);
+    // Item 240 step B: rows name the person by userId; nik is admin-only (null here).
+    if (p === '/api/calendar/people') return json([{ nik: null, userId: PID, id: 'event:1', startAt: at(10), endAt: at(11), allDay: false, tentative: false, visibility: 'busy', title: null, location: null, meetingId: null, type: null }]);
+    if (p === '/api/calendar/others') return json(method === 'POST' ? [{ nik: null, userId: PID, name: 'Rina Owner', department: 'ICT', color: 'a', isVisible: true, access: null }] : []);
     if (p === `/api/calendar/people/${PID}/ask`) return json({ sent: true });
     if (p === '/api/calendar/feed') return json([]);
     if (p === '/api/me/ui-prefs/xmas' || p === '/api/me/ui-prefs/notif-card') return json('off');   // string prefs
@@ -74,7 +75,8 @@ const at = h => { const d = new Date(day); d.setHours(h); return d.toISOString()
     await page.locator('.cal-follow').click();
     await page.waitForFunction(() => document.querySelector('.cal-follow')?.getAttribute('aria-pressed') === 'true');
     const follow = calls.find(c => c.method === 'POST' && c.path === '/api/calendar/others');
-    assert.equal(JSON.parse(follow.body).nik, PID, 'Follow sends the user id');
+    assert.equal(JSON.parse(follow.body).userId, PID, 'Follow sends the user id');
+    assert.ok(calls.some(c => c.path.startsWith('/api/calendar/people?userIds=' + PID)), 'busy blocks are asked for by user id');
 
     // Invite: the person ends up in the new meeting. (The "in your Calendars list" toast sits over the header until it fades.)
     await page.mouse.move(5, 400);

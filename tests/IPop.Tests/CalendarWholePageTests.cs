@@ -13,7 +13,7 @@ public class CalendarWholePageTests
     private static readonly DateTime Day = new(2026, 12, 16);
 
     private static CalendarPage.FeedItem Item(string title, int h, int m, int minutes, string source = "personal", string? rsvp = null, bool allDay = false,
-        string? kind = null, string? room = null, string? subtitle = null, string? location = null, string? visibility = null, string? owner = null) =>
+        string? kind = null, string? room = null, string? subtitle = null, string? location = null, string? visibility = null, Guid? owner = null) =>
         new($"{title}-{h}{m}", source, "event", title, Day.AddHours(h).AddMinutes(m).ToUniversalTime(), Day.AddHours(h).AddMinutes(m + minutes).ToUniversalTime(), allDay,
             null, subtitle, Guid.NewGuid(), null, rsvp, true, location, null, visibility, owner, kind, room);
 
@@ -116,7 +116,7 @@ public class CalendarWholePageTests
         Assert.Equal("Group call", CalendarLayout.AgendaSub(Item("Call", 9, 0, 60, "meetings", kind: "voice")));
         Assert.Equal("In person · Ruang ICT", CalendarLayout.AgendaSub(Item("Visit", 9, 0, 60, "meetings", kind: "inperson", location: "Ruang ICT")));
         Assert.Equal("Projects", CalendarLayout.AgendaSub(Item("Task", 9, 0, 60, "projects")));
-        Assert.Equal("Yudi · Followed", CalendarLayout.AgendaSub(Item("Busy", 9, 0, 60, "other", subtitle: "Yudi", owner: "N1")));
+        Assert.Equal("Yudi · Followed", CalendarLayout.AgendaSub(Item("Busy", 9, 0, 60, "other", subtitle: "Yudi", owner: Guid.NewGuid())));
         Assert.Equal("45m", CalendarLayout.DurationLabel(Item("a", 9, 0, 45)));
         Assert.Equal("1h", CalendarLayout.DurationLabel(Item("a", 9, 0, 60)));
         Assert.Equal("1h 30m", CalendarLayout.DurationLabel(Item("a", 9, 0, 90)));
@@ -127,7 +127,7 @@ public class CalendarWholePageTests
     public void Chip_helpers_mark_private_own_events_and_items_that_leave_calendar()
     {
         Assert.True(CalendarPage.IsPrivateOwn(Item("Dentist", 14, 0, 60, visibility: "private")));
-        Assert.False(CalendarPage.IsPrivateOwn(Item("Dentist", 14, 0, 60, visibility: "private", owner: "N1")));
+        Assert.False(CalendarPage.IsPrivateOwn(Item("Dentist", 14, 0, 60, visibility: "private", owner: Guid.NewGuid())));
         var task = Item("Deploy", 10, 0, 60, "projects") with { EventId = null, Url = "/projects/1" };
         Assert.True(CalendarPage.NavigatesOut(task));
         Assert.False(CalendarPage.NavigatesOut(Item("Mine", 10, 0, 60)));

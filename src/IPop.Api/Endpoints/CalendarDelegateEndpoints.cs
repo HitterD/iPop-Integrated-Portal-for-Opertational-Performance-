@@ -23,9 +23,10 @@ public static class CalendarDelegateEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            return Results.Ok(await ListDelegatesAsync(db, me.Value, ct));
+            return Results.Ok(await ListDelegatesAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
+        // {key}: the person's user id, or the NIK for old callers. Replies name people by UserId; Nik is admin-only.
         g.MapPut("/delegates/{nik}", async (string nik, SetDelegateRequest req, HttpContext http, IPopDbContext db,
             INotificationGatewayService? notifs, CancellationToken ct) =>
         {
@@ -33,7 +34,7 @@ public static class CalendarDelegateEndpoints
             if (me is null) return Results.Unauthorized();
             var r = await GrantAsync(db, notifs, MeetingEndpoints.NotifyLog(http), me.Value, nik, req.Level, me.Value, ct);
             return r is GrantResult.Granted or GrantResult.Changed or GrantResult.Unchanged
-                ? Results.Ok(await ListDelegatesAsync(db, me.Value, ct)) : GrantError(r);
+                ? Results.Ok(await ListDelegatesAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct))) : GrantError(r);
         });
 
         g.MapDelete("/delegates/{nik}", async (string nik, HttpContext http, IPopDbContext db,
@@ -42,7 +43,7 @@ public static class CalendarDelegateEndpoints
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
             await RevokeAsync(db, notifs, MeetingEndpoints.NotifyLog(http), me.Value, nik, me.Value, ct);
-            return Results.Ok(await ListDelegatesAsync(db, me.Value, ct));
+            return Results.Ok(await ListDelegatesAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         // Calendars I manage for someone else.
@@ -50,15 +51,15 @@ public static class CalendarDelegateEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            return Results.Ok(await ListManagedAsync(db, me.Value, ct));
+            return Results.Ok(await ListManagedAsync(db, me.Value, ct, await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
-        // GET /api/calendar/managed/{nik}/feed?from=&to= — the owner's events and meetings as their delegate sees them.
+        // GET /api/calendar/managed/{key}/feed?from=&to= — the owner's events and meetings as their delegate sees them (key: user id or NIK).
         g.MapGet("/managed/{nik}/feed", async (string nik, DateTime? from, DateTime? to, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var owner = await db.Users.AsNoTracking().Where(u => u.Nik == nik && u.IsActive).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+            var owner = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: true, ct);
             if (owner is null) return Results.NotFound();
             var level = await LevelAsync(db, owner.Value, me.Value, ct);
             if (!DelegateLevel.CanEdit(level)) return Forbidden("You can't manage this calendar.");
@@ -68,13 +69,13 @@ public static class CalendarDelegateEndpoints
             return Results.Ok(await BuildManagedFeedAsync(db, owner.Value, level, f, t, ct));
         });
 
-        // Admin → People: delegates of any user.
+        // Admin → People: delegates of any user ({nik}: the user's NIK or user id).
         var admin = app.MapGroup("/api/admin/users/{nik}/calendar-delegates").RequireAuthorization("AdminOnly");
 
         admin.MapGet("/", async (string nik, IPopDbContext db, CancellationToken ct) =>
         {
-            var owner = await db.Users.AsNoTracking().Where(u => u.Nik == nik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
-            return owner is null ? Results.NotFound() : Results.Ok(await ListDelegatesAsync(db, owner.Value, ct));
+            var owner = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: false, ct);
+            return owner is null ? Results.NotFound() : Results.Ok(await ListDelegatesAsync(db, owner.Value, ct, admin: true));
         });
 
         admin.MapPut("/{delegateNik}", async (string nik, string delegateNik, SetDelegateRequest req, HttpContext http, IPopDbContext db,
@@ -82,11 +83,11 @@ public static class CalendarDelegateEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var owner = await db.Users.AsNoTracking().Where(u => u.Nik == nik && u.IsActive).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+            var owner = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: true, ct);
             if (owner is null) return Results.NotFound();
             var r = await GrantAsync(db, notifs, MeetingEndpoints.NotifyLog(http), owner.Value, delegateNik, req.Level, me.Value, ct);
             return r is GrantResult.Granted or GrantResult.Changed or GrantResult.Unchanged
-                ? Results.Ok(await ListDelegatesAsync(db, owner.Value, ct)) : GrantError(r);
+                ? Results.Ok(await ListDelegatesAsync(db, owner.Value, ct, admin: true)) : GrantError(r);
         });
 
         admin.MapDelete("/{delegateNik}", async (string nik, string delegateNik, HttpContext http, IPopDbContext db,
@@ -94,10 +95,10 @@ public static class CalendarDelegateEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var owner = await db.Users.AsNoTracking().Where(u => u.Nik == nik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+            var owner = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: false, ct);
             if (owner is null) return Results.NotFound();
             await RevokeAsync(db, notifs, MeetingEndpoints.NotifyLog(http), owner.Value, delegateNik, me.Value, ct);
-            return Results.Ok(await ListDelegatesAsync(db, owner.Value, ct));
+            return Results.Ok(await ListDelegatesAsync(db, owner.Value, ct, admin: true));
         });
 
         return app;
@@ -105,22 +106,23 @@ public static class CalendarDelegateEndpoints
 
     // ── Queries ──
 
-    public static async Task<List<DelegateDto>> ListDelegatesAsync(IPopDbContext db, Guid ownerId, CancellationToken ct) =>
+    /// <paramref name="admin"/>: the caller may see NIKs (Admin → People); everyone else gets Nik = null and works with UserId.
+    public static async Task<List<DelegateDto>> ListDelegatesAsync(IPopDbContext db, Guid ownerId, CancellationToken ct, bool admin = false) =>
         await db.CalendarDelegates.AsNoTracking()
             .Where(d => d.OwnerId == ownerId && d.Delegate.IsActive)
             .OrderBy(d => d.CreatedAt)
-            .Select(d => new DelegateDto(d.Delegate.Nik, d.Delegate.Name, d.Delegate.Department != null ? d.Delegate.Department.Name : null,
+            .Select(d => new DelegateDto(admin ? d.Delegate.Nik : null, d.Delegate.Name, d.Delegate.Department != null ? d.Delegate.Department.Name : null,
                 d.Level, d.CreatedById != null && d.CreatedById != ownerId
                     ? db.Users.Where(u => u.Id == d.CreatedById).Select(u => u.Name).FirstOrDefault() : null,
-                d.CreatedAt))
+                d.CreatedAt, d.DelegateId))
             .ToListAsync(ct);
 
     /// Calendars I can change for someone (Edit my events / Act on my behalf).
-    public static async Task<List<ManagedCalendarDto>> ListManagedAsync(IPopDbContext db, Guid delegateId, CancellationToken ct) =>
+    public static async Task<List<ManagedCalendarDto>> ListManagedAsync(IPopDbContext db, Guid delegateId, CancellationToken ct, bool admin = false) =>
         await db.CalendarDelegates.AsNoTracking()
             .Where(d => d.DelegateId == delegateId && d.Owner.IsActive && (d.Level == DelegateLevel.Edit || d.Level == DelegateLevel.Full))
             .OrderBy(d => d.Owner.Name)
-            .Select(d => new ManagedCalendarDto(d.Owner.Nik, d.Owner.Name, d.Owner.Department != null ? d.Owner.Department.Name : null, d.Level))
+            .Select(d => new ManagedCalendarDto(admin ? d.Owner.Nik : null, d.Owner.Name, d.Owner.Department != null ? d.Owner.Department.Name : null, d.Level, d.OwnerId))
             .ToListAsync(ct);
 
     /// The viewer's delegate level on the owner's calendar, or null.
@@ -186,7 +188,9 @@ public static class CalendarDelegateEndpoints
     public static async Task<bool> RevokeAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log,
         Guid ownerId, string? delegateNik, Guid actorId, CancellationToken ct)
     {
-        var row = await db.CalendarDelegates.FirstOrDefaultAsync(d => d.OwnerId == ownerId && d.Delegate.Nik == delegateNik, ct);
+        var target = await CalendarPersonKey.UserIdAsync(db, delegateNik, activeOnly: false, ct);
+        if (target is null) return false;
+        var row = await db.CalendarDelegates.FirstOrDefaultAsync(d => d.OwnerId == ownerId && d.DelegateId == target, ct);
         if (row is null) return false;
         db.CalendarDelegates.Remove(row);
         await AuditAsync(db, actorId, "calendar.delegate.revoke", ownerId, row.DelegateId, row.Level, DateTime.UtcNow, ct);
@@ -254,13 +258,14 @@ public static class CalendarDelegateEndpoints
 
     // ── Acting on behalf ──
 
-    /// Whose calendar a write goes to: mine, or — with ownerNik — an owner I may edit for.
+    /// Whose calendar a write goes to: mine, or — with ownerNik (the owner's user id, or the NIK for old callers) — an owner I may edit for.
     /// Returns (owner, actedBy) where actedBy is null when I act for myself, or an error result.
     public static async Task<(Guid OwnerId, Guid? ActedBy, IResult? Error)> ResolveOwnerAsync(IPopDbContext db, Guid me, string? ownerNik,
         string required, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(ownerNik)) return (me, null, null);
-        var owner = await db.Users.AsNoTracking().Where(u => u.Nik == ownerNik && u.IsActive).Select(u => new { u.Id, u.Name }).FirstOrDefaultAsync(ct);
+        var ownerId = await CalendarPersonKey.UserIdAsync(db, ownerNik, activeOnly: true, ct);
+        var owner = ownerId is null ? null : await db.Users.AsNoTracking().Where(u => u.Id == ownerId).Select(u => new { u.Id, u.Name }).FirstOrDefaultAsync(ct);
         if (owner is null) return (me, null, Results.NotFound());
         if (owner.Id == me) return (me, null, null);
         var level = await LevelAsync(db, owner.Id, me, ct);
@@ -343,6 +348,7 @@ public static class CalendarDelegateEndpoints
 
     public record SetDelegateRequest(string? Level);
     /// GrantedBy = the admin's name when an admin (not the owner) set it up.
-    public record DelegateDto(string Nik, string Name, string? Department, string Level, string? GrantedBy, DateTime CreatedAt);
-    public record ManagedCalendarDto(string Nik, string Name, string? Department, string Level);
+    /// UserId is the key; Nik is for an admin only (Admin → People).
+    public record DelegateDto(string? Nik, string Name, string? Department, string Level, string? GrantedBy, DateTime CreatedAt, Guid UserId = default);
+    public record ManagedCalendarDto(string? Nik, string Name, string? Department, string Level, Guid UserId = default);
 }

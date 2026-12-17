@@ -56,7 +56,7 @@
                             <div class="cs-row @(row.Key == flashKey ? "new" : "") @(row.Key == leavingKey ? "leaving" : "")" @key="row.Key">
                                 @if (row.Kind == "person")
                                 {
-                                    <PersonAvatar Nik="@row.Nik" Name="@row.Name" Size="30" Decorative="true" />
+                                    <PersonAvatar UserId="@row.UserId" Name="@row.Name" Size="30" Decorative="true" />
                                 }
                                 else
                                 {
@@ -130,7 +130,7 @@
                         <span class="cs-gi"><i data-lucide="eye"></i></span>
                         <span class="cs-t"><b>People who follow your calendar · @followers.Count</b><small>They see what the access above allows</small></span>
                         <span class="cs-faces">
-                            @foreach (var f in followers.Take(3)) { <PersonAvatar Nik="@f.Nik" Name="@f.Name" Size="24" Decorative="true" /> }
+                            @foreach (var f in followers.Take(3)) { <PersonAvatar UserId="@f.UserId" Name="@f.Name" Size="24" Decorative="true" /> }
                             @if (followers.Count > 3) { <span class="more">+@(followers.Count - 3)</span> }
                         </span>
                     </div>
@@ -245,7 +245,8 @@
 }
 
 @code {
-    public record DelegateRow(string Nik, string Name, string? Department, string Level, string? GrantedBy, DateTime CreatedAt);
+    /// UserId is the key; Nik is admin-only (null for everyone else).
+    public record DelegateRow(string? Nik, string Name, string? Department, string Level, string? GrantedBy, DateTime CreatedAt, Guid UserId = default);
     public record GroupRow(Guid Id, string Kind, Guid TargetId, string Name, int Members, string Level);
     public record Target(string Kind, Guid Id, string Name, int Members);
     public record SettingsDto(bool NotifyDelegateChanges, bool NotifyShareRequests, bool SharingIntroSeen);
@@ -254,7 +255,7 @@
         public DateTime Start => AllDay ? StartAt.Date : StartAt.ToLocalTime();
         public DateTime End => AllDay ? EndAt.Date : EndAt.ToLocalTime();
     }
-    private sealed record Row(string Key, string Kind, string? Nik, Guid? GroupId, string Name, string Sub, string Level);
+    private sealed record Row(string Key, string Kind, Guid? UserId, Guid? GroupId, string Name, string Sub, string Level);
     public sealed record LevelDef(string Key, string Label, string Short, string Icon, string Hint, bool Group);
 
     public static readonly LevelDef[] Levels =
@@ -276,7 +277,7 @@
     /// Fired after a connected calendar (#110) was added, changed, synced or removed (rail rows + feed reload).
     [Parameter] public EventCallback ConnectedChanged { get; set; }
     /// Open straight into "Share with…" for this person at this level (from an Allow link).
-    [Parameter] public (string Nik, string Name)? AllowFor { get; set; }
+    [Parameter] public (Guid UserId, string Name)? AllowFor { get; set; }
     /// General › Holidays: the same setting as the rail's "Holidays" checkbox (the page keeps it).
     [Parameter] public bool ShowHolidays { get; set; } = true;
     [Parameter] public EventCallback<bool> ShowHolidaysChanged { get; set; }
@@ -292,7 +293,7 @@
     private string addKind = "person", groupQ = "";
     private List<Target> targets = [];
     private List<PreviewItem>? preview;
-    public record FollowerRow(string Nik, string Name, string? Department, string? Level = null);
+    public record FollowerRow(string? Nik, string Name, string? Department, string? Level = null, Guid UserId = default);
     private List<FollowerRow>? followers;
     private CalendarDisplay display = CalendarDisplay.Default;
     private static readonly (string, string)[] DisplayViews = [("day", "Day"), ("week", "Week"), ("month", "Month"), ("agenda", "Agenda")];
@@ -306,7 +307,7 @@
             wasOpen = true;
             adding = false; ladderFor = null; previewLevel = null; tab = "general";
             await Task.WhenAll(LoadRowsAsync(), LoadSettingsAsync(), LoadPreviewAsync(), LoadFollowersAsync(), LoadDisplayAsync(), LoadAttentionAsync());
-            if (AllowFor is { } a) await AllowAsync(a.Nik, a.Name);
+            if (AllowFor is { } a) await AllowAsync(a.UserId, a.Name);
         }
         else if (!Open) wasOpen = false;
     }
@@ -329,7 +330,7 @@
             groupTargets.Clear();
             foreach (var gr in groups) groupTargets["g:" + gr.Id] = gr.TargetId;
             rows = [
-                .. (await people ?? []).Select(p => new Row("p:" + p.Nik, "person", p.Nik, null, p.Name,
+                .. (await people ?? []).Select(p => new Row("p:" + p.UserId, "person", p.UserId, null, p.Name,
                     (p.Department ?? "") + (p.GrantedBy is not null ? $"{(p.Department is null ? "" : " · ")}Set by {p.GrantedBy}" : "") is { Length: > 0 } s ? s : Hint(p.Level), p.Level)),
                 .. groups.Select(g => new Row("g:" + g.Id, g.Kind, null, g.Id, g.Name,
                     $"{g.Members} people · new members included", g.Level)),
@@ -391,7 +392,7 @@
         ladderFor = null;
         if (row.Level == level) return;
         var ok = row.Kind == "person"
-            ? await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{Uri.EscapeDataString(row.Nik!)}", new { level })
+            ? await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{row.UserId}", new { level })
             : await SendAsync(HttpMethod.Put, "/api/calendar/group-shares", GroupBody(row, level));
         if (!ok) return;
         await AfterChangeAsync(row.Key, $"{row.Name} can now {LevelLabel(level).ToLowerInvariant()}.");
@@ -415,7 +416,7 @@
         StateHasChanged();
         await Task.Delay(220);
         var ok = row.Kind == "person"
-            ? await SendAsync(HttpMethod.Delete, $"/api/calendar/delegates/{Uri.EscapeDataString(row.Nik!)}", null)
+            ? await SendAsync(HttpMethod.Delete, $"/api/calendar/delegates/{row.UserId}", null)
             : await SendAsync(HttpMethod.Delete, $"/api/calendar/group-shares/{row.GroupId}", null);
         leavingKey = null;
         if (ok) await AfterChangeAsync(null, $"Stopped sharing with {row.Name}.");
@@ -431,15 +432,17 @@
 
     private async Task AddPersonAsync(MemberSearchRow p)
     {
-        if (p.Nik == Auth.Me?.Nik) { Toasts.Show("That's your own calendar.", ToastKind.Info); return; }
-        var existing = rows?.FirstOrDefault(r => r.Nik == p.Nik);
+        // People go by user id (NIK is admin-only); a NIK-only row from an older picker still works as the key.
+        var id = IPop.Web.Pages.Calendar.IdOf(p);
+        if (id is { } mine ? mine == Auth.Me?.UserId : p.Nik == Auth.Me?.Nik) { Toasts.Show("That's your own calendar.", ToastKind.Info); return; }
+        var existing = id is null ? null : rows?.FirstOrDefault(r => r.UserId == id);
         if (existing is not null) { adding = false; flashKey = existing.Key; ladderFor = existing.Key; return; }
-        if (await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{Uri.EscapeDataString(p.Nik)}", new { level = "titles" }))
+        if (await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{Uri.EscapeDataString(IPop.Web.Pages.Calendar.KeyOf(p))}", new { level = "titles" }))
         {
             // The picker hands its <body> list back after its own render; close the add row only after that.
             await Task.Delay(120);
             adding = false;
-            await AfterChangeAsync("p:" + p.Nik, $"{p.Name} can now see your event titles. They've been notified.");
+            await AfterChangeAsync(id is null ? null : "p:" + id, $"{p.Name} can now see your event titles. They've been notified.");
         }
     }
 
@@ -468,19 +471,19 @@
     }
 
     /// Allow link from a request notification: add them at See event titles (or flash them if already there).
-    public async Task AllowAsync(string nik, string name)
+    public async Task AllowAsync(Guid userId, string name)
     {
-        var existing = rows?.FirstOrDefault(r => r.Nik == nik);
+        var existing = rows?.FirstOrDefault(r => r.UserId == userId);
         if (existing is not null && existing.Level != "titles" && Levels.ToList().FindIndex(l => l.Key == existing.Level) > 0)
         {
             flashKey = existing.Key;
             Toasts.Show($"{name} can already {LevelLabel(existing.Level).ToLowerInvariant()}.", ToastKind.Info);
             return;
         }
-        if (await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{Uri.EscapeDataString(nik)}", new { level = "titles" }))
+        if (await SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{userId}", new { level = "titles" }))
         {
-            await AfterChangeAsync("p:" + nik, $"Allowed — {name} can now see your event titles.");
-            ladderFor = "p:" + nik;
+            await AfterChangeAsync("p:" + userId, $"Allowed — {name} can now see your event titles.");
+            ladderFor = "p:" + userId;
         }
     }
 

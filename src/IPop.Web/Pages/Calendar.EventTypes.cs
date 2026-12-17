@@ -60,7 +60,7 @@ public partial class Calendar
     /// Find a time: a lane's leave (a busy type it may show, e.g. Cuti) as "Rina is on Cuti · Wed 16 – Fri 18 Dec".
     internal IEnumerable<(string Who, EventTypeTag Type, DateTime From, DateTime To)> FatLeaves() =>
         fat?.Lanes.SelectMany(l => l.Blocks.Where(b => b.Type is not null && b.EndAt - b.StartAt >= TimeSpan.FromHours(20))
-            .Select(b => (l.Nik == Auth.Me?.Nik ? "You" : l.Name, b.Type!, b.StartAt.ToLocalTime(), b.EndAt.ToLocalTime().AddMinutes(-1)))) ?? [];
+            .Select(b => (l.UserId == Auth.Me?.UserId ? "You" : l.Name, b.Type!, b.StartAt.ToLocalTime(), b.EndAt.ToLocalTime().AddMinutes(-1)))) ?? [];
 
     internal static string LeaveRange(DateTime from, DateTime to) =>
         from.Date == to.Date ? from.ToString("ddd d MMM") : $"{from:ddd d} – {to:ddd d MMM}";
