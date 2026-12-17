@@ -100,6 +100,6 @@ public sealed partial class ChatService
 
         await db.SaveChangesAsync(ct);
 
-        return new MessageResultDto(true, MapToMessageDto(message, userId), null);
+        return new MessageResultDto(true, await MapOneAsync(message, userId, ct), null);
     }
 }

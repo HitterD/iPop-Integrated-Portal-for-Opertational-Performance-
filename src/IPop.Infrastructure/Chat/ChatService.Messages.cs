@@ -22,6 +22,9 @@ public sealed partial class ChatService
             return new MessageResultDto(false, null, "content_too_long");
         if (!ChatLimits.SenderTypes.Contains(req.Type ?? "text"))
             return new MessageResultDto(false, null, "invalid_type");
+        // A poll is JSON that every member's client and the server read back: only a well-formed NEW poll (no votes yet) may be posted.
+        if (!PollVotes.IsValidNew(req.Content))
+            return new MessageResultDto(false, null, "invalid_poll");
 
         // Validate sender is active member of room
         var isMember = await db.ChatRoomMembers
@@ -379,7 +382,7 @@ public sealed partial class ChatService
             var requestedOrigin = original.ForwardedFromMessageId ?? original.Id;
             if (replay.ForwardedFromMessageId != requestedOrigin)
                 return new MessageResultDto(false, null, "idempotency_conflict");
-            return new MessageResultDto(true, MapToMessageDto(replay, userId), null, Replayed: true);
+            return new MessageResultDto(true, await MapOneAsync(replay, userId, ct), null, Replayed: true);
         }
 
         var now = DateTime.UtcNow;
@@ -453,7 +456,7 @@ public sealed partial class ChatService
             if (winner is null) throw;
             if (winner.ForwardedFromMessageId != originMessageId)
                 return new MessageResultDto(false, null, "idempotency_conflict");
-            return new MessageResultDto(true, MapToMessageDto(winner, userId), null, Replayed: true);
+            return new MessageResultDto(true, await MapOneAsync(winner, userId, ct), null, Replayed: true);
         }
 
         var saved = await db.ChatMessages
@@ -464,7 +467,7 @@ public sealed partial class ChatService
             .Include(m => m.ReadReceipts)
             .FirstAsync(m => m.Id == newMessage.Id, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(saved, userId), null);
+        return new MessageResultDto(true, await MapOneAsync(saved, userId, ct), null);
     }
 
     public async Task<PagedResult<RoomListDto>> SearchRoomsAsync(Guid userId, string query, CancellationToken ct)
@@ -729,6 +732,6 @@ public sealed partial class ChatService
             .Include(m => m.ReadReceipts)
             .FirstAsync(m => m.Id == message.Id, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(saved, senderId), null);
+        return new MessageResultDto(true, await MapOneAsync(saved, senderId, ct), null);
     }
 }

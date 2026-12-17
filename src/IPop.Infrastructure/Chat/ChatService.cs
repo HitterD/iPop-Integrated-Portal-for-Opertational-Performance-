@@ -61,13 +61,13 @@ public sealed partial class ChatService : IChatService
 
     private MessageDto MapToMessageDto(ChatMessage m, Guid currentUserId,
         IReadOnlyDictionary<Guid, MentionInfo>? mentionInfo = null,
-        IReadOnlyDictionary<string, Guid>? pollNikToId = null)
+        PollBatch? polls = null)
     {
         var content = m.IsDeleted
             ? m.DeletedByType == "admin"
                 ? "This message was deleted by an admin"
                 : "This message was deleted"
-            : PollVotes.Normalize(m.Content, pollNikToId);
+            : PollBatch.Content(polls, m);
 
         ReplyPreviewDto? replyPreview = null;
         if (m.ReplyTo is not null)
@@ -244,26 +244,16 @@ public sealed partial class ChatService : IChatService
     private async Task<List<MessageDto>> MapWithMentionsAsync(IReadOnlyList<ChatMessage> messages, Guid currentUserId, CancellationToken ct)
     {
         var info = await LoadMentionInfoAsync(messages.Select(m => m.Id).ToList(), ct);
-        var polls = await PollNikMapAsync(messages, ct);
+        var polls = await PollBatch.BuildAsync(db, messages, ct);
         return messages.Select(m => MapToMessageDto(m, currentUserId, info, polls)).ToList();
     }
 
     private async Task<MessageDto> MapWithMentionsAsync(ChatMessage message, Guid currentUserId, CancellationToken ct)
-        => MapToMessageDto(message, currentUserId, await LoadMentionInfoAsync([message.Id], ct), await PollNikMapAsync([message], ct));
+        => MapToMessageDto(message, currentUserId, await LoadMentionInfoAsync([message.Id], ct), await PollBatch.BuildAsync(db, [message], ct));
 
-    /// NIK -> user id for the legacy voters of the polls in this batch: ONE query, and none at all unless a poll
-    /// still holds NIK entries (rows written before item 237). Null when there is nothing to map.
-    private async Task<IReadOnlyDictionary<string, Guid>?> PollNikMapAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
-    {
-        HashSet<string>? niks = null;
-        foreach (var m in messages)
-            if (!m.IsDeleted && PollVotes.IsPoll(m.Content))
-                foreach (var k in PollVotes.LegacyKeys(m.Content)) (niks ??= new(StringComparer.OrdinalIgnoreCase)).Add(k);
-        if (niks is null) return null;
-        var list = niks.ToList();
-        var rows = await db.Users.AsNoTracking().Where(u => list.Contains(u.Nik)).Select(u => new { u.Nik, u.Id }).ToListAsync(ct);
-        return rows.GroupBy(r => r.Nik, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
-    }
+    /// One message without the mention lookup (forward, thread reply, emergency, delete): still maps poll voters to ids.
+    private async Task<MessageDto> MapOneAsync(ChatMessage message, Guid currentUserId, CancellationToken ct)
+        => MapToMessageDto(message, currentUserId, polls: await PollBatch.BuildAsync(db, [message], ct));
 
     private async Task<string?> ValidateProjectTaskMentionsAsync(Guid senderId, string content, CancellationToken ct)
     {

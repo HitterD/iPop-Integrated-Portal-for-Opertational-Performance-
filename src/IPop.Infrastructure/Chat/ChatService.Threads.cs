@@ -34,6 +34,8 @@ public sealed partial class ChatService
             return new MessageResultDto(false, null, "blocked");
         if (!ChatLimits.SenderTypes.Contains(req.Type ?? "text"))
             return new MessageResultDto(false, null, "invalid_type");
+        if (!PollVotes.IsValidNew(req.Content))
+            return new MessageResultDto(false, null, "invalid_poll");
 
         var threadProjErr = await ValidateProjectTaskMentionsAsync(senderId, req.Content, ct);
         if (threadProjErr != null)
@@ -62,7 +64,7 @@ public sealed partial class ChatService
         if (existing is not null)
         {
             if (existing.Content == req.Content)
-                return new MessageResultDto(true, MapToMessageDto(existing, senderId), null, Replayed: true);
+                return new MessageResultDto(true, await MapOneAsync(existing, senderId, ct), null, Replayed: true);
             else
                 return new MessageResultDto(false, null, "idempotency_conflict");
         }
@@ -134,7 +136,7 @@ public sealed partial class ChatService
                 .ThenInclude(r => r!.Attachments)
             .FirstAsync(m => m.Id == reply.Id, ct);
 
-        return new MessageResultDto(true, MapToMessageDto(saved, senderId), null);
+        return new MessageResultDto(true, await MapOneAsync(saved, senderId, ct), null);
     }
 
     public async Task<PagedResult<MessageDto>> GetThreadRepliesAsync(Guid parentMessageId, Guid userId, int page, int pageSize, CancellationToken ct)
