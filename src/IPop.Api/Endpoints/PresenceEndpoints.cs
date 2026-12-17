@@ -37,7 +37,7 @@ public static class PresenceEndpoints
             // Leave is one cached read for everyone (never a query per beat).
             var (onLeave, backOn) = row is null ? (false, null) : (await leave.GetEveryoneOnLeaveAsync(ct)).For(row.Id);
             var status = PresenceStatus.ComputeStatusWithLeave(now, manual, now, idle, onLeave);
-            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, status, ct);
+            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, row?.Id, status, ct);
             return Results.Ok(new { status, busyUntil = manual == "busy" ? row?.PresenceBusyUntilUtc : null, backOn });
         }).RequireAuthorization();
 
@@ -72,7 +72,7 @@ public static class PresenceEndpoints
             var userId = await db.Users.AsNoTracking().Where(u => u.Nik == nik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
             var (onLeave, backOn) = userId is { } id ? (await leave.GetEveryoneOnLeaveAsync(ct)).For(id) : (false, null);
             status = PresenceStatus.ApplyLeave(status, onLeave);
-            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, status, ct);
+            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, userId, status, ct);
             return Results.Ok(new { status, backOn });
         }).RequireAuthorization();
 
@@ -107,7 +107,7 @@ public static class PresenceEndpoints
             // Busy is still stored while on leave (it applies again the day leave ends); leave shows meanwhile.
             var (onLeave, backOn) = (await leave.GetEveryoneOnLeaveAsync(ct)).For(before.Id);
             var status = PresenceStatus.ComputeStatusWithLeave(before.PresenceLastSeenAt, req.Status, now, before.PresenceIsIdle, onLeave);
-            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, status, ct);
+            if (presence.Track(nik, status)) await presence.BroadcastAsync(nik, before.Id, status, ct);
             return Results.Ok(new { status, busyUntil = until, backOn });
         }).RequireAuthorization();
 

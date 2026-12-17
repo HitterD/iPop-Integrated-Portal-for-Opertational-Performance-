@@ -226,7 +226,11 @@ public class LeavePresenceTests
         await PresenceSweepWorker.SweepOnceAsync(t.Db, svc, presence, Now, default);
         Assert.Contains(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChanged && s.Args.SequenceEqual(new object?[] { "O1", "leave" }));
         Assert.Contains(rt.Sent, s => s.Args.SequenceEqual(new object?[] { "B1", "leave" }));
-        Assert.Equal(2, rt.Sent.Count);
+        Assert.Equal(2, rt.Sent.Count(s => s.Evt == RealtimeEvents.PresenceChanged));
+        // Item 230 step B: each change also goes out keyed by user id, without the NIK.
+        Assert.Contains(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChangedById && s.Args.SequenceEqual(new object?[] { offline.Id, "leave" }));
+        Assert.Contains(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChangedById && s.Args.SequenceEqual(new object?[] { busy.Id, "leave" }));
+        Assert.Equal(4, rt.Sent.Count);
 
         rt.Sent.Clear();
         await PresenceSweepWorker.SweepOnceAsync(t.Db, svc, presence, Now, default);
@@ -253,9 +257,10 @@ public class LeavePresenceTests
         await PresenceSweepWorker.SweepOnceAsync(t.Db, svc, presence, clock.Utc, default);
         clock.Utc = D(2026, 12, 16, 17).AddSeconds(30);                    // a new UTC hour = a fresh cache key
         await PresenceSweepWorker.SweepOnceAsync(t.Db, svc, presence, clock.Utc, default);
-        Assert.Equal(new object?[] { "N1", "leave" }, rt.Sent.Single().Args);
+        Assert.Equal(new object?[] { "N1", "leave" }, rt.Sent.Single(s => s.Evt == RealtimeEvents.PresenceChanged).Args);
         clock.Utc = D(2026, 12, 17, 17).AddSeconds(30);                    // 00:00 Fri WIB
         await PresenceSweepWorker.SweepOnceAsync(t.Db, svc, presence, clock.Utc, default);
-        Assert.Equal(new object?[] { "N1", "off" }, rt.Sent.Last().Args);
+        Assert.Equal(new object?[] { "N1", "off" }, rt.Sent.Last(s => s.Evt == RealtimeEvents.PresenceChanged).Args);
+        Assert.Equal(new object?[] { me.Id, "off" }, rt.Sent.Last(s => s.Evt == RealtimeEvents.PresenceChangedById).Args);
     }
 }
