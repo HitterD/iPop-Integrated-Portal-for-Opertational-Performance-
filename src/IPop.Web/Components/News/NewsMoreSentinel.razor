@@ -1,0 +1,56 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* An invisible end marker. When it scrolls into view (or is already in view after a short page) the host is asked
+   for the next page; it is not rendered while a page is loading or when nothing is left. Same observer as the
+   People lists (people-scroll.js). *@
+<div class="nh-end-wrap" @ref="wrap" aria-hidden="true">
+    @if (HasMore && !Loading) { <div class="nh-end" @ref="sentinel"></div> }
+</div>
+
+@code {
+    [Parameter] public bool HasMore { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public EventCallback OnNearEnd { get; set; }
+
+    private ElementReference wrap, sentinel;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<NewsMoreSentinel>? self;
+    private bool watching, disposed;
+
+    [JSInvokable] public Task NearEnd() => HasMore && !Loading ? OnNearEnd.InvokeAsync() : Task.CompletedTask;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed) return;
+        try
+        {
+            if (HasMore && !Loading)
+            {
+                // Observing again after every render also re-checks a page that did not fill the screen.
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
+                self ??= DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("observe", wrap, sentinel, self);
+                watching = true;
+            }
+            else if (watching && module is not null)
+            {
+                await module.InvokeVoidAsync("stop", wrap);   // last page (or loading): nothing left to watch
+                watching = false;
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }   // prerender / circuit gone
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        self?.Dispose();
+        if (module is null) return;
+        try { if (watching) await module.InvokeVoidAsync("stop", wrap); await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { }
+    }
+}
