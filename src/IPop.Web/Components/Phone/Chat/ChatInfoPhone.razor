@@ -46,7 +46,7 @@
                 var mem = m;
                 <div class="m-chat-mem">
                     <button type="button" class="ph-row" @onclick="() => OnProfile.InvokeAsync(mem.Nik)">
-                        <span class="ph-row-lead"><PersonAvatar Nik="@mem.Nik" Name="@mem.Name" Size="40" Status="@(mem.PresenceStatus == "on" ? "on" : null)" Decorative="true" /></span>
+                        <span class="ph-row-lead"><PersonAvatar Nik="@mem.Nik" Name="@mem.Name" Size="40" Status="@(mem.PresenceStatus is "on" or "leave" ? mem.PresenceStatus : null)" Decorative="true" /></span>
                         <span class="ph-row-main">
                             <span class="ph-row-title">@IPop.Application.PersonName.Display(mem.Name)</span>
                             <span class="ph-row-sub">@Presence(mem)@(IPop.Application.Chat.ChatJobLine.Of(mem) is { } job ? " · " + job : "")</span>

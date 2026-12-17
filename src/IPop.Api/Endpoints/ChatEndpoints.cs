@@ -1074,7 +1074,7 @@ public static partial class ChatEndpoints
         // GET /api/chat/users/directory?q= — the new-conversation picker shows the whole
         // staff list (not just recent chats), so it needs position + department up front.
         // Excludes the caller: you cannot open a conversation with yourself.
-        g.MapGet("/users/directory", async (string? q, HttpContext http, IPopDbContext db, ICalendarLeaveService? leave, CancellationToken ct) =>
+        g.MapGet("/users/directory", async (string? q, HttpContext http, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -1125,7 +1125,7 @@ public static partial class ChatEndpoints
         // Returns a DirectoryEmployee-shaped row (camelCase) so the client reuses ProfileDrawer
         // verbatim. Manager resolved Nik → Name via a second lookup (1 row, no N+1).
         // Accepts the user id (deep links carry it instead of the NIK) or, for older callers, a NIK.
-        g.MapGet("/users/{nik}", async (string nik, IPopDbContext db, ICalendarLeaveService? leave, CancellationToken ct) =>
+        g.MapGet("/users/{nik}", async (string nik, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var users = db.Users.Include(x => x.Department).Include(x => x.Site).AsNoTracking();
             var u = Guid.TryParse(nik, out var uid)

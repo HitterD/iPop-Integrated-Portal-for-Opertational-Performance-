@@ -18,7 +18,7 @@ public static class ChatPeopleEndpoints
     /// The caller is never listed. Ranking is shared with Ctrl+K (PeopleSearchQuery).
     public static void Map(RouteGroupBuilder g)
     {
-        g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, ICalendarLeaveService? leave, CancellationToken ct) =>
+        g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
         {
             var me = IPop.Api.Auth.CurrentUser.IdFromToken(http.User)
                 ?? (http.User.FindFirst("nik")?.Value is { Length: > 0 } nik
