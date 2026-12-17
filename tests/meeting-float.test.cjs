@@ -77,13 +77,13 @@ const path = require('node:path');
 const web = p => fs.readFileSync(path.join(__dirname, '../src/IPop.Web', p), 'utf8');
 const rule = (() => {
   const css = web('wwwroot/css/v6/meeting-float.css');
-  const m = css.match(/body:has\(([\s\S]*?)\)\s*\.mx-float\s*\{\s*z-index:\s*60;/);
+  const m = css.match(/body:has\((:is\([^{}]*?)\)\s*\.mx-float\s*\{\s*z-index:\s*50;/);   // the rule itself, not the comment above it
   assert.ok(m, 'the drop-under rule exists');
   return m[1];
 })();
 
 test('the drop-under rule matches generic modals and never the hidden meeting view', () => {
-  assert.match(rule, /\[aria-modal="true"\]/);
+  assert.match(rule, /\[aria-modal="true"\]:not\(\.oc-modal\)/);
   assert.match(rule, /dialog\[open\]/);
   assert.match(rule, /:not\(\.mr-meet, \.mr-meet \*\)/);
 });
@@ -112,4 +112,38 @@ for (const [file, cls] of [
 test('the open mail composer counts, the minimized one does not', () => {
   assert.match(rule, /\.outlook-composer:not\(\.minimized\)/);
   assert.match(web('Components/Mail/MailComposer.razor'), /ComposerDockState\.Minimized => "minimized"/);
+});
+
+// Layers without aria-modal: the rule names their OPEN state only (their roots are rendered while closed).
+for (const [file, open, closedRoot] of [
+  ['Components/ProfileDrawer.razor', '.profile-sheet-backdrop.on', 'profile-sheet'],
+  ['Components/Admin/AdminUserManagement.razor', '.backdrop.on', 'adm-inspector'],
+  ['Pages/Files.razor', '.backdrop.on', 'nas-fit'],
+  ['Components/Tutorial/TutorialHost.razor', '.tut-scrim', 'tut-help'],
+]) {
+  test(`${file}: open layer ${open} covers the window, the closed one does not`, () => {
+    const src = web(file);
+    const cls = open.split('.').filter(Boolean);
+    for (const c of cls.filter(c => c !== 'on')) assert.ok(src.includes(c), `${file} still renders .${c}`);
+    assert.ok(rule.includes(open), `${open} is in the drop-under rule`);
+    assert.ok(!new RegExp(`\\.${closedRoot}(?![\\w-])(?!\\.on)`).test(rule.replace(open, '')), `bare .${closedRoot} must not match while closed`);
+  });
+}
+test('the Help panel scrim exists only while Help is open', () => {
+  assert.match(web('Components/Tutorial/TutorialHost.razor'), /@if \(Tutorials\.HelpOpen\)[\s\S]{0,300}class="tut-scrim"/);
+});
+
+// Elements that browser scripts keep in the DOM with aria-modal="true" while closed would pin the window at z 50
+// (review: Admin Organization). Every such static template must be excluded and its open state named.
+test('aria-modal elements written by scripts are excluded or only exist while open', () => {
+  const dir = path.join(__dirname, '../src/IPop.Web/wwwroot/js');
+  const statics = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js') && !/\.min\.|livekit-client/.test(f))) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const m of src.matchAll(/class="([\w-]+)[^"]*"[^>]*aria-modal="true"/g)) statics.push([f, m[1]]);
+  }
+  assert.deepEqual(statics, [['org-chart.js', 'oc-modal']], 'a new static aria-modal template needs handling here and in meeting-float.css');
+  assert.match(rule, /:not\(\.oc-modal\)/);
+  assert.match(rule, /\.oc-scrim\.on/);
+  assert.match(web('wwwroot/js/org-chart.js'), /this\.\$\('scrim'\)\.classList\.add\('on'\)/);
 });

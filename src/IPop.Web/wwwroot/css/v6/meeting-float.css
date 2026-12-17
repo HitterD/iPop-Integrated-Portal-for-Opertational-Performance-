@@ -107,13 +107,20 @@
 
 /* toasts stay above the window, in their usual place under the header */
 body:has(.mx-float) .toast-host { z-index: 1102; }
-/* An open dialog, drawer or sheet is never covered: the window drops under it (every modal layer sits above 60).
-   Generic: any [aria-modal="true"] or open <dialog> (Calendar drawer, settings sheets, Hub viewer, address book,
-   confirms, phone bottom sheets, onboarding). Named: backdrops of dialogs whose card lacks aria-modal, and the
-   open mail composer (non-modal, but its Send button sits in the window's corner). Inside the hidden meeting
-   view nothing counts. All these are rendered only while open (checked on every main page at rest). */
-body:has(:is([aria-modal="true"], dialog[open], .confirm-backdrop, .ph-scrim, .modal-backdrop, .hb-scrim, .ab-backdrop,
-             .outlook-composer:not(.minimized)):not(.mr-meet, .mr-meet *)) .mx-float { z-index: 60; }
+/* An open dialog, drawer or sheet is never covered: the window drops to z 50, under every modal layer (the lowest,
+   the shared .backdrop, is 60). Matched only while open:
+   - generic: [aria-modal="true"] or an open <dialog> (Calendar drawer, settings sheets, Hub viewer, address book,
+     confirms, phone bottom sheets, onboarding, News drawers, directory sheet). Excluded: .oc-modal, which
+     js/org-chart.js keeps in the DOM all the time on the Admin Organization page; its open state is .oc-scrim.on.
+   - named, for layers without aria-modal: the shared .backdrop.on (Admin user inspector, Files NAS sign-in drawer,
+     chat drawers), .profile-sheet-backdrop.on (contact sheet), .tut-scrim (Help panel), .hb-scrim, .ab-backdrop,
+     .confirm-backdrop, .ph-scrim, .modal-backdrop, and the open mail composer (non-modal, but its Send button
+     sits in the window's corner).
+   Nothing inside the hidden meeting view counts. Checked: none of these is present at rest on the main pages;
+   the always-rendered elements (.oc-modal, .profile-sheet, .drawer.adm-inspector) count only with .on. */
+body:has(:is([aria-modal="true"]:not(.oc-modal), dialog[open], .oc-scrim.on, .backdrop.on, .profile-sheet-backdrop.on,
+             .tut-scrim, .confirm-backdrop, .ph-scrim, .modal-backdrop, .hb-scrim, .ab-backdrop,
+             .outlook-composer:not(.minimized)):not(.mr-meet, .mr-meet *)) .mx-float { z-index: 50; }
 
 /* ---------- phone portrait 150 x 212 (mockup 06) ---------- */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
