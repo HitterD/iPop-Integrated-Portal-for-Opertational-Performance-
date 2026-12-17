@@ -17,10 +17,13 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
 
     public async Task<CallResultDto> CreateCallAsync(Guid callerId, CreateCallRequest req, CancellationToken ct)
     {
-        // Peer addressed by NIK (directory identity) — resolved server-side.
+        // Peer addressed by NIK (directory identity) or, for callers who never get a NIK (office rule: NIK is admin-only),
+        // by user id — resolved server-side.
         if (string.IsNullOrWhiteSpace(req.PeerNik))
             return Fail(CallErrors.PeerNotFound, "Peer NIK is required.");
-        var peer = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == req.PeerNik && u.IsActive, ct);
+        var peer = Guid.TryParse(req.PeerNik, out var peerId)
+            ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == peerId && u.IsActive, ct)
+            : await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == req.PeerNik && u.IsActive, ct);
         if (peer is null)
             return Fail(CallErrors.PeerNotFound, "Peer user not found or inactive.");
         if (peer.Id == callerId)
