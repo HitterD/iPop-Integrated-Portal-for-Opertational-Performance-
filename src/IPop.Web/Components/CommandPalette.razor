@@ -72,7 +72,7 @@
                         @if (m.Key == "people")
                         {
                             <PeopleScroll Class="@(filter is null ? "ppl-bounded ppl-cp" : "ppl-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
-                                          Loading="@(st.Status == "searching" || st.LoadingMore)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
+                                          Loading="@(st.Status == "searching" || st.LoadingMore)" Ready="@(st.Status == "ready" && st.Page is not null)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
                                 @foreach (var r in rows) { @Hit(r) }
                                 @if (rows.Count == 0) { <div class="cp-none ppl-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
                             </PeopleScroll>

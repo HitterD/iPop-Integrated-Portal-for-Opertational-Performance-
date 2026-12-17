@@ -292,4 +292,40 @@ public class ChatPeopleSearchTests
         var (rows, total) = await PeopleSearchQuery.PageAsync(t.Verify(), "   ", 0, 20, null, null, Ct);
         Assert.Equal((0, 0), (rows.Count, total));
     }
+
+    [Fact]
+    public void Normalize_never_cuts_a_surrogate_pair_in_half()
+    {
+        // 99 letters, then an emoji (two UTF-16 chars) that straddles the 100-char cut
+        var q = new string('a', 99) + "😀" + "tail";
+        var n = PeopleSearch.NormalizeQuery(q);
+        Assert.Equal(new string('a', 99), n);
+        Assert.True(n.All(c => !char.IsSurrogate(c)));
+
+        // an emoji that fits whole is kept
+        var fits = PeopleSearch.NormalizeQuery(new string('a', 98) + "😀" + "tail");
+        Assert.Equal(new string('a', 98) + "😀", fits);
+        Assert.Equal(100, fits.Length);
+        Assert.True(IsWellFormed(fits));
+    }
+
+    private static bool IsWellFormed(string s)
+    {
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (char.IsHighSurrogate(s[i])) { if (i + 1 >= s.Length || !char.IsLowSurrogate(s[i + 1])) return false; i++; }
+            else if (char.IsLowSurrogate(s[i])) return false;
+        }
+        return true;
+    }
+
+    [Fact]
+    public async Task A_query_cut_inside_an_emoji_is_valid_utf16_and_still_searches()
+    {
+        using var t = new TestDb();
+        Person(t, "S1", "Ratna Dewi");
+        var q = new string('a', 99) + "😀" + "zzz";
+        Assert.Empty(await NamesAsync(t, q));   // no exception, nothing matches
+        Assert.Equal(["Ratna Dewi"], await NamesAsync(t, "ratna"));
+    }
 }

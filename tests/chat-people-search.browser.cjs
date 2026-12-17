@@ -111,6 +111,18 @@ async function openPalette(page, theme) {
   await page.waitForTimeout(1500);
   await page.keyboard.press('Control+k');
   await page.waitForSelector('.cp-card input', { timeout: 20000 });
+  // What a screen reader is told: every insertion of the People live region and every change of its text.
+  await page.evaluate(() => {
+    window.__live = [];
+    const live = n => n.nodeType === 1 && n.matches?.('.ppl-head [aria-live]') ? n : n.querySelector?.('.ppl-head [aria-live]');
+    new MutationObserver(ms => {
+      for (const m of ms) {
+        for (const n of m.addedNodes) { const el = n.nodeType === 1 ? live(n) : null; if (el) window.__live.push('added:' + el.textContent); }
+        const t = m.target.nodeType === 3 ? m.target.parentElement : m.target;
+        if (t?.matches?.('.ppl-head [aria-live]') && t.textContent) window.__live.push(t.textContent);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   await page.keyboard.type('ratna', { delay: 40 });
   await page.waitForSelector('.ppl-head', { timeout: 20000 });
   await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length >= 20, null, { timeout: 20000 });
@@ -163,6 +175,11 @@ async function openPalette(page, theme) {
       assert.equal(await page.evaluate(() => window.__pplObservers.size), 0, 'no observer left behind once the last page is in');
       // A11y: the count is a polite live region, and the sidebar-style list is not announced as loose items.
       assert.equal(await page.locator('.ppl-head [aria-live="polite"]').count(), 1, 'People · N is a polite live region');
+      // ... that is in the DOM (empty) before its text appears, and only ever says the final total (never "People · 0" while loading).
+      const heard = await page.evaluate(() => window.__live);
+      assert.equal(heard.some(x => x === 'People · 0'), false, `the 0 while loading is never announced: ${JSON.stringify(heard)}`);
+      assert.deepEqual(heard.filter((x, i) => i === 0 || x !== heard[i - 1]).filter(x => x !== 'added:'), ['People · 23'], `announced once: ${JSON.stringify(heard)}`);
+      assert.equal(heard[0], 'added:', `the live region was inserted empty first: ${JSON.stringify(heard)}`);
       await page.waitForFunction(() => !document.querySelector('.ppl-loading'), null, { timeout: 5000 });
       assert.equal(await page.locator('.ppl-end').count(), 0, 'no more pages: sentinel gone');
       await shot(page, `ctrlk-${theme}-2-scrolled`);
