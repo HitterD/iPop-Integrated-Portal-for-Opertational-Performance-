@@ -13,7 +13,7 @@ namespace IPop.Notifier.Windows;
 ///  • "stack" (v1): glass cards stacked at the corner; as many as fit the screen height are shown, only the ones that
 ///    physically don't fit wait behind "+N more" and appear as cards close. While held they wait in the queue.
 /// Nothing is ever dropped: every notification is also in the tray Inbox.
-public sealed class PopupManager(IPopClient api, SettingsService settings, LocalState state, DeviceReporter device, Leaders leaders)
+public sealed partial class PopupManager(IPopClient api, SettingsService settings, LocalState state, DeviceReporter device, Leaders leaders)
 {
     private readonly List<NoticeWindow> open = [];
     private readonly Queue<Notice> waiting = new();
@@ -154,17 +154,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         ShowWindow(n, s, held);
     }
 
-    /// A Needs action chat message that came as a "desktopToast" (a leader's / VIP's chat, an emergency): opens as a
-    /// window. One window per conversation: the next message from the same chat refreshes the one already open.
-    public void ShowChat(Notice n)
-    {
-        var s = settings.Effective(DateTime.UtcNow);
-        var held = Held(n, s);
-        if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway
-        ShowWindow(n, s, held);
-    }
-
-    private void ShowWindow(Notice n, NotifierSettings s, bool held)
+    private void ShowWindow(Notice n, NotifierSettings s, bool held, bool chat = false)
     {
         if (n.Module == "chat" && n.TargetUrl is { } url
             && open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == url) is { } same)
@@ -176,11 +166,11 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         if (s.Style == "stack")
         {
             if (held || !StackHasRoom()) { waiting.Enqueue(n); UpdateMore(); CountChanged?.Invoke(); return; }
-            Open(n, s, minimized: false);
+            Open(n, s, minimized: false, chat: chat);
         }
         else
         {
-            Open(n, s, minimized: held);
+            Open(n, s, minimized: held, chat: chat);
         }
         if (!held) Sounds.Play(Sounds.For(n), s);
     }
@@ -234,7 +224,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         if (!state.Held.Contains(n.Id)) state.Held.Add(n.Id);
     }
 
-    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null)
+    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null, bool chat = false)
     {
         if (open.Count == 0)
         {
@@ -243,7 +233,8 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         }
         var w = new NoticeWindow(n, s.Style, api, pending, PageContext);
         w.FormClosed += (_, _) => Closed(w);
-        w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); };
+        w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); ChatCardActed(w, action); };
+        if (chat) TrackChatCard(w);
         w.HeightChanged += _ => Layout();
         w.Activated += (_, _) => Front(w);
         open.Add(w);
@@ -266,9 +257,10 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         open.Remove(w);
         if (restyling) return;
         var s = settings.Effective(DateTime.UtcNow);
+        ChatCardClosed(w, s);
         // A card closed: the next waiting one takes its place (v1). Held ones wait for the user to be back.
         while (waiting.Count > 0 && StackHasRoom() && !Held(waiting.Peek(), s))
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+            OpenWaiting(s);
         Layout();
         Badge();
         UpdateMore();
@@ -286,7 +278,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
             w.WindowState = FormWindowState.Normal;
         }
         while (waiting.Count > 0 && StackHasRoom())
-            Open(waiting.Dequeue(), s with { Style = "stack" }, minimized: false);
+            OpenWaiting(s);
         NextBacklog();
     }
 
@@ -302,6 +294,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         dueAgain.Clear(); snoozed.Clear(); snoozeTimer?.Stop();
         waiting.Clear();
         backlog.Clear();
+        ResetChat();
         actCount = 0;
         foreach (var w in open.ToList()) w.Close();
     }
@@ -316,6 +309,8 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
     public void Restyle()
     {
         var notices = open.Select(w => w.Notice).Concat(waiting).ToList();
+        var card = chatCard?.Notice;
+        ForgetChatCard(); // the chat card is tracked again below; the other chats stay
         waiting.Clear();
         restyling = true;
         foreach (var w in open.ToList()) w.Close();
@@ -325,7 +320,7 @@ public sealed class PopupManager(IPopClient api, SettingsService settings, Local
         foreach (var n in notices)
         {
             if (s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
-            else Open(n, s, minimized: false);
+            else Open(n, s, minimized: false, chat: card is not null && n.Id == card.Id);
         }
         Layout();
     }

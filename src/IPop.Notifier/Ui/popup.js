@@ -6,14 +6,17 @@
   const mailFrame = (...a) => window.popupFrame.mailFrame(...a), nasMenu = (...a) => window.popupFrame.nasMenu(...a), viewer = (...a) => window.popupFrame.viewer(...a);
   const G = '([0-9a-fA-F-]{36})';
   let N, STYLE, ME, NIK, MORE = 0, PENDING = null, CTX = null, root, view = {}, drawn = false, loaded = false, rang = false;
+  // Chat cards (BIGIS #162, popup-chat.js): AUTOHIDE = ms until the card closes itself (0 = never), OTHERS = the other chats waiting behind it, ah = the countdown.
+  let AUTOHIDE = 0, OTHERS = [], ah = null, hiddenWired = false;
   // Maximised (1.5.1, mockup priority.html screen 7): the window becomes what was sent — one layout per source
   // (popup-full.js) from the same real data the loaders fetch (view.src). Restoring goes back to the 440×560 card.
   const isMax = () => document.documentElement.classList.contains('max');
 
-  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; MORE = m.more || 0; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
+  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; MORE = m.more || 0; AUTOHIDE = m.autoHide || 0; OTHERS = m.others || []; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
   // Tiers / leaders / VIPs changed (1.5.0): the header chip follows.
   app.on('context', m => { CTX = m.ctx; if (N && root && window.tiers) { const c = window.tiers.classify(N, CTX); N.leader = c.leader || N.leader; shell(); } });
   app.on('more', m => { MORE = m.count; showMore(); });
+  app.on('others', m => { OTHERS = m.items || []; if (N && root && root.firstElementChild && !isMax()) window.popupChat.drawOthers(root.firstElementChild, chatEnv); });
   // Maximise/restore and Light/Dark re-draw in place (the mail frame takes the new type size / colours).
   let wasMax = null;
   app.on('winstate', m => { if (N && root && !!m.max !== wasMax) shell(); });
@@ -28,6 +31,7 @@
   const threadOf = n => n ? (n.targetUrl || n.id) : null;
   let kept = null;
   function render(prev) {
+    if (ah) { ah.stop(); ah = null; } // a new message restarts the countdown
     const same = prev && threadOf(prev) === threadOf(N);
     kept = same && root ? { ed: root.querySelector('.ed')?.innerHTML || '', replying: !!root.firstElementChild?.classList.contains('replying'),
       att: chipsOf(root), focus: !!document.activeElement?.matches?.('.ed,[data-reply]') } : null;
@@ -45,7 +49,12 @@
       src: null, extras: null, fa: {}, sentLocal: [] };
     drawn = false; loaded = false; rang = false; extrasRun = false;
     shell();
-    load().catch(() => { }).finally(() => { loaded = true; shell(); });
+    load().catch(() => { }).finally(() => {
+      loaded = true;
+      // A chat read somewhere else before the card loaded has nothing left to show.
+      if (view.dismiss) return closeOut('read');
+      shell();
+    });
   }
 
   // iDesk notifications carry the iDesk mark (and its blue) so they never read as iPop's own.
@@ -62,13 +71,33 @@
   const tierChip = () => N.kind === 'approval' ? `<span class="chip appr hc">${IC('stamp')}Approval</span>`
     : N.leader ? `<span class="chip lead hc" title="${esc(N.leader)}">${IC('crown')}${N.leader === 'VIP' ? 'VIP' : 'Your leader'}</span>` : '';
 
+  // Chat (BIGIS #162): "5 unread" next to the Chat label, the "+N other chats" host under the buttons, the auto-hide countdown.
+  const unreadChip = () => N.module === 'chat' && view.unread ? `<span class="chip unr hc">${view.unread} unread</span>` : '';
+  const chatHost = () => N.module === 'chat' ? '<div class="oth" data-oth></div>' : '';
+  const chatEnv = { api, post, snack, openIPop: path => post({ type: 'openIPop', path: path || '/notifications' }), getOthers: () => OTHERS };
+  function armChat(box) {
+    const C = window.popupChat;
+    C.wireOthers(box, chatEnv); C.drawOthers(box, chatEnv);
+    if (!AUTOHIDE || !loaded || N.eventType === 'chat.emergency') return;
+    if (!ah) {
+      ah = C.autoHide({ ms: AUTOHIDE, onExpire: () => closeOut(), onTick: (l, held) => { if (ah) C.drawBar(root.firstElementChild, AUTOHIDE, l, held ? ah.holds() : []); } });
+      if (document.hidden) ah.hold('hidden');
+      // A minimised / hidden window (held while Busy) never counts down.
+      if (!hiddenWired) { hiddenWired = true; document.addEventListener('visibilitychange', () => { if (ah) { if (document.hidden) ah.hold('hidden'); else ah.release('hidden', true); } }); }
+    }
+    C.bindAutoHide(ah, box, AUTOHIDE);
+  }
+  // Replying holds the countdown (and tells the app, which then keeps this card when another chat arrives).
+  const startReply = () => { if (ah) ah.hold('reply'); post({ type: 'replying', on: true }); };
+  const stopReply = box => { box.classList.remove('replying'); if (ah) ah.release('reply', true); post({ type: 'replying', on: false }); size(); };
+
   function shell() {
     const mod = MOD[N.module] || MOD.system;
     const time = timeShort(N.at);
     const max = STYLE !== 'stack' && isMax();
     wasMax = max;
     clearInterval(cdTimer);
-    if (max) return shellFull(mod);
+    if (max) { if (ah) ah.stop(); ah = null; AUTOHIDE = 0; return shellFull(mod); } // reading it in full: no auto-hide any more
     const label = t => STYLE === 'stack' ? t.label.replace('Open in iPop ', 'Open ').replace('Open in iDesk ', 'iDesk ') : t.label;
     const sub = view.who && view.who.sub;
     const who = view.who ? `<div class="who"><span class="av" style="background:${avatarColor(view.who.name)}" ${view.who.photo ? `data-photo="${esc(view.who.photo)}"` : ''}>${esc(initials(view.who.name))}</span><span class="nm"><b>${esc(view.who.name)}</b><small>${esc(sub || '')}</small></span></div>` : '';
@@ -86,11 +115,11 @@
     if (STYLE === 'stack') {
       const tools = view.tools.map((t, i) => `<button class="btn ${t.cls || ''}" data-t="${i}" ${t.disabled ? 'disabled' : ''}>${label(t)}</button>`);
       root.innerHTML = `<div class="pop" data-drag><i class="bar"></i>
-        <div class="hd"><span class="ico">${modIcon()}</span><span class="src"><b>${esc(mod.n)}</b><small>${esc(time)}</small></span><div class="more-row"><span>+<b>0</b> more waiting</span></div>${tierChip()}<button class="x" data-close title="Close" aria-label="Close">${ICON.x}</button></div>
+        <div class="hd"><span class="ico">${modIcon()}</span><span class="src"><b>${esc(mod.n)}</b><small>${esc(time)}</small></span><div class="more-row"><span>+<b>0</b> more waiting</span></div>${tierChip()}${unreadChip()}<button class="x" data-close title="Close" aria-label="Close">${ICON.x}</button></div>
         ${pendingStrip()}${waitStrip()}<div class="bd" tabindex="0" role="region" aria-label="Message"><div class="ttl2">${esc(view.title)}</div>${view.who ? `<div class="from">${who}</div>` : ''}${chips}<div class="msg sel">${view.body}${view.extra || ''}</div>${filesHtml}</div>
         ${reply}
         ${view.tools.length ? `<div class="acts">${tools.join('')}</div>` : ''}
-        ${done}</div>`;
+        ${chatHost()}${done}</div>`;
     } else {
       root.innerHTML = `<div class="win">
         ${header(mod, time)}
@@ -98,7 +127,7 @@
         <div class="body"><div class="col"><h3 class="ptitle sel">${esc(view.title)}</h3>${failStrip()}${who}${chips}${card}${filesHtml}</div></div>
         ${reply}
         ${footer(view.tools)}
-        ${done}</div>`;
+        ${chatHost()}${done}</div>`;
     }
     const box = root.firstElementChild;
     if (drawn) box.classList.add('again'); // re-draw (loaded, maximised, theme): no second entrance animation
@@ -115,6 +144,7 @@
     if (filesHtml) window.files.wire(box, view.files);
     hydrate(box);
     if (STYLE === 'stack') showMore();
+    if (N.module === 'chat') armChat(box);
     size();
     fitFooter();
     clipCheck();
@@ -309,7 +339,7 @@
   // Header: neutral, module colour only in the 28 px icon chip. – □ ✕ identical in every window.
   function header(mod, time) {
     const name = /^meeting\./.test(N.eventType || '') ? 'Meeting' : mod.n;
-    return `<div class="ttl" data-drag><span class="ic">${modIcon()}</span><b>${esc(name)}</b><small>· ${esc(time)}</small>${tierChip()}<span class="sp"></span>`
+    return `<div class="ttl" data-drag><span class="ic">${modIcon()}</span><b>${esc(name)}</b><small>· ${esc(time)}</small>${tierChip()}${unreadChip()}<span class="sp"></span>`
       + `<button class="wc" data-min title="Minimize">${ICON.min}</button><button class="wc" data-max title="Maximize"></button><button class="wc x" data-close title="Close">${ICON.x}</button></div>`;
   }
 
@@ -387,7 +417,7 @@
       if (b.hasAttribute('data-more')) { e.stopPropagation(); return moreMenu(b); }
       if (b.hasAttribute('data-full')) return post({ type: 'readFull' });
       if (b.hasAttribute('data-retry')) { b.disabled = true; b.innerHTML = IC('loader-circle', 'spin') + 'Loading…'; return render(N); }
-      if (b.hasAttribute('data-cancel')) { box.classList.remove('replying'); return size(); }
+      if (b.hasAttribute('data-cancel')) return stopReply(box);
       if (b.hasAttribute('data-send')) return send(box, b);
       if (b.hasAttribute('data-cmd')) { e.preventDefault(); document.execCommand(b.dataset.cmd); return; }
       if (b.hasAttribute('data-attach')) return box.querySelector('[data-file]').click();
@@ -402,7 +432,7 @@
       // Mail (rich) sends with Ctrl+Enter; chat and iDesk replies send on Enter like the chat itself (Shift+Enter = new line).
       const plainSend = !view.reply?.rich && !e.shiftKey && !e.isComposing;
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || plainSend)) { e.preventDefault(); send(box, box.querySelector('[data-send]')); }
-      if (e.key === 'Escape') { e.stopPropagation(); box.classList.remove('replying'); size(); }
+      if (e.key === 'Escape') { e.stopPropagation(); stopReply(box); }
     }));
     document.body.dataset.esc = 'on';
     if (STYLE === 'stack') { box.addEventListener('mouseenter', size); box.addEventListener('mouseleave', size); }
@@ -411,7 +441,7 @@
   async function runTool(box, i, b) {
     const t = view.tools[i];
     if (!t) return;
-    if (t.reply) { view.replyAll = !!t.all; box.classList.add('replying'); updateReplyHint(); size(); setTimeout(() => box.querySelector('.ed')?.focus(), 30); post({ type: 'focus' }); return; }
+    if (t.reply) { view.replyAll = !!t.all; box.classList.add('replying'); startReply(); updateReplyHint(); size(); setTimeout(() => box.querySelector('.ed')?.focus(), 30); post({ type: 'focus' }); return; }
     if (b) b.disabled = true;
     try { await t.run(b); } finally { if (b && document.body.contains(b)) b.disabled = false; }
   }

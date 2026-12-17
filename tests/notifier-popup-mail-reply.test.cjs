@@ -9,7 +9,9 @@ const vm = require("node:vm");
 const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const win = { app: { esc } };
-vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8"), { window: win, IC: n => n, crypto: { randomUUID: () => "u" } });
+const sandbox = { window: win, IC: n => n, crypto: { randomUUID: () => "u" }, timeShort: s => s, app: { plainChat: s => s }, document: {}, Date, Math, Number, Promise };
+vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-chat.js"), "utf8"), sandbox); // popup.html loads it before the loaders
+vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-loaders.js"), "utf8"), sandbox);
 const L = win.popupLoaders;
 
 const MID = "11111111-2222-4333-8444-555555555555";

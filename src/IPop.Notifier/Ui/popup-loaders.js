@@ -350,55 +350,8 @@
       view.tools = [{ label: IC('reply') + 'Reply', cls: 'p', reply: true }, openTool('Open'), readTool];
     }
 
-    // Chat (1.5.0): a leader's / VIP's message or an emergency opens as a window: the last messages + inline reply.
-    async function chat() {
-      const room = id(new RegExp('^/chat/' + G));
-      if (!room) return false;
-      const markChat = () => api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room });
-      view.tools = [openTool('Open chat', null, true), readTool];
-      const r = await api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=8`);
-      const items = (r.ok && (r.json?.items || r.json?.Items)) || [];
-      if (items.length) {
-        const last = items.filter(x => !x.isDeleted && x.type !== 'system');
-        const them = last.filter(x => x.senderNik !== NIK).slice(-1)[0];
-        if (them) view.who = { name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title };
-        const one = x => `<div class="msg-it sel ${x.senderNik === NIK ? 'me' : ''}"><b>${esc(x.senderNik === NIK ? 'You' : x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
-        view.body = `<div class="msg-list">${last.slice(-3).map(one).join('')}</div>`;
-        view.files = last.slice(-3).flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
-      }
-      // Full layout: the conversation (more of it), the room's name/members/presence, the other person's department.
-      view.src = { kind: 'chat', items, room: null, dept: null };
-      const allFiles = list => list.filter(x => !x.isDeleted && x.type !== 'system').sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-        .flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
-      view.fullFiles = allFiles(items);
-      view.extras = async () => {
-        const [more, rm] = await Promise.all([api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=30`), api('GET', `api/chat/rooms/${room}`)]);
-        const list = (more.ok && (more.json?.items || more.json?.Items)) || null;
-        if (list && list.length) { view.src.items = list; view.fullFiles = allFiles(list); }
-        if (rm.ok && rm.json) {
-          view.src.room = rm.json;
-          const other = rm.json.type === 'dm' ? (rm.json.members || []).find(m => (m.nik || '').toLowerCase() !== (NIK || '').toLowerCase()) : null;
-          if (other) view.src.dept = await departmentOf(other.userId, other.name);
-        }
-      };
-      view.fa = {
-        open: async () => { openIPop(N.targetUrl); await markChat(); closeOut('open'); },
-        read: async b => saveRead(b, markChat),
-      };
-      view.reply = { rich: false, placeholder: 'Reply…', hint: 'Sent to the chat' };
-      view.send = async text => {
-        const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
-        if (res.ok) { await markChat(); return null; }
-        return res.json?.message || "Couldn't send the reply. Open the chat to try again.";
-      };
-      view.done = 'Reply sent';
-      view.tools = [
-        { label: IC('reply') + 'Reply', cls: 'p', reply: true },
-        { label: IC('arrow-up-right') + 'Open chat', run: async () => { openIPop(N.targetUrl); await markChat(); closeOut('open'); } },
-        { label: IC('check') + 'Mark as read', run: async b => saveRead(b, markChat) },
-        ...(N.tier === 'act' ? [snoozeTool(false)] : []),
-      ];
-    }
+    // Chat (1.5.0, BIGIS #162): the unread messages from others + inline reply live in popup-chat.js.
+    const chat = window.popupChat.make(ctx);
 
     async function calls() {
       view.fa = { callback: async () => { openIPop('/calls?tab=recents'); await markRead(); closeOut('call'); } };
