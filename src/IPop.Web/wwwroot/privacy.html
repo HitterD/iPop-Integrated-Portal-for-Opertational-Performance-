@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#123528" />
+<title>Privacy Policy — iPop</title>
+<meta name="description" content="How iPop, the internal portal of PT Santos Jaya Abadi, handles Google Calendar data: what it reads, why, where it is stored, who can see it and how to remove it." />
+<link rel="icon" href="/favicon.png" />
+<link rel="stylesheet" href="/css/public-pages.css?v=20261217-public" />
+</head>
+<body>
+<main class="page">
+  <div class="card">
+    <header class="brand">
+      <div class="corp">
+        <img class="lg-light" src="/img/brand/kapal-api.webp" alt="Kapal Api Group" width="165" height="48" />
+        <img class="lg-dark" src="/img/brand/kapal-api-dark.webp" alt="Kapal Api Group" width="165" height="48" />
+        <span class="div" aria-hidden="true"></span>
+        <img class="lg-light" src="/img/brand/sja.webp" alt="PT Santos Jaya Abadi" width="74" height="48" />
+        <img class="lg-dark" src="/img/brand/sja-dark.webp" alt="PT Santos Jaya Abadi" width="74" height="48" />
+      </div>
+      <div class="app">
+        <a href="/about"><img class="lg-light" src="/img/brand/ipop.webp" alt="iPop" width="166" height="56" /><img class="lg-dark" src="/img/brand/ipop-dark.webp" alt="iPop" width="166" height="56" /></a>
+      </div>
+    </header>
+
+    <h1>Privacy Policy</h1>
+    <p class="meta">iPop &middot; Last updated 17 December 2026</p>
+    <p class="lead">iPop is the internal workplace portal of PT Santos Jaya Abadi (&ldquo;SJA&rdquo;, &ldquo;we&rdquo;). This page explains what happens to your <strong>Google Calendar data</strong> if you choose to connect it. <a href="/about">Learn more about iPop</a>.</p>
+
+    <ol class="toc">
+      <li><a href="#google-data">Google data iPop reads</a></li>
+      <li><a href="#use">How we use it</a></li>
+      <li><a href="#storage">Where it is stored</a></li>
+      <li><a href="#access">Who can see it</a></li>
+      <li><a href="#remove">How to disconnect and delete it</a></li>
+      <li><a href="#limited-use">Google API Services User Data Policy</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ol>
+
+    <h2 id="google-data">1. Google data iPop reads</h2>
+    <p>iPop only touches Google data when an employee clicks <strong>Connect Google</strong> in <em>Calendar settings</em> and approves Google's consent screen. The only permission requested is <code>https://www.googleapis.com/auth/calendar.readonly</code>: <strong>read-only</strong> access to Google Calendar. iPop cannot create, change or delete anything in your Google account.</p>
+    <p>With that permission iPop reads:</p>
+    <ul>
+      <li>the <strong>list of your calendars</strong> (name and id), so you can choose which ones to show;</li>
+      <li>the <strong>events</strong> in the calendars you choose, from 7 days ago up to 84 days ahead: title, location, description, start and end time, and whether it is an all-day event;</li>
+      <li>your Google <strong>email address</strong> (the id of your main calendar), to recognise the connection.</li>
+    </ul>
+    <p>Events that are cancelled, that you declined, or that are marked as &ldquo;free&rdquo; are not imported. Guest lists and attachments are not stored. The data flows one way only, from Google to iPop; about every 10 minutes, and when you press <em>Sync now</em>.</p>
+
+    <h2 id="use">2. How we use it</h2>
+    <p>We use your Google Calendar data for one purpose: to show your Google events inside your iPop calendar, and to show your colleagues when you are busy so that meetings can be planned without conflicts. We do not use it for advertising, profiling or marketing, we do not sell it, and we do not use it to train artificial-intelligence or machine-learning models. We do not share it with third parties.</p>
+
+    <h2 id="storage">3. Where it is stored</h2>
+    <p>The imported events and calendar list are stored in iPop's own database, which runs on servers operated by SJA. iPop does not copy it to any other service. Data travels between your browser, iPop and Google over HTTPS.</p>
+    <p>To keep the connection alive, iPop stores a Google <strong>refresh token</strong>. It is stored encrypted, is never shown in the app, and is never written to logs. The short-lived access token Google gives iPop is kept in memory only while a sync is running.</p>
+    <p>Imported events are kept only while the connection exists. Each sync also removes events that ended more than 7 days ago, that were deleted or cancelled in Google, or that belong to a calendar you stop showing. If your iPop account is deactivated, syncing stops. Regular backups of the whole iPop database are kept on SJA's own storage for a limited time (normally up to about two months) and are used only to recover from a failure; a deleted event can remain in an older backup until that backup expires.</p>
+
+    <h2 id="access">4. Who can see it</h2>
+    <ul>
+      <li><strong>You</strong> see your imported events in your iPop calendar, marked as read-only.</li>
+      <li><strong>Everyone else</strong> sees only a &ldquo;<strong>Busy</strong>&rdquo; block. Imported events start out <strong>Private</strong>, so titles, places and descriptions stay hidden, even from people you share your calendar with. The only exception is a person you yourself appoint as an &ldquo;Act on my behalf&rdquo; assistant.</li>
+      <li>You can switch an account to &ldquo;follow my sharing settings&rdquo;. Details are then visible only to the people you gave access to, at the level you chose.</li>
+      <li>Imported Google events are never included in the optional calendar feed (ICS) that iPop can generate.</li>
+      <li>iPop system administrators who run the servers and the database have technical access to stored data in order to operate and secure the service.</li>
+    </ul>
+
+    <h2 id="remove">5. How to disconnect and delete it</h2>
+    <p>You stay in control and can stop at any time, in either of two ways:</p>
+    <ul>
+      <li><strong>In iPop:</strong> open <em>Calendar &rarr; Calendar settings &rarr; Connected calendars</em> and press <strong>Disconnect</strong> on the Google account. iPop immediately deletes the connection, the stored token and every event it imported from that account, and asks Google to revoke its access.</li>
+      <li><strong>In Google:</strong> remove iPop at <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>. iPop's next sync is refused by Google; iPop then stops syncing that account and deletes its imported events, normally within about 10 minutes.</li>
+    </ul>
+    <p>Choosing fewer calendars in Calendar settings also removes the events of the calendars you turned off. To ask for anything else to be deleted, write to us at the address below.</p>
+
+    <h2 id="limited-use">6. Google API Services User Data Policy</h2>
+    <div class="callout"><p>iPop's use and transfer of information received from Google APIs to any other app will adhere to the Google API Services User Data Policy, including the Limited Use requirements.</p></div>
+    <p>Read the policy: <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">https://developers.google.com/terms/api-services-user-data-policy</a>.</p>
+
+    <h2 id="contact">7. Contact</h2>
+    <p>Questions about this policy or about your data: the iPop administrator, <a href="mailto:administrator@santosjayaabadi.co.id">administrator@santosjayaabadi.co.id</a>.</p>
+    <p>We will post any change to this policy on this page and update the date at the top.</p>
+
+    <div class="cta">
+      <a class="btn primary" href="/login">Sign in to iPop</a>
+      <a class="btn ghost" href="/about">About iPop</a>
+    </div>
+  </div>
+  <nav class="foot" aria-label="Footer">
+    <a href="/about">About iPop</a>
+    <a href="/privacy">Privacy Policy</a>
+    <a href="/login">Sign in</a>
+    <span>&copy; PT Santos Jaya Abadi</span>
+  </nav>
+</main>
+</body>
+</html>

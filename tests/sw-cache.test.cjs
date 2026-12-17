@@ -78,6 +78,12 @@ test('routing table', () => {
     [req('/.well-known/assetlinks.json'), 'none'],
     [req('/sw.js'), 'none'],
     [req('/sw-kill'), 'none'],
+    // Public static pages (Google OAuth verification): a navigation is never answered with the SPA shell / offline page.
+    [req('/about', { mode: 'navigate' }), 'none'],
+    [req('/about/', { mode: 'navigate' }), 'none'],
+    [req('/privacy', { mode: 'navigate' }), 'none'],
+    [req('/privacy/', { mode: 'navigate' }), 'none'],
+    [req('/privacy-settings', { mode: 'navigate' }), 'navigate'],
     [req('/index.html', { cache: 'no-store' }), 'none'],
     [req('/_framework/dotnet.js', { method: 'HEAD', cache: 'no-store' }), 'none'],
     [req('/_framework/dotnet.native.f749u69f30.wasm'), 'cache-first'],

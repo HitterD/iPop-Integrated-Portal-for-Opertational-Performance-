@@ -1,0 +1,77 @@
+/* Public pages (/about, /privacy): static HTML, no JavaScript, no sign-in. Same brand, colours and Inter font as the login page.
+   Light by default; follows the visitor's system dark mode. Served from /css, so urls are absolute-from-css-folder. */
+@font-face { font-family: 'Inter'; src: url('../fonts/Inter-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('../fonts/Inter-500.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('../fonts/Inter-600.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('../fonts/Inter-700.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+
+:root {
+  --bg: #f7f6f3; --surface: #ffffff; --surface-3: #f4f2ef; --line: #edebe7; --line-soft: #efedea;
+  --ink: #1c1917; --ink-2: #44403c; --ink-3: #78716c;
+  --accent: #2e9d6b; --accent-ink: #1d6646; --accent-soft: #dcf2e5; --shadow: 0 18px 45px rgba(0, 0, 0, .12);
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181b; --surface: #1e2225; --surface-3: #2a2f33; --line: #2e3338; --line-soft: #2a2f33;
+    --ink: #eceef0; --ink-2: #a9b0b7; --ink-3: #8d949b;
+    --accent: #45c486; --accent-ink: #45c486; --accent-soft: #164431; --shadow: 0 18px 45px rgba(0, 0, 0, .5);
+  }
+  .lg-light { display: none !important; }
+  .lg-dark { display: block !important; }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; padding: 32px 16px 24px; background: var(--bg); color: var(--ink);
+  font: 15px/1.65 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+.page { max-width: 760px; margin: 0 auto; }
+.card { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 22px; box-shadow: var(--shadow); padding: 36px 40px 32px; }
+
+.brand { display: flex; flex-direction: column; align-items: center; gap: 18px; padding-bottom: 22px; margin-bottom: 26px; border-bottom: 1px solid var(--line-soft); }
+.brand .corp { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.brand .corp img { height: 40px; width: auto; }
+.brand .corp .div { width: 1px; height: 34px; background: var(--line); }
+.brand .app img { height: 44px; width: auto; display: block; }
+.lg-dark { display: none; }
+.brand a { display: block; }
+
+h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.25; font-weight: 700; letter-spacing: -.025em; }
+h2 { margin: 30px 0 8px; font-size: 18px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; }
+p { margin: 0 0 12px; color: var(--ink-2); }
+ul { margin: 0 0 12px; padding-left: 22px; color: var(--ink-2); }
+li { margin-bottom: 6px; }
+strong { color: var(--ink); font-weight: 600; }
+a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible, .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.lead { font-size: 16.5px; color: var(--ink-2); margin-bottom: 18px; }
+.meta { font-size: 13px; color: var(--ink-3); margin-bottom: 18px; }
+
+.callout { margin: 16px 0; padding: 14px 16px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--line); color: var(--ink); }
+.callout p { margin: 0; color: var(--ink); }
+.toc { margin: 0 0 6px; padding: 12px 16px 12px 36px; border-radius: 12px; background: var(--surface-3); font-size: 13.5px; }
+.toc li { margin-bottom: 3px; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 4px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: 12px; font-weight: 600; font-size: 14px; text-decoration: none; }
+.btn.primary { background: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .btn.primary { color: #0e0d0b; } }
+.btn.ghost { border: 1px solid var(--line); color: var(--ink); background: var(--surface); }
+.btn:hover { text-decoration: none; filter: brightness(.96); }
+
+.foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; margin-top: 22px; font-size: 13px; color: var(--ink-3); }
+.foot a { color: var(--ink-3); }
+
+@media (max-width: 600px) {
+  body { padding: 16px 12px 20px; }
+  .card { padding: 24px 20px 22px; border-radius: 18px; }
+  .brand { gap: 14px; margin-bottom: 20px; padding-bottom: 18px; }
+  .brand .corp { gap: 14px; }
+  .brand .corp img { height: 32px; }
+  .brand .app img { height: 38px; }
+  h1 { font-size: 22px; }
+  .btn { flex: 1 1 100%; }
+}
+@media print { body { background: #fff; padding: 0; } .card { box-shadow: none; border: 0; padding: 0; } .cta, .foot { display: none; } }
