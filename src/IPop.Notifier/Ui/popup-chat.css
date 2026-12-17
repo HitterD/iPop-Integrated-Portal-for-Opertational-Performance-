@@ -1,0 +1,46 @@
+/* Chat card (BIGIS #162): "5 unread" chip, "+N more unread messages", the auto-hide hairline and the "+N other chats"
+   strip. Same neutral surface as the rest of the popup: colour only in the Chat icon chip and the Reply button. */
+.chip.unr{height:22px;padding:0 9px;font-size:11.5px;color:var(--accent-ink);background:var(--accent-soft);border-color:transparent}
+.pop .hd .chip.unr{margin-right:2px}
+
+.more-unread{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:var(--fs-meta)}
+.more-unread b{color:var(--accent-ink);font-weight:650}
+.more-unread span{color:var(--ink-3);font-size:12px}
+
+/* Auto-hide: a text row and a hairline that shrinks; held (hover / reply) = the hairline stops and dims. */
+.ah{flex:none;padding:6px 16px 10px;border-top:.5px solid var(--sep)}
+.ah-r{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ink-3)}
+.ah-l{font-variant-numeric:tabular-nums}
+.ah-bar{display:block;height:2px;margin-top:6px;border-radius:2px;background:var(--fill);overflow:hidden}
+.ah-bar b{display:block;height:100%;background:var(--m);transform-origin:left center;transition:transform .12s linear}
+.ah.held .ah-bar b{opacity:.45}
+@media (prefers-reduced-motion:reduce){.ah-bar b{transition:none}}
+
+/* "+N other chats": one clickable row under the card; it opens a list over the card (so the fixed window never grows). */
+.oth{flex:none;position:relative}
+.oth:not(.has){display:none}
+.oth-bar{display:flex;align-items:center;gap:8px;width:100%;padding:9px 16px;border-top:.5px solid var(--sep);background:var(--sunk);color:var(--ink);font-size:var(--fs-meta);text-align:left;cursor:pointer}
+.oth-bar:hover{background:var(--fill)}
+.oth-bar svg{width:16px;height:16px;flex:none;color:var(--ink-3)}
+.oth-bar b{font-weight:650;flex:none}
+.oth-bar .oth-n{flex:1;min-width:0;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oth-bar em,.oth-row em{font-style:normal;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--fill);color:var(--ink-2);flex:none}
+.oth-bar.on svg:last-child{transform:rotate(180deg)}
+.oth-list{position:absolute;left:8px;right:8px;bottom:100%;max-height:min(300px,60vh);overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:4px 4px 6px;z-index:20}
+.oth-list[hidden]{display:none}
+.oth-hd{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 6px;font-size:var(--fs-meta)}
+.oth-hd b{font-weight:650}
+.oth-x{color:var(--accent-ink);font-weight:650;font-size:var(--fs-meta);cursor:pointer}
+.oth-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px}
+.oth-row+.oth-row{border-top:.5px solid var(--sep)}
+.oth-av{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--accent);color:#fff;font-size:11.5px;font-weight:700}
+.oth-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:var(--fs-meta)}
+.oth-tx b{display:flex;align-items:center;gap:6px;font-weight:650;white-space:nowrap}
+.oth-tx small{margin-left:auto;color:var(--ink-3);font-size:11.5px;font-weight:400}
+.oth-tx>span{color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oth-a{display:flex;flex-direction:column;gap:4px;flex:none}
+.oth-a button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:8px;background:var(--fill);font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;white-space:nowrap}
+.oth-a button:hover{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.oth-a button:disabled{opacity:.5;cursor:default}
+.oth-a svg{width:13px;height:13px}
+html.max .oth,html.max .ah{display:none}

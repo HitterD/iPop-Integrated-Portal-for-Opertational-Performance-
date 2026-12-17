@@ -16,6 +16,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     public event Action<ToastPayload>? ChatToast;
     /// A ticket's chat was read or answered (in iPop, iDesk or here): hide its toast. Refs = ticket ids.
     public event Action<IReadOnlyList<string>>? TicketChatRead;
+    /// A chat room was read somewhere else (web, phone, this app): hide its popup and toast. Arg = room id (event "chatRead").
+    public event Action<string>? ChatRead;
     /// The bell changed (read/unread/deleted): the unread count is stale.
     public event Action? ReadElsewhere;
     /// The person picked other notification sounds in iPop (any PC or browser): read them again.
@@ -45,6 +47,11 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         });
         hub.On<ToastPayload>("desktopToast", t => { QaLog("desktopToast " + t.Kind + " " + t.Url); ChatToast?.Invoke(t); });
         hub.On<List<string>>("ticketChatRead", refs => { QaLog("ticketChatRead " + string.Join(',', refs)); TicketChatRead?.Invoke(refs); });
+        // "chatRead" { roomId }: sent by the server when a room is read on the web / phone. Until the server sends it nothing happens.
+        hub.On<System.Text.Json.JsonElement>(ChatReadEvent.Name, e =>
+        {
+            foreach (var room in ChatReadEvent.RoomsOf(e)) { QaLog("chatRead " + room); ChatRead?.Invoke(room); }
+        });
         // Read, unread, deleted or "mark all read" anywhere (iPop tab, phone, this Inbox): only the count changes.
         hub.On("notificationsChanged", () => ReadElsewhere?.Invoke());
         hub.On("soundsChanged", () => { Log.Info("hub", "soundsChanged"); SoundsChanged?.Invoke(); });

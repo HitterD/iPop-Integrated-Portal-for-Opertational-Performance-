@@ -31,6 +31,9 @@ public static partial class ApiBridge
         ("GET", R($"^api/projects/{G}/tasks\\?parentId={G}$")),
         ("GET", R($"^api/chat/rooms/{G}$")),
         ("GET", R($"^api/chat/rooms/{G}/messages\\?page=1&pageSize=\\d+$")),
+        // BIGIS #162 chat popup: the room list (unread count per chat, 100 a page: direct + groups) and "Mark as read" on the chat itself.
+        ("GET", R("^api/chat/rooms\\?tab=(direct|groups)&page=1&pageSize=\\d+$")),
+        ("POST", R($"^api/chat/rooms/{G}/read$")),
         ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&]*$")),
         ("GET", R("^api/notifications/v1/unread-count$")),
         ("GET", R("^api/notifier/devices(\\?q=[^&]{0,80})?$")),

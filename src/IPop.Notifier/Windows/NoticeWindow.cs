@@ -44,6 +44,21 @@ public sealed class NoticeWindow : BridgedWindow
 
     protected override void OnWindowStateChanged() => TopMost = !Maximized;
 
+    /// Chat cards (BIGIS #162): the card closes itself after this long unless hovered / replied to (0 = never).
+    public int AutoHideMs { get; private set; }
+    public void SetAutoHide(int ms) => AutoHideMs = ms;
+    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
+    public bool Replying { get; private set; }
+    /// "Open chat" / "Mark as read" on one of the "+N other chats": that conversation is dealt with (url = /chat/{room}).
+    public event Action<NoticeWindow, string>? ChatDropped;
+    private object[] others = [];
+    /// The other chats waiting behind this card, newest first (shown as "+N other chats").
+    public void SetOthers(IEnumerable<Notice> list)
+    {
+        others = list.Select(o => (object)new { url = o.TargetUrl, title = o.Title, body = o.Body, at = o.At }).ToArray();
+        Send(new { type = "others", items = others });
+    }
+
     private int more;
     /// v1: "+N more waiting" on the newest card (kept until the page asks, so a fresh card shows it too).
     public void SetMore(int count)
@@ -73,6 +88,8 @@ public sealed class NoticeWindow : BridgedWindow
         me = Api.Session?.Name,
         nik = Api.Session?.Nik,
         more,
+        autoHide = AutoHideMs,
+        others,
         pending = Pending is { } p ? new { index = p.Index, total = p.Total } : null,
     });
 
@@ -94,6 +111,12 @@ public sealed class NoticeWindow : BridgedWindow
                 break;
             case "focus":
                 Activate();
+                break;
+            case "replying":
+                Replying = msg?["on"]?.GetValue<bool>() ?? false;
+                break;
+            case "dropChat":
+                if (msg?["url"]?.GetValue<string>() is { Length: > 0 } dropped) ChatDropped?.Invoke(this, dropped);
                 break;
             case "readFull": // "Read full message": the comfortable maximised view shows everything inline
                 if (Style == "stack") break;

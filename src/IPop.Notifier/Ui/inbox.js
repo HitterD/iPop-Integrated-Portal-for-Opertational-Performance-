@@ -319,10 +319,15 @@
     for (let i = 0; i < ids.length; i += 500) ok = (await api('POST', 'api/notifications/v1/notifications/bulk-read', { requestIds: ids.slice(i, i + 500) })).ok && ok;
     return { ok };
   }
+  // BIGIS #162: Mark as read on a chat also moves the chat's own read position (POST api/chat/rooms/{id}/read), so the web
+  // badge and popup follow. Only the explicit actions (Mark as read, Reply); opening a thread by looking at it does not.
+  const chatRoomOf = t => (t.mod === 'chat' ? idIn('^/chat/(' + G + ')', t.head && t.head.targetUrl) : null);
+  const syncChat = t => { const room = chatRoomOf(t); if (room) api('POST', `api/chat/rooms/${room}/read`); };
   async function toggleRead(t) {
     const read = t.unread;
     const ids = await setRead(t, read);
     if (!ids.length) return;
+    if (read) syncChat(t);
     F.snack(read ? `${CHECK}<span>Marked as read</span>` : '<span>Marked as unread</span>', [['Undo', () => undoRead(t, ids, read)]]);
   }
   async function undoRead(t, ids, wasRead) {
@@ -496,7 +501,7 @@
           to: (items.filter(x => x.senderNik !== ctx.nik).slice(-1)[0] || {}).senderName || h.title,
           send: async text => {
             const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
-            if (res.ok) api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room });
+            if (res.ok) { api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room }); api('POST', `api/chat/rooms/${room}/read`); }
             return res.ok ? null : (res.json?.message || "Couldn't send — try again");
           },
         };

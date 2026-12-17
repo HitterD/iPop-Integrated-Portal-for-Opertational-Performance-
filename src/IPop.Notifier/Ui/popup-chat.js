@@ -1,0 +1,225 @@
+// Notifier popup › chat (BIGIS #162, mockup "Chat notification popup: before vs after"). Three jobs, split out of
+// popup-loaders.js / popup.js so those stay small:
+//  1. the chat loader: the card lists ONLY messages from other people that are still unread (never "You", never
+//     history already read), at most 3, then "+N more unread messages";
+//  2. "+N other chats": the other conversations that wait behind the one card (sent by PopupManager), a clickable
+//     summary row that expands to Open chat / Mark as read per chat;
+//  3. auto-hide: the card closes by itself after ~8 s and pauses while hovered, focused, replying or hidden.
+// Chat is also marked read on the chat itself (POST api/chat/rooms/{id}/read) so the badge and popup on the web follow.
+(function () {
+  const { esc } = window.app;
+  const MAX_SHOWN = 3;
+  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+  // Which of the fetched messages are still unread for me. `unread` = the room's UnreadCount from the room list
+  // (messages from others after my read position); without it, what others wrote after my last own message.
+  // Returns the (up to 3) newest unread ones oldest-first, the total unread and how many are not shown.
+  function pick(items, nik, unread) {
+    const live = (items || []).filter(x => x && x.type !== 'system' && !x.threadParentId)
+      .slice().sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)));
+    const others = live.filter(x => !same(x.senderNik, nik));
+    let pool;
+    if (unread !== undefined) pool = unread > 0 ? others.slice(-unread) : [];
+    else {
+      let lastOwn = -1;
+      live.forEach((x, i) => { if (same(x.senderNik, nik)) lastOwn = i; });
+      pool = live.slice(lastOwn + 1).filter(x => !same(x.senderNik, nik));
+    }
+    const gone = pool.filter(x => x.isDeleted).length; // counted by the room list, but nothing left to show
+    const visible = pool.filter(x => !x.isDeleted);
+    const total = unread !== undefined ? Math.max(visible.length, unread - gone) : visible.length;
+    const shown = visible.slice(-MAX_SHOWN);
+    return { shown, total, more: Math.max(0, total - shown.length) };
+  }
+
+  // Both room lists (direct + groups) keyed by room id: UnreadCount, name and last message of every conversation.
+  // null when neither list could be read (the caller then does not know the unread count).
+  async function roomMap(api) {
+    const lists = await Promise.all(['direct', 'groups'].map(t => api('GET', `api/chat/rooms?tab=${t}&page=1&pageSize=100`)));
+    if (!lists.some(r => r && r.ok)) return null;
+    const map = new Map();
+    for (const r of lists) for (const x of (r && r.ok && (r.json?.items || r.json?.Items)) || []) map.set(String(x.id).toLowerCase(), x);
+    return map;
+  }
+  const unreadOf = x => num(x && (x.unreadCount ?? x.UnreadCount));
+
+  // Reading a chat from the popup: the notification row (read-by-target) and, when the person explicitly read it
+  // (Mark as read, Reply), the chat itself (POST /api/chat/rooms/{id}/read: moves LastReadMessageAt, so the web badge
+  // and popup follow). Open chat leaves the chat's own read position to the web page (it marks read once visible and
+  // focused). A room I'm no longer in (403/404) is not a failure.
+  function readRoom(api, room, explicit) {
+    const calls = [api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room })];
+    if (explicit) calls.push(api('POST', `api/chat/rooms/${room}/read`).then(r => (r.status === 403 || r.status === 404 ? { ok: true } : r)));
+    return Promise.all(calls);
+  }
+
+  function make(ctx) {
+    const { N, view, NIK, api, id, G, openIPop, openTool, readTool, snoozeTool, closeOut, saveRead } = ctx;
+    return async function chat() {
+      const room = id(new RegExp('^/chat/' + G));
+      if (!room) return false;
+      const markChat = explicit => readRoom(api, room, explicit);
+      view.tools = [openTool('Open chat', null, true), readTool];
+      const [r, map] = await Promise.all([api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=20`), roomMap(api)]);
+      const items = (r.ok && (r.json?.items || r.json?.Items)) || [];
+      const unread = map ? unreadOf(map.get(room.toLowerCase())) : undefined;
+      if (items.length || unread !== undefined) {
+        const p = pick(items, NIK, unread);
+        // Read somewhere else before the card even loaded: nothing to show (an emergency always stays).
+        if (unread === 0 && N.eventType !== 'chat.emergency') view.dismiss = true;
+        if (p.shown.length) {
+          const them = p.shown[p.shown.length - 1];
+          view.who = { name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title };
+          const one = x => `<div class="msg-it sel"><b>${esc(x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
+          const more = p.more ? `<div class="more-unread"><b>+${p.more} more unread message${p.more > 1 ? 's' : ''}</b><span>Unread only</span></div>` : '';
+          view.body = `<div class="msg-list">${p.shown.map(one).join('')}</div>${more}`;
+          view.files = p.shown.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
+          view.unread = p.total;
+        }
+      }
+      // Full layout: the conversation (more of it), the room's name/members/presence, the other person's department.
+      view.src = { kind: 'chat', items, room: null, dept: null };
+      const allFiles = list => list.filter(x => !x.isDeleted && x.type !== 'system').sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+        .flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
+      view.fullFiles = allFiles(items);
+      view.extras = async () => {
+        const [more, rm] = await Promise.all([api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=30`), api('GET', `api/chat/rooms/${room}`)]);
+        const list = (more.ok && (more.json?.items || more.json?.Items)) || null;
+        if (list && list.length) { view.src.items = list; view.fullFiles = allFiles(list); }
+        if (rm.ok && rm.json) {
+          view.src.room = rm.json;
+          const other = rm.json.type === 'dm' ? (rm.json.members || []).find(m => (m.nik || '').toLowerCase() !== (NIK || '').toLowerCase()) : null;
+          if (other) view.src.dept = await ctx.departmentOf(other.userId, other.name);
+        }
+      };
+      view.fa = {
+        open: async () => { openIPop(N.targetUrl); await markChat(false); closeOut('open'); },
+        read: async b => saveRead(b, () => markChat(true)),
+      };
+      view.reply = { rich: false, placeholder: 'Reply…', hint: 'Sent to the chat' };
+      view.send = async text => {
+        const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
+        if (res.ok) { await markChat(true); return null; }
+        return res.json?.message || "Couldn't send the reply. Open the chat to try again.";
+      };
+      view.done = 'Reply sent';
+      view.tools = [
+        { label: IC('reply') + 'Reply', cls: 'p', reply: true },
+        { label: IC('arrow-up-right') + 'Open chat', run: async () => { openIPop(N.targetUrl); await markChat(false); closeOut('open'); } },
+        { label: IC('check') + 'Mark as read', run: async b => saveRead(b, () => markChat(true)) },
+        ...(N.tier === 'act' ? [snoozeTool(false)] : []),
+      ];
+    };
+  }
+
+  // ── auto-hide: counts down `ms`, but only while nothing holds it (hover, reply, focus, hidden window…) ──
+  // timers is injectable for tests. onTick(leftMs, held) draws the bar; onExpire runs once.
+  function autoHide({ ms, onExpire, onTick, timers }) {
+    const T = timers || { setInterval: (f, n) => setInterval(f, n), clearInterval: h => clearInterval(h), now: () => Date.now() };
+    const holds = new Set();
+    let left = ms, last = T.now(), handle = null, done = false;
+    const tick = () => {
+      const now = T.now();
+      if (!holds.size) left -= now - last;
+      last = now;
+      if (onTick) onTick(Math.max(0, left), holds.size > 0);
+      if (left <= 0 && !done) { done = true; stop(); if (onExpire) onExpire(); }
+    };
+    function stop() { if (handle !== null) { T.clearInterval(handle); handle = null; } }
+    handle = T.setInterval(tick, 100);
+    return {
+      // reason: 'hover' | 'reply' | 'focus' | 'hidden' | 'menu'…; each is released by its own resume.
+      hold(reason) { tick(); holds.add(reason); if (onTick) onTick(Math.max(0, left), true); },
+      // reset = start the whole count again (leaving a reply: the person just did something, give them the full time).
+      release(reason, reset) { tick(); holds.delete(reason); if (reset) left = ms; last = T.now(); if (onTick) onTick(Math.max(0, left), holds.size > 0); },
+      holds: () => [...holds],
+      left: () => Math.max(0, left),
+      expired: () => done,
+      stop,
+    };
+  }
+
+  // The thin bar + "Auto-hide 8 s · Paused on hover  5.1 s left" under the buttons (mockup).
+  const holdText = h => h.includes('reply') ? 'Paused while you reply' : h.includes('hover') ? 'Paused on hover' : 'Paused';
+  const ahHtml = ms => `<div class="ah" aria-hidden="true"><div class="ah-r"><span class="ah-t">Auto-hide ${Math.round(ms / 1000)}s</span><span class="ah-l"></span></div><i class="ah-bar"><b></b></i></div>`;
+  function drawBar(box, ms, left, holds) {
+    const el = box.querySelector('.ah'); if (!el) return;
+    el.classList.toggle('held', holds.length > 0);
+    el.querySelector('.ah-t').textContent = holds.length ? `Auto-hide ${Math.round(ms / 1000)}s · ${holdText(holds)}` : `Auto-hide ${Math.round(ms / 1000)}s`;
+    el.querySelector('.ah-l').textContent = (left / 1000).toFixed(1) + 's left';
+    el.querySelector('.ah-bar b').style.transform = `scaleX(${Math.max(0, Math.min(1, left / ms))})`;
+  }
+
+  // Wire hover / focus / visibility holds of one drawn card to the controller (called after every draw of the card).
+  function bindAutoHide(ah, box, ms) {
+    box.insertAdjacentHTML('beforeend', ahHtml(ms));
+    const bar = () => drawBar(box, ms, ah.left(), ah.holds());
+    box.addEventListener('mouseenter', () => ah.hold('hover'));
+    box.addEventListener('mouseleave', () => ah.release('hover'));
+    box.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.ed')) ah.hold('reply'); });
+    if (box.matches(':hover')) ah.hold('hover');
+    if (box.classList.contains('replying')) ah.hold('reply');
+    bar();
+  }
+
+  // ── "+N other chats" ──
+  const initials = s => String(s || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+  const roomOfUrl = u => (String(u || '').match(/^\/chat\/([0-9a-fA-F-]{36})/) || [])[1];
+  function stripHtml(others, counts) {
+    if (!others || !others.length) return '';
+    const rows = others.map(o => {
+      const room = roomOfUrl(o.url), info = counts && room ? counts.get(room.toLowerCase()) : null;
+      const n = info ? unreadOf(info) : undefined;
+      const name = (info && (info.name || info.recipientName)) || o.title;
+      return { o, name, n };
+    });
+    const total = rows.reduce((s, r) => s + (r.n || 0), 0);
+    const names = rows.slice(0, 2).map(r => r.name).join(', ') + (rows.length > 2 ? '…' : '');
+    return `<button type="button" class="oth-bar" data-oth-toggle aria-expanded="false">${IC('messages-square')}<b>+${rows.length} other chat${rows.length > 1 ? 's' : ''}</b><span class="oth-n">${esc(names)}</span>${total ? `<em>${total} unread</em>` : ''}${IC('chevron-down')}</button>`
+      + `<div class="oth-list" hidden><div class="oth-hd"><b>Other unread chats (${rows.length})</b><button type="button" class="oth-x" data-oth-toggle>Collapse</button></div>`
+      + rows.map(r => `<div class="oth-row" data-url="${esc(r.o.url)}"><span class="oth-av">${esc(initials(r.name))}</span><span class="oth-tx"><b>${esc(r.name)}${r.n ? `<em>${r.n} unread</em>` : ''}<small>${esc(timeShort(r.o.at))}</small></b><span>${esc(r.o.body)}</span></span>`
+        + `<span class="oth-a"><button type="button" data-oth-open>${IC('arrow-up-right')}Open chat</button><button type="button" data-oth-read>${IC('check')}Mark as read</button></span></div>`).join('')
+      + `</div>`;
+  }
+
+  // env: { api, post, openIPop, snack, getOthers() }. Draws the strip into the card's [data-oth].
+  let countsAt = 0, countsMap = null;
+  async function drawOthers(box, env) {
+    const host = box.querySelector('[data-oth]'); if (!host) return;
+    const paint = () => {
+      const others = env.getOthers(), l = host.querySelector('.oth-list');
+      const open = !!l && !l.hidden;
+      host.innerHTML = stripHtml(others, countsMap);
+      host.classList.toggle('has', others.length > 0);
+      if (open && others.length) setOpen(host, true);
+      if (window.icons) window.icons();
+    };
+    paint();
+    // Unread counts per chat (the list itself only needs what the notices already carry): fetched at most every 4 s.
+    if (!env.getOthers().length || (countsMap && Date.now() - countsAt < 4000)) return;
+    countsAt = Date.now();
+    try { countsMap = (await roomMap(env.api)) || countsMap; } catch { }
+    if (document.body.contains(host)) paint();
+  }
+  function setOpen(host, on) {
+    const l = host.querySelector('.oth-list'), b = host.querySelector('.oth-bar'); if (!l || !b) return;
+    l.hidden = !on; b.setAttribute('aria-expanded', String(on)); b.classList.toggle('on', on);
+  }
+  function wireOthers(box, env) {
+    const host = box.querySelector('[data-oth]'); if (!host) return;
+    host.addEventListener('click', async e => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.hasAttribute('data-oth-toggle')) { const l = host.querySelector('.oth-list'); return setOpen(host, !!l && l.hidden); }
+      const row = t.closest('.oth-row'); if (!row) return;
+      const url = row.dataset.url, room = roomOfUrl(url);
+      if (!room) return;
+      t.disabled = true;
+      if (t.hasAttribute('data-oth-open')) { env.openIPop(url); await readRoom(env.api, room, false); }
+      else { const res = await readRoom(env.api, room, true); if (!res.every(r => r && r.ok)) { t.disabled = false; return env.snack("Couldn't mark it as read. Try again."); } }
+      env.post({ type: 'dropChat', url });
+    });
+  }
+
+  window.popupChat = { pick, roomMap, readRoom, make, autoHide, bindAutoHide, drawOthers, wireOthers, stripHtml, drawBar };
+})();

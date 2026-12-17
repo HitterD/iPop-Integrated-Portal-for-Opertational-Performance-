@@ -125,6 +125,14 @@ public static class Toasts
         try { ToastNotificationManagerCompat.History.Remove(tag, "idesk"); } catch { }
     }
 
+    /// Hides the Windows toast of a chat room that was just read elsewhere ("chatRead"). The toast's tag is "chat:{room}"
+    /// (an emergency's is "emergency:{message}", which can't be matched to a room, so those stay until dealt with).
+    public static void RemoveChat(string roomId)
+    {
+        var tag = "chat:" + roomId.ToLowerInvariant();
+        try { ToastNotificationManagerCompat.History.Remove(tag, "ipop"); } catch { }
+    }
+
     private static void Show(ToastContentBuilder b, string tag, bool ideskIdentity = false)
     {
         try
