@@ -31,6 +31,8 @@ public class ChatUserEndpointsTests
         b.WebHost.UseUrls("http://127.0.0.1:0");
         b.Logging.ClearProviders();
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
+        b.Services.AddMemoryCache();
+        b.Services.AddScoped<IPop.Infrastructure.Calendar.ICalendarLeaveService, IPop.Infrastructure.Calendar.CalendarLeaveLookup>();
         b.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
         b.Services.AddAuthorization();
         var app = b.Build();
@@ -77,6 +79,32 @@ public class ChatUserEndpointsTests
             Assert.Equal(JsonValueKind.Null, row.GetProperty("nik").ValueKind);
             Assert.Equal(PhotoGuid, row.GetProperty("photoId").GetString());
             Assert.Matches("^#[0-9a-f]{6}$", row.GetProperty("avatarColor").GetString()!);
+        }
+        finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    // /users/directory without q has no ILike, so SQLite can run it: the Calendar leave overlay (#100) must survive the move out of ChatEndpoints.
+    [Fact]
+    public async Task Directory_and_profile_show_leave_with_the_back_on_day_and_still_no_nik_for_an_ordinary_user()
+    {
+        using var t = new TestDb();
+        var (p, _) = Seed(t);
+        var other = t.AddUser("OTHER-1"); other.Name = "Citra Lestari"; t.Db.SaveChanges();
+        LeavePresenceTests.Leave(t, p.Id, DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(-2), DateTimeKind.Utc), DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(3), DateTimeKind.Utc));
+        var (app, c) = await StartAsync(t);
+        try
+        {
+            var body = await (await Get(c, "/api/chat/users/directory", "ME-3")).Content.ReadAsStringAsync();
+            Assert.DoesNotContain(Secret, body);
+            var rows = JsonSerializer.Deserialize<JsonElement>(body).EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!);
+            Assert.Equal("leave", rows["Ratna Dewi"].GetProperty("presenceStatus").GetString());
+            Assert.True(DateOnly.Parse(rows["Ratna Dewi"].GetProperty("backOn").GetString()!) >= DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(3)), "the back-on day is shown");
+            Assert.NotEqual("leave", rows["Citra Lestari"].GetProperty("presenceStatus").GetString());
+            Assert.Equal(JsonValueKind.Null, rows["Citra Lestari"].GetProperty("backOn").ValueKind);
+
+            var j = JsonSerializer.Deserialize<JsonElement>(await (await Get(c, $"/api/chat/users/{p.Id}", "ME-3")).Content.ReadAsStringAsync());
+            Assert.Equal("leave", j.GetProperty("status").GetString());
+            Assert.NotEqual(JsonValueKind.Null, j.GetProperty("backOn").ValueKind);
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
     }
