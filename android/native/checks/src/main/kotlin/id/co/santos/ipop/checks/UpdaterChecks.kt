@@ -83,15 +83,11 @@ fun main(args: Array<String>) {
         yes(verify(payload(), both, sign(kp, payload())) is Verdict.Ok)
     }
     t("no keys -> BAD_SIGNATURE") { eq(Reason.BAD_SIGNATURE, reason(verify(payload(), emptyList()))) }
-    t("update_pub.der: placeholder rejects every manifest, or exactly one real P-256 key") {
+    t("update_pub.der is exactly one real P-256 key (no placeholder)") {
         val f = File(args.firstOrNull() ?: "../app/src/main/res/raw/update_pub.der")
         yes(f.isFile, "update_pub.der not found at ${f.absolutePath}")
         val k = UpdateManifest.loadKeys(listOf(f.readBytes()))
-        if (k.isEmpty()) {
-            yes(String(f.readBytes()).startsWith("PLACEHOLDER"), "update_pub.der is neither a key nor the placeholder")
-            eq(Reason.BAD_SIGNATURE, reason(verify(payload(), k)))
-            println("      (update_pub.der is the PLACEHOLDER: this build cannot accept any update)")
-        } else eq(1, k.size)
+        eq(1, k.size)   // a placeholder / wrong curve / garbage loads as zero keys: every update would be refused
     }
     t("P-384 key is not accepted as a manifest key") { eq(0, UpdateManifest.loadKeys(listOf(ec("secp384r1").public.encoded)).size) }
     t("bad base64 / empty sig -> BAD_SIGNATURE") {

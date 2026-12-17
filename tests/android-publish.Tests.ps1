@@ -193,6 +193,46 @@ public class Verify { public static void main(String[] a) throws Exception {
   foreach ($bad in 'a&b.apk', 'a|b.apk', 'a^b.apk', 'a%b.apk', 'a<b.apk', 'a>b.apk', 'a"b.apk') {
     Reject { & $publisher -ApkPath (Join-Path $root $bad) @common } 'cmd\.exe'
   }
+  # -OutDir goes through the same cmd.exe-metacharacter guard as -ApkPath
+  $badOut = $common.Clone(); $badOut.OutDir = Join-Path $root 'a&b'
+  Reject { & $publisher -ApkPath (MakeApk 'o.apk' 8 '3.1.0') -Channel stable @badOut } 'cmd\.exe'
+  Assert (-not (Test-Path $badOut.OutDir)) 'a rejected -OutDir was created'
+  # Windows only: with no -KeyPassphrase the passphrase comes from Credential Manager (a throwaway target, never the real one)
+  if ($IsWindows) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class IpopCredTest {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct CREDENTIAL { public uint Flags; public uint Type; public string TargetName; public string Comment; public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+    public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist; public uint AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName; }
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CredWrite(ref CREDENTIAL c, uint flags);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CredDelete(string target, uint type, uint flags);
+  public static void Write(string target, string secret) {
+    IntPtr blob = Marshal.StringToCoTaskMemUni(secret);
+    try { CREDENTIAL c = new CREDENTIAL(); c.Type = 1; c.TargetName = target; c.UserName = "test"; c.Persist = 2; c.CredentialBlobSize = (uint)(secret.Length * 2); c.CredentialBlob = blob;
+      if (!CredWrite(ref c, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); } finally { Marshal.FreeCoTaskMem(blob); }
+  }
+  public static void Delete(string target) { CredDelete(target, 1, 0); }
+}
+'@
+    $target = 'ipop-test-android-manifest-' + [guid]::NewGuid().ToString('N')
+    [IpopCredTest]::Write($target, 'test-only-passphrase-123')
+    try {
+      $dir = Join-Path $root 'cred-stage'
+      $viaStore = @{ KeyPath = $keyFile; OutDir = $dir; ExpectedCertSha256 = $cert; Apksigner = $apksigner; Aapt2 = $aapt2; CredentialTarget = $target }
+      $null = & $publisher -ApkPath (MakeApk 'cred.apk' 9 '3.2.0') -Channel stable @viaStore
+      Assert (Test-Path (Join-Path $dir 'release.json')) 'publish with the stored passphrase wrote nothing'
+      $stored = (Get-Content (Join-Path $dir 'release.json') -Raw | ConvertFrom-Json).stable
+      Assert (Verifies $stored $pubDer) 'signature made with the stored passphrase rejected by java/openssl'
+      [IpopCredTest]::Write($target, 'a-different-wrong-passphrase')
+      Reject { & $publisher -ApkPath (MakeApk 'cred2.apk' 10 '3.3.0') -Channel stable @viaStore } 'stored under'
+    } finally { [IpopCredTest]::Delete($target) }
+    # no such credential -> falls back to the interactive prompt (a -NonInteractive child proves the prompt was reached)
+    $child = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $publisher -ApkPath (MakeApk 'nocred.apk' 11 '3.4.0') -Channel stable -KeyPath $keyFile -OutDir (Join-Path $root 'nocred-stage') -ExpectedCertSha256 $cert -Apksigner $apksigner -Aapt2 $aapt2 -CredentialTarget ('ipop-test-missing-' + [guid]::NewGuid().ToString('N')) 2>&1 | Out-String
+    Assert ($child -match 'NonInteractive|non-interactive') 'missing credential did not fall back to the prompt'
+    Assert (-not (Test-Path (Join-Path $root 'nocred-stage/release.json'))) 'nothing may be published without a passphrase'
+  }
   Write-Host "android-publish tests: $passed checks passed"
 } finally {
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

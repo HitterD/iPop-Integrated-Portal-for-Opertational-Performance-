@@ -16,7 +16,8 @@ rotation (ship an app with the new public key as update_pub_next.der first).
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$OutDir,
-  # Test hook only. Normal use prompts, so the passphrase never lands in shell history.
+  # Test hook only (also used by the owner-approved key setup that keeps the passphrase in Credential Manager).
+  # Normal use prompts, so the passphrase never lands in shell history.
   [securestring]$Passphrase
 )
 $ErrorActionPreference = 'Stop'
@@ -90,4 +91,4 @@ $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($
 "Public key SPKI DER base64:"
 [Convert]::ToBase64String($spki)
 "Public key SHA-256 fingerprint: $fingerprint"
-"Back up now, offline and separately: the key file AND the passphrase you typed (neither can be regenerated)."
+"Back up now, offline and separately: the key file AND its passphrase (neither can be regenerated)."

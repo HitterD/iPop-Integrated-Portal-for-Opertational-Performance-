@@ -37,6 +37,10 @@ The app's self-update trusts a **signed manifest**, not the server. Two PowerShe
    PKCS#8 PEM (your passphrase, prompted), readable by that user only, and is never printed. Only the public key is printed and
    written as `update_pub.der` (X.509 SPKI): commit that file to `app/src/main/res/raw/` in the app PR. The script refuses a
    folder inside any git checkout. Never put the private key, passphrase or keystore secret in the repo, the PVC, CI or a build machine.
+   The real key was created on 2026-12-17 (SHA-256 of `update_pub.der`: `ff9ac91892612d351673f7ba1fbd4bedd049a1f62607bda30f780d8cc13026c8`).
+   On the operator PC its passphrase is a random 40-character value in Windows Credential Manager (generic credential
+   `orca-bigis-android-manifest-key`), so `publish-android.ps1` needs no input there; elsewhere it prompts. `-KeyPassphrase` /
+   `-Passphrase` exist for tests only: never pass a real passphrase on a command line.
 2. **Pilot.** Build `assembleRelease`, then (cert = the SHA-256 in *Build* above, also via env `IPOP_ANDROID_CERT_SHA256`):
    `.\publish-android.ps1 -ApkPath app\build\outputs\apk\release\app-release.apk -KeyPath D:\secure\ipop-manifest-key\manifest-signing.key.pem -ExpectedCertSha256 d13ea89e...d111 -Notes 'What changed' [-Mandatory] [-MinSupported <code>]`
    It checks the APK certificate (`apksigner`), reads package/versionCode/versionName (`aapt2`), hashes the file, signs the
@@ -51,7 +55,8 @@ The app's self-update trusts a **signed manifest**, not the server. Two PowerShe
 5. **Rotation.** Ship an app that carries the new public key as `update_pub_next.der` (max two keys), then sign with the new key.
    Manifests expire (`-ExpiresInDays`, default 365): publish again before that.
 6. **Backup.** Keep `ipop-release.keystore` (+ its secret) and the manifest private key (+ passphrase) as separate offline,
-   encrypted copies. Losing the keystore means no in-place update ever again (users would have to uninstall and lose data).
+   encrypted copies (the passphrase lives only in Credential Manager of the operator PC: export it into the password vault, or losing
+   that Windows profile means a key rotation). Losing the keystore means no in-place update ever again (users would have to uninstall and lose data).
 
 ## Server endpoints the app calls
 
@@ -189,29 +194,25 @@ call the page never ended unless the ongoing-call service still runs, and a call
 Pilot builds (`channel: "pilot"`) get a Pilot badge and note. TLS pinning: none (the host serves a Let's Encrypt
 chain on some networks and the bundled SJA root on others, so a pin would cut off the native API).
 
-### Manifest public key (placeholder in the repo)
+### Manifest public key (real key installed)
 
-`app/src/main/res/raw/update_pub.der` is a **placeholder text file, not a key**: with it every manifest is rejected
-and the app shows "Update can't be verified". The private key never goes into the repo, the PVC or the build
-machine. Before building a release that should update itself, the owner puts the real public key in place:
+`app/src/main/res/raw/update_pub.der` is the real manifest public key (ECDSA P-256, X.509 SPKI DER, 91 bytes, created
+2026-12-17), SHA-256 fingerprint `ff9ac91892612d351673f7ba1fbd4bedd049a1f62607bda30f780d8cc13026c8`. Builds from this
+commit on accept manifests signed with the matching private key and reject everything else ("Update can't be verified").
+The private key never goes into the repo, the PVC or the build machine (see *Publish & channels*).
 
-```powershell
-# on the operator machine that holds the private key (PEM, prime256v1)
-openssl ec -in manifest-signing.pem -pubout -outform DER -out update_pub.der
-# copy ONLY update_pub.der to android\native\app\src\main\res\raw\update_pub.der, then build
-```
-
-For a key rotation add the new key as `update_pub_next.der` in one release, sign with it later, then make it
-`update_pub.der`. `res/raw/keep.xml` keeps both from resource shrinking. Check before shipping:
-`.\gradlew.bat :checks:updaterChecks` must not print "is the PLACEHOLDER".
+Key rotation: add the new public key as `res/raw/update_pub_next.der` in one release (max two keys; made by
+`keygen-manifest-key.ps1`, or `openssl ec -in new-key.pem -pubout -outform DER -out update_pub_next.der`), sign with the
+new key in a later publish, then make it `update_pub.der`. `res/raw/keep.xml` keeps both from resource shrinking.
+Check before shipping: `.\gradlew.bat :checks:updaterChecks` must pass (it fails if `update_pub.der` is not exactly one P-256 key).
 
 ### JVM checks
 
 `.\gradlew.bat :checks:updaterChecks` (also part of `check`): compiles `UpdateJson.kt`, `UpdateManifest.kt` and
 `UpdateFile.kt` from `:app` on the JVM and runs signature / rotation / expiry / anti-downgrade / url / payload /
 SHA-256 / size / certificate rules plus an `openssl`-signed fixture (public key only). Keys are generated per run.
-No test library; `main()` exits 1 on a failure. `update_pub.der` must be either the placeholder (then every manifest
-is rejected, and the run says so) or exactly one P-256 public key.
+No test library; `main()` exits 1 on a failure. `update_pub.der` must be exactly one P-256 public key (a placeholder
+or a missing file fails the run).
 
 ## Delivery receipts (2.0.1)
 
