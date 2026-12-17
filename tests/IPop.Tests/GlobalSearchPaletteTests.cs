@@ -127,8 +127,8 @@ public class GlobalSearchPaletteTests
         using var _ = ctx;
         var cut = await OpenAsync(ctx, palette, "ratna");
         cut.WaitForAssertion(() => Assert.Contains("ratna@ipop.co.id", cut.Find(".gs-pv-p").TextContent), Wait);
+        cut.WaitForAssertion(() => Assert.Contains("Free now", cut.Find(".gs-pv-p").TextContent), Wait);
         var pv = cut.Find(".gs-pv-p");
-        Assert.Contains("Free now", pv.TextContent);
         Assert.Equal(["Chat", "Call", "Calendar", "Invite"], pv.QuerySelectorAll(".gs-btn").Select(b => b.TextContent.Trim()));
         Assert.Empty(cut.FindAll(".gs-adm"));
         Assert.Empty(cut.FindAll(".gs-nik"));
@@ -144,6 +144,7 @@ public class GlobalSearchPaletteTests
         var cut = await OpenAsync(ctx, palette, "ratna");
         cut.WaitForAssertion(() => Assert.Equal("19-0087", cut.Find(".ppl .cp-row .gs-nik").TextContent), Wait);
         Assert.StartsWith("Asst. Manager 1 · ICT · IT Infrastructure", cut.Find(".ppl .cp-row .s").TextContent.Trim());
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".gs-adm")), Wait);   // the preview follows right after the list render
         var adm = cut.Find(".gs-adm");
         Assert.Contains("Admin only", adm.TextContent);
         Assert.Contains("Asst. Manager 1", adm.TextContent);

@@ -97,9 +97,32 @@
     private bool loading;
     private CancellationTokenSource? cts;
 
+    private string? shownQuery;
+    /// Re-render only when the active row (or the query) changed or the mail detail landed. The palette re-renders on every
+    /// arrow key; the preview then follows in its own small render right after, so the list (and the People box scrolling the
+    /// active row into view) never waits for it.
+    private bool dirty;
+
+    protected override bool ShouldRender()
+    {
+        if (!dirty) return false;
+        dirty = false;
+        return true;
+    }
+
+    private async Task RenderSoonAsync()
+    {
+        await Task.Yield();
+        dirty = true;
+        StateHasChanged();
+    }
+
     protected override void OnParametersSet()
     {
         var key = Hit is null ? null : $"{Hit.Module}:{Hit.Id}";
+        if (key == shownFor && Query == shownQuery) return;
+        shownQuery = Query;
+        _ = RenderSoonAsync();
         if (key == shownFor) return;
         shownFor = key;
         cts?.Cancel(); cts?.Dispose(); cts = null;
@@ -125,6 +148,7 @@
         catch (Exception) { }
         if (token.IsCancellationRequested) return;
         loading = false;
+        dirty = true;
         await InvokeAsync(StateHasChanged);
         try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }   // the mail detail lands after the palette's own render pass
     }
