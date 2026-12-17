@@ -166,6 +166,19 @@ window.ipop = {
       else if (e.key === "Tab" && el.getAttribute("data-tab-trap") === "1") e.preventDefault();
     });
   },
+  // Ctrl+K arrow keys: keep the active People row clear of the sticky "People · N" header. Measured, not scrollIntoView:
+  // Chromium 141 leaves a row that is inside the scroll box but under the sticky header where it is (scroll-margin ignored).
+  cpReveal(card) {
+    const row = card && card.querySelector(".ppl .cp-row.active");
+    if (!row) return;
+    const box = row.closest(".ppl-bounded") || row.closest(".cp-results");
+    if (!box) return;
+    const head = row.closest(".ppl")?.querySelector(".ppl-head");
+    const b = box.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const top = head ? Math.max(b.top, head.getBoundingClientRect().bottom) : b.top;
+    if (r.top < top) box.scrollTop -= Math.ceil(top - r.top);
+    else if (r.bottom > b.bottom) box.scrollTop += Math.ceil(r.bottom - b.bottom);
+  },
   // Ctrl+K: a recent search fills the box without waiting for Blazor's next input event.
   cpSetValue(el, value) {
     if (!el) return;
