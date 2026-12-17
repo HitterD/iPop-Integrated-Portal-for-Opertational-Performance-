@@ -191,6 +191,9 @@ jobs:
       - name: Calendar event detail drawer scrolls smoothly with 14+ invitees (API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-detail-scroll.browser.cjs
+      - name: Calendar person page for a non-admin (nik null; Chat, Ask, Follow, Invite by id; API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-person-nonadmin.browser.cjs
       - name: People search in Ctrl+K, the phone search and the chat sidebar (real keyboard, wheel and touch; the search API is the real one over a seeded SQLite)
         run: |
           dotnet build tests/IPop.SearchApiHost/IPop.SearchApiHost.csproj -c Release -o "$RUNNER_TEMP/searchapi"

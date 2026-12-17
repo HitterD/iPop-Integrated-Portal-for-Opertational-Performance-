@@ -11,6 +11,9 @@ namespace IPop.Tests;
 /// chat group), invitees always see the meeting, and Find a time suggests slots free for everyone.
 public class CalendarSharingTests
 {
+    /// A caller that asked with NIKs gets lanes and blocks named by those NIKs (the endpoints echo the key they were given).
+    internal static Dictionary<Guid, string> NikKeys(params User[] users) => users.ToDictionary(u => u.Id, u => u.Nik);
+
     private static DateTime Day(int offset) => DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(offset), DateTimeKind.Utc);
     private static readonly TimeZoneInfo Wib = TimeZoneInfo.CreateCustomTimeZone("WIB", TimeSpan.FromHours(7), "WIB", "WIB");
 
@@ -43,7 +46,7 @@ public class CalendarSharingTests
 
         var items = await BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], Day(1), Day(4), default);
         Assert.Equal(3, items.Count);
-        Assert.All(items, i => { Assert.Equal("S1", i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
+        Assert.All(items, i => { Assert.Equal(owner.Id.ToString(), i.Nik); Assert.Null(i.Title); Assert.Null(i.Location); });
         Assert.Equal(["busy", "busy", "private"], items.Select(i => i.Visibility));
     }
 
@@ -308,12 +311,12 @@ public class CalendarSharingTests
         var m = await Event(t, me.Id, "Ours", start, attendees: [other.Id]);
         await Event(t, other.Id, "Theirs", start.AddHours(2));
 
-        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default);
+        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, null, NikKeys(me, other));
         Assert.Equal(["S1", "S2"], fb.Lanes.Select(l => l.Nik));
         Assert.Equal(2, fb.Lanes[1].Blocks.Count);
         Assert.True(fb.Lanes[1].Blocks.Single(b => b.StartAt == start).Tentative);
 
-        var editing = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, m.MeetingId);
+        var editing = await BuildFreeBusyAsync(t.Db, me.Id, [other.Id, me.Id], Day(5), Day(6), 60, Wib, Day(0), default, m.MeetingId, NikKeys(me, other));
         Assert.Empty(editing.Lanes[0].Blocks);
         Assert.Single(editing.Lanes[1].Blocks);
     }
@@ -359,7 +362,7 @@ public class CalendarSharingTests
         Assert.Equal("Dentist", Assert.Single(preview).YourTitle);
 
         // Find a time: one busy block on the lane, and the 08:00 WIB slot (under the free event) is suggested.
-        var fb = await BuildFreeBusyAsync(t.Db, viewer.Id, [owner.Id, viewer.Id], day.AddHours(-7), day.AddHours(17), 60, Wib, Day(0), default);
+        var fb = await BuildFreeBusyAsync(t.Db, viewer.Id, [owner.Id, viewer.Id], day.AddHours(-7), day.AddHours(17), 60, Wib, Day(0), default, null, NikKeys(owner, viewer));
         var lane = Assert.Single(fb.Lanes, l => l.Nik == "S1");
         Assert.Equal(day.AddHours(6), Assert.Single(lane.Blocks).StartAt);
         Assert.Contains(day.AddHours(1), fb.Suggestions);

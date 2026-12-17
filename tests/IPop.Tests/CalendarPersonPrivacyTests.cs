@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using IPop.Api.Endpoints;
+using Calendar = IPop.Web.Pages.Calendar;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication;
@@ -168,6 +169,53 @@ public class CalendarPersonPrivacyTests
             new InvitePickerEndpoints.InviteBusyRequest([owner.Id.ToString()], Day(1).AddHours(3), Day(1).AddHours(4)), default);
         Assert.Null(status);
         Assert.Equal(InvitePickerEndpoints.Busy, Assert.Single(rows!).State);
+    }
+
+    /// PersonInfo.Nik is null for everyone but an admin (a render once crashed on PLinks.Chat(null)); the page names the person by Key.
+    /// Only the avatar may read Nik (it looks the photo up with it and falls back to PhotoId).
+    [Fact]
+    public void Calendar_pages_never_read_the_nik_of_the_person_they_show()
+    {
+        var web = Path.Combine(NotifierLinkTests.RepoRoot(), "src", "IPop.Web");
+        var files = System.IO.Directory.GetFiles(Path.Combine(web, "Pages"), "Calendar*.*").Concat(System.IO.Directory.GetFiles(Path.Combine(web, "Components", "Calendar"), "*.*", SearchOption.AllDirectories))
+            .Concat(System.IO.Directory.GetFiles(Path.Combine(web, "Components", "Meetings"), "*.*", SearchOption.AllDirectories))
+            .Where(f => f.EndsWith(".razor") || f.EndsWith(".cs")).ToList();
+        Assert.NotEmpty(files);
+        var read = new System.Text.RegularExpressions.Regex(@"\b(person|pp|pw|who|Host\.person)\??\.Nik\b");
+        var bad = files.SelectMany(f => File.ReadAllLines(f).Select((l, i) => (f, l, i)))
+            .Where(x => read.IsMatch(x.l) && !x.l.Contains("<PersonAvatar") && !(x.f.EndsWith("CalendarWeekGrid.razor") && x.l.Contains("who.Nik")))   // the grid's `who` is a followed OtherCalendar, keyed by id
+            .Select(x => $"{Path.GetFileName(x.f)}:{x.i + 1}: {x.l.Trim()}").ToList();
+        Assert.True(bad.Count == 0, "Use .Key, not .Nik:\n" + string.Join("\n", bad));
+        Assert.Contains("PLinks.Chat(pp.Key)", File.ReadAllText(Path.Combine(web, "Pages", "Calendar.razor")));
+    }
+
+    [Fact]
+    public void Person_info_without_a_nik_is_keyed_by_its_id_and_a_photo_id_opens_the_viewer()
+    {
+        var id = Guid.NewGuid();
+        var nonAdmin = new Calendar.PersonInfo(null, "Rina", null, null, null, "", false, false, null, null, id, null, Guid.NewGuid().ToString(), "#123456");
+        Assert.Equal(id.ToString(), nonAdmin.Key);
+        Assert.Equal("NIK1", new Calendar.PersonInfo("NIK1", "Rina", null, null, null, "", false, false, null, null, id).Key);
+        // The header avatar's viewer works from the photo id alone (no NIK in the lookup map).
+        var viewer = new IPop.Web.Services.PhotoViewerState();
+        Assert.False(viewer.OpenById(null, "Rina"));
+        Assert.True(viewer.OpenById(nonAdmin.PhotoId, "Rina"));
+        Assert.EndsWith($"/api/photos/{nonAdmin.PhotoId}/large", viewer.Url);
+        Assert.False(viewer.Square);
+    }
+
+    [Fact]
+    public async Task Callers_that_pass_no_keys_get_ids_not_niks_for_other_people()
+    {
+        using var t = new TestDb();
+        var owner = Owner(t); var viewer = t.AddUser("S-VIEW-88");
+        await Busy(t, owner.Id, "Standup", Day(1).AddHours(3));
+        var people = await CalendarSharingEndpoints.BuildPeopleAsync(t.Db, viewer.Id, [owner.Id], Day(0), Day(3), default);
+        Assert.Equal(owner.Id.ToString(), Assert.Single(people).Nik);
+        var fb = await CalendarSharingEndpoints.BuildFreeBusyAsync(t.Db, viewer.Id, [viewer.Id, owner.Id], Day(0), Day(3), 60, TimeZoneInfo.Utc, DateTime.UtcNow, default);
+        Assert.Contains(fb.Lanes, l => l.Nik == owner.Id.ToString());
+        Assert.Contains(fb.Lanes, l => l.Nik == "S-VIEW-88");   // my own NIK is mine to see (the page labels my lane "You")
+        Assert.DoesNotContain(fb.Lanes, l => l.Nik == "S-OWNER-77");
     }
 
     private sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)

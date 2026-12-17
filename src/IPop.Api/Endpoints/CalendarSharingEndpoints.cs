@@ -280,8 +280,8 @@ public static class CalendarSharingEndpoints
         var meetingIds = blocks.Where(b => b.MeetingId is not null).Select(b => b.MeetingId!.Value).Distinct().ToList();
         var invitedTo = (await db.MeetingAttendees.AsNoTracking()
             .Where(a => a.UserId == viewerId && meetingIds.Contains(a.MeetingId)).Select(a => a.MeetingId).ToListAsync(ct)).ToHashSet();
-        // Nik echoes the key the caller asked with (a user id for a non-admin); the real NIK is only the fallback.
-        var nikOf = owners.ToDictionary(o => o.Id, o => keys?.GetValueOrDefault(o.Id) ?? o.Nik);
+        // Nik echoes the key the caller asked with, else the user id (see KeyOf).
+        var nikOf = owners.ToDictionary(o => o.Id, o => KeyOf(viewerId, o.Id, o.Nik, keys));
         return blocks
             .Select(b =>
             {
@@ -398,7 +398,7 @@ public static class CalendarSharingEndpoints
         EventTypeTag? TagOf(Block b) => b.OwnerId == viewerId ? b.Type?.Tag
             : b.TagFor(CalendarAccess.Shown(b.Visibility, levels.GetValueOrDefault(b.OwnerId), invited: false, self: false).Title);
         var lanes = users.OrderBy(u => u.Id == viewerId ? 0 : 1).ThenBy(u => u.Name)
-            .Select(u => new FreeBusyLane(keys?.GetValueOrDefault(u.Id) ?? u.Nik, u.Name, counted.Where(b => b.OwnerId == u.Id)
+            .Select(u => new FreeBusyLane(KeyOf(viewerId, u.Id, u.Nik, keys), u.Name, counted.Where(b => b.OwnerId == u.Id)
                 .Select(b => new FreeBusyBlock(b.StartAt, b.EndAt, b.Tentative, TagOf(b))).OrderBy(b => b.StartAt).ToList()))
             .ToList();
         var busy = counted.Select(b => (b.StartAt, b.EndAt)).ToList();
@@ -458,6 +458,11 @@ public static class CalendarSharingEndpoints
         }
         return TimeZoneInfo.CreateCustomTimeZone("WIB", TimeSpan.FromHours(7), "WIB", "WIB");
     }
+
+    /// The key a reply names a person by: the one the caller asked with, else the user id. Only the viewer's own NIK is
+    /// ever a fallback, so a caller that forgets to pass keys cannot leak someone else's NIK to a non-admin.
+    private static string KeyOf(Guid viewerId, Guid userId, string nik, IReadOnlyDictionary<Guid, string>? keys) =>
+        keys?.GetValueOrDefault(userId) ?? (userId == viewerId ? nik : userId.ToString());
 
     private static bool TryRange(DateTime? from, DateTime? to, out DateTime f, out DateTime t)
     {
