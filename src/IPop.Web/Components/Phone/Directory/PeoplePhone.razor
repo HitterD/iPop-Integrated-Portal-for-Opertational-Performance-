@@ -8,9 +8,9 @@
         {
             var name = IPop.Application.PersonName.Display(person.Name);
             <div class="m-directory-row">
-                @if (Selecting) { <button type="button" class="m-directory-icon" role="checkbox" aria-checked="@(Selected.Contains(person.Nik) ? "true" : "false")" aria-label="Select @name" @onclick="() => OnSelect.InvokeAsync(person)"><i data-lucide="@(Selected.Contains(person.Nik) ? "check-square" : "square")"></i></button> }
+                @if (Selecting) { <button type="button" class="m-directory-icon" role="checkbox" aria-checked="@(Selected.Contains(person.Key) ? "true" : "false")" aria-label="Select @name" @onclick="() => OnSelect.InvokeAsync(person)"><i data-lucide="@(Selected.Contains(person.Key) ? "check-square" : "square")"></i></button> }
                 <button type="button" class="m-directory-person" @onclick="() => OnOpen.InvokeAsync(person)">
-                    <span class="m-directory-avatar"><PersonAvatar Nik="@person.Nik" Name="@name" Size="44" Decorative="true" /><span class="m-directory-presence @person.Status"></span></span>
+                    <span class="m-directory-avatar"><PersonAvatar UserId="@person.UserId" Name="@name" Size="44" Decorative="true" /><span class="m-directory-presence @person.Status"></span></span>
                     <span class="m-directory-label"><b>@Highlighted(name)</b><small>@Highlighted($"{person.Placement} · {person.Site}")</small></span>
                 </button>
                 <button type="button" class="m-directory-icon" aria-label="Chat with @name" @onclick="() => OnChat.InvokeAsync(person)"><i data-lucide="message-circle"></i></button>
@@ -32,7 +32,7 @@
     [Parameter] public IReadOnlyList<Employee> People { get; set; } = [];
     [Parameter] public string? Query { get; set; }
     [Parameter] public bool Selecting { get; set; }
-    [Parameter] public HashSet<string> Selected { get; set; } = [];
+    [Parameter] public ICollection<string> Selected { get; set; } = new HashSet<string>();
     [Parameter] public EventCallback<Employee> OnSelect { get; set; }
     [Parameter] public EventCallback<Employee> OnOpen { get; set; }
     [Parameter] public EventCallback<Employee> OnChat { get; set; }

@@ -40,6 +40,9 @@
 .ep-presence.on .d { background: var(--accent); }
 .ep-presence.busy .d { background: var(--danger); }
 .ep-presence.away .d { background: #e0a320; }
+/* On leave (#206): the ring dot and Cuti orange of Chat's on-leave.css. */
+.ep-presence.leave { color: var(--lv-fg, #8f3409); background: var(--lv-fill, #ffe9d4); }
+.ep-presence.leave .d { background: var(--surface); box-shadow: inset 0 0 0 2px var(--lv-ring, #d9531f); }
 .ep-busy { color: #b91c1c; background: color-mix(in srgb, #dc2626 12%, transparent); }
 .ep-busy .d { background: #dc2626; }
 [data-theme="dark"] .ep-busy { color: #fca5a5; }

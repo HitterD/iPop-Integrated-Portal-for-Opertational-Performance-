@@ -20,7 +20,7 @@ public partial class Directory
         if (navigationAccount == Auth.Me?.Nik) return;
         requestGeneration++; favoriteGeneration++; phoneGeneration++; phoneBulkGeneration++;
         phonePeople = []; phoneLoaded = phoneLoading = false; phoneQuery = ""; phoneDepartmentDetail = false;
-        people = []; favoritePeople = []; selected = null; selectedNiks.Clear();
+        people = []; favoritePeople = []; selected = null; selectedPeople.Clear();
         navigation.Expanded.Clear(); navigation.SelectedKey = null; navigation.ShowEmpty = false; navigation.Search = "";
         selection = null; favOnly = false; searchQ = null; presenceFilter = ""; selectedSort = "name-asc";
         await CloseTree();
@@ -69,7 +69,7 @@ public partial class Directory
     private async Task SelectOccurrence(DirectoryNavNode node)
     {
         phoneBulkGeneration++;
-        navigation.SelectedKey = node.Key; SyncSelection(); selectedNiks.Clear();
+        navigation.SelectedKey = node.Key; SyncSelection(); selectedPeople.Clear();
         await CloseTree(); await SaveNavigation(); await Reload(1, replace: true);
     }
     private Task ToggleTree() { treeOpen = !treeOpen; return Task.CompletedTask; }

@@ -1,0 +1,114 @@
+using IPop.Web.Models;
+using IPop.Web.Services;
+using Microsoft.JSInterop;
+
+namespace IPop.Web.Pages;
+
+/// Directory: multi-select, bulk actions and favorites. Keys are Employee.Key (the user id, item 230);
+/// links into Chat/Mail/Calls/Calendar still pass the NIK until those pages read user ids (step B).
+public partial class Directory
+{
+    /// Selected people by Employee.Key; the row is kept so a bulk action still reaches people no longer loaded.
+    private Dictionary<string, Employee> selectedPeople = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<Employee> DisplayedPeople => people;
+    private IEnumerable<string> SelectedNiks => selectedPeople.Values.Select(p => p.Nik);
+
+    private void TogglePersonSelection(Employee person)
+    {
+        if (!selectedPeople.Remove(person.Key)) selectedPeople[person.Key] = person;
+    }
+
+    private void ToggleSelectAllPeople()
+    {
+        if (DisplayedPeople.Count > 0 && selectedPeople.Count == DisplayedPeople.Count)
+            selectedPeople.Clear();
+        else
+            selectedPeople = DisplayedPeople.DistinctBy(p => p.Key).ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private async Task ToggleFavOnly()
+    {
+        favOnly = !favOnly;
+        selectedPeople.Clear();
+        await Reload(1, replace: true);
+    }
+
+    private void BulkMessage()
+    {
+        if (selectedPeople.Count == 1) OpenChatWith(selectedPeople.Values.First().Nik);
+        else Nav.NavigateTo("/chat");
+    }
+
+    private void BulkCreateGroup() => Nav.NavigateTo($"/chat?new=group&members={PLinks.Tokens(SelectedNiks)}");
+
+    private void BulkEmail() => Nav.NavigateTo($"/mail?to={PLinks.Tokens(SelectedNiks)}&compose=1");
+
+    private async Task BulkFavorite()
+    {
+        foreach (var person in selectedPeople.Values.ToArray()) await Favorites.ToggleAsync(person.Key);
+        Toasts.Show($"Updated favorites for {selectedPeople.Count} people.", ToastKind.Success);
+        selectedPeople.Clear();
+    }
+
+    // Selection is always drawn from loaded rows, so the CSV is built client-side
+    // rather than round-tripping keys through the filter-based export endpoint.
+    private async Task BulkExport()
+    {
+        var rows = selectedPeople.Values.ToList();
+        static string Q(string? v) => "\"" + (v ?? "").Replace("\"", "\"\"") + "\"";
+        var sb = new System.Text.StringBuilder("Name,Email,Department,Section,Ext.,Status\n");
+        foreach (var p in rows)
+            sb.AppendLine(string.Join(",", Q(p.Name), Q(p.Email), Q(p.Department), Q(p.Section),
+                Q(p.HasExtension ? p.Extension : ""), Q(p.StatusLabel)));
+        var bytes = System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
+        await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"directory-selected-{DateTime.Now:yyyyMMdd-HHmm}.csv");
+        Toasts.Show($"Exported {rows.Count} people to CSV.", ToastKind.Success);
+    }
+
+    // Kontak Prioritas: favourite cards above the grid, from the user ids saved per account. Empty = hidden.
+    private List<Employee> favoritePeople = [];
+    private List<Employee> FavoritePeople => favoritePeople;
+
+    private void OnFavoritesChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadFavoritesAsync();
+        if (favOnly) await Reload(1, replace: true);
+        StateHasChanged();
+    });
+
+    private async Task LoadFavoritesAsync()
+    {
+        await Favorites.EnsureLoadedAsync();
+        var generation = ++favoriteGeneration;
+        var account = Auth.Me?.Nik;
+        var loaded = new List<Employee>();
+        for (var p = 1; ; p++)
+        {
+            var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?favorites=true&page={p}&pageSize=120");
+            if (generation != favoriteGeneration || account != Auth.Me?.Nik) return;
+            if (result is null) return;
+            loaded.AddRange(result.Items.Select(Map));
+            if (loaded.Count >= result.Total || result.Items.Length == 0) break;
+        }
+        favoritePeople = loaded.DistinctBy(p => p.Key).ToList();
+    }
+
+    private async Task ToggleFavorite(Employee person)
+    {
+        var nowFav = await Favorites.ToggleAsync(person.Key);
+        StateHasChanged();
+        // #3 star pops; #36 a new favorite's avatar arcs into the Favorites panel (only when it is on screen).
+        try { await JS.InvokeVoidAsync("ipopDirMotion.favorite", person.Key, nowFav); } catch (JSException) { }
+    }
+
+    /// The profile page reads user ids (PeopleLinks.UserId) and still falls back to a NIK.
+    private string ProfileUrl(Employee person) => person.UserId is { } id ? PLinks.Profile(id) : PLinks.Profile(person.Nik);
+
+    /// The calendar person page and /api/calendar/* accept user ids (#99).
+    private string CalendarUrl(Employee person) => person.UserId is { } id ? PLinks.Calendar(id) : PLinks.Calendar(person.Nik);
+
+    internal static Employee Map(DirectoryEmployeeDto d) => new(d.Name, d.Position ?? "—", d.Nik, d.Extension ?? "—", d.Location ?? "—",
+        d.Department ?? "—", d.DepartmentCode, d.Site ?? "—", d.SiteCode, d.Manager ?? "—", d.Email, d.Status,
+        AvatarPalette.For(d.UserId is { } id ? AvatarPhotos.Key(id) : d.Nik), d.PhotoPath, d.ManagerNik, d.Section, d.LastSeenAt,
+        d.UnitKey, d.UnitName, d.UserId, d.ManagerId);
+}

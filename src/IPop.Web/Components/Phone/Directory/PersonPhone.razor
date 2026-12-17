@@ -3,7 +3,7 @@
     <Trailing><button type="button" class="m-directory-icon" aria-label="Favorite" aria-pressed="@(Favorite ? "true" : "false")" @onclick="OnFavorite"><i data-lucide="star"></i></button></Trailing>
     <ChildContent>
         <div class="m-directory-hero">
-            <PersonAvatar Nik="@Person.Nik" Name="@Person.Name" Size="96" Viewable="true" />
+            <PersonAvatar UserId="@Person.UserId" Name="@Person.Name" Size="96" Viewable="true" />
             <h1>@IPop.Application.PersonName.Display(Person.Name)</h1><p>@Person.Placement</p><p>@Person.Site</p>
             <span class="m-directory-status"><span class="m-directory-presence @Person.Status"></span>@Person.StatusLabel</span>
         </div>

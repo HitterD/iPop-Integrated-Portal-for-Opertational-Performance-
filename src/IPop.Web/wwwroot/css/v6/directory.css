@@ -115,6 +115,8 @@
 .st-pill.on { background: var(--success-soft); color: #1C7A44; } .st-pill.on .d { background: var(--v6-status-on); }
 .st-pill.busy { background: var(--danger-soft); color: var(--danger-ink); } .st-pill.busy .d { background: var(--v6-status-busy); }
 .st-pill.away { background: var(--warn-soft); color: var(--warn-ink); } .st-pill.away .d { background: var(--v6-status-away); }
+.st-pill.leave { background: var(--lv-fill, #ffe9d4); color: var(--lv-fg, #8f3409); } .st-pill.leave .d { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--lv-ring, #d9531f); }
+.dir-body .presence.leave { background: var(--surface); box-shadow: inset 0 0 0 2px var(--lv-ring, #d9531f); }
 .row-acts { display: flex; gap: 2px; justify-content: flex-end; }
 .row-acts .ra { width: 28px; height: 28px; border: none; border-radius: 7px; background: transparent; color: var(--accent); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .row-acts .ra:hover { background: var(--accent-soft); }

@@ -13,7 +13,7 @@ public partial class Directory
     private int phoneGeneration, phoneBulkGeneration;
     private static readonly IReadOnlyList<IPop.Web.Components.Phone.SegmentItem> phoneTabs = [new("people", "People"), new("departments", "Departments")];
     private IReadOnlyList<Employee> PhonePeople => phonePeople.Where(p =>
-        (!favOnly || Favorites.IsFavorite(p.Nik)) &&
+        (!favOnly || Favorites.IsFavorite(p.Key)) &&
         (presenceFilter.Length == 0 || p.Status == presenceFilter) &&
         (phoneQuery.Trim().Length == 0 || $"{p.Name} {p.Department} {p.Section} {p.Site} {p.Extension}".Contains(phoneQuery.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
     private IEnumerable<DirectoryNavNode> PhoneMatches => phoneQuery.Trim().Length == 0 ? [] : navigation.Nodes.Where(n => n.Count > 0 && n.Name.Contains(phoneQuery.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -43,7 +43,7 @@ public partial class Directory
             var first = await Auth.GetAsync<DirectoryPageDto>("/api/directory/employees?page=1&pageSize=120&sort=name");
             if (disposed || generation != phoneGeneration || account != Auth.Me?.Nik) return;
             if (first is null) { phoneLoadError = true; return; }
-            var firstPage = first.Items.Select(Map).DistinctBy(p => p.Nik).ToList();
+            var firstPage = first.Items.Select(Map).DistinctBy(p => p.Key).ToList();
             // Keep a fuller cached list on screen while the rest downloads instead of shrinking it to 120.
             if (phonePeople.Count <= firstPage.Count) phonePeople = firstPage;
             // Remember at least this screenful: leaving before the full list arrives must not cost the next visit.
@@ -61,7 +61,7 @@ public partial class Directory
                 loaded.AddRange(result.Items.Select(Map));
                 if (loaded.Count >= result.Total || result.Items.Length == 0) break;
             }
-            phonePeople = loaded.DistinctBy(p => p.Nik).ToList();
+            phonePeople = loaded.DistinctBy(p => p.Key).ToList();
             Cache.Put(PhoneCacheKey, phonePeople);
         }
         finally { if (generation == phoneGeneration) { phoneLoading = false; phoneLoadingMore = false; await InvokeAsync(StateHasChanged); } }
