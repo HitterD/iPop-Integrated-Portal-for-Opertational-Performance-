@@ -302,7 +302,7 @@ public sealed partial class NoteService
                 null, r.RoomId, roomName, r.RoomId is null ? null : r.RoomType, members,
                 r.Level, inherited ? r.PageId : null, inherited ? r.PageTitle : null));
         }
-        return Ok(new NoteSharesDto(owner.OwnerId, owner.Name, null, null, shares));
+        return Ok(new NoteSharesDto(owner.OwnerId, owner.Name, string.Empty, null, shares));
     }
 
     /// Only owners share. A room share also requires the sharer to be in that room, so nobody can
@@ -419,7 +419,7 @@ public sealed partial class NoteService
                 }).ToList(),
             }).ToListAsync(ct);
         return rows.Select(t => new NoteThreadDto(t.Id, t.Quote, t.Anchor, t.CreatedAt, t.ResolvedAt,
-            t.Comments.Select(c => new NoteCommentDto(c.Id, c.AuthorId, c.Name, null, c.Body, c.CreatedAt, c.EditedAt,
+            t.Comments.Select(c => new NoteCommentDto(c.Id, c.AuthorId, c.Name, c.AuthorId is null ? null : string.Empty, c.Body, c.CreatedAt, c.EditedAt,
                 c.Reactions.GroupBy(r => r.Emoji).OrderBy(g => g.Min(r => r.CreatedAt))
                     .Select(g => new NoteReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToList(),
                 c.AuthorId == viewer)).ToList())).ToList();
@@ -718,7 +718,7 @@ public sealed partial class NoteService
             && (await GetAudienceAsync(pid, ct)).ToHashSet() is var set && set.Contains(me) ? set : null;
         var result = new List<NotePersonDto>(rows.Count);
         foreach (var u in rows)
-            result.Add(new NotePersonDto(u.Id, null, u.Name, null, u.Department, audience?.Contains(u.Id), u.Email, u.Site));
+            result.Add(new NotePersonDto(u.Id, u.Id.ToString(), u.Name, null, u.Department, audience?.Contains(u.Id), u.Email, u.Site));
         return result;
     }
 

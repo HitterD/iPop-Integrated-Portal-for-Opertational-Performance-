@@ -390,7 +390,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var open = await db.NoteThreads.CountAsync(t => t.PageId == pageId && t.ResolvedAt == null, ct);
 
         return new NotePageDto(p.Id, p.ParentId, p.Title, p.Emoji, p.Cover, p.Accent, p.Font, p.FullWidth, p.SmallText,
-            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, null, p.CreatedAt, p.UpdatedAt, updatedBy,
+            p.IsGuide, NoteLevels.Name(access), fav, isShared, p.OwnerName, string.Empty, p.CreatedAt, p.UpdatedAt, updatedBy,
             p.TodoDone, p.TodoTotal, open, crumbs, children, rooms, p.ImportSource, p.CoverImageId, p.CoverPosY, p.Kind, p.LockedAt, lockedBy, p.OwnerId);
     }
 

@@ -55,6 +55,7 @@ public class NoteNikPrivacyTests
             Assert.True(seen.Success, seen.Error);
             Assert.Equal(owner.Id, seen.Data!.OwnerId);
             Assert.Equal("Olive Owner", seen.Data.OwnerName);
+            Assert.Equal(string.Empty, seen.Data.OwnerNik);   // not null: a tab that has not reloaded calls .Equals on it
             AssertNoNikOrPosition(seen.Data, all);
 
             var side = await Svc(t).GetSidebarAsync(who.Id, Ct);
@@ -66,11 +67,13 @@ public class NoteNikPrivacyTests
 
         var shares = (await Svc(t).GetSharesAsync(owner.Id, page, Ct)).Data!;
         Assert.Equal(owner.Id, shares.OwnerId);
+        Assert.Equal(string.Empty, shares.OwnerNik);
         Assert.Equal(new[] { editor.Id, viewer.Id }.OrderBy(x => x), shares.Shares.Select(s => s.UserId!.Value).OrderBy(x => x));
         AssertNoNikOrPosition(shares, all);
 
         var threads = (await Svc(t).GetThreadsAsync(owner.Id, page, Ct)).Data!;
         Assert.Equal(editor.Id, threads.Single().Comments.Single().AuthorId);
+        Assert.Equal(string.Empty, threads.Single().Comments.Single().AuthorNik);
         var viewers = (await Svc(t).GetViewersAsync(owner.Id, page, Ct)).Data!;
         Assert.Contains(viewers, v => v.UserId == viewer.Id);
         AssertNoNikOrPosition(viewers, all);
@@ -91,6 +94,7 @@ public class NoteNikPrivacyTests
         var rows = await Svc(t).SearchPeopleAsync("budi santoso", Ct, asker.Id);
         Assert.Equal(2, rows.Count);
         Assert.NotEqual(rows[0].Id, rows[1].Id);
+        Assert.All(rows, r => Assert.Equal(r.Id.ToString(), r.Nik));   // never the NIK; an old tab still gets a non-null, distinct key
         Assert.Equal("Sepanjang", rows.Single(r => r.Id == a.Id).Site);
         Assert.Equal("Karawang", rows.Single(r => r.Id == b.Id).Site);
         Assert.Equal(a.Email, rows.Single(r => r.Id == a.Id).Email);
