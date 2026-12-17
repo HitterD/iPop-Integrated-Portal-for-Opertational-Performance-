@@ -10,7 +10,7 @@ public partial class Mail
     /// while it refreshes. Memory only: summaries carry body snippets.
     private string? ListCacheKey(int p) =>
         p == 1 && string.IsNullOrWhiteSpace(search) && tabFilter is not ("unread" or "starred") && labelFilter is null
-        && advDateFrom is null && advDateTo is null && !advHasAttachment ? $"mail.{activeFolder}" : null;
+        && tagFilter is null && advDateFrom is null && advDateTo is null && !advHasAttachment ? $"mail.{activeFolder}" : null;
 
     /// Bumped by every list reset (folder, tab, label, search, filters). A response that started
     /// under an older generation is dropped: checking only folder + search let a slow load for the
@@ -33,7 +33,7 @@ public partial class Mail
             string? cursor = null;
             for (var p = 1; p <= page; p++)
             {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
+                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
                 if (res is null || gen != _listGen) return;
                 total = res.TotalCount;
                 cursor = res.NextCursor;
@@ -73,7 +73,7 @@ public partial class Mail
             bool? starredOnly = tabFilter == "starred" ? true : null;
 
             var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null,
-                after: append ? nextCursor : null);
+                after: append ? nextCursor : null, tag: tagFilter);
             if (gen != _listGen || folderAtStart != activeFolder || searchAtStart != search) return;
             // Unreachable API: keep what is on screen (the shell shows the "couldn't load" bar).
             if (res is null) return;

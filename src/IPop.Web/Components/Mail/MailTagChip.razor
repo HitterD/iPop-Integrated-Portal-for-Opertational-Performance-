@@ -1,0 +1,28 @@
+@using IPop.Application.Mail
+@*
+    One subject tag as a square, bold, capitalised chip (mockup docs/mockups/mail-tags.html): labels stay soft round
+    pills with a dot, tags are corner-cut and uppercase. Reusable: the list row, the reading pane title, the sidebar,
+    the Admin table and (later) the composer all render this. Classes are mtg-* only.
+*@
+@if (OnClick.HasDelegate)
+{
+    <button type="button" class="mtg @(Large ? "lg" : "") @(On ? "on" : "")" style="--c:@Tag.Color" title="@Title" aria-pressed="@(On ? "true" : "false")"
+            @onclick="OnClick" @onclick:stopPropagation>@Tag.Name</button>
+}
+else
+{
+    <span class="mtg @(Large ? "lg" : "")" style="--c:@Tag.Color" title="@Title">@Tag.Name</span>
+}
+
+@code {
+    [Parameter, EditorRequired] public MailTagDto Tag { get; set; } = default!;
+    /// The bigger chip in the reading pane title and the Admin table.
+    [Parameter] public bool Large { get; set; }
+    [Parameter] public bool On { get; set; }
+    /// Set = the chip is a button (click filters the list by this tag).
+    [Parameter] public EventCallback OnClick { get; set; }
+
+    private string Title => Tag.IsOfficial
+        ? $"Official tag · {(string.IsNullOrWhiteSpace(Tag.Description) ? Tag.Name : Tag.Description)}"
+        : $"My tag · {Tag.Name}";
+}

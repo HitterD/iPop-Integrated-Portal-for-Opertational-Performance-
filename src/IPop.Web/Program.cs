@@ -51,6 +51,7 @@ builder.Services.AddScoped<IPop.Web.Services.BadgeState>();
 builder.Services.AddScoped<IPop.Web.Services.TimerState>();
 builder.Services.AddScoped<IPop.Web.Services.MailService>();
 builder.Services.AddScoped<IPop.Web.Services.MailSeen>();
+builder.Services.AddScoped<IPop.Web.Services.MailTagService>();
 builder.Services.AddScoped<IPop.Web.Services.MailReceiptsStore>();
 builder.Services.AddScoped<IPop.Web.Services.MailReadingPrefs>();
 builder.Services.AddScoped<IPop.Web.Services.TicketApi>();

@@ -2601,6 +2601,111 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MailRules");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MailTag", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("OwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MailTags_Official_Name")
+                        .HasFilter("\"OwnerUserId\" IS NULL");
+
+                    b.HasIndex("OwnerUserId", "NormalizedName")
+                        .IsUnique()
+                        .HasDatabaseName("IX_MailTags_Owner_Name")
+                        .HasFilter("\"OwnerUserId\" IS NOT NULL");
+
+                    b.ToTable("MailTags");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("5d1a0001-7a11-4c0e-9a10-6f4d00000001"),
+                            Color = "#3a86c8",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Performance targets and KPI reporting",
+                            IsActive = true,
+                            Name = "KPI",
+                            NormalizedName = "KPI",
+                            SortOrder = 10,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0002-7a11-4c0e-9a10-6f4d00000002"),
+                            Color = "#2e9e5b",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Needs a signature or approval",
+                            IsActive = true,
+                            Name = "SIGN",
+                            NormalizedName = "SIGN",
+                            SortOrder = 20,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0003-7a11-4c0e-9a10-6f4d00000003"),
+                            Color = "#6f8290",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "For your information, no action",
+                            IsActive = true,
+                            Name = "INFO",
+                            NormalizedName = "INFO",
+                            SortOrder = 30,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = new Guid("5d1a0004-7a11-4c0e-9a10-6f4d00000004"),
+                            Color = "#e5372b",
+                            CreatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Needs attention today",
+                            IsActive = true,
+                            Name = "URGENT",
+                            NormalizedName = "URGENT",
+                            SortOrder = 40,
+                            UpdatedAt = new DateTime(2026, 12, 17, 0, 0, 0, 0, DateTimeKind.Utc)
+                        });
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MailTemplate", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8089,6 +8194,14 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Label");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MailTag", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MailTemplate", b =>

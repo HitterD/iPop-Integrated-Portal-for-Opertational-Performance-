@@ -31,6 +31,7 @@
                 </button>
             }
         </div>
+        @TagsContent
         <ListSection Class="m-mail-more">
             <ListRow Title="Rules & filters" OnClick='() => OnSettings.InvokeAsync("rules")' Chevron="true">
                 <Leading><span class="ph-ico ph-ico-s c-gray"><i data-lucide="list-filter"></i></span></Leading>
@@ -68,6 +69,8 @@
     [Parameter] public IReadOnlyList<MailboxItem> Boxes { get; set; } = [];
     [Parameter] public IReadOnlyList<MailLabel> Labels { get; set; } = [];
     [Parameter] public string? ActiveLabel { get; set; }
+    /// The Tags section (official + my tags); Mail.razor owns the filter, so it passes the section in.
+    [Parameter] public RenderFragment? TagsContent { get; set; }
     /// "Compact rows" / "Comfortable rows" — the list density switch of the desktop settings menu.
     [Parameter] public string DensityLabel { get; set; } = "Compact rows";
     [Parameter] public EventCallback OnDensity { get; set; }

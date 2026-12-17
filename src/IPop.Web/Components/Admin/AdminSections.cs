@@ -15,6 +15,7 @@ public static class AdminSections
         new("Structure", "approval", "Approvers", "Who approves for whom, from HC's approver workbook", "git-fork", "violet", PermissionCodes.ApprovalRead),
         new("Security", "security", "Security", "Sessions and audit log", "shield-check", "red", null),
         new("Communication", "meeting-rooms", "Meeting rooms", "Video per room and server recordings", "door-open", "green", null),
+        new("Communication", "mail", "Mail", "Official subject tags such as [KPI] and [SIGN]", "tag", "blue", null),
         new("Communication", "announcements", "Announcements", "Launch videos that pop up after login", "clapperboard", "orange", null),
         new("Communication", "calendar", "Holidays", "National and company holidays on everyone's calendar", "party-popper", "red", null),
         new("Integrations", "hris", "HRIS sync", "Employee data from HRIS", "refresh-cw", "violet", null),

@@ -119,7 +119,9 @@ public record MailSearchRequest(
     bool? HasAttachment = null,
     string? Importance = null,
     /// Continue after this PagedResult.NextCursor instead of skipping whole pages.
-    string? After = null);
+    string? After = null,
+    /// Only mail whose subject carries this tag (official or the reader's own), e.g. "KPI".
+    string? Tag = null);
 
 // Full message with resolved recipients for the reading pane.
 public record MailRecipientDto(Guid UserId, string Name, string Nik, string Email, string RecipientType);

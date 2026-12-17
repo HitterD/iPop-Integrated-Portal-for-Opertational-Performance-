@@ -1,0 +1,95 @@
+@using IPop.Application.Mail
+@implements IDisposable
+@inject MailTagService Tags
+@inject ConfirmService Confirm
+@inject OverlayStack Overlays
+@inject IJSRuntime JS
+@*
+    "My tags": create, rename, recolour and delete the reader's own tags. Official tags are listed read-only (Admin sets them).
+    A tag is typed into the subject as [Name]; nothing is stored on the mail. Opened from the + in the sidebar Tags section.
+*@
+<div class="proj-modal-backdrop" @onclick="Close"></div>
+<div class="proj-modal v6-project-modal v6-mail-modal mtg-dlg" role="dialog" aria-modal="true" aria-label="My tags">
+    <div class="proj-modal-head">
+        <span class="vpm-tile team"><i data-lucide="tag"></i></span>
+        <span class="vmm-title"><span>My tags</span><small>Type [Name] at the start of a subject to use one.</small></span>
+        <button type="button" class="vpm-close" @onclick="Close" aria-label="Close"><i data-lucide="x"></i></button>
+    </div>
+    <div class="proj-modal-body">
+        <form class="mtg-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <div class="field">
+                <label for="mtg-name">@(editing is null ? "New tag" : "Rename tag")</label>
+                <input id="mtg-name" class="org-input" maxlength="@MailSubjectTags.MaxNameLength" placeholder="e.g. Team" autocomplete="off"
+                       @bind="name" @bind:event="oninput" />
+            </div>
+            <div class="mtg-pal" role="radiogroup" aria-label="Colour">
+                @foreach (var c in MailSubjectTags.Palette)
+                {
+                    var col = c;
+                    <button type="button" role="radio" class="mtg-sw @(color == col ? "on" : "")" style="--c:@col" aria-checked="@(color == col ? "true" : "false")"
+                            aria-label="Colour @col" @onclick="() => color = col"></button>
+                }
+            </div>
+            @if (error is not null) { <span class="vmm-error" role="alert">@error</span> }
+            <div class="mtg-actions">
+                @if (editing is not null) { <button type="button" class="btn-sm" @onclick="CancelEdit">Cancel</button> }
+                <button type="submit" class="btn-sm accent" disabled="@(busy || string.IsNullOrWhiteSpace(name))">@(editing is null ? "Add tag" : "Save")</button>
+            </div>
+        </form>
+
+        <div class="mtg-sec">My tags</div>
+        @if (Tags.Mine.Count == 0) { <div class="vmm-empty">No tags of your own yet.</div> }
+        @foreach (var t in Tags.Mine)
+        {
+            var tag = t;
+            <div class="mtg-row">
+                <MailTagChip Tag="tag" Large="true" />
+                <span class="mtg-sp"></span>
+                <button type="button" class="mtg-ib" title="Rename or recolour" aria-label="Edit @tag.Name" @onclick="() => StartEdit(tag)"><i data-lucide="pencil"></i></button>
+                <button type="button" class="mtg-ib dng" title="Delete tag" aria-label="Delete @tag.Name" @onclick="() => DeleteAsync(tag)"><i data-lucide="trash-2"></i></button>
+            </div>
+        }
+        <div class="mtg-sec">Official tags <small>set by Admin</small></div>
+        @foreach (var t in Tags.Official)
+        {
+            <div class="mtg-row"><MailTagChip Tag="t" Large="true" /><span class="mtg-meaning">@t.Description</span></div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+    private IDisposable? _reg;
+    private MailTagDto? editing;
+    private string name = "";
+    private string color = MailSubjectTags.Palette[4];
+    private string? error;
+    private bool busy;
+
+    protected override void OnInitialized() { _reg = Overlays.Push(Close); Tags.Changed += OnTags; }
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
+    private void OnTags() => InvokeAsync(StateHasChanged);
+    private Task Close() => OnClose.InvokeAsync();
+
+    private void StartEdit(MailTagDto t) { editing = t; name = t.Name; color = t.Color; error = null; }
+    private void CancelEdit() { editing = null; name = ""; error = null; }
+
+    private async Task SaveAsync()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        var res = editing is null ? await Tags.CreateAsync(name, color) : await Tags.UpdateAsync(editing.Id, name, color);
+        busy = false;
+        if (res.Tag is null) { error = res.Error; return; }
+        editing = null; name = "";
+    }
+
+    private async Task DeleteAsync(MailTagDto t)
+    {
+        if (!await Confirm.AskAsync("Delete tag?", $"Mails keep their subject; [{t.Name}] just stops being a tag for you.", "Delete")) return;
+        if (!await Tags.DeleteAsync(t.Id)) error = "Couldn't delete the tag.";
+        else if (editing?.Id == t.Id) CancelEdit();
+    }
+
+    public void Dispose() { _reg?.Dispose(); Tags.Changed -= OnTags; }
+}

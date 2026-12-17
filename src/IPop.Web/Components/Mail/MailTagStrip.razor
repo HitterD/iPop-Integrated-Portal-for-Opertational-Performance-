@@ -1,0 +1,26 @@
+@using IPop.Application.Mail
+@* Phone: one scrolling row of tag filters under the search box (mockup mail-tags.html, "mstrip"). *@
+@if (Official.Count + Mine.Count > 0)
+{
+    <div class="mtg-strip" role="group" aria-label="Filter by tag">
+        <button type="button" class="mtg-sb @(Active is null ? "on" : "")" aria-pressed="@(Active is null ? "true" : "false")" @onclick="() => OnPick.InvokeAsync(null)">All</button>
+        @foreach (var t in Official.Concat(Mine))
+        {
+            var tag = t;
+            var on = string.Equals(Active, tag.Name, StringComparison.OrdinalIgnoreCase);
+            var n = Unread.GetValueOrDefault(tag.Id);
+            <button type="button" class="mtg-sb @(on ? "on" : "")" aria-pressed="@(on ? "true" : "false")" @onclick="() => OnPick.InvokeAsync(tag.Name)">
+                <MailTagChip Tag="tag" />@if (n > 0) { <small>@n.ToString("N0")</small> }
+            </button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<MailTagDto> Official { get; set; } = [];
+    [Parameter] public IReadOnlyList<MailTagDto> Mine { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<Guid, int> Unread { get; set; } = new Dictionary<Guid, int>();
+    [Parameter] public string? Active { get; set; }
+    /// null = "All" (clear the filter).
+    [Parameter] public EventCallback<string?> OnPick { get; set; }
+}

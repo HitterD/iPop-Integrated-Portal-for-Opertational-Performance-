@@ -103,6 +103,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.CallEndpoints.CallRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+    // Mail tags (create/rename/delete): 60 writes per signed-in user per minute.
+    o.AddPolicy(IPop.Api.Endpoints.MailTagEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("auth-reset", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));
@@ -336,6 +340,7 @@ builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRoomBo
 
 // Mail module
 builder.Services.AddScoped<IMailService, MailService>();
+builder.Services.AddScoped<IPop.Infrastructure.Mail.MailTagManager>();
 // Images pasted into mail bodies live in the attachment store (area "mail"); readable by the mail's participants.
 builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Mail.MailAttachmentPolicy>();
 
@@ -645,6 +650,7 @@ app.MapUploadAdmission();
 app.MapMail();
 app.MapMailGroups();
 app.MapMailInlineImages();
+app.MapMailTags();
 app.MapProjects();
 app.MapProjectFields();
 app.MapProjectTime();

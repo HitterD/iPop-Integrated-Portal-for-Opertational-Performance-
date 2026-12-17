@@ -19,6 +19,7 @@
 @inject IPop.Web.Services.PageCache Cache
 @inject IPop.Web.Services.MailReadingPrefs Prefs
 @inject IPop.Web.Services.PhoneState Phone
+@inject IServiceProvider Services
 
 <PageTitle>Mail — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="/mail" OnRefresh="ReloadAll" />
@@ -32,7 +33,7 @@
         {
             <IPop.Web.Components.Phone.Mail.MailboxesSheet Open="true" OnClose="() => mFolderSheet = false"
                 Boxes="PhoneBoxes" Labels="DisplayLabels" ActiveLabel="@labelFilter"
-                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings"
+                OnBox="PhoneSelectBox" OnLabel="PhoneSelectLabel" OnSettings="PhoneOpenSettings" TagsContent="TagsSection"
                 DensityLabel="@(density == MailListDensity.Compact ? "Comfortable rows" : "Compact rows")" OnDensity="PhoneToggleDensity"
                 OnEmptyTrash="() => { mFolderSheet = false; return EmptyTrashFromMenu(); }" />
         }
@@ -82,6 +83,7 @@
                             @if (lbl.Count > 0) { <span class="mlx-n">@lbl.Count.ToString("N0")</span> }
                         </button>
                     }
+                    @TagsSection
                 </div>
                 <div class="mlx-foot">
                     @SettingsMenu
@@ -131,6 +133,7 @@
                     <b class="mlx-title">@ListTitle</b>
                     <small class="mlx-count">@(Phone.IsPhone && activeFolder == MailFolder.Inbox && labelFilter is null ? $"{FolderBadge(MailFolder.Inbox):N0} unread" : AllCount.ToString("N0"))</small>
                     @if (NewCount > 0 && activeFolder == MailFolder.Inbox && labelFilter is null) { <span class="mlx-new">@NewCount new</span> }
+                    @TagPill
                 </div>
                 <div class="mlx-search-wrap">
                     <label class="mlx-search" @onkeydown="OnSearchKey">
@@ -209,6 +212,7 @@
                     }
                 </div>
                 <button type="button" class="mlx-ib mlx-refresh" title="Sync mailbox" aria-label="Sync mailbox" @onclick="ReloadAll"><i data-lucide="refresh-cw"></i></button>
+                @TagStrip
 
                 @if (Items.Count > 0 && selected.Count > 0)
                 {
@@ -272,7 +276,7 @@
                 </div>
             }
 
-            @if (AdvancedActive || !string.IsNullOrWhiteSpace(search) || labelFilter is not null || tabFilter != "all")
+            @if (AdvancedActive || !string.IsNullOrWhiteSpace(search) || labelFilter is not null || tagFilter is not null || tabFilter != "all")
             {
                 <div class="mlx-banner">
                     <i data-lucide="search"></i>
@@ -281,6 +285,7 @@
                         @if (!string.IsNullOrWhiteSpace(search)) { <text> for "@search"</text> }
                         @if (tabFilter != "all") { <text> · @(tabFilter == "unread" ? "Unread" : "Starred")</text> }
                         @if (labelFilter is not null) { <span class="mlr-chip k1" style="--c:@LabelColor(labelFilter);margin-left:4px"><i></i><span>@labelFilter</span></span> }
+                        @if (tagFilter is not null) { <text> · Tag </text>@TagFilterChip }
                     </span>
                     <button type="button" class="mlx-linkbtn" @onclick="ResetAdvancedSearch"><i data-lucide="rotate-ccw"></i> Reset</button>
                 </div>
@@ -316,7 +321,7 @@
                         <MailListRow @key="item.Id" Item="item" Comfortable="@(Phone.IsPhone || density == MailListDensity.Comfortable)"
                                      Selected="@(selectedMail == item.Id)" Checked="@selected.Contains(item.Id)"
                                      ExtraClass="@(returningIds.Contains(item.Id) ? "mi-returning" : null)"
-                                     Time="@FormatTime(item.ReceivedAt ?? item.ScheduledAt)" LabelColor="LabelColor" Highlight="Hl"
+                                     Time="@FormatTime(item.ReceivedAt ?? item.ScheduledAt)" LabelColor="LabelColor" Highlight="Hl" ParseSubject="ParseSubject"
                                      OnOpen="OpenDetail" OnCheck="ToggleSelect" Actions="RowActions(item)" />
                     }
                 }
@@ -431,7 +436,7 @@
                     </button>
 
                     <div class="mlx-rhead">
-                        <h2 class="mlx-subj">@SubjectText</h2>
+                        <h2 class="mlx-subj">@DetailTagChips@SubjectText</h2>
                         <span class="mlx-schips">
                             @if (detail.Importance == "high") { <span class="mlx-imp high">High importance</span> }
                             else if (detail.Importance == "low") { <span class="mlx-imp">Low importance</span> }
@@ -474,6 +479,7 @@
                             </span>
                             @if (ThreadShown > 1) { <span class="mlx-tcount">· @ThreadShown messages</span> }
                         </span>
+                        @DetailTagInfo
                     </div>
 
                     @* Scheduled send banner *@
@@ -570,6 +576,7 @@
 </div>
 
 @* ============ FLOATING DOCKED COMPOSER ============ *@
+@MyTagsDialog
 @if (settingsSection is not null)
 {
     <MailSettingsModal Section="@settingsSection"
@@ -757,7 +764,24 @@
 
     private string RailTitle(MailFolder f, int badge) => badge > 0 ? $"{FolderLabel(f)} · {badge}" : FolderLabel(f);
 
-    private string SubjectText => string.IsNullOrWhiteSpace(detail?.Subject) ? "(no subject)" : detail!.Subject;
+    // ── Subject tags: markup pieces (logic in Mail.Tags.cs) ──
+    private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagStrip => @<text>@if (TagSvc is not null && Phone.IsPhone) { <MailTagStrip Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" /> }</text>;
+    private RenderFragment MyTagsDialog => @<text>@if (myTagsOpen && TagSvc is not null) { <MailMyTagsDialog OnClose="CloseMyTags" /> }</text>;
+    private RenderFragment TagPill => @<text>@if (tagFilter is not null && !Phone.IsPhone)
+    {
+        <span class="mtg-pill"><i data-lucide="tag"></i>Tag: @tagFilter<button type="button" class="mlx-ib" title="Clear tag filter" aria-label="Clear tag filter" @onclick="ClearTagFilter"><i data-lucide="x"></i></button></span>
+    }</text>;
+    private RenderFragment TagFilterChip => @<text>@if (tagFilter is not null) { @if (TagSvc?.Find(tagFilter) is { } ft) { <MailTagChip Tag="ft" /> } else { @tagFilter } }</text>;
+    /// The tag chips before the title in the reading pane; clicking one filters the list by it.
+    private RenderFragment DetailTagChips => @<text>@if (detail is not null) { @foreach (var t in ParseSubject(detail.Subject).Tags) { var tag = t; <MailTagChip Tag="tag" Large="true" OnClick="() => PickTag(tag.Name)" /> } }</text>;
+    /// "KPI · meaning" under the title for an official tag in the subject.
+    private RenderFragment DetailTagInfo => @<text>@if (detail is not null && ParseSubject(detail.Subject).Tags.FirstOrDefault(t => t.IsOfficial && !string.IsNullOrWhiteSpace(t.Description)) is { } first)
+    {
+        <div class="mtg-info"><b>@first.Name</b> · @first.Description · click the tag to show only these mails</div>
+    }</text>;
+
+    private string SubjectText => string.IsNullOrWhiteSpace(detail?.Subject) ? "(no subject)" : DetailSubjectText(detail!.Subject);
     private string ListTitle => labelFilter ?? FolderLabel(activeFolder);
     private int SelectedIndex => selectedMail is { } id ? Items.FindIndex(m => m.Id == id) : -1;
 
@@ -857,6 +881,7 @@
         ComposerHost.Sent += OnHostComposerSent;
         ComposerHost.Discarded += OnHostComposerDiscarded;
         ComposerHost.OpenTemplatesRequested += OnHostOpenTemplates;
+        InitTags();
         UpdateHeader();
         if (Auth.IsAuthenticated)
         {
@@ -905,7 +930,7 @@
             var pages = Math.Max(1, page);
             for (var p = 1; p <= pages; p++)
             {
-                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null);
+                var res = await MailSvc.GetFolderAsync(activeFolder, p, pageSize, q, starredOnly, unreadOnly, labelFilter, advDateFrom, advDateTo, advHasAttachment ? true : null, tag: tagFilter);
                 if (res is null) return;
                 total = res.TotalCount;
                 cursor = res.NextCursor;
@@ -1198,7 +1223,7 @@
     private async Task ResetAdvancedSearch()
     {
         advFrom = ""; advQuery = ""; advDateFrom = null; advDateTo = null; advHasAttachment = false; advLabel = "";
-        labelFilter = null; search = ""; tabFilter = "all";
+        labelFilter = null; search = ""; tabFilter = "all"; tagFilter = null;
         UpdateHeader();
         await LoadPage(1);
     }
@@ -1225,7 +1250,7 @@
     private async Task<MailCounts?> CountsAndLabelsAsync()
     {
         var c = MailSvc.GetCountsAsync();
-        await Task.WhenAll(c, LoadLabelsAsync());
+        await Task.WhenAll(c, LoadLabelsAsync(), LoadTagsAsync());
         return await c;
     }
 
@@ -2375,6 +2400,7 @@
         cts?.Cancel();
         cts?.Dispose();
         _mailSub?.Dispose();
+        DisposeTags();
         Auth.HubReconnected -= OnMailChanged;
         _liveCts?.Cancel();
         _liveCts?.Dispose();

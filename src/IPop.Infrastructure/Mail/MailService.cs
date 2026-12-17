@@ -349,7 +349,12 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Folder queries
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
+    public Task<PagedResult<MailSummaryDto>> GetFolderAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search = null, CancellationToken ct = default)
+        => string.IsNullOrWhiteSpace(search?.Tag)
+            ? GetFolderPageAsync(userId, folder, page, pageSize, search, null, ct)
+            : GetTaggedFolderAsync(userId, folder, page, pageSize, search, ct);
+
+    private async Task<PagedResult<MailSummaryDto>> GetFolderPageAsync(Guid userId, MailFolder folder, int page, int pageSize, MailSearchRequest? search, TagScope? tag, CancellationToken ct)
     {
         if (page < 1) page = 1;
         if (pageSize < 1) pageSize = 20;
@@ -418,7 +423,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 query = query.Where(r => r.Mail.Importance == search.Importance.ToLowerInvariant().Trim());
         }
 
-        var totalCount = await query.CountAsync(ct);
+        if (tag is not null) query = query.Where(r => EF.Functions.Like(r.Mail.Subject.ToLower(), tag.Like));
+        var totalCount = tag is null ? await query.CountAsync(ct) : tag.Total ?? await TagTotalAsync(query, tag, ct);
 
         var cursor = ListCursor.Parse(search?.After);
         if (cursor is { } c0) query = After(query, c0);
