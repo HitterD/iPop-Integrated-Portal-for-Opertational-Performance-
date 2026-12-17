@@ -93,7 +93,7 @@ public class CallsNikPrivacyUiTests
         using var ctx = Context(new Api(), out var calls);
         var room = new CallRoomDto(Guid.NewGuid(), CallKind.Group, CallStatus.Active, null, Me, DateTime.UtcNow, DateTime.UtcNow, null, null,
             [new CallParticipantDto(Me, "NIK990001", "Bagas Tyo", CallParticipantStatus.Accepted, false, false, null),
-             new CallParticipantDto(Peer, null, "Budi Santoso", CallParticipantStatus.Accepted, false, false, null, PhotoId: Photo)],
+             new CallParticipantDto(Peer, "", "Budi Santoso", CallParticipantStatus.Accepted, false, false, null, PhotoId: Photo)],
             ChatRoomId: Guid.NewGuid(), Title: "ICT");
         typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, room);
         typeof(CallState).GetField("_groupMedia", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!

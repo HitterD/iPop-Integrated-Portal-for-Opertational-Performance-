@@ -76,7 +76,9 @@ public class CallNikPrivacyTests
         Assert.DoesNotContain(PeerNik, raw);
         var room = JsonSerializer.Deserialize<CallRoomDto>(raw, Host.Web)!;
         Assert.Equal(MeNik, room.Participants.Single(p => p.UserId == me.Id).Nik);   // older clients find "me" by it
-        Assert.Null(room.Participants.Single(p => p.UserId == peer.Id).Nik);
+        // "" not null: an older client keys a Dictionary by it (GroupMedia.GetValueOrDefault(p.Nik) throws on null).
+        Assert.Equal("", room.Participants.Single(p => p.UserId == peer.Id).Nik);
+        Assert.DoesNotContain("\"nik\":null", raw);
 
         // The ringing callee: GET /ringing, GET /{id}, and its hub copy are shaped for them.
         foreach (var path in new[] { "/api/calls/ringing", $"/api/calls/{room.Id}" })
@@ -156,8 +158,11 @@ public class CallNikPrivacyTests
         var room = new CallRoomDto(Guid.NewGuid(), CallKind.User, CallStatus.Active, null, a, DateTime.UtcNow, null, null, null,
             [new CallParticipantDto(a, "A1", "Ana", "accepted", false, false, null), new CallParticipantDto(b, "B1", "Budi", "accepted", false, false, null, PhotoId: "p1")]);
         var shaped = CallPrivacy.ForViewer(room, a, admin: false);
-        Assert.Equal(["A1", null], shaped.Participants.Select(p => p.Nik));
+        Assert.Equal(["A1", ""], shaped.Participants.Select(p => p.Nik));
         Assert.Equal("p1", shaped.Participants[1].PhotoId);
+        // What a tab still running the old build does with every participant: must not throw.
+        var oldGroupMedia = new Dictionary<string, int>();
+        foreach (var p in shaped.Participants) _ = oldGroupMedia.GetValueOrDefault(p.Nik!);
         Assert.Same(room, CallPrivacy.ForViewer(room, a, admin: true));
     }
 

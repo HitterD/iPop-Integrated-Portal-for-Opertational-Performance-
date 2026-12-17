@@ -19,7 +19,8 @@ public record WebRtcSignalDto(Guid CallId, string Type, string Payload, string? 
 /// JoinedAt: when they joined — or, while "invited", when their ring started (per-invitee timeout).
 /// InvitedById: who added them to a running call ("Add person"); null for the original invitees.
 /// Nik: office rule, admin-only. A non-admin gets only their OWN NIK (older clients find themselves by it),
-/// null for everyone else; clients key people by UserId. PhotoId: the opaque /api/photos/{id} of their picture.
+/// "" (never null: older clients use it as a dictionary key) for everyone else; clients key people by UserId and
+/// treat an empty Nik as "unknown". PhotoId: the opaque /api/photos/{id} of their picture.
 public record CallParticipantDto(
     Guid UserId, string? Nik, string Name, string Status,
     bool IsMuted, bool IsScreenSharing, DateTime? LeftAt,
