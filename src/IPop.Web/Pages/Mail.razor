@@ -765,7 +765,7 @@
 
     // ── Subject tags: markup pieces (logic in Mail.Tags.cs) ──
     private RenderFragment TagsSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
-    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <MailTagSidebar Sheet="true" Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
+    private RenderFragment TagsSheetSection => @<text>@if (TagSvc is not null) { <IPop.Web.Components.Phone.Mail.MailTagSheetSection Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" OnManage="OpenMyTags" /> }</text>;
     private RenderFragment TagStrip => @<text>@if (TagSvc is not null && Phone.IsPhone) { <MailTagStrip Official="Official" Mine="MyTags" Unread="TagUnread" Active="@tagFilter" OnPick="PickTag" /> }</text>;
     private RenderFragment MyTagsDialog => @<text>@if (myTagsOpen && TagSvc is not null) { <MailMyTagsDialog OnClose="CloseMyTags" /> }</text>;
     private RenderFragment TagPill => @<text>@if (tagFilter is not null)

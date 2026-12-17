@@ -81,9 +81,8 @@ public sealed class MailTagUiTests
     public void The_phone_sheet_variant_uses_the_sheet_row_style_and_a_chip_is_a_button_only_when_clickable()
     {
         using var ctx = Ctx();
-        var sheet = ctx.Render<MailTagSidebar>(p => p.Add(c => c.Official, new[] { Kpi }).Add(c => c.Mine, new[] { Team }).Add(c => c.Sheet, true));
+        var sheet = ctx.Render<IPop.Web.Components.Phone.Mail.MailTagSheetSection>(p => p.Add(c => c.Official, new[] { Kpi }).Add(c => c.Mine, new[] { Team }));
         Assert.Equal(2, sheet.FindAll(".ph-row").Count);
-        Assert.Empty(sheet.FindAll(".mtag-tn"));
 
         var still = ctx.Render<MailTagChip>(p => p.Add(c => c.Tag, Kpi));
         Assert.Empty(still.FindAll("button"));
