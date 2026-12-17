@@ -180,7 +180,7 @@
 .hol-filter .cal-seg-item span { color: var(--ink-3); font-weight: 500; margin-left: 2px; }
 .adm-hol-more { display: block; width: 100%; text-align: left; padding: 10px 14px; border: 0; border-top: 1px solid var(--line-soft); background: none; font: inherit; font-size: 12.5px; color: var(--ink-3); cursor: pointer; }
 .adm-hol-more:hover { color: var(--accent-ink, var(--accent)); }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .hol-src-row { flex-wrap: wrap; }
   .hol-src-row .adm-hol-t { flex: 1 1 calc(100% - 52px); }
   .hol-src-row .hol-ok, .hol-src-row .hol-bad { margin-left: 50px; }
