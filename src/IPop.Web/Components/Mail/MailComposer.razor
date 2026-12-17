@@ -24,7 +24,7 @@
         {
             <nav class="m-mail-compose-nav" aria-label="Compose">
                 <button type="button" aria-label="Cancel" @onclick="Close">Cancel</button>
-                <span class="m-mail-compose-ttl"><b>@(IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New mail")</b><MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" /></span>
+                <span class="m-mail-compose-ttl"><b>@(IsForward ? "Forward" : inReplyToId.HasValue ? "Reply" : "New mail")</b><MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" Failed="draftFailed" /></span>
                 <span class="m-mail-compose-act">
                     <button type="button" aria-label="Schedule send" disabled="@(sending || uploading)" @onclick="OpenCustomSchedule"><i data-lucide="calendar-clock"></i></button>
                     <button type="button" aria-label="Send" disabled="@(sending || uploading)" @onclick="SendNow"><i data-lucide="send"></i></button>
@@ -37,7 +37,7 @@
                 <i data-lucide="@(IsForward ? "forward" : "mail")"></i>
                 <span class="title-text">@(dockState == ComposerDockState.Minimized ? $"Draft: {HeaderTitle}" : HeaderTitle)</span>
             </span>
-            @if (dockState != ComposerDockState.Minimized && !Phone.IsPhone) { <MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" /> }
+            @if (dockState != ComposerDockState.Minimized && !Phone.IsPhone) { <MailDraftPill Saving="draftSaving" SavedAt="draftSavedAt" Failed="draftFailed" /> }
             @if (dockState != ComposerDockState.Minimized)
             {
                 <div class="mc-opts" @onclick:stopPropagation>
@@ -358,6 +358,8 @@
     private bool uploading;
     private bool draftSaving;
     private DateTime? draftSavedAt;
+    /// The last autosave did not go through: the pill says "Not saved" instead of showing an old time.
+    private bool draftFailed;
     private string? headPop;
     private bool showCustomScheduleModal;
     private bool showSynologyPicker;
@@ -456,6 +458,7 @@
         meetingLocation = "";
         draftSaving = false;
         draftSavedAt = null;
+        draftFailed = false;
         sending = false;
         headPop = null;
         dockState = ComposerDockState.Docked;
@@ -1031,7 +1034,7 @@
         headPop = null;
         pendingTemplate = null;
         // Recipients are never touched; the subject only fills in when still blank.
-        if (string.IsNullOrWhiteSpace(subject)) subject = tpl.Subject;
+        if (string.IsNullOrWhiteSpace(subject)) ApplyTemplateSubject(tpl.Subject);
         if (replace)
         {
             body = tpl.Body;
@@ -1146,6 +1149,7 @@
                 ok = true;
                 slot.Id = res.MailId;
             }
+            if (sess == session) draftFailed = !ok;
             if (ok && sess == session)
             {
                 if (editVersion == ver) { dirtySince = null; await ClearUnloadStashAsync(); }
@@ -1154,7 +1158,7 @@
                 draftSavedAt = DateTime.Now;
             }
         }
-        catch { /* stays dirty; the next change or leave retries */ }
+        catch { if (sess == session) draftFailed = true; /* stays dirty; the next change or leave retries */ }
         finally
         {
             saveGate.Release();
@@ -1193,8 +1197,11 @@
     /// 0 = later today 16:00, 1 = tomorrow 08:00, 2 = tomorrow 13:00.
     private async Task ScheduleSendPreset(int preset)
     {
-        var tomorrow = DateTime.Today.AddDays(1);
-        var targetTime = preset switch { 0 => DateTime.Today.AddHours(16), 1 => tomorrow.AddHours(8), _ => tomorrow.AddHours(13) };
+        if (MailSchedulePresets.Target(preset, DateTime.Now) is not { } targetTime)
+        {
+            Toasts.Show("That time has already passed. Pick another time.", ToastKind.Warning);
+            return;
+        }
         await DoSendAsync(targetTime.ToUniversalTime());
     }
 
@@ -1206,6 +1213,11 @@
 
     private async Task ConfirmCustomSchedule()
     {
+        if (!MailSchedulePresets.IsInFuture(customScheduleTime, DateTime.Now))
+        {
+            Toasts.Show("That time has already passed. Pick another time.", ToastKind.Warning);
+            return;
+        }
         showCustomScheduleModal = false;
         await DoSendAsync(customScheduleTime.ToUniversalTime());
     }

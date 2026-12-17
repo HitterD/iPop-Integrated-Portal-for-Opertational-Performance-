@@ -18,7 +18,7 @@
         {
             <div class="send-dropdown mc-sched-menu" role="menu" @onclick:stopPropagation>
                 <div class="mc-sched-h"><i data-lucide="calendar-clock"></i>Send later</div>
-                @if (LaterToday)
+                @if (laterToday)
                 {
                     <button type="button" role="menuitem" class="send-dropdown-item" @onclick="() => Pick(0)"><i data-lucide="clock"></i><span>Later today</span><span class="hint">16:00</span></button>
                 }
@@ -77,8 +77,8 @@
     [Parameter] public EventCallback OnDiscard { get; set; }
 
     private string? menu;
-    /// "Later today" only while 16:00 is still some way off.
-    private static bool LaterToday => DateTime.Now.Hour < 15;
+    /// "Later today" only while 16:00 is still some way off, decided each time the menu is opened (the pick is checked again).
+    private bool laterToday;
 
     /// Escape closes an open menu first; true when there was one.
     public bool CloseMenu()
@@ -89,7 +89,11 @@
         return true;
     }
 
-    private void Toggle(string name) => menu = menu == name ? null : name;
+    private void Toggle(string name)
+    {
+        menu = menu == name ? null : name;
+        if (menu == "sch") laterToday = MailSchedulePresets.LaterTodayOffered(DateTime.Now);
+    }
     private async Task Pick(int preset) { menu = null; await OnPreset.InvokeAsync(preset); }
     private async Task PickTime() { menu = null; await OnPickTime.InvokeAsync(); }
     private async Task Run(EventCallback cb) { menu = null; await cb.InvokeAsync(); }

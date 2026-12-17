@@ -16,6 +16,18 @@ public static class MailSubjectPrefix
         return body.Length == 0 ? prefix : $"{prefix} {body}";
     }
 
+    /// A template's subject for a blank subject field: its leading tags join the tags already picked (never twice, never more
+    /// than the chip limit) and only the plain text is left for the field, so "[KPI] Report" on top of a picked KPI chip is not
+    /// "[KPI] [KPI] Report".
+    public static (List<MailTagDto> Tags, string Text) FromTemplate(IEnumerable<MailTagDto> picked, string? templateSubject, Func<string?, TaggedSubject> parse)
+    {
+        var tags = picked.ToList();
+        var (fromTemplate, text) = Split(templateSubject, parse);
+        foreach (var t in fromTemplate)
+            if (tags.Count < MailSubjectTags.MaxChips && tags.All(x => x.Id != t.Id)) tags.Add(t);
+        return (tags, text);
+    }
+
     /// Splits a stored subject back into tags + text. Only a subject that STARTS with a known tag is split;
     /// "Re: [KPI] x" and "Fwd: [KPI] x" stay exactly as they are so a reply is never reordered.
     public static (List<MailTagDto> Tags, string Text) Split(string? subject, Func<string?, TaggedSubject> parse)

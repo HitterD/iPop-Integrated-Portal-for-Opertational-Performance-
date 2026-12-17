@@ -21,6 +21,13 @@ public partial class MailComposer
         (subjectTags, subject) = MailSubjectPrefix.Split(full, TagSvc.Parse);
     }
 
+    /// A template's subject fills the blank subject. If it starts with tags ("[KPI] Report"), they join the chips (a tag that is
+    /// already picked is not added again) and only the text goes into the field, so the subject never reads "[KPI] [KPI] Report".
+    private void ApplyTemplateSubject(string? templateSubject)
+    {
+        (subjectTags, subject) = MailSubjectPrefix.FromTemplate(subjectTags, templateSubject, TagSvc.Parse);
+    }
+
     private void OnSubjectTyped(string text)
     {
         subject = text;

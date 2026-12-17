@@ -37,6 +37,7 @@
   background: color-mix(in srgb, var(--accent, #2e9e5b) 12%, transparent); color: var(--accent-ink, #278a4f); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
 .mc-saved .lucide, .mc-saved svg { width: 13px; height: 13px; stroke-width: 2.4; }
+.mc-saved.failed { background: color-mix(in srgb, var(--danger, #e5372b) 12%, transparent); color: var(--danger, #c4301f); }
 .mc-saved.saving { background: var(--mc-fill, rgba(118, 118, 128, .09)); color: var(--ink-3); }
 .mc-sheet .composer-head .mc-saved { margin-right: 2px; }
 

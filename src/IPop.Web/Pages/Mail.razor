@@ -1030,7 +1030,7 @@
             toEmail = toEmail.Trim();
             var hit = await FindUserByEmailAsync(toEmail);
             if (hit is not null)
-                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null)]);
+                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null, hit.Id)]);
             else
             {
                 OpenComposer();

@@ -152,13 +152,13 @@ public sealed class MailComposeWindowTests
         var gone = t.AddUser("C3", active: false); gone.Name = "Gone";
         t.Db.SaveChanges();
 
-        var user = await DirectoryPeople.LookupMembersCore(["A1", "B2", "C3", "NOPE", " "], null, admin: false, t.Db, default);
-        Assert.Equal(["A1", "B2"], user.Select(r => r.Nik).Order());
+        var user = await DirectoryPeople.LookupMembersCore(null, [a.Id, b.Id, gone.Id, Guid.NewGuid()], admin: false, t.Db, default);
+        Assert.Equal(new[] { a.Id, b.Id }.Order(), user.Select(r => r.UserId!.Value).Order());
         Assert.All(user, r => Assert.Null(r.Position));
-        Assert.Equal("Sepanjang", user.Single(r => r.Nik == "A1").Site);
-        Assert.Equal("Karawang", user.Single(r => r.Nik == "B2").Site);   // falls back to the division's site
-        Assert.Equal("budi@santos.co.id", user.Single(r => r.Nik == "A1").Email);
-        Assert.Equal("ICT", user.Single(r => r.Nik == "A1").Department);
+        Assert.Equal("Sepanjang", user.Single(r => r.UserId == a.Id).Site);
+        Assert.Equal("Karawang", user.Single(r => r.UserId == b.Id).Site);   // falls back to the division's site
+        Assert.Equal("budi@santos.co.id", user.Single(r => r.UserId == a.Id).Email);
+        Assert.Equal("ICT", user.Single(r => r.UserId == a.Id).Department);
 
         var admin = await DirectoryPeople.LookupMembersCore(["A1"], null, admin: true, t.Db, default);
         Assert.Equal("Head of ICT", Assert.Single(admin).Position);
@@ -176,7 +176,7 @@ public sealed class MailComposeWindowTests
         Assert.Equal(a.Id, row.UserId);
         Assert.Equal("photo-guid-1", row.PhotoId);
         // Both keys together: each person once.
-        Assert.Equal(2, (await DirectoryPeople.LookupMembersCore(["B2"], [a.Id], false, t.Db, default)).Length);
+        Assert.Equal(2, (await DirectoryPeople.LookupMembersCore(["B2"], [a.Id], true, t.Db, default)).Length);
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public sealed class MailComposeWindowTests
         Assert.Empty(await DirectoryPeople.LookupMembersCore([], [], false, t.Db, default));
         for (var i = 0; i < DirectoryPeople.MemberLookupMax + 20; i++) t.AddUser($"U{i:000}");
         var niks = Enumerable.Range(0, DirectoryPeople.MemberLookupMax + 20).Select(i => $"U{i:000}").ToArray();
-        Assert.Equal(DirectoryPeople.MemberLookupMax, (await DirectoryPeople.LookupMembersCore(niks, null, false, t.Db, default)).Length);
+        Assert.Equal(DirectoryPeople.MemberLookupMax, (await DirectoryPeople.LookupMembersCore(niks, null, true, t.Db, default)).Length);
     }
 
     [Fact]
@@ -323,18 +323,18 @@ public sealed class MailComposeWindowTests
         using var ctx = await Context(false, withTags: true);
         var cut = ctx.Render<MailComposer>(p => p.Add(c => c.IsOpen, true));
         Assert.Empty(cut.FindAll(".mc-sent"));
-        cut.Find(".mc-tagbtn").Click();
+        await cut.Find(".mc-tagbtn").ClickAsync(new());
         var pop = cut.Find(".mc-tagpop");
         Assert.True(pop.TextContent.IndexOf("Official tags", StringComparison.Ordinal) < pop.TextContent.IndexOf("My tags", StringComparison.Ordinal));
         Assert.Contains("Performance targets", pop.TextContent);
         Assert.Contains("Team", pop.TextContent);
-        cut.FindAll(".mc-tagpop-it").First(b => b.TextContent.Contains("KPI")).Click();
-        cut.Find("input.subject-input").Input("Q4 target");
+        await cut.FindAll(".mc-tagpop-it").First(b => b.TextContent.Contains("KPI")).ClickAsync(new());
+        await cut.Find("input.subject-input").InputAsync(new() { Value = "Q4 target" });
         Assert.Equal("Sent as: “[KPI] Q4 target”", cut.Find(".mc-sent").TextContent.Trim());
         Assert.Equal("KPI", cut.Find(".mc-subj-in .mtag").TextContent.Trim());   // the chip; the subject itself stays plain text
         Assert.Equal("Q4 target", cut.Find("input.subject-input").GetAttribute("value"));
         // Removing the chip takes the prefix away again.
-        cut.Find(".mc-subj-x").Click();
+        await cut.Find(".mc-subj-x").ClickAsync(new());
         cut.WaitForAssertion(() => Assert.True(cut.FindAll(".mc-sent").Count == 0, "still there: " + cut.Find(".mc-subj").OuterHtml));
     }
 

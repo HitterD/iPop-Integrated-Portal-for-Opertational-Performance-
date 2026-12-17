@@ -3,6 +3,10 @@
 {
     <span class="mc-saved saving" role="status"><i data-lucide="loader-2" class="spin"></i>Saving…</span>
 }
+else if (Failed)
+{
+    <span class="mc-saved failed" role="status" title="Your last change could not be saved. Keep this window open and try again."><i data-lucide="alert-triangle"></i>Not saved</span>
+}
 else if (SavedAt is { } t)
 {
     <span class="mc-saved" role="status"><i data-lucide="check"></i>Draft saved · @t.ToString("HH:mm")</span>
@@ -11,4 +15,6 @@ else if (SavedAt is { } t)
 @code {
     [Parameter] public bool Saving { get; set; }
     [Parameter] public DateTime? SavedAt { get; set; }
+    /// The last autosave failed: say so instead of showing the time of an older save.
+    [Parameter] public bool Failed { get; set; }
 }
