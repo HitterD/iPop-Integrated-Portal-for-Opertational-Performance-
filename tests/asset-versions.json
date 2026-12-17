@@ -49,6 +49,7 @@
   "css/modules/chat/header.css": ["20261015-mobfix","8ef014714c1ef95a"],
   "css/modules/chat/interactions.css": ["20261130-r2","1e44bc8f7d3f59dc"],
   "css/modules/chat/layout.css": ["20261015-mobfix","37a2fb09222a1cf0"],
+  "css/modules/chat/message-runs.css": ["20261217-runs1","1aac76de00b36592"],
   "css/modules/chat/message-tools.css": ["20261216-tb97","3be7dd4b68522f88"],
   "css/modules/chat/messages.css": ["20261130-r2","2824f4a347aa0824"],
   "css/modules/chat/polish-12.css": ["20261130-r2","967da4673bf2e5dc"],

@@ -8,7 +8,10 @@
 @inject NavigationManager Nav
 
 <div class="@(Bare ? "msg-inner" : FullMessageClass)" @oncontextmenu="(e) => OnCtx.InvokeAsync((Message.Id, e))" @oncontextmenu:preventDefault>
-    @if (!isSent && Message.Type != "system" && Message.Type != "emergency" && ChatSvc.ActiveRoom?.Type == "group")
+    @* A run (same sender, close in time) shows the photo and the name once, on its first bubble.
+       Later bubbles render neither: the photo column is kept by the row's padding (css/modules/chat/message-runs.css),
+       not by a hidden button. *@
+    @if (ShowRunHead)
     {
         <button type="button" class="msg-avatar avatar avatar-btn hover-lift" style="@AvatarPhotos.Style(Message.SenderNik)" @onclick="() => OnProfile.InvokeAsync(Message.SenderNik)">
             @Initials(Message.SenderName)
@@ -16,22 +19,12 @@
         </button>
     }
     <div class="bubble-wrap">
-        @if (!isSent && Message.Type != "system" && Message.Type != "emergency" && ChatSvc.ActiveRoom?.Type == "group")
+        @if (ShowRunHead && NameOutsideBubble)
         {
-            var senderMember = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.Nik == Message.SenderNik);
-            <div class="sender">
-                <span class="sender-name" style="color:@Color(Message.SenderNik)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
-                @if (senderMember?.Role is "owner")
-                {
-                    <span class="role-badge owner">Owner</span>
-                }
-                else if (senderMember?.Role is "admin")
-                {
-                    <span class="role-badge admin">Admin</span>
-                }
-            </div>
+            @SenderHead
         }
         <div class="bubble @BubbleModifierClass bmeta-@MetaMode @(_hasLoadedPreview ? "lp-loaded" : "") @(MentionsMe ? "mention-me" : "") @(Message.IsDeleted ? "deleted" : "")">
+            @if (ShowRunHead && !NameOutsideBubble) { @SenderHead }
             @if (Message.Type == "emergency") { <i data-lucide="alert-triangle"></i> }
             @if (Message.Type == "system") { <i data-lucide="@SystemIcon" class="sys-icon"></i> }
             @if (IsForwarded)
@@ -187,6 +180,36 @@
     [Parameter] public bool IsGroup { get; set; }
     /// When true, renders .msg-inner instead of .msg.{sent|recv} because the parent loop already wraps the row in .msg.
     [Parameter] public bool Bare { get; set; }
+    /// True when this message continues the previous one's run (ChatFormatters.ContinuesRun): no photo, no name.
+    [Parameter] public bool ContinuesPrev { get; set; }
+    /// The open room. The chat page leaves it unset and the bubble reads ChatState.ActiveRoom; bubble tests pass it.
+    [Parameter] public ChatRoomDto? Room { get; set; }
+    private ChatRoomDto? RoomCtx => Room ?? ChatSvc.ActiveRoom;
+
+    /// Group rooms, someone else's real message, first of its run: photo on the left, name inside the bubble.
+    private bool ShowRunHead =>
+        !ContinuesPrev && !isSent && Message.Type != "system" && Message.Type != "emergency" && RoomCtx?.Type == "group";
+
+    /// Big emoji and stickers have no bubble to hold a name, so it sits just above them instead.
+    private bool NameOutsideBubble => JumboCount > 0 || IsImageSticker;
+
+    /// First-of-run line: coloured name (12-colour palette, fixed per person by NIK) + OWNER/ADMIN badge.
+    /// Task C adds the one-line "Position · Department" under the name here (.b-title, see c-job-title mockup).
+    private RenderFragment SenderHead => __builder =>
+    {
+        var role = ChatMemberIndex.Find(RoomCtx, Message.SenderNik)?.Role;
+        <div class="b-head@(NameOutsideBubble ? " out" : "")">
+            <span class="b-name nm-@AvatarPalette.NameIndex(Message.SenderNik)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
+            @if (role is "owner")
+            {
+                <span class="role-badge owner">Owner</span>
+            }
+            else if (role is "admin")
+            {
+                <span class="role-badge admin">Admin</span>
+            }
+        </div>
+    };
 
     /// Where the time + ticks sit inside the bubble (WhatsApp-style):
     /// "text" — bottom-right on the last line (a hidden copy in the text reserves its room);
@@ -304,7 +327,11 @@
         get
         {
             if (isMediaOnly)
-                return hasOnlyVisualMedia ? "media-only media-image-only" : "media-only media-card-only";
+            {
+                // First bubble of a run: a thin frame in the bubble colour (message-runs.css) gives the name a home above the picture/card.
+                var kind = hasOnlyVisualMedia ? "media-image-only" : "media-card-only";
+                return ShowRunHead ? $"media-only media-framed {kind}" : $"media-only {kind}";
+            }
             if (JumboCount > 0) return $"jumbo-emoji jumbo-{JumboCount}";
             if (IsImageSticker) return "sticker-only";
             if (Attachments.Count > 0 && !string.IsNullOrWhiteSpace(Message.Content) && !IsAttachmentPlaceholder(Message))
@@ -327,7 +354,7 @@
         {
             if (string.IsNullOrWhiteSpace(Message.Content) || IsAttachmentPlaceholder(Message))
                 return "";
-            var room = ChatSvc.ActiveRoom;
+            var room = RoomCtx;
             // A sent @all past the cap (or switched off) went out as plain text: show it plain, not as a chip.
             var plainAll = !Message.MentionsAll && !isPending && Message.Type is "text" or null;
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
@@ -421,11 +448,11 @@
     /// The chat page re-renders on every hub event (typing, presence, other rooms); a bubble
     /// only needs to when something it draws changed. MessageDto is an immutable record that
     /// ChatState swaps on edit/delete/reaction/receipt, so a reference check covers the message.
-    private (MessageDto, bool, bool, bool, bool, bool, bool, ChatRoomDto?, string)? _drawn;
+    private (MessageDto, bool, bool, bool, bool, bool, bool, ChatRoomDto?, string, bool)? _drawn;
 
     protected override bool ShouldRender()
     {
-        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, ChatSvc.ActiveRoom, AvatarPhotos.Style(Message.SenderNik));
+        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(Message.SenderNik), ContinuesPrev);
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;
@@ -502,5 +529,4 @@
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length >= 2 ? $"{parts[0][0]}{parts[1][0]}".ToUpperInvariant() : name.Length >= 2 ? name[..2].ToUpperInvariant() : name.ToUpperInvariant();
     }
-    private static string Color(string? nik) => AvatarPalette.For(nik);
 }
