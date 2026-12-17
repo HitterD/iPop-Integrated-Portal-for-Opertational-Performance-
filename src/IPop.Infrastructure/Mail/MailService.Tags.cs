@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Infrastructure.Mail;
 
 /// Folder list filtered by a subject tag. Tags live in the subject text, which SQL cannot parse, so each batch is
-/// narrowed with a LIKE on "[name]" and then checked exactly in memory; batches continue by cursor until the page is full.
+/// narrowed with a LIKE and then checked exactly in memory (the same parser that draws the chips); batches continue
+/// by cursor until the page is full.
 public sealed partial class MailService
 {
     private const int TagBatchSize = 100;
@@ -14,6 +15,15 @@ public sealed partial class MailService
     /// The tag being filtered on: the LIKE pre-filter and the full known set the exact check needs.
     /// Total is set once the first batch has counted, so later batches skip that query.
     private sealed record TagScope(MailTagDto Tag, IReadOnlyDictionary<string, MailTagDto> Known, string Like, int? Total = null);
+
+    /// Loose on purpose: "[ KPI ]", "[kpi]" and "[Big  Team]" all parse as the tag, so the SQL pre-filter only asks for
+    /// the name's words between a "[" and a "]" and leaves the exact decision to MailSubjectTags (chips and filter agree).
+    private static string TagLikePattern(MailTagDto tag)
+    {
+        var words = tag.Name.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_"));
+        return "%[%" + string.Join("%", words) + "%]%";
+    }
 
     private async Task<int> TagTotalAsync(IQueryable<MailRecipient> query, TagScope tag, CancellationToken ct)
         => (await query.Select(r => r.Mail.Subject).ToListAsync(ct)).Count(s => MailSubjectTags.HasTag(s, tag.Tag, tag.Known));
@@ -26,7 +36,7 @@ public sealed partial class MailService
         if (!known.TryGetValue(MailSubjectTags.Normalize(search.Tag!), out var tag))
             return new PagedResult<MailSummaryDto>([], 0, page, pageSize);
 
-        var scope = new TagScope(tag, known, EscapeLikePattern($"[{tag.Name.ToLowerInvariant()}]"));
+        var scope = new TagScope(tag, known, TagLikePattern(tag));
         var plain = search with { Tag = null };
         var cursor = search.After;
         var skip = cursor is null ? (page - 1) * pageSize : 0;

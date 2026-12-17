@@ -1,0 +1,93 @@
+@using IPop.Web.Services
+@inherits MailSettingsPartBase
+@inject MailComposerHost Composer
+@inject NavigationManager Nav
+@* Templates: reusable emails for the New Message window. "Use" opens the session's composer with the template and goes back to Mail.
+   The preview is the selected template as a message: subject and body (shown as plain text; it is the reader's own text). *@
+<MailSettingsPane Part="@Part" PreviewTitle="@(Current is { } c ? $"Preview · {c.Name}" : "Preview")">
+    <ChildContent>
+        <div class="ms-card">
+            <div class="ms-ch"><h3>Your templates</h3>
+                @if (!formOpen) { <button type="button" class="ms-btn sm" @onclick="() => formOpen = true"><i data-lucide="plus"></i>New template</button> }
+            </div>
+            @if (formOpen)
+            {
+                <form class="ms-form" @onsubmit="AddAsync" @onsubmit:preventDefault>
+                    <div><label class="ms-fl" for="ms-tname">Template name</label><input id="ms-tname" class="ms-inp" maxlength="200" @bind="name" @bind:event="oninput" placeholder="e.g. Meeting invitation" autocomplete="off" /></div>
+                    <div><label class="ms-fl" for="ms-tsubj">Subject</label><input id="ms-tsubj" class="ms-inp" maxlength="500" @bind="subject" @bind:event="oninput" placeholder="Email subject" autocomplete="off" /></div>
+                    <div><label class="ms-fl" for="ms-tbody">Body</label><textarea id="ms-tbody" class="ms-ta" rows="5" @bind="body" @bind:event="oninput" placeholder="Email body"></textarea></div>
+                    <div class="ms-acts">
+                        <button type="button" class="ms-btn" @onclick="() => formOpen = false">Cancel</button>
+                        <button type="submit" class="ms-btn pri" disabled="@(Busy || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(subject))">Add template</button>
+                    </div>
+                </form>
+            }
+            @if (Loading) { <div class="ms-empty">Loading…</div> }
+            else if (templates.Count == 0 && !formOpen) { <div class="ms-empty">No templates yet. Save emails you send often and reuse them in one click.</div> }
+            @foreach (var t in templates)
+            {
+                var tpl = t;
+                <div class="ms-row @(tpl.Id == selected ? "sel" : "")">
+                    <button type="button" class="ms-rowmain" aria-pressed="@(tpl.Id == selected ? "true" : "false")" @onclick="() => selected = tpl.Id">
+                        <span class="ms-tile sm"><i data-lucide="layout-template"></i></span>
+                        <span class="ms-tx"><b>@tpl.Name</b><small>Subject: @tpl.Subject</small></span>
+                    </button>
+                    <button type="button" class="ms-btn sm" @onclick="() => Use(tpl)"><i data-lucide="pen-line"></i>Use</button>
+                    <button type="button" class="ms-ib" aria-label="Delete @tpl.Name" @onclick="() => DeleteAsync(tpl)"><i data-lucide="trash-2"></i></button>
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Preview>
+        <div class="ms-card ms-pvcard">
+            @if (Current is { } c)
+            {
+                <span class="ms-mr ms-pad"><b>Subject: @c.Subject</b>
+                    <span class="ms-wrap ms-body">@(string.IsNullOrWhiteSpace(c.Body) ? "(no body)" : c.Body)</span></span>
+            }
+            else { <div class="ms-hint ms-nomargin">Pick a template to see it as a message.</div> }
+        </div>
+    </Preview>
+</MailSettingsPane>
+
+@code {
+    private static readonly MailSettingsSection Part = MailSettingsSections.Resolve("templates");
+    private record TemplateRow(Guid Id, string Name, string Subject, string Body);
+    private List<TemplateRow> templates = [];
+    private bool formOpen;
+    private string name = "", subject = "", body = "";
+    private Guid selected;
+    private TemplateRow? Current => templates.FirstOrDefault(t => t.Id == selected) ?? templates.FirstOrDefault();
+
+    protected override Task OnInitializedAsync() => LoadAsync(ReloadAsync, "Could not load templates.");
+
+    private async Task ReloadAsync() => templates = await Auth.GetAsync<List<TemplateRow>>("/api/mail/templates") ?? [];
+
+    private async Task AddAsync()
+    {
+        Busy = true;
+        using var res = await Auth.SendAsync(HttpMethod.Post, "/api/mail/templates", new { name = name.Trim(), subject = subject.Trim(), body });
+        Busy = false;
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not add template. The name may already exist.", ToastKind.Error); return; }
+        name = subject = body = ""; formOpen = false;
+        await ReloadAsync();
+        Toasts.Show("Template added.", ToastKind.Success);
+    }
+
+    private async Task DeleteAsync(TemplateRow t)
+    {
+        if (!await Confirm.AskAsync($"Delete template “{t.Name}”?", "This template will no longer be available in Compose.", "Delete")) return;
+        using var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/mail/templates/{t.Id}");
+        if (!res.IsSuccessStatusCode) { Toasts.Show("Could not delete template.", ToastKind.Error); return; }
+        templates.Remove(t);
+        Toasts.Show("Template deleted.", ToastKind.Success);
+    }
+
+    // The composer is session-wide (MainLayout), so it opens over whatever page this is; go back to the mailbox behind it.
+    private void Use(TemplateRow t)
+    {
+        if (Composer.Instance is not { } composer) { Toasts.Show("Couldn't open the composer. Reload the page and try again.", ToastKind.Error); return; }
+        composer.OpenNew(initialSubject: t.Subject, initialBody: MailTemplateBody.ToHtml(t.Body));
+        Nav.NavigateTo("/mail");
+    }
+}

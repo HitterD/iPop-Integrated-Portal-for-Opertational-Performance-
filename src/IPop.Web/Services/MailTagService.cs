@@ -5,7 +5,8 @@ using IPop.Application.Mail;
 namespace IPop.Web.Services;
 
 /// What a create/rename/colour call answered: the tag, or the server's own message ("A tag with this name already exists.").
-public sealed record MailTagOutcome(MailTagDto? Tag, string? Error);
+/// Replaced = official create only: how many people's own tag of that name it switched off.
+public sealed record MailTagOutcome(MailTagDto? Tag, string? Error, int Replaced = 0);
 
 /// Subject tags on the client: loads the official + personal tags once, parses a subject into chips + text,
 /// and wraps the tag endpoints. Reusable by the list, the reading pane, Admin and (later) the composer.
@@ -18,11 +19,23 @@ public sealed class MailTagService(AuthState Auth)
     public IReadOnlyDictionary<Guid, int> Unread { get; private set; } = new Dictionary<Guid, int>();
     public bool Loaded { get; private set; }
 
+    /// Mail settings › Display › "Show tags as chips". Off = the subject is shown as typed ("[KPI] Q4 target"). Per device.
+    public const string ChipsKey = "ipop.mail.tag-chips";
+    public bool ShowChips { get; private set; } = true;
+
     /// Raised after the tag list changed, so rows and chips re-render.
     public event Action? Changed;
 
+    public async Task SetShowChipsAsync(bool on)
+    {
+        ShowChips = on;
+        await Auth.SetUserSettingAsync(ChipsKey, on ? "on" : "off");
+        Changed?.Invoke();
+    }
+
     public async Task LoadAsync(CancellationToken ct = default)
     {
+        if (!Loaded) ShowChips = await Auth.GetUserSettingAsync(ChipsKey) != "off";
         MailTagListDto? list;
         try { list = await Auth.GetAsync<MailTagListDto>("/api/mail/tags", ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return; }
@@ -40,7 +53,7 @@ public sealed class MailTagService(AuthState Auth)
         Changed?.Invoke();
     }
 
-    public TaggedSubject Parse(string? subject) => MailSubjectTags.Parse(subject, known);
+    public TaggedSubject Parse(string? subject) => ShowChips ? MailSubjectTags.Parse(subject, known) : new TaggedSubject([], subject ?? "");
 
     public MailTagDto? Find(string? name)
         => !string.IsNullOrWhiteSpace(name) && known.TryGetValue(MailSubjectTags.Normalize(name), out var t) ? t : null;
@@ -71,9 +84,13 @@ public sealed class MailTagService(AuthState Auth)
         using var resp = await Auth.SendAsync(method, url, body);
         if (resp.IsSuccessStatusCode)
         {
-            var tag = await resp.Content.ReadFromJsonAsync<MailTagDto>();
+            var text = await resp.Content.ReadAsStringAsync();
+            var tag = JsonSerializer.Deserialize<MailTagDto>(text, JsonSerializerOptions.Web);
+            var replaced = 0;
+            using (var doc = JsonDocument.Parse(text))
+                if (doc.RootElement.TryGetProperty("replacedPersonal", out var n) && n.TryGetInt32(out var count)) replaced = count;
             await LoadAsync();
-            return new MailTagOutcome(tag, null);
+            return new MailTagOutcome(tag, null, replaced);
         }
         return new MailTagOutcome(null, await ErrorAsync(resp));
     }
