@@ -13,8 +13,8 @@ public sealed class DesktopToastSink(IHubContext<NotificationHub> hub) : IDeskto
         hub.Clients.User(userId.ToString()).SendAsync("ticketChatRead", ticketRefs, ct);
 
     /// A chat room was read (web, phone or the app): the Notifier closes that room's popup and toast. Event "chatRead",
-    /// payload { roomId }. Nothing sends it yet from the chat side (ChatHub.MarkRead, POST /api/chat/rooms/{id}/read);
-    /// the Notifier ignores its absence.
+    /// payload { roomId }. Sent by the chat side: ChatHub.MarkRead and POST /api/chat/rooms/{id}/read call it for the
+    /// reader after the read position moves. An older Notifier without the handler simply ignores the event.
     public Task ChatReadAsync(Guid userId, Guid roomId, CancellationToken ct) =>
         hub.Clients.User(userId.ToString()).SendAsync("chatRead", new { roomId }, ct);
 }
