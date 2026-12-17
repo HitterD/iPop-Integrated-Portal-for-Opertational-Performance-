@@ -67,7 +67,7 @@
 </div>
 
 @code {
-    [Parameter] public List<SearchHistoryItemDto> History { get; set; } = [];
+    [Parameter] public List<IPop.Web.Components.CommandPalette.SearchHistoryItemDto> History { get; set; } = [];
     [Parameter] public List<FrequentContactDto> Frequent { get; set; } = [];
     [Parameter] public List<SearchQuickAction> Actions { get; set; } = [];
     /// The query that found nothing; null = the empty (before typing) screen.

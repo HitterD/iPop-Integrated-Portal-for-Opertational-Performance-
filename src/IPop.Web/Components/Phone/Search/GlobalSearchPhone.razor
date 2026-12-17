@@ -71,23 +71,23 @@
     [Parameter] public string Query { get; set; } = "";
     [Parameter] public EventCallback<string> QueryChanged { get; set; }
     /// Every module this user may search, in display order (group order and labels).
-    [Parameter] public List<SearchModuleInfoDto> Modules { get; set; } = [];
+    [Parameter] public List<IPop.Web.Components.CommandPalette.SearchModuleInfoDto> Modules { get; set; } = [];
     /// All, then only the modules with results / still searching (item 205).
     [Parameter] public List<SearchChip> Chips { get; set; } = [];
     [Parameter] public string? Filter { get; set; }
     [Parameter] public EventCallback<string?> OnFilter { get; set; }
-    [Parameter] public List<SearchHistoryItemDto> History { get; set; } = [];
+    [Parameter] public List<IPop.Web.Components.CommandPalette.SearchHistoryItemDto> History { get; set; } = [];
     [Parameter] public EventCallback<string> OnHistory { get; set; }
     [Parameter] public EventCallback<Guid> OnDeleteHistory { get; set; }
     [Parameter] public EventCallback OnClearHistory { get; set; }
-    [Parameter] public List<SearchHitDto> Results { get; set; } = [];
+    [Parameter] public List<IPop.Web.Components.CommandPalette.SearchHitDto> Results { get; set; } = [];
     /// Module keys still searching with nothing to show yet (two skeleton rows each).
     [Parameter] public IReadOnlySet<string> Pending { get; set; } = new HashSet<string>();
     /// Server totals per module (the group header count).
     [Parameter] public IReadOnlyDictionary<string, int> Totals { get; set; } = new Dictionary<string, int>();
     /// Every module answered and nothing matched.
     [Parameter] public bool NoResults { get; set; }
-    [Parameter] public EventCallback<SearchHitDto> OnGo { get; set; }
+    [Parameter] public EventCallback<IPop.Web.Components.CommandPalette.SearchHitDto> OnGo { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     /// Modules that could not be searched (Retry / Connect).
     [Parameter] public RenderFragment? ProviderStatus { get; set; }
@@ -98,7 +98,7 @@
     [Parameter] public List<SearchQuickAction> Actions { get; set; } = [];
     [Parameter] public EventCallback<SearchQuickAction> OnAction { get; set; }
     /// The People module's current page (total, HasMore) and the hook that loads its next 20.
-    [Parameter] public SearchPageDto? People { get; set; }
+    [Parameter] public IPop.Web.Components.CommandPalette.SearchPageDto? People { get; set; }
     [Parameter] public bool PeopleLoading { get; set; }
     [Parameter] public EventCallback OnLoadMorePeople { get; set; }
 

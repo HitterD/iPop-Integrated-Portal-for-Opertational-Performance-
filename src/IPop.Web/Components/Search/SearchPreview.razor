@@ -82,10 +82,10 @@
 }
 
 @code {
-    [Parameter] public SearchHitDto? Hit { get; set; }
+    [Parameter] public IPop.Web.Components.CommandPalette.SearchHitDto? Hit { get; set; }
     [Parameter] public string Query { get; set; } = "";
     [Parameter] public string ModuleLabel { get; set; } = "";
-    [Parameter] public EventCallback<SearchHitDto> OnOpen { get; set; }
+    [Parameter] public EventCallback<IPop.Web.Components.CommandPalette.SearchHitDto> OnOpen { get; set; }
     /// Closes the palette and opens a page (Chat, Calendar, Invite).
     [Parameter] public EventCallback<string> OnGoUrl { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
