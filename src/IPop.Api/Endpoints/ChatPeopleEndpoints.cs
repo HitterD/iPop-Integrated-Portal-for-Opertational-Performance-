@@ -10,6 +10,10 @@ public static class ChatPeopleEndpoints
 {
     /// GET /api/chat/people?q=&amp;page=&amp;pageSize= — colleagues matching q whom the caller has no DM with yet.
     /// The caller is never listed. Ranking is shared with Ctrl+K (PeopleSearchQuery).
+    /// The payload rows: NIK only for an admin, everyone else gets the opaque photo id and a server-computed tint instead.
+    public static List<PeoplePersonDto> Shape(IEnumerable<PeopleRow> rows, bool admin) => rows.Select(r => new PeoplePersonDto(
+        r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Nik), r.PresenceStatus)).ToList();
+
     public static void Map(RouteGroupBuilder g)
     {
         g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -26,7 +30,7 @@ public static class ChatPeopleEndpoints
             var p = Math.Max(1, page ?? 1);
             var size = Math.Clamp(pageSize ?? PeopleSearch.PageSize, 1, PeopleSearch.MaxPageSize);
             var (rows, total) = await PeopleSearchQuery.PageAsync(db, text, (p - 1) * size, size, me, me, ct);
-            var items = rows.Select(r => new PeoplePersonDto(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division, r.Mark, r.PresenceStatus)).ToList();
+            var items = Shape(rows, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct));
             return Results.Ok(new PeoplePageDto(items, total, p, size, p * size < total));
         });
     }

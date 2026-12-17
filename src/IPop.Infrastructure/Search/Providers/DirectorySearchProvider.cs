@@ -19,6 +19,7 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
         // Ranking and paging live in PeopleSearchQuery (shared with the chat sidebar): exact name, name starts
         // with, word starts with, contains, then email; alphabetical inside each tier.
         var (rows, total) = await PeopleSearchQuery.PageAsync(db, s, q.Skip, q.PageSize, null, null, ct);
+        var admin = await PeopleViewer.CanSeeNikAsync(db, q.UserId, ct);   // only an admin gets the NIK; everyone else gets the user id as link key
 
         // Busy right now (personal events not shown as Free, or meetings they didn't decline) for the "Free now" hint.
         var ids = rows.Select(r => r.Id).ToList();
@@ -39,7 +40,7 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
             r.Id.ToString(), Info.Key, r.Name, PeopleSubtitle(r),
             !r.Name.Contains(s, StringComparison.OrdinalIgnoreCase) && r.Email.Contains(s, StringComparison.OrdinalIgnoreCase) ? r.Email : null,
             $"/directory/person/{r.Id}", "user", r.UpdatedAt, SearchMatch.Classify(r.Name, s),
-            AvatarColor: SearchPaging.AvatarColorFor(r.Nik), Initials: SearchPaging.Initials(r.Name), Nik: r.Nik,
+            AvatarColor: PeopleAvatar.ColorFor(r.Nik), Initials: SearchPaging.Initials(r.Name), Nik: PeopleViewer.LinkKey(admin, r.Id, r.Nik),
             Status: busyUntil.TryGetValue(r.Id, out var until) ? $"busy:{until:o}" : "free", Mark: r.Mark)).ToList();
         return SearchPage.Ready(Info.Key, hits, total, q.Page, q.PageSize);
     }

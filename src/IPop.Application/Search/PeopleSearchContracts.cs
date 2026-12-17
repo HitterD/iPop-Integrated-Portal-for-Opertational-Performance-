@@ -1,17 +1,21 @@
 namespace IPop.Application.Search;
 
 /// One person in a People search (chat sidebar, Ctrl+K and the phone search all share this shape).
+/// Office rule: Nik is filled only for admins and is null for everyone else (the avatar comes from PhotoId and AvatarColor,
+/// opening a DM or calendar uses Id), so a non-admin client never receives a NIK in a People payload.
 /// Mark is set only when another active colleague has the same name in the same department and
 /// division: a short text (see PeopleSearch.TwinLabel) that tells the two apart. Null otherwise.
 /// Nik stays here for the avatar and for opening the DM; it is never printed in these lists.
 public sealed record PeoplePersonDto(
     Guid Id,
-    string Nik,
+    string? Nik,
     string Name,
     string? Email,
     string? Department,
     string? Division,
     string? Mark,
+    string? PhotoId,
+    string AvatarColor,
     string PresenceStatus);
 
 /// One page of People. Total counts every match, not just this page.

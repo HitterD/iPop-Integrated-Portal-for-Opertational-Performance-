@@ -1,6 +1,7 @@
 @using IPop.Application.Search
 @implements IDisposable
 @inject AuthState Auth
+@inject HttpClient Http
 
 @* "People" under the chat sidebar's search results: every colleague matching the text whom you have no DM with yet.
    20 rows per request, the next 20 load as the list scrolls near its end, and the header carries the server's total. *@
@@ -10,7 +11,7 @@
         @foreach (var p in items)
         {
             <div class="nc-row static room-person" role="listitem" @key="p.Id">
-                <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
+                <PersonAvatar Nik="@p.Nik" Photo="@PhotoUrl(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="36" Status="@(p.PresenceStatus == "on" ? "on" : null)" Decorative="true" />
                 <div class="nc-info">
                     <div class="nc-name" title="@p.Name">@SearchHighlight.Mark(p.Name, Query)@if (p.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@p.Mark">@p.Mark</span> }</div>
                     @if (PeopleSearch.Line(p.Department, p.Division) is { Length: > 0 } line) { <div class="nc-pos" title="@line">@line</div> }
@@ -31,6 +32,9 @@
     [Parameter] public EventCallback<PeoplePersonDto> OnChatNow { get; set; }
     /// Total matches on the server, so the page can tell "no people" from "not loaded yet".
     [Parameter] public EventCallback<int> OnTotal { get; set; }
+
+    private string? PhotoUrl(string? photoId)
+        => string.IsNullOrEmpty(photoId) ? null : new Uri(Http.BaseAddress ?? new Uri("http://localhost/"), $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
 
     private readonly List<PeoplePersonDto> items = [];
     private int total, page;

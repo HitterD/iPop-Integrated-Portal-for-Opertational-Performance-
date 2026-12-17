@@ -76,7 +76,8 @@ public record SearchHit(
     bool Draft = false,
     string? AvatarColor = null,
     string? Initials = null,
-    /// People only: NIK for the calendar/invite actions, and the free/busy hint.
+    /// People only: the key for the calendar/invite actions (the NIK for an admin, the user id for everyone else: office rule,
+    /// no NIK in the payload of a non-admin), and the free/busy hint.
     string? Nik = null,
     string? Status = null,
     /// People only: another colleague shares this name, department and division, so the row shows this text

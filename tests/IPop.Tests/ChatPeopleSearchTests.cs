@@ -1,3 +1,5 @@
+using System.Text.Json;
+using IPop.Api.Endpoints;
 using IPop.Application.Search;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Search;
@@ -201,5 +203,65 @@ public class ChatPeopleSearchTests
         var email = p2.Items.Single(h => h.Title == "Indah Permatasari");
         Assert.Equal("ratna.indah@ipop.co.id", email.Snippet); // matched by email only: the address shows
         Assert.Equal("Sales", email.Subtitle);
+    }
+
+    // ---- Office rule: the NIK is for admins only and is not sent to anyone else ----
+
+    private const string SecretNik = "NIK-9917-XQ";
+
+    private static string Json(object o) => JsonSerializer.Serialize(o, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    [Fact]
+    public async Task Chat_people_payload_has_no_nik_for_a_non_admin_and_has_it_for_an_admin()
+    {
+        using var t = new TestDb();
+        Person(t, SecretNik, "Ratna Dewi", "ratna.dewi@ipop.co.id", dept: "Finance", division: "Accounting");
+        Person(t, "OTHER-1", "Ratna Dewi", "ratna.dewi2@ipop.co.id", dept: "Finance", division: "Accounting");
+        var (rows, _) = await PeopleSearchQuery.PageAsync(t.Verify(), "ratna", 0, 20, null, null, Ct);
+
+        var ordinary = Json(ChatPeopleEndpoints.Shape(rows, admin: false));
+        var admin = Json(ChatPeopleEndpoints.Shape(rows, admin: true));
+
+        Assert.DoesNotContain(SecretNik, ordinary);
+        Assert.DoesNotContain("OTHER-1", ordinary);
+        Assert.Contains("\"nik\":null", ordinary);
+        Assert.Contains("ratna.dewi@ipop.co.id", ordinary);        // the twin tiebreaker (email) is still there
+        Assert.Contains(SecretNik, admin);
+    }
+
+    [Fact]
+    public async Task Ctrl_k_people_hits_carry_no_nik_for_a_non_admin_but_the_user_id_as_link_key()
+    {
+        using var t = new TestDb();
+        var asker = t.AddUser("ASK-1");
+        var adminUser = t.AddAdmin("ADM-1");
+        var target = Person(t, SecretNik, "Ratna Dewi", "ratna.dewi@ipop.co.id", dept: "Finance");
+
+        var ordinary = await new DirectorySearchProvider(t.Verify()).SearchAsync(new SearchQuery(asker.Id, "ratna", 1, 20), Ct);
+        var admin = await new DirectorySearchProvider(t.Verify()).SearchAsync(new SearchQuery(adminUser.Id, "ratna", 1, 20), Ct);
+
+        Assert.DoesNotContain(SecretNik, Json(ordinary));
+        Assert.Equal(target.Id.ToString(), ordinary.Items.Single().Nik);   // calendar/invite links accept the user id
+        Assert.Equal(SecretNik, admin.Items.Single().Nik);
+    }
+
+    [Fact]
+    public async Task Only_the_admin_role_may_see_a_nik()
+    {
+        using var t = new TestDb();
+        var admin = t.AddAdmin("A1");
+        var hr = t.AddHr("H1");
+        var plain = t.AddUser("U1");
+
+        Assert.True(await PeopleViewer.CanSeeNikAsync(t.Verify(), admin.Id, Ct));
+        Assert.False(await PeopleViewer.CanSeeNikAsync(t.Verify(), hr.Id, Ct));
+        Assert.False(await PeopleViewer.CanSeeNikAsync(t.Verify(), plain.Id, Ct));
+    }
+
+    [Theory]
+    [InlineData("19-0101")] [InlineData("NIK-9917-XQ")] [InlineData("0001")] [InlineData("")]
+    public void The_server_tint_matches_the_avatar_colour_the_client_hashes_from_the_nik(string nik)
+    {
+        Assert.Equal(IPop.Web.Models.AvatarPalette.For(nik), PeopleAvatar.ColorFor(nik));
     }
 }

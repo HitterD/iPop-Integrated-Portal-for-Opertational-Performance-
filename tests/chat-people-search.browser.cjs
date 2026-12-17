@@ -26,9 +26,11 @@ const PEOPLE = NAMES.map((name, i) => {
 });
 // Ratna Dewi x2 share Finance · Accounting, so only they carry the tiebreaker.
 const twin = (p) => p.name === 'Ratna Dewi';
+const GUID = (id) => `00000000-0000-0000-0000-${id.slice(1).padStart(12, '0')}`;
 const initials = (n) => n.split(' ').map(w => w[0]).slice(0, 2).join('');
 const hit = (p) => ({ id: p.id, module: 'people', title: p.name, subtitle: `${p.dept} · ${p.div}`, snippet: null, url: `/directory/person/${p.id}`, icon: 'user',
-  updatedAt: '2026-12-01T00:00:00Z', match: 'contains', avatarColor: '#4a6fa5', initials: initials(p.name), nik: p.nik, status: 'free', mark: twin(p) ? `${p.name.toLowerCase().replace(' ', '.')}.${p.id}@ipop.co.id` : null });
+  updatedAt: '2026-12-01T00:00:00Z', match: 'contains', avatarColor: '#4a6fa5', initials: initials(p.name), nik: GUID(p.id),   // a non-admin gets the user id as link key, never the NIK
+   status: 'free', mark: twin(p) ? `${p.name.toLowerCase().replace(' ', '.')}.${p.id}@ipop.co.id` : null });
 const CHAT = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, module: 'chat', title: i === 0 ? 'Ratna Wulandari' : `QA Daily ${i}`, subtitle: 'Direct message', snippet: null, url: '/chat', icon: 'message-circle', updatedAt: null, match: 'contains' }));
 const MAIL = Array.from({ length: 2 }, (_, i) => ({ id: `m${i}`, module: 'mail', title: `Laporan ${i}`, subtitle: 'ratna@ipop.co.id', snippet: null, url: '/mail', icon: 'mail', updatedAt: null, match: 'contains' }));
 const MODULES = [{ key: 'people', label: 'People', icon: 'users', order: 1 }, { key: 'chat', label: 'Chat', icon: 'message-circle', order: 2 }, { key: 'mail', label: 'Mail', icon: 'mail', order: 3 }];
@@ -37,7 +39,7 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
   const ctx = await browser.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
   await ctx.addInitScript(t => { try { localStorage.setItem('ipop-theme', t); localStorage.setItem('ipop.refresh', 'r'); } catch {} }, theme);
   const page = await ctx.newPage();
-  const errors = [], reqs = [], unmocked = [];
+  const errors = [], reqs = [], unmocked = [], dms = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/**', r => {
     const u = new URL(r.request().url()), p = u.pathname, q = u.searchParams;
@@ -58,7 +60,7 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
     if (p === '/api/chat/people') {                      // the chat sidebar: 22 people (Ratna Wulandari already has a DM and is left out)
       const page_ = +q.get('page') || 1, size = +q.get('pageSize') || 20, all = PEOPLE.slice(1);
       reqs.push(`chatpeople:${page_}:${size}`);
-      const items = all.slice((page_ - 1) * size, page_ * size).map(x => ({ id: `00000000-0000-0000-0000-${x.id.slice(1).padStart(12, '0')}`, nik: x.nik, name: x.name, email: `${x.id}@ipop.co.id`, department: x.dept, division: x.div,
+      const items = all.slice((page_ - 1) * size, page_ * size).map(x => ({ id: GUID(x.id), nik: null, photoId: null, avatarColor: '#4f6d8f', name: x.name, email: `${x.id}@ipop.co.id`, department: x.dept, division: x.div,
         mark: twin(x) ? `${x.name.toLowerCase().replace(' ', '.')}.${x.id}@ipop.co.id` : null, presenceStatus: 'off' }));
       return json({ items, total: all.length, page: page_, pageSize: size, hasMore: page_ * size < all.length });
     }
@@ -68,10 +70,14 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
       const items = p === '/api/chat/rooms/archived' || q.get('tab') === 'groups' ? [] : [dm];
       return json({ items, totalCount: items.length, page: 1, pageSize: 50 });
     }
+    if (p === '/api/chat/rooms/dm' && r.request().method() === 'POST') {   // "Chat now": the DM is opened by user id (no NIK exists client-side)
+      dms.push(r.request().postDataJSON());
+      return r.fulfill({ status: 400, contentType: 'application/json', body: '{}' });
+    }
     unmocked.push(p);
     return r.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
   });
-  return { ctx, page, errors, reqs, unmocked };
+  return { ctx, page, errors, reqs, unmocked, dms };
 }
 
 const shot = (page, name) => OUT ? page.screenshot({ path: `${OUT}/${name}.png` }) : null;
@@ -201,7 +207,7 @@ async function openPalette(page, theme) {
     }
     // ── Chat sidebar (desktop): search box → People under Conversations ──
     for (const theme of ['light', 'dark']) {
-      const { page, errors, reqs } = await newPage(browser, { width: 1440, height: 900, theme });
+      const { page, errors, reqs, dms } = await newPage(browser, { width: 1440, height: 900, theme });
       await page.goto(`${BASE}/chat`);
       await page.waitForSelector('.room-search-box input', { timeout: 90000 });
       await page.waitForTimeout(1500);
@@ -227,6 +233,12 @@ async function openPalette(page, theme) {
       const ht = await page.locator('.ppl-side .ppl-head').evaluate(e => e.getBoundingClientRect().top);
       near(ht, sb.y, 2, 'sidebar: sticky header at the top of the room list');
       await shot(page, `sidebar-${theme}-2-scrolled`);
+      // Real click on "Chat now" for the first row: the request carries the user id only.
+      await page.locator('.ppl-side .room-person').first().scrollIntoViewIfNeeded();
+      await page.locator('.ppl-side .room-person .chat-now-btn').first().click();
+      await page.waitForFunction(() => true);
+      await page.waitForTimeout(400);
+      assert.deepEqual(dms, [{ recipientId: GUID('p1') }], 'Chat now opens the DM by user id');
       assert.deepEqual(errors, [], 'no page errors (sidebar)');
       await page.context().close();
     }

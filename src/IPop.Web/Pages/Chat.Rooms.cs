@@ -91,7 +91,7 @@ public partial class Chat
         try
         {
             LeaveRoomSearch();
-            await CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+            await CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
         }
         finally { startingSearchDm = null; }
     }
@@ -168,7 +168,7 @@ public partial class Chat
     }
 
     private Task StartDmFromPanel(NewChatPerson p) =>
-        CreateDmWith(new UserSearchResult(p.Id, p.Nik, p.Name, p.Email));
+        CreateDmWith(new UserSearchResult(p.Id, p.Nik ?? "", p.Name, p.Email));
 
     private async Task<bool> CreateGroupFromPanel(NewGroupDraft draft)
     {
