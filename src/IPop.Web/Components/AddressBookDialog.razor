@@ -366,9 +366,10 @@
             + $"&siteCode={Uri.EscapeDataString(string.Join(',', siteCodes))}";
         var page = await Auth.GetAsync<DirectoryPageDto>(url, cts.Token);
         if (cts.IsCancellationRequested) return;
-        var me = Auth.Me?.Nik;
-        rows = (page?.Items ?? []).Where(e => e.Nik != me)
-            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Site, e.Email)).ToList();
+        var meNik = Auth.Me?.Nik;
+        var meId = Auth.Me?.UserId;
+        rows = (page?.Items ?? []).Where(e => e.UserId is { } id && meId is { } mine ? id != mine : e.Nik != meNik)
+            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Site, e.Email, e.PhotoPath)).ToList();
         loading = false;
         StateHasChanged();
     }

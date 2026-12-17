@@ -31,6 +31,9 @@ public partial class MailComposer
         catch (JSException) { }
     }
 
+    /// A saved draft's recipient as a chip: the user id is the identity, details follow from Directory (HydrateRecipientsAsync).
+    private static MemberSearchRow DraftRow(MailRecipient r) => new(r.Nik, r.Name, null, null, r.UserId);
+
     /// A draft, a reply or a forward hands over people by name only: one Directory call fills in department,
     /// site and email so the chips (and same-name people) are told apart.
     private async Task HydrateRecipientsAsync()
@@ -39,10 +42,9 @@ public partial class MailComposer
         var sess = session;
         var filled = await MailRecipientLookup.FillAsync(Auth, AllRecipientRows.ToList());
         if (sess != session) return;
-        var byNik = filled.GroupBy(r => r.Nik, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
         foreach (var list in new[] { toRows, ccRows, bccRows })
             for (var i = 0; i < list.Count; i++)
-                if (byNik.TryGetValue(list[i].Nik, out var f)) list[i] = f;
+                if (filled.FirstOrDefault(f => MailRecipientKey.Same(f, list[i])) is { } f) list[i] = f;
         await InvokeAsync(StateHasChanged);
     }
 }

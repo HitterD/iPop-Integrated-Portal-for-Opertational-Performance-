@@ -541,9 +541,9 @@
         SetSubject(draft.Subject);
         body = draft.Body ?? "";
         importance = draft.Importance ?? "normal";
-        toRows = draft.Recipients.Where(r => r.RecipientType == "to").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
-        ccRows = draft.Recipients.Where(r => r.RecipientType == "cc").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
-        bccRows = draft.Recipients.Where(r => r.RecipientType == "bcc").Select(r => new MemberSearchRow(r.Nik, r.Name, null, null)).ToList();
+        toRows = draft.Recipients.Where(r => r.RecipientType == "to").Select(DraftRow).ToList();
+        ccRows = draft.Recipients.Where(r => r.RecipientType == "cc").Select(DraftRow).ToList();
+        bccRows = draft.Recipients.Where(r => r.RecipientType == "bcc").Select(DraftRow).ToList();
         toGroups = DraftGroups(draft, "to");
         ccGroups = DraftGroups(draft, "cc");
         bccGroups = DraftGroups(draft, "bcc");
@@ -643,10 +643,10 @@
         if (addressBook is null) return;
         var label = target == ccRows ? "Cc" : target == bccRows ? "Bcc" : "To";
         var groups = GroupsFor(label);
-        var picked = await addressBook.PickWithGroupsAsync($"Add to {label}", target.Select(r => r.Nik), groups.Select(g => g.Id));
+        var picked = await addressBook.PickWithGroupsAsync($"Add to {label}", target.Select(MailRecipientKey.ToRequest), groups.Select(g => g.Id));
         var added = false;
         foreach (var r in picked.People)
-            if (!target.Any(x => x.Nik == r.Nik)) { target.Add(r); added = true; }
+            if (!target.Any(x => MailRecipientKey.Same(x, r))) { target.Add(r); added = true; }
         foreach (var g in picked.Groups)
             if (!groups.Any(x => x.Id == g.Id)) { groups.Add(g); added = true; }
         if (added) OnRecipientsChanged();
@@ -655,7 +655,7 @@
 
     private void AddRecipient(List<MemberSearchRow> list, MemberSearchRow? r)
     {
-        if (r is null || list.Any(x => x.Nik == r.Nik)) return;
+        if (r is null || list.Any(x => MailRecipientKey.Same(x, r))) return;
         list.Add(r);
         OnRecipientsChanged();
     }
@@ -756,7 +756,7 @@
     private List<MailGroupSummary> GroupsFor(string row) => row switch { "Cc" => ccGroups, "Bcc" => bccGroups, _ => toGroups };
     private List<MemberSearchRow> RowsFor(string row) => row switch { "Cc" => ccRows, "Bcc" => bccRows, _ => toRows };
     private int GroupCount => toGroups.Count + ccGroups.Count + bccGroups.Count;
-    private int TypedCount => toRows.Concat(ccRows).Concat(bccRows).Select(r => r.Nik).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+    private int TypedCount => toRows.Concat(ccRows).Concat(bccRows).Select(MailRecipientKey.ToRequest).Distinct(StringComparer.OrdinalIgnoreCase).Count();
     /// The count row appears once a mail gets big (or uses groups); small mail looks unchanged.
     private bool ShowMassRow => GroupCount > 0 || TypedCount >= 10 || hideRecipients;
     private int RecipientEstimate => preview?.Total ?? TypedCount + toGroups.Concat(ccGroups).Concat(bccGroups).Sum(g => g.Count);
@@ -1085,9 +1085,9 @@
     private MailSendRequest BuildRequest(DateTime? scheduledAt = null) => new(
         Subject: FullSubject,
         Body: body,
-        To: toRows.Select(r => r.Nik).ToList(),
-        Cc: ccRows.Select(r => r.Nik).ToList(),
-        Bcc: bccRows.Select(r => r.Nik).ToList(),
+        To: toRows.Select(MailRecipientKey.ToRequest).ToList(),
+        Cc: ccRows.Select(MailRecipientKey.ToRequest).ToList(),
+        Bcc: bccRows.Select(MailRecipientKey.ToRequest).ToList(),
         AttachmentIds: composerAtts.Select(a => a.Id).ToList(),
         InReplyToId: inReplyToId,
         ThreadRootId: threadRootId,
@@ -1325,7 +1325,7 @@
         try
         {
             // Resolve current To/Cc group membership, not stale chip counts. Bcc remains private.
-            var attendeeNiks = toRows.Concat(ccRows).Select(r => r.Nik).ToList();
+            var attendeeNiks = toRows.Concat(ccRows).Select(MailRecipientKey.ToRequest).ToList();
             foreach (var group in toGroups.Concat(ccGroups).DistinctBy(g => (g.Kind, g.Id)))
             {
                 var detail = await MailSvc.GetGroupAsync(group.Kind, group.Id);

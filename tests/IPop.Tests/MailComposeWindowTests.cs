@@ -16,8 +16,8 @@ namespace IPop.Tests;
 [Collection("AvatarPhotos")]
 public sealed class MailComposeWindowTests
 {
-    private static MemberSearchRow P(string nik, string name, string? dept, string? site = null, string? email = null, string? position = null)
-        => new(nik, name, position, dept, null, site, email);
+    private static MemberSearchRow P(string nik, string name, string? dept, string? site = null, string? email = null, string? position = null, Guid? id = null, string? photo = null)
+        => new(nik, name, position, dept, id, site, email, photo);
 
     // ── who is told apart, and how ──
 
@@ -60,6 +60,43 @@ public sealed class MailComposeWindowTests
         Assert.False(tell.IsSameName(a));
         Assert.DoesNotContain("Head of ICT", tell.Sub(a));
         Assert.DoesNotContain("Head of ICT", MailRecipientLabel.For([a, P("2", "Budi Santoso", "ICT", "Karawang")]).Sub(a));
+    }
+
+    // ── chip identity: the user id, not the NIK ──
+
+    [Fact]
+    public void Chip_identity_is_the_user_id_and_the_request_key_is_one_swappable_place()
+    {
+        var id = Guid.NewGuid();
+        var a = P("N-001", "Budi Santoso", "ICT", id: id);
+        var sameUserOtherNik = P("N-999", "Budi Santoso", "ICT", id: id);
+        var otherUserSameNik = P("N-001", "Budi Santoso", "ICT", id: Guid.NewGuid());
+        Assert.Equal(id.ToString("N"), MailRecipientKey.Identity(a));
+        Assert.True(MailRecipientKey.Same(a, sameUserOtherNik));
+        Assert.False(MailRecipientKey.Same(a, otherUserSameNik));
+        // A row that only has a NIK (a draft before Directory fills it in) still matches by NIK.
+        Assert.True(MailRecipientKey.Same(a, P("n-001", "Budi Santoso", null)));
+        Assert.StartsWith("nik:", MailRecipientKey.Identity(P("N-001", "x", null)));
+        // The compose request is still addressed by NIK today; this is the only place that says so.
+        Assert.Equal("N-001", MailRecipientKey.ToRequest(a));
+    }
+
+    [Fact]
+    public void Label_counts_one_user_once_even_when_two_rows_carry_different_niks()
+    {
+        var id = Guid.NewGuid();
+        var a = P("N-1", "Budi Santoso", "ICT", "Sepanjang", id: id);
+        var tell = MailRecipientLabel.For([a, P("N-1b", "Budi Santoso", "ICT", "Sepanjang", id: id)]);
+        Assert.False(tell.IsSameName(a));
+        Assert.Equal("ICT", tell.Sub(a));
+    }
+
+    [Fact]
+    public void Photo_url_comes_from_the_photo_id_and_a_missing_photo_means_initials()
+    {
+        Assert.Equal("http://x.test/api/photos/abc-123", MailRecipientKey.PhotoUrl(new Uri("http://x.test/"), "abc-123"));
+        Assert.Null(MailRecipientKey.PhotoUrl(new Uri("http://x.test/"), null));
+        Assert.Null(MailRecipientKey.PhotoUrl(null, ""));
     }
 
     // ── subject prefix ──
@@ -113,7 +150,7 @@ public sealed class MailComposeWindowTests
         var gone = t.AddUser("C3", active: false); gone.Name = "Gone";
         t.Db.SaveChanges();
 
-        var user = await DirectoryEndpoints.LookupMembersCore(["A1", "B2", "C3", "NOPE", " "], admin: false, t.Db, default);
+        var user = await DirectoryEndpoints.LookupMembersCore(["A1", "B2", "C3", "NOPE", " "], null, admin: false, t.Db, default);
         Assert.Equal(["A1", "B2"], user.Select(r => r.Nik).Order());
         Assert.All(user, r => Assert.Null(r.Position));
         Assert.Equal("Sepanjang", user.Single(r => r.Nik == "A1").Site);
@@ -121,19 +158,34 @@ public sealed class MailComposeWindowTests
         Assert.Equal("budi@santos.co.id", user.Single(r => r.Nik == "A1").Email);
         Assert.Equal("ICT", user.Single(r => r.Nik == "A1").Department);
 
-        var admin = await DirectoryEndpoints.LookupMembersCore(["A1"], admin: true, t.Db, default);
+        var admin = await DirectoryEndpoints.LookupMembersCore(["A1"], null, admin: true, t.Db, default);
         Assert.Equal("Head of ICT", Assert.Single(admin).Position);
+    }
+
+    [Fact]
+    public async Task Lookup_by_user_id_needs_no_NIK_and_returns_the_photo_id()
+    {
+        using var t = new TestDb();
+        var a = t.AddUser("A1"); a.Name = "Budi"; a.PhotoPath = "photo-guid-1";
+        var b = t.AddUser("B2"); b.Name = "Rina";
+        t.Db.SaveChanges();
+        var rows = await DirectoryEndpoints.LookupMembersCore(null, [a.Id], admin: false, t.Db, default);
+        var row = Assert.Single(rows);
+        Assert.Equal(a.Id, row.UserId);
+        Assert.Equal("photo-guid-1", row.PhotoId);
+        // Both keys together: each person once.
+        Assert.Equal(2, (await DirectoryEndpoints.LookupMembersCore(["B2"], [a.Id], false, t.Db, default)).Length);
     }
 
     [Fact]
     public async Task Lookup_is_capped_and_empty_input_is_empty()
     {
         using var t = new TestDb();
-        Assert.Empty(await DirectoryEndpoints.LookupMembersCore(null, false, t.Db, default));
-        Assert.Empty(await DirectoryEndpoints.LookupMembersCore([], false, t.Db, default));
+        Assert.Empty(await DirectoryEndpoints.LookupMembersCore(null, null, false, t.Db, default));
+        Assert.Empty(await DirectoryEndpoints.LookupMembersCore([], [], false, t.Db, default));
         for (var i = 0; i < DirectoryEndpoints.MemberLookupMax + 20; i++) t.AddUser($"U{i:000}");
         var niks = Enumerable.Range(0, DirectoryEndpoints.MemberLookupMax + 20).Select(i => $"U{i:000}").ToArray();
-        Assert.Equal(DirectoryEndpoints.MemberLookupMax, (await DirectoryEndpoints.LookupMembersCore(niks, false, t.Db, default)).Length);
+        Assert.Equal(DirectoryEndpoints.MemberLookupMax, (await DirectoryEndpoints.LookupMembersCore(niks, null, false, t.Db, default)).Length);
     }
 
     [Fact]
@@ -144,8 +196,11 @@ public sealed class MailComposeWindowTests
         using var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         var auth = new AuthState(new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") }, ctx.JSInterop.JSRuntime);
-        var rows = new List<MemberSearchRow> { P("1", "Rina Wijaya", "Finance", "Sepanjang"), P("2", "Budi Santoso", null) };
+        var budiId = Guid.NewGuid();
+        var rows = new List<MemberSearchRow> { P("1", "Rina Wijaya", "Finance", "Sepanjang"), P("2", "Budi Santoso", null, id: budiId) };
         var filled = await MailRecipientLookup.FillAsync(auth, rows);
+        Assert.Contains(budiId.ToString(), handler.LastBody);
+        Assert.DoesNotContain("\"2\"", handler.LastBody);      // a person with an id is asked for by id, not by NIK
         Assert.Equal("Finance", filled[0].Department);
         Assert.Equal("Procurement", filled[1].Department);
         Assert.Equal("Karawang", filled[1].Site);
@@ -160,9 +215,11 @@ public sealed class MailComposeWindowTests
     private sealed class Json(Func<HttpRequestMessage, HttpContent?> answer) : HttpMessageHandler
     {
         public int Calls;
+        public string LastBody = "";
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls);
+            LastBody = request.Content?.ReadAsStringAsync(ct).GetAwaiter().GetResult() ?? "";
             var body = answer(request);
             return Task.FromResult(body is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = body });
         }
@@ -299,9 +356,9 @@ public sealed class MailComposeWindowTests
         var cut = ctx.Render<MailComposer>(p => p.Add(c => c.IsOpen, true));
         var rows = new List<MemberSearchRow>
         {
-            P("N-RINA-001", "Rina Wijaya", "Finance", "Sepanjang", "rina@santos.co.id"),
-            P("N-BUDI-002", "Budi Santoso", "ICT", "Sepanjang", "budi.santoso@santos.co.id"),
-            P("N-BUDI-003", "Budi Santoso", "Procurement", "Karawang", "budi.s@santos.co.id"),
+            P("N-RINA-001", "Rina Wijaya", "Finance", "Sepanjang", "rina@santos.co.id", id: Guid.NewGuid(), photo: "photo-rina"),
+            P("N-BUDI-002", "Budi Santoso", "ICT", "Sepanjang", "budi.santoso@santos.co.id", id: Guid.NewGuid()),
+            P("N-BUDI-003", "Budi Santoso", "Procurement", "Karawang", "budi.s@santos.co.id", id: Guid.NewGuid()),
         };
         await cut.InvokeAsync(() => cut.Instance.OpenNew(initialTo: rows));
         var chips = cut.FindAll(".mc-pc");
@@ -312,6 +369,7 @@ public sealed class MailComposeWindowTests
         Assert.DoesNotContain("budi.s@santos.co.id", cut.Markup);       // email only when the site is the same too
         Assert.DoesNotContain("N-BUDI", cut.Markup);                     // the NIK is never shown
         Assert.Equal(3, cut.FindAll(".mc-pc .pav").Count);               // photo (or initials) on every chip
+        Assert.Contains("/api/photos/photo-rina", cut.Markup);           // the photo comes from the photo id
     }
 
     [Fact]

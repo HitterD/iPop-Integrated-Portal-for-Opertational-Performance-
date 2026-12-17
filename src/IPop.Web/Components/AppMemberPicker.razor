@@ -4,6 +4,7 @@
    to escape drawer overflow:auto. *@
 @inject AuthState Auth
 @inject IJSRuntime JS
+@inject HttpClient Http
 
 <div class="member-picker" @ref="wrap">
     @if (Value is not null)
@@ -45,7 +46,7 @@
                         @onmousemove="() => activeIdx = idx" @onmousedown="() => Pick(r)">
                     @if (tell is not null)
                     {
-                        <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="34" Decorative="true" />
+                        <PersonAvatar Nik="@MailRecipientKey.Identity(r)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, r.PhotoId)" Name="@r.Name" Size="34" Decorative="true" />
                         <span class="txt"><span class="n">@r.Name @if (tell.IsSameName(r)) { <span class="mpo-same">Same name</span> }</span><span class="s">@tell.Sub(r)</span></span>
                     }
                     else

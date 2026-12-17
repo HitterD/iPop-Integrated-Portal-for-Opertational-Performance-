@@ -1,7 +1,8 @@
 @using IPop.Web.Services
+@inject HttpClient Http
 @* One To/Cc/Bcc person: photo, name, department (site, then email, only to tell two people of one name apart), remove. *@
 <span class="chip mc-pc" role="@(InList ? "listitem" : null)">
-    <PersonAvatar Nik="@Row.Nik" Name="@Row.Name" Size="22" Decorative="true" />
+    <PersonAvatar Nik="@MailRecipientKey.Identity(Row)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, Row.PhotoId)" Name="@Row.Name" Size="22" Decorative="true" />
     <b>@Row.Name</b>
     @if (!string.IsNullOrEmpty(Sub)) { <small>@Sub</small> }
     <button type="button" class="chip-x" title="Remove" aria-label="@($"Remove {Row.Name}")" @onclick="OnRemove"><i data-lucide="x"></i></button>
