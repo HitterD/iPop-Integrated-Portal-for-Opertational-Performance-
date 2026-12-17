@@ -102,3 +102,52 @@
   .xwarn { margin-left: 12px; }
   .feed-meta .acct-acts { margin-left: 0; }
 }
+
+/* ── Settings v2 › Connected calendars: one card per account, a Sync switch + status per calendar, double-holiday warning ── */
+.cs-cards { display: grid; gap: 14px; margin-top: 14px; }
+.cs-cal { display: flex; align-items: center; gap: 11px; padding: 9px 12px; border-top: 1px solid var(--line-soft); }
+.cs-cal .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); margin: 0 2px 0 4px; }
+.cs-cal.off .dot { background: transparent; border: 2px solid var(--c); box-shadow: none; opacity: .6; }
+.cs-cal .cs-t b { font-weight: 550; font-size: 13px; }
+.cs-cal .cs-t small { display: flex; align-items: center; gap: 6px; overflow: visible; white-space: nowrap; font-size: 11.5px; }
+.cs-cal .cs-t small .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--ink-4, var(--ink-3)); flex: none; }
+.cs-cal.bad { background: color-mix(in srgb, var(--danger, #dc2626) 4%, var(--surface)); }
+.s { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; min-width: 0; }
+.s::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.s.ok { color: var(--success, #2e9d6b); } .s.wait { color: var(--warn-ink, #b25e00); } .s.fail { color: var(--danger, #dc2626); } .s.off { color: var(--ink-3); }
+.s.fail::before { display: none; }
+.s.fail svg.lucide { width: 12px; height: 12px; flex: none; }
+.s.fail > span { overflow: hidden; text-overflow: ellipsis; }
+.cs-cal .retry { flex: none; height: 26px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.cs-cal .retry:disabled { opacity: .55; cursor: default; }
+.cs-cal .retry svg.lucide { width: 12px; height: 12px; }
+.acct-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line-soft); }
+.acct-foot .cs-t small { white-space: normal; }
+.acct-foot .cs-t b { font-size: 12.5px; }
+.acct-foot .acct-acts { padding: 0; margin-left: auto; }
+.cs-group.acct .xwarn { margin-left: 12px; }
+.cs-dup { margin: 0 12px 6px; padding: 10px 12px; border-radius: 11px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn, #d97706) 22%, transparent); display: grid; gap: 8px; }
+.cs-dup .l { display: flex; gap: 9px; }
+.cs-dup .l svg.lucide { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--warn, #d97706); }
+.cs-dup .l b { display: block; font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.cs-dup .l span { display: block; font-size: 12px; line-height: 1.45; color: var(--ink-2); margin-top: 1px; }
+.cs-dup .acts { display: flex; gap: 8px; padding-left: 25px; }
+.cs-dup .acts .cal-btn { height: 28px; font-size: 12.5px; }
+.cs-pick { display: grid; gap: 6px; padding-left: 25px; }
+.cs-pick label { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; cursor: pointer; }
+.cs-pick label.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cs-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.cs-pick input:focus-visible + .rd { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cs-pick .rd { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ink-4, var(--ink-3)); display: grid; place-items: center; box-sizing: border-box; }
+.cs-pick label.on .rd { border-color: var(--accent); }
+.cs-pick label.on .rd::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.cs-pick small { color: var(--ink-3); font-size: 11.5px; display: block; }
+.cs-pick b { font-weight: 600; }
+.cs-ladder .o .ic.g { background: color-mix(in srgb, #4285f4 12%, transparent); color: #4285f4; }
+.cs-ladder .o .ic.m { background: color-mix(in srgb, #ae3ec9 12%, transparent); color: #ae3ec9; }
+.cs-ladder .o .go { margin-left: auto; align-self: center; color: var(--ink-3); }
+.cs-ladder .o[aria-disabled="true"] { opacity: .55; }
+.cs-connect { position: relative; }
+.cs-connect .cs-ladder { position: absolute; top: calc(100% + 6px); right: 0; left: auto; bottom: auto; z-index: 5; visibility: visible; }
+.cs-connect-scrim { position: fixed; inset: 0; z-index: 4; }
+.cs-connect .cs-ladder { z-index: 5; max-width: calc(100vw - 44px); }

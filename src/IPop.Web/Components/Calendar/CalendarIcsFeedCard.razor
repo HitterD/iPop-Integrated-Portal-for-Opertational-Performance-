@@ -6,55 +6,65 @@
 @inject ConfirmService Confirm
 @inject IJSRuntime JS
 
-@* #110 s9 — Calendar feed (ICS · LAN only): a private address for Outlook Classic / MDaemon WorldClient inside the office
-   network. The full address is shown only right after Create/Regenerate (the server keeps only a hash); later a masked
-   preview. Busy only (default) or Details; Private events and events from connected calendars are never included. *@
-<div class="cs-group feed">
-    <div class="cs-row">
-        <span class="cs-gi" aria-hidden="true"><i data-lucide="rss"></i></span>
-        <span class="cs-t"><b>Calendar feed (ICS)<span class="lan">Internal URL</span></b><small>For Outlook Classic or MDaemon WorldClient. Internal network URL (ipop.santos.co.id) · Anyone with this secret link can read it; revoke or regenerate if leaked.</small></span>
-    </div>
-    <div class="feed-body">
-        @if (status is null)
-        {
-            <small class="cs-hint">@(failed ? "Couldn't load the calendar feed." : "Loading…")</small>
-        }
-        else if (!status.Exists)
-        {
-            <div class="acct-acts"><button type="button" class="cal-btn" disabled="@busy" @onclick="CreateAsync"><i data-lucide="link"></i> Create feed address</button></div>
-            <small class="cs-hint">Private events and events from connected calendars are never included.</small>
-        }
-        else
-        {
-            <div class="urlbox">
-                @if (fullUrl is not null)
-                {
-                    <input class="urlbox-in" readonly value="@fullUrl" aria-label="Calendar feed address" @onfocus="SelectUrlAsync" id="cal-ics-url" />
-                    <button type="button" class="cal-btn" @onclick="CopyAsync"><i data-lucide="copy"></i> Copy URL</button>
-                }
-                else
-                {
-                    <span title="The full address is shown once. Regenerate to get a new one.">@status.MaskedUrl</span>
-                    <button type="button" class="cal-btn" title="The full address is shown once; Regenerate makes a new one" @onclick="RegenerateAsync"><i data-lucide="copy"></i> Copy URL</button>
-                }
-            </div>
-            @if (fullUrl is not null) { <small class="cs-hint feed-once"><i data-lucide="info" aria-hidden="true"></i>Copy it now: iPop shows the full address only once.</small> }
-            <div class="xvis">Include
-                <div class="cal-seg sm" role="group" aria-label="Include">
-                    <button type="button" class="cal-seg-item @(!status.IncludeDetails ? "on" : "")" aria-pressed="@(!status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(false)">Busy only</button>
-                    <button type="button" class="cal-seg-item @(status.IncludeDetails ? "on" : "")" aria-pressed="@(status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(true)">Details</button>
+@* Settings › Share (ICS), in plain English (settings v2, mockup §5): "Share my calendar" lets Outlook or MDaemon show the user's busy
+   times through a private link that only works inside the office network. The full link is shown only right after it is made
+   (the server keeps only a hash); later a masked preview. "Show Busy only" (default) or "Show titles & locations"; Private events and
+   events from connected calendars are never shared. *@
+<section class="cs-sec" aria-label="Share my calendar">
+    <h3><i data-lucide="share-2"></i> Share my calendar</h3>
+    <p>Let Outlook or MDaemon show your busy times. Paste the link where the app asks for a calendar address.</p>
+    <div class="cs-group feed" style="margin-top:0">
+        <div class="cs-row">
+            <span class="cs-gi" aria-hidden="true"><i data-lucide="link"></i></span>
+            <span class="cs-t" style="gap:3px"><b style="overflow:visible">Share on Outlook or MDaemon<span class="lan net"><i data-lucide="building-2" aria-hidden="true"></i>Office network only</span></b><small style="white-space:normal">Works inside the office network. Anyone who has this link can open it, so share it with care.</small></span>
+        </div>
+        <div class="feed-body">
+            @if (status is null)
+            {
+                <small class="cs-hint">@(failed ? "Couldn't load your sharing link." : "Loading…")</small>
+            }
+            else if (!status.Exists)
+            {
+                <div class="acct-acts"><button type="button" class="cal-btn" disabled="@busy" @onclick="CreateAsync"><i data-lucide="link"></i> Create link</button></div>
+                <small class="cs-hint">Private events and events from Google or MDaemon are never shared.</small>
+            }
+            else
+            {
+                <div class="urlbox">
+                    @if (fullUrl is not null)
+                    {
+                        <input class="urlbox-in" readonly value="@fullUrl" aria-label="Calendar link" @onfocus="SelectUrlAsync" id="cal-ics-url" />
+                        <button type="button" class="cal-btn" @onclick="CopyAsync"><i data-lucide="copy"></i> Copy link</button>
+                    }
+                    else
+                    {
+                        <span title="iPop shows the full link only once. Reset link makes a new one.">@status.MaskedUrl</span>
+                        <button type="button" class="cal-btn" title="iPop shows the full link only once. Reset link makes a new one." @onclick="RegenerateAsync"><i data-lucide="copy"></i> Copy link</button>
+                    }
                 </div>
-            </div>
-            <small class="cs-hint">Private events and events from connected calendars are never included.</small>
-            <div class="feed-meta">@(status.LastFetchedAt is { } lf ? $"Last fetched {Fetched(lf)}" : "Not fetched yet")
-                <div class="acct-acts">
-                    <button type="button" class="cal-btn" disabled="@busy" @onclick="RegenerateAsync"><i data-lucide="refresh-ccw"></i> Regenerate</button>
-                    <button type="button" class="cal-btn dangerghost" disabled="@busy" @onclick="RevokeAsync">Revoke</button>
+                @if (fullUrl is not null) { <small class="cs-hint feed-once"><i data-lucide="info" aria-hidden="true"></i>Copy it now. For safety, iPop shows the full link only once.</small> }
+                <div class="share-pick">
+                    <span class="lbl" id="cal-ics-see">What people can see</span>
+                    <div class="cal-seg" role="group" aria-labelledby="cal-ics-see">
+                        <button type="button" class="cal-seg-item @(!status.IncludeDetails ? "on" : "")" aria-pressed="@(!status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(false)">Show Busy only</button>
+                        <button type="button" class="cal-seg-item @(status.IncludeDetails ? "on" : "")" aria-pressed="@(status.IncludeDetails ? "true" : "false")" disabled="@busy" @onclick="() => SetDetailsAsync(true)">Show titles &amp; locations</button>
+                    </div>
+                    <small>Busy only shows grey blocks. Private events and events from Google or MDaemon are never shared.</small>
                 </div>
-            </div>
-        }
+                <div class="feed-meta">@(status.LastFetchedAt is { } lf ? $"Last opened {Opened(lf)}" : "Not opened yet")
+                    <div class="acct-acts">
+                        <button type="button" class="cal-btn" disabled="@busy" @onclick="RegenerateAsync"><i data-lucide="refresh-ccw"></i> Reset link</button>
+                        <button type="button" class="cal-btn dangerghost" disabled="@busy" @onclick="RevokeAsync">Turn off</button>
+                    </div>
+                </div>
+            }
+        </div>
     </div>
-</div>
+    @if (status is { Exists: true })
+    {
+        <div class="how"><i data-lucide="info" aria-hidden="true"></i><span><b>Reset link</b> gives you a new link and the old one stops working. <b>Turn off</b> removes the link, so nobody can open it.</span></div>
+    }
+</section>
 
 @code {
     private IcsFeedStatus? status;
@@ -67,10 +77,10 @@
         catch { failed = true; }
     }
 
-    private static string Fetched(DateTime utc)
+    private static string Opened(DateTime utc)
     {
         var local = utc.ToLocalTime();
-        return local.Date == DateTime.Today ? $"{local:HH:mm} today" : local.ToString("d MMM HH:mm");
+        return local.Date == DateTime.Today ? $"today at {local:HH:mm}" : local.ToString("d MMM 'at' HH:mm");
     }
 
     private async Task CreateAsync()
@@ -80,7 +90,7 @@
         {
             var res = await Auth.SendAsync(HttpMethod.Post, "/api/calendar/external/ics");
             if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<IcsFeedCreated>() is not { } made)
-            { Toasts.Show("Couldn't create the feed address. Try again.", ToastKind.Error); return; }
+            { Toasts.Show("Couldn't create the link. Try again.", ToastKind.Error); return; }
             fullUrl = made.Url;
             status = new IcsFeedStatus(true, made.IncludeDetails, null, DateTime.UtcNow, made.MaskedUrl);
         }
@@ -90,21 +100,21 @@
 
     private async Task RegenerateAsync()
     {
-        if (!await Confirm.AskAsync("Make a new feed address?", "The current address stops working. Calendars subscribed to it need the new one.", "Regenerate", danger: false)) return;
+        if (!await Confirm.AskAsync("Make a new link?", "The current link stops working. Anyone using it needs the new link.", "Reset link", danger: false)) return;
         await CreateAsync();
     }
 
     private async Task RevokeAsync()
     {
-        if (!await Confirm.AskAsync("Turn off the calendar feed?", "The address stops working at once. You can make a new one later.", "Revoke")) return;
+        if (!await Confirm.AskAsync("Turn off sharing?", "The link stops working right away. You can make a new one later.", "Turn off")) return;
         busy = true;
         try
         {
             var res = await Auth.SendAsync(HttpMethod.Delete, "/api/calendar/external/ics");
-            if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't revoke. Try again.", ToastKind.Error); return; }
+            if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't turn off sharing. Try again.", ToastKind.Error); return; }
             status = new IcsFeedStatus(false, false, null, null, null);
             fullUrl = null;
-            Toasts.Show("Calendar feed turned off", ToastKind.Success);
+            Toasts.Show("Sharing turned off", ToastKind.Success);
         }
         catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
         finally { busy = false; }
@@ -119,7 +129,7 @@
             var res = await Auth.SendAsync(HttpMethod.Patch, "/api/calendar/external/ics", new { includeDetails = details });
             if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't save. Try again.", ToastKind.Error); return; }
             status = status with { IncludeDetails = details };
-            Toasts.Show(details ? "The feed shows titles and places" : "The feed shows Busy only", ToastKind.Success);
+            Toasts.Show(details ? "People can see titles and locations" : "People see Busy only", ToastKind.Success);
         }
         catch { Toasts.Show("Couldn't reach iPop. Check your connection.", ToastKind.Error); }
         finally { busy = false; }
@@ -131,12 +141,12 @@
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", fullUrl);
-            Toasts.Show("Feed address copied", ToastKind.Success);
+            Toasts.Show("Link copied", ToastKind.Success);
         }
         catch
         {
             await SelectUrlAsync();
-            Toasts.Show("Press Ctrl+C to copy the selected address.", ToastKind.Info);
+            Toasts.Show("Press Ctrl+C to copy the selected link.", ToastKind.Info);
         }
     }
 

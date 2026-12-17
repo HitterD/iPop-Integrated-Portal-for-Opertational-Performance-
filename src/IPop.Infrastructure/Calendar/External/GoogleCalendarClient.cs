@@ -5,7 +5,8 @@ using System.Text.Json;
 
 namespace IPop.Infrastructure.Calendar.External;
 
-public sealed record GoogleCalendarInfo(string Id, string Name, bool Primary);
+/// Color: Google's calendar background colour ("#039be5"), null when Google sent none.
+public sealed record GoogleCalendarInfo(string Id, string Name, bool Primary, string? Color = null);
 
 public interface IGoogleCalendarClient
 {
@@ -94,7 +95,8 @@ public sealed class HttpGoogleCalendarClient(HttpClient http, ExternalCalendarOp
                 var id = Str(c, "id");
                 if (id is null) continue;
                 var name = Str(c, "summaryOverride") ?? Str(c, "summary") ?? id;
-                list.Add(new GoogleCalendarInfo(id, name.Length > 200 ? name[..200] : name, c.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True));
+                list.Add(new GoogleCalendarInfo(id, name.Length > 200 ? name[..200] : name, c.TryGetProperty("primary", out var p) && p.ValueKind == JsonValueKind.True,
+                    HexColor(Str(c, "backgroundColor"))));
             }
             page = Str(doc.RootElement, "nextPageToken");
             if (page is null) break;
@@ -170,6 +172,10 @@ public sealed class HttpGoogleCalendarClient(HttpClient http, ExternalCalendarOp
 
     private static IEnumerable<JsonElement> Items(JsonElement root) =>
         root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array ? items.EnumerateArray() : [];
+
+    /// Only a plain "#rrggbb" is kept, so a colour from Google can never carry anything else into a style attribute.
+    public static string? HexColor(string? value) =>
+        value is { Length: 7 } v && v[0] == '#' && v.Skip(1).All(Uri.IsHexDigit) ? v.ToLowerInvariant() : null;
 
     private static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

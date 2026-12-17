@@ -14,7 +14,9 @@ public static class ExternalCalendarEndpoints
 {
     public const string NotConfiguredMessage = "Google Calendar is not configured by the administrator yet";
 
-    public record CalendarDto(string Id, string Name, bool Selected, int Count);
+    /// Count: every event of this calendar mirrored into iPop (not just this week). Color: the calendar's Google colour (null for
+    /// MDaemon). Status: synced | pending | failed | off; Error: the short reason of a failed one.
+    public record CalendarDto(string Id, string Name, bool Selected, int Count, string? Color = null, string Status = ExternalCalendarStatus.Synced, string? Error = null);
     public record AccountDto(Guid Id, string Provider, string AccountEmail, IReadOnlyList<CalendarDto> Calendars, bool DefaultPrivate,
         bool IsInvalid, string? LastError, DateTime? LastSyncedAt, DateTime? InvalidatedAt);
     public record AccountsDto(IReadOnlyList<AccountDto> Accounts, bool GoogleConfigured, bool MdaemonConfigured, string? MdaemonHost);
@@ -145,8 +147,12 @@ public static class ExternalCalendarEndpoints
             && a.AccountEmail == email, ct);
         var previous = account is null ? [] : ExternalCalendarSync.Calendars(account);
         var main = collections.FirstOrDefault(c => c.Name.Equals("Calendar", StringComparison.OrdinalIgnoreCase)) ?? collections[0];
-        var calendars = collections.Select(c => new ExternalCalendarEntry(c.Href, c.Name,
-            previous.FirstOrDefault(p => p.Id == c.Href)?.Selected ?? (previous.Count == 0 && c == main))).ToList();
+        var calendars = collections.Select(c =>
+        {
+            var before = previous.FirstOrDefault(p => p.Id == c.Href);
+            var selected = before?.Selected ?? (previous.Count == 0 && c == main);
+            return new ExternalCalendarEntry(c.Href, c.Name, selected, null, selected ? before?.Status ?? ExternalCalendarStatus.Pending : null, before?.Error);
+        }).ToList();
         var now = DateTime.UtcNow;
         if (account is null)
         {
@@ -174,7 +180,10 @@ public static class ExternalCalendarEndpoints
         if (req.SelectedCalendarIds is { } ids)
         {
             var before = ExternalCalendarSync.Calendars(account);
-            var after = before.Select(c => c with { Selected = ids.Contains(c.Id) }).ToList();
+            // A newly picked calendar waits for its first sync ("Pending"); an unpicked one has no status.
+            var after = before.Select(c => ids.Contains(c.Id)
+                ? c with { Selected = true, Status = c.Selected ? c.Status : ExternalCalendarStatus.Pending, Error = c.Selected ? c.Error : null }
+                : c with { Selected = false, Status = null, Error = null }).ToList();
             resync = after.Any(c => c.Selected && !before.Any(b => b.Id == c.Id && b.Selected));
             account.CalendarsJson = ExternalCalendarSync.CalendarsToJson(after);
             var dropped = after.Where(c => !c.Selected).Select(c => ExternalCalendarSync.CalendarKey(c.Id) + ":").ToList();
@@ -208,19 +217,22 @@ public static class ExternalCalendarEndpoints
     {
         var accounts = await db.ExternalCalendarAccounts.AsNoTracking().Where(a => a.UserId == userId)
             .OrderBy(a => a.Provider == ExternalCalendarProviders.Mdaemon ? 0 : 1).ThenBy(a => a.CreatedAt).ToListAsync(ct);
-        var weekFrom = DateTime.UtcNow.Date;
-        var weekTo = weekFrom.AddDays(7);
         var ids = accounts.Select(a => a.Id).ToList();
+        // Every mirrored event of a calendar (its ExternalId starts with the calendar's key), not only this week's.
         var counts = (await db.CalendarEvents.AsNoTracking()
-                .Where(e => e.ExternalAccountId != null && ids.Contains(e.ExternalAccountId.Value) && e.StartAt < weekTo && e.EndAt > weekFrom)
+                .Where(e => e.ExternalAccountId != null && ids.Contains(e.ExternalAccountId.Value))
                 .Select(e => new { e.ExternalAccountId, e.ExternalId }).ToListAsync(ct))
             .GroupBy(e => (e.ExternalAccountId!.Value, e.ExternalId![..Math.Min(10, e.ExternalId.Length)]))
             .ToDictionary(g => g.Key, g => g.Count());
         return accounts.Select(a => new AccountDto(a.Id, a.Provider, a.AccountEmail,
             ExternalCalendarSync.Calendars(a).Select(c => new CalendarDto(c.Id, c.Name, c.Selected,
-                counts.GetValueOrDefault((a.Id, ExternalCalendarSync.CalendarKey(c.Id))))).ToList(),
+                counts.GetValueOrDefault((a.Id, ExternalCalendarSync.CalendarKey(c.Id))), c.Color, StatusOf(a, c), c.Selected ? c.Error : null)).ToList(),
             a.DefaultPrivate, a.IsInvalid, a.LastError, a.LastSyncedAt, a.InvalidatedAt)).ToList();
     }
+
+    /// off (not picked) | the recorded status | pending until the account has synced once, synced for rows older than the status field.
+    internal static string StatusOf(ExternalCalendarAccount a, ExternalCalendarEntry c) =>
+        !c.Selected ? ExternalCalendarStatus.Off : c.Status ?? (a.LastSyncedAt is null ? ExternalCalendarStatus.Pending : ExternalCalendarStatus.Synced);
 
     private static async Task<AccountDto?> OneAsync(IPopDbContext db, Guid userId, Guid id, CancellationToken ct) =>
         (await ListAsync(db, userId, ct)).FirstOrDefault(a => a.Id == id);

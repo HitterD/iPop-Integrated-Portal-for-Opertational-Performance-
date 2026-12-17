@@ -1,9 +1,10 @@
 @using IPop.Web.Models
 @using IPop.Web.Services
 
-@* #110 s9 — Calendar settings › Connected calendars: one card per account (status, its calendars, "New events from this
-   account are Private", Sync now / Reconnect / Disconnect), Connect MDaemon (App Password) and Connect Google, and the
-   Calendar feed (ICS · LAN only) card. Lives between Display and Notifications in CalendarSettingsSheet. *@
+@* Calendar settings › Connected calendars (settings v2, approved mockup calendar-settings-v2.html §2–§4): one card per account with each
+   calendar's Google colour, event count, a Sync switch and a clear status (Synced / Pending / Failed + Try again / Off); a friendly
+   warning with "Keep one" when two holiday calendars are on; ONE "Connect calendar" button that offers Google or MDaemon (MDaemon opens
+   the numbered App Password steps). "New events are Private", Sync now and Disconnect stay per account. *@
 
 @if (formOpen)
 {
@@ -11,75 +12,136 @@
 }
 else
 {
-    <section class="cs-sec cs-conn" aria-label="Connected calendars">
-        <h3><i data-lucide="plug"></i> Connected calendars</h3>
-        <p>Events are copied into iPop one way and are read-only here. You can only switch them between Private and Normal.</p>
-        @if (info is null)
-        {
-            <div class="cs-group"><div class="cs-row"><span class="cs-t"><small>@(loadFailed ? "Couldn't load connected calendars." : "Loading…")</small></span></div></div>
-        }
-        else
-        {
-            @if (info.Accounts.Count > 0)
+    <section class="cs-conn-tab" aria-label="Connected calendars">
+        <div class="cs-tabhead">
+            <div><h3><i data-lucide="plug"></i> Connected calendars</h3><p>Events are copied into iPop and stay read-only here.</p></div>
+            @if (info is not null)
             {
-                <div class="cs-group">
-                    @foreach (var a in info.Accounts)
+                <div class="cs-connect">
+                    <button type="button" class="cal-btn primary" aria-haspopup="menu" aria-expanded="@(chooserOpen ? "true" : "false")" disabled="@busy" @onclick="ToggleChooser">
+                        <i data-lucide="plus"></i> Connect calendar <i data-lucide="@(chooserOpen ? "chevron-up" : "chevron-down")"></i>
+                    </button>
+                    @if (chooserOpen)
                     {
-                        var acc = a;
-                        <div class="acct src-ext-@acc.Provider" @key="acc.Id">
-                            <div class="cs-row">
-                                <span class="cal-xs lg" aria-hidden="true">@acc.Letter</span>
-                                <span class="cs-t"><b>@(acc.Provider == "google" ? "Google Calendar" : "MDaemon")</b><small>@acc.AccountEmail · @(acc.Provider == "google" ? "Google account" : "App Password")</small></span>
-                                @if (acc.IsInvalid) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Reconnect needed · @InvalidReason(acc)</span> }
-                                else if (acc.LastError is not null) { <span class="st-warn" title="@acc.LastError">Sync delayed</span> }
-                                else { <span class="st-ok">@ExternalCalendarText.SyncedAgo(acc.LastSyncedAt, DateTime.UtcNow)</span> }
-                            </div>
-                            @if (acc.IsInvalid)
-                            {
-                                <div class="xwarn"><i data-lucide="triangle-alert" aria-hidden="true"></i><span>Sync is paused. @acc.ProviderLabel events are removed from iPop until you reconnect.</span></div>
-                            }
-                            <div class="acct-sub">
-                                @foreach (var c in acc.Calendars)
-                                {
-                                    var cal = c;
-                                    <label class="ck @(acc.IsInvalid ? "dis" : "")">
-                                        <input type="checkbox" checked="@cal.Selected" disabled="@(acc.IsInvalid || busy)" aria-label="Import @cal.Name" @onchange="() => ToggleCalendarAsync(acc, cal)" />
-                                        <span class="cal-check" aria-hidden="true">@if (cal.Selected) { <i data-lucide="check"></i> }</span>@cal.Name
-                                        @if (cal.Selected && cal.Count > 0 && !acc.IsInvalid) { <small>@cal.Count this week</small> }
-                                    </label>
-                                }
-                                @if (!acc.IsInvalid)
-                                {
-                                    <div class="ck acct-priv">
-                                        <span class="cs-t"><b>New events from this account are Private</b><small>Others see Busy. Turn off to follow your sharing settings.</small></span>
-                                        <button type="button" role="switch" aria-checked="@(acc.DefaultPrivate ? "true" : "false")" aria-label="New events from @acc.ProviderLabel are Private" class="cs-switch @(acc.DefaultPrivate ? "on" : "")" disabled="@busy" @onclick="() => SetPrivateAsync(acc, !acc.DefaultPrivate)"></button>
-                                    </div>
-                                }
-                                <div class="acct-acts">
-                                    @if (acc.IsInvalid)
-                                    {
-                                        <button type="button" class="cal-btn primary" disabled="@busy" @onclick="() => ReconnectAsync(acc)"><i data-lucide="rotate-cw"></i> Reconnect</button>
-                                    }
-                                    else
-                                    {
-                                        <button type="button" class="cal-btn" disabled="@(busy || syncing == acc.Id)" @onclick="() => SyncNowAsync(acc)"><i data-lucide="refresh-cw"></i> @(syncing == acc.Id ? "Syncing…" : "Sync now")</button>
-                                    }
-                                    <button type="button" class="cal-btn dangerghost" disabled="@busy" @onclick="() => DisconnectAsync(acc)">Disconnect</button>
-                                </div>
-                            </div>
+                        <OverlayHook OnClose="CloseChooser" />
+                        <div class="cs-connect-scrim" @onclick="CloseChooser"></div>
+                        <div class="cs-ladder" role="menu" aria-label="Connect a calendar">
+                            <div class="div">Choose an account</div>
+                            <button type="button" class="o" role="menuitem" aria-disabled="@(info.GoogleConfigured ? "false" : "true")" @onclick="ChooseGoogleAsync">
+                                <span class="ic g"><i data-lucide="calendar-days"></i></span>
+                                <span><b>Google Calendar</b><small>@(info.GoogleConfigured ? "Sign in with Google, then pick the calendars to show in iPop." : "Not set up yet. Ask your administrator to turn it on.")</small></span>
+                                <i data-lucide="chevron-right" class="go"></i>
+                            </button>
+                            <button type="button" class="o" role="menuitem" aria-disabled="@(info.MdaemonConfigured ? "false" : "true")" @onclick="ChooseMdaemon">
+                                <span class="ic m"><i data-lucide="mail"></i></span>
+                                <span><b>MDaemon</b><small>Use your office email with an App Password. Your normal mailbox password is never used.</small></span>
+                                <i data-lucide="chevron-right" class="go"></i>
+                            </button>
                         </div>
                     }
                 </div>
             }
-            <div class="conn-add">
-                <button type="button" class="cal-btn" disabled="@(!info.MdaemonConfigured)" @onclick="() => OpenForm(null)"><i data-lucide="plus"></i> Connect MDaemon (App Password)</button>
-                <button type="button" class="cal-btn" aria-disabled="@(info.GoogleConfigured ? "false" : "true")" @onclick="ConnectGoogleAsync"><i data-lucide="plus"></i> Connect Google</button>
-            </div>
-            @if (!info.GoogleConfigured)
-            {
-                <small class="cs-hint conn-hint" role="status"><i data-lucide="info" aria-hidden="true"></i>Google Calendar is not configured by the administrator yet</small>
-            }
+        </div>
+        @if (info is null)
+        {
+            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><small>@(loadFailed ? "Couldn't load connected calendars." : "Loading…")</small></span></div></div>
         }
-        <CalendarIcsFeedCard />
+        else if (info.Accounts.Count == 0)
+        {
+            <div class="cs-group cs-cards"><div class="cs-row"><span class="cs-t"><b>No calendars connected yet</b><small>Select Connect calendar to add Google Calendar or MDaemon.</small></span></div></div>
+        }
+        else
+        {
+            <div class="cs-cards cs-conn">
+                @foreach (var a in info.Accounts)
+                {
+                    var acc = a;
+                    var dups = ExternalCalendarText.DoubleHolidays(acc, keepBoth);
+                    <div class="cs-group acct src-ext-@acc.Provider" @key="acc.Id">
+                        <div class="cs-row">
+                            <span class="cal-xs lg" aria-hidden="true">@acc.Letter</span>
+                            <span class="cs-t"><b>@(acc.Provider == "google" ? "Google Calendar" : "MDaemon")</b><small>@acc.AccountEmail</small></span>
+                            @if (acc.IsInvalid) { <span class="st-bad"><i data-lucide="triangle-alert" aria-hidden="true"></i>Reconnect needed · @InvalidReason(acc)</span> }
+                            else if (acc.FailedCount > 0) { <span class="st-warn acct-head-st">@(acc.FailedCount == 1 ? "1 needs attention" : $"{acc.FailedCount} need attention")</span> }
+                            else if (dups.Count > 0) { <span class="st-warn acct-head-st">Check holidays</span> }
+                            else if (acc.LastError is not null) { <span class="st-warn acct-head-st" title="@acc.LastError">Sync delayed</span> }
+                            else { <span class="st-ok acct-head-st">All synced</span> }
+                        </div>
+                        @if (acc.IsInvalid)
+                        {
+                            <div class="xwarn"><i data-lucide="triangle-alert" aria-hidden="true"></i><span>Sync is paused. @acc.ProviderLabel events are removed from iPop until you reconnect.</span></div>
+                        }
+                        else if (dups.Count > 0)
+                        {
+                            @if (pickAccount == acc.Id)
+                            {
+                                <div class="cs-dup" role="group" aria-label="Choose a holiday calendar">
+                                    <div class="l"><i data-lucide="copy" aria-hidden="true"></i><div><b>Which holiday calendar do you want to keep?</b><span>The other one stops syncing. You can turn it on again later.</span></div></div>
+                                    <div class="cs-pick" role="radiogroup" aria-label="Holiday calendar to keep">
+                                        @foreach (var h in dups)
+                                        {
+                                            var hol = h;
+                                            <label class="@(pickChoice == hol.Id ? "on" : "")">
+                                                <input type="radio" name="keep-@acc.Id" checked="@(pickChoice == hol.Id)" @onchange="() => pickChoice = hol.Id" aria-label="@hol.Name" /><span class="rd" aria-hidden="true"></span>
+                                                <span class="cs-t"><b>@hol.Name</b><small>@HolidayLanguage(hol) · @ExternalCalendarText.EventCount(hol.Count)</small></span>
+                                            </label>
+                                        }
+                                    </div>
+                                    <div class="acts">
+                                        <button type="button" class="cal-btn primary" disabled="@(busy || pickChoice is null)" @onclick="() => KeepOneAsync(acc, dups)">Keep this one</button>
+                                        <button type="button" class="cal-btn ghost" disabled="@busy" @onclick="CancelKeepOne">Cancel</button>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="cs-dup" role="status">
+                                    <div class="l"><i data-lucide="copy" aria-hidden="true"></i><div><b>@(dups.Count == 2 ? "Two" : dups.Count.ToString()) holiday calendars are on</b><span>@HolidayNames(dups) show the same days, so each holiday can appear twice. Keep just one.</span></div></div>
+                                    <div class="acts">
+                                        <button type="button" class="cal-btn primary" disabled="@busy" @onclick="() => StartKeepOne(acc, dups)">Keep one</button>
+                                        <button type="button" class="cal-btn ghost" disabled="@busy" @onclick="() => KeepBothAsync(acc, dups)">Keep both</button>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        @foreach (var c in acc.Calendars)
+                        {
+                            var cal = c;
+                            var on = cal.Selected && !acc.IsInvalid;
+                            <div class="cs-cal @(!on ? "off" : "") @(on && cal.Failed ? "bad" : "")" style="--c:@ExternalCalendarText.DotColor(acc, cal)" @key="cal.Id">
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="cs-t"><b title="@cal.Name">@cal.Name</b><small>@Meta(acc, cal)<i class="sep"></i>@Status(acc, cal)</small></span>
+                                @if (on && cal.Failed)
+                                {
+                                    <button type="button" class="retry" disabled="@(busy || syncing == acc.Id)" aria-label="Try again: @cal.Name" @onclick="() => SyncNowAsync(acc)"><i data-lucide="rotate-cw"></i> Try again</button>
+                                }
+                                <button type="button" role="switch" aria-checked="@(cal.Selected ? "true" : "false")" aria-label="Sync @cal.Name" class="cs-switch sm @(cal.Selected ? "on" : "")" disabled="@(acc.IsInvalid || busy)" @onclick="() => ToggleCalendarAsync(acc, cal)"></button>
+                            </div>
+                        }
+                        @if (!acc.IsInvalid)
+                        {
+                            <div class="acct-foot">
+                                <span class="cs-t"><b>New events from this account are Private</b><small>Others see Busy. Turn off to follow your sharing settings.</small></span>
+                                <button type="button" role="switch" aria-checked="@(acc.DefaultPrivate ? "true" : "false")" aria-label="New events from @acc.ProviderLabel are Private" class="cs-switch @(acc.DefaultPrivate ? "on" : "")" disabled="@busy" @onclick="() => SetPrivateAsync(acc, !acc.DefaultPrivate)"></button>
+                            </div>
+                        }
+                        <div class="acct-foot">
+                            <span class="cs-t"><small>@(acc.IsInvalid ? "Sync is paused" : ExternalCalendarText.CheckedAgo(acc.LastSyncedAt, DateTime.UtcNow))</small></span>
+                            <div class="acct-acts">
+                                @if (acc.IsInvalid)
+                                {
+                                    <button type="button" class="cal-btn primary" disabled="@busy" @onclick="() => ReconnectAsync(acc)"><i data-lucide="rotate-cw"></i> Reconnect</button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="cal-btn" disabled="@(busy || syncing == acc.Id)" @onclick="() => SyncNowAsync(acc)"><i data-lucide="refresh-cw"></i> @(syncing == acc.Id ? "Syncing…" : "Sync now")</button>
+                                }
+                                <button type="button" class="cal-btn dangerghost" disabled="@busy" @onclick="() => DisconnectAsync(acc)">Disconnect</button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
     </section>
 }
