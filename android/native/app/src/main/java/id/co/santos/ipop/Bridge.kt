@@ -48,7 +48,7 @@ class Bridge(private val a: MainActivity) {
 
     @JavascriptInterface fun callStarted(name: String?) {
         if (!allowed()) return
-        a.runOnUiThread { OngoingCallService.start(a, name ?: ""); a.audio.begin() }
+        a.runOnUiThread { OngoingCallService.start(a, name ?: ""); a.audio.begin(); Notifier.stopRinging(a) }
         Updater.onCallStarted() // a mandatory update block steps aside for the call
     }
 

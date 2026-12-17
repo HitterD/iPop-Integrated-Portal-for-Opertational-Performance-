@@ -68,6 +68,7 @@ public partial class CallState : IAsyncDisposable
         _groupCalls.Clear();
         _meetingId = null;
         _groupMediaCallId = null;
+        _nativeCallId = null;
         await DisconnectAsync();
     }
 
@@ -425,7 +426,7 @@ public partial class CallState : IAsyncDisposable
             {
                 _webRtcActiveCallId = room.Id;
                 // Native Android app: "Sedang menelepon" notification with hang up / mute (no-op in browsers).
-                try { await _js.InvokeVoidAsync("ipopNative.callStarted", RemotePeer?.Name ?? room.Title ?? "iPop"); } catch (JSException) { }
+                await NativeCallStartedAsync(room, RemotePeer?.Name ?? room.Title ?? "iPop");
                 _selfRef ??= DotNetObjectReference.Create(this);
                 WebRtcState = "connecting";
                 Quality = null;
@@ -491,7 +492,7 @@ public partial class CallState : IAsyncDisposable
                 await _js.InvokeVoidAsync("ipopAudio.endCall");
             }
             catch (JSException) { }
-            try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
+            await NativeCallEndedAsync();
             LastEndReason = isCaller ? "Call continued on another device" : "Call answered on another device";
             StateChanged?.Invoke();
         }
@@ -621,7 +622,7 @@ public partial class CallState : IAsyncDisposable
             if (hadCall) await _js.InvokeVoidAsync("ipopAudio.playEndTone");
         }
         catch (JSException) { }
-        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
+        await NativeCallEndedAsync();
         StateChanged?.Invoke();
         if (hadCall) CallEnded?.Invoke();
         await PromoteWaitingAsync();
@@ -809,7 +810,7 @@ public partial class CallState : IAsyncDisposable
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
         }
         catch (JSException) { }
-        try { await _js.InvokeVoidAsync("ipopNative.callEnded"); } catch (JSException) { }
+        await NativeCallEndedAsync();
         StateChanged?.Invoke();
         CallEnded?.Invoke();
         await PromoteWaitingAsync();

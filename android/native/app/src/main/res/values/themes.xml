@@ -22,7 +22,7 @@
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <!-- android:windowLightNavigationBar is API 27: values-v27/themes.xml adds it. -->
     </style>
 
     <style name="Theme.IPop.Call" parent="android:Theme.Material.NoActionBar">

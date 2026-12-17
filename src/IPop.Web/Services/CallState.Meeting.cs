@@ -72,6 +72,7 @@ public partial class CallState
             _selfRef ??= DotNetObjectReference.Create(this);
             var ok = await _js.InvokeAsync<bool>("ipopGroupCall.join", join.LiveKitUrl, join.LiveKitToken, _selfRef);
             if (!ok) WebRtcState = "failed";
+            else if (Current is { } live && live.Id == join.MeetingId) await NativeCallStartedAsync(live, join.Title);   // Android: call mode
             StateChanged?.Invoke();
             return ok;
         }
@@ -91,6 +92,8 @@ public partial class CallState
     {
         var room = Current!;
         await LeaveGroupMediaAsync();
+        // Only if this meeting put the app in call mode (not after a failed join or a server disconnect already sent it).
+        if (_nativeCallId == room.Id) await NativeCallEndedAsync();
         _meetingId = null;
         Current = null;
         WebRtcState = null;
