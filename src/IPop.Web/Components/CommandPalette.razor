@@ -69,7 +69,7 @@
                         if (st is null) continue;
                         var rows = Rows(m, st);
                         if (st.Status == "ready" && rows.Count == 0 && !(m.Key == PeopleKey && flat.Count > 0)) continue;
-                        @if (m.Key == "people")
+                        @if (m.Key == PeopleKey)
                         {
                             <PeopleScroll Class="@(filter is null ? "ppl-bounded ppl-cp" : "ppl-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
                                           Loading="@(st.Status == "searching" || st.LoadingMore)" Ready="@(st.Status == "ready" && st.Page is not null)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
@@ -195,9 +195,10 @@
     private int TotalReady => states.Values.Where(s => s.Status == "ready" && s.Page is not null).Sum(s => s.Page!.Total);
     private IEnumerable<SearchModuleInfoDto> VisibleModules => filter is null ? modules : modules.Where(m => m.Key == filter);
     /// People are never cut to a preview: the whole list loads 20 at a time inside its own scroll box.
-    private List<SearchHitDto> Rows(SearchModuleInfoDto m, ModuleState st) => filter is null && m.Key != "people" ? st.Items.Take(PageSize).ToList() : st.Items;
+    private List<SearchHitDto> Rows(SearchModuleInfoDto m, ModuleState st) => filter is null && m.Key != PeopleKey ? st.Items.Take(PageSize).ToList() : st.Items;
     private int revealTick;
-    private const string PeopleKey = "people";
+    /// The real module key of People (SearchModules.Directory = "directory"); a literal here once never matched it.
+    private const string PeopleKey = IPop.Application.Search.SearchModules.Directory;
     private string ModuleLabel(string key) => modules.FirstOrDefault(m => m.Key == key)?.Label ?? key;
     private static string ChipTitle(ModuleState? st) => st?.Status switch
     {
