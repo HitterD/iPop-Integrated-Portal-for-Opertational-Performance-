@@ -422,7 +422,7 @@
                 <div class="mlx-rscroll" tabindex="-1">
                     @* Slim sticky header: fades in once the newest sender row has scrolled under the toolbar (js/mail-layout.js). *@
                     <button type="button" class="mlx-slim" data-mlx-act="totop" title="Back to top" tabindex="-1">
-                        <PersonAvatar Nik="@target.SenderNik" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
+                        <PersonAvatar Nik="@target.SenderId.ToString()" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
                         <span class="mlx-slim-t"><b>@SubjectText</b><span>@(IsMyMail(target) ? "You" : MailReceiptView.TitleCase(target.SenderName)) · @FormatTime(target.SentAt ?? target.ScheduledAt)</span></span>
                         <i data-lucide="chevron-up"></i>
                     </button>
@@ -518,7 +518,7 @@
                         <MeetingRsvpPanel
                             Meeting="@(new MeetingRsvpPanel.MeetingModel(meetingForDetail.Id, meetingForDetail.Title, meetingForDetail.StartAt, meetingForDetail.EndAt, meetingForDetail.Location, meetingForDetail.Link))"
                             CurrentResponse="@meetingForDetail.MyResponse"
-                            ShowSummary="@(meetingForDetail.OrganizerNik == Auth.Me?.Nik)"
+                            ShowSummary="@(meetingForDetail.OrganizerId == Auth.Me?.UserId)"
                             Attendees="@(meetingForDetail.Attendees.Select(a => new MeetingRsvpPanel.AttendeeModel(a.Name, a.RsvpStatus)).ToList())"
                             OnRespond="OnRsvpRespond" />
                     }
@@ -537,7 +537,7 @@
                         }
                         <MailThreadStack @ref="threadStackRef"
                                          Detail="detail"
-                                         MyNik="@Auth.Me?.Nik"
+                                         MyId="@Auth.Me?.UserId"
                                          FromEpop="@DetailFromEpop"
                                          CanReply="canReply"
                                          OnReply="ReplyMessage"
@@ -1061,11 +1061,8 @@
             if (toList.Count > 0)
             {
                 var rows = new List<MemberSearchRow>();
-                foreach (var nik in toList)
-                {
-                    var name = await ResolveNameFromNikAsync(nik);
-                    rows.Add(new MemberSearchRow(nik, name, null, null));
-                }
+                foreach (var key in toList)
+                    rows.Add(await ResolveRecipientAsync(key));
                 OpenComposer(initialTo: rows);
             }
             else
@@ -2174,11 +2171,11 @@
             try
             {
                 if (await MailSvc.GetReplyAllAsync(d.Id) is { } full)
-                    return MailAddressing.ForReplyAll(d, Auth.Me?.Nik, full);
+                    return MailAddressing.ForReplyAll(d, Auth.Me?.UserId, full);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { }
         }
-        return MailAddressing.ForReply(d, Auth.Me?.Nik, all);
+        return MailAddressing.ForReply(d, Auth.Me?.UserId, all);
     }
 
     private async Task ToggleMuteThread(Guid mailId)
@@ -2204,7 +2201,7 @@
     private void ForwardMessage(MailDetail d)
     {
         var subj = d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}";
-        var bodyQuote = MailForward.Body(d, Auth.Me?.Nik);
+        var bodyQuote = MailForward.Body(d, Auth.Me?.UserId);
         WithComposer(c => c.OpenForward(d, subj, bodyQuote));
     }
 
@@ -2216,15 +2213,16 @@
         if (threadStackRef is not null) await threadStackRef.ReloadAsync(expandLatest: true);
     }
 
-    private async Task<string> ResolveNameFromNikAsync(string nik)
+    /// A /mail?to= link carries a user id or (older links) a NIK: the row keeps the user id the server finds.
+    private async Task<MemberSearchRow> ResolveRecipientAsync(string key)
     {
         try
         {
-            var hit = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
-            if (hit is not null) return hit.Name;
+            var hit = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}");
+            if (hit is not null) return new MemberSearchRow(hit.Nik, hit.Name, null, hit.Department, hit.UserId, hit.Email, hit.Site);
         }
         catch { }
-        return nik;
+        return new MemberSearchRow(key, key, null, null);
     }
 
     /// Awaits the action: an async lambda never throws synchronously, so the old `return f()`
@@ -2280,7 +2278,7 @@
     /// The opened mail came from the EPop archive import: it carries the importer's label.
     private bool DetailFromEpop => detail is not null && serverLabels.Any(l => l.Name.Equals(MailEpop.Label, StringComparison.OrdinalIgnoreCase) && detail.LabelIds.Contains(l.Id));
 
-    private bool IsMyMail(MailDetail d) => string.Equals(d.SenderNik, Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase);
+    private bool IsMyMail(MailDetail d) => d.SenderId == Auth.Me?.UserId;
     /// Hidden recipient list: everyone but the sender sees "undisclosed recipients".
     private bool IsUndisclosed => detail is { HideRecipients: true } d && !IsMyMail(d);
 

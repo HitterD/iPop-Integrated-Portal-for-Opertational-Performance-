@@ -212,13 +212,13 @@ public class MailAuditFixTests
             DateTime.UtcNow, null, null, 0, false, true, "sent", null, null,
             [R("B", "to"), R("C", "cc")], [], []) { RecipientTotal = 120 };
 
-        var all = IPop.Web.Services.MailAddressing.ForReply(d, "ME", all: true);
+        var all = IPop.Web.Services.MailAddressing.ForReply(d, me, all: true);
         Assert.Single(all.To);
         Assert.Single(all.Cc);
         Assert.NotNull(all.Notice);
 
         // Everyone is listed: no warning.
-        var complete = IPop.Web.Services.MailAddressing.ForReply(d with { RecipientTotal = 2 }, "ME", all: true);
+        var complete = IPop.Web.Services.MailAddressing.ForReply(d with { RecipientTotal = 2 }, me, all: true);
         Assert.Null(complete.Notice);
     }
 

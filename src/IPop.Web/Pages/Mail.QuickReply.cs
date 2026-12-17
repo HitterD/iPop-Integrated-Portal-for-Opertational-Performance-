@@ -21,7 +21,7 @@ public partial class Mail
     private async Task<bool> SendQuickReply(MailReplyStart r)
     {
         var niks = r.Attachments.Select(a => a.Id).ToList();
-        var me = Auth.Me?.Nik;
+        var me = Auth.Me?.UserId;
         MailSendRequest req;
         if (r.Mode == MailReplyMode.Forward)
             req = MailAddressing.QuickForward(r.Target, r.Text, me, r.To ?? [], r.Cc ?? [], r.Bcc ?? [], niks, (r.ForwardFiles ?? r.Target.Attachments).Select(a => a.Id).ToList());
@@ -75,7 +75,7 @@ public partial class Mail
             var subj = r.Target.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? r.Target.Subject : $"Fwd: {r.Target.Subject}";
             return WithComposer(c =>
             {
-                c.OpenForward(r.Target, subj, typed + MailForward.Body(r.Target, Auth.Me?.Nik));
+                c.OpenForward(r.Target, subj, typed + MailForward.Body(r.Target, Auth.Me?.UserId));
                 if (r.To is { Count: > 0 }) c.SetToRows(r.To.ToList());
                 if (r.Cc is { Count: > 0 }) c.SetCcRows(r.Cc.ToList());
                 if (r.Attachments.Count > 0) c.AddAttachments(r.Attachments);

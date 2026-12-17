@@ -73,17 +73,19 @@ public static class MailLimits
 }
 
 public record RecipientGroupCount(string Field, string Kind, Guid Id, string Name, int Count);
-public record SkippedRecipient(string Nik, string Name);
+/// UserId is how the person is addressed; Nik is blank for a normal user (office rule: NIK is admin-only).
+public record SkippedRecipient(string Nik, string Name, Guid? UserId = null);
 public record RecipientPreview(int Total, int Individuals, int Duplicates, int Limit, bool NeedsConfirm,
     IReadOnlyList<RecipientGroupCount> Groups, IReadOnlyList<SkippedRecipient> Skipped, IReadOnlyList<string> Invalid);
 public record MailStats(int Sent, int Delivered, int Read, IReadOnlyList<SkippedRecipient> Skipped);
-public record MailReader(string Name, string Nik, DateTime? ReadAt);
+public record MailReader(string Name, string Nik, DateTime? ReadAt, Guid? UserId = null);
 
 public record MailGroupSummary(Guid Id, string Kind, string Name, int Count);
 public record ReplyAllInfo(IReadOnlyList<MailRecipient> People, IReadOnlyList<RecipientGroupCount> Groups);
 public record MailGroupList(IReadOnlyList<MailGroupSummary> Shared, IReadOnlyList<MailGroupSummary> Personal);
 public record MailGroupMember(string Nik, string Name, string? Department, string? Site, bool IsActive, Guid? UserId = null);
 public record MailGroupDetail(Guid Id, string Kind, string Name, int Count, IReadOnlyList<MailGroupMember> Members);
+/// Niks holds the members' user ids (Guid strings); the server also takes NIKs from older clients.
 public record SaveMailGroup(string? Name, IReadOnlyList<string>? Niks);
 
 public record MailSendRequest(

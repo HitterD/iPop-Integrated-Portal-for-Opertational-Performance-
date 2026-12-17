@@ -43,7 +43,7 @@ else
     }
     else
     {
-        @foreach (var line in MailRecipientLine.Lines(Detail, MyNik))
+        @foreach (var line in MailRecipientLine.Lines(Detail, MyId))
         {
             var shown = Shown(line);
             var more = line.MoreAfter(shown);
@@ -81,7 +81,7 @@ else
     private static string N(int n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
     [Parameter, EditorRequired] public MailDetail Detail { get; set; } = default!;
     /// The reader's NIK: only compared, never displayed.
-    [Parameter] public string? MyNik { get; set; }
+    [Parameter] public Guid? MyId { get; set; }
     /// Set: render only a "+N" button (the compact header's count) that opens the recipients panel.
     [Parameter] public int? MoreCount { get; set; }
 
@@ -108,13 +108,13 @@ else
     private MailReceipts? rc;
     private Guid shownFor;
 
-    private bool IsSender => Eq(Detail.SenderNik, MyNik);
+    private bool IsSender => Detail.SenderId == MyId;
     private bool Undisclosed => Detail.HideRecipients && !IsSender;
     /// A recipient of mass mail sees the chip and the total; there are no names to list.
     private bool MassForMe => !IsSender && Detail.IsMass && Detail.RecipientTotal > MailLimits.ConfirmAbove;
 
     private static bool Eq(string? a, string? b) => a is not null && b is not null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
-    private bool IsMe(MailRecipient r) => Eq(r.Nik, MyNik);
+    private bool IsMe(MailRecipient r) => r.UserId == MyId;
     private IEnumerable<MailRecipient> TypedOf(string field) => Detail.Recipients.Where(r => r.RecipientType == field);
 
     /// Whole items shown per line, as measured by js/mail-fit.js; until then the line's default (you, names, 2 chips).

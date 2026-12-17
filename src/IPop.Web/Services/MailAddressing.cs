@@ -12,10 +12,10 @@ public static class MailAddressing
 
     /// Reply all with the complete list from /reply-all: every typed To/Cc person (the detail only
     /// carries 50) and the groups as chips, so the reply reaches what the original reached.
-    public static ReplyPlan ForReplyAll(MailDetail d, string? myNik, ReplyAllInfo full)
+    public static ReplyPlan ForReplyAll(MailDetail d, Guid? myId, ReplyAllInfo full)
     {
         var expanded = d with { Recipients = d.Recipients.Where(r => r.RecipientType == "from").Concat(full.People).ToList() };
-        var basePlan = ForReply(expanded with { RecipientTotal = full.People.Count, RecipientGroups = [] }, myNik, all: true);
+        var basePlan = ForReply(expanded with { RecipientTotal = full.People.Count, RecipientGroups = [] }, myId, all: true);
         List<MailGroupSummary> Groups(string field) => full.Groups.Where(g => g.Field == field)
             .Select(g => new MailGroupSummary(g.Id, g.Kind, g.Name, g.Count)).ToList();
         var toGroups = Groups("to");
@@ -23,7 +23,7 @@ public static class MailAddressing
         // My own mail sent only as Cc (or only to Cc groups): those become the To line.
         if (basePlan.To.Count == 0 && toGroups.Count == 0) { toGroups = ccGroups; ccGroups = []; }
         // "No other recipients" is wrong when groups fill the To line; other notices (an inactive sender) stay.
-        var notice = basePlan.To.Count == 0 && toGroups.Count > 0 && IsMe(d.SenderNik, myNik) ? null : basePlan.Notice;
+        var notice = basePlan.To.Count == 0 && toGroups.Count > 0 && d.SenderId == myId ? null : basePlan.Notice;
         return new ReplyPlan(basePlan.To, basePlan.Cc, notice) { ToGroups = toGroups, CcGroups = ccGroups };
     }
 
@@ -36,31 +36,30 @@ public static class MailAddressing
     public static string ReplySubject(string subject)
         => subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) ? subject : $"Re: {subject}";
 
-    private static bool IsMe(string nik, string? myNik) => nik.Equals(myNik ?? "", StringComparison.OrdinalIgnoreCase);
-
     /// Like Outlook: replying to a mail I sent answers the people I sent it to, never myself.
     /// A sender without an active account (left, EPop archive) can't receive mail: To stays empty
     /// and Notice says why, using their name only.
-    public static ReplyPlan ForReply(MailDetail d, string? myNik, bool all)
+    public static ReplyPlan ForReply(MailDetail d, Guid? myId, bool all)
     {
-        var me = myNik ?? "";
-        bool IsMe(string nik) => nik.Equals(me, StringComparison.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { me };
-        MemberSearchRow Row(string nik, string name, Guid? id) => new(nik, name, null, null, id);
-        IEnumerable<MailRecipient> Of(string type) => d.Recipients.Where(r => r.RecipientType == type && !IsMe(r.Nik));
+        bool IsMe(Guid id) => id == myId;
+        var seen = new HashSet<Guid>();
+        if (myId is { } mine) seen.Add(mine);
+        // The row carries the user id (what Mail sends) and the NIK only while the server still sends it.
+        MemberSearchRow Row(Guid id, string nik, string name) => new(nik, name, null, null, id);
+        IEnumerable<MailRecipient> Of(string type) => d.Recipients.Where(r => r.RecipientType == type && !IsMe(r.UserId));
 
         var to = new List<MemberSearchRow>();
         var cc = new List<MemberSearchRow>();
         string? notice = null;
 
-        if (IsMe(d.SenderNik))
+        if (IsMe(d.SenderId))
         {
             var toPeople = Of("to").ToList();
             // Sent only as Cc: those are the people the mail went to.
             var primary = toPeople.Count > 0 ? toPeople : Of("cc").ToList();
-            foreach (var r in primary) if (seen.Add(r.Nik)) to.Add(Row(r.Nik, r.Name, r.UserId));
+            foreach (var r in primary) if (seen.Add(r.UserId)) to.Add(Row(r.UserId, r.Nik, r.Name));
             if (all && toPeople.Count > 0)
-                foreach (var r in Of("cc")) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name, r.UserId));
+                foreach (var r in Of("cc")) if (seen.Add(r.UserId)) cc.Add(Row(r.UserId, r.Nik, r.Name));
             // The detail lists at most 50 people and summarises group members by their group, so a
             // reply-all of a big or group mail can't reach everyone: say so instead of silently dropping them.
             var missing = d.RecipientGroups.Count > 0 || d.RecipientTotal > d.Recipients.Count(r => r.RecipientType != "from");
@@ -71,30 +70,30 @@ public static class MailAddressing
             return new ReplyPlan(to, cc, to.Count == 0 ? "This mail has no other recipients to reply to." : null);
         }
 
-        if (d.SenderIsActive && seen.Add(d.SenderNik)) to.Add(Row(d.SenderNik, d.SenderName, d.SenderId));
+        if (d.SenderIsActive && seen.Add(d.SenderId)) to.Add(Row(d.SenderId, d.SenderNik, d.SenderName));
         else if (!d.SenderIsActive)
         {
-            seen.Add(d.SenderNik);
+            seen.Add(d.SenderId);
             notice = $"{d.SenderName} doesn't have an active iPop account, so a reply can't reach them. Add who should get it.";
         }
         // Reply all: the sender is the To; everyone else on the mail is Cc (my own address is already left out).
         if (all && d.CanReplyAll)
         {
-            foreach (var r in Of("to").Concat(Of("cc"))) if (seen.Add(r.Nik)) cc.Add(Row(r.Nik, r.Name, r.UserId));
+            foreach (var r in Of("to").Concat(Of("cc"))) if (seen.Add(r.UserId)) cc.Add(Row(r.UserId, r.Nik, r.Name));
         }
         return new ReplyPlan(to, cc, notice);
     }
 
     /// Quick reply to exactly this message (not necessarily the one opened from the list).
     /// all: Reply all — everyone but me, Cc kept, never the Bcc; mass mail falls back to the sender.
-    public static MailSendRequest QuickReply(MailDetail d, string text, string? myNik, bool all = false, IReadOnlyList<Guid>? attachmentIds = null)
+    public static MailSendRequest QuickReply(MailDetail d, string text, Guid? myId, bool all = false, IReadOnlyList<Guid>? attachmentIds = null)
     {
-        var plan = ForReply(d, myNik, all);
+        var plan = ForReply(d, myId, all);
         return new MailSendRequest(
             Subject: ReplySubject(d.Subject),
             Body: $"{(string.IsNullOrWhiteSpace(text) ? "<p><br/></p>" : TypedHtml(text))}{QuoteOf(d)}",
-            To: plan.To.Select(r => r.Nik).ToList(),
-            Cc: plan.Cc.Select(r => r.Nik).ToList(),
+            To: plan.To.Select(r => r.Key).ToList(),
+            Cc: plan.Cc.Select(r => r.Key).ToList(),
             Bcc: [],
             AttachmentIds: attachmentIds is { Count: > 0 } ? attachmentIds : null,
             InReplyToId: d.Id,
@@ -106,18 +105,18 @@ public static class MailAddressing
         IReadOnlyList<MemberSearchRow> bcc, IReadOnlyList<Guid>? attachmentIds)
         => QuickReply(d, text, null, false, attachmentIds) with
         {
-            To = to.Select(r => r.Nik).ToList(), Cc = cc.Select(r => r.Nik).ToList(), Bcc = bcc.Select(r => r.Nik).ToList(),
+            To = to.Select(r => r.Key).ToList(), Cc = cc.Select(r => r.Key).ToList(), Bcc = bcc.Select(r => r.Key).ToList(),
         };
 
     /// Forward from the inline composer: the typed text above the "Forwarded message" block; the original files go along.
-    public static MailSendRequest QuickForward(MailDetail d, string text, string? myNik, IReadOnlyList<MemberSearchRow> to,
+    public static MailSendRequest QuickForward(MailDetail d, string text, Guid? myId, IReadOnlyList<MemberSearchRow> to,
         IReadOnlyList<MemberSearchRow> cc, IReadOnlyList<MemberSearchRow> bcc, IReadOnlyList<Guid>? attachmentIds, IReadOnlyList<Guid> forwardIds)
     {
         var typed = string.IsNullOrWhiteSpace(text) ? "" : TypedHtml(text);
         return new MailSendRequest(
             Subject: d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}",
-            Body: typed + MailForward.Body(d, myNik),
-            To: to.Select(r => r.Nik).ToList(), Cc: cc.Select(r => r.Nik).ToList(), Bcc: bcc.Select(r => r.Nik).ToList(),
+            Body: typed + MailForward.Body(d, myId),
+            To: to.Select(r => r.Key).ToList(), Cc: cc.Select(r => r.Key).ToList(), Bcc: bcc.Select(r => r.Key).ToList(),
             AttachmentIds: attachmentIds is { Count: > 0 } ? attachmentIds : null,
             ForwardAttachmentIds: forwardIds);
     }
@@ -127,24 +126,24 @@ public static class MailAddressing
         => $"<p>{System.Net.WebUtility.HtmlEncode(text.Trim()).Replace("\r\n", "\n").Replace("\n", "<br/>")}</p>";
 
     /// Reply all only when it is allowed and would reach someone Reply doesn't.
-    public static bool ReplyAllReachesMore(MailDetail d, string? myNik)
+    public static bool ReplyAllReachesMore(MailDetail d, Guid? myId)
     {
         if (!d.CanReplyAll) return false;
         // A group (or more than the 50 people the detail lists) is not in Recipients, but Reply all reaches it.
         if (d.RecipientGroups.Count > 0 || d.RecipientTotal > d.Recipients.Count(r => r.RecipientType != "from")) return true;
-        var one = ForReply(d, myNik, all: false);
-        var all = ForReply(d, myNik, all: true);
+        var one = ForReply(d, myId, all: false);
+        var all = ForReply(d, myId, all: true);
         return all.To.Count + all.Cc.Count > one.To.Count + one.Cc.Count;
     }
 
     /// Who a reply goes to: "Jason Kristanto" or "Jason Kristanto, Kevin Austin Widjaja · Cc Alphin Santoso +3".
-    public static string ReplyToLabel(MailDetail d, string? myNik, bool all)
+    public static string ReplyToLabel(MailDetail d, Guid? myId, bool all)
     {
-        var plan = ForReply(d, myNik, all);
+        var plan = ForReply(d, myId, all);
         static string Names(List<MemberSearchRow> rows, int max)
             => string.Join(", ", rows.Take(max).Select(r => MailReceiptView.TitleCase(r.Name))) + (rows.Count > max ? $" +{rows.Count - max}" : "");
         if (plan.To.Count == 0)
-            return d.SenderNik.Equals(myNik ?? "", StringComparison.OrdinalIgnoreCase) ? "no one yet (no other recipients)" : MailReceiptView.TitleCase(d.SenderName);
+            return d.SenderId == myId ? "no one yet (no other recipients)" : MailReceiptView.TitleCase(d.SenderName);
         var to = Names(plan.To, 2);
         return plan.Cc.Count == 0 ? to : $"{to} · Cc {Names(plan.Cc, 1)}";
     }

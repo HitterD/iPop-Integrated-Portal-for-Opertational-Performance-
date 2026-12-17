@@ -20,9 +20,9 @@ public sealed class MailThreadSelectedTests
     private static readonly DateTime T0 = new(2026, 12, 16, 4, 10, 0, DateTimeKind.Utc);
 
     private static MailDetail Mail(string nik, string name, int minute, Guid? root = null, string folder = "inbox") => new(
-        Guid.NewGuid(), Guid.NewGuid(), name, nik, "Re: access server ubuntu", $"<p>from {name} at {minute}</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(nik), name, nik, "Re: access server ubuntu", $"<p>from {name} at {minute}</p>", true, null,
         T0.AddMinutes(minute), null, root, 0, false, false, folder, null, null,
-        [new WebMail.MailRecipient(Guid.NewGuid(), "Me", Me, "me@x.co", "to")], [], []);
+        [new WebMail.MailRecipient(MailIds.Of(Me), "Me", Me, "me@x.co", "to")], [], []);
 
     private static MailSummary Sum(MailDetail d) => new(d.Id, d.SenderId, d.SenderName, d.SenderNik, d.Subject, "snip", d.SentAt,
         d.IsRead, false, false, d.ThreadCount, d.ThreadRootId is null, d.ThreadRootId);
@@ -86,7 +86,7 @@ public sealed class MailThreadSelectedTests
     public void Opening_the_older_unread_message_shows_it_on_top_and_open_without_the_newer_reply()
     {
         using var t = Build();
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
 
         Assert.Equal([t.Hasby.Id.ToString(), t.Root.Id.ToString()], Ids(cut));
@@ -104,7 +104,7 @@ public sealed class MailThreadSelectedTests
     public void The_newer_reply_is_never_fetched_marked_read_or_given_a_read_receipt()
     {
         using var t = Build();
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
         cut.Render();
 
@@ -118,7 +118,7 @@ public sealed class MailThreadSelectedTests
     public void Opening_the_newer_message_shows_the_whole_thread_as_usual()
     {
         using var t = Build();
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         Assert.Equal([t.Victor.Id.ToString(), t.Hasby.Id.ToString(), t.Root.Id.ToString()], Ids(cut));
         Assert.Equal("Earlier · 2 messages", cut.Find(".thr-earlier").TextContent.Trim());
@@ -129,7 +129,7 @@ public sealed class MailThreadSelectedTests
     public void Opening_the_thread_root_shows_only_the_root_with_no_earlier_divider()
     {
         using var t = Build();
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Root).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Root).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".thr-msg.newest.open .mrd-body")));
         Assert.Equal([t.Root.Id.ToString()], Ids(cut));
         Assert.Empty(cut.FindAll(".thr-earlier"));
@@ -141,14 +141,14 @@ public sealed class MailThreadSelectedTests
     public void Picking_another_message_of_the_same_thread_moves_the_top_to_that_message()
     {
         using var t = Build();
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
 
-        cut.Render(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyNik, Me));
+        cut.Render(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
         Assert.Equal(t.Victor.Id.ToString(), Ids(cut)[0]);
 
-        cut.Render(p => p.Add(c => c.Detail, t.Root).Add(c => c.MyNik, Me));
+        cut.Render(p => p.Add(c => c.Detail, t.Root).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".thr-msg")));
         Assert.Equal(t.Root.Id.ToString(), Ids(cut)[0]);
     }
@@ -161,7 +161,7 @@ public sealed class MailThreadSelectedTests
         // I answer Hasby's message at 12:00 while Victor's 11:54 reply (unread) exists: Hasby, then my reply on top.
         var mine = Mail(Me, "Me", 50);
         using var t = Build((root, hasby, _) => [mine with { ThreadRootId = root.Id, InReplyToId = hasby.Id, Folder = "sent" }]);
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me));
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
 
         await cut.InvokeAsync(() => cut.Instance.ReloadAsync(expandLatest: true));
@@ -177,7 +177,7 @@ public sealed class MailThreadSelectedTests
     {
         using var t = Build();
         MailReplyStart? sent = null;
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me)
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
         Assert.Equal(t.Hasby.Id, cut.Instance.Newest.Id);   // what the toolbar and header act on
@@ -193,7 +193,7 @@ public sealed class MailThreadSelectedTests
     {
         using var t = Build();
         MailReplyStart? sent = null;
-        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyNik, Me)
+        var cut = t.Ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, t.Victor).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
 
@@ -202,7 +202,7 @@ public sealed class MailThreadSelectedTests
         cut.Find("textarea#mail-quick-reply-text").Input("draft text");
 
         // The reader picks Hasby's message in the list: same conversation, so the text stays, the target follows the pick.
-        cut.Render(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyNik, Me)
+        cut.Render(p => p.Add(c => c.Detail, t.Hasby).Add(c => c.MyId, MailIds.Of(Me))
             .Add(c => c.QuickSend, s => { sent = s; return Task.FromResult(true); }));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".thr-msg").Count));
         Assert.Equal("draft text", cut.Find("textarea#mail-quick-reply-text").GetAttribute("value") ?? cut.Find("textarea#mail-quick-reply-text").TextContent);
@@ -248,11 +248,11 @@ public sealed class MailThreadSelectedTests
         var mine = S(Me, 4); var c = S("C", 3); var b = S("B", 2); var a = S("A", 1);
         var thread = new[] { mine, c, b, a };
 
-        var (plain, hiddenPlain) = MailThreadWindow.From(thread, b.Id, keepMine: false, Me);
+        var (plain, hiddenPlain) = MailThreadWindow.From(thread, b.Id, keepMine: false, MailIds.Of(Me));
         Assert.Equal([b, a], plain);
         Assert.Equal(2, hiddenPlain);
 
-        var (after, hiddenAfter) = MailThreadWindow.From(thread, b.Id, keepMine: true, Me);
+        var (after, hiddenAfter) = MailThreadWindow.From(thread, b.Id, keepMine: true, MailIds.Of(Me));
         Assert.Equal([mine, b, a], after);
         Assert.Equal(1, hiddenAfter);
     }

@@ -788,8 +788,12 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             .ToList();
         if (typed.Count == 0) return [];
         var users = await ResolveUsersAsync(db, typed.Select(t => t.n), activeOnly: false, ct);
+        // One row per person: the same colleague typed as an id and as a NIK (or in To and Cc) is still one row, as Send does.
         return typed.Where(t => users.ContainsKey(t.n.Trim()))
-            .Select(t => new MailRecipient { MailId = mailId, UserId = users[t.n.Trim()].Id, User = users[t.n.Trim()], RecipientType = t.Item2, Folder = "draft" })
+            .Select(t => (User: users[t.n.Trim()], Type: t.Item2))
+            .GroupBy(t => t.User.Id)
+            .Select(g => (g.First().User, Type: g.Select(x => x.Type).OrderBy(TypeRank).First()))
+            .Select(t => new MailRecipient { MailId = mailId, UserId = t.User.Id, User = t.User, RecipientType = t.Type, Folder = "draft" })
             .ToList();
     }
 

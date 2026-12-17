@@ -17,10 +17,10 @@ public class MailSeenClientTests
 {
     private const string Me = "ME01";
 
-    private static WebMail.MailRecipient R(string nik, string type) => new(Guid.NewGuid(), nik, nik, $"{nik}@x.co", type);
+    private static WebMail.MailRecipient R(string nik, string type) => new(MailIds.Of(nik), nik, nik, $"{nik}@x.co", type);
 
     private static MailDetail Mail(string senderNik, string folder = "inbox", params WebMail.MailRecipient[] recipients) => new(
-        Guid.NewGuid(), Guid.NewGuid(), senderNik, senderNik, "Budget", "<p>body</p>", true, null,
+        Guid.NewGuid(), MailIds.Of(senderNik), senderNik, senderNik, "Budget", "<p>body</p>", true, null,
         DateTime.UtcNow, null, null, 0, false, false, folder, null, null,
         recipients, [], []);
 
@@ -69,7 +69,7 @@ public class MailSeenClientTests
     [InlineData("S1", "draft", false)]
     [InlineData("S1", "scheduled", false)]
     public void Tracks_only_someone_elses_delivered_mail(string sender, string folder, bool expected)
-        => Assert.Equal(expected, MailSeen.Applies(Mail(sender, folder), Me));
+        => Assert.Equal(expected, MailSeen.Applies(Mail(sender, folder), MailIds.Of(Me)));
 
     [Fact]
     public void Thread_marks_only_open_loaded_bodies_from_others()
@@ -86,7 +86,7 @@ public class MailSeenClientTests
                 : null;
         });
         using var _ctx = ctx;
-        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, reply).Add(c => c.MyNik, Me));
+        var cut = ctx.Render<MailThreadStack>(p => p.Add(c => c.Detail, reply).Add(c => c.MyId, MailIds.Of(Me)));
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".thr-msg").Count));
 
         // Only the opened reply is expanded: one marker, its id.

@@ -9,14 +9,14 @@ namespace IPop.Web.Services;
 /// employee id; a hidden recipient list stays "undisclosed recipients" for everyone but the sender.
 public static class MailForward
 {
-    public static string Body(MailDetail d, string? myNik)
+    public static string Body(MailDetail d, Guid? myId)
     {
         var sb = new StringBuilder("<p><br/></p>");
         sb.Append("<div class=\"mail-fwd-head\">---------- Forwarded message ----------<br/>");
         Row(sb, "From", From(d));
         Row(sb, "Date", (d.SentAt ?? d.ScheduledAt)?.ToLocalTime().ToString("ddd, dd MMM yyyy 'at' HH:mm", CultureInfo.InvariantCulture) ?? "—");
         Row(sb, "Subject", d.Subject);
-        if (d.HideRecipients && !d.SenderNik.Equals(myNik, StringComparison.OrdinalIgnoreCase))
+        if (d.HideRecipients && d.SenderId != myId)
             Row(sb, "To", "undisclosed recipients");
         else
         {

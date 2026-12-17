@@ -26,9 +26,9 @@ public partial class MailQuickReply
     {
         var plan = mode == MailReplyMode.Forward
             ? new MailAddressing.ReplyPlan([], [], null)
-            : MailAddressing.ForReply(Target, MyNik, mode == MailReplyMode.ReplyAll);
-        toRows = plan.To.Where(r => !removed.Contains(r.Nik)).Concat(added["To"]).ToList();
-        ccRows = plan.Cc.Where(r => !removed.Contains(r.Nik)).Concat(added["Cc"]).ToList();
+            : MailAddressing.ForReply(Target, MyId, mode == MailReplyMode.ReplyAll);
+        toRows = plan.To.Where(r => !removed.Contains(r.Key)).Concat(added["To"]).ToList();
+        ccRows = plan.Cc.Where(r => !removed.Contains(r.Key)).Concat(added["Cc"]).ToList();
         bccRows = added["Bcc"].ToList();
         if (ccRows.Count > 0) showCc = true;
         if (plan.Notice is { } notice && mode != MailReplyMode.Forward && toRows.Count == 0) Toasts.Show(notice, ToastKind.Warning);
@@ -39,9 +39,9 @@ public partial class MailQuickReply
     private void AddRecipient(string row, MemberSearchRow? r)
     {
         if (r is null) return;
-        var already = new[] { ("To", toRows), ("Cc", ccRows), ("Bcc", bccRows) }.FirstOrDefault(x => x.Item2.Any(p => p.Nik.Equals(r.Nik, StringComparison.OrdinalIgnoreCase)));
+        var already = new[] { ("To", toRows), ("Cc", ccRows), ("Bcc", bccRows) }.FirstOrDefault(x => x.Item2.Any(p => p.Is(r)));
         if (already.Item2 is not null) { Flash($"Already in {already.Item1}"); return; }
-        removed.Remove(r.Nik);
+        removed.Remove(r.Key);
         added[row].Add(r);
         RowsFor(row).Add(r);
         StateHasChanged();
@@ -50,7 +50,7 @@ public partial class MailQuickReply
     private void RemoveRecipient(string row, MemberSearchRow r)
     {
         RowsFor(row).Remove(r);
-        if (added[row].RemoveAll(x => x.Nik.Equals(r.Nik, StringComparison.OrdinalIgnoreCase)) == 0) removed.Add(r.Nik);
+        if (added[row].RemoveAll(x => x.Is(r)) == 0) removed.Add(r.Key);
         StateHasChanged();
     }
 }

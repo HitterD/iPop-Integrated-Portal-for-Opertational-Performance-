@@ -24,9 +24,9 @@ public static class MailRecipientLine
 
     private static bool Eq(string? a, string? b) => a is not null && b is not null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
 
-    public static List<Line> Lines(MailDetail d, string? myNik)
+    public static List<Line> Lines(MailDetail d, Guid? myId)
     {
-        var isSender = Eq(d.SenderNik, myNik);
+        var isSender = d.SenderId == myId;
         var lines = new List<Line>();
         var listed = d.Recipients.Count(r => r.RecipientType is "to" or "cc" or "bcc");
         var inGroups = d.RecipientGroups.Where(g => g.Field != "bcc" || isSender).Sum(g => g.Count);
@@ -34,8 +34,8 @@ public static class MailRecipientLine
         foreach (var (field, label) in new[] { ("to", "To"), ("cc", "Cc"), ("bcc", "Bcc") })
         {
             if (field == "bcc" && !isSender) continue;
-            var names = d.Recipients.Where(r => r.RecipientType == field).OrderByDescending(r => Eq(r.Nik, myNik))
-                .Select(r => Eq(r.Nik, myNik) ? new Item("you", "you", 1, false) : new Item(GroupTitle(r.Name), r.Name, 1, false)).ToList();
+            var names = d.Recipients.Where(r => r.RecipientType == field).OrderByDescending(r => r.UserId == myId)
+                .Select(r => r.UserId == myId ? new Item("you", "you", 1, false) : new Item(GroupTitle(r.Name), r.Name, 1, false)).ToList();
             var groups = d.RecipientGroups.Where(g => g.Field == field)
                 .Select(g => new Item(GroupTitle(g.Name), $"{g.Name}: {g.Count.ToString("N0", CultureInfo.InvariantCulture)} people", g.Count, true)).ToList();
             var extra = field == "to" ? unlisted : 0;
@@ -50,10 +50,10 @@ public static class MailRecipientLine
     }
 
     /// The open thread item's "to …" line: the first two items, then a count that never sits inside the ellipsis.
-    public static Short ThreadTo(MailDetail d, string? myNik)
+    public static Short ThreadTo(MailDetail d, Guid? myId)
     {
-        if (d.HideRecipients && !Eq(d.SenderNik, myNik)) return new("undisclosed recipients", 0, "undisclosed recipients", 0);
-        var lines = Lines(d, myNik).Where(l => l.Field != "bcc").ToList();
+        if (d.HideRecipients && d.SenderId != myId) return new("undisclosed recipients", 0, "undisclosed recipients", 0);
+        var lines = Lines(d, myId).Where(l => l.Field != "bcc").ToList();
         var items = lines.SelectMany(l => l.Items).ToList();
         if (items.Count == 0)
         {
@@ -74,11 +74,11 @@ public static class MailRecipientLine
 
     /// The reading pane's one-line recipients: To with two items, Cc with one, each followed by a count of the rest.
     /// Bcc is left to the Details table (sender only). Hidden lists read "undisclosed recipients".
-    public static List<Part> Compact(MailDetail d, string? myNik)
+    public static List<Part> Compact(MailDetail d, Guid? myId)
     {
-        if (d.HideRecipients && !Eq(d.SenderNik, myNik)) return [new("To", "undisclosed recipients", 0)];
+        if (d.HideRecipients && d.SenderId != myId) return [new("To", "undisclosed recipients", 0)];
         var parts = new List<Part>();
-        foreach (var line in Lines(d, myNik).Where(l => l.Field != "bcc"))
+        foreach (var line in Lines(d, myId).Where(l => l.Field != "bcc"))
         {
             var n = Math.Min(line.Items.Count, line.Field == "to" ? CompactTo : CompactCc);
             var names = string.Join(", ", line.Items.Take(n).Select(i => i.Text));
@@ -93,7 +93,7 @@ public static class MailRecipientLine
     /// The sender's address for the hover hint, or null when unknown or when it would show the employee id.
     public static string? SenderEmail(MailDetail d)
     {
-        var from = d.Recipients.FirstOrDefault(r => r.RecipientType == "from" && Eq(r.Nik, d.SenderNik));
+        var from = d.Recipients.FirstOrDefault(r => r.RecipientType == "from" && r.UserId == d.SenderId);
         var email = from?.Email?.Trim();
         if (string.IsNullOrEmpty(email) || !email.Contains('@')) return null;
         var local = email[..email.IndexOf('@')];
