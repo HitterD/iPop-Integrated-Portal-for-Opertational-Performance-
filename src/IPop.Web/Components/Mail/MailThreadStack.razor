@@ -44,7 +44,7 @@
             {
                 <div class="thr-sndr thr-head @(isNewest ? "" : "thr-fold")" role="@(isNewest ? null : "button")" tabindex="@(isNewest ? null : "0")"
                      title="@(isNewest ? null : "Collapse")" @onclick="() => HeadClick(m.Id, isNewest)" @onkeydown="e => OnHeadKey(e, m.Id, isNewest)">
-                    <PersonAvatar Nik="@m.SenderId.ToString()" Name="@Title(m.SenderName)" Size="32" Class="thr-av" Viewable="true" />
+                    <PersonAvatar UserId="@m.SenderId" Name="@Title(m.SenderName)" Size="32" Class="thr-av" Viewable="true" />
                     <div class="thr-who">
                         <div class="thr-nl">
                             <span class="thr-name" tabindex="0">@(IsMe(m.SenderId) ? "You" : Title(m.SenderName))</span>
@@ -117,7 +117,7 @@
             {
                 <div class="thr-head thr-row" role="button" tabindex="0" title="Show this message"
                      @onclick="() => Toggle(m.Id)" @onkeydown="e => OnHeadKey(e, m.Id, false)">
-                    <PersonAvatar Nik="@m.SenderId.ToString()" Name="@Title(m.SenderName)" Size="26" Class="thr-av" Decorative="true" />
+                    <PersonAvatar UserId="@m.SenderId" Name="@Title(m.SenderName)" Size="26" Class="thr-av" Decorative="true" />
                     <span class="thr-who"><span class="thr-name">@(IsMe(m.SenderId) ? "You" : Title(m.SenderName))</span><span class="thr-snip">@m.Snippet</span></span>
                     <span class="thr-when">
                         @if (ShowsReceipts(m)) { <MailReceiptTick MailId="m.Id" /> }

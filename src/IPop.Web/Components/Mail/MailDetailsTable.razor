@@ -84,7 +84,7 @@
     {
         var shown = me ? "you" : MailReceiptView.TitleCase(name);
         <span class="mdt-pill @(me ? "you" : "")" title="@(me ? null : shown)">
-            <PersonAvatar Nik="@id.ToString()" Name="@MailReceiptView.TitleCase(name)" Size="16" Decorative="true" />
+            <PersonAvatar UserId="@id" Name="@MailReceiptView.TitleCase(name)" Size="16" Decorative="true" />
             <span>@shown</span>
         </span>
     };

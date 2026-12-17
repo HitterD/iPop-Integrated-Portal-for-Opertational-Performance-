@@ -99,7 +99,7 @@
                 @foreach (var r in rows)
                 {
                     <span class="mqr-pc @(fresh.Contains(r.Key) ? "new" : "")">
-                        <PersonAvatar Nik="@r.Key" Name="@r.Name" Size="20" Decorative="true" />
+                        <PersonAvatar UserId="@r.UserId" Nik="@r.Nik" Name="@r.Name" Size="20" Decorative="true" />
                         <span>@MailReceiptView.TitleCase(r.Name)</span>
                         <button type="button" title="Remove" aria-label="@($"Remove {r.Name}")" @onclick="() => RemoveRecipient(label, r)"><i data-lucide="x"></i></button>
                     </span>

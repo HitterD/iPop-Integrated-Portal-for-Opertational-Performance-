@@ -261,7 +261,7 @@ else
                     @foreach (var p in shownPeople)
                     {
                         <div class="mrh-pr">
-                            <PersonAvatar Nik="@p.Key" Name="@p.Name" Photo="@p.Photo" Size="26" Decorative="true" />
+                            <PersonAvatar UserId="@MailReceiptView.UserId(p.Key)" Name="@p.Name" Photo="@p.Photo" Size="26" Decorative="true" />
                             <b>@(p.Me ? "You" : p.Name)</b>
                             <span class="mrh-tg">@(p.Field switch { "cc" => "Cc", "bcc" => "Bcc", _ => "To" })</span>
                         </div>

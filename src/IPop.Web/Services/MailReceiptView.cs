@@ -82,6 +82,9 @@ public static class MailReceiptView
         return new ListView(people, groups);
     }
 
+    /// The receipts' opaque person key is the user id ("N" format): the avatar looks the photo up by it.
+    public static Guid? UserId(string? key) => Guid.TryParse(key, out var id) ? id : null;
+
     public static string DisplayName(MailReceiptPerson p) => p.IsMe ? $"{TitleCase(p.Name)} (you)" : TitleCase(p.Name);
 
     public static string Place(MailReceiptPerson p)

@@ -422,7 +422,7 @@
                 <div class="mlx-rscroll" tabindex="-1">
                     @* Slim sticky header: fades in once the newest sender row has scrolled under the toolbar (js/mail-layout.js). *@
                     <button type="button" class="mlx-slim" data-mlx-act="totop" title="Back to top" tabindex="-1">
-                        <PersonAvatar Nik="@target.SenderId.ToString()" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
+                        <PersonAvatar UserId="@target.SenderId" Name="@MailReceiptView.TitleCase(target.SenderName)" Size="24" Decorative="true" />
                         <span class="mlx-slim-t"><b>@SubjectText</b><span>@(IsMyMail(target) ? "You" : MailReceiptView.TitleCase(target.SenderName)) · @FormatTime(target.SentAt ?? target.ScheduledAt)</span></span>
                         <i data-lucide="chevron-up"></i>
                     </button>
@@ -2293,13 +2293,6 @@
 
     private static string FormatDetailDate(DateTime? t)
         => t is null ? "" : t.Value.ToLocalTime().ToString("ddd, dd MMM yyyy, HH:mm");
-
-    private string SenderPresence(string? nik)
-    {
-        if (string.IsNullOrEmpty(nik)) return "off";
-        if (nik == Auth.Me?.Nik) return Auth.MyStatus;
-        return "off";
-    }
 
     // Deterministic palette for label colors
     private static readonly string[] LabelPalette = ["#2e7d5b", "#7d5ba6", "#8a6d3b", "#b3543f", "#4f6d8f", "#5b7d2e"];
