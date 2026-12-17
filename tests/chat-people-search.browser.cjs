@@ -89,7 +89,8 @@ async function frames(page, scroll) {
 }
 // Frame times depend on the machine (CI renders in software), so the budget is opt-in: FRAME_BUDGET_MS=20 on a real PC.
 const budget = (fr, what) => { const b = +process.env.FRAME_BUDGET_MS; if (b) assert.ok(fr.p95 <= b, `${what} stays smooth (p95 frame ${fr.p95.toFixed(1)} ms > ${b})`); };
-const text = (page, sel) => page.locator(sel).first().innerText();
+// textContent, not innerText: rows use content-visibility:auto, and innerText is '' for a row the browser has not rendered yet (slow CI).
+const text = async (page, sel) => ((await page.locator(sel).first().textContent()) ?? '').replace(/\s+/g, ' ').trim();
 
 async function openPalette(page, theme) {
   await page.goto(`${BASE}/dashboard`);
@@ -121,7 +122,7 @@ async function openPalette(page, theme) {
       // ── Desktop Ctrl+K ──
       const { page, errors, reqs } = await newPage(browser, { width: 1440, height: 900, theme });
       await openPalette(page, theme);
-      assert.equal((await text(page, '.ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`, 'header carries the server total');
+      assert.equal((await text(page, '.ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`, 'header carries the server total');
       assert.equal(await page.locator('.ppl .cp-row').count(), 20, 'first page = 20 rows, not 5 and not all 30');
       assert.ok(reqs.includes(`${KEY}:1:20`), `People asked for 20 per page: ${reqs}`);
       await page.waitForFunction(() => window.__pplObservers.size === 1, null, { timeout: 5000 });   // one observer watches the first page
@@ -205,7 +206,7 @@ async function openPalette(page, theme) {
       await page.keyboard.type('ratna', { delay: 40 });
       await page.waitForSelector('.m-search .ppl-head', { timeout: 20000 });
       await page.waitForFunction(() => document.querySelectorAll('.m-search .ppl .m-search-hit').length >= 20, null, { timeout: 20000 });
-      assert.equal((await text(page, '.m-search .ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`);
+      assert.equal((await text(page, '.m-search .ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`);
       assert.equal(await page.locator('.m-search .ppl .m-search-hit').count(), 20, 'phone: 20 rows first');
       assert.match(await text(page, '.m-search .ppl .m-search-hit small'), /^Finance · Accounting/, 'phone row shows Department · Division');
       assert.ok(reqs.includes(`${KEY}:1:20`), `phone People asked for 20 per page: ${reqs}`);
@@ -233,6 +234,7 @@ async function openPalette(page, theme) {
       // Below the People box, a swipe on the rest of the screen reaches Chat and Mail.
       await drag(195, 830, 600);
       await page.waitForTimeout(300);
+      await page.waitForSelector('.m-search h3:has-text("Mail")', { timeout: 15000 }).catch(async e => { await shot(page, 'phone-fail'); console.log(await page.evaluate(() => document.querySelector('.m-search-results')?.innerText.slice(0, 600))); throw e; });
       const mailTop = await page.locator('.m-search h3', { hasText: 'Mail' }).first().boundingBox();
       assert.ok(mailTop && mailTop.y < 844, 'phone: Mail is reachable below People');
       await shot(page, 'phone-3-modules');
@@ -252,11 +254,11 @@ async function openPalette(page, theme) {
       await page.keyboard.type('ratna', { delay: 40 });
       await page.waitForSelector('.ppl-side .ppl-head', { timeout: 20000 }).catch(async e => { await shot(page, 'sidebar-fail'); console.log(reqs, await page.locator('.room-search-box').innerHTML().catch(() => 'nobox')); throw e; });
       await page.waitForFunction(() => document.querySelectorAll('.ppl-side .room-person').length >= 20, null, { timeout: 20000 });
-      assert.equal((await text(page, '.ppl-side .ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${SIDEBAR_TOTAL}`, 'sidebar header carries the server total (the DM partner is not counted)');
+      assert.equal((await text(page, '.ppl-side .ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${SIDEBAR_TOTAL}`, 'sidebar header carries the server total (the DM partner is not counted)');
       assert.equal(await page.locator('.ppl-side .room-person').count(), 20, 'sidebar: 20 rows first, not 8');
       assert.ok(reqs.includes('chatpeople:1:20'), `sidebar asked for 20 per page: ${reqs}`);
       assert.match(await text(page, '.ppl-side .nc-pos'), /^Finance · Accounting/, 'sidebar row shows Department · Division');
-      assert.ok(!/NIK/.test(await page.locator('.ppl-side').innerText()), 'no NIK in the sidebar list');
+      assert.ok(!/NIK/.test(await page.locator('.ppl-side').textContent()), 'no NIK in the sidebar list');
       assert.equal(await page.locator('.ppl-side .ppl-mark').count(), 2, 'sidebar: both same-name colleagues in the same unit carry the tiebreaker, nobody else');
       await page.waitForTimeout(400);
       await shot(page, `sidebar-${theme}-1-top`);
