@@ -5,7 +5,7 @@
    end marker that asks the host for the next page (20 at a time) when the reader scrolls near the end.
    Shared by Ctrl+K, the phone search and the chat sidebar; each host brings its own row markup. *@
 <div class="ppl @Class" @ref="root" role="group" aria-label="People">
-    <div class="ppl-head"><span>People · @Total</span></div>
+    <div class="ppl-head"><span aria-live="polite" aria-atomic="true">People · @Total</span></div>
     @ChildContent
     @if (Loading) { <div class="ppl-loading" role="status"><span class="ppl-spin" aria-hidden="true"></span>Loading…</div> }
     @if (HasMore && !Loading) { <div class="ppl-end" @ref="sentinel" aria-hidden="true"></div> }
@@ -41,15 +41,20 @@
             if (HasMore && !Loading)
             {
                 // Observing again after every render also re-checks a short page that did not fill the box.
-                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261217-people");
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
                 self ??= DotNetObjectReference.Create(this);
-                await module.InvokeVoidAsync("observe", sentinel, self);
+                await module.InvokeVoidAsync("observe", root, sentinel, self);
                 watching = true;
+            }
+            else if (watching && module is not null)
+            {
+                await module.InvokeVoidAsync("stop", root);   // last page (or loading): nothing left to watch
+                watching = false;
             }
             if (RevealTick != revealed)
             {
                 revealed = RevealTick;
-                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261217-people");
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
                 await module.InvokeVoidAsync("reveal", root, ActiveSelector);
             }
         }
@@ -63,7 +68,7 @@
         disposed = true;
         self?.Dispose();
         if (module is null) return;
-        try { if (watching) await module.InvokeVoidAsync("stop", sentinel); await module.DisposeAsync(); }
+        try { if (watching) await module.InvokeVoidAsync("stop", root); await module.DisposeAsync(); }
         catch (JSDisconnectedException) { }
         catch (Exception) { }
     }

@@ -264,4 +264,32 @@ public class ChatPeopleSearchTests
     {
         Assert.Equal(IPop.Web.Models.AvatarPalette.For(nik), PeopleAvatar.ColorFor(nik));
     }
+
+    // ---- Query normalisation ----
+
+    [Fact]
+    public void Normalize_collapses_spaces_trims_and_caps_the_length()
+    {
+        Assert.Equal("ratna dewi", PeopleSearch.NormalizeQuery("  ratna \t  dewi  "));
+        Assert.Equal("", PeopleSearch.NormalizeQuery(null));
+        Assert.Equal("", PeopleSearch.NormalizeQuery("   "));
+        var capped = PeopleSearch.NormalizeQuery(new string('a', 400));
+        Assert.Equal(PeopleSearch.MaxQueryLength, capped.Length);
+        Assert.Equal("abc", PeopleSearch.NormalizeQuery("abc"));
+        Assert.False(PeopleSearch.NormalizeQuery(new string('a', 99) + " " + new string('b', 50)).EndsWith(' '));
+    }
+
+    [Fact]
+    public async Task A_query_with_double_spaces_or_a_huge_tail_still_works()
+    {
+        using var t = new TestDb();
+        Person(t, "N1", "Ratna Dewi");
+        Person(t, "N2", "Ratna Wulandari");
+
+        Assert.Equal(["Ratna Dewi"], await NamesAsync(t, "ratna    dewi"));
+        Assert.Equal(["Ratna Dewi"], await NamesAsync(t, "  ratna \t dewi "));
+        Assert.Empty(await NamesAsync(t, "ratna" + new string('x', 5000)));   // capped, no exception
+        var (rows, total) = await PeopleSearchQuery.PageAsync(t.Verify(), "   ", 0, 20, null, null, Ct);
+        Assert.Equal((0, 0), (rows.Count, total));
+    }
 }

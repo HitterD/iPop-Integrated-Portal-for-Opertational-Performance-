@@ -40,6 +40,16 @@ public static class PeopleSearch
     /// Rows loaded per request; the client asks for the next page when the list is scrolled near its end.
     public const int PageSize = 20;
     public const int MaxPageSize = 50;
+    /// A longer query cannot name anyone (names and emails are shorter); cutting it keeps the LIKE patterns small.
+    public const int MaxQueryLength = 100;
+
+    /// Trim, collapse runs of whitespace ("ratna   dewi" finds "Ratna Dewi") and cap the length.
+    public static string NormalizeQuery(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var s = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return s.Length > MaxQueryLength ? s[..MaxQueryLength].TrimEnd() : s;
+    }
     public const string Separator = " · ";
 
     /// "Department · Division", leaving out whichever is empty ("" when both are).

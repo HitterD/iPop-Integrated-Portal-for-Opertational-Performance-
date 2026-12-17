@@ -38,6 +38,16 @@ const MODULES = [{ key: 'people', label: 'People', icon: 'users', order: 1 }, { 
 async function newPage(browser, { width, height, phone = false, theme = 'light' }) {
   const ctx = await browser.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
   await ctx.addInitScript(t => { try { localStorage.setItem('ipop-theme', t); localStorage.setItem('ipop.refresh', 'r'); } catch {} }, theme);
+  // Counts the IntersectionObservers that watch a People list's end marker (.ppl-end) and are still connected: a page that
+  // loads must not leave the previous page's observer behind.
+  await ctx.addInitScript(() => {
+    window.__pplObservers = new Set();
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      observe(el) { if (el && el.classList && el.classList.contains('ppl-end')) window.__pplObservers.add(this); return super.observe(el); }
+      disconnect() { window.__pplObservers.delete(this); return super.disconnect(); }
+    };
+  });
   const page = await ctx.newPage();
   const errors = [], reqs = [], unmocked = [], dms = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -116,6 +126,7 @@ async function openPalette(page, theme) {
       assert.equal((await text(page, '.ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), 'PEOPLE · 23', 'header carries the server total');
       assert.equal(await page.locator('.ppl .cp-row').count(), 20, 'first page = 20 rows, not 5 and not all 23');
       assert.ok(reqs.includes('people:1:20'), `People asked for 20 per page: ${reqs}`);
+      await page.waitForFunction(() => window.__pplObservers.size === 1, null, { timeout: 5000 });   // one observer watches the first page
       const box = await page.locator('.ppl-bounded').boundingBox();
       assert.ok(box.height <= 900 * 0.6 + 1, `People box is at most 60% of the window: ${box.height}`);
       const sc = await page.locator('.ppl-bounded').evaluate(e => ({ sh: e.scrollHeight, ch: e.clientHeight, oy: getComputedStyle(e).overflowY }));
@@ -133,8 +144,13 @@ async function openPalette(page, theme) {
       const hd = await page.locator('.ppl-head').boundingBox();
       assert.ok(act.y >= hd.y + hd.height - 1 && act.y + act.height <= box.y + box.height + 1, `active row (${act.y}) is inside the box and below the sticky header (${hd.y + hd.height})`);
       assert.equal(await page.locator('.cp-sel').evaluate(e => getComputedStyle(e).display), 'none', 'the gliding bar steps aside for People rows');
-      for (let i = 0; i < 19; i++) await page.keyboard.press('ArrowUp');
-      await page.waitForTimeout(100);
+      // ArrowUp: the row that becomes active must never sit under the sticky "People · N" header.
+      for (let i = 0; i < 19; i++) {
+        await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(70);
+        const a = await page.locator('.ppl .cp-row.active').boundingBox(), h = await page.locator('.ppl-head').boundingBox();
+        assert.ok(a.y >= h.y + h.height - 1, `ArrowUp #${i + 1}: active row (${a.y}) is below the sticky header (${h.y + h.height})`);
+      }
       // Real wheel over the People box: sticky header stays put, page 2 loads once near the end.
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       const fr = await frames(page, async () => { for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 260); await page.waitForTimeout(80); } });
@@ -144,6 +160,9 @@ async function openPalette(page, theme) {
       await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length === 23, null, { timeout: 15000 });
       assert.equal(reqs.filter(r => r.startsWith('people:2')).length, 1, `page 2 requested exactly once: ${reqs}`);
       assert.ok(reqs.includes('people:2:20'));
+      assert.equal(await page.evaluate(() => window.__pplObservers.size), 0, 'no observer left behind once the last page is in');
+      // A11y: the count is a polite live region, and the sidebar-style list is not announced as loose items.
+      assert.equal(await page.locator('.ppl-head [aria-live="polite"]').count(), 1, 'People · N is a polite live region');
       await page.waitForFunction(() => !document.querySelector('.ppl-loading'), null, { timeout: 5000 });
       assert.equal(await page.locator('.ppl-end').count(), 0, 'no more pages: sentinel gone');
       await shot(page, `ctrlk-${theme}-2-scrolled`);
@@ -155,6 +174,17 @@ async function openPalette(page, theme) {
       const card = await page.locator('.cp-card').boundingBox();
       assert.ok(chatGroup && chatGroup.y < card.y + card.height, 'the Chat group is reachable below People');
       await shot(page, `ctrlk-${theme}-3-modules`);
+      // The People chip: the palette's own box scrolls, same rule for the keys.
+      await page.locator('.cp-chip', { hasText: 'People' }).click();
+      await page.waitForSelector('.ppl:not(.ppl-bounded) .cp-row');
+      await page.waitForTimeout(500);
+      for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(70);
+        const a = await page.locator('.ppl .cp-row.active').boundingBox(), h = await page.locator('.ppl-head').boundingBox();
+        assert.ok(a.y >= h.y + h.height - 1, `People chip, ArrowUp #${i + 1}: active row (${a.y}) is below the sticky header (${h.y + h.height})`);
+      }
       assert.deepEqual(errors, [], 'no page errors');
       await page.context().close();
     }
@@ -233,6 +263,9 @@ async function openPalette(page, theme) {
       const ht = await page.locator('.ppl-side .ppl-head').evaluate(e => e.getBoundingClientRect().top);
       near(ht, sb.y, 2, 'sidebar: sticky header at the top of the room list');
       await shot(page, `sidebar-${theme}-2-scrolled`);
+      assert.equal(await page.locator('.ppl-side [role="listitem"]').count(), 22, 'sidebar rows are list items...');
+      assert.equal(await page.locator('.ppl-side [role="list"] > [role="listitem"]').count(), 22, '...inside a role=list');
+      assert.equal(await page.evaluate(() => window.__pplObservers.size), 0, 'sidebar: no observer left behind');
       // Real click on "Chat now" for the first row: the request carries the user id only.
       await page.locator('.ppl-side .room-person').first().scrollIntoViewIfNeeded();
       await page.locator('.ppl-side .room-person .chat-now-btn').first().click();

@@ -8,6 +8,7 @@
 @if (items.Count > 0)
 {
     <PeopleScroll Class="ppl-side" Total="total" HasMore="hasMore" Loading="loading" OnLoadMore="LoadMoreAsync">
+        <div role="list" aria-label="People matching your search">
         @foreach (var p in items)
         {
             <div class="nc-row static room-person" role="listitem" @key="p.Id">
@@ -21,6 +22,7 @@
                 </button>
             </div>
         }
+        </div>
     </PeopleScroll>
 }
 

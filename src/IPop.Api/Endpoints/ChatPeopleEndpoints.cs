@@ -8,12 +8,13 @@ namespace IPop.Api.Endpoints;
 /// People search for the chat sidebar: every match, ranked, 20 per page, with the total from the server.
 public static class ChatPeopleEndpoints
 {
-    /// GET /api/chat/people?q=&amp;page=&amp;pageSize= — colleagues matching q whom the caller has no DM with yet.
-    /// The caller is never listed. Ranking is shared with Ctrl+K (PeopleSearchQuery).
     /// The payload rows: NIK only for an admin, everyone else gets the opaque photo id and a server-computed tint instead.
     public static List<PeoplePersonDto> Shape(IEnumerable<PeopleRow> rows, bool admin) => rows.Select(r => new PeoplePersonDto(
         r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Nik), r.PresenceStatus)).ToList();
 
+    /// GET /api/chat/people?q=&amp;page=&amp;pageSize= — colleagues matching q whom the caller has no visible DM with yet
+    /// (a DM the caller archived does not count as visible, so that partner is listed).
+    /// The caller is never listed. Ranking is shared with Ctrl+K (PeopleSearchQuery).
     public static void Map(RouteGroupBuilder g)
     {
         g.MapGet("/people", async (string? q, int? page, int? pageSize, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -23,7 +24,7 @@ public static class ChatPeopleEndpoints
                     ? (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct))?.Id : null);
             if (me is null) return Results.Unauthorized();
 
-            var text = (q ?? "").Trim();
+            var text = PeopleSearch.NormalizeQuery(q);
             if (text.Length < SearchModules.MinQueryLength)
                 return Results.Json(new { code = "search_query_too_short", message = "Search query must be at least 2 characters." }, statusCode: 422);
 
