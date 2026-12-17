@@ -262,6 +262,39 @@ public class CalendarNikStepBcTests : IDisposable
         Assert.True(ev is not null);
     }
 
+    // ── RSVP on behalf: the NIKs follow the delegate's role, not the (admin) owner's ──
+
+    [Fact]
+    public async Task A_non_admin_full_delegate_answering_for_an_admin_gets_no_one_elses_nik()
+    {
+        using var t = new TestDb();
+        var (owner, viewer, other, _, _) = await SeedAsync(t);
+        var admin = t.Db.Users.Single(u => u.Nik == AdminNik);
+        var start = Day(3).AddHours(5);
+        var (r, mid, _) = await MeetingEndpoints.ApplyCreateAsync(t.Db, owner.Id, new MeetingEndpoints.CreateMeetingRequest(
+            "Board sync", start, start.AddHours(1), null, null, null, [admin.Id, other.Id], null, null, null), default);
+        Assert.Equal(MeetingEndpoints.CreateResult.Created, r);
+        Assert.Equal(CalendarDelegateEndpoints.GrantResult.Granted,
+            await CalendarDelegateEndpoints.GrantAsync(t.Db, null, null, admin.Id, viewer.Id.ToString(), IPop.Core.Entities.DelegateLevel.Full, admin.Id, default));
+        var (app, c) = await StartAsync(t);
+        await using var _ = app;
+
+        foreach (var onBehalfOf in new[] { admin.Id.ToString(), AdminNik })
+        {
+            var (status, body) = await SendAsync(c, ViewerNik, HttpMethod.Post, $"/api/meetings/{mid}/rsvp", new { response = "accept", onBehalfOf });
+            Assert.True(status == HttpStatusCode.OK, $"{(int)status} {body}");
+            Assert.False(body.Contains(OwnerNik) || body.Contains(OtherNik) || body.Contains(AdminNik), $"RSVP on behalf leaked a NIK: {body}");
+            var dto = JsonSerializer.Deserialize<MeetingEndpoints.MeetingDto>(body, Web)!;
+            Assert.Null(dto.OrganizerNik);
+            Assert.All(dto.Attendees, a => Assert.Null(a.Nik));
+            Assert.Equal("accept", dto.Attendees.Single(a => a.UserId == admin.Id).RsvpStatus);
+        }
+
+        // The admin answering for themselves still sees the NIKs.
+        var (_, own) = await SendAsync(c, AdminNik, HttpMethod.Post, $"/api/meetings/{mid}/rsvp", new { response = "maybe" });
+        Assert.Equal(OwnerNik, JsonSerializer.Deserialize<MeetingEndpoints.MeetingDto>(own, Web)!.OrganizerNik);
+    }
+
     // ── Calls: a scheduled meeting joins LiveKit as the user id ──
 
     [Fact]

@@ -327,9 +327,10 @@ public static partial class MeetingEndpoints
         return (new MeetingJoinDto(m.Id, m.Title, room, m.Link, url, token), null);
     }
 
-    private static async Task<MeetingDto?> LoadMeetingDto(Guid id, Guid viewerId, IPopDbContext db, CancellationToken ct) =>
+    /// <paramref name="nikViewerId"/>: whose role and identity decide the NIKs in the reply (the caller), when not the viewer.
+    private static async Task<MeetingDto?> LoadMeetingDto(Guid id, Guid viewerId, IPopDbContext db, CancellationToken ct, Guid? nikViewerId = null) =>
         (await ProjectAsync(db, db.Meetings.Where(m => m.Id == id
-            && (m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId))), viewerId, ct)).FirstOrDefault();
+            && (m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId))), viewerId, ct, nikViewerId)).FirstOrDefault();
 
     /// Upcoming (not ended, not cancelled) meetings I organise or attend, soonest first — one
     /// SQL query with attendees projected in (was one query per meeting).
@@ -397,9 +398,11 @@ public static partial class MeetingEndpoints
     }
 
     /// OrganizerNik / attendee Nik: admin-only, or the viewer's own (office rule 2026-12-17); the keys are OrganizerId / UserId.
-    private static async Task<List<MeetingDto>> ProjectAsync(IPopDbContext db, IQueryable<Meeting> query, Guid viewerId, CancellationToken ct)
+    /// <paramref name="nikViewerId"/> (default the viewer): the caller whose admin role / own NIK decides which NIKs are sent.
+    private static async Task<List<MeetingDto>> ProjectAsync(IPopDbContext db, IQueryable<Meeting> query, Guid viewerId, CancellationToken ct, Guid? nikViewerId = null)
     {
-        var admin = await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, viewerId, ct);
+        var nikViewer = nikViewerId ?? viewerId;
+        var admin = await IPop.Infrastructure.Search.PeopleViewer.CanSeeNikAsync(db, nikViewer, ct);
         var rows = await query.AsNoTracking()
             .Select(m => new
             {
@@ -411,8 +414,8 @@ public static partial class MeetingEndpoints
             .ToListAsync(ct);
         return rows.OrderBy(m => m.StartAt).Select(m => new MeetingDto(
             m.Id, m.Title, m.StartAt, m.EndAt, m.TimeZone, m.Location, m.Link,
-            m.OrganizerId, m.OrganizerName, CalendarPersonKey.NikFor(admin, viewerId, m.OrganizerId, m.OrganizerNik), m.Status,
-            m.Attendees.Select(a => a with { Nik = CalendarPersonKey.NikFor(admin, viewerId, a.UserId, a.Nik) }).ToList(),
+            m.OrganizerId, m.OrganizerName, CalendarPersonKey.NikFor(admin, nikViewer, m.OrganizerId, m.OrganizerNik), m.Status,
+            m.Attendees.Select(a => a with { Nik = CalendarPersonKey.NikFor(admin, nikViewer, a.UserId, a.Nik) }).ToList(),
             m.Attendees.Count(a => a.RsvpStatus == "accept"),
             m.Attendees.Count(a => a.RsvpStatus == "maybe"),
             m.Attendees.Count(a => a.RsvpStatus == "decline"),
@@ -425,10 +428,11 @@ public static partial class MeetingEndpoints
     }
 
     /// The RSVP answer. A delegate answering for the invited owner (actedBy set) sees the meeting as the owner does, but
-    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4).
+    /// never its room password: the password is only for the organizer and the invitees themselves (v2 §1.4). NIKs follow the
+    /// delegate's own role, not the owner's (a non-admin delegate of an admin gets no one else's NIK).
     public static async Task<MeetingDto?> RsvpDtoAsync(IPopDbContext db, Guid id, Guid attendee, Guid? actedBy, CancellationToken ct)
     {
-        var dto = await LoadMeetingDto(id, attendee, db, ct);
+        var dto = await LoadMeetingDto(id, attendee, db, ct, actedBy ?? attendee);
         return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null } : dto;
     }
 
