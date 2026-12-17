@@ -1,50 +1,79 @@
 @using static IPop.Web.Components.CommandPalette
 @using IPop.Web.Components.Chat
-@inject NavigationManager Nav
-@inject AuthState Auth
+@using IPop.Web.Components.Search
+@using IPop.Application.Search
 @inject IJSRuntime JS
 @inject PeopleLinks Links
+@inject NavigationManager Nav
 
+@* Phone search (item 205): numbered chips that never shrink, rows with an icon or avatar circle, "See all N" under its own
+   group, two skeleton rows per module still searching; before typing Quick actions (3x2), Frequently contacted (a row you
+   swipe) and Recent searches. No preview on the phone: a tap opens. *@
 <div class="m-search" role="dialog" aria-modal="true" aria-label="Search iPop">
     <OverlayHook OnClose="OnClose" />
     <header class="m-search-bar"><i data-lucide="search"></i><input @ref="input" aria-label="Search" placeholder="Search iPop" value="@Query" @oninput="e => QueryChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" /><button type="button" aria-label="Clear search" @onclick='() => QueryChanged.InvokeAsync("")'><i data-lucide="x"></i></button><button type="button" @onclick="OnClose">Cancel</button></header>
-    @if (Query.Trim().Length >= 2)
+    @if (Query.Trim().Length >= 2 && !NoResults)
     {
-        <div class="m-search-chips" role="tablist" aria-label="Filter by module"><button type="button" role="tab" aria-selected="@(Filter is null ? "true" : "false")" @onclick="() => OnFilter.InvokeAsync(null)">All</button>@foreach (var m in Modules) { <button type="button" role="tab" aria-selected="@(Filter == m.Key ? "true" : "false")" @onclick="() => OnFilter.InvokeAsync(m.Key)">@m.Label</button> }</div>
+        <div class="m-search-chips gs-mchips" role="tablist" aria-label="Filter by module">@foreach (var c in Chips) { var chip = c; <button type="button" role="tab" aria-selected="@(Filter == chip.Key ? "true" : "false")" @onclick="() => OnFilter.InvokeAsync(chip.Key)">@chip.Label@if (chip.Count is { } n) { <span>@n</span> } else if (chip.Searching) { <i class="cp-chip-dot" aria-label="Searching"></i> }</button> }</div>
         <div class="m-search-results" aria-live="polite">
-            @foreach (var group in Results.GroupBy(r => r.Module))
+            @foreach (var m in Modules.Where(m => Filter is null || m.Key == Filter))
             {
-                @if (group.Key == IPop.Application.Search.SearchModules.Directory && People is not null)
+                var rows = Results.Where(r => r.Module == m.Key).ToList();
+                @if (m.Key == SearchModules.Directory && People is not null && rows.Count > 0)
                 {
                     @* Same rules as Ctrl+K: every match, 20 per page, "People · N" header sticks while the list scrolls. *@
                     <PeopleScroll Class="@(Filter is null ? "ppl-phone ppl-bounded" : "ppl-phone")" Total="People.Total" HasMore="People.HasMore" Loading="PeopleLoading" OnLoadMore="OnLoadMorePeople">
-                        @foreach (var r in group) { @Hit(r) }
+                        @foreach (var r in rows) { @Person(r) }
                     </PeopleScroll>
                 }
-                else
+                else if (rows.Count > 0)
                 {
-                    <h3>@(Modules.FirstOrDefault(m => m.Key == group.Key)?.Label ?? group.Key)</h3>
-                    @foreach (var r in group) { @Hit(r) }
+                    <h3>@m.Label<span class="gs-mcount">@(Totals.GetValueOrDefault(m.Key) is > 0 and var t ? t : rows.Count)</span></h3>
+                    @foreach (var r in rows) { @Hit(r) }
+                    @AfterGroup?.Invoke(m.Key)
+                }
+                else if (Pending.Contains(m.Key))
+                {
+                    <h3>@m.Label<span class="gs-mcount">Searching…</span></h3>
+                    @for (var i = 0; i < 2; i++) { <div class="gs-mskel" aria-hidden="true"><span class="gs-sk av"></span><span class="gs-skt"><span class="gs-sk" style="width:@(i == 0 ? 64 : 50)%"></span><span class="gs-sk sm" style="width:@(i == 0 ? 42 : 56)%"></span></span></div> }
                 }
             }
             @ProviderStatus
-            @if (Searching) { <p role="status">Searching…</p> }
-            else if (Results.Count == 0) { <p>No results for “@Query”.</p> }
         </div>
     }
     else
     {
-        <div class="m-search-results"><h3>Jump to</h3><div class="m-search-jumps">@foreach (var label in new[] { "Directory", "Notes", "Projects", "Files" }) { <button type="button" @onclick="() => Jump(label)">@label</button> }</div>
-        <h3>Recent searches <button type="button" @onclick="OnClearHistory">Clear all</button></h3>
-        @foreach (var h in History) { <div class="m-search-recent"><button type="button" @onclick="() => OnHistory.InvokeAsync(h.Query)"><i data-lucide="history"></i>@h.Query</button><button type="button" aria-label="@($"Remove {h.Query}")" @onclick="() => OnDeleteHistory.InvokeAsync(h.Id)"><i data-lucide="x"></i></button></div> }
-        @if (people.Count > 0) { <h3>Recent contacts</h3>@foreach (var person in people) { <button type="button" class="m-search-hit" @onclick="() => Contact(person)">@person.RecipientName</button> } }
+        <div class="m-search-results">
+            @if (NoResults)
+            {
+                <div class="gs-mnone" role="status"><i data-lucide="search-x"></i><b>No results for “@Query.Trim()”</b><small>Check the spelling or try a shorter word.</small></div>
+                @ProviderStatus
+            }
+            @if (Actions.Count > 0)
+            {
+                <h3>Quick actions</h3>
+                <div class="gs-mqa">@foreach (var a in Actions) { var act = a; <button type="button" @onclick="() => OnAction.InvokeAsync(act)"><span class="ic"><i data-lucide="@act.Icon"></i></span>@act.Label</button> }</div>
+            }
+            @if (!NoResults && Frequent.Count > 0)
+            {
+                <h3>Frequently contacted</h3>
+                <div class="gs-mppl" role="list" aria-label="Frequently contacted">@foreach (var p in Frequent) { var person = p; <button type="button" role="listitem" aria-label="@($"Chat with {person.Name}")" @onclick="() => OnContact.InvokeAsync(person)"><SearchAvatar Initials="@person.Initials" Color="@person.AvatarColor" PhotoId="@person.PhotoId" Size="48" Status="@person.Presence" /><span class="gs-ppl-n">@SearchStart.FirstName(person.Name)</span></button> }</div>
+            }
+            @if (History.Count > 0)
+            {
+                <h3>Recent searches <button type="button" @onclick="OnClearHistory">Clear all</button></h3>
+                @foreach (var h in History.Take(NoResults ? 3 : 5)) { <div class="m-search-recent"><button type="button" @onclick="() => OnHistory.InvokeAsync(h.Query)"><i data-lucide="history"></i>@h.Query</button><button type="button" aria-label="@($"Remove {h.Query}")" @onclick="() => OnDeleteHistory.InvokeAsync(h.Id)"><i data-lucide="x"></i></button></div> }
+            }
         </div>
     }
 </div>
 @code {
     [Parameter] public string Query { get; set; } = "";
     [Parameter] public EventCallback<string> QueryChanged { get; set; }
+    /// Every module this user may search, in display order (group order and labels).
     [Parameter] public List<SearchModuleInfoDto> Modules { get; set; } = [];
+    /// All, then only the modules with results / still searching (item 205).
+    [Parameter] public List<SearchChip> Chips { get; set; } = [];
     [Parameter] public string? Filter { get; set; }
     [Parameter] public EventCallback<string?> OnFilter { get; set; }
     [Parameter] public List<SearchHistoryItemDto> History { get; set; } = [];
@@ -52,22 +81,34 @@
     [Parameter] public EventCallback<Guid> OnDeleteHistory { get; set; }
     [Parameter] public EventCallback OnClearHistory { get; set; }
     [Parameter] public List<SearchHitDto> Results { get; set; } = [];
-    [Parameter] public bool Searching { get; set; }
+    /// Module keys still searching with nothing to show yet (two skeleton rows each).
+    [Parameter] public IReadOnlySet<string> Pending { get; set; } = new HashSet<string>();
+    /// Server totals per module (the group header count).
+    [Parameter] public IReadOnlyDictionary<string, int> Totals { get; set; } = new Dictionary<string, int>();
+    /// Every module answered and nothing matched.
+    [Parameter] public bool NoResults { get; set; }
     [Parameter] public EventCallback<SearchHitDto> OnGo { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+    /// Modules that could not be searched (Retry / Connect).
     [Parameter] public RenderFragment? ProviderStatus { get; set; }
+    /// "See all N in X" / "Show more" under a module's own group.
+    [Parameter] public RenderFragment<string>? AfterGroup { get; set; }
+    [Parameter] public List<FrequentContactDto> Frequent { get; set; } = [];
+    [Parameter] public EventCallback<FrequentContactDto> OnContact { get; set; }
+    [Parameter] public List<SearchQuickAction> Actions { get; set; } = [];
+    [Parameter] public EventCallback<SearchQuickAction> OnAction { get; set; }
     /// The People module's current page (total, HasMore) and the hook that loads its next 20.
     [Parameter] public SearchPageDto? People { get; set; }
     [Parameter] public bool PeopleLoading { get; set; }
     [Parameter] public EventCallback OnLoadMorePeople { get; set; }
-    private RenderFragment Hit(SearchHitDto r) => @<button type="button" class="m-search-hit" @onclick="() => OnGo.InvokeAsync(r)"><i data-lucide="@r.Icon"></i><span><b>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, Query)@if (r.Mark is { Length: > 0 }) { <em class="ppl-mark">@r.Mark</em> }</b><small>@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet ?? r.Subtitle ?? "", Query)</small></span></button>;
+
+    private RenderFragment Hit(SearchHitDto r) => @<button type="button" class="m-search-hit gs-mhit" @onclick="() => OnGo.InvokeAsync(r)">@if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials)) { <span class="gs-mav" style="background:@r.AvatarColor;color:#fff">@r.Initials</span> } else { <span class="gs-mav"><i data-lucide="@r.Icon"></i></span> }<span><b>@SearchHighlight.Mark(r.Title, Query)@if (r.Draft) { <em class="cp-tag">Draft</em> }</b><small>@SearchHighlight.Mark(r.Snippet ?? r.Subtitle ?? "", Query)</small></span></button>;
+
+    /// A person: photo with presence dot, Department · Division (an admin also gets NIK and position), free/busy, and a Chat button.
+    private RenderFragment Person(SearchHitDto r) => @<div class="m-search-hit gs-mhit gs-mp" role="button" tabindex="0" @onclick="() => OnGo.InvokeAsync(r)"><SearchAvatar Initials="@r.Initials" Color="@r.AvatarColor" PhotoId="@r.Person?.PhotoId" Size="40" Status="@r.Person?.Presence" /><span><b>@SearchHighlight.Mark(r.Title, Query)@if (r.Person?.Nik is { } nik) { <span class="gs-nik">@nik</span> }@if (r.Mark is { Length: > 0 }) { <em class="ppl-mark">@r.Mark</em> }</b><small>@SearchHighlight.Mark(r.Person?.Position is { Length: > 0 } pos ? $"{pos} · {r.Subtitle}" : r.Snippet ?? r.Subtitle ?? "", Query)</small>@if (SearchPreview.StatusText(r.Status) is { } st) { <small class="cp-free @(r.Status == "free" ? "free" : "busy")">@st</small> }</span>@if (r.Nik is { } key) { <button type="button" class="gs-mchat" aria-label="@($"Chat with {r.Title}")" @onclick="() => ChatWith(key)" @onclick:stopPropagation="true"><i data-lucide="message-circle"></i></button> }</div>;
+
+    private async Task ChatWith(string key) { await OnClose.InvokeAsync(); Nav.NavigateTo(Links.Chat(key)); }
+
     private ElementReference input;
-    private List<IPop.Application.Chat.RoomListDto> people = [];
-    protected override async Task OnInitializedAsync()
-    {
-        try { people = (await Auth.GetAsync<IPop.Application.Chat.PagedResult<IPop.Application.Chat.RoomListDto>>("/api/chat/rooms?tab=direct&page=1&pageSize=8"))?.Items.Where(r => r.RecipientNik is not null).ToList() ?? []; } catch { }
-    }
     protected override async Task OnAfterRenderAsync(bool firstRender) { if (firstRender) await input.FocusAsync(); await JS.InvokeVoidAsync("ipop.icons"); }
-    private async Task Jump(string label) { await OnClose.InvokeAsync(); Nav.NavigateTo("/" + label.ToLowerInvariant()); }
-    private async Task Contact(IPop.Application.Chat.RoomListDto person) { await OnClose.InvokeAsync(); Nav.NavigateTo(Links.Chat(person.RecipientNik!)); }
 }

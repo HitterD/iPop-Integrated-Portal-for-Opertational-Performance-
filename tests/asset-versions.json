@@ -5,6 +5,7 @@
   "css/components/chat-accessibility.css": ["20261015-mobfix","c88465b4d42744a4"],
   "css/components/datepicker.css": ["20261013-pills","348837e1fc8a11a6"],
   "css/components/emoji-picker.css": ["20261216-b90b","21873bec5e4cb9ab"],
+  "css/components/global-search.css": ["20261217-gs205b","2fdd1e05b20367a8"],
   "css/components/link-preview.css": ["20261118-pv2r2e","0300da22b1f1cc70"],
   "css/components/overlays.css": ["20261005-everywhere","04f273f639f31547"],
   "css/components/primitives-v6.css": ["20261007-global-search","2b9609ca76ec31fd"],

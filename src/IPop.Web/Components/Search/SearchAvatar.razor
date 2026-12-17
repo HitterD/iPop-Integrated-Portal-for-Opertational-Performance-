@@ -1,0 +1,25 @@
+@* The search's person avatar: the same rounded square (.pav, components/avatars.css) as PersonAvatar, from what a People payload
+   carries (photo id, server colour, initials) and without the photo viewer, so search needs no extra services. *@
+<span class="pav @Class" style="@BoxStyle" aria-hidden="true"><span class="pav-in">@Initials</span>@if (!string.IsNullOrEmpty(Status)) { <span class="pav-dot @Status"></span> }</span>
+
+@code {
+    [Parameter] public string? Initials { get; set; }
+    [Parameter] public string? Color { get; set; }
+    [Parameter] public string? PhotoId { get; set; }
+    [Parameter] public int Size { get; set; } = 32;
+    /// "on" | "away" | "busy" | "off"; null hides the dot.
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public string? Class { get; set; }
+
+    private string BoxStyle
+    {
+        get
+        {
+            var color = string.IsNullOrEmpty(Color) ? "var(--accent)" : Color;
+            var bg = AvatarPhotos.ById(PhotoId) is { } url ? $"background:{color} url('{url}') center/cover no-repeat;color:transparent" : $"background:{color}";
+            var font = Math.Max(8, (int)Math.Round(Size * 0.36));
+            var dot = Math.Clamp((int)Math.Round(Size * 0.26), 8, 18);
+            return $"{bg};width:{Size}px;height:{Size}px;border-radius:{PersonAvatar.Radius(Size)}px;font-size:{font}px;--pav-dot:{dot}px;flex:none";
+        }
+    }
+}

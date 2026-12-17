@@ -1,0 +1,92 @@
+@using IPop.Application.Search
+@using static IPop.Web.Components.CommandPalette
+
+@* Ctrl+K before typing (item 205 A) and with no results (D): recent searches and Frequently contacted on the left,
+   Quick actions in the right column. With NoResultsFor set: a short hint, the 3 latest searches, Quick actions. *@
+<div class="gs-body">
+    <div class="cp-results @(Clearing ? "cp-clearing" : "")">
+        @if (NoResultsFor is not null)
+        {
+            <div class="cp-empty cp-none gs-none" role="status" @key="NoResultsFor">
+                <i data-lucide="search-x"></i>
+                <span>No results for "@NoResultsFor"@(FilterLabel is not null ? $" in {FilterLabel}" : "").</span>
+                <small>Check the spelling or try a shorter word.</small>
+            </div>
+            @ChildContent
+        }
+        @if (Recent.Count > 0)
+        {
+            <div class="cp-group cp-group-h">
+                <span>Recent searches</span>
+                <button type="button" class="cp-link" @onclick="OnClearHistory">@(NoResultsFor is null ? "Clear" : "Clear all")</button>
+            </div>
+            @foreach (var h in Recent)
+            {
+                var item = h;
+                <div @key="item.Id" class="cp-row gs-hist @(Leaving == item.Id ? "mi-leaving" : "") @(Recent.IndexOf(item) == Active ? "active" : "")" role="button" tabindex="-1" @onclick="() => OnHistory.InvokeAsync(item.Query)">
+                    <span class="avatar gs-hist-ic"><i data-lucide="history"></i></span>
+                    <span class="txt">
+                        <span class="n">@item.Query</span>
+                        <span class="s">@item.SearchedAt.ToLocalTime().ToString("MMM d, HH:mm")</span>
+                    </span>
+                    <button type="button" class="gs-x" title="Remove from history" aria-label="@($"Remove {item.Query}")"
+                            @onclick="() => OnDeleteHistory.InvokeAsync(item.Id)" @onclick:stopPropagation="true"><i data-lucide="x"></i></button>
+                </div>
+            }
+        }
+        @if (NoResultsFor is null && Frequent.Count > 0)
+        {
+            <div class="cp-group">Frequently contacted</div>
+            <div class="gs-ppl" role="list" aria-label="Frequently contacted">
+                @foreach (var p in Frequent)
+                {
+                    var person = p;
+                    <button type="button" role="listitem" title="@($"Chat with {person.Name}")" @onclick="() => OnContact.InvokeAsync(person)">
+                        <SearchAvatar Initials="@person.Initials" Color="@person.AvatarColor" PhotoId="@person.PhotoId" Size="40" Status="@person.Presence" />
+                        <span class="gs-ppl-n">@FirstName(person.Name)</span>
+                    </button>
+                }
+            </div>
+        }
+        @if (NoResultsFor is null && Recent.Count == 0 && Frequent.Count == 0)
+        {
+            <div class="cp-empty">Type at least two characters to search people, notes, chat, mail, projects, tasks, news, calendar, tickets, file names, calls and notifications.</div>
+        }
+    </div>
+    <aside class="gs-pv gs-qa" aria-label="Quick actions">
+        @if (Actions.Count > 0)
+        {
+            <div class="gs-h">Quick actions</div>
+            @foreach (var a in Actions)
+            {
+                var act = a;
+                <button type="button" class="gs-qa-row" @onclick="() => OnAction.InvokeAsync(act)"><span class="ic"><i data-lucide="@act.Icon"></i></span>@act.Label</button>
+            }
+        }
+    </aside>
+</div>
+
+@code {
+    [Parameter] public List<SearchHistoryItemDto> History { get; set; } = [];
+    [Parameter] public List<FrequentContactDto> Frequent { get; set; } = [];
+    [Parameter] public List<SearchQuickAction> Actions { get; set; } = [];
+    /// The query that found nothing; null = the empty (before typing) screen.
+    [Parameter] public string? NoResultsFor { get; set; }
+    [Parameter] public string? FilterLabel { get; set; }
+    [Parameter] public Guid? Leaving { get; set; }
+    /// The recent search the arrow keys are on (-1: none).
+    [Parameter] public int Active { get; set; } = -1;
+    [Parameter] public bool Clearing { get; set; }
+    [Parameter] public EventCallback<string> OnHistory { get; set; }
+    [Parameter] public EventCallback<Guid> OnDeleteHistory { get; set; }
+    [Parameter] public EventCallback OnClearHistory { get; set; }
+    [Parameter] public EventCallback<FrequentContactDto> OnContact { get; set; }
+    [Parameter] public EventCallback<SearchQuickAction> OnAction { get; set; }
+    /// Per-module notes (could not search, not connected) shown under the no-results hint.
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// Before typing: up to 5 recent searches; with no results: the 3 latest.
+    private List<SearchHistoryItemDto> Recent => History.Take(NoResultsFor is null ? 5 : 3).ToList();
+
+    public static string FirstName(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+}

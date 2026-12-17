@@ -9,43 +9,51 @@
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Search
 @using IPop.Web.Components.Chat
+@using IPop.Web.Components.Search
+@using IPop.Application.Search
 
 @if (Palette.IsOpen || closing)
 {
     @if (Phone.IsPhone)
     {
-        <GlobalSearchPhone Query="@query" QueryChanged="PhoneInput" Modules="modules" Filter="@filter" OnFilter="SetFilter"
+        <GlobalSearchPhone Query="@query" QueryChanged="PhoneInput" Modules="modules" Chips="PhoneChips" Filter="@filter" OnFilter="SetFilter"
             History="historyList" OnHistory="SelectHistory" OnDeleteHistory="DeleteHistoryItem" OnClearHistory="ClearAllHistory"
-            Results="@flat" Searching="AnySearching" OnGo="Go" OnClose="Palette.Close"
+            Results="@flat" Pending="PendingKeys" Totals="Totals" NoResults="NoResults" OnGo="Go" OnClose="Palette.Close"
+            Frequent="frequent" OnContact="GoContact" Actions="QuickActions" OnAction="RunAction"
             People="@(states.GetValueOrDefault(PeopleKey)?.Page)" PeopleLoading="@(states.GetValueOrDefault(PeopleKey)?.LoadingMore ?? false)" OnLoadMorePeople="() => LoadMore(PeopleKey)">
             <ProviderStatus>
                 @foreach (var m in VisibleModules)
                 {
                     var st = states.GetValueOrDefault(m.Key);
-                    @if (st?.Status is "error" or "unavailable" or "forbidden") { <p role="status">@m.Label: @(st.Page?.Message ?? st.Error)<button type="button" @onclick="() => Retry(m.Key)">Retry</button></p> }
-                    @if (m.Key != PeopleKey && st?.Page is { HasMore: true } page) { <button type="button" @onclick="() => SetFilter(m.Key)">See all @(page.Total) in @m.Label</button>@if (filter == m.Key) { <button type="button" disabled="@st.LoadingMore" @onclick="() => LoadMore(m.Key)">Show more</button> } }
+                    @if (st?.Status is "error" or "unavailable" or "forbidden") { <p role="status" class="gs-pst">@m.Label: @(st.Page?.Message ?? st.Error)@if (st.Status == "error") { <button type="button" @onclick="() => Retry(m.Key)">Retry</button> }</p> }
                 }
             </ProviderStatus>
+            <AfterGroup Context="key">
+                @if (key != PeopleKey && states.GetValueOrDefault(key) is { Page: { } pg } st)
+                {
+                    @if (filter != key && pg.Total > st.Items.Take(PageSize).Count()) { <button type="button" class="gs-mmore" @onclick="() => SetFilter(key)">See all @pg.Total in @ModuleLabel(key)</button> }
+                    else if (filter == key && pg.HasMore) { <button type="button" class="gs-mmore" disabled="@st.LoadingMore" @onclick="() => LoadMore(key)">@(st.LoadingMore ? "Loading…" : "Show more")</button> }
+                }
+            </AfterGroup>
         </GlobalSearchPhone>
     }
     else
     {
     <div class="cp-backdrop @(closing ? "mi-closing" : "")" @onclick="Palette.Close">
-        <div class="cp-card" role="dialog" aria-modal="true" aria-label="Search iPop" @onclick:stopPropagation>
+        <div class="cp-card gs-wide" role="dialog" aria-modal="true" aria-label="Search iPop" @onclick:stopPropagation>
             <div class="cp-input @(AnySearching ? "cp-searching" : "")">
                 <i data-lucide="search"></i>
                 <input @ref="inputRef" placeholder="Search people, notes, chat, mail, projects, files…"
                        @oninput="OnInput" @onkeydown="OnKeyDown" data-tab-trap="@(tabTrap ? "1" : "0")" aria-label="Search" />
                 @if (AnySearching) { <span class="cp-spin" aria-hidden="true"></span> }
-                <span class="cp-hint">ESC</span>
             </div>
-            @if (HasQuery)
+            @if (HasQuery && !NoResults)
             {
                 <div class="cp-chips" role="tablist" aria-label="Filter by module">
                     <button type="button" class="cp-chip @(filter is null ? "on" : "")" role="tab" aria-selected="@(filter is null)" @onclick="() => SetFilter(null)">
                         All @if (TotalReady > 0) { <span class="cp-chip-n">@TotalReady</span> }
                     </button>
-                    @foreach (var m in modules)
+                    @foreach (var m in ChipModules)
                     {
                         var key = m.Key;
                         var st = states.GetValueOrDefault(key);
@@ -58,9 +66,7 @@
                         </button>
                     }
                 </div>
-            }
-            @if (HasQuery)
-            {
+                <div class="gs-body">
                 <div class="cp-results" @key="resultsVersion">
                     <span class="cp-sel" aria-hidden="true"></span>
                     @foreach (var m in VisibleModules)
@@ -74,7 +80,7 @@
                             <PeopleScroll Class="@(filter is null ? "ppl-bounded ppl-cp" : "ppl-cp")" Total="@(st.Page?.Total ?? 0)" HasMore="@(st.Page?.HasMore ?? false)"
                                           Loading="@(st.Status == "searching" || st.LoadingMore)" Ready="@(st.Status == "ready" && st.Page is not null)" OnLoadMore="() => LoadMore(m.Key)" RevealTick="revealTick" ActiveSelector=".cp-row.active">
                                 @foreach (var r in rows) { @Hit(r) }
-                                @if (rows.Count == 0) { <div class="cp-none ppl-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
+                                @if (rows.Count == 0 && st.Status == "ready") { <div class="cp-none ppl-none"><i data-lucide="search-x"></i><span>No people match "@query".</span></div> }
                             </PeopleScroll>
                         }
                         else
@@ -84,22 +90,12 @@
                             @if (st.Status == "searching") { <span class="cp-group-s">Searching…</span> }
                             else if (st.Page is { Status: "ready" } p && p.Total > 0) { <span class="cp-group-s">@p.Total</span> }
                         </div>
+                        @if (st.Status == "searching" && rows.Count == 0) { @Skeleton }
                         @foreach (var r in rows) { @Hit(r) }
                         }
                         @if (st.Status == "error" || st.Status == "unavailable" || st.Status == "forbidden")
                         {
-                            <div class="cp-note cp-@st.Status" role="status">
-                                <i data-lucide="@(st.Status == "error" ? "alert-triangle" : "info")"></i>
-                                <span>@(st.Page?.Message ?? st.Error ?? "Could not search this module.")</span>
-                                @if (st.Status == "error")
-                                {
-                                    <button type="button" class="cp-link" @onclick="() => Retry(m.Key)">Retry</button>
-                                }
-                                else if (st.Page?.ActionUrl is { } act)
-                                {
-                                    <button type="button" class="cp-link" @onclick="() => GoUrl(act)">Connect</button>
-                                }
-                            </div>
+                            @Note(m, st)
                         }
                         else if (st.Status == "ready" && st.Page is { } pg)
                         {
@@ -110,7 +106,7 @@
                             if (m.Key == PeopleKey) { }
                             else if (filter != m.Key && pg.Total > rows.Count)
                             {
-                                <button type="button" class="cp-more" @onclick="() => SetFilter(m.Key)">View all @pg.Total in @m.Label</button>
+                                <button type="button" class="cp-more" @onclick="() => SetFilter(m.Key)">See all @pg.Total in @m.Label</button>
                             }
                             else if (filter == m.Key && pg.HasMore)
                             {
@@ -118,43 +114,27 @@
                             }
                         }
                     }
-                    @if (flat.Count == 0 && !AnySearching && !AnyNote)
-                    {
-                        <div class="cp-empty cp-none" @key="query"><i data-lucide="search-x"></i><span>No results for "@query"@(filter is not null ? $" in {ModuleLabel(filter)}" : "").</span></div>
-                    }
                 </div>
-            }
-            else if (historyList.Count > 0)
-            {
-                <div class="cp-results @(clearingHistory ? "cp-clearing" : "")">
-                    <div class="cp-group" style="display:flex;align-items:center;justify-content:space-between">
-                        <span>Recent searches</span>
-                        <button type="button" style="border:none;background:transparent;color:var(--accent-ink);font-size:11px;font-weight:600;cursor:pointer;padding:0" @onclick="ClearAllHistory">Clear all</button>
-                    </div>
-                    @foreach (var h in historyList)
-                    {
-                        var item = h;
-                        <div @key="item.Id" class="cp-row @(leavingHistory == item.Id ? "mi-leaving" : "")" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between" @onclick="() => SelectHistory(item.Query)">
-                            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
-                                <span class="avatar" style="background:var(--tray);color:var(--ink-3);width:28px;height:28px">
-                                    <i data-lucide="history" style="width:14px;height:14px"></i>
-                                </span>
-                                <span class="txt">
-                                    <span class="n">@item.Query</span>
-                                    <span class="s">@item.SearchedAt.ToLocalTime().ToString("MMM d, HH:mm")</span>
-                                </span>
-                            </div>
-                            <button type="button" style="border:none;background:transparent;color:var(--ink-4);cursor:pointer;padding:4px;border-radius:6px;display:flex;align-items:center" @onclick="() => DeleteHistoryItem(item.Id)" @onclick:stopPropagation="true" title="Remove from history">
-                                <i data-lucide="x" style="width:13px;height:13px"></i>
-                            </button>
-                        </div>
-                    }
+                <SearchPreview Hit="ActiveHit" Query="@query" ModuleLabel="@(ActiveHit is { } ah ? ModuleLabel(ah.Module) : "")"
+                               OnOpen="Go" OnGoUrl="GoUrlAsync" OnClose="Palette.Close" />
                 </div>
             }
             else
             {
-                <div class="cp-empty">Type at least two characters to search people, notes, chat, mail, projects, tasks, news, calendar, tickets, file names, calls and notifications.</div>
+                <SearchStart History="historyList" Frequent="frequent" Actions="QuickActions" NoResultsFor="@(HasQuery ? query.Trim() : null)"
+                             FilterLabel="@(filter is not null ? ModuleLabel(filter) : null)" Leaving="leavingHistory" Clearing="clearingHistory" Active="startIdx"
+                             OnHistory="SelectHistory" OnDeleteHistory="DeleteHistoryItem" OnClearHistory="ClearAllHistory" OnContact="GoContact" OnAction="RunAction">
+                    @foreach (var m in VisibleModules)
+                    {
+                        if (states.GetValueOrDefault(m.Key) is { Status: "error" or "unavailable" or "forbidden" } st) { @Note(m, st) }
+                    }
+                </SearchStart>
             }
+            <div class="gs-foot" aria-hidden="true">
+                <span><kbd>↑</kbd><kbd>↓</kbd>Navigate</span><span><kbd>↵</kbd>Open</span>
+                @if (tabTrap) { <span><kbd>Tab</kbd>Filter</span> }
+                <span><kbd>Esc</kbd>Close</span>
+            </div>
         </div>
     </div>
     }
@@ -191,7 +171,22 @@
 
     private bool HasQuery => query.Trim().Length >= 2;
     private bool AnySearching => states.Values.Any(s => s.Status == "searching");
-    private bool AnyNote => VisibleModules.Any(m => states.GetValueOrDefault(m.Key)?.Status is "error" or "unavailable" or "forbidden");
+    /// Every module has answered and nothing matched: chips hide, the start screen shows a hint, 3 recent searches and Quick actions.
+    private bool NoResults => HasQuery && !AnySearching && flat.Count == 0 && states.Count > 0;
+    /// Item 205: a chip only for a module that has results (or is still searching, failed, or is the current filter).
+    private IEnumerable<SearchModuleInfoDto> ChipModules => modules.Where(m => m.Key == filter || states.GetValueOrDefault(m.Key) is { } st
+        && (st.Status is "searching" or "error" || st.Status == "ready" && st.Page is { Total: > 0 }));
+    private SearchHitDto? ActiveHit => flat.Count == 0 ? null : flat[Math.Clamp(activeIdx, 0, flat.Count - 1)];
+    private List<FrequentContactDto> frequent = [];
+    /// The recent search the arrow keys are on before typing (-1: none).
+    private int startIdx = -1;
+    private List<SearchChip> PhoneChips => [new SearchChip(null, "All", TotalReady > 0 ? TotalReady : null, false),
+        .. ChipModules.Select(m => states.GetValueOrDefault(m.Key) is { } st
+            ? new SearchChip(m.Key, m.Label, st.Status == "ready" ? st.Page?.Total : null, st.Status == "searching", st.Status == "error")
+            : new SearchChip(m.Key, m.Label, null, false))];
+    private HashSet<string> PendingKeys => states.Where(kv => kv.Value.Status == "searching" && kv.Value.Items.Count == 0).Select(kv => kv.Key).ToHashSet();
+    private Dictionary<string, int> Totals => states.Where(kv => kv.Value.Page is not null).ToDictionary(kv => kv.Key, kv => kv.Value.Page!.Total);
+    private List<SearchQuickAction> QuickActions => SearchQuickActions.For(modules.Select(m => m.Key));
     private int TotalReady => states.Values.Where(s => s.Status == "ready" && s.Page is not null).Sum(s => s.Page!.Total);
     private IEnumerable<SearchModuleInfoDto> VisibleModules => filter is null ? modules : modules.Where(m => m.Key == filter);
     /// People are never cut to a preview: the whole list loads 20 at a time inside its own scroll box.
@@ -224,8 +219,10 @@
             _exitCts?.Cancel(); closing = false;
             Reset();
             query = "";
+            startIdx = -1;
             await LoadHistoryAsync();
             if (modules.Count == 0) await LoadModulesAsync();
+            await LoadFrequentAsync();
         }
         else
         {
@@ -256,7 +253,7 @@
         states.Clear();
         flat = [];
         filter = null;
-        activeIdx = 0; pickedIdx = -1; calFocus = false;
+        activeIdx = 0; pickedIdx = -1;
     }
 
     private async Task LoadModulesAsync()
@@ -266,6 +263,20 @@
             modules = await Auth.GetAsync<List<SearchModuleInfoDto>>("/api/search/modules") ?? [];
         }
         catch { modules = []; }
+    }
+
+    private async Task LoadFrequentAsync()
+    {
+        try { frequent = await Auth.GetAsync<List<FrequentContactDto>>("/api/search/frequent-contacts") ?? []; }
+        catch { frequent = []; }
+    }
+
+    private void GoContact(FrequentContactDto c) { Palette.Close(); Nav.NavigateTo(PLinks.Chat(c.ChatKey)); }
+
+    private async Task RunAction(SearchQuickAction a)
+    {
+        Palette.Close();
+        await SearchQuickActions.RunAsync(a, Auth, Nav);
     }
 
     private async Task LoadHistoryAsync()
@@ -347,9 +358,9 @@
         cts?.Cancel(); cts?.Dispose();
         var token = cts = new CancellationTokenSource();
         var q = query.Trim();
-        states.Clear(); flat = []; activeIdx = 0; pickedIdx = -1; calFocus = false;
+        states.Clear(); flat = []; activeIdx = 0; pickedIdx = -1; startIdx = -1;
         if (q.Length < 2) { StateHasChanged(); return; }
-        foreach (var m in VisibleModules) states[m.Key] = new ModuleState { Status = "searching" };
+        foreach (var m in modules) states[m.Key] = new ModuleState { Status = "searching" };
         StateHasChanged();
         _ = RunAsync(gen, q, token.Token, immediate);
     }
@@ -365,11 +376,12 @@
         {
             await LoadModulesAsync();
             if (gen != generation) return;
-            foreach (var m in VisibleModules) states[m.Key] = new ModuleState { Status = "searching" };
+            foreach (var m in modules) states[m.Key] = new ModuleState { Status = "searching" };
             await InvokeAsync(StateHasChanged);
         }
-        // Independent requests: a slow NAS never holds up Notes or Chat.
-        var tasks = VisibleModules.Select(m => FetchAsync(gen, m.Key, q, 1, token)).ToList();
+        // Independent requests: a slow NAS never holds up Notes or Chat. Every module is asked even under a filter,
+        // so the other chips keep their counts and Tab can move to them.
+        var tasks = modules.Select(m => FetchAsync(gen, m.Key, q, 1, token)).ToList();
         await Task.WhenAll(tasks);
     }
 
@@ -426,20 +438,28 @@
     {
         if (filter == key) return;
         filter = key;
+        activeIdx = 0; pickedIdx = -1;
         if (!HasQuery) { StateHasChanged(); return; }
-        if (key is null)
-        {
-            // Back to All: modules we already have stay; the ones hidden by the filter are fetched again.
-            var gen = ++generation;
-            cts?.Cancel(); cts?.Dispose();
-            var token = cts = new CancellationTokenSource();
-            var missing = modules.Where(m => !states.ContainsKey(m.Key) || states[m.Key].Status == "idle").ToList();
-            foreach (var m in missing) states[m.Key] = new ModuleState { Status = "searching" };
-            Rebuild(); StateHasChanged();
-            foreach (var m in missing) _ = FetchAsync(gen, m.Key, query.Trim(), 1, token.Token);
-            return;
-        }
-        StartSearch(immediate: true);
+        // Modules we already have stay (their chips keep the counts); the filtered module is asked again for 20 rows,
+        // and any module whose answer the new generation drops is asked again too.
+        var gen = ++generation;
+        cts?.Cancel(); cts?.Dispose();
+        var token = cts = new CancellationTokenSource();
+        var again = modules.Where(m => !states.TryGetValue(m.Key, out var st) || st.Status is "idle" or "searching"
+            || (m.Key == key && m.Key != PeopleKey && st.Page is { HasMore: true } && st.Items.Count < FilteredPageSize)).ToList();
+        foreach (var m in again) states[m.Key] = new ModuleState { Status = "searching" };
+        Rebuild(); StateHasChanged();
+        foreach (var m in again) _ = FetchAsync(gen, m.Key, query.Trim(), 1, token.Token);
+    }
+
+    /// Tab / Shift+Tab: the next / previous chip (All first), wrapping.
+    private void CycleFilter(bool back)
+    {
+        var keys = new List<string?> { null };
+        keys.AddRange(ChipModules.Select(m => (string?)m.Key));
+        if (keys.Count < 2) return;
+        var i = keys.IndexOf(filter);
+        SetFilter(keys[(i + (back ? -1 : 1) + keys.Count) % keys.Count]);
     }
 
     private void Retry(string module)
@@ -462,13 +482,18 @@
         _ = FetchAsync(generation, module, query.Trim(), st.Page.Page + 1, token.Token);
     }
 
-    /// One result row (shared by the plain module groups and the People list).
+    /// One result row (shared by the plain module groups and the People list). People: an admin also sees the NIK next to the
+    /// name and the position in front of Department · Division (the server sends both to admins only); the actions live in the preview.
     private RenderFragment Hit(SearchHitDto r)
     {
         var idx = flat.IndexOf(r);
         return @<button type="button" class="cp-row @(activeIdx == idx ? "active" : "") @(pickedIdx == idx ? "cp-picked" : "")" style="--i:@Math.Min(Math.Max(idx, 0), 8)"
-                    @onmousemove="() => activeIdx = idx" @onclick="() => Go(r)">
-                @if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials))
+                    @onmousemove="() => Hover(idx)" @onclick="() => Go(r)">
+                @if (r.Person is { } person)
+                {
+                    <SearchAvatar Initials="@r.Initials" Color="@r.AvatarColor" PhotoId="@person.PhotoId" Size="32" Status="@person.Presence" />
+                }
+                else if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials))
                 {
                     <span class="avatar" style="background:@r.AvatarColor">@r.Initials</span>
                 }
@@ -479,29 +504,40 @@
                     </span>
                 }
                 <span class="txt">
-                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@r.Mark">@r.Mark</span> }@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
+                    <span class="n">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Title, query)@if (r.Person?.Nik is { } nik) { <span class="gs-nik">@nik</span> }@if (r.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@r.Mark">@r.Mark</span> }@if (r.Draft) { <span class="cp-tag">Draft</span> }</span>
                     @if (!string.IsNullOrEmpty(r.Snippet))
                     {
                         <span class="s cp-snip">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Snippet, query)</span>
                     }
                     @if (!string.IsNullOrEmpty(r.Subtitle))
                     {
-                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Subtitle, query)@if (StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
+                        <span class="s">@IPop.Web.Components.Chat.SearchHighlight.Mark(r.Person?.Position is { Length: > 0 } pos ? $"{pos} · {r.Subtitle}" : r.Subtitle, query)@if (SearchPreview.StatusText(r.Status) is { } stt) { <span class="cp-free @(r.Status == "free" ? "free" : "busy")"> · @stt</span> }</span>
                     }
                 </span>
-                @if (r.Nik is not null)
-                {
-                    <span class="cp-acts">
-                        <span class="cp-cal @(activeIdx == idx && calFocus ? "on" : "")" role="link" title="View calendar (Tab)" @onclick="() => GoCalendar(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-search"></i>Calendar</span>
-                        <span class="cp-cal" role="link" title="Invite to meeting" @onclick="() => GoInvite(r)" @onclick:stopPropagation="true"><i data-lucide="calendar-plus"></i>Invite</span>
-                    </span>
-                }
-                else
-                {
-                    <span class="cp-kind">@ModuleLabel(r.Module)</span>
-                }
+                @if (r.Person is null) { <span class="cp-kind">@ModuleLabel(r.Module)</span> }
             </button>;
     }
+
+    /// Two placeholder rows under a module that has not answered yet (item 205 D).
+    private RenderFragment Skeleton => @<div class="gs-skel" aria-hidden="true">
+        @for (var i = 0; i < 2; i++) { <div class="gs-skrow"><span class="gs-sk av"></span><span class="gs-skt"><span class="gs-sk" style="width:@(i == 0 ? 62 : 48)%"></span><span class="gs-sk sm" style="width:@(i == 0 ? 40 : 52)%"></span></span></div> }
+    </div>;
+
+    /// A module that could not be searched (error, not connected, no access), with Retry / Connect.
+    private RenderFragment Note(SearchModuleInfoDto m, ModuleState st) => @<div class="cp-note cp-@st.Status" role="status">
+        <i data-lucide="@(st.Status == "error" ? "alert-triangle" : "info")"></i>
+        <span>@(st.Page?.Message ?? st.Error ?? "Could not search this module.")</span>
+        @if (st.Status == "error")
+        {
+            <button type="button" class="cp-link" @onclick="() => Retry(m.Key)">Retry</button>
+        }
+        else if (st.Page?.ActionUrl is { } act)
+        {
+            <button type="button" class="cp-link" @onclick="() => GoUrl(act)">Connect</button>
+        }
+    </div>;
+
+    private void Hover(int idx) => activeIdx = idx;
 
     private async Task Go(SearchHitDto r)
     {
@@ -518,50 +554,42 @@
 
     private void GoUrl(string url) { Palette.Close(); Nav.NavigateTo(url); }
 
-    /// Tab on a person flips Enter between their profile and their calendar.
-    private bool calFocus;
-    /// Only swallow Tab while a person row is active (applied in JS, ipop.cpBindInput).
-    private bool tabTrap => flat.Count > 0 && flat[Math.Clamp(activeIdx, 0, flat.Count - 1)].Nik is not null;
-
-    private static string? StatusText(string? status)
+    /// A preview action (Chat, Calendar, Invite): the search counts as used, then the page opens.
+    private Task GoUrlAsync(string url)
     {
-        if (status == "free") return "Free now";
-        if (status?.StartsWith("busy:") == true && DateTime.TryParse(status[5..], null, System.Globalization.DateTimeStyles.RoundtripKind, out var until))
-            return $"In a meeting until {until.ToLocalTime():HH:mm}";
-        return null;
+        if (HasQuery) _ = RecordHistoryAsync(query);
+        GoUrl(url);
+        return Task.CompletedTask;
     }
 
-    private void GoInvite(SearchHitDto r) { Palette.Close(); Nav.NavigateTo(PLinks.Invite(r.Nik!)); }
-
-    private async Task GoCalendar(SearchHitDto r)
-    {
-        if (!string.IsNullOrWhiteSpace(query)) _ = RecordHistoryAsync(query);
-        pickedIdx = flat.IndexOf(r);
-        StateHasChanged();
-        await Task.Delay(140);
-        Palette.Close();
-        Nav.NavigateTo(PLinks.Calendar(r.Nik!));
-    }
+    /// Tab moves between the module chips while they are shown (applied in JS, ipop.cpBindInput).
+    private bool tabTrap => HasQuery && !NoResults;
 
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
+        if (!HasQuery)
+        {
+            var n = Math.Min(historyList.Count, 5);
+            switch (e.Key)
+            {
+                case "ArrowDown": if (n > 0) { startIdx = (startIdx + 1) % n; StateHasChanged(); } break;
+                case "ArrowUp": if (n > 0) { startIdx = startIdx <= 0 ? n - 1 : startIdx - 1; StateHasChanged(); } break;
+                case "Enter": if (startIdx >= 0 && startIdx < n) await SelectHistory(historyList[startIdx].Query); break;
+                case "Escape": Palette.Close(); break;
+            }
+            return;
+        }
         switch (e.Key)
         {
-            case "ArrowDown": if (flat.Count > 0) { activeIdx = (activeIdx + 1) % flat.Count; calFocus = false; revealTick++; StateHasChanged(); } break;
-            case "ArrowUp": if (flat.Count > 0) { activeIdx = (activeIdx - 1 + flat.Count) % flat.Count; calFocus = false; revealTick++; StateHasChanged(); } break;
-            case "Tab":
-                if (flat.Count > 0 && flat[Math.Clamp(activeIdx, 0, flat.Count - 1)].Nik is not null) { calFocus = !calFocus; StateHasChanged(); }
-                break;
+            case "ArrowDown": if (flat.Count > 0) { activeIdx = (activeIdx + 1) % flat.Count; revealTick++; StateHasChanged(); } break;
+            case "ArrowUp": if (flat.Count > 0) { activeIdx = (activeIdx - 1 + flat.Count) % flat.Count; revealTick++; StateHasChanged(); } break;
+            case "Tab": if (tabTrap) CycleFilter(e.ShiftKey); break;
             case "Enter":
                 if (!string.IsNullOrWhiteSpace(query))
                 {
                     _ = RecordHistoryAsync(query);
                 }
-                if (flat.Count > 0)
-                {
-                    var pick = flat[Math.Clamp(activeIdx, 0, flat.Count - 1)];
-                    if (calFocus && pick.Nik is not null) await GoCalendar(pick); else await Go(pick);
-                }
+                if (flat.Count > 0) await Go(flat[Math.Clamp(activeIdx, 0, flat.Count - 1)]);
                 break;
             case "Escape": Palette.Close(); break;
         }
@@ -578,7 +606,7 @@
     public record SearchModuleInfoDto(string Key, string Label, string Icon, int Order);
     public record SearchHitDto(string Id, string Module, string Title, string? Subtitle, string? Snippet, string Url, string Icon,
         DateTime? UpdatedAt, string Match, bool Draft = false, string? AvatarColor = null, string? Initials = null, string? Nik = null, string? Status = null,
-        string? Mark = null);
+        string? Mark = null, SearchPerson? Person = null);
     public record SearchPageDto(string Module, string Status, List<SearchHitDto> Items, int Total, int Page, int PageSize, bool HasMore,
         string? Message = null, bool Partial = false, string? ActionUrl = null);
     public record SearchHistoryItemDto(Guid Id, string Query, DateTime SearchedAt);

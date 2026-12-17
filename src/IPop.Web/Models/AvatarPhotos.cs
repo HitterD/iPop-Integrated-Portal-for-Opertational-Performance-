@@ -14,8 +14,11 @@ public static class AvatarPhotos
     /// (chat rows) puts this in its change check, so a photo map that arrives late still redraws it.
     public static int Version { get; private set; }
 
+    private static Uri? _base;
+
     public static void Set(Uri apiBase, IReadOnlyDictionary<string, string>? photoIds)
     {
+        _base = apiBase;
         _urls = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}").ToString()) ?? [];
         _large = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}/large").ToString()) ?? [];
         Version++;
@@ -25,6 +28,10 @@ public static class AvatarPhotos
     public static void Clear() { _urls = []; _large = []; Version++; Changed?.Invoke(); }
 
     public static string? Url(string? nik) => nik is not null && _urls.TryGetValue(nik, out var u) ? u : null;
+
+    /// The photo URL for a payload that carries a photo id instead of a NIK (People search, Frequently contacted).
+    public static string? ById(string? photoId) => string.IsNullOrEmpty(photoId) ? null
+        : _base is null ? $"/api/photos/{Uri.EscapeDataString(photoId)}" : new Uri(_base, $"/api/photos/{Uri.EscapeDataString(photoId)}").ToString();
 
     /// Up-to-1024px copy for the photo viewer (the API falls back to the 256px avatar).
     public static string? LargeUrl(string? nik) => nik is not null && _large.TryGetValue(nik, out var u) ? u : null;
