@@ -170,4 +170,114 @@ public class ChatPollRobustnessTests
             Assert.DoesNotContain("B1", m.Content);
         });
     }
+
+    // ── Every other way to write Content: edit, thread edit, emergency, forward of typed text ──
+
+    public static TheoryData<string> PollsAMemberMightTypeIn => new()
+    {
+        """[poll]{"Question":"q","Options":["a","b"],"AllowMultiple":false,"Votes":{"0":["B1","C1","D1"]}}""",     // planted voters
+        Ok,                                                                                                         // even a well-formed empty poll: a message never BECOMES a poll
+        """[poll]{"Votes":{"0":[1]}}""",
+        "[poll]{not json",
+    };
+
+    [Theory]
+    [MemberData(nameof(PollsAMemberMightTypeIn))]
+    public async Task Editing_a_text_message_into_a_poll_is_refused_and_the_text_stays(string poll)
+    {
+        var (t, author, member, room) = Seed();
+        using var _t = t;
+        var msg = t.AddMessage(room.Id, author.Id, "hello");
+
+        var edit = await t.NewChatService().EditMessageAsync(author.Id, msg.Id, poll, default);
+
+        Assert.False(edit.Success);
+        Assert.Equal("not_editable", edit.Error);
+        Assert.Equal("hello", t.Verify().ChatMessages.Single(m => m.Id == msg.Id).Content);
+        Assert.Empty(t.Verify().ChatMessageEdits);
+        var page = await t.NewChatService().GetMessagesAsync(room.Id, member.Id, 1, 50, default);
+        Assert.DoesNotContain(page.Items, m => m.Content.StartsWith("[poll]"));
+    }
+
+    [Theory]
+    [MemberData(nameof(PollsAMemberMightTypeIn))]
+    public async Task Editing_a_thread_reply_into_a_poll_is_refused_too(string poll)
+    {
+        var (t, author, member, room) = Seed();
+        using var _t = t;
+        var parent = t.AddMessage(room.Id, member.Id, "parent");
+        var reply = await t.NewChatService().SendThreadReplyAsync(author.Id, parent.Id, new SendMessageRequest(room.Id, "in thread", Guid.NewGuid(), null, null), default);
+        Assert.True(reply.Success, reply.Error);
+
+        var edit = await t.NewChatService().EditMessageAsync(author.Id, reply.Message!.Id, poll, default);
+
+        Assert.Equal("not_editable", edit.Error);
+        Assert.Equal("in thread", t.Verify().ChatMessages.Single(m => m.Id == reply.Message.Id).Content);
+    }
+
+    [Fact]
+    public async Task Ordinary_edits_of_a_message_and_of_a_thread_reply_still_work()
+    {
+        var (t, author, _, room) = Seed();
+        using var _t = t;
+        var msg = t.AddMessage(room.Id, author.Id, "hello");
+        var edited = await t.NewChatService().EditMessageAsync(author.Id, msg.Id, "hello again, poll later [poll] not at the start", default);
+        Assert.True(edited.Success, edited.Error);
+        Assert.Equal("hello again, poll later [poll] not at the start", edited.Message!.Content);
+
+        var reply = await t.NewChatService().SendThreadReplyAsync(author.Id, msg.Id, new SendMessageRequest(room.Id, "r1", Guid.NewGuid(), null, null), default);
+        var re = await t.NewChatService().EditMessageAsync(author.Id, reply.Message!.Id, "r2", default);
+        Assert.True(re.Success, re.Error);
+        Assert.Equal("r2", re.Message!.Content);
+    }
+
+    [Fact]
+    public async Task The_edit_cannot_be_used_to_ask_which_NIK_belongs_to_whom()
+    {
+        // The review's scenario: "hello" -> a poll listing B1 (a real NIK) and ZZ9 (nobody). Nothing comes back, nothing is stored.
+        var (t, author, member, room) = Seed();
+        using var _t = t;
+        var msg = t.AddMessage(room.Id, author.Id, "hello");
+        var edit = await t.NewChatService().EditMessageAsync(author.Id, msg.Id,
+            """[poll]{"Question":"q","Options":["a","b"],"Votes":{"0":["B1","ZZ9"]}}""", default);
+        Assert.False(edit.Success);
+        Assert.Null(edit.Message);
+        var page = await t.NewChatService().GetMessagesAsync(room.Id, member.Id, 1, 50, default);
+        Assert.DoesNotContain(member.Id.ToString(), string.Concat(page.Items.Select(m => m.Content)));
+    }
+
+    [Fact]
+    public async Task An_emergency_banner_is_never_a_poll_but_a_normal_one_is_sent()
+    {
+        var (t, _, member, _) = Seed();
+        using var _t = t;
+        var owner = t.AddUser("OW1");
+        var room = t.AddRoom("group", "Ops"); t.AddMember(room.Id, owner.Id, "owner"); t.AddMember(room.Id, member.Id);
+
+        var bad = await t.NewChatService().SendEmergencyBroadcastAsync(owner.Id, room.Id, Ok.Replace("\"Votes\":{}", "\"Votes\":{\"0\":[\"B1\"]}"), default);
+        Assert.Equal("invalid_poll", bad.Error);
+        Assert.Equal("invalid_poll", (await t.NewChatService().SendEmergencyBroadcastAsync(owner.Id, room.Id, Ok, default)).Error);
+        Assert.Empty(t.Verify().ChatMessages.Where(m => m.Type == "emergency"));
+
+        var good = await t.NewChatService().SendEmergencyBroadcastAsync(owner.Id, room.Id, "Fire drill at 10:00", default);
+        Assert.True(good.Success, good.Error);
+    }
+
+    [Fact]
+    public async Task Forward_copies_a_real_poll_exactly_but_never_typed_text_that_turns_into_one()
+    {
+        var (t, author, member, room) = Seed();
+        using var _t = t;
+        var other = t.AddRoom("group", "H"); t.AddMember(other.Id, member.Id);
+        var legacyForwardPrefix = t.AddMessage(room.Id, author.Id, """[forwarded][poll]{"Question":"q","Options":["a","b"],"Votes":{"0":["B1","C1"]}}""");
+        var typedPoll = t.AddMessage(room.Id, author.Id, """[poll]{"Votes":{"0":["B1"]}}""");   // not a poll shape at all (stored by an older build)
+        var real = t.AddMessage(room.Id, author.Id, Ok.Replace("\"Votes\":{}", "\"Votes\":{\"0\":[\"B1\"]}"));
+
+        Assert.Equal("invalid_poll", (await t.NewChatService().ForwardMessageAsync(member.Id, legacyForwardPrefix.Id, other.Id, default)).Error);
+        Assert.Equal("invalid_poll", (await t.NewChatService().ForwardMessageAsync(member.Id, typedPoll.Id, other.Id, default)).Error);
+        var ok = await t.NewChatService().ForwardMessageAsync(member.Id, real.Id, other.Id, default);
+        Assert.True(ok.Success, ok.Error);
+        Assert.StartsWith("[poll]", ok.Message!.Content);
+        Assert.Equal(1, t.Verify().ChatMessages.Count(m => m.RoomId == other.Id));      // only the real poll was copied
+    }
 }

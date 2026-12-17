@@ -61,7 +61,8 @@ public static class PollVotes
 
     /// A NEW poll as a sender may post it: an object with a Question, at least two Options (strings), AllowMultiple absent or
     /// a bool, and NO votes yet (an empty or absent Votes): a sender can never plant a voter list. Not a poll: true.
-    public static bool IsValidNew(string? content)
+    /// <paramref name="allowVotes"/> is for an exact copy of a poll that already exists (forward): same shape, any (already stored) Votes.
+    public static bool IsValidNew(string? content, bool allowVotes = false)
     {
         if (!IsPoll(content)) return true;
         try
@@ -72,7 +73,7 @@ public static class PollVotes
             foreach (var o in options)
                 if (o is not JsonValue ov || !ov.TryGetValue<string>(out _)) return false;
             if (poll["AllowMultiple"] is { } am && !(am is JsonValue av && av.TryGetValue<bool>(out _))) return false;
-            if (poll["Votes"] is { } votes && !(votes is JsonObject vo && vo.Count == 0)) return false;
+            if (!allowVotes && poll["Votes"] is { } votes && !(votes is JsonObject vo && vo.Count == 0)) return false;
             return true;
         }
         catch (Exception) { return false; }

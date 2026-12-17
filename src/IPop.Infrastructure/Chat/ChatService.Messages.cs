@@ -391,6 +391,11 @@ public sealed partial class ChatService
         var cleanContent = original.Content?.StartsWith("[forwarded]") == true
             ? original.Content["[forwarded]".Length..].TrimStart()
             : original.Content;
+        // A poll is forwarded only as an exact copy of a real, well-formed poll. A message that merely LOOKS like one after the legacy
+        // "[forwarded]" prefix is stripped (typed text) would otherwise arrive as a poll with a voter list of the sender's choosing.
+        if (PollVotes.IsPoll(cleanContent)
+            && !(PollVotes.IsPoll(original.Content) && PollVotes.IsValidNew(original.Content, allowVotes: true)))
+            return new MessageResultDto(false, null, "invalid_poll");
         // Asal-usul terusan: bila pesan asal sendiri hasil terusan, pertahankan
         // pengirim ASLI pertama (rantai terusan tidak menimpa asal).
         var originSender = original.ForwardedFromSenderName ?? original.Sender?.Name ?? "Unknown";
@@ -685,6 +690,9 @@ public sealed partial class ChatService
     {
         if (string.IsNullOrWhiteSpace(content) || content.Length > 4000)
             return new MessageResultDto(false, null, content.Length > 4000 ? "content_too_long" : "content_required");
+        // An emergency banner is plain text: it is never a poll.
+        if (PollVotes.IsPoll(content))
+            return new MessageResultDto(false, null, "invalid_poll");
 
         var role = await GetMemberRoleAsync(senderId, roomId, ct);
         if (role is not ("owner" or "admin"))

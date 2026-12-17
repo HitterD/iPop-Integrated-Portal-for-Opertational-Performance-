@@ -14,6 +14,9 @@ public sealed partial class ChatService
 
         if (newContent.Length > 4000)
             return new MessageResultDto(false, null, "content_too_long");
+        // A message can never BECOME a poll: its voter list would be whatever the editor typed (see PollVotes.IsValidNew).
+        if (PollVotes.IsPoll(newContent))
+            return new MessageResultDto(false, null, "not_editable");
 
         // Same graph as the send/history paths: without ReplyTo and Room.Members the edited
         // DTO loses its quote and a group message is mapped as a DM (wrong read status).
