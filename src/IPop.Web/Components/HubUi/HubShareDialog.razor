@@ -15,7 +15,7 @@
             var group = r.Type != "dm";
             <div class="hb-pr @(on ? "hot" : "")" @key="r.Id" @onclick="() => Flip(r.Id)">
                 @if (group) { <span class="hb-dav big" style="background:@(r.AvatarColor ?? "#0f766e")"><i data-lucide="users" class="s14"></i></span> }
-                else { <PersonAvatar Name="@(r.RecipientName ?? r.Name)" Nik="@r.RecipientNik" Size="32" Decorative="true" /> }
+                else { <PersonAvatar Name="@(r.RecipientName ?? r.Name)" UserId="@(dmUsers.TryGetValue(r.Id, out var dmUser) ? dmUser : (Guid?)null)" Size="32" Decorative="true" /> }
                 <div class="hb-min"><div class="hb-n">@(group ? r.Name : r.RecipientName ?? r.Name)</div>
                     <div class="hb-d">@(group ? "Group chat" : "Direct chat")</div></div>
                 <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div>
@@ -25,7 +25,7 @@
         {
             var on = pickedPeople.Contains(p.Id);
             <div class="hb-pr @(on ? "hot" : "")" @key="p.Id" @onclick="() => FlipPerson(p.Id)">
-                <PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+                <PersonAvatar Name="@p.Name" UserId="@p.Id" Size="32" Decorative="true" />
                 <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@q" /></div>
                     <div class="hb-d">@p.Department · @(S.Topic!.People.Any(x => x.Id == p.Id) ? "in this topic" : "not in this topic")</div></div>
                 <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div>
@@ -53,7 +53,21 @@
     private CancellationTokenSource? cts;
     private int Count => picked.Count + pickedPeople.Count;
 
-    protected override async Task OnInitializedAsync() => rooms = await S.Api.ChatRoomsAsync(null);
+    private Dictionary<Guid, Guid> dmUsers = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var first = await S.Api.ChatRoomsAsync(null);
+        await LoadDmUsersAsync(first, default);
+        rooms = first;
+    }
+
+    /// The other person of each direct chat, by user id (the room list carries no id, and no NIK is used here).
+    private async Task LoadDmUsersAsync(List<RoomListDto> list, CancellationToken ct)
+    {
+        var found = await S.Api.DmRecipientsAsync(list.Where(r => r.Type == "dm").Select(r => r.Id), ct);
+        foreach (var kv in found) dmUsers[kv.Key] = kv.Value;
+    }
 
     private void Flip(Guid id) { if (!picked.Remove(id)) picked.Add(id); }
     private void FlipPerson(Guid id) { if (!pickedPeople.Remove(id)) pickedPeople.Add(id); }
@@ -67,6 +81,8 @@
         try { await Task.Delay(180, ct); } catch (TaskCanceledException) { return; }
         var found = await S.Api.ChatRoomsAsync(q, ct);
         var dir = q.Trim().Length >= 2 ? await S.Api.DirectoryAsync(q.Trim(), ct) : default;
+        if (ct.IsCancellationRequested) return;
+        await LoadDmUsersAsync(found, ct);
         if (ct.IsCancellationRequested) return;
         rooms = found;
         // People without a direct chat yet (the chat is made when sending).

@@ -1,6 +1,6 @@
 @* Someone outside the topic asked to join from a shared link. Any member can let them in or decline. *@
 <div class="hb-reqb fadein">
-    <PersonAvatar Name="@Request.Person.Name" Photo="@Request.Person.PhotoUrl" Size="32" Decorative="true" />
+    <PersonAvatar Name="@Request.Person.Name" UserId="@Request.Person.Id" Size="32" Decorative="true" />
     <div class="hb-min hb-grow">
         <div><b>@Request.Person.Name</b> <span class="hb-sub">@(Request.Person.Department is { } d ? $"({d}) " : "")asked to join this topic · @HubText.Ago(Request.CreatedAt)</span></div>
         @if (Request.Reason is { Length: > 0 } why) { <div class="hb-qt blue">@why</div> }

@@ -20,7 +20,7 @@
             {
                 <span class="hb-rel">
                     <button type="button" class="hb-fchip" @onclick='() => S.Toggle("pic")' @onclick:stopPropagation="true">
-                        @if (pic is not null) { <PersonAvatar Name="@pic.Name" Photo="@pic.PhotoUrl" Size="20" Decorative="true" />@pic.Name } else { <i data-lucide="user-round" class="s14"></i><span>PIC</span> }
+                        @if (pic is not null) { <PersonAvatar Name="@pic.Name" UserId="@pic.Id" Size="20" Decorative="true" />@pic.Name } else { <i data-lucide="user-round" class="s14"></i><span>PIC</span> }
                         <i data-lucide="chevron-down" class="s14"></i></button>
                     @if (S.Menu == "pic")
                     {
@@ -28,7 +28,7 @@
                             @foreach (var person in S.Topic!.People)
                             {
                                 <button type="button" class="hb-mi @(person.Id == picId ? "hot" : "")" @onclick="() => { picId = person.Id; S.CloseMenus(); }">
-                                    <PersonAvatar Name="@person.Name" Photo="@person.PhotoUrl" Size="22" Decorative="true" />@person.Name<small>@person.Department</small></button>
+                                    <PersonAvatar Name="@person.Name" UserId="@person.Id" Size="22" Decorative="true" />@person.Name<small>@person.Department</small></button>
                             }
                             @if (picId is not null) { <div class="hb-msep"></div><button type="button" class="hb-mi" @onclick="() => { picId = null; S.CloseMenus(); }"><i data-lucide="x"></i>No PIC</button> }
                         </div>

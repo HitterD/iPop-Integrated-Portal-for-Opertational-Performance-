@@ -14,7 +14,7 @@
             <div class="hb-pt-sub">
                 @if (p.Kind == HubPointKinds.Action)
                 {
-                    @if (p.Pic is { } pic) { <span class="hb-who"><PersonAvatar Name="@pic.Name" Photo="@pic.PhotoUrl" Size="20" Decorative="true" />@pic.Name</span> }
+                    @if (p.Pic is { } pic) { <span class="hb-who"><PersonAvatar Name="@pic.Name" UserId="@pic.Id" Size="20" Decorative="true" />@pic.Name</span> }
                     else { <span class="hb-who none">No PIC yet</span> }
                     @if (p.DueDate is { } due) { <span class="hb-due @(soon ? "soon" : "")"><i data-lucide="calendar" class="s14"></i>Due @HubText.Day(due)</span> }
                     @if (p.TaskId is { } task)

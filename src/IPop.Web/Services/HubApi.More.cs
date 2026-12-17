@@ -51,6 +51,15 @@ public sealed partial class HubApi
     public Task<HubCall<List<HubPersonDto>>> SuggestedPeopleAsync(CancellationToken ct = default) =>
         GetAsync<List<HubPersonDto>>("/api/hub/people/suggested", ct);
 
+    /// Direct chats of mine as room id → the other person's user id (avatars in "Share to Chat" by id).
+    public async Task<Dictionary<Guid, Guid>> DmRecipientsAsync(IEnumerable<Guid> roomIds, CancellationToken ct = default)
+    {
+        var ids = roomIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+        var r = await SendAsync<Dictionary<Guid, Guid>>(HttpMethod.Post, "/api/hub/people/dm-recipients", new HubRoomIdsRequest(ids), ct);
+        return r.Ok && r.Value is { } v ? v : [];
+    }
+
     public Task<HubCall<HubTopicDto>> AddMembersAsync(Guid id, IReadOnlyList<Guid> people, CancellationToken ct = default) =>
         SendAsync<HubTopicDto>(HttpMethod.Post, $"/api/hub/topics/{id}/members", new AddHubMembersRequest(people), ct);
 

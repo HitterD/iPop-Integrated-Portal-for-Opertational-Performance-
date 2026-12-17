@@ -1,6 +1,6 @@
 @inherits ComponentBase
 @* Overlapping avatars with "+N" (members, people who agreed, Seen by). *@
-<span class="hb-stack">@foreach (var p in People.Take(Max)) {<PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="Size" Title="@p.Name" />}@if (People.Count > Max) {<span class="hb-more">+@(People.Count - Max)</span>}</span>
+<span class="hb-stack">@foreach (var p in People.Take(Max)) {<PersonAvatar Name="@p.Name" UserId="@p.Id" Size="Size" Title="@p.Name" />}@if (People.Count > Max) {<span class="hb-more">+@(People.Count - Max)</span>}</span>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<HubPersonDto> People { get; set; } = [];

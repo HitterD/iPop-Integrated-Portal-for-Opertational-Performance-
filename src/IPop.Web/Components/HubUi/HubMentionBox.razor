@@ -17,7 +17,7 @@
             }
             else if (r.Person is { } p)
             {
-                <PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+                <PersonAvatar Name="@p.Name" UserId="@p.Id" Size="32" Decorative="true" />
                 <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@Query" /></div><div class="hb-d"><HubMark Text="@(p.Department ?? "")" Query="@Query" /></div></div>
                 @if (In(p.Id)) { <div class="hb-r"><span class="hb-role">@InLabel</span></div> }
             }

@@ -6,7 +6,7 @@
         <h5>This topic is private</h5>
         <p>Only the @Gate.People people in it can read it. Ask to join and one of them can let you in.</p>
         <div class="hb-acc-card">
-            <PersonAvatar Name="@Gate.StartedBy.Name" Photo="@Gate.StartedBy.PhotoUrl" Size="32" Decorative="true" />
+            <PersonAvatar Name="@Gate.StartedBy.Name" UserId="@Gate.StartedBy.Id" Size="32" Decorative="true" />
             <div class="hb-min hb-tl"><div class="hb-b">Started by @Gate.StartedBy.Name</div><div class="hb-sub">@Gate.StartedBy.Department</div></div>
             <span class="hb-cnt"><i data-lucide="users" class="s14"></i>@HubText.Plural(Gate.People, "person", "people")</span>
         </div>

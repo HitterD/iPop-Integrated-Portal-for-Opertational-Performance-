@@ -14,6 +14,18 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
     public static readonly TimeSpan RequestCooldown = TimeSpan.FromHours(24);
     public const int MaxDeclinesNotified = 2;
 
+    public async Task<IReadOnlyDictionary<Guid, Guid>> DmRecipientsAsync(Guid me, IReadOnlyCollection<Guid> roomIds, CancellationToken ct)
+    {
+        var ids = roomIds.Distinct().Take(60).ToList();
+        if (ids.Count == 0) return new Dictionary<Guid, Guid>();
+        var rows = await (from m in db.ChatRoomMembers.AsNoTracking()
+                          join r in db.ChatRooms.AsNoTracking() on m.RoomId equals r.Id
+                          where ids.Contains(r.Id) && r.Type == "dm" && m.LeftAt == null && m.UserId != me
+                                && db.ChatRoomMembers.Any(x => x.RoomId == r.Id && x.UserId == me && x.LeftAt == null)
+                          select new { r.Id, m.UserId }).ToListAsync(ct);
+        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.First().UserId);
+    }
+
     public async Task<HubDirectoryDto> DirectoryAsync(Guid me, string? q, CancellationToken ct)
     {
         var term = (q ?? "").Trim();

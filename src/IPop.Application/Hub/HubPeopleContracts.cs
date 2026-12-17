@@ -14,6 +14,7 @@ public sealed record HubGateDto(bool Member, HubPersonDto StartedBy, int People,
 public sealed record HubAccessRequestDto(Guid Id, HubPersonDto Person, string? Reason, DateTime CreatedAt);
 
 public sealed record AddHubMembersRequest(IReadOnlyList<Guid>? People);
+public sealed record HubRoomIdsRequest(IReadOnlyList<Guid>? RoomIds);
 public sealed record HubAccessRequestBody(string? Reason);
 
 public interface IHubPeopleService
@@ -23,6 +24,9 @@ public interface IHubPeopleService
     /// Active people of one department, for "@Finance = everyone in Finance" (the client confirms the count).
     Task<IReadOnlyList<HubPersonDto>> DepartmentPeopleAsync(Guid departmentId, CancellationToken ct);
     Task<IReadOnlyList<HubPersonDto>> SuggestedAsync(Guid me, CancellationToken ct);
+    /// Direct chats of mine (room id → the other person's user id), so "Share to Chat" can draw their avatar by id.
+    /// Only rooms I am in; the other person's NIK never reaches the client.
+    Task<IReadOnlyDictionary<Guid, Guid>> DmRecipientsAsync(Guid me, IReadOnlyCollection<Guid> roomIds, CancellationToken ct);
     Task<HubResult<HubTopicDto>> AddMembersAsync(Guid me, Guid topicId, AddHubMembersRequest req, CancellationToken ct);
     Task<HubResult<bool>> LeaveAsync(Guid me, Guid topicId, CancellationToken ct);
     Task<HubResult<HubTopicDto>> RemoveAsync(Guid me, Guid topicId, Guid userId, CancellationToken ct);

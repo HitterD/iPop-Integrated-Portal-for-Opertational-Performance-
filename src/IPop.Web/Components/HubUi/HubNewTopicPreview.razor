@@ -9,7 +9,7 @@
         <span class="hb-pill kindp"><i data-lucide="calendar-clock"></i>@(due is { } d ? $"Answer by {HubText.Day(d)}" : "No date")</span>
         <span class="hb-pill vis"><i data-lucide="lock"></i>Private · @(Draft.People.Count + 1)</span></div>
     <div class="hb-prev-t">@(Draft.Title.Length > 0 ? Draft.Title : "Untitled topic")</div>
-    <div class="hb-post"><div class="hb-rail"><PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="40" Decorative="true" /></div>
+    <div class="hb-post"><div class="hb-rail"><PersonAvatar Name="@(S.Auth.Me?.Name)" UserId="@(S.Auth.Me?.UserId)" Size="40" Decorative="true" /></div>
         <div class="hb-min"><div class="hb-ph1"><b>@(S.Auth.Me?.Name)</b><span class="hb-dept">@(S.Auth.Me?.Department)</span><span class="hb-t">· now</span></div>
             <div class="hb-body"><HubBody OwnDraft="true" Text="@HubMentions.ToWire(Draft.Body, [.. Draft.MentionPeople, .. Draft.MentionDepts])" /></div>
             @if (images.Count > 0)
