@@ -66,7 +66,7 @@ public sealed class PasswordResetService(IPopDbContext db, IPasswordHasher hashe
         var token = await db.PasswordResetTokens.Include(t => t.User)
             .FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
         if (token is null || token.UsedAt is not null || token.ExpiresAt <= now || !token.User.IsActive)
-            return (new AuthError("invalid_token", "This reset link is invalid or has expired. Request a new one."), 400);
+            return (new AuthError("invalid_token", "This reset link has expired, was already used, or was replaced by a newer email. Request a new link and use the newest email."), 400);
 
         var fields = AuthWorkflow.ValidatePolicy(req.NewPassword ?? "", req.ConfirmPassword ?? "");
         if (fields.Count > 0)

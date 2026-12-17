@@ -36,7 +36,7 @@ public static class AuthEndpoints
         });
 
         // Anonymous; always 202 so the response never reveals whether an account exists.
-        // The link points back at the web origin that asked (validated against the CORS list).
+        // The link points at App:PublicWebUrl (else the allowed web origin that asked), see ResetUrlBase.
         g.MapPost("/forgot-password", async (ForgotPasswordRequest req, IPasswordReset svc,
             IConfiguration cfg, HttpContext http, CancellationToken ct) =>
         {
@@ -63,13 +63,15 @@ public static class AuthEndpoints
     internal static string? ClientIp(HttpContext http, IConfiguration cfg) => IPop.Api.Notifier.ClientAddress.Of(http, cfg);
     private static string? Ip(HttpContext http) => ClientIp(http, http.RequestServices.GetRequiredService<IConfiguration>());
 
+    /// The public address when one is configured: a link built from the LAN origin (http://192.168.2.89) opens
+    /// nowhere outside the office (a phone on mobile data, a home PC). Without it, the allowed origin that asked.
     internal static string ResetUrlBase(HttpContext http, IConfiguration cfg)
     {
         var allowed = cfg.GetSection("Cors:WebOrigins").Get<string[]>() ?? [];
         var origin = http.Request.Headers.Origin.ToString();
-        var web = allowed.Contains(origin, StringComparer.OrdinalIgnoreCase)
-            ? origin
-            : cfg["App:PublicWebUrl"] ?? allowed.FirstOrDefault() ?? "http://localhost:5103";
+        var web = cfg["App:PublicWebUrl"] is { Length: > 0 } publicWeb ? publicWeb
+            : allowed.Contains(origin, StringComparer.OrdinalIgnoreCase) ? origin
+            : allowed.FirstOrDefault() ?? "http://localhost:5103";
         return web.TrimEnd('/') + "/reset-password";
     }
 }

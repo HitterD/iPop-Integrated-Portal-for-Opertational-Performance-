@@ -17,6 +17,11 @@
     /// Open to everyone, signed in or not, and never redirected (the /app install landing).
     private static readonly string[] PublicPages = ["app"];
     public static bool IsPublic(string path) => PublicPages.Contains(path.Trim('/').ToLowerInvariant());
+    /// "Choose a new password" from the reset email. Reachable signed in or not: a browser that still holds a session
+    /// (the same PC, a phone that stayed signed in) used to be sent to /dashboard, so the form never showed.
+    public static bool IsResetLink(string path, string? query) =>
+        path.Trim('/').Equals("reset-password", StringComparison.OrdinalIgnoreCase)
+        && (query ?? "").TrimStart('?').Split('&').Any(p => p.StartsWith("token=", StringComparison.Ordinal) && p.Length > 6);
 
     /// Only same-site paths ("/sso/authorize?…"), never "//host" or "https://…", so a crafted link can't send a
     /// freshly signed-in user to another site.
@@ -32,9 +37,11 @@
         }
 
         // NavigationContext.Path can carry the query string ("login?returnUrl=…"); match on the path alone.
-        var rawPath = ctx.Path.Split('?', 2)[0];
+        var parts = ctx.Path.Split('?', 2);
+        var rawPath = parts[0];
         var path = rawPath.Trim('/').ToLowerInvariant();
         if (IsPublic(path)) return;
+        if (IsResetLink(path, parts.Length > 1 ? parts[1] : new Uri(Nav.Uri).Query)) return;
         var isAuthPage = AuthPages.Contains(path);
 
         if (!Auth.IsAuthenticated)
