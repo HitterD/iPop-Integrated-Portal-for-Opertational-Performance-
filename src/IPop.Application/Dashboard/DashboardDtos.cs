@@ -32,19 +32,23 @@ public record DashboardAgendaItem(string Kind, Guid Id, string Title, string Sub
     bool Ended, bool Overdue, string Url, string? RoomName, bool AllDay = false, string? Source = null);
 
 /// Kind: "ack" | "missed-call" | "mention" | "note" | "overdue".
-public record DashboardAttentionItem(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik = null);
+/// PeerUserId: the caller of a missed call (avatar, call back). PeerNik is the legacy key, admins only (null for everyone else).
+public record DashboardAttentionItem(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik = null, Guid? PeerUserId = null);
 
 public record DashboardTaskItem(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue);
 
 public record DashboardProjectItem(Guid Id, string Name, string Status, int Done, int Total, int Progress);
 
-/// PeerNik: the other person in a DM (for their photo); null for groups.
+/// PeerUserId: the other person in a DM (for their photo); null for groups.
+/// PeerNik is the legacy key, admins only (null for everyone else); a client that still reads it simply shows initials.
 public record DashboardChatItem(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor,
-    string? PeerNik = null);
+    string? PeerNik = null, Guid? PeerUserId = null);
 
 public record DashboardNewsItem(Guid Id, string Type, string Title, DateTime? PublishedAt, bool NeedsAck);
 
-public record DashboardPersonItem(string Nik, string Name, string Status);
+/// UserId identifies the person (avatar, profile link, live presence). Nik is the legacy key for tabs that still read it:
+/// the real NIK for an admin, "" for everyone else (office rule: NIK is never sent to non-admins).
+public record DashboardPersonItem(Guid UserId, string Name, string Status, string Nik = "");
 
 /// Pages I opened lately (or own), newest first. Sub is "Edited by …" / "You" plus when.
 public record DashboardNoteItem(Guid Id, string Title, string? Emoji, string EditedBy, DateTime UpdatedAt, bool Favorite);

@@ -195,7 +195,7 @@ else
                         }
                         else
                         {
-                            <PersonAvatar Nik="@c.PeerNik" Name="@c.Name" Size="34" Class="av" Decorative="true" />
+                            <PersonAvatar UserId="@c.PeerUserId" Name="@c.Name" Size="34" Class="av" Decorative="true" />
                         }
                         <span class="tx"><b>@c.Name</b><span>@(c.LastMessage ?? "No messages")</span></span>
                         <span class="rt">@(c.LastMessageAt is { } lm ? When(lm) : "")@if (c.Unread > 0) { <span class="ud"></span> }</span>
@@ -277,8 +277,8 @@ else
                 <div class="dw-team">
                     @foreach (var p in data.Online)
                     {
-                        <a class="dw-tm" href="@PLinks.Profile(p.Nik)" title="@p.Name · @PresenceLabel(p.Status)">
-                            <PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="46" Class="@($"av st-{p.Status}")" Decorative="true" />
+                        <a class="dw-tm" href="@PLinks.Profile(p.UserId)" title="@p.Name · @PresenceLabel(p.Status)">
+                            <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="46" Class="@($"av st-{p.Status}")" Decorative="true" />
                             <span>@IPop.Application.PersonName.Short(p.Name)</span>
                         </a>
                     }
@@ -343,10 +343,10 @@ else
     private IReadOnlyList<DashboardPhone.TaskItem> PhoneTasks => data?.MyTasks.Select((t, i) => new DashboardPhone.TaskItem(i, t.Title, t.ProjectName,
         $"/projects/{t.ProjectId}?task={t.Id}", DueLabel(t), t.Overdue || t.DueDate?.Date == DateTime.Today)).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.ChatItem> PhoneChats => data?.Chats.Select(c => new DashboardPhone.ChatItem(c.Name,
-        c.LastMessage ?? "No messages yet", $"/chat/{c.Id}", c.PeerNik, c.Unread)).ToList() ?? [];
+        c.LastMessage ?? "No messages yet", $"/chat/{c.Id}", c.PeerUserId, c.Unread)).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.ProjectItem> PhoneProjects => data?.Projects.Select(p => new DashboardPhone.ProjectItem(p.Name,
         $"{p.Done} of {p.Total} done", $"/projects/{p.Id}", p.Progress)).ToList() ?? [];
-    private IReadOnlyList<DashboardPhone.PersonItem> PhoneTeam => data?.Online.Select(p => new DashboardPhone.PersonItem(IPop.Application.PersonName.Display(p.Name) ?? p.Name, p.Nik)).ToList() ?? [];
+    private IReadOnlyList<DashboardPhone.PersonItem> PhoneTeam => data?.Online.Select(p => new DashboardPhone.PersonItem(IPop.Application.PersonName.Display(p.Name) ?? p.Name, p.UserId)).ToList() ?? [];
     private string PhoneSummary
     {
         get
@@ -383,12 +383,12 @@ else
         DateTime? NextMeetingAt, string? NextMeetingTitle, Guid? NextMeetingId, int AckPending, int MissedCalls);
     private record AgendaDto(string Kind, Guid Id, string Title, string Sub, DateTime? StartAt, DateTime? EndAt,
         bool Ended, bool Overdue, string Url, string? RoomName, bool AllDay = false, string? Source = null);
-    private record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik);
+    private record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, Guid? PeerUserId = null);
     private record TaskDto(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue);
     private record ProjectDto(Guid Id, string Name, string Status, int Done, int Total, int Progress);
-    private record ChatDto(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor, string? PeerNik = null);
+    private record ChatDto(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor, Guid? PeerUserId = null);
     private record NewsDto(Guid Id, string Type, string Title, DateTime? PublishedAt, bool NeedsAck);
-    private record PersonDto(string Nik, string Name, string Status);
+    internal record PersonDto(Guid UserId, string Name, string Status);
     private record DashboardOnlineDto(List<PersonDto> Online, int OnlineCount);
     private record StatusDto(string Label, string State, string Note);
     private record NoteDto(Guid Id, string Title, string? Emoji, string EditedBy, DateTime UpdatedAt, bool Favorite);
@@ -407,7 +407,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        Auth.PresenceChanged += OnPresenceChanged;
+        Auth.PresenceChangedById += OnPresenceChanged;
         await Auth.LoadMeAsync();
         // Last-seen dashboard first, then refresh behind it: no skeletons on a repeat visit.
         data ??= Normalize(Cache.Peek<DashboardDto>(CacheKey));
@@ -426,18 +426,30 @@ else
     // re-reads /api/dashboard/online, debounced so a login burst is one small request.
     private CancellationTokenSource? _presenceReload;
 
-    private void OnPresenceChanged(string nik, string status)
+    internal enum OnlineChange { None, Patched, Reload }
+
+    /// Patches a listed person's status in place (keyed by user id, never NIK). Anyone arriving or leaving needs the
+    /// list re-read; someone we weren't showing going away, or an unchanged status, needs nothing.
+    internal static OnlineChange ApplyPresence(List<PersonDto> online, Guid userId, string status)
     {
-        if (data is null || string.Equals(nik, Auth.Me?.Nik, StringComparison.OrdinalIgnoreCase)) return;
-        var i = data.Online.FindIndex(p => string.Equals(p.Nik, nik, StringComparison.OrdinalIgnoreCase));
+        var i = online.FindIndex(p => p.UserId == userId);
         if (i >= 0 && status != "off")
         {
-            if (data.Online[i].Status == status) return;
-            data.Online[i] = data.Online[i] with { Status = status };
-            _ = InvokeAsync(StateHasChanged);
-            return;
+            if (online[i].Status == status) return OnlineChange.None;
+            online[i] = online[i] with { Status = status };
+            return OnlineChange.Patched;
         }
-        if (i < 0 && status == "off") return; // someone we weren't showing went away
+        return i < 0 && status == "off" ? OnlineChange.None : OnlineChange.Reload;
+    }
+
+    private void OnPresenceChanged(Guid userId, string status)
+    {
+        if (data is null || userId == Auth.Me?.UserId) return;
+        switch (ApplyPresence(data.Online, userId, status))
+        {
+            case OnlineChange.None: return;
+            case OnlineChange.Patched: _ = InvokeAsync(StateHasChanged); return;
+        }
         _presenceReload?.Cancel();
         var cts = _presenceReload = new CancellationTokenSource();
         _ = InvokeAsync(async () =>
@@ -456,7 +468,7 @@ else
     public void Dispose()
     {
         Phone.Changed -= PhoneChanged;
-        Auth.PresenceChanged -= OnPresenceChanged;
+        Auth.PresenceChangedById -= OnPresenceChanged;
         _presenceReload?.Cancel();
     }
 
@@ -488,9 +500,9 @@ else
 
     private async Task OpenAttention(AttentionDto a)
     {
-        if (a.Kind == "missed-call" && !string.IsNullOrEmpty(a.PeerNik))
+        if (a.Kind == "missed-call" && a.PeerUserId is { } peerId)
         {
-            var room = await CallSvc.CreateAsync(a.PeerNik);
+            var room = await CallSvc.CreateAsync(peerId.ToString("D"));
             if (room is not null) Nav.NavigateTo("/calls");
             return;
         }

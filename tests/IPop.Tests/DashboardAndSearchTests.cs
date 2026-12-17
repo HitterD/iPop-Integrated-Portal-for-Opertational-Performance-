@@ -165,14 +165,59 @@ public class DashboardAndSearchTests
         Assert.Contains(dto.Attention, a => a.Kind == "overdue");
         Assert.Contains(dto.Agenda, a => a.Kind == "meeting" && a.Title == "Line 3 standup");
         Assert.Contains(dto.Projects, p => p.Name == "Kopi Line 3" && p.Done == 1 && p.Total == 2);
-        Assert.Contains(dto.Online, p => p.Nik == "DASH_BOB" && p.Status == "on");
+        Assert.Contains(dto.Online, p => p.UserId == bob.Id && p.Status == "on");
         Assert.Contains(dto.Status, s => s.Label == "HRIS sync");
 
         // Presence changes re-read only this list; it must match the full dashboard's card.
         var online = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).OnlineAsync(me.Id);
         Assert.Equal(dto.OnlineCount, online.OnlineCount);
-        Assert.Equal(dto.Online.Select(p => p.Nik), online.Online.Select(p => p.Nik));
-        Assert.DoesNotContain(online.Online, p => p.Nik == "DASH_ME");
+        Assert.Equal(dto.Online.Select(p => p.UserId), online.Online.Select(p => p.UserId));
+        Assert.DoesNotContain(online.Online, p => p.UserId == me.Id);
+    }
+
+    [Fact]
+    public async Task Dashboard_people_carry_user_ids_and_the_NIK_only_for_admins()
+    {
+        using var t = new TestDb();
+        var employee = t.AddUser("PRIV_EMP"); employee.TimeZoneId = "UTC";
+        var admin = t.AddAdmin("PRIV_ADM"); admin.TimeZoneId = "UTC";
+        var bob = t.AddUser("PRIV_BOB"); bob.Name = "Bob Peer";
+        bob.PresenceLastSeenAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        foreach (var viewer in new[] { employee, admin })
+        {
+            var dm = t.AddRoom("dm", null);
+            t.AddMember(dm.Id, viewer.Id); t.AddMember(dm.Id, bob.Id);
+            t.AddMessage(dm.Id, bob.Id, "hi", at: now.AddMinutes(-1));
+            var call = new CallRoom { Id = Guid.NewGuid(), CreatorId = bob.Id, Kind = "voice", Status = "ended",
+                StartedAt = now.AddMinutes(-10), CreatedAt = now, UpdatedAt = now };
+            t.Db.CallRooms.Add(call);
+            t.Db.CallParticipants.Add(new CallParticipant { Id = Guid.NewGuid(), CallId = call.Id, UserId = bob.Id, Status = "left", JoinedAt = now });
+            t.Db.CallParticipants.Add(new CallParticipant { Id = Guid.NewGuid(), CallId = call.Id, UserId = viewer.Id, Status = "missed", JoinedAt = now });
+            t.Db.CallHistories.Add(new CallHistory { Id = Guid.NewGuid(), CallId = call.Id, PerformerId = viewer.Id, Direction = "incoming",
+                Result = "missed", StartedAt = call.StartedAt, EndedAt = call.StartedAt });
+        }
+        await t.Db.SaveChangesAsync();
+
+        var forEmployee = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(employee.Id))!;
+        var forAdmin = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(admin.Id))!;
+        var employeeOnline = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).OnlineAsync(employee.Id);
+
+        // Everyone gets the user id for avatars, profile links, presence and "Call back".
+        foreach (var dto in new[] { forEmployee, forAdmin })
+        {
+            Assert.Equal(bob.Id, Assert.Single(dto.Chats).PeerUserId);
+            Assert.Equal(bob.Id, Assert.Single(dto.Attention, a => a.Kind == "missed-call").PeerUserId);
+            Assert.Contains(dto.Online, p => p.UserId == bob.Id);
+        }
+        // Only the admin also gets the legacy NIK; nobody else, on either the full read or the online refresh.
+        Assert.All(forEmployee.Online, p => Assert.Equal("", p.Nik));
+        Assert.All(employeeOnline.Online, p => Assert.Equal("", p.Nik));
+        Assert.Null(Assert.Single(forEmployee.Chats).PeerNik);
+        Assert.Null(Assert.Single(forEmployee.Attention, a => a.Kind == "missed-call").PeerNik);
+        Assert.Contains(forAdmin.Online, p => p.Nik == "PRIV_BOB");
+        Assert.Equal("PRIV_BOB", Assert.Single(forAdmin.Chats).PeerNik);
+        Assert.DoesNotContain("PRIV_BOB", System.Text.Json.JsonSerializer.Serialize(forEmployee));
     }
 
     [Fact]

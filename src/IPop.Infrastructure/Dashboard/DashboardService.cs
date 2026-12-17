@@ -6,6 +6,7 @@ using IPop.Infrastructure.Rbac;
 using IPop.Application.Dashboard;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Dashboard;
@@ -45,6 +46,11 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
     {
         var me = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (me is null) return null;
+
+        // Roles are read once, first: projects, news targeting and the calendar's news part use them, and so does the
+        // NIK rule (only an admin gets a NIK in the lists below).
+        var roles = await db.UserRoles.AsNoTracking().Where(ur => ur.UserId == userId).Select(ur => ur.Role.Name).ToListAsync(ct);
+        var isAdmin = roles.Contains("Admin");
 
         var now = DateTime.UtcNow;
         var tz = ResolveTimeZone(me.TimeZoneId);
@@ -102,7 +108,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .ToListAsync(ct);
         var dmPeers = await db.ChatRoomMembers.AsNoTracking()
             .Where(m => topIds.Contains(m.RoomId) && m.UserId != userId)
-            .Select(m => new { m.RoomId, m.User.Name, m.User.Nik })
+            .Select(m => new { m.RoomId, m.UserId, m.User.Name, m.User.Nik })
             .ToListAsync(ct);
         var chats = topRooms.Select(r =>
         {
@@ -110,7 +116,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             var peer = r.Type == "dm" ? dmPeers.FirstOrDefault(p => p.RoomId == r.Id) : null;
             var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : r.Name ?? "Group";
             var text = last is null ? null : last.IsDeleted ? "Message deleted" : Snip(last.Content, 80);
-            return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor, peer?.Nik);
+            return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor,
+                peer is null ? null : PeopleViewer.Nik(isAdmin, peer.Nik), peer?.UserId);
         }).ToList();
 
         // ── Tasks ──
@@ -126,9 +133,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Select(t => new DashboardTaskItem(t.Id, t.ProjectId, t.Title, t.ProjectName, t.DueDate, IsOverdue(t.DueDate)))
             .ToList();
 
-        // ── Who I am ── read once; projects, news targeting and the calendar's news part all use these.
-        var roles = await db.UserRoles.AsNoTracking().Where(ur => ur.UserId == userId).Select(ur => ur.Role.Name).ToListAsync(ct);
-        var isAdmin = roles.Contains("Admin");
+        // ── Who I am ── (roles are read at the top of the build)
         var deptCode = me.DepartmentId is null ? null
             : await db.Departments.AsNoTracking().Where(d => d.Id == me.DepartmentId).Select(d => d.Code).FirstOrDefaultAsync(ct);
         var memberOfIds = await db.ProjectMembers.AsNoTracking().Where(pm => pm.UserId == userId).Select(pm => pm.ProjectId).ToListAsync(ct);
@@ -219,13 +224,13 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var callers = missedCallIds.Count == 0 ? [] : await db.CallParticipants.AsNoTracking()
             .Where(p => missedCallIds.Contains(p.CallId) && p.UserId != userId)
             .OrderBy(p => p.Id)
-            .Select(p => new { p.CallId, p.User.Name, p.User.Nik })
+            .Select(p => new { p.CallId, p.UserId, p.User.Name, p.User.Nik })
             .ToListAsync(ct);
         attention.AddRange(missedTop
             .Select(m => new { m.StartedAt, Caller = callers.FirstOrDefault(c => c.CallId == m.CallId) })
             .Where(m => m.Caller is not null)
             .Select(m => new DashboardAttentionItem("missed-call",
-                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", m.Caller.Nik)));
+                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", PeopleViewer.Nik(isAdmin, m.Caller.Nik), m.Caller.UserId)));
 
         var mentions = await db.ChatMentions.AsNoTracking()
             .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7))
@@ -292,7 +297,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .ToListAsync(ct);
 
         // ── Team online ──
-        var online = await OnlineListAsync(userId, now, ct);
+        var online = await OnlineListAsync(userId, isAdmin, now, ct);
 
         // ── System status ── admins only: HRIS/mail/NAS health is operational detail, not for every employee
         // (the page already hid it, but the API sent it to everyone).
@@ -348,19 +353,19 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
     public async Task<DashboardOnlineDto> OnlineAsync(Guid userId, CancellationToken ct = default)
     {
-        var online = await OnlineListAsync(userId, DateTime.UtcNow, ct);
+        var online = await OnlineListAsync(userId, await PeopleViewer.CanSeeNikAsync(db, userId, ct), DateTime.UtcNow, ct);
         return new DashboardOnlineDto(online.Take(10).ToList(), online.Count);
     }
 
-    private async Task<List<DashboardPersonItem>> OnlineListAsync(Guid userId, DateTime now, CancellationToken ct)
+    private async Task<List<DashboardPersonItem>> OnlineListAsync(Guid userId, bool admin, DateTime now, CancellationToken ct)
     {
         var awayCutoff = now - PresenceStatus.OfflineAfter;
         var present = await db.Users.AsNoTracking()
             .Where(u => u.IsActive && u.Id != userId && u.PresenceLastSeenAt > awayCutoff)
-            .Select(u => new { u.Nik, u.Name, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
+            .Select(u => new { u.Id, u.Nik, u.Name, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle })
             .ToListAsync(ct);
         return present
-            .Select(u => new DashboardPersonItem(u.Nik, u.Name, PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle)))
+            .Select(u => new DashboardPersonItem(u.Id, u.Name, PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle), PeopleViewer.Nik(admin, u.Nik) ?? ""))
             .Where(p => p.Status != "off")
             .OrderBy(p => p.Status == "on" ? 0 : p.Status == "busy" ? 1 : 2).ThenBy(p => p.Name)
             .ToList();
