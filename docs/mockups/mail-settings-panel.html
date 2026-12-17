@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iPop Mail — settings panel (before / after)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+/* ===== Tokens (copied from mail-layout-outlook.html / v6 friendly shell) ===== */
+:root{
+  --frame:#123528; --frame-2:#1a4535; --frame-ink:#e7f2ec; --frame-ink-2:#a3c2b3; --frame-label:#b3d0c1; --frame-line:rgba(255,255,255,.10);
+  --content:#f5f5f7; --card:#fff; --fill:rgba(118,118,128,.12); --fill-2:rgba(118,118,128,.07);
+  --sep:rgba(60,60,67,.14); --hair:rgba(60,60,67,.16); --ink:#1d1d1f; --ink-2:#424245; --ink-3:#6e6e73; --ink-4:#aeaeb2;
+  --green:#2e9e5b; --green-h:#278a4f; --green-soft:rgba(46,158,91,.12); --sel:#F0F9F3; --red:#ff3b30; --blue:#0a84ff; --orange:#ff9f0a;
+  --glass:rgba(255,255,255,.78); --pop:0 24px 60px -18px rgba(0,0,0,.35),0 0 0 .5px rgba(0,0,0,.08); --ease:cubic-bezier(.32,.72,0,1);
+  --cat-work-ic:#8cc3f0; --cat-comm-ic:#f2a58b; --cat-res-ic:#f0c76a; --cat-admin-ic:#b9c6cf;
+  --batik:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60' viewBox='0 0 60 60'%3E%3Cg fill='none' stroke='%23e3ad3c' stroke-width='1.5'%3E%3Cellipse cx='15' cy='15' rx='13' ry='6.2' transform='rotate(45 15 15)'/%3E%3Cellipse cx='45' cy='15' rx='13' ry='6.2' transform='rotate(-45 45 15)'/%3E%3Cellipse cx='15' cy='45' rx='13' ry='6.2' transform='rotate(-45 15 45)'/%3E%3Cellipse cx='45' cy='45' rx='13' ry='6.2' transform='rotate(45 45 45)'/%3E%3C/g%3E%3Cg fill='%23e3ad3c'%3E%3Ccircle cx='30' cy='30' r='2.6'/%3E%3Ccircle cx='0' cy='0' r='2.6'/%3E%3Ccircle cx='60' cy='0' r='2.6'/%3E%3Ccircle cx='0' cy='60' r='2.6'/%3E%3Ccircle cx='60' cy='60' r='2.6'/%3E%3C/g%3E%3C/svg%3E");
+  /* Tag palette (new, built from existing label/category colours) */
+  --t-kpi:#3a86c8; --t-sign:#2e9e5b; --t-info:#6f8290; --t-urgent:#e5372b; --t-mine1:#d19a2a; --t-mine2:#1f8fa6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-font-smoothing:antialiased}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Inter,"Segoe UI",system-ui,sans-serif;font-size:14px;line-height:1.45;letter-spacing:-.011em;color:var(--ink);background:#0b0b0c;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit}
+input,textarea{font:inherit;color:inherit}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:3px solid rgba(10,132,255,.55);outline-offset:2px;border-radius:8px}
+.tr{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* ===== Mockup chrome ===== */
+.mock-top{position:fixed;z-index:300;top:0;left:0;right:0;height:52px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#0b0b0c;border-bottom:.5px solid rgba(255,255,255,.1)}
+.mock-top .lbl{color:#8e8e93;font-size:12px;font-weight:650;white-space:nowrap;margin-right:4px}
+.mock-top .lbl b{color:#f5f5f7}
+.mock-tabs{display:flex;gap:2px;padding:3px;border-radius:12px;background:rgba(255,255,255,.08);min-width:0;overflow-x:auto;scrollbar-width:none}
+.mock-tabs button{color:#d1d1d6;font-size:12px;font-weight:600;padding:6px 11px;border-radius:9px;white-space:nowrap}
+.mock-tabs button.on{background:#fff;color:#1d1d1f}
+.mock-sp{flex:1}
+.mock-note{color:#8e8e93;font-size:11.5px;white-space:nowrap}
+#root{position:fixed;inset:52px 0 0 0;overflow:hidden}
+.sc{display:none;height:100%}
+body[data-v=before] .sc-before,body[data-v=after] .sc-after,body[data-v=admin] .sc-admin{display:block}
+.mob{display:none}
+/* cross-module marker: "this touches another module" */
+.xt{display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px 0 5px;border-radius:5px;background:#7a4fd6;color:#fff;font-size:10px;font-weight:700;letter-spacing:.02em;white-space:nowrap;vertical-align:middle}
+.xt .i{width:10px;height:10px;stroke-width:2.4}
+.ann{position:fixed;z-index:250;left:10px;bottom:12px;width:244px;padding:12px 13px;border-radius:14px;background:rgba(255,251,230,.97);color:#4d3d0f;font-size:11.5px;line-height:1.48;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.ann > b{display:block;margin-bottom:4px;font-size:12.5px}
+.ann ul{padding-left:15px}.ann li{margin-top:3px}
+.ann .xt{height:15px;font-size:9.5px}
+
+/* ===== Friendly shell: forest-green frame, batik, rounded content panel ===== */
+.shell{display:grid;grid-template-columns:264px minmax(0,1fr);grid-template-rows:72px minmax(0,1fr);height:100%;background:var(--frame);color:var(--frame-ink)}
+.side{grid-row:1/span 2;display:flex;flex-direction:column;padding:16px 0 14px 14px;min-height:0;position:relative;isolation:isolate}
+.side::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;opacity:.14;pointer-events:none;z-index:-1;background:var(--batik) 0 0/54px 54px repeat;-webkit-mask-image:linear-gradient(to top,#000 35%,transparent);mask-image:linear-gradient(to top,#000 35%,transparent)}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 10px 12px;font-weight:800;font-size:20px;letter-spacing:-.02em;color:#fff}
+.brand i{width:32px;height:32px;border-radius:10px;background:linear-gradient(140deg,#d9a46a,#8a5a3c);display:grid;place-items:center;font-style:normal;font-size:13px}
+.grp-h{display:flex;align-items:center;gap:8px;padding:6px 12px;margin-right:14px;font-size:11.5px;font-weight:700;letter-spacing:.02em;color:var(--frame-label)}
+.grp-h::after{content:"";flex:1;height:1px;background:var(--frame-line)}
+.item{position:relative;display:flex;align-items:center;gap:12px;height:40px;padding:0 12px;margin:0 14px 2px 0;border-radius:11px;font-size:14.5px;font-weight:550}
+.item .i{width:19px;height:19px}
+.item.active{margin-right:0;border-radius:13px 0 0 13px;background:var(--content);color:var(--ink);font-weight:700}
+.item.active::before,.item.active::after{content:"";position:absolute;right:0;width:16px;height:16px}
+.item.active::before{top:-16px;border-bottom-right-radius:13px;box-shadow:6px 6px 0 6px var(--content)}
+.item.active::after{bottom:-16px;border-top-right-radius:13px;box-shadow:6px -6px 0 6px var(--content)}
+.item.active .i{color:var(--green)}
+.c1 .i{color:var(--cat-work-ic)}.c2 .i{color:var(--cat-comm-ic)}.c3 .i{color:var(--cat-res-ic)}.c4 .i{color:var(--cat-admin-ic)}
+.item .nb{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#ff453a;color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+.top{display:flex;align-items:center;gap:14px;padding:0 26px 0 22px;min-width:0}
+.top h1{font-size:22px;font-weight:700;letter-spacing:-.4px;color:#fff;line-height:1.2}
+.top small{font-size:13px;color:var(--frame-ink-2);white-space:nowrap}
+.top .sp{flex:1;align-self:stretch;position:relative;isolation:isolate}
+.top .sp::before{content:"";position:absolute;inset:0;opacity:.18;z-index:-1;background:var(--batik) 0 0/54px 54px repeat;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
+.gs{width:clamp(240px,22vw,420px);height:46px;display:flex;align-items:center;gap:11px;padding:0 14px 0 16px;border-radius:14px;border:1px solid var(--frame-line);background:rgba(255,255,255,.11);color:#c5dbcf;font-size:15px}
+.pres{height:42px;padding:0 14px;display:flex;align-items:center;gap:9px;border-radius:12px;background:var(--frame-2);font-size:14.5px;font-weight:600}
+.pres i{width:10px;height:10px;border-radius:50%;background:#34c759}
+.panel{position:relative;background:var(--content);border-radius:18px 0 0 0;overflow:hidden;min-height:0;min-width:0;color:var(--ink)}
+
+/* ===== Shared parts ===== */
+.ph{--bg:#8cc3f0;--sk:#f1c9a5;--sh:#3a86c8;--s:30px;width:var(--s);height:var(--s);flex:none;border-radius:calc(var(--s)*.3);background:radial-gradient(circle at 50% 36%,var(--sk) 0 21%,transparent 22%),radial-gradient(ellipse 46% 36% at 50% 100%,var(--sh) 0 96%,transparent 100%),var(--bg)}
+.ph.ini{display:grid;place-items:center;background:linear-gradient(140deg,#d9a46a,#8a5a3c);color:#fff;font-weight:700;font-size:calc(var(--s)*.4)}
+.p1{--bg:#bfe3cf;--sk:#e7b794;--sh:#2e9e5b}.p2{--bg:#f6d6c2;--sk:#c98f68;--sh:#cf6a4c}.p3{--bg:#d9d3f0;--sk:#f1c9a5;--sh:#6f5bb5}.p4{--bg:#f6e3b0;--sk:#d9a37b;--sh:#c2851a}.p5{--bg:#cfe4ec;--sk:#e9bd98;--sh:#1f8fa6}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 13px;border-radius:9px;font-size:13px;font-weight:600;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--hair);background:var(--card)}
+.btn:hover{background:var(--fill-2)}
+.btn.pri{background:var(--green);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 .5px 0 rgba(255,255,255,.2)}
+.btn.pri:hover{background:var(--green-h)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.dng{color:var(--red)}
+.ibtn{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--ink-2);flex:none}
+.ibtn:hover{background:var(--fill)}
+.sw{display:inline-block;vertical-align:middle;width:38px;height:22px;border-radius:11px;background:var(--ink-4);position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s var(--ease)}
+.sw.on{background:var(--green)}.sw.on::after{transform:translateX(16px)}
+.seg{display:flex;padding:2px;border-radius:9px;background:var(--fill)}
+.seg button{flex:1;height:28px;border-radius:7px;font-size:12.5px;font-weight:550;color:var(--ink-2);display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px var(--hair)}
+.inp{height:34px;width:100%;border-radius:9px;border:0;background:var(--card);box-shadow:inset 0 0 0 1px var(--hair);padding:0 11px;font-size:13px;color:var(--ink);display:flex;align-items:center}
+.pop{position:absolute;z-index:60;background:var(--card);border-radius:14px;box-shadow:var(--pop);overflow:hidden}
+/* tag chip: square corners + bold caps (labels stay soft pills with a dot) */
+.tg{--c:var(--t-info);display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px;border-radius:5px;flex:none;font-size:10.5px;font-weight:750;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;vertical-align:1px;background:color-mix(in srgb,var(--c) 14%,transparent);color:color-mix(in srgb,var(--c) 84%,var(--ink));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--c) 30%,transparent)}
+.tg .i{width:9px;height:9px;stroke-width:2.6}
+.tg.kpi{--c:var(--t-kpi)}.tg.sign{--c:var(--t-sign)}.tg.info{--c:var(--t-info)}.tg.urgent{--c:var(--t-urgent)}.tg.m1{--c:var(--t-mine1)}.tg.m2{--c:var(--t-mine2)}
+.tg.lg{height:21px;padding:0 8px;font-size:11.5px;border-radius:6px}
+.lab{--c:#8e8e93;display:inline-flex;align-items:center;gap:4px;height:17px;padding:0 6px 0 5px;border-radius:5px;font-size:10.5px;font-weight:650;white-space:nowrap;background:color-mix(in srgb,var(--c) 12%,transparent);color:color-mix(in srgb,var(--c) 78%,var(--ink))}
+.lab::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c)}
+.a-only{display:revert}
+body[data-v=before] .a-only{display:none!important}
+body:not([data-v=before]) .b-only{display:none!important}
+.mtab{display:none}
+@media (max-width:760px){
+  .desk{display:none!important}.mob{display:block}.ann,.mock-note,.mock-top .lbl{display:none}
+  .mock-top{height:44px;padding:0 8px}#root{inset:44px 0 0 0}.mock-tabs button{padding:6px 9px}.mtab{display:revert}.dtab{display:none}
+  .shell{display:block;background:var(--content)}.side,.top{display:none}.panel{border-radius:0;height:100%}
+}
+
+body[data-v=before] .sc-before,body[data-v=after] .sc-after{display:block}
+.fake{display:grid;grid-template-columns:232px 380px minmax(0,1fr);height:100%;background:var(--card);position:relative}
+.fake>*{border-right:1px solid var(--hair)}.fake>div:first-child{background:var(--content);display:flex;flex-direction:column;justify-content:flex-end;padding:10px}
+.fake>i:nth-child(2){background:repeating-linear-gradient(to bottom,var(--card) 0 20px,var(--fill-2) 20px 30px,var(--card) 30px 50px,var(--fill-2) 50px 56px,var(--card) 56px 60px);background-size:100% 62px}
+.fake::after{content:'';position:absolute;inset:0;background:rgba(0,0,0,.28);pointer-events:none}
+.setbtn{height:32px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:550;color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--hair);background:var(--fill)}
+.menu{position:absolute;z-index:30;left:12px;bottom:56px;width:240px;padding:5px;border-radius:14px;background:var(--card);box-shadow:var(--pop)}
+.menu .mh{padding:8px 9px 4px;font-size:11px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;color:var(--ink-3)}
+.menu .seg{margin:2px 4px 6px}.menu .dp{padding:0 9px 6px;font-size:11.5px;color:var(--ink-3)}.menu .dp b{color:var(--ink-2)}
+.menu hr{border:0;height:1px;background:var(--sep);margin:4px 6px}
+.mi{display:flex;align-items:center;gap:10px;height:32px;padding:0 9px;border-radius:8px;font-size:13px}.mi:hover{background:var(--fill)}.mi .i{width:15px;height:15px;color:var(--ink-2)}.mi.dng,.mi.dng .i{color:var(--red)}
+.modal{position:absolute;z-index:40;left:50%;top:50%;width:520px;transform:translate(-30%,-50%);background:var(--card);border-radius:18px;box-shadow:var(--pop);overflow:hidden}
+.modal .mhd{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--sep)}
+.tile{width:36px;height:36px;border-radius:11px;background:var(--green-soft);color:var(--green);display:grid;place-items:center;flex:none}.tile .i{width:19px;height:19px}
+.mhd b,.shd b{display:block;font-size:16px;letter-spacing:-.01em}.mhd small{font-size:12.5px;color:var(--ink-3)}
+.mbody{padding:16px 18px;display:flex;flex-direction:column;gap:12px}.mfoot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--sep);background:var(--content)}
+.fl{display:block;font-size:12px;font-weight:650;color:var(--ink-2);margin-bottom:5px}
+.ta{width:100%;border-radius:10px;background:var(--card);box-shadow:inset 0 0 0 1px var(--hair);padding:10px 12px;font-size:13px;line-height:1.5;color:var(--ink);min-height:84px}
+.hint{font-size:12px;color:var(--ink-3);margin-top:5px}
+.pvb{border-radius:10px;background:var(--content);padding:10px 12px;font-size:12.5px;color:var(--ink-2);line-height:1.5}.pvb .pl{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3);margin-bottom:3px}
+/* After: settings panel */
+.set{display:grid;grid-template-columns:264px minmax(0,1fr);height:100%;background:var(--content)}
+.snav{border-right:1px solid var(--hair);background:var(--card);padding:16px 12px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.snav .back{display:flex;align-items:center;gap:2px;font-size:13px;font-weight:600;color:var(--green);padding:2px 6px 10px}.snav .back .i{width:15px;height:15px}
+.snav h2{font-size:20px;letter-spacing:-.4px;padding:0 6px 10px}
+.sn{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:11px}.sn:hover{background:var(--fill-2)}
+.sn.on{background:var(--green-soft)}
+.sn .tile{width:32px;height:32px;border-radius:9px;background:var(--fill);color:var(--ink-2)}.sn.on .tile{background:var(--green);color:#fff}.sn .tile .i{width:17px;height:17px}
+.sn b{display:block;font-size:13.5px;font-weight:650}.sn small{display:block;font-size:11.5px;color:var(--ink-3);line-height:1.3}
+.sn>.i:last-child{margin-left:auto;color:var(--ink-4);display:none}
+.scont{overflow:auto;padding:26px 32px 30px}
+.sec{display:none;max-width:900px}
+body[data-s=display] .s-display,body[data-s=home] .s-display,body[data-s=signature] .s-signature,body[data-s=ooo] .s-ooo,body[data-s=rules] .s-rules,body[data-s=labels] .s-labels,body[data-s=templates] .s-templates{display:block}
+.shd{display:flex;align-items:flex-start;gap:14px;margin-bottom:18px}.shd .tile{width:42px;height:42px;border-radius:13px}.shd b{font-size:22px;letter-spacing:-.4px}.shd p{font-size:13.5px;color:var(--ink-3);max-width:560px;margin-top:2px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+.card{background:var(--card);border-radius:14px;box-shadow:0 0 0 .5px var(--hair);padding:16px 18px;display:flex;flex-direction:column;gap:12px}.card+.card{margin-top:14px}
+.card h3{font-size:13.5px;letter-spacing:-.005em}.card .sub{font-size:12.5px;color:var(--ink-3);margin-top:-8px}
+.pv{position:sticky;top:0;display:flex;flex-direction:column;gap:8px}.pv .pt{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3);display:flex;align-items:center;gap:6px;padding-left:2px}
+.pv .card{padding:12px 14px;margin:0}
+.trow{display:flex;align-items:center;gap:12px}.trow>div{flex:1;min-width:0}.trow b{display:block;font-size:13.5px;font-weight:600}.trow small{display:block;font-size:12px;color:var(--ink-3)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.dens{display:grid;grid-template-columns:1fr 1fr;gap:12px}.dc{border-radius:12px;padding:10px;background:var(--content);box-shadow:inset 0 0 0 1px var(--hair)}.dc.on{box-shadow:0 0 0 2px var(--green);background:var(--sel)}
+.dc b{display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:7px}.dc b .i{width:14px;height:14px;color:var(--green);margin-left:auto}
+.mr{border-radius:8px;background:var(--card);padding:6px 9px;font-size:11.5px;line-height:1.35;box-shadow:0 0 0 .5px var(--hair)}.mr b{display:block;margin:0;font-size:11.5px}.mr span{color:var(--ink-3);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mr .tg{height:14px;font-size:9px;padding:0 4px;margin-right:4px}
+.row2{display:flex;align-items:center;gap:10px;padding:6px 0;min-height:40px;border-top:1px solid var(--sep)}.row2:first-of-type{border-top:0}.row2 .tx{flex:1;min-width:0}.row2 b{display:block;font-size:13px;font-weight:600}.row2 small{display:block;font-size:12px;color:var(--ink-3)}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}.sws{display:flex;gap:6px}.sws i{width:16px;height:16px;border-radius:50%;background:var(--c)}.sws i.on{box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--c)}
+.sbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:14px}.sbar small{margin-right:auto;color:var(--ink-3);font-size:12px}
+.hl{background:rgba(255,204,0,.35);border-radius:3px;padding:0 2px}
+.mhd2,.mback{display:none}
+@media (max-width:760px){
+  .fake{display:block}.fake>div:first-child{display:none}.fake>i:nth-child(3){display:none}.fake>i:nth-child(2){height:100%}
+  .menu{left:0;right:0;bottom:0;width:auto;border-radius:18px 18px 0 0;padding:10px 10px 18px}.menu .mi{height:44px;font-size:15px}.menu .mh{padding-top:12px}.modal{display:none}
+  .set{display:block;height:100%;overflow:auto;background:var(--content)}
+  .snav{border:0;background:transparent;padding:6px 12px 20px;gap:8px}.snav .back{display:none}.snav h2{padding:8px 6px 4px;font-size:28px}
+  .sn{background:var(--card);box-shadow:0 0 0 .5px var(--hair);padding:12px}.sn>.i:last-child{display:block}.sn small{font-size:12.5px}.sn b{font-size:15px}
+  .scont{padding:0 14px 90px;overflow:visible}
+  body:not([data-s=home]) .snav{display:none}body[data-s=home] .scont{display:none}
+  .mback{display:flex;align-items:center;gap:6px;height:50px;padding:0 4px;margin:0 -14px 8px;background:var(--card);border-bottom:1px solid var(--sep);position:sticky;top:0;z-index:5}
+  .mback span{display:flex;align-items:center;font-size:15px;font-weight:550;color:var(--green);padding-left:6px}.mback b{flex:1;text-align:center;font-size:16px}.mback em{font-style:normal;font-size:15px;font-weight:650;color:var(--green);padding-right:10px}
+  .shd{margin-top:12px}.shd .tile{width:36px;height:36px}.shd b{font-size:19px}.shd p{font-size:13px}
+  .cols{grid-template-columns:1fr}.pv{position:static;margin-top:14px}.sbar{display:none}
+  .card{padding:14px}.dens{grid-template-columns:1fr}
+}
+.mr .tg,.mr .lab{display:inline-flex;white-space:nowrap;vertical-align:middle}
+.cap{position:absolute;z-index:60;height:24px;padding:0 10px;border-radius:12px;background:#1d1d1f;color:#fff;font-size:11.5px;font-weight:650;display:flex;align-items:center;white-space:nowrap}
+@media (max-width:760px){.cap{display:none}}
+.mr .hl{display:inline}
+
+</style>
+</head>
+<body data-v="before" data-d="display">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-bell" viewBox="0 0 24 24"><path d='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9'/><path d='M10.3 21a1.94 1.94 0 0 0 3.4 0'/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x='3' y='4' width='18' height='18' rx='2'/><path d='M16 2v4M8 2v4M3 10h18'/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d='M20 6 9 17l-5-5'/></symbol>
+<symbol id="i-chevL" viewBox="0 0 24 24"><path d='m15 18-6-6 6-6'/></symbol>
+<symbol id="i-chevR" viewBox="0 0 24 24"><path d='m9 18 6-6-6-6'/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx='12' cy='12' r='10'/><path d='M12 6v6l4 2'/></symbol>
+<symbol id="i-dash" viewBox="0 0 24 24"><rect x='3' y='3' width='7' height='9' rx='1'/><rect x='14' y='3' width='7' height='5' rx='1'/><rect x='14' y='12' width='7' height='9' rx='1'/><rect x='3' y='16' width='7' height='5' rx='1'/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/><circle cx='12' cy='12' r='3'/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x='3' y='11' width='18' height='11' rx='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/></symbol>
+<symbol id="i-mail" viewBox="0 0 24 24"><rect x='2' y='4' width='20' height='16' rx='2'/><path d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/></symbol>
+<symbol id="i-msg" viewBox="0 0 24 24"><path d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d='M12 20h9'/><path d='M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z'/></symbol>
+<symbol id="i-plane" viewBox="0 0 24 24"><path d='M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z'/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d='M5 12h14M12 5v14'/></symbol>
+<symbol id="i-reset" viewBox="0 0 24 24"><path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/></symbol>
+<symbol id="i-rows2" viewBox="0 0 24 24"><rect x='3' y='3' width='18' height='18' rx='2'/><path d='M3 12h18'/></symbol>
+<symbol id="i-rows3" viewBox="0 0 24 24"><rect x='3' y='3' width='18' height='18' rx='2'/><path d='M3 9h18M3 15h18'/></symbol>
+<symbol id="i-rules" viewBox="0 0 24 24"><path d='M3 6h18M3 12h12M3 18h6'/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx='12' cy='12' r='3'/><path d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/></symbol>
+<symbol id="i-tag" viewBox="0 0 24 24"><path d='M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z'/><circle cx='7.5' cy='7.5' r='.5' fill='currentColor'/></symbol>
+<symbol id="i-template" viewBox="0 0 24 24"><rect x='3' y='3' width='18' height='7' rx='1'/><rect x='3' y='14' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d='M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75'/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d='M18 6 6 18M6 6l12 12'/></symbol>
+</svg>
+<div class="mock-top"><span class="lbl"><b>iPop Mail</b></span><div class="mock-tabs">
+<button data-go="before">Before</button><button data-go="after/display">After · Display</button><button data-go="after/signature">Signature</button><button data-go="after/ooo">Out of office</button><button data-go="after/rules">Rules &amp; filters</button><button data-go="after/labels">Labels &amp; tags</button><button data-go="after/templates">Templates</button><button data-go="after/home" class="mtab">Phone: settings home</button>
+</div><span class="mock-sp"></span><span class="mock-note">Mockup only · no code changed</span></div>
+<div id="root">
+<!-- ===== BEFORE: popup menu + one modal per item ===== -->
+<div class="sc sc-before"><div class="shell"><aside class="side"><div class="brand"><i>iP</i>iPop</div>
+<div class="grp-h">Work</div><div class="item c1"><svg class="i"><use href="#i-dash"/></svg>Dashboard</div><div class="item c1"><svg class="i"><use href="#i-calendar"/></svg>Calendar</div>
+<div class="grp-h">Communication</div><div class="item c2"><svg class="i"><use href="#i-msg"/></svg>Chat<span class="nb">3</span></div><div class="item active"><svg class="i"><use href="#i-mail"/></svg>Mail</div><div class="item c2"><svg class="i"><use href="#i-bell"/></svg>Notifications</div>
+<div class="grp-h">Resources</div><div class="item c3"><svg class="i"><use href="#i-folder"/></svg>Files</div><div class="item c3"><svg class="i"><use href="#i-users"/></svg>Directory</div></aside>
+<header class="top"><h1>Mail</h1><small>you@santos.co.id</small><div class="sp"></div><div class="gs"><svg class="i"><use href="#i-search"/></svg><span>Search iPop</span></div><div class="pres"><i></i>Available</div></header><main class="panel"><div class="fake"><div><span class="setbtn"><svg class="i"><use href="#i-settings"/></svg>Mail settings</span></div><i></i><i></i></div>
+<span class="cap" style="left:12px;bottom:420px">1 · Popup menu from “Mail settings”</span><span class="cap" style="left:432px;top:146px">2 · Each item opens its own small modal</span>
+<div class="menu" role="menu"><div class="mh">List density</div><div class="seg"><button class="on"><svg class="i"><use href="#i-rows2"/></svg>Compact</button><button><svg class="i"><use href="#i-rows3"/></svg>Comfortable</button></div>
+  <div class="dp"><b>2 lines</b> · sender + date / subject — preview.</div><hr>
+  <div class="mi"><svg class="i"><use href="#i-pen"/></svg>Signature</div><div class="mi"><svg class="i"><use href="#i-plane"/></svg>Out of office</div><div class="mi"><svg class="i"><use href="#i-rules"/></svg>Rules &amp; filters</div><div class="mi"><svg class="i"><use href="#i-tag"/></svg>Manage labels</div><div class="mi"><svg class="i"><use href="#i-template"/></svg>Templates</div><hr>
+  <div class="mi"><svg class="i"><use href="#i-reset"/></svg>Reset pane widths</div><div class="mi dng"><svg class="i"><use href="#i-trash"/></svg>Empty Trash</div></div>
+<div class="modal"><div class="mhd"><span class="tile"><svg class="i"><use href="#i-pen"/></svg></span><div style="flex:1"><b>Signature</b><small>Inserted when you compose or reply</small></div><span class="ibtn"><svg class="i"><use href="#i-x"/></svg></span></div>
+  <div class="mbody"><div><span class="fl">Signature text</span><div class="ta">Rina Wijaya<br>Finance · Sepanjang<br>+62 31 555 0142</div><div class="hint">Inserted with the signature button when you compose or reply.</div></div>
+  <div class="pvb"><div class="pl">Preview</div>— <br>Rina Wijaya<br>Finance · Sepanjang</div></div>
+  <div class="mfoot"><span class="btn">Cancel</span><span class="btn pri"><svg class="i"><use href="#i-check"/></svg>Save</span></div></div>
+</main></div></div>
+
+<!-- ===== AFTER: settings panel ===== -->
+<div class="sc sc-after"><div class="shell"><aside class="side"><div class="brand"><i>iP</i>iPop</div>
+<div class="grp-h">Work</div><div class="item c1"><svg class="i"><use href="#i-dash"/></svg>Dashboard</div><div class="item c1"><svg class="i"><use href="#i-calendar"/></svg>Calendar</div>
+<div class="grp-h">Communication</div><div class="item c2"><svg class="i"><use href="#i-msg"/></svg>Chat<span class="nb">3</span></div><div class="item active"><svg class="i"><use href="#i-mail"/></svg>Mail</div><div class="item c2"><svg class="i"><use href="#i-bell"/></svg>Notifications</div>
+<div class="grp-h">Resources</div><div class="item c3"><svg class="i"><use href="#i-folder"/></svg>Files</div><div class="item c3"><svg class="i"><use href="#i-users"/></svg>Directory</div></aside>
+<header class="top"><h1>Mail</h1><small>you@santos.co.id</small><div class="sp"></div><div class="gs"><svg class="i"><use href="#i-search"/></svg><span>Search iPop</span></div><div class="pres"><i></i>Available</div></header><main class="panel"><div class="set">
+<nav class="snav"><span class="back"><svg class="i"><use href="#i-chevL"/></svg>Back to Mail</span><h2>Mail settings</h2>
+  <button class="sn" data-go="after/display"><span class="tile"><svg class="i"><use href="#i-eye"/></svg></span><span><b>Display</b><small>List density and tag chips</small></span><svg class="i"><use href="#i-chevR"/></svg></button>
+  <button class="sn" data-go="after/signature"><span class="tile"><svg class="i"><use href="#i-pen"/></svg></span><span><b>Signature</b><small>Text added to new mail and replies</small></span><svg class="i"><use href="#i-chevR"/></svg></button>
+  <button class="sn" data-go="after/ooo"><span class="tile"><svg class="i"><use href="#i-plane"/></svg></span><span><b>Out of office</b><small>Automatic reply while you are away</small></span><svg class="i"><use href="#i-chevR"/></svg></button>
+  <button class="sn" data-go="after/rules"><span class="tile"><svg class="i"><use href="#i-rules"/></svg></span><span><b>Rules &amp; filters</b><small>Label incoming mail for you</small></span><svg class="i"><use href="#i-chevR"/></svg></button>
+  <button class="sn" data-go="after/labels"><span class="tile"><svg class="i"><use href="#i-tag"/></svg></span><span><b>Labels &amp; tags</b><small>Your labels, official and personal tags</small></span><svg class="i"><use href="#i-chevR"/></svg></button>
+  <button class="sn" data-go="after/templates"><span class="tile"><svg class="i"><use href="#i-template"/></svg></span><span><b>Templates</b><small>Emails you send often</small></span><svg class="i"><use href="#i-chevR"/></svg></button></nav>
+<div class="scont">
+<!-- Display -->
+<section class="sec s-display"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Display</b><em></em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-eye"/></svg></span><div><b>Display</b><p>How the message list looks. Changes apply right away on this device.</p></div></div>
+  <div class="cols"><div><div class="card"><h3>List density</h3><div class="sub">Choose how much of each message you see.</div>
+    <div class="dens"><div class="dc on"><b>Compact<svg class="i"><use href="#i-check"/></svg></b><div class="mr"><b>Rina Wijaya · 09:41</b><span><span class="tg kpi">KPI</span>Q4 target review — Please…</span></div></div>
+    <div class="dc"><b>Comfortable</b><div class="mr"><b>Rina Wijaya · 09:41</b><b style="font-weight:500">Q4 target review</b><span>Please confirm your numbers by…</span></div></div></div>
+    <div class="trow"><div><b>Show tags as chips</b><small>Turns [KPI] in a subject into a coloured chip.</small></div><span class="sw on"></span></div></div>
+  <div class="card"><h3>Maintenance</h3><div class="trow"><div><b>Pane widths</b><small>Mailboxes, list and reading pane go back to the default.</small></div><span class="btn sm"><svg class="i"><use href="#i-reset"/></svg>Reset</span></div>
+    <div class="trow"><div><b>Empty Trash</b><small>Permanently deletes the 128 messages in Trash.</small></div><span class="btn sm dng"><svg class="i"><use href="#i-trash"/></svg>Empty</span></div></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview</div><div class="card"><div class="mr"><b>Rina Wijaya <span style="float:right;font-weight:400;color:var(--ink-3)">09:41</span></b><span><span class="tg kpi">KPI</span><b style="display:inline;font-weight:600;color:var(--ink)">Q4 target review</b> — Please confirm…</span></div><div class="mr" style="margin-top:6px"><b>Budi Santoso <span style="float:right;font-weight:400;color:var(--ink-3)">09:12</span></b><span><span class="tg urgent">URGENT</span><b style="display:inline;font-weight:600;color:var(--ink)">PR-2291 needs signature</b></span></div></div></aside></div></section>
+<!-- Signature -->
+<section class="sec s-signature"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Signature</b><em>Save</em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-pen"/></svg></span><div><b>Signature</b><p>Added when you press the Signature button while writing or replying.</p></div></div>
+  <div class="cols"><div class="card"><div><span class="fl">Signature text</span><div class="ta" style="min-height:120px">Rina Wijaya<br>Finance · Sepanjang<br>+62 31 555 0142<br>rina.wijaya@santos.co.id</div><div class="hint">Plain text. Line breaks are kept.</div></div>
+    <div class="sbar"><small>Unsaved changes</small><span class="btn">Cancel</span><span class="btn pri"><svg class="i"><use href="#i-check"/></svg>Save</span></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview · as sent</div><div class="card"><div class="pvb" style="background:none;padding:0"><p>Hi team,</p><p style="margin-top:6px">Please confirm your numbers by Friday.</p><p style="margin-top:12px;color:var(--ink-3)">—<br>Rina Wijaya<br>Finance · Sepanjang<br>+62 31 555 0142</p></div></div></aside></div></section>
+<!-- Out of office -->
+<section class="sec s-ooo"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Out of office</b><em>Save</em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-plane"/></svg></span><div><b>Out of office</b><p>Sends an automatic reply to people who write to you while you are away.</p></div></div>
+  <div class="cols"><div class="card"><div class="trow"><div><b>Send automatic replies</b><small>On · 22 Dec to 28 Dec</small></div><span class="sw on"></span></div>
+    <div class="two"><div><span class="fl">First day</span><div class="inp"><svg class="i"><use href="#i-calendar"/></svg>&nbsp; 22 Dec 2026</div></div><div><span class="fl">Last day</span><div class="inp"><svg class="i"><use href="#i-calendar"/></svg>&nbsp; 28 Dec 2026</div></div></div>
+    <div><span class="fl">Message</span><div class="ta">I am away until 28 December with limited access to mail. For anything urgent please contact Agus Pratama (ICT).</div></div>
+    <div class="sbar"><small>Unsaved changes</small><span class="btn">Cancel</span><span class="btn pri"><svg class="i"><use href="#i-check"/></svg>Save</span></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview · what senders get</div><div class="card"><div class="mr" style="padding:10px 12px"><b>Auto-reply: Out of office</b><span style="white-space:normal;margin-top:4px">I am away until 28 December with limited access to mail. For anything urgent please contact Agus Pratama (ICT).</span></div></div></aside></div></section>
+<!-- Rules -->
+<section class="sec s-rules"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Rules</b><em></em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-rules"/></svg></span><div><b>Rules &amp; filters</b><p>Rules look at who sent a message and apply a label for you, so the inbox sorts itself.</p></div></div>
+  <div class="cols"><div class="card"><div style="display:flex;align-items:center"><h3 style="flex:1">Your rules</h3><span class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New rule</span></div>
+    <div class="row2"><div class="tx"><b>HR mail</b><small>Sender contains <b style="display:inline;font-weight:650">hr@</b> → label <span class="lab" style="--c:#d19a2a">HR</span></small></div><span class="sw on"></span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><div class="tx"><b>Finance reports</b><small>Sender contains <b style="display:inline;font-weight:650">@finance</b> → label <span class="lab" style="--c:#3a86c8">Finance</span></small></div><span class="sw on"></span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><div class="tx"><b>Newsletters</b><small>Sender contains <b style="display:inline;font-weight:650">news</b> → label <span class="lab" style="--c:#8e8e93">Later</span></small></div><span class="sw"></span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview · “HR mail”</div><div class="card"><b style="font-size:13px">Would match 12 of your last 200 messages</b>
+    <div class="mr"><b><span class="hl">hr@</span>santos.co.id</b><span>Year-end leave schedule</span></div><div class="mr"><b><span class="hl">hr@</span>santos.co.id</b><span>Payslip available</span></div><div class="hint" style="margin:0">+ 10 more. Nothing is moved or deleted; only the label is added.</div></div></aside></div></section>
+<!-- Labels & tags -->
+<section class="sec s-labels"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Labels &amp; tags</b><em></em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-tag"/></svg></span><div><b>Labels &amp; tags</b><p>Labels sort mail into groups you choose. Tags are the [KPI]-style words at the start of a subject.</p></div></div>
+  <div class="cols"><div><div class="card"><div style="display:flex;align-items:center"><h3 style="flex:1">My labels</h3><span class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New label</span></div>
+    <div class="row2"><i class="dot" style="background:#3a86c8"></i><div class="tx"><b>Finance</b></div><small>3 unread</small><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><i class="dot" style="background:#cf6a4c"></i><div class="tx"><b>Legal</b></div><small></small><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><i class="dot" style="background:#d19a2a"></i><div class="tx"><b>HR</b></div><small>1 unread</small><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div></div>
+  <div class="card"><div style="display:flex;align-items:center;gap:8px"><h3 style="flex:1">Tags</h3><span class="xt"><svg class="i"><use href="#i-shield"/></svg>Admin manages official</span></div>
+    <div class="sub" style="margin-top:-4px"><svg class="i"><use href="#i-lock"/></svg> Official tags are the same for everyone.</div>
+    <div class="row2"><span class="tg lg kpi">KPI</span><div class="tx"><small>Performance targets and KPI reporting</small></div><svg class="i"><use href="#i-lock"/></svg></div>
+    <div class="row2"><span class="tg lg sign">SIGN</span><div class="tx"><small>Needs a signature or approval</small></div><svg class="i"><use href="#i-lock"/></svg></div>
+    <div class="row2"><span class="tg lg info">INFO</span><div class="tx"><small>For your information, no action</small></div><svg class="i"><use href="#i-lock"/></svg></div>
+    <div class="row2"><span class="tg lg urgent">URGENT</span><div class="tx"><small>Needs attention today</small></div><svg class="i"><use href="#i-lock"/></svg></div>
+    <div style="display:flex;align-items:center;margin-top:4px"><h3 style="flex:1;font-size:12.5px;color:var(--ink-3)">My tags</h3><span class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New tag</span></div>
+    <div class="row2"><span class="tg lg m1">Team</span><div class="tx"><span class="sws"><i style="--c:#3a86c8"></i><i style="--c:#d19a2a" class="on"></i><i style="--c:#1f8fa6"></i><i style="--c:#cf6a4c"></i></span></div><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><span class="tg lg m2">Budget</span><div class="tx"><small>Only you see this tag</small></div><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview · in the list</div><div class="card"><div class="mr"><b>Agus Pratama</b><span><span class="tg kpi">KPI</span><span class="tg m1">Team</span><b style="display:inline;font-weight:600;color:var(--ink)">Weekly notes</b> <span class="lab" style="--c:#d19a2a;float:right">HR</span></span></div>
+    <div class="hint" style="margin:0"><b>Tag</b> square chip, before the subject. <b>Label</b> round chip with a dot, right side.</div></div></aside></div></section>
+<!-- Templates -->
+<section class="sec s-templates"><div class="mback"><span data-go="after/home"><svg class="i"><use href="#i-chevL"/></svg>Settings</span><b>Templates</b><em></em></div>
+  <div class="shd"><span class="tile"><svg class="i"><use href="#i-template"/></svg></span><div><b>Templates</b><p>Save emails you send often and reuse them in one click from the New Message window.</p></div></div>
+  <div class="cols"><div class="card"><div style="display:flex;align-items:center"><h3 style="flex:1">Your templates</h3><span class="btn sm"><svg class="i"><use href="#i-plus"/></svg>New template</span></div>
+    <div class="row2"><span class="tile" style="width:30px;height:30px"><svg class="i"><use href="#i-template"/></svg></span><div class="tx"><b>Meeting invitation</b><small>Subject: Meeting · <svg class="i"><use href="#i-clock"/></svg> used 14×</small></div><span class="btn sm"><svg class="i"><use href="#i-pen"/></svg>Use</span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><span class="tile" style="width:30px;height:30px"><svg class="i"><use href="#i-template"/></svg></span><div class="tx"><b>[KPI] Weekly report</b><small>Subject: [KPI] Weekly report</small></div><span class="btn sm"><svg class="i"><use href="#i-pen"/></svg>Use</span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div>
+    <div class="row2"><span class="tile" style="width:30px;height:30px"><svg class="i"><use href="#i-template"/></svg></span><div class="tx"><b>Leave request</b><small>Subject: Leave request</small></div><span class="btn sm"><svg class="i"><use href="#i-pen"/></svg>Use</span><span class="ibtn"><svg class="i"><use href="#i-trash"/></svg></span></div></div>
+  <aside class="pv"><div class="pt"><svg class="i"><use href="#i-eye"/></svg>Preview · Meeting invitation</div><div class="card"><div class="mr" style="padding:10px 12px"><b>Subject: Meeting</b><span style="white-space:normal;margin-top:4px">Hi all, I would like to invite you to a short meeting about … Please let me know if the time works.</span></div></div></aside></div></section>
+</div></div></main></div></div>
+
+</div>
+<aside class="ann desk"><b>Notes · Mail settings panel</b><ul>
+<li>Opens from the same <i>Mail settings</i> button; it now takes the whole content area (route <i>/mail/settings/&lt;section&gt;</i>) and Back returns to the mailbox.</li>
+<li><span class="xt"><svg class="i"><use href="#i-shield"/></svg>Admin</span> Official tags are read-only here. Admin edits them in the Admin console (see mail-tags.html).</li>
+<li><span class="xt"><svg class="i"><use href="#i-users"/></svg>Directory</span> Out of office and Signature may later read the job title; for normal users keep department only.</li>
+<li><span class="xt"><svg class="i"><use href="#i-bell"/></svg>Notifications</span> No change. Empty Trash moved into Display › Maintenance.</li></ul></aside>
+
+<script>
+const b=document.body,d=b.dataset.d||'';
+function go(h){const p=h.replace('#','').split('/');b.dataset.v=p[0]||'before';b.dataset.s=p[1]||d;
+ document.querySelectorAll('[data-go]').forEach(e=>{const q=e.dataset.go.split('/');e.classList.toggle('on',q[0]===b.dataset.v&&(q[1]||d)===b.dataset.s)})}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-go]');if(t)location.hash=t.dataset.go});
+addEventListener('hashchange',()=>go(location.hash));go(location.hash);
+
+</script>
+</body>
+</html>
