@@ -7,7 +7,7 @@ namespace IPop.Web.Services;
 
 /// The meeting room the user is in (one at a time). Lives for the session so the meeting keeps running while
 /// the user moves between modules; MeetingRoomOverlay draws it, js/meeting-rooms.js owns the media.
-public sealed class MeetingRoomState : IAsyncDisposable
+public sealed partial class MeetingRoomState : IAsyncDisposable
 {
     private readonly AuthState auth;
     private readonly IJSRuntime js;

@@ -82,7 +82,9 @@ public record SearchHit(
     string? Status = null,
     /// People only: another colleague shares this name, department and division, so the row shows this text
     /// (PeopleSearch.TwinLabel) next to the name to tell them apart.
-    string? Mark = null);
+    string? Mark = null,
+    /// People only: the facts the preview shows (Position and Nik only for an admin caller).
+    SearchPerson? Person = null);
 
 public record SearchPage(
     string Module,

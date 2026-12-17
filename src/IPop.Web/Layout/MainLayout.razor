@@ -608,7 +608,7 @@
         "on" => "Online",
         "away" => "Away",
         "busy" => "Busy",
-        _ => "Offline"
+        _ => Auth.MyStatus == "leave" ? "On leave" : "Offline"
     };
 
     private async Task ToggleStatusMenu()

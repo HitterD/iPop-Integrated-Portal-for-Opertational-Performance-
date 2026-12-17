@@ -1,3 +1,4 @@
+using IPop.Api.Presence;
 using IPop.Application.Notifications;
 using IPop.Application.Rbac;
 using IPop.Application.Realtime;
@@ -76,7 +77,7 @@ public static partial class CalendarEndpoints
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "added", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, ev!.Id, userId.Value, ct));
-        });
+        }).RefreshesLeavePresence();   // a Cuti event shows as presence "leave" at once (#206)
 
         // PUT /api/calendar/events/{id}?scope=this|following|all — "following"/"all" apply to a repeating series.
         g.MapPut("/events/{id:guid}", async (Guid id, string? scope, System.Text.Json.JsonElement body, HttpContext http, IPopDbContext db,
@@ -125,7 +126,7 @@ public static partial class CalendarEndpoints
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "changed", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, id, userId.Value, ct));
-        });
+        }).RefreshesLeavePresence();
 
         g.MapDelete("/events/{id:guid}", async (Guid id, string? scope, HttpContext http, IPopDbContext db,
             INotificationGatewayService? notifs, IRealtime realtime, CancellationToken ct) =>
@@ -155,7 +156,7 @@ public static partial class CalendarEndpoints
                 $"Meeting cancelled: {title}", $"\"{title}\" has been cancelled.", attendees.Where(a => a != userId.Value).ToList(), "high", "/calendar", ownerId);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, meetingId is null ? "deleted" : "cancelled", title, ct);
             return Results.NoContent();
-        });
+        }).RefreshesLeavePresence();
 
         app.MapCalendarEventTypes();   // Admin → Event types (#206), mapped here so Program.cs stays as it is
         return app;

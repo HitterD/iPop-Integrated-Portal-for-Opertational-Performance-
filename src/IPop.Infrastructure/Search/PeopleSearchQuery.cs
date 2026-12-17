@@ -8,7 +8,7 @@ namespace IPop.Infrastructure.Search;
 
 /// A matching person with the facts the three People lists show.
 public sealed record PeopleRow(Guid Id, string Nik, string Name, string Email, string? Department, string? Division,
-    string? Mark, DateTime UpdatedAt, string PresenceStatus, string? PhotoId = null);
+    string? Mark, DateTime UpdatedAt, string PresenceStatus, string? PhotoId = null, string? Position = null);
 
 /// People search shared by Ctrl+K, the phone search and the chat sidebar, so all three rank the same way:
 /// (1) exact name, (2) name starts with the text, (3) a word inside the name starts with it,
@@ -49,6 +49,7 @@ public static class PeopleSearchQuery
                 Department = u.Department != null ? u.Department.Name : null,
                 Division = u.Division != null ? u.Division.Name : null,
                 u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceIsIdle, u.PhotoPath,
+                Position = u.Position ?? u.HrisPosition,
             })
             .ToListAsync(ct);
 
@@ -67,7 +68,8 @@ public static class PeopleSearchQuery
         var now = DateTime.UtcNow;
         var rows = page.Select(r => new PeopleRow(r.Id, r.Nik, r.Name, r.Email, r.Department, r.Division,
             twins.Contains((r.Name.ToLower(), r.DepartmentId, r.DivisionId)) ? PeopleSearch.TwinLabel(r.Email, r.Nik) : null, r.UpdatedAt,
-            PresenceStatus.ComputeStatus(r.PresenceLastSeenAt, r.PresenceManualStatus, now, r.PresenceIsIdle), r.PhotoPath)).ToList();
+            PresenceStatus.ComputeStatus(r.PresenceLastSeenAt, r.PresenceManualStatus, now, r.PresenceIsIdle), r.PhotoPath,
+            r.Position)).ToList();
         return (rows, total);
     }
 
