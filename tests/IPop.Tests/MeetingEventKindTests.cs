@@ -140,7 +140,7 @@ public class MeetingEventKindTests
         Assert.Equal("Event", MeetingKinds.Caption("event", null));
         Assert.True(MeetingKinds.IsKnown("event"));
         Assert.Equal("Event created — invitations sent.", CalendarKinds.CreatedToast("event", true));
-        Assert.Equal("Voice call created — invitations sent.", CalendarKinds.CreatedToast("voice", true));
+        Assert.Equal("Group call created — invitations sent.", CalendarKinds.CreatedToast("voice", true));
         Assert.Equal("Event created.", CalendarKinds.CreatedToast(null, false));
     }
 

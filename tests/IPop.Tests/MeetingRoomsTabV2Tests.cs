@@ -48,33 +48,29 @@ public class MeetingRoomsTabV2Tests
     {
         using var ctx = Context(new Api { RoomList = Rooms() });
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        var t = cut.FindAll(".mrt-room");
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        var t = cut.FindAll(".mrt-room-row");
 
-        // free → Use now + small Book button
-        Assert.Equal("Use now", t[0].QuerySelector(".mrt-join")!.TextContent.Trim());
-        Assert.Equal("Book for later", t[0].QuerySelector(".mrt-mini")!.GetAttribute("title"));
-        Assert.Contains("Free now", t[0].TextContent);
-        Assert.Equal(NextIsToday ? $"Free until {Hm(NextStart)}" : "Free today", t[0].QuerySelector("small")!.TextContent.Trim());
-        Assert.Contains("Next: Weekly ICT sync", t[0].TextContent);
-        Assert.Contains("No bookings today", t[4].TextContent);
-        Assert.Equal("Free today", t[4].QuerySelector("small")!.TextContent.Trim());
+        // free → Use now and "Free now · until HH:mm" when the next booking is today
+        Assert.Equal("Use now", t[0].QuerySelector(".mrt-act")!.TextContent.Trim());
+        Assert.StartsWith("Free now", t[0].QuerySelector(".cx-stat")!.TextContent.Trim());
+        if (NextIsToday) Assert.Contains($"until {Hm(NextStart)}", t[0].QuerySelector(".cx-stat")!.TextContent);
+        Assert.Equal("Free now", t[4].QuerySelector(".cx-stat")!.TextContent.Trim());
 
-        // invited → Join
-        Assert.Equal("Join", t[1].QuerySelector(".mrt-join")!.TextContent.Trim());
-        Assert.Contains("You’re invited.", t[1].TextContent);
-        Assert.Empty(t[1].QuerySelectorAll(".mrt-mini"));
+        // invited → Join, "In use · until HH:mm · 6 inside"
+        Assert.Equal("Join", t[1].QuerySelector(".mrt-act")!.TextContent.Trim());
+        Assert.Contains("6 inside", t[1].QuerySelector(".cx-stat")!.TextContent);
 
-        // locked → Locked capsule, Booked HH:mm–HH:mm, Enter with password; never the title
-        Assert.Equal("Locked", t[2].QuerySelector(".mrt-lock")!.TextContent.Trim());
-        Assert.Contains($"Booked {Hm(LockedStart)}–{Hm(LockedEnd)}", t[2].TextContent);
-        Assert.Equal("Enter with password", t[2].QuerySelector(".mrt-join")!.TextContent.Trim());
-        Assert.Contains("4 people inside", t[2].TextContent);
+        // locked → Password action and the booked time; never the title
+        Assert.Equal("Password", t[2].QuerySelector(".mrt-act")!.TextContent.Trim());
+        Assert.Equal("Enter Kalosi with password", t[2].QuerySelector(".mrt-act")!.GetAttribute("aria-label"));
+        Assert.Contains($"until {Hm(LockedEnd)}", t[2].TextContent);
+        Assert.Contains("4 inside", t[2].TextContent);
         Assert.DoesNotContain("Secret", cut.Markup);
 
         // starting → Starts HH:mm + Join early
-        Assert.Equal($"Starts {Hm(SoonStart)}", t[3].QuerySelector(".mrt-soon")!.TextContent.Trim());
-        Assert.Equal("Join early", t[3].QuerySelector(".mrt-join")!.TextContent.Trim());
+        Assert.Equal($"Starts {Hm(SoonStart)}", t[3].QuerySelector(".cx-stat")!.TextContent.Trim());
+        Assert.Equal("Join early", t[3].QuerySelector(".mrt-act")!.TextContent.Trim());
     }
 
     // ---------------------------------------------------------------- password sheet
@@ -89,9 +85,9 @@ public class MeetingRoomsTabV2Tests
         api.JoinAnswers.Enqueue((status, $$"""{"code":"{{code}}"}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        cut.FindAll(".mrt-room")[2].QuerySelector(".mrt-join")!.Click();
+        cut.FindAll(".mrt-room-row")[2].QuerySelector(".mrt-act")!.Click();
         var sheet = cut.Find(".mrt-sheet");
         Assert.Equal("Kalosi is booked", sheet.QuerySelector("#mrt-sheet-t")!.TextContent);
         Assert.Contains($"Booked {Hm(LockedStart)}–{Hm(LockedEnd)}", sheet.TextContent);
@@ -116,9 +112,9 @@ public class MeetingRoomsTabV2Tests
         api.JoinAnswers.Enqueue((HttpStatusCode.Forbidden, """{"code":"password_required"}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        cut.FindAll(".mrt-room")[1].QuerySelector(".mrt-join")!.Click();   // invited a second ago, removed since
+        cut.FindAll(".mrt-room-row")[1].QuerySelector(".mrt-act")!.Click();   // invited a second ago, removed since
         cut.WaitForAssertion(() => Assert.Equal("Arabika is booked", cut.Find("#mrt-sheet-t").TextContent));
         Assert.Equal("", JsonOrEmpty(api.JoinBodies.Single()));             // the plain Join sent no password
         Assert.Empty(cut.FindAll(".mrt-pin-err"));
@@ -132,8 +128,8 @@ public class MeetingRoomsTabV2Tests
         using var ctx = Context(api);
         var toasts = ctx.Services.GetRequiredService<ToastService>();
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[1].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[1].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "This room isn’t booked. Use it now or book it first."));
     }
 
@@ -148,9 +144,9 @@ public class MeetingRoomsTabV2Tests
         api.UseNowAnswers.Enqueue((HttpStatusCode.OK, $$"""{"meetingId":"{{Guid.NewGuid()}}","join":null}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
-        cut.FindAll(".mrt-room")[4].QuerySelector(".mrt-join")!.Click();
+        cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.Equal("Book and join", cut.Find(".sheet2 .bs-go").TextContent.Trim()));
         Assert.Equal("Book Toraja", cut.Find("#bs-title").TextContent);
         Assert.Empty(cut.FindAll(".mrt-seg3"));                                      // the 30/60/90 dialog is gone
@@ -176,8 +172,8 @@ public class MeetingRoomsTabV2Tests
         api.UseNowAnswers.Enqueue((HttpStatusCode.Conflict, """{"code":"room_booked","maxMinutes":25}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[4].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
         cut.Find(".bs-go").Click();
 
@@ -193,8 +189,8 @@ public class MeetingRoomsTabV2Tests
         api.UseNowAnswers.Enqueue((HttpStatusCode.Conflict, """{"code":"room_booked","maxMinutes":null}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[4].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Equal("Someone just booked this room. Pick another room or book a later time.", cut.Find(".bs-err").TextContent.Trim()));
@@ -202,17 +198,24 @@ public class MeetingRoomsTabV2Tests
     }
 
     [Fact]
-    public void Book_opens_the_sheet_in_book_mode_and_cancel_closes_it()
+    public void A_free_slot_opens_the_quick_sheet_and_change_date_opens_the_full_sheet_on_the_same_start()
     {
         var api = new Api { RoomList = Rooms() };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[0].QuerySelector(".mrt-mini")!.Click();
-        cut.WaitForAssertion(() => Assert.Equal("Book Robusta", cut.Find("#bs-title").TextContent));
-        Assert.Equal("Book", cut.Find(".bs-go").TextContent.Trim());
+        var nineAm = DateTime.Today.AddHours(9).ToUniversalTime();           // a fixed morning, so free slots exist at any hour
+        var cut = ctx.Render<MeetingRoomsTab>(p => { Slow(p); p.Add(c => c.Now, nineAm); });
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".mrt-room-row")[4].QuerySelectorAll(".cx-slot")));
+        var slot = cut.FindAll(".mrt-room-row")[4].QuerySelectorAll(".cx-slot").First();
+        var label = slot.GetAttribute("data-t")!;                     // "Book 10:00–10:30"
+        slot.Click();
+        cut.WaitForAssertion(() => Assert.Equal("Book Toraja", cut.Find("#cx-bk-title").TextContent));
+        Assert.Equal(label, cut.Find(".cx-bk-go").TextContent.Trim());
         var nav = ctx.Services.GetRequiredService<Bunit.TestDoubles.BunitNavigationManager>();
-        Assert.DoesNotContain("/calendar", nav.Uri);                                  // no longer a link to Calendar
+        Assert.DoesNotContain("/calendar", nav.Uri);
+        cut.Find(".cx-bk-more").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Book Toraja", cut.Find("#bs-title").TextContent));
+        Assert.Equal("09:00", label[5..10]);
+        Assert.Equal("09:00", cut.Find("button.dp-pill.bs-start").TextContent.Trim());
         cut.FindAll(".sh-f .btn.gray").Single(b => b.TextContent.Trim() == "Cancel").Click();
         Assert.Empty(cut.FindAll(".sheet2"));
     }
@@ -458,8 +461,8 @@ public class MeetingRoomsTabV2Tests
     {
         using var ctx = Context(new Api { RoomList = Rooms() });
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[2].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[2].QuerySelector(".mrt-act")!.Click();
 
         cut.Find(".mrt-pin-in").Input("123456");
         cut.Find(".mrt-pin-in").Input("1234567");                 // a 7th digit is dropped, in the field too
@@ -480,8 +483,8 @@ public class MeetingRoomsTabV2Tests
     {
         using var ctx = Context(new Api { RoomList = Rooms() });
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[2].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[2].QuerySelector(".mrt-act")!.Click();
 
         // The browser applies maxlength before oninput: it must leave room for "123 456", or the paste arrives as "123 45".
         var max = cut.Find(".mrt-pin-in").GetAttribute("maxlength");
@@ -500,8 +503,8 @@ public class MeetingRoomsTabV2Tests
         using var ctx = Context(api);
         ctx.JSInterop.Setup<bool>("ipopRooms.join", _ => true).SetResult(true);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[2].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[2].QuerySelector(".mrt-act")!.Click();
         cut.Find(".mrt-pin-in").Input("482917");
         cut.Find(".mrt-pin-go").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".mrt-sheet")));
@@ -517,13 +520,13 @@ public class MeetingRoomsTabV2Tests
         api.JoinAnswers.Enqueue((HttpStatusCode.ServiceUnavailable, """{"code":"media_unavailable"}"""));
         using var ctx = Context(api);
         var cut = ctx.Render<MeetingRoomsTab>(Slow);
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room").Count));
-        cut.FindAll(".mrt-room")[4].QuerySelector(".mrt-join")!.Click();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
+        cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
         api.RoomsGate = new TaskCompletionSource();               // the reload after booking is slow
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".sheet2")));
-        Assert.True(cut.FindAll(".mrt-room")[4].QuerySelector(".mrt-join")!.HasAttribute("disabled"));
+        Assert.True(cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.HasAttribute("disabled"));
         api.RoomsGate.SetResult();
         cut.WaitForAssertion(() => Assert.Equal(["toraja"], api.Joins));
     }

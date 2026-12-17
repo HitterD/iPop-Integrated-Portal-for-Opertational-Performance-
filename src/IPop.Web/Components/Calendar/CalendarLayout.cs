@@ -137,7 +137,7 @@ public static class CalendarLayout
         var kind = i.MeetingKind switch
         {
             "room" => "Meeting room" + (Meetings.MeetingKinds.RoomName(i.RoomKey) is { Length: > 0 } rn ? $" · {rn}" : ""),
-            "voice" => "Voice call",
+            "voice" => "Group call",
             "inperson" => "In person",
             "event" when i.Source is "meetings" or "personal" => "Event",
             // Connected calendars (#110): the subtitle already says "MDaemon · Calendar · Read-only".

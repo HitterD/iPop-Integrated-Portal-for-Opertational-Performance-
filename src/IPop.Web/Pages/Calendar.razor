@@ -397,7 +397,7 @@ else
                                           ExceptMeeting="form.MeetingId" OnFindTime="() => LoadFreeBusyAsync()" />
                             <button type="button" class="cal-book" title="Address book" aria-label="Address book" @onclick="OpenAddressBookAsync"><i data-lucide="book-user"></i></button>
                         </div>
-                        <small>Invited people get Going / Maybe / Can't go.@if (form.Kind == CalendarKinds.Event) { <text> No call link is added; choose <b>Voice call</b> for that.</text> }</small>
+                        <small>Invited people get Going / Maybe / Can't go.@if (form.Kind == CalendarKinds.Event) { <text> No call link is added; choose <b>Group call</b> for that.</text> }</small>
                     </div>
                     @if (ShowFindATime)
                     {

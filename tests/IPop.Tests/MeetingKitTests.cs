@@ -25,7 +25,7 @@ public class MeetingKitTests
     [Theory]
     [InlineData("room", "kalosi", "kb r-kalosi", "video", "Kalosi")]
     [InlineData("room", "kapal-api", "kb r-kapal-api", "video", "Kapal Api")]
-    [InlineData("voice", null, "kb k-voice", "headphones", "Voice call")]
+    [InlineData("voice", null, "kb k-voice", "headphones", "Group call")]
     [InlineData("inperson", null, "kb k-person", "map-pin", "In person")]
     public void KindBadge_class_icon_and_label_per_kind(string kind, string? roomKey, string cls, string icon, string label)
     {
@@ -61,8 +61,8 @@ public class MeetingKitTests
         var kb = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "voice").Add(c => c.Compact, true)).Find("span.kb");
         Assert.Contains("compact", kb.GetAttribute("class"));
         Assert.Equal("", kb.TextContent.Trim());
-        Assert.Equal("Voice call", kb.GetAttribute("title"));
-        Assert.Equal("Voice call", kb.GetAttribute("aria-label"));
+        Assert.Equal("Group call", kb.GetAttribute("title"));
+        Assert.Equal("Group call", kb.GetAttribute("aria-label"));
     }
 
     [Fact]
@@ -278,7 +278,7 @@ public class MeetingKitTests
 
         var voice = Detail(ctx, Meeting("voice", DateTime.UtcNow.AddMinutes(-5)), DateTime.UtcNow);
         Assert.Contains("k-voice", voice.Find(".band").GetAttribute("class"));
-        Assert.Equal("Voice call", voice.Find(".band-top .gcap").TextContent.Trim());
+        Assert.Equal("Group call", voice.Find(".band-top .gcap").TextContent.Trim());
         Assert.Equal("Live now", voice.Find(".band-top .gcap.state").TextContent.Trim());
         Assert.Contains("live", voice.Find(".band-top .gcap.state").GetAttribute("class"));
 

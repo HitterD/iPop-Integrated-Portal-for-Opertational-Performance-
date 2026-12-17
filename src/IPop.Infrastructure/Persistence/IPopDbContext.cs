@@ -223,6 +223,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => x.Key).IsUnique();
             e.Property(x => x.Key).HasMaxLength(32);
             e.Property(x => x.Name).HasMaxLength(64);
+            e.Property(x => x.Facilities).HasMaxLength(200);
             e.HasData(HallRooms_Seed);
         });
         b.Entity<MeetingRoomOwnership>(e =>

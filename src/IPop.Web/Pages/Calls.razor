@@ -26,9 +26,10 @@
             <button type="button" aria-label="Search calls" aria-pressed="@(phoneSearch ? "true" : "false")" @onclick="() => phoneSearch = !phoneSearch"><i data-lucide="search"></i></button>
         }
         <button type="button" aria-label="Test devices" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i></button>
-        <button type="button" aria-label="New call" @onclick="FocusCallPicker"><i data-lucide="phone"></i></button>
     </div>
     <h2 class="cl-ptitle">Calls &amp; Meetings</h2>
+    @if (!mDetail) { <CallsActionCards CallOpen="PickerOpen" OnCallNow="ToggleCallPicker" OnSchedule="ScheduleVoice" OnBookRoom="BookRoomCard" /> }
+    @if (PickerOpen && !mDetail) { <CallNowPanel Peer="selectedPeer" PeerChanged="OnPickPeer" Notice="@notice" OnCall="CallPeer" /> }
     <div class="toolbar calls-toolbar">
         <div class="calls-tabs" role="tablist" aria-label="Calls and meetings">
             <button role="tab" aria-selected="@(tab == "recents" ? "true" : "false")" class="@(tab == "recents" ? "active" : "")" @onclick='() => SetTab("recents")'><i data-lucide="history"></i><span class="cl-seg-long"> Recents </span><span class="cl-seg-short">Recents</span><span>@history.Total</span></button>
@@ -44,36 +45,9 @@
             <div class="v6-search calls-search"><i data-lucide="search"></i><input type="search" aria-label="Search calls or meetings" placeholder="Search calls" @bind="search" @bind:event="oninput" /></div>
         }
         <button type="button" class="ghost-btn" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i>Test devices</button>
-        @if (tab == "rooms")
-        {
-            <button type="button" class="ghost-btn calls-book-room" @onclick="BookRoom"><i data-lucide="calendar-plus"></i>Book a room</button>
-        }
-        else
-        {
-            <span class="sch-menu-wrap">
-                <button type="button" class="@($"ghost-btn sch-btn {(scheduleMenu ? "sch-open" : "")}")" aria-haspopup="menu" aria-expanded="@(scheduleMenu ? "true" : "false")" @onclick="() => scheduleMenu = !scheduleMenu"><i data-lucide="calendar-plus"></i>Schedule<i data-lucide="chevron-down" class="sch-cv"></i></button>
-                @if (scheduleMenu)
-                {
-                    <ScheduleMenu OnVoice="ScheduleVoice" OnRoom="ScheduleRoomAsync" OnClose="() => scheduleMenu = false" />
-                }
-            </span>
-        }
-        <button type="button" class="btn-primary" @onclick="FocusCallPicker"><i data-lucide="phone"></i>New call</button>
     </div>
-    @if (tab != "rooms" && !mDetail)
-    {
-        <button type="button" class="cl-pfab" aria-haspopup="menu" aria-expanded="@(fabMenu ? "true" : "false")" @onclick="() => fabMenu = !fabMenu"><i data-lucide="calendar-plus"></i>Schedule</button>
-        @if (fabMenu)
-        {
-            <ScheduleMenu OnVoice="() => { fabMenu = false; ScheduleVoice(); }" OnRoom="async () => { fabMenu = false; await ScheduleRoomAsync(); }" OnClose="() => fabMenu = false" />
-        }
-    }
 
-    @* Schedule → Voice call opens the short voice form; Meeting room opens the booking sheet (v3 §5). *@
-    @if (bookingRoom is { } bk)
-    {
-        <BookingSheet RoomKey="@bk" Mode="@BookingSheet.ModeBook" OnClose="() => bookingRoom = null" OnBooked="BookedAsync" OnJoin="BookedNow" />
-    }
+    @* "Schedule a group call" (card or empty state) opens the short group-call form. *@
     @if (voiceSheet)
     {
         <VoiceCallSheet OnClose="() => voiceSheet = false" OnSaved="VoiceSavedAsync" />
@@ -95,7 +69,7 @@
     }
     else
     {
-    <div class="@($"calls-split {(tab == "scheduled" ? "sch" : "")}")"><div class="@($"calls-list {(tab == "scheduled" ? "sch-col" : "")}")">
+    <div class="@($"calls-split {(tab == "scheduled" ? "sch cx-wide" : "")}")"><div class="@($"calls-list {(tab == "scheduled" ? "sch-col" : "")}")">
     @if (tab == "recents")
     {
     <div class="calls-favorites">
@@ -124,32 +98,10 @@
         </div>
     }
     @* ---- Header / peer picker ---- *@
-    <div class="tray rise rise-1" id="calls-picker" hidden="@(!showPicker && selectedPeer is null)">
-        <div class="core" style="padding:0;overflow:hidden">
-            <div class="panel-head" style="flex-wrap:wrap;gap:10px">
-                <i data-lucide="phone"></i> <span>Calls &amp; Meetings</span>
-                <span class="meta conn"><i data-lucide="wifi" style="width:12px;height:12px"></i> @(CallSvc.IsConnected ? "Live" : "Connecting…")</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;padding:14px 18px;flex-wrap:wrap">
-                <div style="flex:1 1 260px;min-width:220px">
-                    <div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:6px">Start a call with…</div>
-                    <AppMemberPicker Placeholder="Type a name…" Value="@selectedPeer" ValueChanged="OnPickPeer" />
-                </div>
-                <button class="btn" style="width:auto;margin:0;padding:10px 18px;align-self:end" disabled="@(selectedPeer is null)" @onclick="CallPeer">
-                    <i data-lucide="phone-outgoing" style="width:14px;height:14px"></i> Call
-                </button>
-            </div>
-            @if (!string.IsNullOrEmpty(notice))
-            {
-                <div class="note" style="margin:0 14px 14px;border-radius:10px"><i data-lucide="info"></i><span>@notice</span></div>
-            }
-        </div>
-    </div>
-
     @if (tab == "scheduled")
     {
         <ScheduledList Meetings="meetings" Me="@Auth.Me?.UserId" SelectedId="@detailMeeting?.Id" Search="@search" Now="clockNow"
-                       OnSelect="m => OpenMeeting(m.Id)" OnSelectPast="OpenPastAsync" />
+                       OnSelect="m => OpenMeeting(m.Id)" OnSelectPast="OpenPastAsync" OnJoin="JoinMeeting" OnScheduleCall="ScheduleVoice" OnBookRoom="BookRoomCard" />
     }
     @* ---- Call history (grouped by date) ---- *@
     @if (tab == "recents")
@@ -283,10 +235,10 @@
     private string search = "";
     private string historyFilter = "all";
     private bool showPicker;
+    /// The Call now picker under the cards: opened by the card, or by ?callee= preselecting someone.
+    private bool PickerOpen => showPicker || selectedPeer is not null;
     private bool rsvpBusy;
     private System.Threading.Timer? clock;
-    private bool scheduleMenu;
-    private string? bookingRoom;
     /// The clock the countdowns and the Join window read; ticks every 30 s.
     private DateTime clockNow = DateTime.UtcNow;
     private MeetingInfo? detailMeeting;
@@ -570,7 +522,6 @@
     private void SetTab(string selected)
     {
         tab = selected;
-        scheduleMenu = false;
         detailPast = null;
         // A deep link acts once: coming back to the Rooms tab by hand must not join or open the player again.
         roomJoinKey = null;
@@ -580,53 +531,19 @@
         if (mDetail) _ = MobileBack();
     }
 
-    private void FocusCallPicker()
+    /// The Call now card opens (or closes) the picker in place, on any tab.
+    private async Task ToggleCallPicker()
     {
-        tab = "recents";
-        showPicker = true;
+        showPicker = !PickerOpen;
+        if (showPicker) return;
+        selectedPeer = null; notice = "";
+        // The picker's suggestion list may sit on <body> (position:fixed): drop it with the panel.
+        await Task.Yield();
+        try { await JS.InvokeVoidAsync("ipop.dropOrphanPopups"); } catch (JSException) { }
     }
 
-    private static bool HistoryMatches(CallHistoryDto h, string filter) => filter switch
-    {
-        // Calls I did not pick up — the ones worth calling back.
-        "missed" => h.Direction.Equals("incoming", StringComparison.OrdinalIgnoreCase)
-                    && h.Result.Equals("missed", StringComparison.OrdinalIgnoreCase),
-        "incoming" => h.Direction.Equals("incoming", StringComparison.OrdinalIgnoreCase),
-        "outgoing" => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase),
-        _ => true,
-    };
-
-    private static string HistoryDirection(CallHistoryDto h) => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase) ? "Outgoing" : "Incoming";
-    private static string CallIcon(CallHistoryDto h) => h.Result switch
-    {
-        "missed" => "phone-missed",
-        "declined" or "canceled" or "no-answer" or "busy" => "phone-off",
-        _ => h.Direction.Equals("outgoing", StringComparison.OrdinalIgnoreCase) ? "phone-outgoing" : "phone-incoming",
-    };
-
-    /// History result as the user reads it; the raw values come from CallService.RecordHistory.
-    private static string ResultLabel(CallHistoryDto h) => h.Result switch
-    {
-        "completed" => h.Quality == "poor" ? $"{DurationLabel(h)} · weak connection" : DurationLabel(h),
-        "missed" => "Missed",
-        "declined" => "Declined",
-        "canceled" => "Canceled",
-        "no-answer" => "No answer",
-        "busy" => "On another call",
-        _ => h.Result,
-    };
-
-    private static string ResultClass(CallHistoryDto h) => h.Result switch
-    {
-        "completed" => "ok",
-        "missed" => "bad",
-        "declined" => "bad",
-        _ => "muted",
-    };
-
-    private static string FormatSeconds(int s) =>
-        s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60}s" : $"{s / 3600}h {(s % 3600) / 60}m";
-    private static string DateGroupLabel(DateTime date) => date.Date == DateTime.Today ? "Today" : date.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : date.ToString("dddd, MMM d", System.Globalization.CultureInfo.InvariantCulture);
+    /// The Book a meeting room card: the Meeting Rooms tab, where today's free slots are.
+    private void BookRoomCard() { if (tab != "rooms") SetTab("rooms"); }
 
     private void SelectCallOnKey(KeyboardEventArgs e, CallHistoryDto h)
     {
@@ -722,16 +639,12 @@
     /// Editing and the full form open the one Calendar meeting form.
     private void OpenSchedule() => Nav.NavigateTo(CalLinks.NewMeeting(from: "From Calls"));
 
-    /// Schedule → Voice call: the short voice form (title, date, times, people); "More options…" there opens the full
+    /// Schedule a group call: the short form (title, date, times, people); "More options…" there opens the full
     /// Calendar form on the voice kind.
     private bool voiceSheet;
-    /// Phone: the floating Schedule button's menu, and the search field revealed by the header's search icon.
-    private bool fabMenu, phoneSearch;
-    private void ScheduleVoice()
-    {
-        scheduleMenu = false;
-        voiceSheet = true;
-    }
+    /// Phone: the search field revealed by the header's search icon.
+    private bool phoneSearch;
+    private void ScheduleVoice() => voiceSheet = true;
 
     private async Task VoiceSavedAsync()
     {
@@ -739,36 +652,6 @@
         await LoadMeetings();
         StateHasChanged();
     }
-
-    /// Schedule → Meeting room: the booking sheet on the first room free in the next hour (switchable inside the sheet).
-    private async Task ScheduleRoomAsync()
-    {
-        scheduleMenu = false;
-        List<IPop.Application.MeetingRooms.RoomFreeDto>? free = null;
-        try
-        {
-            var from = DateTime.UtcNow; var to = from.AddHours(1);
-            free = await Auth.GetAsync<List<IPop.Application.MeetingRooms.RoomFreeDto>>(
-                $"/api/meeting-rooms/free?from={Uri.EscapeDataString(from.ToString("o"))}&to={Uri.EscapeDataString(to.ToString("o"))}");
-        }
-        catch { /* the sheet shows the default room's day either way */ }
-        bookingRoom = CallsSchedule.DefaultRoom(free);
-    }
-
-    private async Task BookedAsync(string key)
-    {
-        bookingRoom = null;
-        await LoadMeetings();
-        StateHasChanged();
-    }
-
-    /// The sheet books "now" only when its start was moved to now: join in the Meeting Rooms tab.
-    private void BookedNow(string key)
-    {
-        bookingRoom = null;
-        Nav.NavigateTo($"/calls?tab=rooms&join={Uri.EscapeDataString(key)}");
-    }
-    private void BookRoom() => Nav.NavigateTo(CalLinks.NewMeeting(location: IPop.Application.Hall.HallBooking.Prefix, from: "From Meeting Rooms"));
 
     private Task EditMeeting(MeetingInfo m) => OpenInCalendarAsync(m.Id, edit: true);
 
@@ -830,11 +713,6 @@
         }
         finally { rsvpBusy = false; }
     }
-
-    private static string DurationLabel(CallHistoryDto h) =>
-        h.DurationSeconds < 60 ? $"{h.DurationSeconds}s"
-        : h.DurationSeconds < 3600 ? $"{h.DurationSeconds / 60}m {h.DurationSeconds % 60}s"
-        : $"{h.DurationSeconds / 3600}h {(h.DurationSeconds % 3600) / 60}m";
 
     private string ChatHref(string nik) => PLinks.Chat(nik);
 

@@ -1,0 +1,23 @@
+@* Calls clarity §1 (mockup 01 "Call now opened"): the existing "Start a call with…" picker, now right under the cards
+   with a plain question and one line of help. The page owns the chosen person (ProfileDrawer's ?callee= preselects it). *@
+@inject CallState CallSvc
+
+<div class="cx-picker" id="calls-picker" role="region" aria-labelledby="cx-picker-t">
+    <div class="cx-picker-h"><b id="cx-picker-t">Who do you want to call?</b><span>Type a name, then press Call. Only people who are online can answer right away.@if (!CallSvc.IsConnected) {<text> Connecting…</text>}</span></div>
+    <div class="cx-pick-row">
+        <div class="cx-pick-in"><AppMemberPicker Placeholder="Type a name…" Value="@Peer" ValueChanged="PeerChanged" /></div>
+        <button type="button" class="btn-primary cx-callbtn" disabled="@(Peer is null)" @onclick="OnCall"><i data-lucide="phone-outgoing"></i>Call</button>
+    </div>
+    @if (!string.IsNullOrEmpty(Notice))
+    {
+        <div class="note" style="margin:12px 0 0;border-radius:10px"><i data-lucide="info"></i><span>@Notice</span></div>
+    }
+</div>
+
+@code {
+    [Parameter] public MemberSearchRow? Peer { get; set; }
+    [Parameter] public EventCallback<MemberSearchRow?> PeerChanged { get; set; }
+    /// "Calling Ayu…" while the outgoing call rings.
+    [Parameter] public string? Notice { get; set; }
+    [Parameter] public EventCallback OnCall { get; set; }
+}

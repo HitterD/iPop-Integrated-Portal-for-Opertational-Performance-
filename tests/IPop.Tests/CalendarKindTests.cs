@@ -37,7 +37,7 @@ public class CalendarKindTests
         var kinds = new List<string>();
         var cut = Picker(ctx, "", kinds: kinds);
         var tiles = cut.FindAll(".mkp-ktile");
-        Assert.Equal(["Event", "Voice call", "Meeting room", "In person"], tiles.Select(t => t.QuerySelector("b")!.TextContent.Trim()).ToArray());
+        Assert.Equal(["Event", "Group call", "Meeting room", "In person"], tiles.Select(t => t.QuerySelector("b")!.TextContent.Trim()).ToArray());
         Assert.Equal(["Just a time on the calendar", "Audio only, join from anywhere", "One of 5 rooms · video, share, record", "A place, no call link"],
             tiles.Select(t => t.QuerySelector(".mkp-ks")!.TextContent.Trim()).ToArray());
         Assert.Equal(["k-event", "k-voice", "r-kalosi", "k-person"], tiles.Select(t => t.QuerySelector(".mk-kt")!.ClassList.Last()).ToArray());
@@ -176,7 +176,7 @@ public class CalendarKindTests
         Assert.Contains("Meeting room", rows[1].TextContent);
         Assert.Contains("Colour of the room", rows[1].TextContent);
         Assert.Equal(["r-robusta", "r-arabika", "r-kalosi", "r-kapal-api", "r-toraja"], rows[1].QuerySelectorAll(".cal-lg-sws i").Select(i => i.ClassName).ToArray());
-        Assert.Contains("Voice call", rows[2].TextContent); Assert.Contains("Audio only", rows[2].TextContent);
+        Assert.Contains("Group call", rows[2].TextContent); Assert.Contains("Audio only", rows[2].TextContent);
         Assert.Contains("k-voice", rows[2].ClassList);
         Assert.Contains("In person", rows[3].TextContent); Assert.Contains("Place, no call link", rows[3].TextContent);
         var key = cut.Find(".cal-lg-key").TextContent;

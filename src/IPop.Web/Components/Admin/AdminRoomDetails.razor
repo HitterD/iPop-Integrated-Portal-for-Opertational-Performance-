@@ -1,0 +1,110 @@
+@* Calls clarity §4: Admin → Meeting rooms → Seats and facilities. One row per Hall room: the number of chairs (empty =
+   not filled in, 1 to the 20-person room limit) and what is in the room; shown on Calls › Meeting Rooms. GET/PUT
+   /api/admin/meeting-rooms/details. *@
+@using IPop.Application.Hall
+@using IPop.Application.MeetingRooms
+@inject AuthState Auth
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+<h3 class="amr-heading">Seats and facilities</h3>
+<div class="adm-card amr-group amr-details">
+    @if (rows is null)
+    {
+        @if (loadError) { <div class="adm-empty" role="alert">Room details could not be loaded. <button type="button" class="btn-sm" @onclick="LoadAsync">Retry</button></div> }
+        else { <div class="skel" aria-label="Loading room details"></div> }
+    }
+    else
+    {
+        @foreach (var row in rows)
+        {
+            var r = row;
+            <div class="amr-row amr-detail" data-room="@r.Key" @key="r.Key">
+                <span class="@($"amr-sq amr-room r-{r.Key}")">@r.Name[0]</span>
+                <div class="amr-text"><b>@r.Name</b>
+                    <div class="amr-facs" role="group" aria-label="@($"Facilities in {r.Name}")">
+                        @foreach (var (code, label) in RoomFacilities.All)
+                        {
+                            var c = code;
+                            var on = r.Facilities.Contains(c);
+                            <button type="button" class="@($"amr-fac {(on ? "on" : "")}")" aria-pressed="@(on ? "true" : "false")" disabled="@r.Busy" @onclick="() => Toggle(r, c)"><i data-lucide="@IPop.Web.Components.Calls.RoomDay.FacilityIcon(c)" aria-hidden="true"></i>@label</button>
+                        }
+                    </div>
+                </div>
+                <label class="amr-seats"><input type="text" inputmode="numeric" maxlength="2" placeholder="–" aria-label="@($"Seats in {r.Name}")" aria-invalid="@(r.Error is null ? "false" : "true")"
+                                                value="@r.SeatsText" @oninput="e => { r.SeatsText = e.Value?.ToString() ?? string.Empty; r.Error = null; }" disabled="@r.Busy" /> seats</label>
+                <button type="button" class="btn-sm amr-save" disabled="@(r.Busy || !r.Dirty)" @onclick="() => SaveAsync(r)">@(r.Busy ? "Saving…" : "Save")</button>
+                @if (r.Error is not null) { <p class="amr-error" role="alert">@r.Error</p> }
+            </div>
+        }
+    }
+</div>
+<p class="amr-foot">Seats and facilities show on Calls &amp; Meetings → Meeting Rooms. Leave seats empty to hide them. A room can hold up to @HallLimits.RoomCapacity people in a call.</p>
+
+@code {
+    private sealed class Row(RoomDetailsDto d)
+    {
+        public string Key { get; } = d.Key;
+        public string Name { get; } = d.Name;
+        public RoomDetailsDto Saved { get; set; } = d;
+        public string SeatsText { get; set; } = d.Seats?.ToString() ?? "";
+        public HashSet<string> Facilities { get; set; } = [.. d.Facilities];
+        public bool Busy { get; set; }
+        public string? Error { get; set; }
+        public bool Dirty => SeatsText.Trim() != (Saved.Seats?.ToString() ?? "") || !Facilities.SetEquals(Saved.Facilities);
+    }
+
+    private List<Row>? rows;
+    private bool loadError;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loadError = false;
+        List<RoomDetailsDto>? list = null;
+        try { list = await Auth.GetAsync<List<RoomDetailsDto>>("/api/admin/meeting-rooms/details"); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
+        rows = list?.Select(d => new Row(d)).ToList();
+        loadError = rows is null;
+    }
+
+    private static void Toggle(Row r, string code)
+    {
+        if (!r.Facilities.Remove(code)) r.Facilities.Add(code);
+        r.Error = null;
+    }
+
+    private async Task SaveAsync(Row r)
+    {
+        int? seats = null;
+        var text = r.SeatsText.Trim();
+        if (text.Length > 0)
+        {
+            if (!int.TryParse(text, out var n) || n < 1 || n > HallLimits.RoomCapacity) { r.Error = $"Use 1 to {HallLimits.RoomCapacity} seats, or leave it empty."; return; }
+            seats = n;
+        }
+        r.Busy = true; r.Error = null;
+        try
+        {
+            var facilities = RoomFacilities.Normalize(r.Facilities);
+            using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/admin/meeting-rooms/{r.Key}/details", new { seats, facilities });
+            if (res.IsSuccessStatusCode)
+            {
+                r.Saved = new RoomDetailsDto(r.Key, r.Name, seats, facilities);
+                r.SeatsText = seats?.ToString() ?? "";
+                Toasts.Show($"{r.Name} saved.", ToastKind.Success);
+            }
+            else if (res.StatusCode == System.Net.HttpStatusCode.BadRequest) r.Error = $"Use 1 to {HallLimits.RoomCapacity} seats, or leave it empty.";
+            else Toasts.Show("Could not save the room. Try again.", ToastKind.Error);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { Toasts.Show("Could not save the room. Try again.", ToastKind.Error); }
+        finally { r.Busy = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+}

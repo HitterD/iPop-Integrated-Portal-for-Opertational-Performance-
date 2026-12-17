@@ -56,7 +56,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
                 access.Current is { } cur ? await BookingDtoAsync(cur, viewerId, ct) : null,
                 access.Next is { } nxt ? await BookingDtoAsync(nxt, viewerId, ct) : null,
                 rec is null ? null : new MeetingRoomRecordingState(rec.Id, rec.Name ?? "", rec.StartedAt),
-                CardAccess(access, now)));
+                CardAccess(access, now), room.Seats is > 0 ? room.Seats : null, RoomFacilities.Parse(room.Facilities)));
         }
         return list;
     }

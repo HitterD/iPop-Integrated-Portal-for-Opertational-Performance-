@@ -1,0 +1,50 @@
+@* Calls clarity §2 (mockup 02 "Who is coming"): avatars with a status mark plus the counts in words, using Calendar's own
+   grouping and labels (MeetingDetailModel.Group, MeetingDetail's People list): Going (accepted, Maybe and the organizer),
+   No response, Not going. People keys only feed PersonAvatar; a NIK is never printed. *@
+@namespace IPop.Web.Components.Meetings
+
+@{
+    var people = People ?? [];
+    var shown = people.Take(Max).ToList();
+    var more = people.Count - shown.Count;
+    var going = people.Count(p => MeetingDetailModel.Group(p) == "going");
+    var none = people.Count(p => MeetingDetailModel.Group(p) == "none");
+    var not = people.Count(p => MeetingDetailModel.Group(p) == "declined");
+}
+@if (people.Count > 0)
+{
+    <span class="cx-ppl">
+        <span class="mk-stack cx-stack" style="--s:22px">
+            @foreach (var p in shown)
+            {
+                var (cls, icon, label) = Mark(p);
+                <span class="cx-av" title="@($"{p.Name}: {label}")">
+                    <PersonAvatar Nik="@p.Key" Name="@p.Name" Size="22" Decorative="true" />
+                    <span class="@($"cx-st {cls}")" aria-hidden="true"><i data-lucide="@icon"></i></span>
+                </span>
+            }
+            @if (more > 0) { <span class="more">+@more</span> }
+        </span>
+        <span class="cx-counts">
+            @if (going > 0) { <span class="cx-c yes"><i data-lucide="check" aria-hidden="true"></i>@going <em>@GoingLabel</em></span> }
+            @if (none > 0) { <span class="cx-c wait"><i data-lucide="clock" aria-hidden="true"></i>@none <em>@NoResponseLabel</em></span> }
+            @if (not > 0) { <span class="cx-c no"><i data-lucide="x" aria-hidden="true"></i>@not <em>@NotGoingLabel</em></span> }
+        </span>
+    </span>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<MeetingDetailPerson>? People { get; set; }
+    [Parameter] public int Max { get; set; } = 4;
+
+    /// The same words as Calendar's meeting detail (CallsSchedule.RsvpLabel).
+    public const string GoingLabel = "Going", NoResponseLabel = "No response", NotGoingLabel = "Not going";
+
+    /// yes / wait / no mark for one person (Maybe counts as Going, as in Calendar).
+    public static (string Class, string Icon, string Label) Mark(MeetingDetailPerson p) => MeetingDetailModel.Group(p) switch
+    {
+        "going" => ("yes", "check", GoingLabel),
+        "declined" => ("no", "x", NotGoingLabel),
+        _ => ("wait", "clock", NoResponseLabel),
+    };
+}

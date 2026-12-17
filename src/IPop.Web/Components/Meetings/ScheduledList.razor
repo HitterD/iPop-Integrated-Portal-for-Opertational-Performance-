@@ -1,4 +1,5 @@
-@* Meeting scheduling v3 §5 (mockup screen 1): Calls › Scheduled. Upcoming meetings grouped Today / Tomorrow / This week /
+@* Meeting scheduling v3 §5 (mockup screen 1) + calls clarity §2 (helper text, Join on the row, Going / No response /
+   Not going on the avatars, friendly empty state): Calls › Scheduled. Upcoming meetings grouped Today / Tomorrow / This week /
    Later; each card = kind tile, time range (+ repeat), countdown, title, kind badge, organizer pill or "You organise",
    avatar stack. Below, the collapsed "Past · 30 days" section (GET /api/meetings/past on first open, "Show N more"
    pages with before=) with "N attended" and recording chips the viewer may watch. Keys only feed PersonAvatar. *@
@@ -13,13 +14,31 @@
     var groups = visible.GroupBy(m => IPop.Web.Pages.CallsSchedule.Group(Local(m.StartAt), today)).ToList();
 }
 <div class="sch-list">
-    @if (visible.Count == 0)
+    @if ((Meetings?.Count ?? 0) == 0)
     {
-        <div class="sch-empty"><i data-lucide="calendar-clock"></i><p>@((Meetings?.Count ?? 0) == 0 ? "No scheduled meetings yet." : "No matching meetings.")</p></div>
+        @* Calls clarity §2 (mockup 02 "Nothing scheduled yet"): a friendly message and the two ways to plan something. *@
+        <div class="sch-empty cx-empty">
+            <span class="cx-eico" aria-hidden="true"><i data-lucide="calendar-clock"></i></span>
+            <b>Nothing scheduled yet</b>
+            <p>Plan a group call with your team, or reserve a meeting room. Everyone you invite gets it in their Calendar automatically.</p>
+            <div class="cx-eact">
+                <button type="button" class="btn-primary cx-e-call" @onclick="OnScheduleCall"><i data-lucide="calendar-plus"></i>Schedule a group call</button>
+                <button type="button" class="ghost-btn cx-e-room" @onclick="OnBookRoom"><i data-lucide="door-open"></i>Book a meeting room</button>
+            </div>
+        </div>
+    }
+    else if (visible.Count == 0)
+    {
+        <div class="sch-empty"><i data-lucide="calendar-clock"></i><p>No matching meetings.</p></div>
+    }
+    else
+    {
+        <div class="cx-help" role="note"><i data-lucide="info" aria-hidden="true"></i><span><b>Join turns on 10 minutes before the start.</b>
+            <span class="cx-leg"><span class="cx-lg yes"><i data-lucide="check"></i></span>@AttendeeStatus.GoingLabel<span class="cx-lg wait"><i data-lucide="clock"></i></span>@AttendeeStatus.NoResponseLabel<span class="cx-lg no"><i data-lucide="x"></i></span>@AttendeeStatus.NotGoingLabel</span></span></div>
     }
     @foreach (var g in groups)
     {
-        <div class="sch-day-h">@g.Key.Label@if (DaySub(g.Key.Key, today) is { } sub) {<span>@sub</span>}</div>
+        <div class="sch-day-h">@g.Key.Label@if (DaySub(g.Key.Key, today) is { } sub) {<span>@sub</span>}<em class="cx-n">@g.Count()</em></div>
         <div class="sch-group">
             @foreach (var m in g)
             {
@@ -65,6 +84,10 @@
     [Parameter] public string? Search { get; set; }
     [Parameter] public EventCallback<MeetingInfo> OnSelect { get; set; }
     [Parameter] public EventCallback<PastMeetingInfo> OnSelectPast { get; set; }
+    /// Join on the row (calls clarity §2); the empty state's two buttons.
+    [Parameter] public EventCallback<MeetingInfo> OnJoin { get; set; }
+    [Parameter] public EventCallback OnScheduleCall { get; set; }
+    [Parameter] public EventCallback OnBookRoom { get; set; }
     /// UTC clock and zone (tests); the host re-renders on its own tick.
     [Parameter] public DateTime? Now { get; set; }
     [Parameter] public TimeZoneInfo? Zone { get; set; }
@@ -101,9 +124,10 @@
         var cls = MeetingKinds.CssClass(kind, roomKey);
         var mine = Me is not null && m.OrganizerId == Me;
         var start = Local(m.StartAt); var end = Local(m.EndAt);
-        var people = m.Attendees.Select(a => new MeetingPersonRef(a.Nik, a.Name)).ToList();
+        var model = p is null ? MeetingDetailModel.FromMeeting(m, Me) : null;
+        var joinable = model is { Cancelled: false, JoinHref: not null };
         var selected = SelectedId == m.Id;
-        <div class="@($"sch-ev {(p is null ? "" : "past")} {(selected ? "sel" : "")}")" role="button" tabindex="0" aria-current="@(selected ? "true" : null)"
+        <div class="@($"sch-ev {(p is null ? "cx-ev" : "past")} {(selected ? "sel" : "")}")" role="button" tabindex="0" aria-current="@(selected ? "true" : null)"
              @onclick="() => SelectAsync(m, p)" @onkeydown="e => KeyAsync(e, m, p)">
             <span class="@($"mk-kt {cls}")" aria-hidden="true"><i data-lucide="@MeetingKinds.Icon(kind)"></i></span>
             <span class="sch-body">
@@ -127,10 +151,14 @@
                     {
                         @if (mine) { <span class="mk-org mine">You organise</span> }
                         else { <span class="mk-org"><PersonAvatar Nik="@m.OrganizerNik" Name="@m.OrganizerName" Size="18" Decorative="true" />@FirstName(m.OrganizerName)</span> }
-                        <AvatarStack People="people" Max="3" Size="22" />
                     }
                 </span>
+                @if (model is not null) { <AttendeeStatus People="model.People" /> }
             </span>
+            @if (joinable)
+            {
+                <span class="cx-join"><ScheduledJoinButton Start="m.StartAt" End="m.EndAt" Now="NowUtc" Title="@m.Title" Icon="@MeetingKinds.Icon(kind)" OnJoin="() => OnJoin.InvokeAsync(m)" /></span>
+            }
         </div>
     };
 
