@@ -6,12 +6,15 @@ public sealed class CalendarLinks(PeopleLinks people)
 {
     /// <param name="from">Shown on the form: "From chat ICT Team", "From mail “Budget review”".</param>
     public string NewMeeting(string? title = null, IEnumerable<string>? niks = null, Guid? roomId = null, DateTime? start = null,
-        int? minutes = null, bool isPrivate = false, string? notes = null, string? from = null, string? location = null, string? kind = null)
+        int? minutes = null, bool isPrivate = false, string? notes = null, string? from = null, string? location = null, string? kind = null,
+        IEnumerable<Guid>? userIds = null)
     {
         var q = new List<string> { "new=1" };
         if (!string.IsNullOrWhiteSpace(title)) q.Add("title=" + Uri.EscapeDataString(Trim(title, 200)));
         var list = niks?.Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().Take(100).ToList();
-        if (list is { Count: > 0 }) q.Add("people=" + people.Tokens(list));
+        // People known by user id (Mail: a normal user sees no NIK there) travel as tokens too; Calendar takes either.
+        var all = new[] { people.Tokens(list ?? []), people.Tokens((userIds ?? []).Distinct().Take(100)) }.Where(t => t.Length > 0);
+        if (all.Any()) q.Add("people=" + string.Join(",", all));
         if (roomId is { } r) q.Add("room=" + r);
         if (start is { } s) q.Add("start=" + Uri.EscapeDataString(s.ToUniversalTime().ToString("o")));
         if (minutes is > 0) q.Add("mins=" + minutes);

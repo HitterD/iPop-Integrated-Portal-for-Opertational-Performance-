@@ -19,9 +19,11 @@ public sealed class MailNikFilter(IOptions<MailPrivacyOptions> options) : IEndpo
 
         var result = await next(ctx);
         var me = IPop.Api.Auth.CurrentUser.IdFromToken(http.User);
-        return result is IValueHttpResult { Value: { } value } and not IStatusCodeHttpResult { StatusCode: not (null or 200) }
-            ? Results.Ok(MailNikRedaction.Apply(value, me))
-            : result;
+        if (result is IStatusCodeHttpResult { StatusCode: not (null or 200) } || result is not IValueHttpResult { Value: { } value }) return result;
+        // Fail closed: a response that reaches a NIK field without a redaction rule is never sent (a new DTO must get a rule).
+        return MailNikRedaction.Apply(value, me) is { } redacted
+            ? Results.Ok(redacted)
+            : Results.Json(new { code = "nik_redaction_missing", message = "This response can't be shown right now." }, statusCode: StatusCodes.Status500InternalServerError);
     }
 
     private static bool SendsNikKeys(EndpointFilterInvocationContext ctx)
