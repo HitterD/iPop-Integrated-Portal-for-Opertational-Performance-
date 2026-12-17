@@ -104,7 +104,7 @@
                         {
                             var slotS = dd.AddMinutes(hf * 30);
                             var busyThen = mine.Any(m => m.Start < slotS.AddMinutes(30) && m.End > slotS);
-                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Nik, pw.Name, slotS))"></div>
+                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Key, pw.Name, slotS))"></div>
                             continue;
                         }
                         <div class="@cls" role="button" tabindex="@tab" data-label="@(past ? "In the past" : $"New event · {label}")" aria-label="New event at @label" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, hf, DateTime.Now)))"></div>

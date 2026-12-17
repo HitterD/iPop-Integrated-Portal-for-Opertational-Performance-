@@ -214,14 +214,14 @@ public class CalendarEventTypeTests(ITestOutputHelper output)
         await Typed(t, rina.Id, CalendarEventTypes.CutiId, mon, mon.AddDays(3), title: "Bali");
         await Typed(t, budi.Id, CalendarEventTypes.WfhId, mon.AddHours(0), mon.AddHours(11), allDay: false);
 
-        var withRina = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, rina.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default);
+        var withRina = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, rina.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default, null, CalendarSharingTests.NikKeys(me, rina));
         var first = TimeZoneInfo.ConvertTimeFromUtc(withRina.Suggestions[0], Wib);
         Assert.Equal(mon.AddDays(3).Date, first.Date);                  // Thursday: Mon–Wed are skipped
         var band = Assert.Single(withRina.Lanes.Single(l => l.Nik == "S2").Blocks);
         Assert.Equal("Cuti", band.Type!.Name);
         Assert.Equal(TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(mon, DateTimeKind.Unspecified), Wib), band.StartAt);
 
-        var withBudi = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, budi.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default);
+        var withBudi = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, budi.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default, null, CalendarSharingTests.NikKeys(me, budi));
         Assert.Equal(mon.Date, TimeZoneInfo.ConvertTimeFromUtc(withBudi.Suggestions[0], Wib).Date);
         Assert.Empty(withBudi.Lanes.Single(l => l.Nik == "S3").Blocks);
     }
@@ -234,7 +234,7 @@ public class CalendarEventTypeTests(ITestOutputHelper output)
         var mon = NextMonday();
         await Typed(t, rina.Id, CalendarEventTypes.SakitId, mon, mon.AddDays(1), title: "Flu");
         await CreateEventAsync(t.Db, rina.Id, new SaveEventRequest("Birthday", mon.AddDays(1), mon.AddDays(2), AllDay: true), default);
-        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, rina.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default);
+        var fb = await BuildFreeBusyAsync(t.Db, me.Id, [me.Id, rina.Id], mon, mon.AddDays(5), 60, Wib, DateTime.UtcNow, default, null, CalendarSharingTests.NikKeys(me, rina));
         Assert.Equal(mon.AddDays(1).Date, TimeZoneInfo.ConvertTimeFromUtc(fb.Suggestions[0], Wib).Date);
         var block = Assert.Single(fb.Lanes.Single(l => l.Nik == "S2").Blocks);
         Assert.Null(block.Type);                                         // Sakit's label stays hidden

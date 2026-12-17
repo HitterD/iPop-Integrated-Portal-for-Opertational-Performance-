@@ -59,7 +59,7 @@
             <button type="button" @onclick="() => { phoneOptions = false; OpenSettings(); }">Settings, sharing &amp; delegates</button>
             <button type="button" @onclick="() => { phoneOptions = false; phoneGrid = true; railOpen = true; }">Calendars &amp; all controls</button>
             <button type="button" @onclick="OpenColleaguesAsync">Add calendar</button>
-            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Nik, person.Name)">Find a time together</button> }
+            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Key, person.Name)">Find a time together</button> }
             @if (!PersonMode) { @foreach (var source in Sources) { <button type="button" role="switch" aria-checked="@(!hidden.Contains(source.Key) ? "true" : "false")" @onclick="() => ToggleSourceAsync(source.Key)">@source.Label</button> } }
         </div>
     </BottomSheet>
@@ -76,7 +76,7 @@ else
             var pp = person;
             <div class="cal-who mi-rise" role="region" aria-label="@pp.Name's calendar">
                 <a class="cal-icon" href="/calendar" title="Back to my calendar" aria-label="Back to my calendar"><i data-lucide="arrow-left"></i></a>
-                <PersonAvatar Nik="@pp.Nik" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
+                <PersonAvatar UserId="@pp.Id" Name="@pp.Name" Size="44" Class="cal-who-av" Viewable="true" />
                 <div class="cal-who-t">
                     <b>@pp.Name</b>
                     <span>@(pp.Department ?? pp.Site ?? "")@(pp.Department is not null || pp.Site is not null ? " · " : "")<span class="cal-acc"><i data-lucide="@PersonAccessIcon"></i>@PersonPronounBusy</span></span>
@@ -87,11 +87,11 @@ else
                     else { <small class="cal-who-free">@FreeLine(pp)</small> }
                 </div>
                 <span class="cal-who-sp"></span>
-                <a class="cal-btn" href="@PLinks.Chat(pp.Nik)"><i data-lucide="message-circle"></i><span>Chat</span></a>
-                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync" @onanimationend="() => followPop = false">
+                <a class="cal-btn" href="@PLinks.Chat(pp.Key)"><i data-lucide="message-circle"></i><span>Chat</span></a>
+                <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync">
                     <i data-lucide="@(pp.Following ? "check" : "eye")"></i><span>@(pp.Following ? "Following" : "Follow")</span>
                 </button>
-                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Nik, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
+                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Key, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
             </div>
             <div class="cal-who-legend" aria-label="Key"><span><i class="sw busy" aria-hidden="true"></i>Busy</span><span><i class="sw mine" aria-hidden="true"></i>You (faint)</span><span><i class="sw tentative" aria-hidden="true"></i>Tentative</span></div>
         }

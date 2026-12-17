@@ -8,8 +8,12 @@ namespace IPop.Web.Pages;
 
 public partial class Calendar
 {
-    public record PersonInfo(string Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null);
+    /// Nik is for an admin only; everyone else works with Key (the user id), which every calendar request accepts.
+    public record PersonInfo(string? Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null)
+    {
+        public string Key => Nik ?? Id.ToString();
+    }
     /// "On leave today · back Mon 21 Dec" (#206): a type shown to colleagues (Cuti) covers their today.
     public record PersonLeave(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
     public record Follower(string Nik, string Name, string? Department);
@@ -50,22 +54,24 @@ public partial class Calendar
     }
 
     /// Items shown on the person page: their blocks, plus mine faintly behind when asked.
-    internal IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerNik == person?.Nik);
+    internal IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerNik == person?.Key);
 
     internal async Task FollowPersonAsync()
     {
         if (person is null) return;
         if (person.Following)
         {
-            var existing = others.FirstOrDefault(o => o.Nik == person.Nik);
+            var existing = others.FirstOrDefault(o => o.Nik == person.Key);
             if (existing is not null) await RemoveOtherAsync(existing);
             person = person with { Following = false };
             Toasts.Show($"Stopped following {person.Name}.", ToastKind.Info);
             return;
         }
-        await AddOtherAsync(new MemberSearchRow(person.Nik, person.Name, null, person.Department));
+        await AddOtherAsync(new MemberSearchRow(person.Key, person.Name, null, person.Department));
         person = person with { Following = true };
         followPop = true;
+        // Blazor has no animation-end event (a raw attribute name with @ makes older Chromium throw while rendering): drop the pop class on a timer.
+        _ = Task.Delay(700).ContinueWith(_ => InvokeAsync(() => { followPop = false; StateHasChanged(); }));
         Toasts.Show($"{person.Name} is in your Calendars list.", ToastKind.Success);
     }
 
@@ -130,7 +136,7 @@ public partial class Calendar
         if (PLinks.Nik(AllowQuery) is { } allowNik)
         {
             var who = await Auth.GetAsync<PersonInfo>($"/api/calendar/person/{Uri.EscapeDataString(allowNik)}");
-            if (who is not null) OpenSettings(who.Nik, who.Name);
+            if (who is not null) OpenSettings(who.Key, who.Name);
         }
         else if (ShareQuery == 1) OpenSettings();
     }

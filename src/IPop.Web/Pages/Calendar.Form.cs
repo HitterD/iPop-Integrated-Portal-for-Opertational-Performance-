@@ -61,6 +61,9 @@ public partial class Calendar
 
     /// The InvitePicker's list (kept as one instance so the picker keeps its state); mirrors form.People.
     internal List<InvitePersonDto> invitees = [];
+    /// Meeting edits resend the full list (organizer stays); personal events only send when inviting.
+    private bool SendPeople(Guid? roomId) => roomId is null && (form.MeetingId is not null || form.People.Count > 0);
+
     internal void SyncInvitees() => invitees = form.People.Select(p => new InvitePersonDto(p.Nik, p.Name, p.Department)).ToList();
 
     internal void SetInvitees(List<InvitePersonDto> list)
@@ -229,8 +232,9 @@ public partial class Calendar
             roomId, visibility = form.Visibility,
             // Managing someone's calendar: a new event belongs to them (the API records me as "on behalf").
             ownerNik = form.Id is null ? managing?.Nik : null,
-            // Meeting edits resend the full list (organizer stays); personal events only send when inviting.
-            attendeeNiks = roomId is null && (form.MeetingId is not null || form.People.Count > 0) ? form.People.Select(p => p.Nik).ToList() : null,
+            attendeeNiks = SendPeople(roomId) ? form.People.Select(p => p.Nik).Where(k => !Guid.TryParse(k, out _)).ToList() : null,
+            // A person added from someone's page (non-admins never hold a NIK) is named by user id.
+            attendeeIds = SendPeople(roomId) ? form.People.Select(p => Guid.TryParse(p.Nik, out var g) ? g : (Guid?)null).OfType<Guid>().ToList() : null,
             // New events only: a series is created once; later edits change it through the scope question.
             recurrence = form.Id is null ? RepeatRule : null,
             overrides,

@@ -169,7 +169,7 @@ public partial class Calendar
         else if (PLinks.Nik(InviteQuery) is { } inviteNik)
         {
             var who = await Auth.GetAsync<PersonInfo>($"/api/calendar/person/{Uri.EscapeDataString(inviteNik)}");
-            if (who is not null && !who.Self) await MeetWithAsync(who.Nik, who.Name);
+            if (who is not null && !who.Self) await MeetWithAsync(who.Key, who.Name);
         }
         if (EventQuery is { } eid)
         {

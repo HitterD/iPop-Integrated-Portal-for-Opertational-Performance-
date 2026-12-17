@@ -155,7 +155,7 @@ public static class CalendarDelegateEndpoints
         Guid ownerId, string? delegateNik, string? level, Guid actorId, CancellationToken ct)
     {
         if (!DelegateLevel.IsValid(level)) return GrantResult.InvalidLevel;
-        var target = await db.Users.AsNoTracking().Where(u => u.Nik == delegateNik && u.IsActive).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+        var target = await CalendarPersonKey.UserIdAsync(db, delegateNik, activeOnly: true, ct);
         if (target is null) return GrantResult.NotFound;
         if (target == ownerId) return GrantResult.Self;
         var now = DateTime.UtcNow;

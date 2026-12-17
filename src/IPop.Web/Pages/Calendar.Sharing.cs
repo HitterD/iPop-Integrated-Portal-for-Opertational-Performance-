@@ -68,7 +68,7 @@ public partial class Calendar
         : i.Type is not null ? $"oc-{ColorOf(i.OwnerNik)} evtype-other has-title"
         : $"oc-{ColorOf(i.OwnerNik)} busy{(i.Kind == "busy-tentative" ? " tentative" : "")}{(i.Title is not ("Busy" or "Tentative") ? " has-title" : "")}";
 
-    internal string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Nik == nik ? person?.Name : null) ?? nik ?? "";
+    internal string OtherName(string? nik) => others.FirstOrDefault(o => o.Nik == nik)?.Name ?? (person?.Key == nik ? person?.Name : null) ?? nik ?? "";
 
     // ── Loading ──
 
@@ -85,7 +85,7 @@ public partial class Calendar
     {
         peopleCts?.Cancel();
         var cts = peopleCts = new CancellationTokenSource();
-        var niks = PersonMode && person is not null ? [person.Nik] : VisibleOthers.Select(o => o.Nik).ToList();
+        var niks = PersonMode && person is not null ? [person.Key] : VisibleOthers.Select(o => o.Nik).ToList();
         if (niks.Count == 0 || loadedFrom == default) { otherItems = []; return; }
         try
         {
