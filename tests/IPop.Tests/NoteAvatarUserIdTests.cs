@@ -72,4 +72,31 @@ public class NoteAvatarUserIdTests : IDisposable
         Assert.Null(new Notes.PresenceUser("Rina", null, "#000").UserId);
         Assert.Null(new Notes.PresenceUser("Rina", "1234567", "#000").UserId);   // an old tab's NIK is never taken for an id
     }
+
+    /// Send-to-chat: the DM avatar comes from RoomListDto.RecipientUserId; no Notes file reads a RecipientNik or draws a PersonAvatar from a NIK.
+    [Fact]
+    public void Send_to_chat_dm_avatar_uses_the_recipient_user_id_and_notes_never_uses_a_nik()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "IPop.slnx"))) root = root.Parent;
+        Assert.NotNull(root);
+        var web = Path.Combine(root!.FullName, "src", "IPop.Web");
+
+        var razor = File.ReadAllText(Path.Combine(web, "Pages", "Notes.razor"));
+        Assert.Contains("<PersonAvatar UserId=\"@r.RecipientUserId\"", razor);
+
+        var files = new[] { Path.Combine(web, "Pages"), Path.Combine(web, "Components", "Notes"), Path.Combine(web, "Components", "Phone", "Notes") }
+            .Where(System.IO.Directory.Exists)
+            .SelectMany(d => System.IO.Directory.EnumerateFiles(d, "*.*", SearchOption.AllDirectories))
+            .Where(f => Path.GetFileName(f).StartsWith("Notes", StringComparison.Ordinal) || !f.Contains($"{Path.DirectorySeparatorChar}Pages{Path.DirectorySeparatorChar}"))
+            .Where(f => f.EndsWith(".razor") || f.EndsWith(".cs"))
+            .ToList();
+        Assert.Contains(files, f => f.EndsWith("Notes.razor"));
+        foreach (var f in files)
+        {
+            var text = File.ReadAllText(f);
+            Assert.False(text.Contains("RecipientNik"), $"{Path.GetFileName(f)} still reads RecipientNik");
+            Assert.False(System.Text.RegularExpressions.Regex.IsMatch(text, @"<PersonAvatar\b[^>]*\bNik="), $"{Path.GetFileName(f)} draws a PersonAvatar from a NIK");
+        }
+    }
 }

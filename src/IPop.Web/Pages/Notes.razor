@@ -776,8 +776,8 @@
                                 @foreach (var r in list)
                                 {
                                     <button type="button" class="nt-rm @(sendRoom == r.Id ? "on" : "")" @onclick="() => sendRoom = r.Id">
-                                        @if (IsDirect(r.Type)) { <PersonAvatar Nik="@r.RecipientNik" Name="@RoomName(r)" Size="30" Class="nt-room-av" Decorative="true" /> }
-                                        else { <span class="nt-room-av" style="background:@(r.AvatarColor ?? AvatarPalette.For(r.RecipientNik ?? RoomName(r)))"><i data-lucide="users" class="sm"></i></span> }
+                                        @if (IsDirect(r.Type)) { <PersonAvatar UserId="@r.RecipientUserId" Name="@RoomName(r)" Size="30" Class="nt-room-av" Decorative="true" /> }
+                                        else { <span class="nt-room-av" style="background:@(r.AvatarColor ?? AvatarPalette.For(RoomName(r)))"><i data-lucide="users" class="sm"></i></span> }
                                         <span class="grow"><span class="nm" style="display:block">@RoomName(r)</span><span class="sub">@(IsDirect(r.Type) ? "Direct message" : "Group")</span></span>
                                         <span class="nt-radio"></span>
                                     </button>
