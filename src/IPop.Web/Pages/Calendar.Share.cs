@@ -8,24 +8,22 @@ namespace IPop.Web.Pages;
 
 public partial class Calendar
 {
-    /// Nik is for an admin only; everyone else works with Key (the user id), which every calendar request accepts.
+    /// Nik is for an admin only; the page and every follow-up request use Id (the user id), which every calendar request accepts.
     public record PersonInfo(string? Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null)
-    {
-        public string Key => Nik ?? Id.ToString();
-    }
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeave? Leave = null);
     /// "On leave today · back Mon 21 Dec" (#206): a type shown to colleagues (Cuti) covers their today.
     public record PersonLeave(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
-    public record Follower(string Nik, string Name, string? Department);
+    /// UserId is the key; Nik is admin-only.
+    public record Follower(string? Nik, string Name, string? Department, Guid UserId = default);
 
     [Microsoft.AspNetCore.Components.Parameter] public string? PersonNik { get; set; }
     [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "share")] public int? ShareQuery { get; set; }
     [Microsoft.AspNetCore.Components.SupplyParameterFromQuery(Name = "allow")] public string? AllowQuery { get; set; }
 
     internal bool settingsOpen, showIntro, introBusy;
-    internal (string Nik, string Name)? allowFor;
+    internal (Guid UserId, string Name)? allowFor;
     internal List<Follower> introFollowers = [];
-    internal readonly HashSet<string> askedFor = [];
+    internal readonly HashSet<Guid> askedFor = [];
 
     // ── Someone's calendar ──
     internal PersonInfo? person;
@@ -54,20 +52,20 @@ public partial class Calendar
     }
 
     /// Items shown on the person page: their blocks, plus mine faintly behind when asked.
-    internal IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerNik == person?.Key);
+    internal IEnumerable<FeedItem> PersonItems => otherItems.Where(i => i.OwnerId is { } o && o == person?.Id);
 
     internal async Task FollowPersonAsync()
     {
         if (person is null) return;
         if (person.Following)
         {
-            var existing = others.FirstOrDefault(o => o.Nik == person.Key);
+            var existing = others.FirstOrDefault(o => o.UserId == person.Id);
             if (existing is not null) await RemoveOtherAsync(existing);
             person = person with { Following = false };
             Toasts.Show($"Stopped following {person.Name}.", ToastKind.Info);
             return;
         }
-        await AddOtherAsync(new MemberSearchRow(person.Key, person.Name, null, person.Department));
+        await AddOtherAsync(RowFor(person.Id, person.Name, person.Department));
         person = person with { Following = true };
         followPop = true;
         // Blazor has no animation-end event (a raw attribute name with @ makes older Chromium throw while rendering): drop the pop class on a timer.
@@ -106,9 +104,9 @@ public partial class Calendar
 
     // ── Settings sheet ──
 
-    internal void OpenSettings(string? allowNik = null, string? allowName = null)
+    internal void OpenSettings(Guid? allowId = null, string? allowName = null)
     {
-        allowFor = allowNik is null ? null : (allowNik, allowName ?? allowNik);
+        allowFor = allowId is { } id ? (id, allowName ?? "") : null;
         settingsOpen = true;
     }
 
@@ -136,7 +134,7 @@ public partial class Calendar
         if (PLinks.Nik(AllowQuery) is { } allowNik)
         {
             var who = await Auth.GetAsync<PersonInfo>($"/api/calendar/person/{Uri.EscapeDataString(allowNik)}");
-            if (who is not null) OpenSettings(who.Key, who.Name);
+            if (who is not null && who.Id != Guid.Empty) OpenSettings(who.Id, who.Name);
         }
         else if (ShareQuery == 1) OpenSettings();
     }
@@ -163,7 +161,7 @@ public partial class Calendar
             var done = 0;
             foreach (var f in introFollowers)
             {
-                using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{Uri.EscapeDataString(f.Nik)}", new { level = "titles" });
+                using var res = await Auth.SendAsync(HttpMethod.Put, $"/api/calendar/delegates/{f.UserId}", new { level = "titles" });
                 if (res.IsSuccessStatusCode) done++;
             }
             await DismissIntroAsync();
@@ -186,11 +184,11 @@ public partial class Calendar
 
     // ── Ask to see details ──
 
-    internal async Task AskForDetailsAsync(string nik, string name)
+    internal async Task AskForDetailsAsync(Guid userId, string name)
     {
-        var res = await Auth.SendAsync(HttpMethod.Post, $"/api/calendar/people/{Uri.EscapeDataString(nik)}/ask");
+        var res = await Auth.SendAsync(HttpMethod.Post, $"/api/calendar/people/{userId}/ask");
         if (!res.IsSuccessStatusCode) { Toasts.Show(await ErrorAsync(res), ToastKind.Error); return; }
-        askedFor.Add(nik);
+        askedFor.Add(userId);
         var body = await res.Content.ReadFromJsonAsync<Dictionary<string, bool>>();
         Toasts.Show(body?.GetValueOrDefault("sent") == true ? $"Request sent to {name}." : $"You already asked {name} today.", ToastKind.Success);
     }

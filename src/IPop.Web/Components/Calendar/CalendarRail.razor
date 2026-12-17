@@ -57,11 +57,11 @@
                 @if (Host.findPicked is { } fp)
                 {
                     <div class="cal-find-card" role="group" aria-label="@fp.Name">
-                        <PersonAvatar Nik="@fp.Nik" Name="@fp.Name" Size="30" Class="cal-other-av" Decorative="true" />
-                        <span class="cal-find-t"><b>@fp.Name</b><small>@(fp.Department ?? "")@(fp.Department is null ? "" : " · ")@(Host.IsFollowed(fp.Nik) ? "following" : "not followed")</small></span>
+                        <PersonAvatar UserId="@CalendarPage.IdOf(fp)" Name="@fp.Name" Size="30" Class="cal-other-av" Decorative="true" />
+                        <span class="cal-find-t"><b>@fp.Name</b><small>@(fp.Department ?? "")@(fp.Department is null ? "" : " · ")@(Host.IsFollowed(fp) ? "following" : "not followed")</small></span>
                         <span class="cal-find-acts">
                             <button type="button" class="cal-btn" @onclick="Host.Cb(() => Host.ViewColleague(fp))"><i data-lucide="calendar-search"></i> View</button>
-                            @if (!Host.IsFollowed(fp.Nik)) { <button type="button" class="cal-btn primary" @onclick="Host.CbAsync(() => Host.FollowColleagueAsync(fp))"><i data-lucide="eye"></i> Follow</button> }
+                            @if (!Host.IsFollowed(fp)) { <button type="button" class="cal-btn primary" @onclick="Host.CbAsync(() => Host.FollowColleagueAsync(fp))"><i data-lucide="eye"></i> Follow</button> }
                         </span>
                     </div>
                 }
@@ -73,8 +73,8 @@
             @foreach (var m in Host.managed)
             {
                 var mc = m;
-                <button type="button" class="cal-list-row @(Host.managing?.Nik == mc.Nik ? "cur" : "")" aria-pressed="@(Host.managing?.Nik == mc.Nik ? "true" : "false")" @onclick="Host.CbAsync(() => Host.ManageAsync(mc))">
-                    <PersonAvatar Nik="@mc.Nik" Name="@mc.Name" Size="20" Class="cal-other-av" Decorative="true" />
+                <button type="button" class="cal-list-row @(Host.managing?.UserId == mc.UserId ? "cur" : "")" aria-pressed="@(Host.managing?.UserId == mc.UserId ? "true" : "false")" @onclick="Host.CbAsync(() => Host.ManageAsync(mc))">
+                    <PersonAvatar UserId="@mc.UserId" Name="@mc.Name" Size="20" Class="cal-other-av" Decorative="true" />
                     <span class="cal-source-name">@mc.Name<small>@CalendarPage.LevelLabel(mc.Level)</small></span>
                     <span class="cal-pill">Manage</span>
                 </button>
@@ -83,21 +83,21 @@
             @foreach (var o in Host.others)
             {
                 var oc = o;
-                <div class="cal-other oc-@oc.Color @(Host.otherMenu == oc.Nik ? "menu-on" : "")" @key="oc.Nik">
+                <div class="cal-other oc-@oc.Color @(Host.otherMenu == oc.UserId ? "menu-on" : "")" @key="oc.UserId">
                     <div class="cal-other-row">
                         <label class="cal-source">
                             <input type="checkbox" aria-label="Show @oc.Name calendar" checked="@oc.IsVisible" @onchange="Host.CbAsync<ChangeEventArgs>(_ => Host.ToggleOtherAsync(oc))" />
                             <span class="cal-check" aria-hidden="true">@if (oc.IsVisible) { <i data-lucide="check"></i> }</span>
                             <span class="cal-source-name" title="@(oc.Department is null ? oc.Name : $"{oc.Name} · {oc.Department}")">@oc.Name<small>@CalendarPage.AccessShort(oc.Access)</small></span>
                         </label>
-                        <button class="cal-icon sm cal-other-more" title="Options" aria-label="Options for @oc.Name" aria-expanded="@(Host.otherMenu == oc.Nik ? "true" : "false")" @onclick="Host.Cb(() => Host.otherMenu = Host.otherMenu == oc.Nik ? null : oc.Nik)"><i data-lucide="more-horizontal"></i></button>
+                        <button class="cal-icon sm cal-other-more" title="Options" aria-label="Options for @oc.Name" aria-expanded="@(Host.otherMenu == oc.UserId ? "true" : "false")" @onclick="Host.Cb(() => Host.otherMenu = Host.otherMenu == oc.UserId ? null : oc.UserId)"><i data-lucide="more-horizontal"></i></button>
                     </div>
-                    @if (Host.otherMenu == oc.Nik)
+                    @if (Host.otherMenu == oc.UserId)
                     {
                         <div class="cal-other-menu" role="menu" aria-label="Calendar options for @oc.Name">
-                            <a role="menuitem" href="@Host.Links.Calendar(oc.Nik)"><i data-lucide="calendar-search"></i> View calendar</a>
-                            <button role="menuitem" @onclick="Host.CbAsync(() => Host.MeetWithAsync(oc.Nik, oc.Name))"><i data-lucide="calendar-plus"></i> Invite to meeting</button>
-                            <a role="menuitem" href="@Host.Links.Chat(oc.Nik)"><i data-lucide="message-circle"></i> Chat</a>
+                            <a role="menuitem" href="@Host.Links.Calendar(oc.UserId)"><i data-lucide="calendar-search"></i> View calendar</a>
+                            <button role="menuitem" @onclick="Host.CbAsync(() => Host.MeetWithAsync(oc.UserId, oc.Name))"><i data-lucide="calendar-plus"></i> Invite to meeting</button>
+                            <a role="menuitem" href="@Host.Links.Chat(oc.UserId)"><i data-lucide="message-circle"></i> Chat</a>
                             <div class="cal-menu-cap">Colour</div>
                             <div class="cal-swatches">
                                 @foreach (var c in CalendarPage.OtherPalette)

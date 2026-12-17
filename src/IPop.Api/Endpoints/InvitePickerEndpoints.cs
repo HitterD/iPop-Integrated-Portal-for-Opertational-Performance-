@@ -5,22 +5,22 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Api.Endpoints;
 
 /// Meeting scheduling v3 §4: data for the one invite picker (Calendar form, booking sheet, Scheduled).
-/// People travel with an opaque <c>Key</c> (the NIK, the key the meeting APIs already take in AttendeeNiks); it is never
-/// rendered and no DTO here carries a position. Free/busy follows calendar access v2: everyone sees busy times, never
+/// People travel with an opaque <c>Key</c>: the user id ("D" format), which the meeting APIs take in AttendeeIds and, for old
+/// clients, in AttendeeNiks too. No DTO here carries a NIK or a position (office rule: admin-only). Free/busy follows calendar access v2: everyone sees busy times, never
 /// titles, so <see cref="PersonBusyDto"/> has no title field at all.
 public static class InvitePickerEndpoints
 {
     public const int FrequentMax = 8, DepartmentMax = 12, ChatGroupMax = 8, SearchMax = 20, BusyMaxKeys = 200;
     public static readonly TimeSpan FrequentWindow = TimeSpan.FromDays(90), BusyMaxRange = TimeSpan.FromHours(24);
 
-    /// Key = NIK, opaque (never shown). PhotoUrl is null: the client resolves photos by key (AvatarPhotos / PersonAvatar).
+    /// Key = the user id ("D"), opaque (never shown). PhotoUrl is null: the client resolves photos by key (AvatarPhotos / PersonAvatar).
     public record InvitePersonDto(string Key, string Name, string? Department, string? PhotoUrl);
     /// Kind: "chat" | "department".
     public record InviteGroupDto(string Kind, Guid Id, string Name, int Members, string? Color);
     public record InviteSuggestionsDto(IReadOnlyList<InvitePersonDto> Frequent, IReadOnlyList<InvitePersonDto> Department,
         IReadOnlyList<InviteGroupDto> ChatGroups, IReadOnlyList<InviteGroupDto> Departments);
     public record InviteSearchDto(IReadOnlyList<InvitePersonDto> People, IReadOnlyList<InviteGroupDto> Groups);
-    /// State: "free" | "busy" | "unknown". BusyFrom/BusyTo = the first busy stretch overlapping the range (touching blocks merged).
+    /// Key echoes the requested key (a user id, or a NIK from an old client). State: "free" | "busy" | "unknown". BusyFrom/BusyTo = the first busy stretch overlapping the range (touching blocks merged).
     public record PersonBusyDto(string Key, string State, DateTime? BusyFrom, DateTime? BusyTo);
     /// ExceptMeeting = the meeting being edited, so it does not block its own people.
     public record InviteBusyRequest(IReadOnlyList<string>? Keys, DateTime? From, DateTime? To, Guid? ExceptMeeting = null);
@@ -171,8 +171,10 @@ public static class InvitePickerEndpoints
         var ids = named.Keys.ToList();
         var lanes = ids.Count == 0 ? [] : (await CalendarSharingEndpoints.BuildFreeBusyAsync(db, me, ids, from, to, 15,
             CalendarSharingEndpoints.ResolveTimeZone(null), DateTime.UtcNow, ct, req.ExceptMeeting, named)).Lanes;
-        var byKey = lanes.ToDictionary(l => l.Nik);
-        return (null, keys.Select(k => byKey.TryGetValue(k, out var lane) ? Row(k, lane.Blocks, from, to) : new PersonBusyDto(k, Unknown, null, null)).ToList());
+        var byId = lanes.ToDictionary(l => l.UserId);
+        var idOf = named.ToDictionary(n => n.Value, n => n.Key);
+        return (null, keys.Select(k => idOf.TryGetValue(k, out var id) && byId.TryGetValue(id, out var lane)
+            ? Row(k, lane.Blocks, from, to) : new PersonBusyDto(k, Unknown, null, null)).ToList());
     }
 
     private static PersonBusyDto Row(string key, IReadOnlyList<CalendarSharingEndpoints.FreeBusyBlock> blocks, DateTime from, DateTime to)
@@ -203,10 +205,14 @@ public static class InvitePickerEndpoints
 
     // ── Helpers ──
 
-    private sealed record PersonRow(Guid Id, InvitePersonDto Person);
+    /// The DTO is built in memory: the key is the user id in "D" format whatever the database provider.
+    private sealed record PersonRow(Guid Id, string Name, string? Department)
+    {
+        public InvitePersonDto Person => new(Id.ToString("D"), Name, Department, null);
+    }
 
     private static IQueryable<PersonRow> People(IQueryable<User> users) =>
-        users.Select(u => new PersonRow(u.Id, new InvitePersonDto(u.Nik, u.Name, u.Department != null ? u.Department.Name : null, null)));
+        users.Select(u => new PersonRow(u.Id, u.Name, u.Department != null ? u.Department.Name : null));
 
     private static IQueryable<ChatRoom> ChatGroups(IPopDbContext db, Guid me) =>
         db.ChatRooms.AsNoTracking().Where(r => r.Type == "group" && r.IsActive && r.Members.Any(m => m.UserId == me && m.LeftAt == null));

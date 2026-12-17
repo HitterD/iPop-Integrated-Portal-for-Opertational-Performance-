@@ -133,7 +133,7 @@ public static class CalendarLayout
     /// The Agenda sub-line: the kind ("Meeting room · Robusta", "Voice call", "In person · Ruang ICT") or the source, then people / place.
     public static string AgendaSub(CalendarPage.FeedItem i)
     {
-        if (i.OwnerNik is not null) return $"{i.Subtitle} · Followed"; // a followed person's block: their name
+        if (i.OwnerId is not null) return $"{i.Subtitle} · Followed"; // a followed person's block: their name
         var kind = i.MeetingKind switch
         {
             "room" => "Meeting room" + (Meetings.MeetingKinds.RoomName(i.RoomKey) is { Length: > 0 } rn ? $" · {rn}" : ""),

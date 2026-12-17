@@ -59,7 +59,7 @@
             <button type="button" @onclick="() => { phoneOptions = false; OpenSettings(); }">Settings, sharing &amp; delegates</button>
             <button type="button" @onclick="() => { phoneOptions = false; phoneGrid = true; railOpen = true; }">Calendars &amp; all controls</button>
             <button type="button" @onclick="OpenColleaguesAsync">Add calendar</button>
-            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Key, person.Name)">Find a time together</button> }
+            @if (PersonMode && person is not null) { <button type="button" @onclick="() => MeetWithAsync(person.Id, person.Name)">Find a time together</button> }
             @if (!PersonMode) { @foreach (var source in Sources) { <button type="button" role="switch" aria-checked="@(!hidden.Contains(source.Key) ? "true" : "false")" @onclick="() => ToggleSourceAsync(source.Key)">@source.Label</button> } }
         </div>
     </BottomSheet>
@@ -87,11 +87,11 @@ else
                     else { <small class="cal-who-free">@FreeLine(pp)</small> }
                 </div>
                 <span class="cal-who-sp"></span>
-                <a class="cal-btn" href="@PLinks.Chat(pp.Key)"><i data-lucide="message-circle"></i><span>Chat</span></a>
+                <a class="cal-btn" href="@PLinks.Chat(pp.Id)"><i data-lucide="message-circle"></i><span>Chat</span></a>
                 <button class="cal-btn cal-follow @(pp.Following ? "on" : "") @(followPop ? "mi-pop" : "")" aria-pressed="@(pp.Following ? "true" : "false")" @onclick="FollowPersonAsync">
                     <i data-lucide="@(pp.Following ? "check" : "eye")"></i><span>@(pp.Following ? "Following" : "Follow")</span>
                 </button>
-                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Key, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
+                <button class="cal-btn primary" @onclick="() => MeetWithAsync(pp.Id, pp.Name)"><i data-lucide="calendar-plus"></i><span>Invite to meeting</span></button>
             </div>
             <div class="cal-who-legend" aria-label="Key"><span><i class="sw busy" aria-hidden="true"></i>Busy</span><span><i class="sw mine" aria-hidden="true"></i>You (faint)</span><span><i class="sw tentative" aria-hidden="true"></i>Tentative</span></div>
         }
@@ -304,7 +304,7 @@ else
                     <ul class="cal-people">
                         @foreach (var p in detail.Attendees)
                         {
-                            <li><PersonAvatar Nik="@p.Nik" Name="@p.Name" Size="26" Class="cal-person-av" Decorative="true" /><span>@p.Name@if (p.RespondedBy is not null) { <small class="cal-set-by">set by @p.RespondedBy</small> }</span><span class="cal-rsvp-tag rsvp-@p.Rsvp">@RsvpLabel(p.Rsvp)</span></li>
+                            <li><PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="26" Class="cal-person-av" Decorative="true" /><span>@p.Name@if (p.RespondedBy is not null) { <small class="cal-set-by">set by @p.RespondedBy</small> }</span><span class="cal-rsvp-tag rsvp-@p.Rsvp">@RsvpLabel(p.Rsvp)</span></li>
                         }
                     </ul>
                 }
@@ -439,7 +439,7 @@ else
                                     {
                                         var clash = ProposalClashes(lane);
                                         <div class="cal-fat-lane">
-                                            <span class="cal-fat-who" title="@lane.Name">@(lane.Nik == Auth.Me?.Nik ? "You" : lane.Name)@if (clash) { <i data-lucide="alert-circle" class="cal-fat-warn" aria-label="Busy at the proposed time"></i> }</span>
+                                            <span class="cal-fat-who" title="@lane.Name">@(lane.UserId == Auth.Me?.UserId ? "You" : lane.Name)@if (clash) { <i data-lucide="alert-circle" class="cal-fat-warn" aria-label="Busy at the proposed time"></i> }</span>
                                             <div class="cal-fat-track">
                                                 @foreach (var b in lane.Blocks)
                                                 {
@@ -520,10 +520,10 @@ else
 @if (pop is not null)
 {
     var po = pop;
-    <CalendarBusyPopover Item="po" Name="@OtherName(po.OwnerNik)" Department="@(others.FirstOrDefault(o => o.Nik == po.OwnerNik)?.Department ?? person?.Department)"
-                         Asked="@askedFor.Contains(po.OwnerNik ?? "")" X="popX" Y="popY" OnClose="() => pop = null"
-                         OnAsk="() => AskForDetailsAsync(po.OwnerNik!, OtherName(po.OwnerNik))"
-                         OnFindTime="() => MeetWithAsync(po.OwnerNik!, OtherName(po.OwnerNik), po.Start)"
+    <CalendarBusyPopover Item="po" Name="@OtherName(po.OwnerId)" Department="@(others.FirstOrDefault(o => o.UserId == po.OwnerId)?.Department ?? person?.Department)"
+                         Asked="@askedFor.Contains(po.OwnerId ?? Guid.Empty)" X="popX" Y="popY" OnClose="() => pop = null"
+                         OnAsk="() => AskForDetailsAsync(po.OwnerId!.Value, OtherName(po.OwnerId))"
+                         OnFindTime="() => MeetWithAsync(po.OwnerId!.Value, OtherName(po.OwnerId), po.Start)"
                          OnOpenMine="@(PopMine is not null ? EventCallback.Factory.Create(this, OpenPopMineAsync) : default)" />
 }
 
