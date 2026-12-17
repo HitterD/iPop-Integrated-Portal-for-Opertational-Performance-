@@ -286,3 +286,10 @@
 .cal-repeat-note .lucide, .cal-repeat-note svg { width:13px; height:13px; flex:none; margin-top:1px; }
 /* the form's generic input rule (width: 100%) must not stretch the radios of the repeat popover */
 .cal-repeat-pop input[type="radio"] { width: auto; min-height: 0; flex: none; }
+/* Calendar drawer hosting the detail (BIGIS 203). .mk-detail clips its own corners with overflow:hidden, which also makes its flex
+   min-height 0: in the drawer's column body it shrank to the drawer's height and cut People off, so the body had nothing to
+   scroll. It keeps its full height now (overflow:clip: same rounded clip, still no scroll container, so sticky works against
+   the drawer body); the coloured band with Going / Maybe / Can't go stays on top and "Open in Chat" stays at the bottom. */
+.cal-mdetail > .mk-detail { flex:none; overflow:clip; }
+.cal-mdetail .mk-detail .band { position:sticky; top:0; z-index:3; box-shadow:0 -12px 0 var(--bg, var(--surface)); }
+.cal-mdetail-foot { --pb:12px; --sb:calc(-1 * var(--pb)); position:sticky; bottom:var(--sb); z-index:3; margin:auto -12px calc(-1 * var(--pb)); padding:10px 12px; background:var(--bg, var(--surface)); border-top:.5px solid var(--line); }

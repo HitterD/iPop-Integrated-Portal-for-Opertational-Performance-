@@ -178,8 +178,13 @@ else
                         }
                     </div>
                 }
-                @if (d.RoomId is not null) { <a class="cal-btn" href="/chat/@d.RoomId"><i data-lucide="message-circle"></i> Open in Chat · @d.RoomName</a> }
-                else if (d.MeetingKind != MeetingKinds.Event) { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
+                @if (d.RoomId is not null || d.MeetingKind != MeetingKinds.Event)
+                {
+                    <div class="cal-mdetail-foot">
+                        @if (d.RoomId is not null) { <a class="cal-btn" href="/chat/@d.RoomId"><i data-lucide="message-circle"></i> Open in Chat · @d.RoomName</a> }
+                        else { <a class="cal-btn" href="@($"/calls?tab=scheduled&meeting={d.MeetingId}")"><i data-lucide="external-link"></i> Open in Calls &amp; Meetings</a> }
+                    </div>
+                }
             </div>
         }
         else if (!editing && detail is not null)

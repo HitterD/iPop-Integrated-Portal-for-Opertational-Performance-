@@ -690,7 +690,6 @@ body:has(.cs-sheet) .confirm-center { z-index: 1071; }
 .cal-drawer.cal-mdrawer { width: min(400px, 100vw); background: var(--bg, var(--surface)); }
 .cal-drawer-body.cal-mdetail { padding: 12px; gap: 10px; }
 .cal-mdetail .mk-detail .people { grid-template-columns: 1fr; }
-.cal-mdetail > .cal-btn { justify-self: start; }
 
 /* New event as a centred sheet (mockup screen 6); phones keep the bottom sheet from mobile/calendar.css */
 @media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
@@ -793,7 +792,8 @@ body:has(.cs-sheet) .confirm-center { z-index: 1071; }
   .cal-mdetail .mk-detail .band h2 { font-size: 23px; }
   .cal-mdetail .mk-detail .acts { padding: 12px 4px 10px; }
   .cal-mdetail .mk-detail .act { font-size: 10.5px; }
-  .cal-mdetail > .cal-btn { min-height: 44px; }
+  .cal-mdetail > .cal-mdetail-foot { --sb: 0px; --pb: calc(16px + var(--m-safe-b, env(safe-area-inset-bottom, 0px))); padding-bottom: calc(10px + var(--m-safe-b, env(safe-area-inset-bottom, 0px))); }
+  .cal-mdetail-foot .cal-btn { min-height: 44px; }
   /* busy popover: never wider than the phone */
   .cal-pop { max-width: calc(100vw - 16px); }
 }
