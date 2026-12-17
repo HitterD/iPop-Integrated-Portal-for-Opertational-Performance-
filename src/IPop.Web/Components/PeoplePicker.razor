@@ -44,6 +44,7 @@
     @if (results.Count > 0)
     {
         <div class="member-picker-pop" @ref="popRef" style="position:fixed;z-index:100" role="listbox" aria-label="People">
+            @{ var twins = MemberSearchRow.TwinNames(results); }
             @for (var i = 0; i < results.Count; i++)
             {
                 var idx = i;
@@ -52,7 +53,8 @@
                         aria-selected="@((Multi ? Selected.Any(s => s.Nik == r.Nik) : activeIdx == idx) ? "true" : "false")"
                         @onmousemove="() => activeIdx = idx" @onmousedown="() => PickAsync(r)">
                     <span class="avatar" style="background:@(r.AvatarColor)">@(r.Initials)</span>
-                    <span class="txt"><span class="n">@r.Name</span><span class="s">@r.PositionLabel</span></span>
+                    <span class="txt"><span class="n">@r.Name</span><span class="s">@r.PlacementLabel</span>@if (twins.Contains(r.Name.Trim()) && !string.IsNullOrWhiteSpace(r.Email))
+                    {<span class="s mp-email">@r.Email</span>}</span>
                     @if (Multi && Selected.Any(s => s.Nik == r.Nik))
                     {
                         <i data-lucide="check" class="pp-check"></i>
