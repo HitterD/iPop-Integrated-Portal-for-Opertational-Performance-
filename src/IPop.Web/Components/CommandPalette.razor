@@ -40,7 +40,7 @@
     else
     {
     <div class="cp-backdrop @(closing ? "mi-closing" : "")" @onclick="Palette.Close">
-        <div class="cp-card gs-wide" role="dialog" aria-modal="true" aria-label="Search iPop" @onclick:stopPropagation>
+        <div class="cp-card gs-wide" @ref="cardRef" role="dialog" aria-modal="true" aria-label="Search iPop" @onclick:stopPropagation>
             <div class="cp-input @(AnySearching ? "cp-searching" : "")">
                 <i data-lucide="search"></i>
                 <input @ref="inputRef" placeholder="Search people, notes, chat, mail, projects, files…"
@@ -209,8 +209,26 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (revealed != revealTick)
+        {
+            // Arrow keys: scroll the active People row clear of the sticky header right after this render, before anything
+            // else (PeopleScroll does the same after its own interop calls; doing it twice is harmless).
+            revealed = revealTick;
+            try
+            {
+                pplModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261218-polish");
+                if (pplModule is not null) await pplModule.InvokeVoidAsync("reveal", cardRef, ".ppl .cp-row.active");
+            }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+            catch (InvalidOperationException) { }
+        }
         await JS.InvokeVoidAsync("ipop.icons");
     }
+
+    private ElementReference cardRef;
+    private IJSObjectReference? pplModule;
+    private int revealed;
 
     private void OnPaletteChanged() => _ = InvokeAsync(async () =>
     {
@@ -601,6 +619,7 @@
         _reg?.Dispose();
         cts?.Cancel(); cts?.Dispose();
         _exitCts?.Cancel();
+        if (pplModule is not null) _ = pplModule.DisposeAsync().AsTask().ContinueWith(_ => { });
     }
 
     public record SearchModuleInfoDto(string Key, string Label, string Icon, int Order);
