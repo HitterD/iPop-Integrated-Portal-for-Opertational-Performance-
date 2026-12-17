@@ -167,7 +167,7 @@
     private IReadOnlyList<IPop.Application.Chat.AttachmentDto>? viewerSiblings;
 
     private IReadOnlyList<TaskFiles.TaskFileDto> FilesOf(string kind) => files.Where(f => f.Kind == kind).ToList();
-    private Guid? MyUserId => Auth.Me?.Nik is { } nik ? Members.FirstOrDefault(m => m.Nik == nik)?.UserId : null;
+    private Guid? MyUserId => Auth.Me?.UserId is { } me && Members.Any(m => m.UserId == me) ? me : null;
 
     private async Task LoadFilesAsync()
     {

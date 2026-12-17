@@ -14,9 +14,9 @@ public record MyWorkCountsDto(int Late, int DueToday, int ThisWeek, int Later, i
 /// Status is the custom status label shown; Stage the four-stage key. IsLate = due before the caller's today.
 public record MyWorkItemDto(Guid TaskId, Guid ProjectId, string ProjectName, string ProjectColor, string Title,
     string Status, string StatusColor, string Stage, DateTime? DueDate, bool IsLate, string GroupName);
-/// Kind: "blocked" | "request" ("mention" is not produced: comments carry no structured mentions). FromNik is only the avatar key.
+/// Kind: "blocked" | "request" ("mention" is not produced: comments carry no structured mentions). FromId is the avatar key; FromNik is legacy (admins only).
 public record MyWorkWaitingDto(string Kind, string Text, Guid TaskId, Guid ProjectId, string ProjectName,
-    string FromName, string FromNik, DateTime At);
+    string FromName, string? FromNik, DateTime At, Guid? FromId = null);
 public record MyWorkDto(MyWorkCountsDto Counts, IReadOnlyList<MyWorkItemDto> Items, IReadOnlyList<MyWorkWaitingDto> WaitingOnMe);
 
 public interface IMyWorkService
@@ -83,9 +83,10 @@ public record OverviewStatusCountDto(string Label, string Color, string Stage, i
 public record OverviewBurnUpDto(IReadOnlyList<string> Weeks, IReadOnlyList<int> Plan, IReadOnlyList<int?> Done);
 /// State: achieved | at_risk | upcoming.
 public record OverviewMilestoneDto(Guid Id, string Title, DateTime Date, string State, string? Note);
-/// Reason: late | stuck | overloaded. OwnerNik is only the avatar key.
-public record OverviewAttentionDto(Guid TaskId, string Title, string Status, string StatusColor, string Reason, string? OwnerName, string? OwnerNik);
-public record OverviewUpdateDto(string ActorName, string ActorNik, string Text, DateTime At);
+/// Reason: late | stuck | overloaded. OwnerId is the avatar key; OwnerNik / ActorNik are legacy (admins only).
+public record OverviewAttentionDto(Guid TaskId, string Title, string Status, string StatusColor, string Reason, string? OwnerName, string? OwnerNik,
+    Guid? OwnerId = null);
+public record OverviewUpdateDto(string ActorName, string? ActorNik, string Text, DateTime At, Guid? ActorId = null);
 public record ProjectOverviewDto(string? Goal, DateTime? StartDate, DateTime? Deadline, DateTime? ProjectFinish, string LeadName,
     string? NasPath, IReadOnlyList<OverviewChecklistItemDto> Checklist, IReadOnlyList<OverviewStatusCountDto> StatusCounts,
     OverviewBurnUpDto BurnUp, IReadOnlyList<OverviewMilestoneDto> Milestones, IReadOnlyList<OverviewAttentionDto> NeedsAttention,
@@ -94,7 +95,7 @@ public record ProjectOverviewDto(string? Goal, DateTime? StartDate, DateTime? De
 // ── Weekly workload (hours) ──
 public record WorkloadWeekDto(DateTime Start, string Label);
 public record WorkloadCellDto(decimal Hours, int Tasks, int Percent, bool Off);
-public record WorkloadPersonDto(Guid UserId, string Name, string Nik, string Role, IReadOnlyList<WorkloadCellDto> Weeks);
+public record WorkloadPersonDto(Guid UserId, string Name, string? Nik, string Role, IReadOnlyList<WorkloadCellDto> Weeks);
 public record WeeklyWorkloadDto(IReadOnlyList<WorkloadWeekDto> Weeks, IReadOnlyList<WorkloadPersonDto> People, int CapacityHoursPerWeek);
 public record WorkloadSuggestRequest(Guid UserId, DateTime WeekStart);
 public record WorkloadSuggestionDto(Guid TaskId, string Title, decimal Hours, Guid ToUserId, string ToName, decimal ToFreeHours);

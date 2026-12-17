@@ -139,7 +139,7 @@
                                 @foreach (var a in Task.Assignees)
                                 {
                                     <span class="td-assign-pill">
-                                        <PersonAvatar Nik="@a.Nik" Name="@a.Name" Size="20" Class="td-avatar" Decorative="true" />@a.Name
+                                        <PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="20" Class="td-avatar" Decorative="true" />@a.Name
                                         @if (!ReadOnly) { <button type="button" title="Remove assignee" @onclick="() => OnToggleAssignee.InvokeAsync((Task.Id, a.UserId, true))"><i data-lucide="x"></i></button> }
                                     </span>
                                 }
@@ -154,7 +154,7 @@
                                                 @foreach (var m in Members.Where(m => m.Role != "viewer" && !Task.Assignees.Any(a => a.UserId == m.UserId)))
                                                 {
                                                     <button type="button" role="menuitem" @onclick="async () => { assignOpen = false; await OnToggleAssignee.InvokeAsync((Task.Id, m.UserId, false)); }">
-                                                        <PersonAvatar Nik="@m.Nik" Name="@m.Name" Size="20" Class="td-avatar" Decorative="true" />
+                                                        <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="20" Class="td-avatar" Decorative="true" />
                                                         <span>@m.Name<small>@(m.Role == "owner" ? "Owner" : m.Role == "manager" ? "Manager" : "Member")</small></span>
                                                     </button>
                                                 }
@@ -377,7 +377,7 @@
                                 <a class="td-cal-btn" href="@BlockTimeLink()" title="Add a private 1-hour block to your calendar to work on this"><i data-lucide="calendar-clock"></i>Block time</a>
                                 @if (Task.Assignees.Count > 0)
                                 {
-                                    <a class="td-cal-btn" href="@CalLinks.NewMeeting(Task.Title, Task.Assignees.Select(a => a.Nik), notes: TaskNote(), from: $"From task “{Task.Title}”")"><i data-lucide="users"></i>Meeting with assignees</a>
+                                    <a class="td-cal-btn" href="" @onclick="MeetWithAssignees" @onclick:preventDefault="true"><i data-lucide="users"></i>Meeting with assignees</a>
                                 }
                             </div>
                             <span class="td-label"><i data-lucide="bell-ring"></i>Reminders</span>
@@ -617,7 +617,7 @@
     private List<TaskActivityTimeline.TaskActivityItem> activityItems = [];
     private List<TaskAttachments.TaskAttachmentItem> attachmentItems = [];
 
-    private record CommentRow(Guid Id, string AuthorName, string AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt);
+    private record CommentRow(Guid Id, string AuthorName, string Content, Guid? ParentCommentId, DateTime CreatedAt, Guid? AuthorId = null);
     private record ActivityRow(Guid Id, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt);
     private record AttachmentRow(Guid Id, string FileName, long FileSize, string UploadedByName, string Server, string Path, DateTime CreatedAt);
 
@@ -627,7 +627,7 @@
         try
         {
             var comments = await Auth.GetAsync<List<CommentRow>>($"/api/projects/tasks/{Task.Id}/comments") ?? [];
-            commentItems = comments.Select(c => new TaskDiscussion.TaskCommentItem(c.Id, c.AuthorName, c.Content, c.CreatedAt, [], c.ParentCommentId, c.AuthorNik)).ToList();
+            commentItems = comments.Select(c => new TaskDiscussion.TaskCommentItem(c.Id, c.AuthorName, c.Content, c.CreatedAt, [], c.ParentCommentId, c.AuthorId)).ToList();
 
             var acts = await Auth.GetAsync<ActivityPage>($"/api/projects/tasks/{Task.Id}/activity?pageSize=50");
             activityItems = (acts?.Items ?? []).Select(a => new TaskActivityTimeline.TaskActivityItem(a.ActorName, ActivityLabel(a.Action), a.NewValue ?? a.OldValue, a.CreatedAt)).ToList();
@@ -873,8 +873,8 @@
 
     private IReadOnlyList<TaskFiles.TaskFileDto> FilesOf(string kind) => files.Where(f => f.Kind == kind).ToList();
 
-    private Guid? MyUserId => Auth.Me?.Nik is { } nik ? Members.FirstOrDefault(m => m.Nik == nik)?.UserId : null;
-    private bool IsProjectOwner => Auth.Me?.Nik is { } nik && Members.Any(m => m.Nik == nik && m.Role == "owner");
+    private Guid? MyUserId => Auth.Me?.UserId is { } me && Members.Any(m => m.UserId == me) ? me : null;
+    private bool IsProjectOwner => Auth.Me?.UserId is { } me && Members.Any(m => m.UserId == me && m.Role == "owner");
 
     private async Task LoadFilesAsync()
     {
@@ -1286,6 +1286,13 @@
         else start = DateTime.Today.AddDays(1).AddHours(9);
         if (start < DateTime.Now) start = DateTime.Now.Date.AddHours(Math.Min(DateTime.Now.Hour + 1, 23));
         return CalLinks.NewMeeting($"Work on: {Task?.Title}", start: start, minutes: 60, isPrivate: true, notes: TaskNote(), from: "Focus time for a task");
+    }
+
+    private async Task MeetWithAssignees()
+    {
+        if (Task is not { } t) return;
+        Nav.NavigateTo(CalLinks.NewMeeting(t.Title, await ProjectMeetingInvitees.GetAsync(Auth, t.ProjectId, t.Id), notes: TaskNote(),
+            from: $"From task “{t.Title}”"));
     }
 
     private string TaskNote() => Task is null ? "" : $"Task: {Task.Title}" + Environment.NewLine + Nav.ToAbsoluteUri($"/projects/{Task.ProjectId}?task={Task.Id}");

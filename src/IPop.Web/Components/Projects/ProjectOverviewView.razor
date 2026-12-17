@@ -145,7 +145,7 @@
                                 <span class="pv2o-pill" style="background:@ProjectStatusUi.SafeColor(row.StatusColor)">@row.Status</span>
                                 <span class="tx">@row.Title</span>
                             }
-                            @if (row.OwnerNik is not null) { <PersonAvatar Nik="@row.OwnerNik" Name="@row.OwnerName" Size="22" Class="pv2-av" Decorative="true" /> }
+                            @if (row.OwnerId is { } ownerId) { <PersonAvatar UserId="@ownerId" Name="@row.OwnerName" Size="22" Class="pv2-av" Decorative="true" /> }
                         </button>
                     }
                 </div>
@@ -157,7 +157,7 @@
                     @foreach (var u in o.LatestUpdates)
                     {
                         <div class="pv2o-feed">
-                            <PersonAvatar Nik="@u.ActorNik" Name="@u.ActorName" Size="22" Class="pv2-av" Decorative="true" />
+                            <PersonAvatar UserId="@(u.ActorId)" Name="@u.ActorName" Size="22" Class="pv2-av" Decorative="true" />
                             <div><b>@u.ActorName</b> @u.Text<small>@ProjectOverviewMath.Relative(u.At)</small></div>
                         </div>
                     }

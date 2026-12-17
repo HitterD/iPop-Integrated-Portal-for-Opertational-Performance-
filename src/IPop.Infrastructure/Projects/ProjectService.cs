@@ -24,8 +24,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         if (req.Year < 2000 || req.Year > 2100)
             return new ProjectResultDto(false, null, "invalid_year");
 
+        // The owner's user id wins; OwnerNik is the legacy key (older clients send OwnerId = empty with it).
         var ownerId = req.OwnerId == Guid.Empty ? actorId : req.OwnerId;
-        if (!string.IsNullOrWhiteSpace(req.OwnerNik))
+        if (req.OwnerId == Guid.Empty && !string.IsNullOrWhiteSpace(req.OwnerNik))
         {
             var owner = await db.Users.AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Nik == req.OwnerNik.Trim() && u.IsActive, ct);
@@ -190,18 +191,19 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             project.Year = req.Year.Value;
         }
         var previousOwnerId = project.OwnerId;
-        if (!string.IsNullOrWhiteSpace(req.OwnerNik))
+        // The owner's user id wins; OwnerNik stays for older clients.
+        if (req.OwnerId.HasValue)
+        {
+            if (req.OwnerId.Value == Guid.Empty || !await db.Users.AsNoTracking().AnyAsync(u => u.Id == req.OwnerId.Value && u.IsActive, ct))
+                return new ProjectResultDto(false, null, "invalid_owner");
+            project.OwnerId = req.OwnerId.Value;
+        }
+        else if (!string.IsNullOrWhiteSpace(req.OwnerNik))
         {
             var owner = await db.Users.AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Nik == req.OwnerNik.Trim() && u.IsActive, ct);
             if (owner is null) return new ProjectResultDto(false, null, "invalid_owner");
             project.OwnerId = owner.Id;
-        }
-        else if (req.OwnerId.HasValue)
-        {
-            if (req.OwnerId.Value == Guid.Empty || !await db.Users.AsNoTracking().AnyAsync(u => u.Id == req.OwnerId.Value && u.IsActive, ct))
-                return new ProjectResultDto(false, null, "invalid_owner");
-            project.OwnerId = req.OwnerId.Value;
         }
         if (req.StartDate.HasValue) project.StartDate = AsUtcDate(req.StartDate);
         if (req.Deadline.HasValue) project.Deadline = AsUtcDate(req.Deadline);

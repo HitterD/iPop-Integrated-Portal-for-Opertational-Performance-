@@ -210,7 +210,7 @@ else
                         <div class="proj-canvas-split-main">
                             @if (tab == 0)
                             {
-                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, highlightTaskId, CanWriteTasks))">
+                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, highlightTaskId, CanWriteTasks))">
                                 <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)"
                                     Kanban="kanban"
                                     StatusOptions="statusOptions"
@@ -221,7 +221,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     HighlightTaskId="highlightTaskId"
                                     OnTaskClick="OpenTaskEditor"
                                     OnTaskMove="HandleTaskMoveWithOption"
@@ -233,7 +233,7 @@ else
                             }
                             else if (tab == 1)
                             {
-                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers))">
+                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers))">
                                 <ProjectTableView @ref="tableView" ReadOnly="@(!CanWriteTasks)"
                                     StatusOptions="statusOptions"
                                     CanEditStatuses="CanManageMembers"
@@ -257,7 +257,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     StatusFilter="@listStatusFilter"
                                     OnTaskClick="OpenTaskEditor"
                                     OnFilterChanged="s => listStatusFilter = s"
@@ -289,7 +289,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     OnTaskClick="OpenTimelineTaskEditor"
                                     OnAddTask='() => HandleQuickAdd(("todo", "New Task"))' />
                             }
@@ -303,7 +303,7 @@ else
                                     MyTasksOnly="myTasksOnly"
                                     OverdueOnly="overdueOnly"
                                     PriorityFilter="@priorityFilter"
-                                    CurrentUserNik="@currentUserNik"
+                                    CurrentUserId="@currentUserId"
                                     Version="ganttVersion"
                                     DependentsFollow="@(automations?.DependentsFollow ?? true)"
                                     OnOpenTask="OpenTaskById"
@@ -345,7 +345,7 @@ else
             {
                 <ProjectTaskPage Task="editingTask" Subtasks="subtasks" Members="projectMembers" Groups="projectGroups" Options="statusOptions"
                     AllTasks="AllCurrentTasks" NavTasks="DrawerNavTasks" ProjectName="@(selectedProject?.Name ?? "Project")"
-                    ReadOnly="@(!CanWriteTasks)" CurrentUserNik="@currentUserNik"
+                    ReadOnly="@(!CanWriteTasks)" CurrentUserId="@currentUserId"
                     OnBackToPanel="BackToPanel" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
@@ -357,7 +357,7 @@ else
             {
                 <ProjectTaskPanel Task="editingTask" Subtasks="subtasks" Members="projectMembers" Groups="projectGroups" Options="statusOptions"
                     AllTasks="AllCurrentTasks" NavTasks="DrawerNavTasks" ProjectName="@(selectedProject?.Name ?? "Project")"
-                    ReadOnly="@(!CanWriteTasks)" CurrentUserNik="@currentUserNik"
+                    ReadOnly="@(!CanWriteTasks)" CurrentUserId="@currentUserId"
                     OnClose="CloseTaskEditor" OnOpenFull="OpenFullEditor" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
@@ -593,7 +593,8 @@ else
     private bool overdueOnly = false;
     private string priorityFilter = "";
     private HashSet<Guid> criticalPathIds = [];
-    private string? currentUserNik;
+    private string? currentUserNik;   // own NIK: only the column-pref key
+    private Guid? currentUserId;
 
     private int VisibleTaskCount
     {
@@ -602,7 +603,7 @@ else
             var tasks = AllCurrentTasks.AsEnumerable();
             if (selectedGroupId.HasValue) tasks = tasks.Where(t => t.GroupId == selectedGroupId.Value);
             if (myTasksOnly)
-                tasks = tasks.Where(t => ProjectUiHelpers.IsAssignedToUser(t, currentUserNik));
+                tasks = tasks.Where(t => ProjectUiHelpers.IsAssignedToUser(t, currentUserId));
             if (overdueOnly)
                 tasks = tasks.Where(t => t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done");
             if (!string.IsNullOrWhiteSpace(priorityFilter))
@@ -900,7 +901,7 @@ else
     private bool MatchesTaskFilters(ProjectTaskDto t)
     {
         if (selectedGroupId.HasValue && t.GroupId != selectedGroupId.Value) return false;
-        if (myTasksOnly && !ProjectUiHelpers.IsAssignedToUser(t, currentUserNik)) return false;
+        if (myTasksOnly && !ProjectUiHelpers.IsAssignedToUser(t, currentUserId)) return false;
         if (overdueOnly && !(t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done")) return false;
         if (!string.IsNullOrWhiteSpace(priorityFilter) && !string.Equals(t.Priority, priorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
         if (!string.IsNullOrWhiteSpace(taskSearchQuery)
@@ -916,14 +917,14 @@ else
     {
         get
         {
-            var key = (tab, taskList, kanban, timeline, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserNik, selectedGroupId, listStatusFilter);
+            var key = (tab, taskList, kanban, timeline, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, selectedGroupId, listStatusFilter);
             if (_navCache is not null && _navKey.Equals(key)) return _navCache;
             _navKey = key;
             return _navCache = BuildDrawerNavTasks();
         }
     }
     private List<ProjectTaskDto>? _navCache;
-    private (int, object?, object?, object?, string?, bool, bool, string?, string?, Guid?, string?) _navKey;
+    private (int, object?, object?, object?, string?, bool, bool, string?, Guid?, Guid?, string?) _navKey;
 
     private List<ProjectTaskDto> BuildDrawerNavTasks()
     {
@@ -960,8 +961,8 @@ else
         if (fresh is not null) editingTask = fresh;
     }
 
-    private bool CanWriteTasks => projectMembers.Any(m => m.Nik == currentUserNik && m.Role is "owner" or "manager" or "member");
-    private bool CanManageMembers => projectMembers.Any(m => m.Nik == currentUserNik && (m.Role == "owner" || m.Role == "manager"));
+    private bool CanWriteTasks => projectMembers.Any(m => m.UserId == currentUserId && m.Role is "owner" or "manager" or "member");
+    private bool CanManageMembers => projectMembers.Any(m => m.UserId == currentUserId && (m.Role == "owner" || m.Role == "manager"));
     private IReadOnlySet<Guid> OwnerMemberIds => projectMembers.Where(m => m.Role == "owner").Select(m => m.UserId).ToHashSet();
 
     protected override async Task OnInitializedAsync()
@@ -970,7 +971,7 @@ else
         try
         {
             var me = await Auth.GetAsync<DirectoryEmployeeDto>("/api/directory/me");
-            if (me is not null) currentUserNik = me.Nik;
+            if (me is not null) { currentUserNik = me.Nik; currentUserId = me.UserId; }
         }
         catch { }
 
@@ -2526,8 +2527,7 @@ else
     {
         if (myTasksOnly)
         {
-            var me = projectMembers.FirstOrDefault(m => m.Nik.Equals(currentUserNik ?? "", StringComparison.OrdinalIgnoreCase));
-            if (me is null || !t.AssigneeUserIds.Contains(me.UserId)) return false;
+            if (currentUserId is not { } myId || !t.AssigneeUserIds.Contains(myId)) return false;
         }
         if (overdueOnly && !(t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done")) return false;
         if (!string.IsNullOrWhiteSpace(priorityFilter) && !string.Equals(t.Priority, priorityFilter, StringComparison.OrdinalIgnoreCase)) return false;
@@ -2748,14 +2748,14 @@ else
                 {
                     templateId, name = m.Name, goal = m.Goal, year = m.Year, startDate = m.StartDate,
                     deadline = m.Deadline is { } d ? DateTime.SpecifyKind(d.Date, DateTimeKind.Utc) : (DateTime?)null,
-                    ownerNik = m.OwnerNik, color = m.Color, roleAssignments = m.RoleAssignments,
+                    ownerId = m.OwnerId, color = m.Color, roleAssignments = m.RoleAssignments,
                 });
             }
             else
             {
                 var create = new CreateProjectRequest(
-                    m.Name, null, m.Year, Guid.Empty,
-                    m.StartDate, m.Deadline, null, null, m.OwnerNik, m.Color, m.Goal);
+                    m.Name, null, m.Year, m.OwnerId ?? Guid.Empty,
+                    m.StartDate, m.Deadline, null, null, null, m.Color, m.Goal);
                 res = await Auth.SendAsync(HttpMethod.Post, "/api/projects", create);
             }
             if (!res.IsSuccessStatusCode)

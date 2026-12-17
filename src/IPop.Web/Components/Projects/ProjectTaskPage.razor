@@ -89,7 +89,7 @@
                             <span class="v tp-menu-host">
                                 @foreach (var a in t.Assignees)
                                 {
-                                    <span class="tp-person"><PersonAvatar Nik="@a.Nik" Name="@a.Name" Size="22" Decorative="true" />@a.Name</span>
+                                    <span class="tp-person"><PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="22" Decorative="true" />@a.Name</span>
                                 }
                                 @if (t.Assignees.Count == 0 && ReadOnly) { <span class="tp-muted">Nobody yet</span> }
                                 @if (!ReadOnly)
@@ -105,7 +105,7 @@
                                             var mm = m;
                                             var on = t.Assignees.Any(a => a.UserId == mm.UserId);
                                             <button type="button" role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" class="@(on ? "on" : "")" @onclick="() => OnToggleAssignee.InvokeAsync((t.Id, mm.UserId, on))">
-                                                <PersonAvatar Nik="@mm.Nik" Name="@mm.Name" Size="22" Decorative="true" /><span>@mm.Name</span>
+                                                <PersonAvatar UserId="@(mm.UserId)" Name="@mm.Name" Size="22" Decorative="true" /><span>@mm.Name</span>
                                                 @if (on) { <i data-lucide="check" class="tp-check"></i> }
                                             </button>
                                         }
@@ -294,7 +294,7 @@
                             if (item.Comment is { } c)
                             {
                                 <div class="tp-cm @(c.ParentId is null ? "" : "reply")" @key="c.Id">
-                                    <PersonAvatar Nik="@c.AuthorNik" Name="@c.Author" Size="26" Decorative="true" />
+                                    <PersonAvatar UserId="@(c.AuthorId)" Name="@c.Author" Size="26" Decorative="true" />
                                     <div class="tp-bub"><div class="who">@c.Author<small>@c.At.ToLocalTime().ToString("d MMM, HH:mm", CultureInfo.InvariantCulture)</small></div>@c.Text</div>
                                 </div>
                             }
@@ -315,7 +315,7 @@
                                 @foreach (var m in MentionMatches)
                                 {
                                     var mm = m;
-                                    <button type="button" role="option" @onmousedown:preventDefault="true" @onclick="() => PickMention(mm)"><PersonAvatar Nik="@mm.Nik" Name="@mm.Name" Size="20" Decorative="true" /><span>@mm.Name</span></button>
+                                    <button type="button" role="option" @onmousedown:preventDefault="true" @onclick="() => PickMention(mm)"><PersonAvatar UserId="@(mm.UserId)" Name="@mm.Name" Size="20" Decorative="true" /><span>@mm.Name</span></button>
                                 }
                             </div>
                         }
@@ -344,7 +344,7 @@
     [Parameter] public IReadOnlyList<ProjectTaskDto> NavTasks { get; set; } = [];
     [Parameter] public string ProjectName { get; set; } = "Project";
     [Parameter] public bool ReadOnly { get; set; }
-    [Parameter] public string? CurrentUserNik { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
     /// Back / Esc / "Open as panel": the same task goes back to the side panel quick view.
     [Parameter] public EventCallback OnBackToPanel { get; set; }
     [Parameter] public EventCallback<ProjectTaskDto> OnNavigate { get; set; }
@@ -380,16 +380,16 @@
     private IReadOnlyList<IPop.Application.Chat.AttachmentDto>? viewerSiblings;
     private DotNetObjectReference<ProjectTaskPage>? self;
 
-    private sealed record Comment(Guid Id, string Author, string AuthorNik, string Text, Guid? ParentId, DateTime At);
+    private sealed record Comment(Guid Id, string Author, Guid? AuthorId, string Text, Guid? ParentId, DateTime At);
     private sealed record FeedItem(DateTime At, Comment? Comment, TaskActivityTimeline.TaskActivityItem? Event);
-    private record CommentRow(Guid Id, string AuthorName, string AuthorNik, string Content, Guid? ParentCommentId, DateTime CreatedAt);
+    private record CommentRow(Guid Id, string AuthorName, string Content, Guid? ParentCommentId, DateTime CreatedAt, Guid? AuthorId = null);
     private record ActivityRow(Guid Id, string ActorName, string Action, string? OldValue, string? NewValue, DateTime CreatedAt);
     private record ActivityPage(List<ActivityRow> Items, int TotalCount, int Page, int PageSize);
 
     private IReadOnlyList<ProjectStatusOptionDto> OptionList => Options.Count == 0 ? ProjectStatusUi.StageDefaults : Options;
     private bool running => Task is not null && Timer.IsRunning(Task.Id);
-    private Guid? MyUserId => CurrentUserNik is { } nik ? Members.FirstOrDefault(m => m.Nik == nik)?.UserId : null;
-    private bool IsOwner => CurrentUserNik is { } nik && Members.Any(m => m.Nik == nik && m.Role == "owner");
+    private Guid? MyUserId => CurrentUserId;
+    private bool IsOwner => CurrentUserId is { } me && Members.Any(m => m.UserId == me && m.Role == "owner");
     private DateTime TodayDate => (Today ?? DateTime.Today).Date;
 
     /// Updates tab: comments and the main status/file events in one conversation, oldest first.
@@ -609,7 +609,7 @@
             var rows = await Auth.GetAsync<List<CommentRow>>($"/api/projects/tasks/{id}/comments") ?? [];
             var acts = await Auth.GetAsync<ActivityPage>($"/api/projects/tasks/{id}/activity?pageSize=50");
             if (Task?.Id != id) return;
-            comments = rows.Select(c => new Comment(c.Id, c.AuthorName, c.AuthorNik, c.Content, c.ParentCommentId, c.CreatedAt)).ToList();
+            comments = rows.Select(c => new Comment(c.Id, c.AuthorName, c.AuthorId, c.Content, c.ParentCommentId, c.CreatedAt)).ToList();
             activity = (acts?.Items ?? []).Select(a => new TaskActivityTimeline.TaskActivityItem(a.ActorName, ActivityLabel(a.Action), a.NewValue ?? a.OldValue, a.CreatedAt)).ToList();
         }
         catch { }

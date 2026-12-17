@@ -126,7 +126,7 @@
                         var item = w;
                         <button type="button" class="pv2mw-wait" data-kind="@item.Kind" @onclick="() => OnOpenTask.InvokeAsync((item.ProjectId, item.TaskId))">
                             @if (item.Kind == "request") { <i data-lucide="clipboard-list" style="color:var(--pv2-violet)"></i> }
-                            else if (!string.IsNullOrEmpty(item.FromNik)) { <PersonAvatar Nik="@item.FromNik" Name="@item.FromName" Size="22" Class="pv2-av" Decorative="true" /> }
+                            else if (item.FromId is { } fromId) { <PersonAvatar UserId="@fromId" Name="@item.FromName" Size="22" Class="pv2-av" Decorative="true" /> }
                             else { <i data-lucide="octagon-alert" style="color:var(--danger)"></i> }
                             <span><b>@item.Text</b><small>@item.ProjectName@(string.IsNullOrEmpty(item.FromName) ? "" : " · " + item.FromName) · @MyWorkMath.Ago(item.At)</small></span>
                         </button>

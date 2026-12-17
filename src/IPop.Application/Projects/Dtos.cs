@@ -11,7 +11,7 @@ public record UpdateProjectRequest(string? Name, string? Description, int? Year,
     string? Health = null);
 
 public record ProjectDto(Guid Id, string Name, string? Description, int Year, Guid OwnerId,
-    string OwnerName, string OwnerNik, DateTime? StartDate, DateTime? Deadline,
+    string OwnerName, string? OwnerNik, DateTime? StartDate, DateTime? Deadline,
     string Status, int Progress, string? Risk, string? Obstacle, bool IsActive,
     int MemberCount, int TaskCount, int TodoCount, int DoingCount, int ReviewCount, int DoneCount,
     DateTime CreatedAt, DateTime UpdatedAt, string? Color = null,
@@ -35,10 +35,12 @@ public record DeleteGroupResultDto(bool Success, DeletedProjectGroupDto? Deleted
 // Project Member DTOs
 public record SetProjectMemberRoleRequest(string Role);
 public record AddProjectMemberRequest(Guid UserId, string Role, string? Nik = null);
-public record ProjectMemberDto(Guid UserId, string Nik, string Name, string Role, DateTime JoinedAt);
+/// Nik: legacy, admins only (the API clears it for everyone else except the caller's own row).
+public record ProjectMemberDto(Guid UserId, string? Nik, string Name, string Role, DateTime JoinedAt);
 
-/// "Add people" dialog row: who can be added to a project. Nik is the photo key only (never shown).
-public record ProjectPersonDto(Guid UserId, string Nik, string Name, string? Department);
+/// "Add people" dialog row: who can be added to a project. Email and Site tell two people with the same
+/// name apart. Nik is legacy (admins only, cleared for everyone else by the API); UserId is the key.
+public record ProjectPersonDto(Guid UserId, string? Nik, string Name, string? Department, string? Email = null, string? Site = null);
 
 // Task DTOs
 public record CreateTaskRequest(Guid ProjectId, Guid? ParentTaskId, string Title, string? Description,
@@ -84,7 +86,7 @@ public record TaskLinkRequest(Guid DependsOnTaskId, string LinkType = "FS", int 
 /// DependsOn = all finish-to-start, lag 0 (legacy). When Links is not null it wins.
 public record SetTaskDependenciesRequest(IReadOnlyList<Guid> DependsOn, IReadOnlyList<TaskLinkRequest>? Links = null);
 
-public record ProjectTaskAssigneeDto(Guid UserId, string Nik, string Name, string? Role, DateTime AssignedAt);
+public record ProjectTaskAssigneeDto(Guid UserId, string? Nik, string Name, string? Role, DateTime AssignedAt);
 
 // Kanban / List / Timeline DTOs
 // Review is the fourth lane the v6 mockup shows between In Progress and Done.
