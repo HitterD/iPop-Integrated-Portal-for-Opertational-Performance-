@@ -135,15 +135,22 @@ public class PasswordResetGuardTests
         cut.Find("form").Submit();
 
         cut.WaitForAssertion(() => Assert.Contains("Password updated", cut.Markup));
-        Assert.Contains("/api/auth/reset-password", api.Calls);
-        // SignOutAsync: the stored refresh token goes to /api/auth/logout and is removed from both storages.
-        Assert.Contains("/api/auth/logout", api.Calls);
-        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "localStorage.removeItem" && i.Arguments.Contains("ipop.refresh"));
-        Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "sessionStorage.removeItem" && i.Arguments.Contains("ipop.refresh"));
+        // SignOutAsync runs after "done" is set: wait for it rather than racing it. The stored refresh token goes to
+        // /api/auth/logout and is removed from both storages.
+        cut.WaitForAssertion(() =>
+        {
+            lock (api.Calls)
+            {
+                Assert.Contains("/api/auth/reset-password", api.Calls);
+                Assert.Contains("/api/auth/logout", api.Calls);
+            }
+            Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "localStorage.removeItem" && i.Arguments.Contains("ipop.refresh"));
+            Assert.Contains(ctx.JSInterop.Invocations, i => i.Identifier == "sessionStorage.removeItem" && i.Arguments.Contains("ipop.refresh"));
+        });
     }
 
     [Fact]
-    public void Failed_reset_keeps_the_session_and_shows_the_error()
+    public void Refused_token_shows_the_error_and_does_not_sign_out()
     {
         var api = new FailingReset();
         using var ctx = new BunitContext();
