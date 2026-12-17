@@ -44,8 +44,9 @@ public static class MailAddressing
         bool IsMe(Guid id) => id == myId;
         var seen = new HashSet<Guid>();
         if (myId is { } mine) seen.Add(mine);
-        // The row carries the user id (what Mail sends) and the NIK only while the server still sends it.
-        MemberSearchRow Row(Guid id, string nik, string name) => new(nik, name, null, null, id);
+        // The row carries the user id (what Mail sends); its Nik is the server's NIK or, when that is blank (a normal user),
+        // the user id again: the composer still sends the row's Nik, and the mail server takes a user id there.
+        MemberSearchRow Row(Guid id, string nik, string name) => new(string.IsNullOrEmpty(nik) ? id.ToString() : nik, name, null, null, id);
         IEnumerable<MailRecipient> Of(string type) => d.Recipients.Where(r => r.RecipientType == type && !IsMe(r.UserId));
 
         var to = new List<MemberSearchRow>();

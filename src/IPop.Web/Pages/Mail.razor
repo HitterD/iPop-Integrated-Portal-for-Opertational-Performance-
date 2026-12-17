@@ -2213,13 +2213,14 @@
         if (threadStackRef is not null) await threadStackRef.ReloadAsync(expandLatest: true);
     }
 
-    /// A /mail?to= link carries a user id or (older links) a NIK: the row keeps the user id the server finds.
+    /// A /mail?to= link carries a user id or (older links) a NIK: the row keeps the user id the server finds (as its key too,
+    /// the composer sends the row's Nik and the mail server takes a user id there).
     private async Task<MemberSearchRow> ResolveRecipientAsync(string key)
     {
         try
         {
             var hit = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}");
-            if (hit is not null) return new MemberSearchRow(hit.Nik, hit.Name, null, hit.Department, hit.UserId, hit.Email, hit.Site);
+            if (hit is not null) return new MemberSearchRow(hit.UserId?.ToString() ?? hit.Nik, hit.Name, null, hit.Department, hit.UserId, hit.Email, hit.Site);
         }
         catch { }
         return new MemberSearchRow(key, key, null, null);
