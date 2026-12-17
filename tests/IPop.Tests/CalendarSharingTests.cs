@@ -234,7 +234,7 @@ public class CalendarSharingTests
     public async Task Other_calendars_list_assigns_colours_and_rejects_self_and_unknown()
     {
         using var t = new TestDb();
-        var me = t.AddUser("S1"); t.AddUser("S2"); t.AddUser("S3");
+        var me = t.AddUser("S1"); var s2 = t.AddUser("S2"); var s3 = t.AddUser("S3");
         Assert.Equal(AddOtherResult.Self, await AddOtherAsync(t.Db, me.Id, "S1", default));
         Assert.Equal(AddOtherResult.NotFound, await AddOtherAsync(t.Db, me.Id, "nobody", default));
         Assert.Equal(AddOtherResult.Added, await AddOtherAsync(t.Db, me.Id, "S2", default));
@@ -242,7 +242,8 @@ public class CalendarSharingTests
         Assert.Equal(AddOtherResult.Added, await AddOtherAsync(t.Db, me.Id, "S2", default));   // idempotent
 
         var list = await ListOthersAsync(t.Db, me.Id, default);
-        Assert.Equal(["S2", "S3"], list.Select(o => o.Nik));
+        Assert.Equal([s2.Id.ToString(), s3.Id.ToString()], list.Select(o => o.Nik));   // a non-admin never gets the NIK
+        Assert.Equal(["S2", "S3"], (await ListOthersAsync(t.Db, me.Id, default, admin: true)).Select(o => o.Nik));
         Assert.Equal(["a", "b"], list.Select(o => o.Color));
     }
 

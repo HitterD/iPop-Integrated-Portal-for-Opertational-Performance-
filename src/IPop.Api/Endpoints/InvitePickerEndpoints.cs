@@ -167,9 +167,10 @@ public static class InvitePickerEndpoints
         if (to <= from || to - from > BusyMaxRange) return (BusyError.InvalidRange, null);
         if (keys.Count == 0) return (null, []);
 
-        var ids = await db.Users.AsNoTracking().Where(u => keys.Contains(u.Nik) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
+        var named = await CalendarPersonKey.ResolveAsync(db, string.Join(',', keys), BusyMaxKeys, ct);   // NIK or user id, echoed back as asked
+        var ids = named.Keys.ToList();
         var lanes = ids.Count == 0 ? [] : (await CalendarSharingEndpoints.BuildFreeBusyAsync(db, me, ids, from, to, 15,
-            CalendarSharingEndpoints.ResolveTimeZone(null), DateTime.UtcNow, ct, req.ExceptMeeting)).Lanes;
+            CalendarSharingEndpoints.ResolveTimeZone(null), DateTime.UtcNow, ct, req.ExceptMeeting, named)).Lanes;
         var byKey = lanes.ToDictionary(l => l.Nik);
         return (null, keys.Select(k => byKey.TryGetValue(k, out var lane) ? Row(k, lane.Blocks, from, to) : new PersonBusyDto(k, Unknown, null, null)).ToList());
     }

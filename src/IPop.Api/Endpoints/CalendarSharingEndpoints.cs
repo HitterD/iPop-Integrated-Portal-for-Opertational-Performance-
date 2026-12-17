@@ -1,8 +1,10 @@
 using IPop.Application.Calendar;
 using IPop.Application.Notifications;
+using IPop.Application.Search;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
@@ -50,12 +52,12 @@ public static class CalendarSharingEndpoints
             return Results.Ok(await BuildPreviewAsync(db, me.Value, DelegateLevel.IsValid(level) ? level : null, f, t, ct));
         });
 
-        // GET /api/calendar/person/{nik} — header of someone's calendar page: who they are and what I may see.
+        // GET /api/calendar/person/{key} — header of someone's calendar page: who they are and what I may see (key: user id or NIK; NIK in the reply is admin-only).
         g.MapGet("/person/{nik}", async (string nik, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var p = await LoadPersonAsync(db, me.Value, nik, ct);
+            var p = await LoadPersonAsync(db, me.Value, nik, ct, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct));
             return p is null ? Results.NotFound() : Results.Ok(p);
         });
 
@@ -77,7 +79,7 @@ public static class CalendarSharingEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            return Results.Ok(await ListOthersAsync(db, me.Value, ct));
+            return Results.Ok(await ListOthersAsync(db, me.Value, ct, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         g.MapPost("/others", async (AddOtherRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -90,7 +92,7 @@ public static class CalendarSharingEndpoints
                 AddOtherResult.NotFound => Results.Json(new { code = "not_found", message = "That person was not found." }, statusCode: 404),
                 AddOtherResult.Self => Results.Json(new { code = "self", message = "Your own calendar is already shown." }, statusCode: 422),
                 AddOtherResult.TooMany => Results.Json(new { code = "too_many", message = $"You can show up to {MaxOthers} other calendars." }, statusCode: 422),
-                _ => Results.Ok(await ListOthersAsync(db, me.Value, ct)),
+                _ => Results.Ok(await ListOthersAsync(db, me.Value, ct, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct))),
             };
         });
 
@@ -98,21 +100,23 @@ public static class CalendarSharingEndpoints
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var sub = await db.CalendarSubscriptions.FirstOrDefaultAsync(s => s.UserId == me && s.TargetUser.Nik == nik, ct);
+            var target = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: false, ct);
+            var sub = await db.CalendarSubscriptions.FirstOrDefaultAsync(s => s.UserId == me && s.TargetUserId == target, ct);
             if (sub is null) return Results.NotFound();
             if (req.Color is { } c && Palette.Contains(c)) sub.Color = c;
             if (req.IsVisible is { } v) sub.IsVisible = v;
             await db.SaveChangesAsync(ct);
-            return Results.Ok(await ListOthersAsync(db, me.Value, ct));
+            return Results.Ok(await ListOthersAsync(db, me.Value, ct, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         g.MapDelete("/others/{nik}", async (string nik, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
-            var sub = await db.CalendarSubscriptions.FirstOrDefaultAsync(s => s.UserId == me && s.TargetUser.Nik == nik, ct);
+            var target = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: false, ct);
+            var sub = await db.CalendarSubscriptions.FirstOrDefaultAsync(s => s.UserId == me && s.TargetUserId == target, ct);
             if (sub is not null) { db.CalendarSubscriptions.Remove(sub); await db.SaveChangesAsync(ct); }
-            return Results.Ok(await ListOthersAsync(db, me.Value, ct));
+            return Results.Ok(await ListOthersAsync(db, me.Value, ct, await PeopleViewer.CanSeeNikAsync(db, me.Value, ct)));
         });
 
         // GET /api/calendar/people?niks=a,b&from=&to= — other people's busy blocks, details per visibility.
@@ -121,8 +125,8 @@ public static class CalendarSharingEndpoints
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
             if (!TryRange(from, to, out var f, out var t)) return BadRange();
-            var ids = await ResolveNiksAsync(db, niks, ct);
-            return Results.Ok(await BuildPeopleAsync(db, me.Value, ids, f, t, ct));
+            var keys = await CalendarPersonKey.ResolveAsync(db, niks, MaxOthers + 30, ct);
+            return Results.Ok(await BuildPeopleAsync(db, me.Value, keys.Keys.ToList(), f, t, ct, keys));
         });
 
         // GET /api/calendar/freebusy?niks=a,b&from=&to=&minutes=60&meeting= — Find a time lanes + suggestions
@@ -132,11 +136,12 @@ public static class CalendarSharingEndpoints
             var me = await GetUserIdAsync(http, db, ct);
             if (me is null) return Results.Unauthorized();
             if (!TryRange(from, to, out var f, out var t) || (t - f).TotalDays > 31) return BadRange();
-            var ids = await ResolveNiksAsync(db, niks, ct);
+            var keys = await CalendarPersonKey.ResolveAsync(db, niks, MaxOthers + 30, ct);
+            var ids = keys.Keys.ToList();
             if (!ids.Contains(me.Value)) ids.Insert(0, me.Value);
             var tzId = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.TimeZoneId).FirstOrDefaultAsync(ct);
             return Results.Ok(await BuildFreeBusyAsync(db, me.Value, ids, f, t, Math.Clamp(minutes ?? 60, 15, 480),
-                ResolveTimeZone(tzId), DateTime.UtcNow, ct, meeting));
+                ResolveTimeZone(tzId), DateTime.UtcNow, ct, meeting, keys));
         });
 
         return app;
@@ -175,7 +180,7 @@ public static class CalendarSharingEndpoints
 
     public static async Task<AddOtherResult> AddOtherAsync(IPopDbContext db, Guid userId, string? nik, CancellationToken ct)
     {
-        var target = await db.Users.AsNoTracking().Where(u => u.Nik == nik && u.IsActive).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+        var target = await CalendarPersonKey.UserIdAsync(db, nik, activeOnly: true, ct);
         if (target is null) return AddOtherResult.NotFound;
         if (target == userId) return AddOtherResult.Self;
         var existing = await db.CalendarSubscriptions.Where(s => s.UserId == userId).ToListAsync(ct);
@@ -198,7 +203,8 @@ public static class CalendarSharingEndpoints
     }
 
     /// Followed calendars with what I may see of each (Access null = busy times only).
-    public static async Task<List<OtherCalendarDto>> ListOthersAsync(IPopDbContext db, Guid userId, CancellationToken ct)
+    /// Nik is the NIK for an admin and the user id for everyone else (the key every calendar request accepts).
+    public static async Task<List<OtherCalendarDto>> ListOthersAsync(IPopDbContext db, Guid userId, CancellationToken ct, bool admin = false)
     {
         var rows = await db.CalendarSubscriptions.AsNoTracking()
             .Where(s => s.UserId == userId && s.TargetUser.IsActive)
@@ -210,7 +216,7 @@ public static class CalendarSharingEndpoints
             })
             .ToListAsync(ct);
         var levels = await CalendarAccess.LevelsAsync(db, userId, rows.Select(r => r.TargetUserId).ToList(), ct);
-        return rows.Select(r => new OtherCalendarDto(r.Nik, r.Name, r.Department, r.Color, r.IsVisible, levels.GetValueOrDefault(r.TargetUserId))).ToList();
+        return rows.Select(r => new OtherCalendarDto(PeopleViewer.LinkKey(admin, r.TargetUserId, r.Nik), r.Name, r.Department, r.Color, r.IsVisible, levels.GetValueOrDefault(r.TargetUserId))).ToList();
     }
 
     // ── Other people's busy blocks ──
@@ -263,7 +269,7 @@ public static class CalendarSharingEndpoints
     }
 
     public static async Task<List<PersonBusyItem>> BuildPeopleAsync(IPopDbContext db, Guid viewerId, IReadOnlyList<Guid> ownerIds,
-        DateTime from, DateTime to, CancellationToken ct)
+        DateTime from, DateTime to, CancellationToken ct, IReadOnlyDictionary<Guid, string>? keys = null)
     {
         var owners = await db.Users.AsNoTracking().Where(u => ownerIds.Contains(u.Id) && u.IsActive).Select(u => new { u.Id, u.Nik }).ToListAsync(ct);
         if (owners.Count == 0) return [];
@@ -274,7 +280,8 @@ public static class CalendarSharingEndpoints
         var meetingIds = blocks.Where(b => b.MeetingId is not null).Select(b => b.MeetingId!.Value).Distinct().ToList();
         var invitedTo = (await db.MeetingAttendees.AsNoTracking()
             .Where(a => a.UserId == viewerId && meetingIds.Contains(a.MeetingId)).Select(a => a.MeetingId).ToListAsync(ct)).ToHashSet();
-        var nikOf = owners.ToDictionary(o => o.Id, o => o.Nik);
+        // Nik echoes the key the caller asked with (a user id for a non-admin); the real NIK is only the fallback.
+        var nikOf = owners.ToDictionary(o => o.Id, o => keys?.GetValueOrDefault(o.Id) ?? o.Nik);
         return blocks
             .Select(b =>
             {
@@ -309,18 +316,21 @@ public static class CalendarSharingEndpoints
 
     /// Access = my level (null = busy times only); Following = in my Calendars list. NowBusyUntil / NextBusyAt
     /// feed the "Free now · busy 14:00" line on person cards.
+    /// Nik is for an admin only (office rule: NIK and position are never sent to anyone else); the page and every follow-up request
+    /// use Id. PhotoId/AvatarColor stand in for the NIK-keyed avatar lookup.
     /// Id lets the page keep a reload-safe address without the NIK (/calendar/person/{id}).
     /// Leave: "On leave today · back Mon 21 Dec" (#206), only from a type shown to colleagues and never from a Private event.
-    public record PersonDto(string Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
-        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeaveDto? Leave = null);
+    public record PersonDto(string? Nik, string Name, string? Department, string? Site, string? Access, string AccessLabel,
+        bool Following, bool Self, DateTime? NowBusyUntil, DateTime? NextBusyAt, Guid Id = default, PersonLeaveDto? Leave = null,
+        string? PhotoId = null, string? AvatarColor = null);
     public record PersonLeaveDto(string Name, string Icon, string Color, DateOnly From, DateOnly Until, DateOnly BackOn);
 
     /// <paramref name="key"/> is a NIK or a user id (links in notifications use the id, keeping NIKs out of URLs).
-    public static async Task<PersonDto?> LoadPersonAsync(IPopDbContext db, Guid viewerId, string key, CancellationToken ct)
+    public static async Task<PersonDto?> LoadPersonAsync(IPopDbContext db, Guid viewerId, string key, CancellationToken ct, bool admin = false)
     {
         var id = Guid.TryParse(key, out var g) ? g : (Guid?)null;
         var u = await db.Users.AsNoTracking().Where(x => (id != null ? x.Id == id : x.Nik == key) && x.IsActive)
-            .Select(x => new { x.Id, x.Nik, x.Name, Dept = x.Department != null ? x.Department.Name : null, Site = x.Site != null ? x.Site.Name : null })
+            .Select(x => new { x.Id, x.Nik, x.Name, x.PhotoPath, Dept = x.Department != null ? x.Department.Name : null, Site = x.Site != null ? x.Site.Name : null })
             .FirstOrDefaultAsync(ct);
         if (u is null) return null;
         var self = u.Id == viewerId;
@@ -334,7 +344,8 @@ public static class CalendarSharingEndpoints
         var leave = (await CalendarLeaveLookup.ComputeAsync(db, [u.Id], now, ct)).GetValueOrDefault(u.Id);
         var leaveDto = leave is { OnLeave: true, ShowLabel: true, From: { } lf, Until: { } lu, BackOn: { } lb }
             ? new PersonLeaveDto(leave.TypeName!, leave.Icon!, leave.Color!, lf, lu, lb) : null;
-        return new PersonDto(u.Nik, u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id, leaveDto);
+        return new PersonDto(PeopleViewer.Nik(admin, u.Nik), u.Name, u.Dept, u.Site, level, CalendarAccess.ViewerLabel(level), following, self, current, next, u.Id, leaveDto,
+            u.PhotoPath, PeopleAvatar.ColorFor(u.Nik));
     }
 
     public enum AskResult { Sent, AlreadyAsked, NotFound, Self }
@@ -344,7 +355,8 @@ public static class CalendarSharingEndpoints
     public static async Task<AskResult> AskForDetailsAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log,
         Guid askerId, string? ownerNik, DateTime now, CancellationToken ct)
     {
-        var owner = await db.Users.AsNoTracking().Where(u => u.Nik == ownerNik && u.IsActive).Select(u => new { u.Id, u.Nik }).FirstOrDefaultAsync(ct);
+        var ownerId = await CalendarPersonKey.UserIdAsync(db, ownerNik, activeOnly: true, ct);
+        var owner = ownerId is null ? null : await db.Users.AsNoTracking().Where(u => u.Id == ownerId).Select(u => new { u.Id, u.Nik }).FirstOrDefaultAsync(ct);
         if (owner is null) return AskResult.NotFound;
         if (owner.Id == askerId) return AskResult.Self;
         var asker = await db.Users.AsNoTracking().Where(u => u.Id == askerId).Select(u => new { u.Id, u.Nik, u.Name }).FirstAsync(ct);
@@ -373,7 +385,7 @@ public static class CalendarSharingEndpoints
     public record FreeBusyDto(IReadOnlyList<FreeBusyLane> Lanes, IReadOnlyList<DateTime> Suggestions);
 
     public static async Task<FreeBusyDto> BuildFreeBusyAsync(IPopDbContext db, Guid viewerId, IReadOnlyList<Guid> userIds,
-        DateTime from, DateTime to, int minutes, TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct, Guid? ignoreMeetingId = null)
+        DateTime from, DateTime to, int minutes, TimeZoneInfo tz, DateTime nowUtc, CancellationToken ct, Guid? ignoreMeetingId = null, IReadOnlyDictionary<Guid, string>? keys = null)
     {
         var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.IsActive).Select(u => new { u.Id, u.Nik, u.Name }).ToListAsync(ct);
         var blocks = (await LoadBlocksAsync(db, users.Select(u => u.Id).ToList(), from, to, ct))
@@ -386,7 +398,7 @@ public static class CalendarSharingEndpoints
         EventTypeTag? TagOf(Block b) => b.OwnerId == viewerId ? b.Type?.Tag
             : b.TagFor(CalendarAccess.Shown(b.Visibility, levels.GetValueOrDefault(b.OwnerId), invited: false, self: false).Title);
         var lanes = users.OrderBy(u => u.Id == viewerId ? 0 : 1).ThenBy(u => u.Name)
-            .Select(u => new FreeBusyLane(u.Nik, u.Name, counted.Where(b => b.OwnerId == u.Id)
+            .Select(u => new FreeBusyLane(keys?.GetValueOrDefault(u.Id) ?? u.Nik, u.Name, counted.Where(b => b.OwnerId == u.Id)
                 .Select(b => new FreeBusyBlock(b.StartAt, b.EndAt, b.Tentative, TagOf(b))).OrderBy(b => b.StartAt).ToList()))
             .ToList();
         var busy = counted.Select(b => (b.StartAt, b.EndAt)).ToList();
@@ -445,14 +457,6 @@ public static class CalendarSharingEndpoints
             try { return TimeZoneInfo.FindSystemTimeZoneById(candidate); } catch { }
         }
         return TimeZoneInfo.CreateCustomTimeZone("WIB", TimeSpan.FromHours(7), "WIB", "WIB");
-    }
-
-    private static async Task<List<Guid>> ResolveNiksAsync(IPopDbContext db, string? niks, CancellationToken ct)
-    {
-        var list = (niks ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct().Take(MaxOthers + 30).ToList();
-        if (list.Count == 0) return [];
-        return await db.Users.AsNoTracking().Where(u => list.Contains(u.Nik) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
     }
 
     private static bool TryRange(DateTime? from, DateTime? to, out DateTime f, out DateTime t)
