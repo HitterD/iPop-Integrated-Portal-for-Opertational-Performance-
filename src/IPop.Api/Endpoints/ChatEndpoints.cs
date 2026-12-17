@@ -49,7 +49,7 @@ public static partial class ChatEndpoints
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
 
-            var room = await svc.GetRoomAsync(roomId, userId.Value, ct);
+            var room = await svc.GetRoomAsync(roomId, userId.Value, ct, CanSeePositions(http));
             return room is not null
                 ? Results.Ok(room)
                 : Results.Json(new { code = "room_not_found", message = "Room does not exist or you are not a member." }, statusCode: 404);
@@ -62,7 +62,7 @@ public static partial class ChatEndpoints
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
 
-            var room = await svc.CreateDirectRoomAsync(userId.Value, req.RecipientId, ct);
+            var room = await svc.CreateDirectRoomAsync(userId.Value, req.RecipientId, ct, CanSeePositions(http));
             await notifier.NotifyAddedAsync(room.Members.Select(m => m.UserId), room.Id, ct);
             return Results.Ok(room);
         }).RequirePermission("chat.send");
@@ -76,7 +76,7 @@ public static partial class ChatEndpoints
 
             try
             {
-                var room = await svc.CreateGroupRoomAsync(userId.Value, req, ct);
+                var room = await svc.CreateGroupRoomAsync(userId.Value, req, ct, CanSeePositions(http));
                 await notifier.NotifyAddedAsync(room.Members.Select(m => m.UserId), room.Id, ct);
                 return Results.Ok(room);
             }
@@ -1156,6 +1156,10 @@ public static partial class ChatEndpoints
         return string.IsNullOrEmpty(nik) ? Task.CompletedTask
             : realtime.ToUserAsync(nik, RealtimeEvents.ChatRoomsChanged, ct: ct);
     }
+
+    /// Job titles (Position / HrisPosition) are admin-only office policy: only an Admin caller gets MemberDto.Position, filled by the
+    /// server (same rule as DirectoryEndpoints member-search). Everyone else gets Department only.
+    internal static bool CanSeePositions(HttpContext http) => http.User.IsInRole("Admin");
 
     private static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db)
     {

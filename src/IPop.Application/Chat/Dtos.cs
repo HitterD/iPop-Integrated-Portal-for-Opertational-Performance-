@@ -96,9 +96,14 @@ public record SeenListDto(IReadOnlyList<SeenByDto> Readers, int TotalReaders, in
 public record TypingDto(Guid RoomId, string UserNik, string DisplayName, bool IsTyping);
 
 // Member DTOs
+/// Department is shared with every member (like NewChatPerson). Position is office-policy admin-only: the SERVER leaves it null
+/// unless the caller is an Admin (ChatService.GetRoomAsync includePosition); the client never decides.
 public record MemberDto(Guid UserId, string Nik, string Name, string Role, string? PresenceStatus,
     /// Last heartbeat (UTC), for "Last seen …" while offline.
-    DateTime? LastSeenAt = null);
+    DateTime? LastSeenAt = null,
+    /// Admin-filled Position, else the HRIS one; admin callers only.
+    string? Position = null,
+    string? Department = null);
 public record MemberChangeDto(Guid RoomId, string Action, string ActorName, string TargetName, Guid? TargetUserId);
 
 // Pinned DTOs
