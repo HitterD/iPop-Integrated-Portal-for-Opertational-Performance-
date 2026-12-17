@@ -79,7 +79,8 @@ public record NewsDetailDto(
 public record NewsAttachmentDto(Guid Id, string FileName, string ContentType, long Size);
 public record NewsAckEntryDto(Guid UserId, string Nik, string Name, string? Department, string? Position, DateTime? AcknowledgedAt);
 public record NewsAckReportDto(int Total, int Acknowledged, IReadOnlyList<NewsAckEntryDto> Entries);
-public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage);
+public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage,
+    IReadOnlyDictionary<string, int>? ByType = null, IReadOnlyDictionary<string, int>? UnreadByType = null);
 
 public record NewsAuditDto(
     Guid Id,

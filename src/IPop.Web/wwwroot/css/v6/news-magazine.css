@@ -44,17 +44,6 @@
 
 /* ── Front page ── */
 .nm-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 28px; }
-.nm-ack-strip { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 16px; border-radius: 14px;
-  background: color-mix(in srgb, var(--danger) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--danger) 22%, transparent); }
-.nm-ack-strip .ic { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--danger); color: #fff; display: grid; place-items: center; }
-.nm-ack-strip .tx { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.nm-ack-strip b { font-size: 14px; color: var(--ink); }
-.nm-ack-strip small { font-size: 12.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nm-btn { flex: none; height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.nm-btn:hover { background: var(--fill); }
-.nm-more { text-align: center; padding: 18px 0 4px; }
-.nm-more .ghost-btn { margin: 0 auto; }
-
 .nh { display: grid; gap: 0; }
 .nh-hero { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 16px; margin-bottom: 24px; }
 .nh-feature { position: relative; display: block; min-height: 340px; border: 0; padding: 0; border-radius: 18px; overflow: hidden; cursor: pointer;
@@ -120,6 +109,77 @@
 .nh-pill.sched { background: var(--info-soft, var(--fill)); color: var(--info); }
 .nh-saved { width: 13px !important; height: 13px !important; color: var(--accent); fill: currentColor; }
 
+/* ── A3 · memo ribbon: soft yellow band at the very top of News & Memos, one required-reading memo at a time ── */
+.nm > .nm-ribbon { flex: none; margin: 4px 24px 8px; }
+.nm-ribbon { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 14px;
+  background: #fff6d6; border: 1px solid #f1d27a; color: #3f3000; }
+:root[data-theme="dark"] .nm-ribbon { background: color-mix(in srgb, #e0b43a 16%, var(--surface)); border-color: color-mix(in srgb, #e0b43a 40%, transparent); color: var(--ink); }
+.nm-ribbon .rb-ic { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: #f5c542; color: #3f3000; }
+.nm-ribbon .rb-ic svg.lucide { width: 18px; height: 18px; }
+.nm-ribbon .rb-tx { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.nm-ribbon .rb-k { font-size: 12px; font-weight: 600; color: #7a5b00; }
+:root[data-theme="dark"] .nm-ribbon .rb-k { color: #e9c46a; }
+.nm-ribbon b { font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-ribbon .rb-n { font-size: 12px; color: #7a5b00; font-variant-numeric: tabular-nums; }
+:root[data-theme="dark"] .nm-ribbon .rb-n { color: var(--ink-3); }
+.nm-ribbon .rb-nav { width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: inherit; display: grid; place-items: center; cursor: pointer; }
+.nm-ribbon .rb-nav:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.nm-ribbon .rb-nav svg.lucide { width: 16px; height: 16px; }
+.nm-ribbon .rb-open { white-space: nowrap; height: 34px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.nm-ribbon .rb-ack { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border: 0; border-radius: 10px; background: #3f3000; color: #fff6d6; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+:root[data-theme="dark"] .nm-ribbon .rb-ack { background: #f5c542; color: #2a2000; }
+.nm-ribbon .rb-ack svg.lucide { width: 15px; height: 15px; }
+/* Locked until the memo has been opened: visibly muted, never clickable. */
+.nm-ribbon .rb-ack:disabled { opacity: .5; cursor: not-allowed; }
+.nm-ribbon .rb-open:focus-visible, .nm-ribbon .rb-ack:focus-visible, .nm-ribbon .rb-nav:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.nm-ribbon.ph { flex-wrap: wrap; margin: 4px 0 12px; }
+.nm-ribbon.ph .rb-tx { flex: 1 1 calc(100% - 50px); }
+.nm-ribbon.ph b { white-space: normal; }
+.nm-ribbon .rb-row { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.nm-ribbon .rb-gap { flex: 1; }
+.nm-ribbon.ph .rb-ack, .nm-ribbon.ph .rb-open { height: 40px; }
+.nm-ribbon.ph .rb-nav { width: 40px; height: 40px; }
+
+/* ── A1 · featured story: the whole picture, text under it (no overlay) ── */
+.nh-hero.v2 { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+.nh-feature.v2 { min-height: 0; display: flex; flex-direction: column; background: var(--surface); color: var(--ink); }
+.nh-feature.v2 .nh-pic { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--ks); overflow: hidden; }
+.nh-feature.v2 .nh-pic > img, .nh-feature.v2 .nh-pic > .news-cover-thumb { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; object-fit: contain; }
+.nh-feature.v2 .nh-pic > .an-thumb { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.nh-feature.v2 .nh-pic > .an-thumb .play { width: 64px; height: 64px; top: -40px; }
+.nh-feature.v2 .nh-pic > .an-thumb .play svg { width: 26px; height: 26px; }
+.nh-feature.v2 .nh-pic .nh-ill.big { position: absolute; inset: 0; background: none; color: var(--k); }
+.nh-feature.v2 .nh-pic .nh-ill.big svg { width: 96px; height: 96px; stroke-width: 1.2; opacity: .55; }
+.nh-ftxt2 { display: grid; gap: 7px; padding: 16px 20px 18px; justify-items: start; }
+.nh-feature.v2 .nh-ftitle { font-size: 24px; color: var(--ink); -webkit-line-clamp: 2; }
+.nh-feature.v2 .nh-fsum { color: var(--ink-2); max-width: 760px; }
+.nh-feature.v2 .nh-fmeta { display: inline-flex; flex-wrap: wrap; gap: 6px; color: var(--ink-3); }
+.nh-fmeta .v { display: inline-flex; align-items: center; gap: 4px; }
+.nh-fmeta svg.lucide { width: 13px; height: 13px; }
+.nh-pinned { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.nh-pinned svg.lucide { width: 12px; height: 12px; }
+.nh-side.v2 { gap: 10px; }
+.nh-side-h { font-size: 13px; font-weight: 650; color: var(--ink-3); padding: 2px 2px 0; }
+
+/* ── A2 · All news: category tabs, one card grid, more load on scroll; unread marked ── */
+.nh-all { margin-top: 4px; }
+.nh-cats { display: flex; align-items: center; gap: 6px; margin: 0 0 14px; flex-wrap: wrap; }
+.nh-cats .nm-tab:not(.cat) { border: 1px solid var(--line); }
+.nh-cats .nm-tab.on { border-color: transparent; }
+.nh-unonly { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.nh-all .nh-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+.nh-card.unread .nh-ctitle, .nh-mini.unread .nh-mtitle, .nm-row.unread .nm-rtitle { font-weight: 700; }
+.nh-new { font-size: 11px; font-weight: 650; color: var(--accent-ink, var(--accent)); background: var(--accent-soft); padding: 2px 7px; border-radius: 6px; }
+:root[data-theme="dark"] .nh-new { color: var(--accent); }
+.nh-card.skelc { cursor: default; box-shadow: none; background: var(--surface); }
+.nh-sk-pic { height: 150px; border-radius: 0; }
+.nh-sk-bd { padding: 12px 14px; display: grid; gap: 8px; }
+.nh-sk-bd > .skel { height: 14px; border-radius: 6px; }
+.nh-loading { text-align: center; padding: 16px 0 4px; font-size: 12.5px; color: var(--ink-3); }
+/* The end marker reaches up into the last row so the next page starts loading before the reader hits the bottom. */
+.nh-end-wrap { position: relative; }
+.nh-end { height: 260px; margin-top: -260px; pointer-events: none; }
+
 /* Condolences: calm, monochrome */
 .nh-card.k-con .nh-ctitle, .nh-mini.k-con .nh-mtitle { font-weight: 500; }
 .nh-card.k-con .nh-ill svg.lucide, .nm-row.k-con .nh-ill svg.lucide { stroke-width: 1.3; }
@@ -168,7 +228,7 @@
 .nm .condo-hint { display: block; font-size: 12px; color: var(--ink-3); margin: 6px 0 10px; }
 
 @media (max-width: 1200px) {
-  .nh-hero { grid-template-columns: minmax(0, 1fr); }
+  .nh-hero, .nh-hero.v2 { grid-template-columns: minmax(0, 1fr); }
   .nh-side { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .nh-mini { grid-template-columns: minmax(0, 1fr); }
   .nh-mini .nh-th { height: 110px; }

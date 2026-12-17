@@ -107,7 +107,10 @@ public record NewsAckEntryDto(Guid UserId, string Nik, string Name, string? Depa
 public record NewsAckReportDto(int Total, int Acknowledged, IReadOnlyList<NewsAckEntryDto> Entries);
 
 /// Counts for the left navigation; HR/Admin also see drafts and scheduled.
-public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage);
+/// ByType / UnreadByType: live posts per category ("news", "memo", "announcement", "condolence"), all and unread;
+/// they drive the category tab counts on the News home.
+public record NewsCountsDto(int All, int Unread, int NeedsAck, int Saved, int Pinned, int Scheduled, int Drafts, bool CanManage,
+    IReadOnlyDictionary<string, int>? ByType = null, IReadOnlyDictionary<string, int>? UnreadByType = null);
 
 public record NewsTargetDto(string Kind, string? Value);
 public record NewsAuditDto(Guid Id, Guid ActorId, string ActorName, string Action, string? Detail, DateTime CreatedAt);
