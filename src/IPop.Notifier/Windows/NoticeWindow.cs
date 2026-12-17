@@ -55,7 +55,7 @@ public sealed class NoticeWindow : BridgedWindow
     /// The other chats waiting behind this card, newest first (shown as "+N other chats").
     public void SetOthers(IEnumerable<Notice> list)
     {
-        others = list.Select(o => (object)new { url = o.TargetUrl, title = o.Title, body = o.Body, at = o.At }).ToArray();
+        others = list.Select(o => (object)new { url = o.TargetUrl, title = o.Title, body = o.Body, at = o.At, emergency = o.EventType == "chat.emergency" }).ToArray();
         Send(new { type = "others", items = others });
     }
 

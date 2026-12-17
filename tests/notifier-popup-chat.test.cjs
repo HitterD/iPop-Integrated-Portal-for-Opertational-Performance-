@@ -170,6 +170,10 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   assert.match(html, /data-oth-open/); assert.match(html, /data-oth-read/);
   assert.match(html, /Q4 sheet &lt;ready&gt;/, "escaped");
   assert.match(C.stripHtml(others.slice(0, 1), null), /\+1 other chat</);
+  // An emergency folded behind the card is marked, so it is not mistaken for an ordinary chat.
+  const urgentHtml = C.stripHtml([{ ...others[0], emergency: true }, others[1]], null);
+  assert.match(urgentHtml, /1 emergency/); assert.match(urgentHtml, /oth-bar urgent/); assert.match(urgentHtml, /Emergency<\/em>/);
+  assert.ok(!/urgent|oth-em/.test(C.stripHtml(others, null)), "no marker without an emergency");
   assert.equal(C.stripHtml([], null), "");
 
   // ── auto-hide: ~8 s, paused while held ──

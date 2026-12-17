@@ -63,16 +63,21 @@ public sealed class ChatStack<T>(Func<T, string?> url, Func<T, bool> emergency, 
     public bool Drop(string? chatUrl) => others.RemoveAll(o => url(o) == chatUrl) > 0;
     public bool RemoveWhere(Func<T, bool> match) => others.RemoveAll(o => match(o)) > 0;
 
-    /// The card closed. When it was acted on and the next waiting chat may open, that chat is returned (and leaves the
-    /// others); otherwise the others go with the card (they stay unread in the Inbox).
+    /// The card closed. An emergency never drops out of sight: a waiting emergency takes the card next, even when the
+    /// card was closed without acting (X). Otherwise, when the card was acted on and the next waiting chat may open,
+    /// that chat is returned (and leaves the others); in every other case the others go with the card (they stay unread
+    /// in the Inbox). Closed without acting, the ordinary chats leave with the card but waiting emergencies stay.
     public T? Closed(Func<T, bool> mayOpen)
     {
         var promote = PromoteNext;
         Card = null; PromoteNext = false;
-        if (promote && others.Count > 0 && mayOpen(others[0]))
+        var i = others.FindIndex(o => emergency(o));
+        if (i < 0 && promote && others.Count > 0) i = 0;
+        if (i >= 0 && mayOpen(others[i]))
         {
-            var next = others[0];
-            others.RemoveAt(0);
+            var next = others[i];
+            others.RemoveAt(i);
+            if (!promote) others.RemoveAll(o => !emergency(o));
             return next;
         }
         others.Clear();

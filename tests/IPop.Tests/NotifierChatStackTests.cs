@@ -122,4 +122,54 @@ public class NotifierChatStackTests
         Assert.True(s.RemoveWhere(c => c.Url == "/chat/r5"));
         Assert.Equal(["r3"], Rooms(s));
     }
+
+    [Fact]
+    public void E1_closed_without_acting_E2_takes_the_card_and_ordinary_chats_leave()
+    {
+        var s = Stack();
+        var e1 = Msg("e1", 1, emergency: true); var e2 = Msg("e2", 2, emergency: true);
+        s.Track(e1);
+        Assert.Equal(ChatIncoming.Fold, s.Incoming(e2, false));
+        s.Incoming(Msg("a", 3), false);                      // an ordinary chat folds too
+        Assert.Equal(["a", "e2"], Rooms(s));
+        var next = s.Closed(_ => true);                      // X on E1: no action, no promote
+        Assert.Equal(e2, next);                              // E2 must not vanish
+        Assert.Empty(s.Others);                              // the ordinary one left with the card
+    }
+
+    [Fact]
+    public void Waiting_emergencies_stay_after_an_unacted_close_until_each_has_been_shown()
+    {
+        var s = Stack();
+        s.Track(Msg("e1", 1, emergency: true));
+        s.Incoming(Msg("e2", 2, emergency: true), false); s.Incoming(Msg("e3", 3, emergency: true), false);
+        Assert.Equal("/chat/e3", s.Closed(_ => true)!.Url);   // newest emergency first
+        Assert.Equal(["e2"], Rooms(s));
+        s.Track(Msg("e3", 3, emergency: true));   // the app opened it
+        Assert.Equal("/chat/e2", s.Closed(_ => true)!.Url);
+        Assert.Empty(s.Others);
+    }
+
+    [Fact]
+    public void Acted_on_promotion_prefers_a_waiting_emergency_over_a_newer_ordinary_chat()
+    {
+        var s = Stack();
+        s.Track(Msg("card", 1));
+        s.Incoming(Msg("e", 2, emergency: true), cardReplying: true);   // folds: the card is being replied to
+        s.Incoming(Msg("a", 5), cardReplying: true);
+        Assert.Equal(["a", "e"], Rooms(s));
+        s.PromoteNext = true;
+        Assert.Equal("/chat/e", s.Closed(_ => true)!.Url);
+        Assert.Equal(["a"], Rooms(s));                                  // acted on: the ordinary one keeps waiting
+    }
+
+    [Fact]
+    public void When_the_waiting_emergency_may_not_open_yet_nothing_lingers()
+    {
+        var s = Stack();
+        s.Track(Msg("e1", 1, emergency: true));
+        s.Incoming(Msg("e2", 2, emergency: true), false);
+        Assert.Null(s.Closed(_ => false));                    // held: it is in the Inbox, not stuck behind no card
+        Assert.Empty(s.Others);
+    }
 }
