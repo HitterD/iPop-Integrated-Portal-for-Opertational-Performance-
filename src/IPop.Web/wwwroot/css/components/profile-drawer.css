@@ -149,6 +149,7 @@
 .contact-av-wrap .presence.on { background: var(--accent); }
 .contact-av-wrap .presence.busy { background: var(--danger); }
 .contact-av-wrap .presence.away { background: #e0a320; }
+.contact-av-wrap .presence.leave { background: var(--surface); box-shadow: inset 0 0 0 2px var(--lv-ring, #d9531f); }
 .contact-av-wrap .presence.off { background: var(--ink-4); }
 
 .contact-name {

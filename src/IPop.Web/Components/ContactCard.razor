@@ -13,7 +13,8 @@
         <!-- Hero -->
         <div class="contact-hero">
             <div class="contact-av-wrap">
-                <PersonAvatar Nik="@Person.Nik" Name="@Person.Name" Size="72" Color="@Person.Color" Class="contact-av" Viewable="true" />
+                @* UserId from Directory rows; Nik only for callers that still build the Employee without one (Chat). *@
+                <PersonAvatar UserId="@Person.UserId" Nik="@(Person.UserId is null ? Person.Nik : null)" Name="@Person.Name" Size="72" Color="@Person.Color" Class="contact-av" Viewable="true" />
                 @if (!string.IsNullOrWhiteSpace(Person.Status))
                 {
                     <span class="presence @Person.Status"></span>
@@ -46,7 +47,7 @@
                         <div class="hero-btn-ic"><i data-lucide="phone"></i></div>
                         <span>Call</span>
                     </button>
-                    <a class="hero-btn" href="@PLinks.Calendar(Person.Nik)" title="View calendar" aria-label="View @Person.Name's calendar">
+                    <a class="hero-btn" href="@(Person.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(Person.Nik))" title="View calendar" aria-label="View @Person.Name's calendar">
                         <div class="hero-btn-ic"><i data-lucide="calendar-search"></i></div>
                         <span>Calendar</span>
                     </a>
@@ -96,7 +97,7 @@
                     @if (!string.IsNullOrWhiteSpace(Person.Manager) && Person.Manager != "—")
                     {
                         <div class="contact-manager-row">
-                            <PersonAvatar Nik="@Person.ManagerNik" Name="@Person.Manager" Size="36" Class="contact-manager-av" />
+                            <PersonAvatar UserId="@Person.ManagerId" Nik="@(Person.ManagerId is null ? Person.ManagerNik : null)" Name="@Person.Manager" Size="36" Class="contact-manager-av" />
                             <div class="contact-manager-info">
                                 <div class="contact-manager-name">@Person.Manager</div>
                                 <div class="contact-manager-sub">Direct Manager</div>
@@ -117,7 +118,7 @@
                 <div class="inset-sec-title">Options</div>
                 <div class="inset-box">
                     @{
-                        var isFav = Favorites.IsFavorite(Person.Nik);
+                        var isFav = Favorites.IsFavorite(Person.Key);
                     }
                     <button type="button" class="inset-action-row" @onclick="ToggleFavorite">
                         <div class="inset-action-left">
@@ -210,9 +211,9 @@
 
     private async Task ToggleFavorite()
     {
-        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Nik))
+        if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
-            await Favorites.ToggleAsync(Person.Nik);
+            await Favorites.ToggleAsync(Person.Key);
             StateHasChanged();
         }
     }

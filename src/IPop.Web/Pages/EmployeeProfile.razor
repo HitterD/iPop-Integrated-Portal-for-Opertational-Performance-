@@ -1,4 +1,4 @@
-@page "/directory/person/{Nik}"
+@page "/directory/person/{PersonKey}"
 @implements IDisposable
 @inject IJSRuntime JS
 @inject AuthState Auth
@@ -13,7 +13,9 @@
 
 @* Kartu Profil Pegawai — halaman penuh untuk satu pegawai: identitas, relasi
    organisasi (atasan/bawahan), dan aksi cepat chat/surat/panggilan. Data memakai
-   endpoint profil yang sama dengan ProfileDrawer (GET /api/chat/users/{nik}). *@
+   endpoint profil yang sama dengan ProfileDrawer (GET /api/chat/users/{key}). Kunci URL = token user id
+   (item 230); token/NIK lama tetap diterima sementara. Chat/Mail/Calls/Calendar masih memakai NIK sampai
+   halaman penerimanya membaca user id. *@
 
 <PageTitle>@(person?.Name ?? "Profile") — IPop</PageTitle>
 
@@ -24,11 +26,11 @@
     @if (person is not null)
     {
         <PersonPhone Person="@PhonePerson" Favorite="isFav" OnFavorite="ToggleFavorite" OnBack='() => Nav.NavigateTo("/directory")'
-            OnChat="OpenChat" OnCall="OpenCall" OnMail="OpenMail" CalendarUrl="@PLinks.Calendar(person.Nik)" MeetingUrl="@CalLinks.NewMeeting(niks: [person.Nik], from: $"Meeting with {person.Name}")">
+            OnChat="OpenChat" OnCall="OpenCall" OnMail="OpenMail" CalendarUrl="@CalendarUrl" MeetingUrl="@CalLinks.NewMeeting(niks: [person.Nik], from: $"Meeting with {person.Name}")">
             <Organization>
-                @if (manager is not null) { <button type="button" @onclick="() => OpenPerson(manager.Nik)">View @IPop.Application.PersonName.Display(manager.Name)</button> }
+                @if (manager is not null) { <button type="button" @onclick="() => OpenPerson(manager)">View @IPop.Application.PersonName.Display(manager.Name)</button> }
                 <h3 class="m-directory-section">Direct reports · @reports.Count</h3>
-                @foreach (var report in reports) { <button type="button" @onclick="() => OpenPerson(report.Nik)">@IPop.Application.PersonName.Display(report.Name)<i data-lucide="chevron-right"></i></button> }
+                @foreach (var report in reports) { <button type="button" @onclick="() => OpenPerson(report)">@IPop.Application.PersonName.Display(report.Name)<i data-lucide="chevron-right"></i></button> }
                 @if (reportsLoading) { <p role="status">Loading…</p> }
             </Organization>
         </PersonPhone>
@@ -68,12 +70,12 @@ else
     {
         @* ---- Hero: identity + actions ---- *@
         <section class="dw-card ep-hero" aria-label="Profile">
-            <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="104" Status="@person.Status" Viewable="true" Class="ep-ava" />
+            <PersonAvatar UserId="@person.UserId" Name="@person.Name" Size="104" Status="@person.Status" Viewable="true" Class="ep-ava" />
             <div class="ep-who">
                 <h2>@person.Name</h2>
                 <div class="ep-org"><i data-lucide="network"></i>@(person.Department ?? "—") · @(person.Site ?? "—")</div>
                 <div class="ep-pills">
-                    <span class="ep-chip ep-presence @person.Status"><span class="d"></span>@StatusLabel(person.Status, person.LastSeenAt)</span>
+                    <span class="ep-chip ep-presence @person.Status"><span class="d"></span>@StatusLabel(person.Status, person.LastSeenAt, person.BackOn)</span>
                     @if (busyUntil is { } bu) { <span class="ep-chip ep-busy"><span class="d"></span>Busy until @Hm(bu)</span> }
                     @if (!string.IsNullOrWhiteSpace(person.Location)) { <span class="ep-chip"><i data-lucide="map-pin"></i>@person.Location</span> }
                     @if (!string.IsNullOrWhiteSpace(person.Extension)) { <span class="ep-chip"><i data-lucide="phone"></i>Ext. @person.Extension</span> }
@@ -83,7 +85,7 @@ else
                 <button type="button" class="ep-act primary m-chat" @onclick="OpenChat"><span class="ic"><i data-lucide="message-circle"></i></span>Message</button>
                 <button type="button" class="ep-act m-mail" @onclick="OpenMail"><span class="ic"><i data-lucide="mail"></i></span>Mail</button>
                 <button type="button" class="ep-act m-call" @onclick="OpenCall"><span class="ic"><i data-lucide="phone"></i></span>Call</button>
-                <a class="ep-act m-calendar" href="@PLinks.Calendar(person.Nik)"><span class="ic"><i data-lucide="calendar-search"></i></span>Calendar</a>
+                <a class="ep-act m-calendar" href="@CalendarUrl"><span class="ic"><i data-lucide="calendar-search"></i></span>Calendar</a>
                 <a class="ep-act m-meeting" href="@MeetingUrl(null)"><span class="ic"><i data-lucide="calendar-plus"></i></span>Invite</a>
                 <button type="button" class="ep-act m-fav @(isFav ? "on" : "")" aria-pressed="@(isFav ? "true" : "false")"
                         title="@(isFav ? "Remove from favorites" : "Add to favorites")" @onclick="ToggleFavorite">
@@ -98,7 +100,7 @@ else
                 <section class="dw-card m-calendar" aria-label="Today">
                     <header class="dw-ch"><span class="ic"><i data-lucide="calendar-clock"></i></span><h3>Today</h3>
                         <span class="ct">@DateTime.Now.ToString("ddd, d MMM") · free/busy only</span>
-                        <a class="more" href="@PLinks.Calendar(person.Nik)">Calendar <i data-lucide="chevron-right"></i></a></header>
+                        <a class="more" href="@CalendarUrl">Calendar <i data-lucide="chevron-right"></i></a></header>
                     @if (dayLoading)
                     {
                         <span class="ep-sk" style="display:block;height:42px;margin-top:40px"></span>
@@ -118,7 +120,7 @@ else
                                 <div class="ep-stat"><span class="k">Next free</span><span class="v free">@Hm(nf.Start) – @Hm(nf.End)</span></div>
                             }
                             <div class="ep-btns">
-                                <a class="ep-pill m-calendar" href="@PLinks.Calendar(person.Nik)"><span class="ic"><i data-lucide="calendar-search"></i></span>Find a time</a>
+                                <a class="ep-pill m-calendar" href="@CalendarUrl"><span class="ic"><i data-lucide="calendar-search"></i></span>Find a time</a>
                                 @if (nextFree is { } nf2)
                                 {
                                     <a class="ep-pill m-meeting" href="@MeetingUrl(nf2.Start)"><span class="ic"><i data-lucide="calendar-plus"></i></span>Invite at @Hm(nf2.Start)</a>
@@ -154,9 +156,9 @@ else
                         <div class="ep-team">
                             @foreach (var mate in mates)
                             {
-                                <a class="li" href="@PLinks.Profile(mate.Nik)">
-                                    <PersonAvatar Nik="@mate.Nik" Name="@mate.Name" Size="34" Status="@mate.Status" Decorative="true" />
-                                    <div class="tx"><b>@mate.Name</b><span>@StatusLabel(mate.Status, mate.LastSeenAt)</span></div>
+                                <a class="li" href="@ProfileUrl(mate.UserId, mate.Nik)">
+                                    <PersonAvatar UserId="@mate.UserId" Name="@mate.Name" Size="34" Status="@mate.Status" Decorative="true" />
+                                    <div class="tx"><b>@mate.Name</b><span>@StatusLabel(mate.Status, mate.LastSeenAt, null)</span></div>
                                 </a>
                             }
                         </div>
@@ -195,15 +197,15 @@ else
                     @if (manager is not null)
                     {
                         <div class="ep-lbl">Reports to</div>
-                        <a class="li" href="@PLinks.Profile(manager.Nik)">
-                            <PersonAvatar Nik="@manager.Nik" Name="@manager.Name" Size="34" Status="@manager.Status" Decorative="true" />
+                        <a class="li" href="@ProfileUrl(manager.UserId, manager.Nik)">
+                            <PersonAvatar UserId="@manager.UserId" Name="@manager.Name" Size="34" Status="@manager.Status" Decorative="true" />
                             <div class="tx"><b>@manager.Name</b><span>Direct manager</span></div>
                             <i data-lucide="chevron-right" class="chev"></i>
                         </a>
                         <span class="ep-spine" aria-hidden="true"></span>
                     }
                     <div class="li ep-self" aria-current="page">
-                        <PersonAvatar Nik="@person.Nik" Name="@person.Name" Size="34" Decorative="true" />
+                        <PersonAvatar UserId="@person.UserId" Name="@person.Name" Size="34" Decorative="true" />
                         <div class="tx"><b>@person.Name</b><span>This profile</span></div>
                     </div>
                     @if (reportsLoading)
@@ -216,8 +218,8 @@ else
                         <div class="ep-lbl">Direct reports · @reports.Count</div>
                         @foreach (var report in reports)
                         {
-                            <a class="li" href="@PLinks.Profile(report.Nik)">
-                                <PersonAvatar Nik="@report.Nik" Name="@report.Name" Size="34" Status="@report.Status" Decorative="true" />
+                            <a class="li" href="@ProfileUrl(report.UserId, report.Nik)">
+                                <PersonAvatar UserId="@report.UserId" Name="@report.Name" Size="34" Status="@report.Status" Decorative="true" />
                                 <div class="tx"><b>@report.Name</b><span>Direct report</span></div>
                                 <i data-lucide="chevron-right" class="chev"></i>
                             </a>
@@ -232,16 +234,18 @@ else
 }
 
 @code {
-    private Employee PhonePerson => new(person!.Name, "", person.Nik, person.Extension ?? "", person.Location ?? "", person.Department ?? "", null, person.Site ?? "", null, manager?.Name ?? person.Manager ?? "", person.Email, person.Status, "#123528", person.PhotoPath, manager?.Nik, LastSeenAt: person.LastSeenAt);
+    private Employee PhonePerson => new(person!.Name, "", person.Nik, person.Extension ?? "", person.Location ?? "", person.Department ?? "", null, person.Site ?? "", null, manager?.Name ?? person.Manager ?? "", person.Email, person.Status, "#123528", person.PhotoPath, manager?.Nik, LastSeenAt: person.LastSeenAt,
+        UserId: person.UserId, ManagerId: manager?.UserId);
     private void PhoneChanged() => _ = InvokeAsync(StateHasChanged);
     [CascadingParameter] public MainLayout Layout { get; set; } = default!;
-    [Parameter] public string Nik { get; set; } = "";
+    /// A PeopleLinks token for a user id; compat: a token/raw NIK from an old tab or bookmark.
+    [Parameter] public string PersonKey { get; set; } = "";
 
     private record PersonRow(string Nik, string Name, string? Position, string? Department, string? DepartmentCode, string? Site,
         string? Manager, string Email, string? Extension, string? Location, string Status, string? PhotoPath,
-        DateTime? LastSeenAt = null);
-    private record ReportRow(string Nik, string Name, string? Position, string Status = "off");
-    private record Mate(string Nik, string Name, string Status, DateTime? LastSeenAt);
+        DateTime? LastSeenAt = null, Guid? UserId = null, string? BackOn = null);
+    private record ReportRow(string Nik, string Name, string? Position, string Status = "off", Guid? UserId = null);
+    private record Mate(string Nik, string Name, string Status, DateTime? LastSeenAt, Guid? UserId = null);
     private record Block(DateTime Start, DateTime End, bool Tentative);
 
     // Office day shown on the Today strip (local time).
@@ -267,7 +271,7 @@ else
     {
         Layout.SetHeader("Directory", "Profile");
         Phone.Changed += PhoneChanged;
-        Auth.PresenceChanged += OnPresenceChanged;
+        Auth.PresenceChangedById += OnPresenceChanged;
     }
 
     private string? loadedNik;
@@ -276,8 +280,8 @@ else
     {
         // The cascading MainLayout re-sends parameters on every shell render; reload only when
         // the person actually changes, or the page blanks and re-fetches on each presence tick.
-        if (Nik == loadedNik) return;
-        loadedNik = Nik;
+        if (PersonKey == loadedNik) return;
+        loadedNik = PersonKey;
         var version = ++loadVersion;
         loading = true;
         person = null;
@@ -291,18 +295,19 @@ else
         nextFree = null;
         try
         {
-            var key = PLinks.Nik(Nik);
+            // #97: /api/chat/users/{key} sends Nik only to admins; WithKey keeps the requested key (normally the user id) in its place.
+            var key = LookupKey(PLinks, PersonKey);
             var d = key is not null ? (await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}"))?.WithKey(key) : null;
             if (d is not null && version == loadVersion)
             {
-                person = new PersonRow(d.Nik, d.Name, d.Position, d.Department, d.DepartmentCode, d.Site, d.Manager, d.Email, d.Extension, d.Location, d.Status, d.PhotoPath, d.LastSeenAt);
+                person = new PersonRow(d.Nik, d.Name, d.Position, d.Department, d.DepartmentCode, d.Site, d.Manager, d.Email, d.Extension, d.Location, d.Status, d.PhotoPath, d.LastSeenAt, d.UserId, d.BackOn);
                 await Favorites.EnsureLoadedAsync();
-                isFav = Favorites.IsFavorite(d.Nik);
-                _ = LoadRelationsAsync(d.Nik, version);
+                isFav = d.UserId is { } favId ? Favorites.IsFavorite(favId) : Favorites.IsFavorite(d.Nik);
+                _ = LoadRelationsAsync(d.UserId?.ToString("D") ?? d.Nik, version);
                 if (!Phone.IsPhone)
                 {
-                    _ = LoadDayAsync(d.Nik, version);
-                    _ = LoadMatesAsync(d.Nik, d.DepartmentCode, version);
+                    _ = LoadDayAsync(d.UserId?.ToString("D") ?? d.Nik, version);
+                    _ = LoadMatesAsync(d.Nik, d.UserId, d.DepartmentCode, version);
                 }
             }
         }
@@ -310,17 +315,17 @@ else
         finally { loading = false; }
     }
 
-    private async Task LoadRelationsAsync(string nik, int version)
+    private async Task LoadRelationsAsync(string key, int version)
     {
         // Relasi organisasi dari endpoint khusus (atasan + bawahan dalam satu respons).
         reportsLoading = true;
         try
         {
-            var rel = await Auth.GetAsync<RelationsDto>($"/api/directory/employees/{Uri.EscapeDataString(nik)}/relations");
+            var rel = await Auth.GetAsync<RelationsDto>($"/api/directory/employees/{Uri.EscapeDataString(key)}/relations");
             if (rel is not null && version == loadVersion)
             {
-                manager = rel.Manager is null ? null : new ReportRow(rel.Manager.Nik, rel.Manager.Name, rel.Manager.Position, rel.Manager.Status ?? "off");
-                reports = rel.Reports.Select(r => new ReportRow(r.Nik, r.Name, r.Position, r.Status ?? "off")).ToList();
+                manager = rel.Manager is null ? null : new ReportRow(rel.Manager.Nik, rel.Manager.Name, rel.Manager.Position, rel.Manager.Status ?? "off", rel.Manager.UserId);
+                reports = rel.Reports.Select(r => new ReportRow(r.Nik, r.Name, r.Position, r.Status ?? "off", r.UserId)).ToList();
             }
         }
         catch { }
@@ -332,6 +337,7 @@ else
     }
 
     /// Today's busy blocks from the shared free/busy endpoint (no titles, same rule as Find a time).
+    /// key = the user id (#99: freebusy accepts ids and echoes the key in Lane.Nik), else the NIK of an old link.
     private async Task LoadDayAsync(string nik, int version)
     {
         dayLoading = true;
@@ -395,30 +401,31 @@ else
     }
 
     /// Colleagues in the same unit (Division, else Department), from the normal directory listing.
-    private async Task LoadMatesAsync(string nik, string? departmentCode, int version)
+    private async Task LoadMatesAsync(string nik, Guid? userId, string? departmentCode, int version)
     {
         if (string.IsNullOrWhiteSpace(departmentCode)) return;
         try
         {
             var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?departmentCode={Uri.EscapeDataString(departmentCode)}&pageSize=1000&sort=name");
             if (page is null || version != loadVersion) return;
-            var self = page.Items.FirstOrDefault(e => string.Equals(e.Nik, nik, StringComparison.OrdinalIgnoreCase));
+            bool IsSelf(DirectoryEmployeeDto e) => userId is { } id ? e.UserId == id : string.Equals(e.Nik, nik, StringComparison.OrdinalIgnoreCase);
+            var self = page.Items.FirstOrDefault(IsSelf);
             var key = self?.UnitKey;
             unitName = self?.UnitName;
             var same = page.Items
-                .Where(e => !string.Equals(e.Nik, nik, StringComparison.OrdinalIgnoreCase))
+                .Where(e => !IsSelf(e))
                 .Where(e => key is null ? e.DepartmentCode == departmentCode : e.UnitKey == key)
                 .OrderBy(e => e.Status switch { "on" => 0, "busy" => 1, "away" => 2, _ => 3 }).ThenBy(e => e.Name)
                 .ToList();
             matesTotal = same.Count;
-            mates = same.Take(MaxMates).Select(e => new Mate(e.Nik, e.Name, e.Status, e.LastSeenAt)).ToList();
+            mates = same.Take(MaxMates).Select(e => new Mate(e.Nik, e.Name, e.Status, e.LastSeenAt, e.UserId)).ToList();
         }
         catch { }
         finally { await InvokeAsync(StateHasChanged); }
     }
 
     private sealed record RelationsDto(RelationPerson? Manager, RelationPerson[] Reports);
-    private sealed record RelationPerson(string Nik, string Name, string? Position, string? Status);
+    private sealed record RelationPerson(string Nik, string Name, string? Position, string? Status, Guid? UserId = null);
     private sealed record FreeBusyBlockDto(DateTime StartAt, DateTime EndAt, bool Tentative);
     private sealed record FreeBusyLaneDto(string Nik, string Name, List<FreeBusyBlockDto> Blocks);
     private sealed record FreeBusyDto(List<FreeBusyLaneDto> Lanes);
@@ -437,11 +444,13 @@ else
     private string MeetingUrl(DateTime? start) => person is null ? "/calendar" :
         CalLinks.NewMeeting(niks: [person.Nik], start: start, minutes: start is null ? null : 30, from: $"Meeting with {person.Name}");
 
-    private void OnPresenceChanged(string nik, string status) => _ = InvokeAsync(() =>
+    /// presenceChangedById (item 230 step B): matched on the user id. The event carries no back-on day,
+    /// so a fresh "leave" keeps the day already loaded and any other status drops it.
+    private void OnPresenceChanged(Guid userId, string status) => _ = InvokeAsync(() =>
     {
-        if (person is not null && string.Equals(person.Nik, nik, StringComparison.OrdinalIgnoreCase))
-            person = person with { Status = status, LastSeenAt = status == "off" ? DateTime.UtcNow : person.LastSeenAt };
-        var i = mates.FindIndex(m => string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase));
+        if (person is not null && person.UserId == userId)
+            person = person with { Status = status, LastSeenAt = status == "off" ? DateTime.UtcNow : person.LastSeenAt, BackOn = status == "leave" ? person.BackOn : null };
+        var i = mates.FindIndex(m => m.UserId == userId);
         if (i >= 0) mates[i] = mates[i] with { Status = status, LastSeenAt = status == "off" ? DateTime.UtcNow : mates[i].LastSeenAt };
         StateHasChanged();
     });
@@ -449,7 +458,7 @@ else
     private async Task ToggleFavorite()
     {
         if (person is null) return;
-        isFav = await Favorites.ToggleAsync(person.Nik);
+        isFav = person.UserId is { } id ? await Favorites.ToggleAsync(id) : await Favorites.ToggleAsync(person.Nik);
         Toasts.Show(isFav ? "Added to favorites" : "Removed from favorites", ToastKind.Success);
     }
 
@@ -465,7 +474,14 @@ else
 
     private void OpenChat() { if (person is not null) Nav.NavigateTo(PLinks.Chat(person.Nik)); }
     private void OpenMail() { if (person is not null) Nav.NavigateTo(PLinks.Mail(person.Nik)); }
-    private void OpenPerson(string nik) => Nav.NavigateTo(PLinks.Profile(nik));
+    private void OpenPerson(ReportRow row) => Nav.NavigateTo(ProfileUrl(row.UserId, row.Nik));
+    private string CalendarUrl => person?.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(person?.Nik ?? "");
+    private string ProfileUrl(Guid? userId, string nik) => userId is { } id ? PLinks.Profile(id) : PLinks.Profile(nik);
+
+    /// The key for /api/chat/users/{key}: the user id behind the token (PeopleLinks.UserId) or, for an old
+    /// tab/bookmark, the NIK it still holds (the endpoint accepts both until step C).
+    internal static string? LookupKey(PeopleLinks links, string? token) =>
+        links.UserId(token) is { } id ? id.ToString("D") : links.Nik(token);
 
     private async Task OpenCall()
     {
@@ -474,15 +490,17 @@ else
         if (room is null) Toasts.Show("Unable to start a call with this colleague.", ToastKind.Error);
     }
 
-    private static string StatusLabel(string status, DateTime? lastSeen) => status switch
+    /// Same wording as Employee.StatusLabel, plus the back-on day when the server sent one (#206).
+    internal static string StatusLabel(string status, DateTime? lastSeen, string? backOn) => status switch
     {
         "on" => "Online",
         "busy" => "Busy",
         "away" => "Away",
+        "leave" => IPop.Web.Models.LeaveLabel.Text(backOn),
         _ => IPop.Web.Models.LastSeen.OfflineLabel(lastSeen)
     };
 
     protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
 
-    public void Dispose() { Phone.Changed -= PhoneChanged; Auth.PresenceChanged -= OnPresenceChanged; }
+    public void Dispose() { Phone.Changed -= PhoneChanged; Auth.PresenceChangedById -= OnPresenceChanged; }
 }

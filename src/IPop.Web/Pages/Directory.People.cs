@@ -1,0 +1,362 @@
+using IPop.Web.Layout;
+using IPop.Web.Models;
+using IPop.Web.Services;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
+
+namespace IPop.Web.Pages;
+
+/// Directory: page state, loading, filters, export, presence and the phone back button.
+public partial class Directory
+{
+    [CascadingParameter] public MainLayout Layout { get; set; } = default!;
+    private const int PageSize = 120;
+    private bool loading = true;
+    private string? loadError;
+    private int page = 1, total;
+    private Employee? selected;
+    private List<Employee> people = [];
+    private bool isGridView;
+    private bool favOnly;
+    private string selectedSort = "name-asc";
+    private bool sortOpen;
+    private static readonly string[] SortOptions = ["name-asc", "name-desc", "status-asc"];
+    private static string SortLabel(string key) => key switch
+    {
+        "name-desc" => "Name Z–A",
+        "status-asc" => "Online first",
+        _ => "Name A–Z",
+    };
+    private async Task PickSort(string key)
+    {
+        sortOpen = false;
+        if (selectedSort == key) return;
+        selectedSort = key;
+        await OnSortChanged();
+    }
+    private int allPeopleCount => (dirStructure?.Sites.Sum(s => s.MemberCount) ?? 0) + (dirStructure?.NoDivisionCount ?? 0);
+
+    private async Task OnSortChanged() => await Reload(1, replace: true);
+
+    private void OpenMailWith(string nik) => Nav.NavigateTo(PLinks.Mail(nik));
+
+    private DirectoryConnectionState ConnectionState => Auth.ConnectionState;
+    private int TotalPages => total == 0 ? 1 : (int)Math.Ceiling(total / (double)PageSize);
+
+    // Master-detail tree state
+    private DirectoryStructureNodeDto? dirStructure;
+    private bool structureLoading = true;
+    // Tree selection: a Plant (site), a Division/sub-division (department subtree) or a
+    // Department (division) — each filters the list through its own employees query param.
+    private sealed record TreeSelection(string Kind, string Code, string Name, string SiteCode);
+    private TreeSelection? selection;
+    private bool treeOpen;
+    private string? notice;
+    private bool noticeIsError;
+
+    // People search is independent from the local organization-name search.
+    private string? searchQ;
+
+    /// Header tab counts come from the server, not the loaded page: the list is paged, so
+    /// counting `people` reported 0 online whenever nobody on the current page was online.
+    /// Falls back to the loaded page until the structure call lands.
+    private DirectoryPresenceCountsDto PresenceCounts => dirStructure?.PresenceCounts ?? new DirectoryPresenceCountsDto(
+        total,
+        people.Count(p => p.Status == "on"),
+        people.Count(p => p.Status == "busy"),
+        people.Count(p => p.Status == "away"),
+        people.Count(p => p.Status == "off"));
+
+    protected override void OnInitialized()
+    {
+        // ipop-25: make the shell search's placeholder explicit here too, so the
+        // default in SetHeader stays a fallback rather than Directory-specific copy.
+        Layout.SetHeader("Directory", "People");
+        Phone.Changed += PhoneChanged;
+        Layout.SearchChanged += OnSearchChanged;
+        Auth.PresenceChangedById += OnPresenceChanged;
+        Auth.DirectoryChanged += OnDirectoryChanged;
+        Auth.MeChanged += OnAccountChanged;
+        Auth.ConnectionStateChanged += OnConnectionStateChanged;
+        Favorites.Changed += OnFavoritesChanged;
+    }
+
+    // #38: wrap the part of a name that matches the people search in <mark>.
+    private RenderFragment Highlight(string text) => builder =>
+    {
+        var q = searchQ;
+        var at = string.IsNullOrWhiteSpace(q) || q.Length < 2 ? -1 : text.IndexOf(q, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) { builder.AddContent(0, text); return; }
+        builder.AddContent(1, text[..at]);
+        builder.OpenElement(2, "mark");
+        builder.AddAttribute(3, "class", "dir-hl");
+        builder.AddContent(4, text.Substring(at, q!.Length));
+        builder.CloseElement();
+        builder.AddContent(5, text[(at + q.Length)..]);
+    };
+
+    // ---- CSV export (current search/filter results) ----
+    private bool exporting;
+
+    private async Task ExportCsv()
+    {
+        if (exporting) return;
+        exporting = true;
+        try
+        {
+            // Server-side export: the same filters (division + query + presence) apply to the WHOLE result
+            // set, not the one page on screen. Fetched with the Bearer (window.open carries no auth header).
+            var url = $"/api/directory/employees/export.csv?{QueryParameters}";
+            var res = await Auth.SendAsync(HttpMethod.Get, url);
+            if (!res.IsSuccessStatusCode)
+            {
+                notice = $"Export failed ({(int)res.StatusCode}).";
+                noticeIsError = true;
+                return;
+            }
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
+            await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"directory-{stamp}.csv");
+            notice = $"Downloaded CSV for the current scope ({total:N0} matching people).";
+            noticeIsError = false;
+        }
+        catch (Exception ex)
+        {
+            notice = $"Export failed: {ex.Message}";
+            noticeIsError = true;
+        }
+        finally
+        {
+            exporting = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Phone: the people list comes from its own (cached) feed, so start it right away instead of
+        // after the structure + desktop page round-trips. Revisits paint the cached list at once.
+        if (Phone.IsPhone && !phoneLoaded && !phoneLoading) _ = InvokeAsync(LoadPhonePeople);
+        // Structure (tree, counts) is cached the same way, so the subtitle and tabs paint at once too.
+        if (Cache.Peek<DirectoryStructureNodeDto>(StructureCacheKey) is { } cachedStructure)
+        {
+            dirStructure = cachedStructure; navigation.Load(cachedStructure); SyncSelection();
+        }
+        await LoadStructure();
+        await RestoreNavigation();
+        _ = LoadFavoritesAsync();
+        await Reload(1, replace: true);
+        await SelectFromQuery();
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    // Old ⌘K links (/directory?nik=…, a NIK or a user id) — filter to that person by name and select them.
+    private async Task SelectFromQuery()
+    {
+        var key = System.Web.HttpUtility.ParseQueryString(Nav.ToAbsoluteUri(Nav.Uri).Query)["nik"];
+        if (string.IsNullOrWhiteSpace(key)) return;
+        // Legacy link: search by the person's name, never put the key in the search box.
+        DirectoryEmployeeDto? d = null;
+        try { d = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}"); } catch { }
+        if (d is null) return;
+        searchQ = d.Name;
+        await Reload(1, replace: true);
+        selected = people.FirstOrDefault(p => d.UserId is { } id ? p.UserId == id : string.Equals(p.Nik, d.Nik, StringComparison.OrdinalIgnoreCase)) ?? selected;
+        StateHasChanged();
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+        => _ = InvokeAsync(SelectFromQuery);
+
+    private const string StructureCacheKey = "directory-structure";
+    private async Task LoadStructure()
+    {
+        structureLoading = dirStructure is null;
+        var fresh = await Auth.GetAsync<DirectoryStructureNodeDto>("/api/directory/structure");
+        structureLoading = false;
+        if (fresh is not null) { dirStructure = fresh; Cache.Put(StructureCacheKey, fresh); }
+        if (dirStructure is not null) { navigation.Load(dirStructure); SyncSelection(); }
+        if (dirStructure is not null) Layout.SetSubtitle($"{allPeopleCount:N0} people · {PresenceCounts.Online:N0} online");
+        StateHasChanged();
+    }
+
+    private string SelectionParam => selection switch
+    {
+        { Kind: "site" } s => $"siteCode={Uri.EscapeDataString(s.SiteCode)}",
+        { Kind: "dept" } s => $"siteCode={Uri.EscapeDataString(s.SiteCode)}&departmentCode={Uri.EscapeDataString(s.Code)}",
+        { } s => $"siteCode={Uri.EscapeDataString(s.SiteCode)}&divisionCode={Uri.EscapeDataString(s.Code)}",
+        null => "divisionCode=",
+    };
+    private async Task ClearDivisionFilter()
+    {
+        navigation.SelectedKey = null; selection = null;
+        await CloseTree(); await SaveNavigation(); await Reload(1, replace: true);
+    }
+
+    // ipop-35: void handler + InvokeAsync so an exception inside the await surfaces via
+    // the module notice instead of vanishing as an async-void unhandled error.
+    private void OnSearchChanged() => _ = InvokeAsync(async () =>
+    {
+        try
+        {
+            searchQ = string.IsNullOrWhiteSpace(Layout.SearchQuery) ? null : Layout.SearchQuery.Trim();
+            await Reload(1, replace: true);
+        }
+        catch (Exception ex)
+        {
+            noticeIsError = true;
+            notice = $"Search failed: {ex.Message}";
+            StateHasChanged();
+        }
+    });
+
+    private void DismissNotice() => notice = null;
+
+    // Presence filter, passed to the employees endpoint (presence=on|busy|away|off).
+    private string presenceFilter = "";
+
+    private static string PresenceFilterLabel(string status) => status switch
+    {
+        "on" => "Online",
+        "busy" => "Busy",
+        "away" => "Away",
+        "off" => "Offline",
+        _ => "All"
+    };
+
+    private async Task SetPresenceFilter(string status)
+    {
+        if (presenceFilter == status) return;
+        presenceFilter = status;
+        await Reload(1, replace: true);
+    }
+
+    private void OpenChatWith(string nik) => Nav.NavigateTo(PLinks.Chat(nik));
+
+    private async Task StartCallWith(string nik)
+    {
+        if (string.IsNullOrWhiteSpace(nik)) return;
+        var room = await CallSvc.CreateAsync(nik);
+        if (room is not null) Nav.NavigateTo("/calls");
+    }
+
+    private async Task Reload(int requestedPage, bool replace)
+    {
+        var generation = ++requestGeneration;
+        var account = Auth.Me?.Nik;
+        var query = QueryParameters;
+        loading = true;
+        var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={requestedPage}&pageSize={PageSize}&{query}");
+        if (disposed || generation != requestGeneration || account != Auth.Me?.Nik || query != QueryParameters) return;
+        loading = false;
+        if (result is null) { loadError = "Could not load the directory."; return; }
+        total = result.Total; page = result.Page;
+        var mapped = result.Items.Select(Map).ToList();
+        if (replace) people = mapped; else people = people.Concat(mapped).DistinctBy(p => p.Key).ToList();
+        selected = selected is null ? null : people.FirstOrDefault(p => p.Key == selected.Key);
+        loadError = null;
+        StateHasChanged();
+    }
+
+    private Task LoadMore() => Reload(page + 1, replace: false);
+    private void OnDirectoryChanged() => _ = InvokeAsync(async () =>
+    {
+        await LoadStructure();
+        await Reload(1, replace: true);
+        if (phoneLoaded) await LoadPhonePeople();
+    });
+
+    /// presenceChangedById (item 230 step B): rows are matched on the user id, never the NIK.
+    private void OnPresenceChanged(Guid userId, string status) => _ = InvokeAsync(() =>
+    {
+        var phoneIndex = phonePeople.FindIndex(p => p.UserId == userId);
+        if (phoneIndex >= 0) { phonePeople[phoneIndex] = phonePeople[phoneIndex] with { Status = status }; if (selected?.UserId == userId) selected = phonePeople[phoneIndex]; StateHasChanged(); }
+        var index = people.FindIndex(p => p.UserId == userId);
+        if (index >= 0)
+        {
+            var updated = people[index] with { Status = status, LastSeenAt = status == "off" ? DateTime.UtcNow : people[index].LastSeenAt };
+            people[index] = updated;
+            if (selected?.UserId == userId) selected = updated;
+            StateHasChanged();
+        }
+        SchedulePresenceRefresh();
+    });
+
+    // The tab counts and "N online" subtitle come from /api/directory/structure, and a
+    // presence-filtered list gains/loses people as statuses change — re-read both, debounced
+    // so a burst of logins is one round-trip. Quiet: no skeleton, loaded list kept otherwise.
+    private CancellationTokenSource? _presenceRefresh;
+
+    private void SchedulePresenceRefresh()
+    {
+        _presenceRefresh?.Cancel();
+        var cts = _presenceRefresh = new CancellationTokenSource();
+        _ = InvokeAsync(async () =>
+        {
+            // Every open Directory hears every sign-in at once; spread the re-reads out.
+            try { await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(2000, 6000)), cts.Token); } catch (OperationCanceledException) { return; }
+            // Presence moves only the tab counters: fetch those, not the whole org tree.
+            var counts = await Auth.GetAsync<DirectoryPresenceCountsDto>("/api/directory/presence-counts");
+            if (cts.IsCancellationRequested) return;
+            if (counts is not null && dirStructure is not null)
+            {
+                dirStructure = dirStructure with { PresenceCounts = counts };
+                Layout.SetSubtitle($"{allPeopleCount:N0} people · {PresenceCounts.Online:N0} online");
+            }
+            if (!string.IsNullOrEmpty(presenceFilter) || selectedSort == "status-asc") await Reload(1, replace: true);
+            else StateHasChanged();
+        });
+    }
+
+    private void OnConnectionStateChanged() => _ = InvokeAsync(StateHasChanged);
+    private void OnCardKey(KeyboardEventArgs e, Employee p) { if (e.Key is "Enter" or " ") selected = p; }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await JS.InvokeVoidAsync("ipop.icons");
+        await SyncMobileDetailAsync();
+        if (!Phone.IsPhone) await SyncDepartmentSheet();
+        if (Phone.IsPhone && !phoneLoaded && !phoneLoading) await LoadPhonePeople();
+    }
+
+    // ── Phone layout (<= 767px): the profile sheet is a full-screen detail; phone Back closes it.
+    //    `selected` is set from many click handlers, so history is synced after render. ──
+    private DotNetObjectReference<Directory>? _selfRef;
+    private bool _mobileDetailPushed;
+
+    private async Task SyncMobileDetailAsync()
+    {
+        try
+        {
+            if (selected is not null && !_mobileDetailPushed)
+            {
+                _selfRef ??= DotNetObjectReference.Create(this);
+                _mobileDetailPushed = await JS.InvokeAsync<bool>("ipop.mobile.pushDetail", _selfRef, nameof(MobileBack));
+            }
+            else if (selected is null && _mobileDetailPushed)
+            {
+                _mobileDetailPushed = false;
+                await JS.InvokeVoidAsync("ipop.mobile.popDetail");
+            }
+        }
+        catch (JSException) { }
+    }
+
+    [JSInvokable]
+    public Task MobileBack() => InvokeAsync(() =>
+    {
+        _mobileDetailPushed = false; // the browser already popped the entry
+        selected = null;
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Phone.Changed -= PhoneChanged; phoneGeneration++; disposed = true; requestGeneration++; favoriteGeneration++;
+        _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail").AsTask().ContinueWith(_ => { });
+        _selfRef?.Dispose();
+        Nav.LocationChanged -= OnLocationChanged; Layout.SearchChanged -= OnSearchChanged; Auth.PresenceChangedById -= OnPresenceChanged;
+        _presenceRefresh?.Cancel(); Auth.DirectoryChanged -= OnDirectoryChanged; Auth.MeChanged -= OnAccountChanged; _ = CleanupSheet();
+        Auth.ConnectionStateChanged -= OnConnectionStateChanged; Favorites.Changed -= OnFavoritesChanged;
+    }
+}

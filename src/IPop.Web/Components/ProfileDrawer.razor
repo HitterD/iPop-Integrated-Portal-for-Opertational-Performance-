@@ -12,7 +12,7 @@
         </div>
         @if (Person is not null)
         {
-            <div class="profile-sheet-body" @key="Person.Nik">
+            <div class="profile-sheet-body" @key="Person.Key">
                 <ContactCard Person="Person" OnClose="Close" />
             </div>
         }

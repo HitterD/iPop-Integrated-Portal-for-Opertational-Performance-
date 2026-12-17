@@ -19,8 +19,14 @@ public record Employee(
     string? Section = null,
     DateTime? LastSeenAt = null,
     string? UnitKey = null,
-    string? UnitName = null)
+    string? UnitName = null,
+    Guid? UserId = null,
+    Guid? ManagerId = null)
 {
+    /// The person key for favorites, selection and avatars (item 230): the user id ("D" format) when known,
+    /// else the NIK for callers that still build an Employee without one (Chat's contact card).
+    public string Key => UserId is { } id ? AvatarPhotos.Key(id) : Nik;
+
     /// "Department › Section" for the Directory list; "—" when neither is known.
     public string Placement => string.IsNullOrEmpty(Section) ? Department : $"{Department} › {Section}";
     public bool HasExtension => !string.IsNullOrWhiteSpace(Extension) && Extension != "—";
