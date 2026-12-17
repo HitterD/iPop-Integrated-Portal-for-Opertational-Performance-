@@ -17,14 +17,16 @@ const MANIFEST = path.join(__dirname, 'asset-versions.json');
 const TEXT = /\.(js|css|json|svg|html)$/i;
 
 function current() {
-  const html = fs.readFileSync(path.join(WWW, 'index.html'), 'utf8');
+  // index.html plus the static public pages (about.html, privacy.html) that link css/public-pages.css?v=.
+  const html = ['index.html', 'about.html', 'privacy.html'].map(f => fs.readFileSync(path.join(WWW, f), 'utf8')).join('\n');
   const out = {};
   for (const m of html.matchAll(/(?:href|src)="((?!https?:|\/\/)[^"?]+)\?v=([^"]+)"/g)) {
-    const file = path.join(WWW, m[1]);
+    const rel = m[1].replace(/^\//, '');   // the public pages use absolute /css/... urls
+    const file = path.join(WWW, rel);
     if (!fs.existsSync(file)) continue;
     let bytes = fs.readFileSync(file);
-    if (TEXT.test(m[1])) bytes = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
-    out[m[1]] = [m[2], crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16)];
+    if (TEXT.test(rel)) bytes = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'));
+    out[rel] = [m[2], crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16)];
   }
   for (const [rel, v] of dynamicImports()) {
     const file = path.join(WWW, rel);

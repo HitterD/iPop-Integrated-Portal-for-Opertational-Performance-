@@ -61,3 +61,7 @@
   .auth-brand .corp > *, .auth-brand .app, .auth-wrap .auth-card h2, .auth-wrap .auth-card .sub,
   .auth-wrap .auth-card form, .auth-wrap .auth-card .note, .auth-wrap .slides, .auth-welcome * { animation:none; }
 }
+/* Small "Privacy" link under the card: /privacy is a static public page (Google OAuth verification). */
+.auth-wrap .auth-card .auth-legal { margin:16px 0 0; text-align:center; font-size:12px; }
+.auth-wrap .auth-card .auth-legal a { color:var(--ink-3); text-decoration:none; }
+.auth-wrap .auth-card .auth-legal a:hover { color:var(--accent-ink); text-decoration:underline; }

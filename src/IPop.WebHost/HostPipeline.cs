@@ -78,6 +78,8 @@ public static class HostPipeline
             return Results.File(Path.GetFullPath(apk), "application/vnd.android.package-archive", "ipop.apk", enableRangeProcessing: true);
         });
 
+        PublicPages.Map(app);   // /about + /privacy: static HTML for Google's OAuth verification, no sign-in
+
         AndroidDownload.Map(app);   // /download/android/ipop-<code>.apk (signed-manifest self-update)
 
         // Company root CA (SJA-ROOT-CA, public certificate only). Domain PCs trust it through GPO, but
