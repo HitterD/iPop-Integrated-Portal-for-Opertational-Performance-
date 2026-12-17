@@ -1,0 +1,196 @@
+@implements IDisposable
+@using IPop.Application.Search
+@using IPop.Web.Components.Chat
+@using static IPop.Web.Components.CommandPalette
+@inject AuthState Auth
+@inject PeopleLinks PLinks
+@inject IServiceProvider Services
+@inject IJSRuntime JS
+
+@* Ctrl+K: the right-hand preview of the active row (item 205 B/C). People come from the hit itself (the server already
+   dropped NIK and position for a non-admin); Mail is read through its own endpoint (GET /api/mail/{id}, read-only, same
+   access rules as the inbox) for the active row only, 120 ms after it settles, and cancelled when the row changes.
+   Everything else shows what the hit carries. *@
+@if (Hit is { } h)
+{
+    @if (h.Module == SearchModules.Directory && h.Person is { } p)
+    {
+        <aside class="gs-pv gs-pv-p" aria-label="Preview">
+            <div class="gs-pv-who">
+                @SearchAvatar.Render(h.Initials, h.AvatarColor, p.PhotoId, 52, p.Presence)
+                <div>
+                    <h3 class="gs-pv-t">@SearchHighlight.Mark(h.Title, Query)</h3>
+                    @if (Unit(p) is { Length: > 0 } unit) { <div class="gs-pv-meta">@unit</div> }
+                    @if (StatusText(h.Status) is { } st) { <div class="cp-free @(h.Status == "free" ? "free" : "busy") gs-st">@st</div> }
+                </div>
+            </div>
+            <dl class="gs-dl">
+                @if (!string.IsNullOrEmpty(p.Email)) { <dt>Email</dt><dd title="@p.Email">@p.Email</dd> }
+                @if (!string.IsNullOrEmpty(p.Department)) { <dt>Department</dt><dd>@p.Department</dd> }
+                @if (!string.IsNullOrEmpty(p.Division)) { <dt>Division</dt><dd>@p.Division</dd> }
+            </dl>
+            @if (p.Position is not null || p.Nik is not null)
+            {
+                <div class="gs-adm" role="group" aria-label="Admin only">
+                    <div class="gs-adm-h"><i data-lucide="lock"></i>Admin only</div>
+                    <dl class="gs-dl">
+                        @if (!string.IsNullOrEmpty(p.Position)) { <dt>Position</dt><dd>@p.Position</dd> }
+                        @if (!string.IsNullOrEmpty(p.Nik)) { <dt>NIK</dt><dd class="num">@p.Nik</dd> }
+                    </dl>
+                </div>
+            }
+            @if (h.Nik is { } key)
+            {
+                <div class="gs-pv-acts">
+                    <button type="button" class="gs-btn pri" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Chat(key))"><i data-lucide="message-circle"></i>Chat</button>
+                    <button type="button" class="gs-btn" @onclick="() => CallAsync(key)"><i data-lucide="phone"></i>Call</button>
+                    <button type="button" class="gs-btn" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Calendar(key))"><i data-lucide="calendar-search"></i>Calendar</button>
+                    <button type="button" class="gs-btn" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Invite(key))"><i data-lucide="calendar-plus"></i>Invite</button>
+                </div>
+            }
+        </aside>
+    }
+    else
+    {
+        <aside class="gs-pv" aria-label="Preview">
+            <div class="gs-pv-k"><i data-lucide="@h.Icon"></i>@Kind(h)</div>
+            <h3 class="gs-pv-t">@SearchHighlight.Mark(h.Title, Query)</h3>
+            @if (mail is { } m && mailFor == h.Id)
+            {
+                <div class="gs-pv-from">
+                    @SearchAvatar.Render(AvatarPhotos.Initials(m.SenderName), AvatarPalette.For(m.SenderName), null, 32)
+                    <span><b>@m.SenderName</b><small>@To(m)@(m.SentAt is { } at ? $" · {at.ToLocalTime():ddd, MMM d, HH:mm}" : "")</small></span>
+                </div>
+                <p class="gs-pv-body">@SearchHighlight.Mark(MailText(m), Query)</p>
+                @foreach (var a in m.Attachments.Take(3))
+                {
+                    <div class="gs-pv-att"><i data-lucide="paperclip"></i><span>@a.FileName</span><small>@Size(a.FileSize)</small></div>
+                }
+            }
+            else
+            {
+                @if (!string.IsNullOrEmpty(h.Subtitle) || h.UpdatedAt is not null)
+                {
+                    <div class="gs-pv-meta">@h.Subtitle@(h.UpdatedAt is { } u && h.Module is "notes" or "tasks" or "projects" ? $" · Edited {u.ToLocalTime():MMM d, HH:mm}" : "")</div>
+                }
+                @if (!string.IsNullOrEmpty(h.Snippet)) { <p class="gs-pv-body">@SearchHighlight.Mark(h.Snippet, Query)</p> }
+                @if (loading) { <span class="gs-sk" aria-hidden="true"></span><span class="gs-sk sm" aria-hidden="true"></span> }
+            }
+            <div class="gs-pv-acts"><button type="button" class="gs-btn pri" @onclick="() => OnOpen.InvokeAsync(h)">Open</button></div>
+        </aside>
+    }
+}
+
+@code {
+    [Parameter] public IPop.Web.Components.CommandPalette.SearchHitDto? Hit { get; set; }
+    [Parameter] public string Query { get; set; } = "";
+    [Parameter] public string ModuleLabel { get; set; } = "";
+    [Parameter] public EventCallback<IPop.Web.Components.CommandPalette.SearchHitDto> OnOpen { get; set; }
+    /// Closes the palette and opens a page (Chat, Calendar, Invite).
+    [Parameter] public EventCallback<string> OnGoUrl { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// How long the active row must stay put before its detail is fetched (arrowing through a list fetches nothing).
+    public const int DebounceMs = 120;
+    private string? shownFor, mailFor;
+    private IPop.Application.Mail.MailDetailDto? mail;
+    private bool loading;
+    private CancellationTokenSource? cts;
+
+    private string? shownQuery;
+    /// Re-render only when the active row (or the query) changed or the mail detail landed. The palette re-renders on every
+    /// arrow key; the preview then follows in its own small render right after, so the list (and the People box scrolling the
+    /// active row into view) never waits for it.
+    private bool dirty;
+
+    protected override bool ShouldRender()
+    {
+        if (!dirty) return false;
+        dirty = false;
+        return true;
+    }
+
+    private async Task RenderSoonAsync()
+    {
+        await Task.Yield();
+        dirty = true;
+        StateHasChanged();
+    }
+
+    protected override void OnParametersSet()
+    {
+        var key = Hit is null ? null : $"{Hit.Module}:{Hit.Id}";
+        if (key == shownFor && Query == shownQuery) return;
+        shownQuery = Query;
+        _ = RenderSoonAsync();
+        if (key == shownFor) return;
+        shownFor = key;
+        cts?.Cancel(); cts?.Dispose(); cts = null;
+        loading = false;
+        if (Hit is { Module: SearchModules.Mail } h && Guid.TryParse(h.Id, out var id))
+        {
+            cts = new CancellationTokenSource();
+            loading = mailFor != h.Id;
+            _ = LoadMailAsync(h.Id, id, cts.Token);
+        }
+    }
+
+    private async Task LoadMailAsync(string hitId, Guid id, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(DebounceMs, token);
+            var r = await Auth.GetResultAsync<IPop.Application.Mail.MailDetailDto>($"/api/mail/{id}", token);
+            if (token.IsCancellationRequested) return;
+            if (r.IsOk && r.Value is { } m) { mail = m; mailFor = hitId; }
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception) { }
+        if (token.IsCancellationRequested) return;
+        loading = false;
+        dirty = true;
+        await InvokeAsync(StateHasChanged);
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }   // the mail detail lands after the palette's own render pass
+    }
+
+    private async Task CallAsync(string key)
+    {
+        await OnClose.InvokeAsync();
+        if (Services.GetService(typeof(CallState)) is not CallState calls) return;
+        if (await calls.CreateAsync(key) is null && Services.GetService(typeof(ToastService)) is ToastService toasts)
+            toasts.Show(!string.IsNullOrWhiteSpace(calls.LastError) ? calls.LastError : "Could not start the call.", ToastKind.Error);
+    }
+
+    private string Kind(SearchHitDto h) => mail is { } m && mailFor == h.Id && m.Folder is { Length: > 0 } f
+        ? $"{ModuleLabel} · {char.ToUpperInvariant(f[0])}{f[1..]}" : h.Draft ? $"{ModuleLabel} · Draft" : ModuleLabel;
+    private static string Unit(SearchPerson p) => PeopleSearch.Line(p.Department, p.Division);
+
+    private static string To(IPop.Application.Mail.MailDetailDto m)
+    {
+        var names = m.Recipients.Where(r => r.RecipientType is "to" or "cc").Select(r => r.Name).Take(2).ToList();
+        return names.Count == 0 ? "" : "to " + string.Join(", ", names) + (m.Recipients.Count > names.Count ? " …" : "");
+    }
+
+    /// Plain text of the mail body, cut to what the preview can show.
+    public static string MailText(IPop.Application.Mail.MailDetailDto m)
+    {
+        var text = !string.IsNullOrWhiteSpace(m.BodyText) ? m.BodyText
+            : m.IsHtml ? System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(m.Body, @"<(br|/p|/div|/li)\b[^>]*>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase), "<[^>]+>", ""))
+            : m.Body;
+        text = System.Text.RegularExpressions.Regex.Replace(text ?? "", @"\n{3,}", "\n\n").Trim();
+        return text.Length > 900 ? text[..900] + "…" : text;
+    }
+
+    private static string Size(long bytes) => bytes >= 1 << 20 ? $"{bytes / 1048576.0:0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    public static string? StatusText(string? status)
+    {
+        if (status == "free") return "Free now";
+        if (status?.StartsWith("busy:") == true && DateTime.TryParse(status[5..], null, System.Globalization.DateTimeStyles.RoundtripKind, out var until))
+            return $"In a meeting until {until.ToLocalTime():HH:mm}";
+        return null;
+    }
+
+    public void Dispose() { cts?.Cancel(); cts?.Dispose(); }
+}

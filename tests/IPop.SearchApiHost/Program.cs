@@ -32,6 +32,9 @@ b.Services.AddScoped(_ => new IPopDbContext(options));
 b.Services.AddScoped<ISearchModuleProvider, DirectorySearchProvider>();
 b.Services.AddScoped<ISearchModuleProvider>(_ => new Fake("chat", "Chat", "message-circle", 20, "message-circle", "Direct message", 6));
 b.Services.AddScoped<ISearchModuleProvider>(_ => new Fake("mail", "Mail", "mail", 30, "mail", "ratna@ipop.co.id", 2));
+// Modules with no hits for "ratna": they exist (so Quick actions show New note/event/call/ticket) but get no chip.
+foreach (var (k, l, o) in new[] { ("notes", "Notes", 40), ("calendar", "Calendar", 50), ("calls", "Calls", 60), ("tickets", "Tickets", 70) })
+    b.Services.AddScoped<ISearchModuleProvider>(_ => new Fake(k, l, "search", o, "search", "", 0));
 b.Services.AddScoped<ISearchService, SearchService>();
 // MapDashboardAndSearch also maps /api/dashboard; its service is never called here.
 b.Services.AddSingleton(DispatchProxy.Create<IDashboardService, Unused>());
@@ -79,7 +82,7 @@ static void Seed(IPopDbContext db)
         var (dept, div) = i is 1 or 2 ? ("Finance", "Accounting") : units[i % units.Length];
         var email = i is 1 or 2 ? $"ratna.dewi{i}@ipop.co.id" : $"user{i:00}@ipop.co.id";
         var u = Add($"19-{100 + i:0000}", names[i], email, dept, div);
-        if (i == 0) partner = u;
+        if (i == 0) { partner = u; u.Position = "Asst. Manager 1"; }   // admin-only fact (never in an ordinary user's payload)
     }
     Add("19-0999", "Indah Permatasari", "ratna.indah@ipop.co.id", "HR", "Recruitment");   // matches by email only: 30 people in all
     var admin = Add("ADM-1", "Site Admin", "admin@ipop.co.id", "ICT");
@@ -93,6 +96,26 @@ static void Seed(IPopDbContext db)
     db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = room.Id, UserId = me.Id, Role = "member", JoinedAt = DateTime.UtcNow });
     db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = room.Id, UserId = partner!.Id, Role = "member", JoinedAt = DateTime.UtcNow });
     db.SaveChanges();
+
+    // "Frequently contacted" (global search v2): two colleagues whose names do not match "ratna" (the People totals above stay 30/29),
+    // one chatted with this week, one called twice; Ratna Wulandari's DM (no messages) fills the list.
+    var budi = Add("19-0500", "Budi Santoso", "budi@ipop.co.id", "ICT", "IT Infrastructure");
+    var eka = Add("19-0501", "Eka Prasetyo", "eka@ipop.co.id", "Finance", "Tax");
+    db.SaveChanges();
+    var dm2 = new ChatRoom { Id = Guid.NewGuid(), Type = "dm", IsActive = true, CreatedAt = DateTime.UtcNow, LastMessageAt = DateTime.UtcNow };
+    db.ChatRooms.Add(dm2);
+    db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = dm2.Id, UserId = me.Id, Role = "member", JoinedAt = DateTime.UtcNow });
+    db.ChatRoomMembers.Add(new ChatRoomMember { Id = Guid.NewGuid(), RoomId = dm2.Id, UserId = budi.Id, Role = "member", JoinedAt = DateTime.UtcNow });
+    for (var i = 0; i < 4; i++)
+        db.ChatMessages.Add(new ChatMessage { Id = Guid.NewGuid(), RoomId = dm2.Id, SenderId = i % 2 == 0 ? me.Id : budi.Id, Type = "text", Content = "hi", IdempotencyKey = Guid.NewGuid(), CreatedAt = DateTime.UtcNow.AddHours(-i) });
+    for (var i = 0; i < 2; i++)
+    {
+        var call = new CallRoom { Id = Guid.NewGuid(), CreatorId = me.Id, Kind = "user", Status = "ended", StartedAt = DateTime.UtcNow.AddDays(-i - 1), EndedAt = DateTime.UtcNow.AddDays(-i - 1).AddMinutes(3) };
+        db.CallRooms.Add(call);
+        db.CallParticipants.Add(new CallParticipant { Id = Guid.NewGuid(), CallId = call.Id, UserId = eka.Id, Status = "accepted", JoinedAt = call.StartedAt });
+        db.CallHistories.Add(new CallHistory { Id = Guid.NewGuid(), CallId = call.Id, PerformerId = me.Id, Direction = "outgoing", Result = "completed", DurationSeconds = 180, StartedAt = call.StartedAt, EndedAt = call.EndedAt!.Value });
+    }
+    db.SaveChanges();
 }
 
 /// A module that is not under test (Chat, Mail): a fixed handful of hits so "All" shows People above other modules.
@@ -102,7 +125,9 @@ sealed class Fake(string key, string label, string icon, int order, string hitIc
     public Task<bool> CanSearchAsync(Guid userId, CancellationToken ct) => Task.FromResult(true);
     public Task<SearchPage> SearchAsync(SearchQuery q, CancellationToken ct)
     {
-        var all = Enumerable.Range(0, count).Select(i => new SearchHit($"{key}{i}", key, i == 0 ? "Ratna Wulandari" : $"{label} {i}", sub, null, $"/{key}", hitIcon, null, "contains")).ToList();
+        // Mail ids are GUIDs (the preview reads GET /api/mail/{id}, stubbed by the browser test).
+        // "zz…" finds nothing anywhere (the no-results screen).
+        var all = Enumerable.Range(0, q.Lower.StartsWith("zz") ? 0 : count).Select(i => new SearchHit(key == "mail" ? new Guid(i + 1, 0, 0, new byte[8]).ToString() : $"{key}{i}", key, i == 0 ? "Ratna Wulandari" : $"{label} {i}", sub, null, $"/{key}", hitIcon, null, "contains")).ToList();
         return Task.FromResult(SearchPage.Ready(key, all.Skip(q.Skip).Take(q.PageSize).ToList(), all.Count, q.Page, q.PageSize));
     }
 }
