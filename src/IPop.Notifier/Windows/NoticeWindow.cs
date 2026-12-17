@@ -46,8 +46,13 @@ public sealed class NoticeWindow : BridgedWindow
 
     /// Chat cards (BIGIS #162): the card closes itself after this long unless hovered / replied to (0 = never).
     public int AutoHideMs { get; private set; }
-    public void SetAutoHide(int ms) => AutoHideMs = ms;
-    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
+    /// Opened by the person themselves (Notifications panel / Inbox / list), not by an incoming message: it shows the
+    /// last messages of the room whatever their read state and stays until they close it or act on it (never auto-hides,
+    /// never closes because the room was read, is not pushed aside by a newer chat).
+    public bool Manual { get; private set; }
+    public void SetAutoHide(int ms) => AutoHideMs = Manual ? 0 : ms;
+    /// An automatic card the person then opened by hand keeps staying: from now on it is a manual one.
+    public void MakeManual() { Manual = true; AutoHideMs = 0; }    /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
     public bool Replying { get; private set; }
     /// "Open chat" / "Mark as read" on one of the "+N other chats": that conversation is dealt with (url = /chat/{room}).
     public event Action<NoticeWindow, string>? ChatDropped;
@@ -89,6 +94,7 @@ public sealed class NoticeWindow : BridgedWindow
         nik = Api.Session?.Nik,
         more,
         autoHide = AutoHideMs,
+        manual = Manual,
         others,
         pending = Pending is { } p ? new { index = p.Index, total = p.Total } : null,
     });

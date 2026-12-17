@@ -37,7 +37,8 @@ public sealed partial class PopupManager
     /// A chat reaches the card that is already up (ChatStack decides: refresh, fold behind it, or take its place).
     private void ApplyToCard(NoticeWindow card, Notice n)
     {
-        var outcome = chats.Incoming(n, card.Replying);
+        // A card the person opened by hand counts like one being replied to: no other chat takes its place.
+        var outcome = chats.Incoming(n, card.Replying || card.Manual);
         if (outcome != ChatIncoming.Fold) card.SetAutoHide(AutoHideFor(n));
         if (outcome != ChatIncoming.Fold) card.Update(n);
         card.SetOthers(chats.Others);
@@ -99,7 +100,7 @@ public sealed partial class PopupManager
             waiting.Clear();
             foreach (var n in keep) waiting.Enqueue(n);
         }
-        foreach (var w in open.Where(w => !w.IsDisposed && w.Notice.Module == "chat" && Is(w.Notice) && !w.Replying).ToList())
+        foreach (var w in open.Where(w => !w.IsDisposed && w.Notice.Module == "chat" && Is(w.Notice) && !w.Replying && !w.Manual).ToList())
         {
             if (w == chatCard) chats.PromoteNext = true;
             w.Close();

@@ -211,11 +211,26 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
 
     /// Inbox > click a notification: opens as its own window, always (also for held ones and Messages / For your info),
     /// without a sound and without changing what counts as shown or missed.
+    /// Manual open (BIGIS chat fix): the window is flagged <see cref="NoticeWindow.Manual"/>, so it shows the last
+    /// messages of the room (read or not) and stays until the person closes it or acts: the automatic chat rules (only
+    /// unread, auto-hide, closes when read elsewhere, folded into "+N other chats") do not apply to it.
     public void OpenFromInbox(Notice n)
     {
         var s = settings.Effective(DateTime.UtcNow);
         state.Held.Remove(n.Id);
-        Open(Classify(n), s with { Style = "windows" }, minimized: false);
+        n = Classify(n);
+        // That chat is already on screen as an automatic card: the person asked for it, so that card now stays.
+        if (n.Module == "chat" && n.TargetUrl is { } url
+            && open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == url) is { } same)
+        {
+            same.MakeManual();
+            same.Update(n);
+            if (same.WindowState == FormWindowState.Minimized) same.WindowState = FormWindowState.Normal;
+            same.Activate();
+            state.Save();
+            return;
+        }
+        Open(n, s with { Style = "windows" }, minimized: false, manual: true);
         state.Save();
     }
 
@@ -224,7 +239,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         if (!state.Held.Contains(n.Id)) state.Held.Add(n.Id);
     }
 
-    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null, bool chat = false)
+    private NoticeWindow Open(Notice n, NotifierSettings s, bool minimized, (int Index, int Total)? pending = null, bool chat = false, bool manual = false)
     {
         if (open.Count == 0)
         {
@@ -234,6 +249,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         var w = new NoticeWindow(n, s.Style, api, pending, PageContext);
         w.FormClosed += (_, _) => Closed(w);
         w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); ChatCardActed(w, action); };
+        if (manual) w.MakeManual();
         if (chat) TrackChatCard(w);
         w.HeightChanged += _ => Layout();
         w.Activated += (_, _) => Front(w);
