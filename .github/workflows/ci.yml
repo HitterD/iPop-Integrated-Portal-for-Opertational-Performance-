@@ -183,6 +183,9 @@ jobs:
       - name: Mail reading pane follows the picked message (real clicks, two unread messages in one thread, API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/mail-thread-selected.browser.cjs
+      - name: Calendar page does not scroll document on source focus or view switches (API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-page-scroll.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true

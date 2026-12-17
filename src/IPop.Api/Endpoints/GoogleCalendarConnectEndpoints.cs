@@ -99,8 +99,13 @@ public static class GoogleCalendarConnectEndpoints
         var account = await db.ExternalCalendarAccounts.FirstOrDefaultAsync(a => a.UserId == userId && a.Provider == ExternalCalendarProviders.Google
             && a.AccountEmail == email, ct);
         var previous = account is null ? [] : ExternalCalendarSync.Calendars(account);
-        var list = calendars.Select(c => new ExternalCalendarEntry(c.Id, c.Primary ? "Personal" : c.Name,
-            previous.FirstOrDefault(p => p.Id == c.Id)?.Selected ?? (previous.Count == 0 && c.Primary))).ToList();
+        var list = calendars.Select(c =>
+        {
+            var before = previous.FirstOrDefault(p => p.Id == c.Id);
+            var selected = before?.Selected ?? (previous.Count == 0 && c.Primary);
+            return new ExternalCalendarEntry(c.Id, c.Primary ? "Personal" : c.Name, selected, c.Color ?? before?.Color,
+                selected ? before?.Status ?? ExternalCalendarStatus.Pending : null, before?.Error);
+        }).ToList();
         var now = DateTime.UtcNow;
         if (account is null)
         {

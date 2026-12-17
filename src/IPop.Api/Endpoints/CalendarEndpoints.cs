@@ -186,7 +186,7 @@ public static partial class CalendarEndpoints
         var items = await IPop.Infrastructure.Calendar.CalendarFeedService.BuildAsync(db, userId, from, to,
             new IPop.Application.Calendar.CalendarFeedAccess(access.Projects, access.Mail, access.Chat, access.News, access.Tickets, access.Notes), ct);
         return items.Select(i => new CalendarFeedItem(i.Id, i.Source, i.Kind, i.Title, i.StartAt, i.EndAt, i.AllDay,
-            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey, i.ExtKey)).ToList();
+            i.Url, i.Subtitle, i.EventId, i.MeetingId, i.Rsvp, i.CanEdit, i.Location, i.Link, i.Visibility, i.MeetingKind, i.RoomKey, i.ExtKey, i.IsHoliday)).ToList();
     }
 
     // ── Event CRUD ────────────────────────────────────────────────────────────
@@ -595,7 +595,7 @@ public static partial class CalendarEndpoints
     /// Kind = sub-type for icon/colour. Url = where clicking goes (null → open the event drawer).
     public record CalendarFeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null);
+        string? Visibility = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null, bool IsHoliday = false);
     /// Kind (v3 §1): voice | room | inperson, or null = infer from the place (a personal event stays personal).
     public record SaveEventRequest(string? Title, DateTime StartAt, DateTime EndAt, bool AllDay = false, string? Location = null,
         string? Link = null, string? Notes = null, int? ReminderMinutes = null, IReadOnlyList<Guid>? AttendeeIds = null,

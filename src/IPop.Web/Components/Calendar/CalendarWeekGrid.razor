@@ -12,6 +12,7 @@
     var d = Host.display;
     var rows = cols.Select(c => (Col: c, Layout: Host.LayoutDay(c.Day, c))).ToList();
     var empty = !Host.loadingFeed && !Host.loadError && !cols.Any(c => Host.ItemsOn(c.Day, true, c).Any());
+    var holidays = cols.Select(c => c.Split ? [] : Host.HolidaysOn(c.Day, c)).ToList();
     var showNow = cols.Any(c => c.Day == DateTime.Today && !c.Split);
     var now = DateTime.Now;
 }
@@ -38,12 +39,28 @@
             </button>
         }
     </div>
+    @if (holidays.Any(h => h.Count > 0))
+    {
+        <div class="cal-hol-strip" aria-label="Holidays">
+            <div class="cal-gutter">Holiday</div>
+            @foreach (var hs in holidays)
+            {
+                <div class="cal-hol-cell">
+                    @foreach (var h in hs)
+                    {
+                        var hol = h;
+                        <button type="button" class="cal-hol" title="@hol.Title" aria-label="Holiday: @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))"><span>@hol.Title</span></button>
+                    }
+                </div>
+            }
+        </div>
+    }
     <div class="cal-allday">
         <div class="cal-gutter">All-day</div>
         @foreach (var c in cols)
         {
             var dd = c.Day; var col = c;
-            var allDay = Host.AllDayOn(dd, col).ToList();
+            var allDay = Host.AllDayOnNoHolidays(dd, col).ToList();
             <div class="cal-allday-cell @(allDay.Count == 0 && !c.Split && !Host.PersonMode ? "empty" : "")" @ondblclick="Host.Cb(() => Host.OpenCreate(dd, allDay: true))">
                 @foreach (var item in allDay)
                 {

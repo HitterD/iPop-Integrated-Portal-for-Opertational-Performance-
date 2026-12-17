@@ -230,3 +230,33 @@
   .m-cal-picker-day .dot { position: absolute; left: 50%; bottom: 5px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--accent); }
   .m-cal-picker-day.sel .dot { background: #fff; }
 }
+
+/* Settings v2 on a phone: tabs scroll sideways, calendar rows wrap their status, holiday labels shrink into the narrow Month / Week cells */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .cs-tabs { padding: 6px 14px 8px; }
+  .cs-tabs .cal-seg { overflow-x: auto; scrollbar-width: none; }
+  .cs-tabs .cal-seg::-webkit-scrollbar { display: none; }
+  .cs-tabs .cal-seg-item { flex: none; min-height: 36px; padding: 0 12px; }
+  .cs-tabhead { flex-wrap: wrap; }
+  .cs-tabhead > div { flex-basis: 100%; }
+  .cs-tabhead .cs-connect { margin-left: 0; width: 100%; }
+  .cs-tabhead .cs-connect > .cal-btn { width: 100%; justify-content: center; white-space: nowrap; }
+  .cs-connect .cs-ladder { width: min(330px, calc(100vw - 28px)); }
+  .cs-group.acct > .cs-row { flex-wrap: wrap; row-gap: 6px; }
+  .cs-group.acct > .cs-row .cs-t { flex: 1 1 140px; }
+  .st-bad { height: auto; min-height: 22px; padding: 3px 8px; white-space: normal; }
+  .cs-cal { flex-wrap: wrap; row-gap: 4px; }
+  .cs-cal .cs-t { flex-basis: calc(100% - 90px); }
+  .cs-cal .cs-t small { flex-wrap: wrap; white-space: normal; }
+  .cs-cal .retry { min-height: 36px; }
+  .cs-dup .acts, .cs-pick { padding-left: 0; }
+  .cs-dup .acts .cal-btn { height: 40px; }
+  .acct-foot { flex-wrap: wrap; }
+  .acct-foot .acct-acts { margin-left: 0; }
+  .cal-month-head { flex-direction: column; align-items: center; gap: 1px; margin-bottom: 1px; }
+  .cal-month-head .cal-hol { height: 13px; padding: 0 4px; font-size: 9px; width: 100%; justify-content: center; }
+  .cal-month-cell.holiday .cal-month-num { width: 22px; height: 22px; font-size: 12px; margin-bottom: 0; }
+  .cal-hol-strip { grid-template-columns: 40px repeat(var(--cal-days), minmax(0, 1fr)); min-width: calc(40px + var(--cal-days) * 64px); }
+  .cal-hol-cell { padding: 2px; }
+  .cal-hol-cell .cal-hol { font-size: 10px; padding: 0 5px; }
+}

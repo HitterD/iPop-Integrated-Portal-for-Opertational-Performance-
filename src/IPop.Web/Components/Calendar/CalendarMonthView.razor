@@ -10,10 +10,18 @@
     @foreach (var day in Host.MonthCells(Host.anchor))
     {
         var dd = day;
-        var dayItems = Host.ItemsOn(dd, true).ToList();
+        var hols = Host.HolidaysOn(dd);
+        var dayItems = Host.ItemsOnNoHolidays(dd, true).ToList();
         var shown = dayItems.Count > cap ? dayItems.Take(cap).ToList() : dayItems;
-        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
-            <button class="cal-month-num" @onclick="Host.CbAsync(() => Host.PickDayView(dd))" aria-label="Open @dd.ToString("d MMMM")" aria-current="@(dd == DateTime.Today ? "date" : null)">@dd.Day</button>
+        <div class="cal-month-cell @(dd.Month != Host.anchor.Month ? "out" : "") @(dd == DateTime.Today ? "today" : "") @(hols.Count > 0 ? "holiday" : "")" @ondblclick="Host.Cb(() => { if (Host.CanCreate && !Host.PersonMode) Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)); })">
+            <div class="cal-month-head">
+                <button class="cal-month-num" @onclick="Host.CbAsync(() => Host.PickDayView(dd))" aria-label="Open @dd.ToString("d MMMM")" aria-current="@(dd == DateTime.Today ? "date" : null)">@dd.Day</button>
+                @foreach (var h in hols)
+                {
+                    var hol = h;
+                    <button type="button" class="cal-hol" title="@hol.Title" aria-label="Holiday: @hol.Title" @onclick="Host.CbAsync<MouseEventArgs>(e => Host.OpenItemAsync(hol, e))" @onclick:stopPropagation="true" @ondblclick:stopPropagation="true"><span>@hol.Title</span></button>
+                }
+            </div>
             @if (Host.CanCreate && !Host.PersonMode)
             {
                 <button type="button" class="cal-month-add" title="New event" aria-label="New event on @dd.ToString("d MMMM")" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, 18, DateTime.Now)))" @ondblclick:stopPropagation="true"><i data-lucide="plus"></i></button>
@@ -41,7 +49,7 @@
 
 @if (moreDay is { } md)
 {
-    var list = Host.ItemsOn(md, true).ToList();
+    var list = Host.ItemsOnNoHolidays(md, true).ToList();
     <OverlayHook OnClose="CloseMore" />
     <div class="cal-pop-backdrop" @onclick="CloseMore"></div>
     <div class="cal-pop cal-morepop" style="--px:@CalendarPage.Px(moreX);--py:@CalendarPage.Px(moreY)" role="dialog" aria-label="Events on @md.ToString("dddd d MMMM")">

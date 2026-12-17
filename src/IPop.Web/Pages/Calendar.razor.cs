@@ -24,7 +24,8 @@ public partial class Calendar
     // ── Client-side mirrors of the API records (Web does not reference IPop.Api) ──
     public record FeedItem(string Id, string Source, string Kind, string Title, DateTime StartAt, DateTime EndAt, bool AllDay,
         string? Url, string? Subtitle, Guid? EventId, Guid? MeetingId, string? Rsvp, bool CanEdit, string? Location, string? Link,
-        string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null)
+        string? Visibility = null, string? OwnerNik = null, string? MeetingKind = null, string? RoomKey = null, string? ExtKey = null,
+        bool IsHoliday = false)
     {
         /// Timed items are shown in local time; all-day items are calendar dates (stored as UTC midnight).
         public DateTime Start => AllDay ? StartAt.Date : StartAt.ToLocalTime();
