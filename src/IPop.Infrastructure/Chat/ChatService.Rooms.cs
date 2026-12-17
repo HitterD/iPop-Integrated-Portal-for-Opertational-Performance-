@@ -183,6 +183,7 @@ public sealed partial class ChatService
                 m.User.Department != null ? m.User.Department.Name : null
             ))
             .ToListAsync(ct);
+        members = ApplyLeave(members, await ChatLeave.EveryoneAsync(leave, ct));
 
         var onlineCount = members.Count(m => m.PresenceStatus == "on");
 
@@ -301,7 +302,7 @@ public sealed partial class ChatService
         // name, NIK and presence, but Include pulled every User column (PasswordHash, PhotoPath
         // and the rest) for each room. On a slow link that bloated the result enough to blow
         // the Npgsql read timeout and fail the whole list.
-        Dictionary<Guid, (string? Name, string? Nik, DateTime? LastSeen, string? ManualStatus, bool Idle)> otherByRoom = new();
+        Dictionary<Guid, (string? Name, string? Nik, DateTime? LastSeen, string? ManualStatus, bool Idle, Guid UserId)> otherByRoom = new();
         if (roomType == "dm")
         {
             var allOthers = await db.ChatRoomMembers.AsNoTracking()
@@ -309,6 +310,7 @@ public sealed partial class ChatService
                 .Select(m => new
                 {
                     m.RoomId,
+                    m.UserId,
                     Name = m.User!.Name,
                     Nik = m.User.Nik,
                     m.User.PresenceLastSeenAt,
@@ -321,7 +323,7 @@ public sealed partial class ChatService
                 .ToDictionary(
                     g => g.Key,
                     g => (g.First().Name, (string?)g.First().Nik,
-                          (DateTime?)g.First().PresenceLastSeenAt, g.First().PresenceManualStatus, g.First().PresenceIsIdle));
+                          (DateTime?)g.First().PresenceLastSeenAt, g.First().PresenceManualStatus, g.First().PresenceIsIdle, g.First().UserId));
         }
 
         // Batch HasUnreadMention
@@ -343,6 +345,7 @@ public sealed partial class ChatService
             foreach (var rid in mentionCandidates) mentionRoomIds.Add(rid);
         }
 
+        var onLeave = otherByRoom.Count > 0 ? await ChatLeave.EveryoneAsync(leave, ct) : null;
         var roomDtos = new List<RoomListDto>();
         foreach (var item in rooms)
         {
@@ -360,6 +363,7 @@ public sealed partial class ChatService
             string? dmName = null;
             string? dmNik = null;
             string? presenceStatus = null;
+            string? backOn = null;
             if (r.Type == "dm")
             {
                 if (otherByRoom.TryGetValue(r.Id, out var other))
@@ -372,6 +376,7 @@ public sealed partial class ChatService
                         now,
                         other.Idle
                     );
+                    (presenceStatus, backOn) = ChatLeave.Overlay(presenceStatus, other.UserId, onLeave!);
                 }
             }
 
@@ -400,7 +405,8 @@ public sealed partial class ChatService
                 muteExpires,
                 readReceiptsEnabled,
                 r.AvatarColor,
-                r.AvatarUrl));
+                r.AvatarUrl,
+                backOn));
         }
 
         return new PagedResult<RoomListDto>(roomDtos, totalCount, page, pageSize);

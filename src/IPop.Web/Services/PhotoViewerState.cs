@@ -14,13 +14,16 @@ public sealed class PhotoViewerState
     public bool IsOpen => Url is not null;
     public event Action? Changed;
 
-    /// No-op when the person has no photo, so avatars can call it unconditionally.
-    public bool Open(string? nik, string? name)
+    /// No-op when the person has no photo, so avatars can call it unconditionally. The key is the
+    /// user id ("D" format) or, for call-sites not moved yet, the NIK.
+    public bool Open(string? key, string? name)
     {
-        if (IPop.Web.Models.AvatarPhotos.LargeUrl(nik) is not { } url) return false;
+        if (IPop.Web.Models.AvatarPhotos.LargeUrl(key) is not { } url) return false;
         Set(url, name, null, null, false);
         return true;
     }
+
+    public bool Open(Guid? userId, string? name) => Open(userId is { } id ? IPop.Web.Models.AvatarPhotos.Key(id) : null, name);
 
     /// Any image URL (e.g. a group photo). No-op for an empty URL.
     public bool OpenUrl(string? url, string? name, string? actionLabel = null, Func<Task>? action = null)

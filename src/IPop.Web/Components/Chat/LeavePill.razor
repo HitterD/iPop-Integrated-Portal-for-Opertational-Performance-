@@ -1,0 +1,14 @@
+@using IPop.Web.Models
+@* "On leave · back Mon 21 Dec" soft pill (mockup 3C). Draws only for status "leave" (the server decides who sees it).
+   Compact = just "On leave" (the date is on the status line next to it). *@
+@if (LeaveLabel.Is(Status))
+{
+    <span class="leave-pill@(Compact ? " compact" : "")" title="@LeaveLabel.Text(BackOn)"><i data-lucide="tree-palm" aria-hidden="true"></i><span class="leave-pill-txt">@(Compact ? "On leave" : LeaveLabel.Text(BackOn))</span></span>
+}
+
+@code {
+    [Parameter] public string? Status { get; set; }
+    /// "yyyy-MM-dd" from the server, or null.
+    [Parameter] public string? BackOn { get; set; }
+    [Parameter] public bool Compact { get; set; }
+}

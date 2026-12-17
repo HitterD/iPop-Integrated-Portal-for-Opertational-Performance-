@@ -84,6 +84,31 @@ public class RealtimeTests
         Assert.Equal(["90001", "busy"], hub.Sent[2].Args);
     }
 
+    /// Item 230 step B: presence also goes out as presenceChangedById(userId, status) with no NIK; the legacy
+    /// presenceChanged(nik, status) keeps its name and arity for clients not moved yet.
+    [Fact]
+    public async Task Presence_with_a_user_id_sends_the_id_event_and_keeps_the_legacy_one()
+    {
+        var hub = new FakeHub();
+        var id = Guid.NewGuid();
+
+        await new PresenceBroadcaster(Rt(hub)).BroadcastAsync("90001", id, "away");
+
+        Assert.Equal([("all", "presenceChangedById", 2), ("all", "presenceChanged", 2)],
+            hub.Sent.Select(s => (s.Target, s.Method, s.Args.Length)).ToList());
+        Assert.Equal(new object?[] { id, "away" }, hub.Sent[0].Args);
+        Assert.DoesNotContain((object?)"90001", hub.Sent[0].Args);
+        Assert.Equal(["90001", "away"], hub.Sent[1].Args);
+    }
+
+    [Fact]
+    public async Task Presence_without_a_user_id_sends_only_the_legacy_event()
+    {
+        var hub = new FakeHub();
+        await new PresenceBroadcaster(Rt(hub)).BroadcastAsync("90001", (Guid?)null, "off");
+        Assert.Equal(["presenceChanged"], hub.Sent.Select(s => s.Method).ToList());
+    }
+
     /// The iPop Notifier only joins /hubs/notification: the bell refresh must reach it there, other events must not.
     [Fact]
     public async Task NotificationsChanged_IsMirroredToTheNotificationHub()

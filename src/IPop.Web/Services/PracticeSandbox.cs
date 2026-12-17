@@ -36,9 +36,9 @@ public sealed class PracticeSandbox
         _d = null;
     }
 
-    // Built on first use, after the profile is in: the sample needs your NIK to tell your
-    // messages and tasks from theirs.
-    private Data? Sample => Module is null ? null : _d ??= new Data(_auth.Me?.Nik ?? "me", _auth.Me?.Name ?? "You", _role());
+    // Built on first use, after the profile is in: the sample needs your user id (and, for pages still
+    // keyed by NIK, your own NIK) to tell your messages and tasks from theirs.
+    private Data? Sample => Module is null ? null : _d ??= new Data(_auth.Me?.Nik ?? "me", _auth.Me?.Name ?? "You", _role(), _auth.Me?.UserId);
 
     public void Stop() { Module = null; _d = null; }
 
@@ -85,11 +85,11 @@ public sealed class PracticeSandbox
         return Ok(reply ?? new { success = true });
     }
 
-    /// Placing a call is always simulated.
-    public bool InterceptCall(string peerNik)
+    /// Placing a call is always simulated. The peer is a user id or (compat) a NIK.
+    public bool InterceptCall(string peerKey)
     {
         if (!Active) return false;
-        var name = Sample?.PersonName(peerNik) ?? "them";
+        var name = Sample?.PersonName(peerKey) ?? "them";
         _toasts.ShowDetailed($"In real mode this would ring {name}", "Practice mode never places calls.", ToastKind.Info, "phone");
         return true;
     }
@@ -124,10 +124,10 @@ public sealed class PracticeSandbox
         private static DateTime Min(double m) => DateTime.UtcNow.AddMinutes(m);
         private static DateTime Day(int d) => DateTime.UtcNow.Date.AddDays(d);
 
-        public Data(string myNik, string myName, string role)
+        public Data(string myNik, string myName, string role, Guid? myId = null)
         {
             Role = role;
-            Me = new(myNik, myName, G("1", 99), "", "");
+            Me = new(myNik, myName, myId ?? G("1", 99), "", "");
             Rina = new("S-0001", "Rina Putri", G("1", 1), "Procurement Officer", "Procurement");
             Dimas = new("S-0002", "Dimas Saputra", G("1", 2), "Network Engineer", "IT");
             Maya = new("S-0003", "Maya Wulandari", G("1", 3), "HR Generalist", "Human Resources");
@@ -145,7 +145,9 @@ public sealed class PracticeSandbox
             BuildCalendar();
         }
 
-        public string? PersonName(string nik) => new[] { Rina, Dimas, Maya }.FirstOrDefault(p => p.Nik == nik)?.Name;
+        /// A sample person's name by user id or (compat) NIK.
+        public string? PersonName(string key) => new[] { Rina, Dimas, Maya }
+            .FirstOrDefault(p => p.Nik == key || (Guid.TryParse(key, out var id) && p.Id == id))?.Name;
 
         public object? Get(string module, string url) => module switch
         {
@@ -556,6 +558,8 @@ public sealed class PracticeSandbox
                 var items = new[] { H(1, "incoming", "missed", 0, -35, Rina), H(2, "outgoing", "answered", 312, -60 * 4, Dimas), H(3, "incoming", "answered", 95, -60 * 27, Maya), H(4, "outgoing", "declined", 0, -60 * 50, Rina) };
                 return new { items, total = items.Length, page = 1, pageSize = 50 };
             }
+            // Item 230: ?by=id is the user-id list; the plain URL stays the legacy NIK list for unmoved callers.
+            if (M(url, @"/api/directory/favorites\?by=id")) return new[] { Rina.Id.ToString("D"), Dimas.Id.ToString("D") };
             if (M(url, @"/api/directory/favorites")) return new[] { Rina.Nik, Dimas.Nik };
             if (M(url, @"/api/directory/employees"))
             {

@@ -135,11 +135,12 @@ public partial class Chat
         };
     }
 
-    private static string PresenceLabel(string? status, DateTime? lastSeen = null) => status switch
+    private static string PresenceLabel(string? status, DateTime? lastSeen = null, string? backOn = null) => status switch
     {
         "on" => "Online",
         "away" => "Away",
         "busy" => "Busy",
+        "leave" => IPop.Web.Models.LeaveLabel.Text(backOn),
         _ => IPop.Web.Models.LastSeen.OfflineLabel(lastSeen)
     };
 

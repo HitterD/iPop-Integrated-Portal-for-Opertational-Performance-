@@ -20,7 +20,7 @@
                 else
                 {
                     <section class="m-profile-hero">
-                        <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.Nik))">@Initials</span>
+                        <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.UserId))">@Initials</span>
                         <h2>@me.Name</h2><p>@me.Department</p><p>@me.Site</p>
                         <input type="file" accept="image/jpeg,image/png,image/webp" @ref="fileInput" @onchange="PickPhoto" disabled="@busyPhoto" hidden />
                         <div class="m-profile-photo-actions"><button type="button" class="m-profile-link" @onclick="OpenPicker" disabled="@busyPhoto">Change photo</button>
@@ -116,7 +116,7 @@
                     {
                         <section class="acct-hero">
                             <label class="acct-av-wrap @(busyPhoto ? "busy" : "")" title="Change photo">
-                                <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.Nik))">
+                                <span class="acct-av" style="@(preview is not null ? $"background:url('{preview}') center/cover" : AvatarPhotos.Style(me.UserId))">
                                     @if (preview is null) { @Initials }
                                 </span>
                                 <span class="acct-av-edit"><i data-lucide="@(busyPhoto ? "loader-2" : "camera")"></i></span>
@@ -281,7 +281,7 @@
     private bool busyPhoto, busyEmail, busyPw, editingEmail, focusEmail;
     private string currentPw = "", newPw = "", confirmPw = "";
 
-    private bool HasPhoto => AvatarPhotos.Url(me?.Nik) is not null;
+    private bool HasPhoto => AvatarPhotos.Url(me?.UserId) is not null;
     private bool EmailDirty => !string.Equals(email.Trim(), me?.Email, StringComparison.Ordinal);
     private string Initials => me is null ? "" : string.Concat(me.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
         .Select(w => w[0]).Take(2)).ToUpperInvariant();

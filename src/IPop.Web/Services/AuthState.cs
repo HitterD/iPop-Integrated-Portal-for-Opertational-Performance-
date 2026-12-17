@@ -52,7 +52,10 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// Presence-hub link state, for the Directory page's status pill.
     public DirectoryConnectionState ConnectionState { get; private set; } = DirectoryConnectionState.Connecting;
     public event Action? ConnectionStateChanged;
+    /// (nik, status). Compat until step C of item 230: new consumers use PresenceChangedById.
     public event Action<string, string>? PresenceChanged;
+    /// (userId, status) from presenceChangedById: no NIK on the wire.
+    public event Action<Guid, string>? PresenceChangedById;
     public event Action? DirectoryChanged;
     public event Action? AuditChanged;
 
@@ -136,9 +139,20 @@ public class AuthState(HttpClient http, IJSRuntime js)
         MeChanged?.Invoke();
     }
 
-    /// Reloads the NIK → photo map every avatar renders from.
+    /// Reloads the user id → photo map every avatar renders from (item 230 step B: ?by=id, no NIK). The old
+    /// NIK-keyed map is fetched only while some call-site still looks a photo up by NIK (AvatarPhotos.LegacyLoader).
     public async Task LoadPhotosAsync()
-        => IPop.Web.Models.AvatarPhotos.Set(http.BaseAddress!, await GetAsync<Dictionary<string, string>>("/api/photos"));
+    {
+        IPop.Web.Models.AvatarPhotos.LegacyLoader = LoadLegacyPhotosAsync;
+        var ids = await GetAsync<Dictionary<string, string>>("/api/photos?by=id");
+        // Read before Set: Set re-renders, and a NIK lookup during that render already starts the first legacy read.
+        var legacyWanted = IPop.Web.Models.AvatarPhotos.LegacyWanted;
+        IPop.Web.Models.AvatarPhotos.Set(http.BaseAddress!, ids);
+        if (legacyWanted) await LoadLegacyPhotosAsync();
+    }
+
+    private async Task LoadLegacyPhotosAsync()
+        => IPop.Web.Models.AvatarPhotos.SetLegacy(http.BaseAddress!, await GetAsync<Dictionary<string, string>>("/api/photos"));
 
     /// Bearer + one silent-refresh retry on 401 — the public form of PostWithAuth for pages
     /// that PATCH/PUT/POST, so Admin never has to reach past Send itself.
@@ -189,6 +203,11 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             if (Me?.Nik == nik) { MyStatus = status; if (status != "busy") BusyUntil = null; }
             PresenceChanged?.Invoke(nik, status);
+        });
+        _presence.On<Guid, string>(RealtimeEvents.PresenceChangedById, (userId, status) =>
+        {
+            if (Me?.UserId == userId) { MyStatus = status; if (status != "busy") BusyUntil = null; }
+            PresenceChangedById?.Invoke(userId, status);
         });
         _presence.On(RealtimeEvents.DirectoryChanged, () => DirectoryChanged?.Invoke());
         _presence.On(RealtimeEvents.AuditChanged, () => AuditChanged?.Invoke());
@@ -258,7 +277,11 @@ public class AuthState(HttpClient http, IJSRuntime js)
             new { status = busy ? "busy" : (string?)null, duration = busy ? duration : null });
         if (!res.IsSuccessStatusCode) return;
         var body = await res.Content.ReadFromJsonAsync<PresenceDto>();
-        if (body is not null) { MyStatus = body.Status; BusyUntil = body.BusyUntil; PresenceChanged?.Invoke(Me?.Nik ?? "", MyStatus); }
+        if (body is not null)
+        {
+            MyStatus = body.Status; BusyUntil = body.BusyUntil; PresenceChanged?.Invoke(Me?.Nik ?? "", MyStatus);
+            if (Me?.UserId is { } myId) PresenceChangedById?.Invoke(myId, MyStatus);
+        }
     }
 
     private async Task SafeBeatAsync()

@@ -65,7 +65,7 @@
         <div class="sidebar-foot">
             <button type="button" class="me-card" title="Your account" aria-haspopup="menu" aria-expanded="@(meMenuOpen ? "true" : "false")"
                     @onclick="ToggleMeMenu" @onclick:stopPropagation>
-                <span class="avatar" style="@AvatarPhotos.Style(Auth.Me?.Nik)">@Initials<span class="sdot @Auth.MyStatus"></span></span>
+                <span class="avatar" style="@AvatarPhotos.Style(Auth.Me?.UserId)">@Initials<span class="sdot @Auth.MyStatus"></span></span>
                 <span class="who"><span class="n">@UserName</span><span class="r">@UserRole</span></span>
                 <i data-lucide="chevrons-up-down" class="chev"></i>
             </button>
