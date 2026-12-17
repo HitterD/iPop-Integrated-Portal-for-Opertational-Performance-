@@ -78,6 +78,6 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .cal-rail.m-open .cal-rail-title.cal-src-head { display: flex; }
 }
-@media (max-width: 1100px) and (min-width: 768px) {
+@media (max-width: 1100px) {
   .cal-rail { gap: 18px 22px; }
 }

@@ -306,7 +306,7 @@
 .mkp-ktile.cp b { font-size:13px; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mkp-ktile.cp .mkp-ks { font-size:11px; line-height:1.2; }
 .mkp-ktile.cp.on::after { top:8px; right:8px; width:18px; height:18px; background-size:11px; }
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .mkp-ktiles.custom { grid-template-columns:repeat(2, minmax(0, 1fr)); }
   .mkp-ktile.cp { flex-direction:row; align-items:center; gap:10px; padding:8px 10px; min-height:48px; }
   .mkp-ktile.cp .mk-kt { width:32px; height:32px; flex:none; }
