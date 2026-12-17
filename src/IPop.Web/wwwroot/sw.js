@@ -72,7 +72,7 @@ let FW_LIMIT = 400;
 let killed = false;
 
 // /about and /privacy are public static pages (Google OAuth verification): never answered with the SPA shell or offline.html.
-const NEVER = /^\/(api|hubs|livekit|onlyoffice|meet|download|downloads|uploads|\.well-known|connect)(\/|$)|^\/(sw\.js|sw-kill|open\.html)$|^\/(about|privacy)\/?$/i;
+const NEVER = /^\/(api|hubs|livekit|onlyoffice|meet|download|downloads|uploads|\.well-known|connect)(\/|$)|^\/(about|privacy)\/?$|^\/(sw\.js|sw-kill|open\.html)$/i;
 // .NET 10 fingerprints: name.<10 lowercase alphanumerics>.ext (dotnet.m4zqvqaj3u.js, IPop.Core.lqpourngtc.wasm);
 // blazor.webassembly.js / dotnet.js have no fingerprint and stay network-first.
 const FINGERPRINTED = /^\/_framework\/.+\.[a-z0-9]{10}\.(js|wasm|dat|json|pdb)$/;
