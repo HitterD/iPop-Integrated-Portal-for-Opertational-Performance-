@@ -17,7 +17,7 @@
     {
         <aside class="gs-pv gs-pv-p" aria-label="Preview">
             <div class="gs-pv-who">
-                <SearchAvatar Initials="@h.Initials" Color="@h.AvatarColor" PhotoId="@p.PhotoId" Size="52" Status="@p.Presence" />
+                @SearchAvatar.Render(h.Initials, h.AvatarColor, p.PhotoId, 52, p.Presence)
                 <div>
                     <h3 class="gs-pv-t">@SearchHighlight.Mark(h.Title, Query)</h3>
                     @if (Unit(p) is { Length: > 0 } unit) { <div class="gs-pv-meta">@unit</div> }
@@ -58,7 +58,7 @@
             @if (mail is { } m && mailFor == h.Id)
             {
                 <div class="gs-pv-from">
-                    <SearchAvatar Initials="@AvatarPhotos.Initials(m.SenderName)" Color="@AvatarPalette.For(m.SenderName)" Size="32" />
+                    @SearchAvatar.Render(AvatarPhotos.Initials(m.SenderName), AvatarPalette.For(m.SenderName), null, 32)
                     <span><b>@m.SenderName</b><small>@To(m)@(m.SentAt is { } at ? $" · {at.ToLocalTime():ddd, MMM d, HH:mm}" : "")</small></span>
                 </div>
                 <p class="gs-pv-body">@SearchHighlight.Mark(MailText(m), Query)</p>

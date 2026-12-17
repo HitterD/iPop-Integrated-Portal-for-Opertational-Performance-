@@ -491,7 +491,7 @@
                     @onmousemove="() => Hover(idx)" @onclick="() => Go(r)">
                 @if (r.Person is { } person)
                 {
-                    <SearchAvatar Initials="@r.Initials" Color="@r.AvatarColor" PhotoId="@person.PhotoId" Size="32" Status="@person.Presence" />
+                    @SearchAvatar.Render(r.Initials, r.AvatarColor, person.PhotoId, 32, person.Presence)
                 }
                 else if (!string.IsNullOrEmpty(r.AvatarColor) && !string.IsNullOrEmpty(r.Initials))
                 {

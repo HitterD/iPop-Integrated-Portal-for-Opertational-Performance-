@@ -42,7 +42,7 @@
                 {
                     var person = p;
                     <button type="button" role="listitem" title="@($"Chat with {person.Name}")" @onclick="() => OnContact.InvokeAsync(person)">
-                        <SearchAvatar Initials="@person.Initials" Color="@person.AvatarColor" PhotoId="@person.PhotoId" Size="40" Status="@person.Presence" />
+                        @SearchAvatar.Render(person.Initials, person.AvatarColor, person.PhotoId, 40, person.Presence)
                         <span class="gs-ppl-n">@FirstName(person.Name)</span>
                     </button>
                 }
