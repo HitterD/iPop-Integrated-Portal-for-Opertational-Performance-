@@ -6,11 +6,10 @@ using Xunit;
 namespace IPop.Tests;
 
 /// Prod report 2026-12-17: the "Reset your IPop password" email arrived, but "Choose a new password" never let the
-/// person set one. The token itself is fine (PasswordResetTests); these cover the way from the email to the form.
+/// person set one. The token itself is fine (PasswordResetTests); these cover the link. Rendered behaviour of the guard
+/// and the page: PasswordResetGuardTests.
 public class PasswordResetLinkTests
 {
-    private static readonly string Web = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "IPop.Web"));
-
     // A browser that still holds a session (the same PC, a phone that stayed signed in) restored it on the link and
     // the Router guard sent every auth page to /dashboard (or /set-password): the form never showed, and the
     // voluntary change on /settings needs the current password the person has forgotten.
@@ -24,24 +23,6 @@ public class PasswordResetLinkTests
     [InlineData("login", "?token=abc", false)]
     public void Reset_link_is_recognised_whatever_the_sign_in_state(string path, string query, bool expected)
         => Assert.Equal(expected, IPop.Web.App.IsResetLink(path, query));
-
-    [Fact]
-    public void Guard_lets_a_reset_link_through_before_the_signed_in_redirects()
-    {
-        var app = File.ReadAllText(Path.Combine(Web, "App.razor"));
-        var reset = app.IndexOf("IsResetLink(", app.IndexOf("private async Task Guard", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.True(reset > 0, "Guard must check IsResetLink");
-        Assert.True(reset < app.IndexOf("Auth.MustChangePassword", StringComparison.Ordinal));
-        Assert.True(reset < app.IndexOf("Nav.NavigateTo(\"/dashboard\"", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void Successful_reset_drops_the_local_session_too()
-    {
-        // The server revokes every session; the tab must not keep using a refresh token that no longer works.
-        var page = File.ReadAllText(Path.Combine(Web, "Pages", "ResetPassword.razor"));
-        Assert.Contains("Auth.SignOutAsync()", page);
-    }
 
     private static IConfiguration Config(string? publicWeb) => new ConfigurationBuilder().AddInMemoryCollection(
         new Dictionary<string, string?>
