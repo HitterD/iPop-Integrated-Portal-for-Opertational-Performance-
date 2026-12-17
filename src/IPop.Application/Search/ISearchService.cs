@@ -78,7 +78,9 @@ public record SearchHit(
     string? Initials = null,
     /// People only: NIK for the calendar/invite actions, and the free/busy hint.
     string? Nik = null,
-    string? Status = null);
+    string? Status = null,
+    /// People only: another colleague shares this name, department and division, so the row shows the NIK.
+    bool ShowNik = false);
 
 public record SearchPage(
     string Module,

@@ -1,0 +1,68 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* A People list: sticky "People · N" header, the rows the host renders, a "Loading…" line and an invisible
+   end marker that asks the host for the next page (20 at a time) when the reader scrolls near the end.
+   Shared by Ctrl+K, the phone search and the chat sidebar; each host brings its own row markup. *@
+<div class="pp @Class" @ref="root" role="group" aria-label="People">
+    <div class="pp-head"><span>People</span><span class="pp-n">@Total</span></div>
+    @ChildContent
+    @if (Loading) { <div class="pp-loading" role="status"><span class="pp-spin" aria-hidden="true"></span>Loading…</div> }
+    @if (HasMore && !Loading) { <div class="pp-end" @ref="sentinel" aria-hidden="true"></div> }
+</div>
+
+@code {
+    /// Every match on the server, not only the rows loaded so far.
+    [Parameter] public int Total { get; set; }
+    [Parameter] public bool HasMore { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    /// Extra classes: pp-bounded (own scroll box), pp-cp (Ctrl+K), pp-side (chat sidebar), pp-phone.
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnLoadMore { get; set; }
+    /// Bump to scroll the row marked pp-on into view (keyboard arrows in Ctrl+K).
+    [Parameter] public int RevealTick { get; set; }
+
+    private ElementReference root, sentinel;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<PeopleScroll>? self;
+    private bool watching, disposed;
+    private int revealed;
+
+    [JSInvokable] public Task NearEnd() => HasMore && !Loading ? OnLoadMore.InvokeAsync() : Task.CompletedTask;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (disposed) return;
+        try
+        {
+            if (HasMore && !Loading)
+            {
+                // Observing again after every render also re-checks a short page that did not fill the box.
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261217-people");
+                self ??= DotNetObjectReference.Create(this);
+                await module.InvokeVoidAsync("observe", sentinel, self);
+                watching = true;
+            }
+            if (RevealTick != revealed)
+            {
+                revealed = RevealTick;
+                module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/people-scroll.js?v=20261217-people");
+                await module.InvokeVoidAsync("reveal", root);
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }   // prerender / circuit gone
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        self?.Dispose();
+        if (module is null) return;
+        try { if (watching) await module.InvokeVoidAsync("stop", sentinel); await module.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+        catch (Exception) { }
+    }
+}
