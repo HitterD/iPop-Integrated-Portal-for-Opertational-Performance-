@@ -194,10 +194,13 @@
     private bool NameOutsideBubble => JumboCount > 0 || IsImageSticker;
 
     /// First-of-run line: coloured name (12-colour palette, fixed per person by NIK) + OWNER/ADMIN badge.
-    /// Task C adds the one-line "Position · Department" under the name here (.b-title, see c-job-title mockup).
+    /// Under the name, one line "Position · Department" (.b-title, c-job-title mockup). Position only exists for an Admin viewer (the server
+    /// filters it), so a normal user sees the Department alone; nothing at all when both are empty. Not on a big emoji/sticker (no bubble).
     private RenderFragment SenderHead => __builder =>
     {
-        var role = ChatMemberIndex.Find(RoomCtx, Message.SenderNik)?.Role;
+        var member = ChatMemberIndex.Find(RoomCtx, Message.SenderNik);
+        var role = member?.Role;
+        var title = NameOutsideBubble ? null : ChatJobLine.Of(member);
         <div class="b-head@(NameOutsideBubble ? " out" : "")">
             <span class="b-name nm-@AvatarPalette.NameIndex(Message.SenderNik)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
             @if (role is "owner")
@@ -209,6 +212,10 @@
                 <span class="role-badge admin">Admin</span>
             }
         </div>
+        @if (title is not null)
+        {
+            <div class="b-title" title="@title">@title</div>
+        }
     };
 
     /// Where the time + ticks sit inside the bubble (WhatsApp-style):

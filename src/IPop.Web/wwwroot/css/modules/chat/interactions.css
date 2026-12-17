@@ -61,17 +61,6 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* Sender name styling */
-.sender .sender-name {
-  font-weight: var(--font-semibold);
-  color: var(--ink-2);
-  transition: color var(--dur-fast) var(--ease-smooth);
-}
-
-.msg:hover .sender .sender-name {
-  color: var(--accent-ink);
-}
-
 /* Message text wrapper */
 .message-text {
   position: relative;

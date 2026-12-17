@@ -1,0 +1,14 @@
+@* DM header sub-line (c-job-title mockup): presence first, then "Position · Department" ("Online · Asst. Manager 1 · ICT").
+   Position only exists for an Admin viewer (the server filters it); a normal user sees "Online · ICT"; nothing extra when both are empty.
+   Lives inside .header-status-line, so the existing .status-dot / .status-txt rules (one line, ellipsis) apply. *@
+<span class="status-dot @(Status ?? "off")"></span>
+<span class="status-txt" title="@(JobLine is null ? null : Presence + " · " + JobLine)">@Presence@(JobLine is null ? "" : " · " + JobLine)</span>
+
+@code {
+    /// Presence status key ("on", "away", "busy", null/"off").
+    [Parameter] public string? Status { get; set; }
+    /// Already-worded presence ("Online", "Last seen 5 min ago").
+    [Parameter, EditorRequired] public string Presence { get; set; } = "";
+    /// ChatJobLine text, or null for no extra text.
+    [Parameter] public string? JobLine { get; set; }
+}

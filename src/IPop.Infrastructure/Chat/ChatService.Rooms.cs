@@ -12,10 +12,10 @@ public sealed partial class ChatService
     // Room creation and retrieval
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct)
+    public async Task<ChatRoomDto> CreateDirectRoomAsync(Guid creatorId, Guid recipientId, CancellationToken ct, bool includePosition = false)
     {
         // Fast path: reuse existing DM
-        var existing = await FindExistingDmAsync(creatorId, recipientId, ct);
+        var existing = await FindExistingDmAsync(creatorId, recipientId, ct, includePosition);
         if (existing is not null)
         {
             // Starting a chat with someone again brings a DM deleted for me back into my list.
@@ -61,15 +61,15 @@ public sealed partial class ChatService
         {
             // Parallel race: another request created the same DM first — return it
             db.ChangeTracker.Clear();
-            var raced = await FindExistingDmAsync(creatorId, recipientId, ct);
+            var raced = await FindExistingDmAsync(creatorId, recipientId, ct, includePosition);
             if (raced is not null) return raced;
             throw;
         }
 
-        return await GetRoomAsync(room.Id, creatorId, ct) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
+        return await GetRoomAsync(room.Id, creatorId, ct, includePosition) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
     }
 
-    public async Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct)
+    public async Task<ChatRoomDto> CreateGroupRoomAsync(Guid creatorId, CreateGroupRequest req, CancellationToken ct, bool includePosition = false)
     {
         var totalMembers = req.MemberIds.Count + 1; // +1 for creator
         if (totalMembers < 3)
@@ -129,10 +129,10 @@ public sealed partial class ChatService
 
         await db.SaveChangesAsync(ct);
 
-        return await GetRoomAsync(room.Id, creatorId, ct) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
+        return await GetRoomAsync(room.Id, creatorId, ct, includePosition) ?? throw new InvalidOperationException("Room was just created but could not be loaded.");
     }
 
-    public async Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct)
+    public async Task<ChatRoomDto?> FindExistingDmAsync(Guid userId1, Guid userId2, CancellationToken ct, bool includePosition = false)
     {
         var roomId = await db.ChatRoomMembers
             .Where(m => m.UserId == userId1 && m.LeftAt == null && m.Room.Type == "dm")
@@ -147,10 +147,10 @@ public sealed partial class ChatService
         if (roomId == Guid.Empty)
             return null;
 
-        return await GetRoomAsync(roomId, userId1, ct);
+        return await GetRoomAsync(roomId, userId1, ct, includePosition);
     }
 
-    public async Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct)
+    public async Task<ChatRoomDto?> GetRoomAsync(Guid roomId, Guid userId, CancellationToken ct, bool includePosition = false)
     {
         var room = await db.ChatRooms
             .AsNoTracking()
@@ -177,7 +177,10 @@ public sealed partial class ChatService
                 m.User.Name,
                 m.Role,
                 PresenceStatus.ComputeStatus(m.User.PresenceLastSeenAt, m.User.PresenceManualStatus, now, m.User.PresenceIsIdle),
-                m.User.PresenceLastBeatAt ?? m.User.PresenceLastSeenAt
+                m.User.PresenceLastBeatAt ?? m.User.PresenceLastSeenAt,
+                // Position never leaves the server for a non-admin caller; Department is shared (NewChatPerson).
+                includePosition ? ChatJobLine.PickPosition(m.User.Position, m.User.HrisPosition) : null,
+                m.User.Department != null ? m.User.Department.Name : null
             ))
             .ToListAsync(ct);
 

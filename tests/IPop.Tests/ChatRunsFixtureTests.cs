@@ -17,9 +17,12 @@ public class ChatRunsFixtureTests
     [Theory]
     [InlineData("group")]
     [InlineData("dm")]
+    [InlineData("thread")]
+    [InlineData("group-admin")]
+    [InlineData("people")]
     public void Rendered_markup_matches_the_browser_fixture(string roomType)
     {
-        var actual = Render(roomType);
+        var actual = roomType == "people" ? RenderPeople() : Render(roomType == "dm" ? "dm" : "group", withThread: roomType == "thread", admin: roomType == "group-admin");
         var path = Path.Combine(RepoRoot(), "tests", "fixtures", $"chat-runs-{roomType}.html");
         if (Environment.GetEnvironmentVariable("UPDATE_CHAT_RUNS_FIXTURE") == "1")
         {
@@ -40,11 +43,29 @@ public class ChatRunsFixtureTests
     private static DateTime At(int day, int hour, int minute, int second = 0) =>
         new DateTime(2026, 12, day, hour, minute, second, DateTimeKind.Local).ToUniversalTime();
 
-    private static string Render(string roomType)
+    /// Answers GET /api/chat/messages/{id}/thread with two replies (what ThreadPanel loads); every other request is 404.
+    private sealed class ThreadHandler(Func<MessageDto[]> replies) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/thread", StringComparison.Ordinal))
+            {
+                var items = replies();
+                var json = System.Text.Json.JsonSerializer.Serialize(new PagedResult<MessageDto>(items, items.Length, 1, 50),
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"), RequestMessage = request });
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { RequestMessage = request });
+        }
+    }
+
+    private static string Render(string roomType, bool withThread = false, bool admin = false)
     {
         using var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        HttpClient Http() => new() { BaseAddress = new Uri("http://localhost/") };
+        MessageDto[] threadReplies = [];
+        HttpClient Http() => new(new ThreadHandler(() => threadReplies)) { BaseAddress = new Uri("http://localhost/") };
         var auth = new AuthState(Http(), ctx.JSInterop.JSRuntime);
         typeof(AuthState).GetProperty(nameof(AuthState.Me))!.SetValue(auth, System.Text.Json.JsonSerializer.Deserialize<DirectoryEmployeeDto>(
             """{"nik":"U0","name":"Me"}""", new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
@@ -58,9 +79,13 @@ public class ChatRunsFixtureTests
         ctx.Services.AddScoped<IPop.Web.Services.PeopleLinks>();
         ctx.Services.AddScoped<IPop.Web.Services.CalendarLinks>();
 
-        MemberDto M(string nik, string name, string role) => new(new Guid(int.Parse(nik[1..]) + 100, 0, 0, new byte[8]), nik, name, role, "on");
+        // What the server sends: Department to everyone; Position only to an Admin viewer (admin fixture). Dimas has neither, so his runs
+        // carry no line and no empty space. Hendra's Department is long on purpose (one line, ellipsis).
+        MemberDto M(string nik, string name, string role, string? position = null, string? department = null) => new(
+            new Guid(int.Parse(nik[1..]) + 100, 0, 0, new byte[8]), nik, name, role, "on", null, admin ? position : null, department);
         var room = new ChatRoomDto(new Guid(900, 0, 0, new byte[8]), roomType, roomType == "group" ? "Line 2 Daily" : null, null, 4, 2,
-            [M("U0", "Me", "member"), M("U1", "Rina Kartika", "member"), M("U2", "Dimas Prasetyo", "member"), M("U3", "Hendra Wijaya", "owner")], "member", []);
+            [M("U0", "Me", "member", "Operator", "Production"), M("U1", "Rina Kartika", "member", "Supervisor", "Production"), M("U2", "Dimas Prasetyo", "member"),
+             M("U3", "Hendra Wijaya", "owner", "Asst. Manager 1", "ICT")], "member", []);
         typeof(ChatState).GetProperty(nameof(ChatState.ActiveRoom))!.SetValue(chat, room);
 
         var photo = new AttachmentDto(new Guid(801, 0, 0, new byte[8]), "line2.jpg", 2048, "image/jpeg", "/thumb/1.jpg");
@@ -90,10 +115,52 @@ public class ChatRunsFixtureTests
             Msg("U2", "Dimas Prasetyo", At(2, 8, 6), "🎉"),                                                   // 16 jumbo emoji opens a run
             Msg("U2", "Dimas Prasetyo", At(2, 8, 7), "Plain thanks"),                                         // 17 continues
         };
+        // Thread fixture: message 1 has its thread open (ThreadPanel inside the row), two replies from other people.
+        if (withThread)
+            threadReplies =
+            [
+                Msg("U2", "Dimas Prasetyo", At(1, 16, 5), "Seen, checking the belt now. If the spare is not in the store I will ask purchasing to expedite it, so the line is not down over the weekend."),
+                Msg("U3", "Hendra Wijaya", At(1, 16, 7), "Thanks, keep me posted."),
+            ];
         var cut = ctx.Render<ChatMessageList>(p => p
             .Add(c => c.RoomId, room.Id).Add(c => c.Room, room).Add(c => c.Messages, msgs).Add(c => c.CurrentUserNik, "U0")
+            .Add(c => c.ExpandedThreadId, withThread ? msgs[0].Id : null)
             .Add(c => c.FormatDateSep, dt => dt.ToLocalTime().Day == 1 ? "Yesterday" : "Today"));
+        if (withThread) cut.WaitForAssertion(() => Assert.Contains("thread-reply", cut.Markup), TimeSpan.FromSeconds(5));
         return Normalize(cut.Markup);
+    }
+
+    /// DM header sub-line and Group info > Members rows, for a normal user and for an Admin viewer (what the server sends each of them:
+    /// Position only to the Admin). tests/chat-message-runs.browser.cjs wraps each case in the real header / drawer structure.
+    private static string RenderPeople()
+    {
+        using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddScoped<PhotoViewerState>();
+        var html = new System.Text.StringBuilder();
+        MemberDto M(int n, string name, string role, string? status, string? position, string? department, bool admin) => new(
+            new Guid(n + 100, 0, 0, new byte[8]), $"U{n}", name, role, status, null, admin ? position : null, department);
+        foreach (var admin in new[] { false, true })
+        {
+            var who = admin ? "admin" : "user";
+            var members = new[]
+            {
+                M(3, "Hendra Wijaya", "owner", "on", "Asst. Manager 1", "ICT", admin),
+                M(1, "Rina Kartika", "admin", "away", "Supervisor", "Production", admin),
+                M(2, "Dimas Prasetyo", "member", "on", null, null, admin),                                  // nothing to show: no line, no space
+                M(4, "Bayu Pratnaya", "member", "busy", "Senior Supervisor Production Planning & Inventory Control", "PPIC", admin),   // long
+                M(5, "Eka Ratnaningsih", "member", "off", "QC Inspector", null, admin),                    // Position without a Department (admin only)
+            };
+            foreach (var m in members)
+            {
+                var line = ctx.Render<DmStatusLine>(p => p.Add(c => c.Status, m.PresenceStatus).Add(c => c.Presence, m.PresenceStatus switch { "on" => "Online", "away" => "Away", "busy" => "Busy", _ => "Last seen 5 min ago" })
+                    .Add(c => c.JobLine, ChatJobLine.Of(m)));
+                html.Append($"<div data-case=\"dm-{who}-{m.Nik}\">{line.Markup}</div>");
+            }
+            var rows = string.Concat(members.Select(m => ctx.Render<MemberRow>(p => p.Add(c => c.Member, m).Add(c => c.CurrentUserNik, "U1").Add(c => c.CurrentUserRole, "member")).Markup));
+            html.Append($"<div data-case=\"members-{who}\">{rows}</div>");
+        }
+        return Normalize(html.ToString());
     }
 
     /// Removes what is not layout: Blazor event ids, whitespace runs, and the image tile's load state (a failed or pending
@@ -102,7 +169,7 @@ public class ChatRunsFixtureTests
     {
         html = Regex.Replace(html, @"<button type=""button"" class=""media-tile img-tile landscape[^""]*""[\s\S]*?</button>",
             @"<button type=""button"" class=""media-tile img-tile landscape"" data-fixture-image></button>");
-        html = Regex.Replace(html, @" blazor:[a-z:]+(=""[^""]*"")?", "");
+        html = Regex.Replace(html, @" blazor:[A-Za-z:]+(=""[^""]*"")?", "");
         html = Regex.Replace(html, @"\s+", " ");
         return Regex.Replace(html, @">\s+<", "><").Trim();
     }

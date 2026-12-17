@@ -280,7 +280,6 @@
 .chat-area .messages .date-sep { align-self: center; margin: 12px auto 6px; padding: 4px 12px; border-radius: 999px; background: color-mix(in srgb, var(--surface-3, rgba(120,120,128,.12)) 82%, transparent); border: 1px solid color-mix(in srgb, var(--line, rgba(0,0,0,.06)) 70%, transparent); font-size: 11px; font-weight: 600; color: var(--ink-3); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); width: fit-content; }
 .chat-area .messages > .msg.sent > .msg { justify-content: flex-start; }
 .chat-area .msg .msg-avatar { width: 28px; height: 28px; border-radius: 8px; align-self: flex-end; margin-bottom: 0; }
-.chat-area .msg.grouped .msg-avatar { visibility: hidden; }
 .chat-area .msg .sender { padding: 0 12px; margin-bottom: 3px; font-size: 11px; font-weight: 600; }
 .chat-area .msg .bubble { padding: 10px 14px; line-height: 1.4; border-radius: var(--bubble-radius); }
 /* Runs (grp-first/mid/last/single, see ChatFormatters.RunClass): sender-side corners tighten

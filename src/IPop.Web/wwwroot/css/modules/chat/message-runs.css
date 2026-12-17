@@ -17,6 +17,10 @@
   --nm-0: #6cc39b; --nm-1: #b89ae0; --nm-2: #d2b27a; --nm-3: #ec9a85; --nm-4: #93b3da; --nm-5: #a5c870;
   --nm-6: #ee91bb; --nm-7: #62c0d6; --nm-8: #9aa9f2; --nm-9: #f0a15e; --nm-10: #f08a96; --nm-11: #d68fd8;
 }
+/* The line under a name (job title / department, task C) and the same text in the DM header and Group info: --ink-3 is only 2.7:1 on the
+   grey bubble in light, so it gets its own ink, >= 4.5:1 on #E9E9EB, white and the header (checked in tests/chat-message-runs.browser.cjs). */
+:root { --job-ink: #65656a; }
+[data-theme="dark"] { --job-ink: var(--ink-2); }
 .b-name.nm-0 { color: var(--nm-0); } .b-name.nm-1 { color: var(--nm-1); } .b-name.nm-2 { color: var(--nm-2); }
 .b-name.nm-3 { color: var(--nm-3); } .b-name.nm-4 { color: var(--nm-4); } .b-name.nm-5 { color: var(--nm-5); }
 .b-name.nm-6 { color: var(--nm-6); } .b-name.nm-7 { color: var(--nm-7); } .b-name.nm-8 { color: var(--nm-8); }
@@ -28,7 +32,9 @@
 html.theme-xmas .chat-area { --run-bubble-bg: var(--surface); }
 
 /* ---- Photo: left, top-aligned, first bubble only ---- */
-.chat-area .msg.recv .msg-avatar { align-self: flex-start; margin: 0; }
+/* Only the photo of a message row (.messages > .msg > .msg-inner): a thread reply, rendered inside that row by ThreadPanel, keeps
+   its photo at the bottom as before (v6/chat.css: align-self flex-end). */
+.chat-area .messages > .msg.recv > .msg-inner > .msg-avatar { align-self: flex-start; margin: 0; }
 /* The photo column of a later bubble in a group: 28px photo + the row's 8px gap. DMs have no photos, so no column. */
 .chat-area .messages > .msg.recv.in-group.grouped > .msg-inner { padding-left: calc(28px + var(--space-2)); }
 
@@ -39,9 +45,11 @@ html.theme-xmas .chat-area { --run-bubble-bg: var(--surface); }
 .chat-area .msg .b-head { display: flex; align-items: center; min-width: 0; max-width: 100%; margin: -2px 0 2px; }
 .chat-area .msg .b-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 650; line-height: 1.3; }
 .chat-area .msg .b-head .role-badge { flex: none; margin-left: 6px; }
-/* The small line under the name (job title, task C). Kept to one row, ellipsis. */
-.chat-area .msg .b-title { margin: -1px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--ink-3); }
-[data-theme="dark"] .chat-area .msg .b-title { color: var(--ink-2); }
+/* The small line under the name (task C). Kept to one row, ellipsis. */
+.chat-area .msg .b-title { margin: -1px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.3; color: var(--job-ink); }
+/* DM header sub-line ("Online · ICT") and Group info rows ("Online · Asst. Manager 1 · ICT"): one line, ellipsis (the header already clips). */
+.chat-area .conv-header .status-txt { color: var(--job-ink); }
+.chat-area .grp-member .member-row-copy .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--job-ink); }
 /* Big emoji and stickers have no bubble to hold a name: it sits above them on a solid chip so the wallpaper never fights it. */
 .chat-area .msg .b-head.out { align-self: flex-start; width: max-content; margin: 0 0 3px; }
 .chat-area .msg .b-head.out .b-name { padding: 1px 8px; border-radius: 999px; background: var(--surface); }

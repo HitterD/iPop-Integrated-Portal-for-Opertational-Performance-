@@ -6,7 +6,8 @@
     <PersonAvatar Nik="@Member.Nik" Name="@Member.Name" Size="32" Class="avatar member-row-avatar" Decorative="true" />
     <div class="member-row-copy">
         <div class="name">@Member.Name</div>
-        <div class="role">@(IsSelf ? "You" : PresenceLabel(Member.PresenceStatus, Member.LastSeenAt))</div>
+        @* Second line: presence, then "Position · Department" (c-job-title mockup; Position only reaches an Admin viewer). One line, ellipsis. *@
+        <div class="role">@(IsSelf ? "You" : PresenceLabel(Member.PresenceStatus, Member.LastSeenAt))@(JobLine is null ? "" : " · " + JobLine)</div>
     </div>
     @if (Member.Role is "owner" or "admin")
     {
@@ -63,6 +64,7 @@
         await action;
     }
 
+    private string? JobLine => ChatJobLine.Of(Member);
     private bool IsSelf => Member.Nik == CurrentUserNik;
     private bool IsOwner => Member.Role == "owner";
     private bool CanRemove => !IsSelf && !IsOwner && (CurrentUserRole == "owner" || (CurrentUserRole == "admin" && Member.Role == "member"));
