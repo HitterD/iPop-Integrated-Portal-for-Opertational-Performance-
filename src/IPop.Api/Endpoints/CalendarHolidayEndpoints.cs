@@ -14,10 +14,21 @@ public static class CalendarHolidayEndpoints
     public record HolidayDto(Guid Id, DateTime Date, string Title, string Kind);
     public record SaveHolidayRequest(DateTime Date, string? Title, string? Kind, Guid? SiteId = null);
 
+    public const int MinYear = 2000, MaxYear = 2100;
+
+    /// A year the holiday lists accept (2000–2100); anything else gets 422, never a 500 from DateTime.
+    public static bool ValidYear(int? year) => year is null or >= MinYear and <= MaxYear;
+
+    public static int SafeYear(int year) => Math.Clamp(year, MinYear, MaxYear);
+
+    private static IResult BadYear() =>
+        Results.Json(new { code = "invalid_year", message = $"Pick a year from {MinYear} to {MaxYear}." }, statusCode: 422);
+
     public static IEndpointRouteBuilder MapCalendarHolidays(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/calendar/holidays", async (int? year, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
+            if (!ValidYear(year)) return BadYear();
             var nik = http.User.FindFirst("nik")?.Value;
             var site = await db.Users.AsNoTracking().Where(u => u.Nik == nik).Select(u => u.SiteId).FirstOrDefaultAsync(ct);
             return Results.Ok(await ListAsync(db, year ?? DateTime.UtcNow.Year, site, ct));
@@ -25,7 +36,7 @@ public static class CalendarHolidayEndpoints
 
         var admin = app.MapGroup("/api/admin/calendar/holidays").RequireAuthorization("AdminOnly");
         admin.MapGet("/", async (int? year, IPopDbContext db, CancellationToken ct) =>
-            Results.Ok(await CalendarHolidayAdmin.PageAsync(db, year ?? DateTime.UtcNow.Year, ct)));
+            ValidYear(year) ? Results.Ok(await CalendarHolidayAdmin.PageAsync(db, year ?? DateTime.UtcNow.Year, ct)) : BadYear());
         admin.MapPost("/", async (SaveHolidayRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var title = req.Title?.Trim() ?? "";
@@ -33,6 +44,7 @@ public static class CalendarHolidayEndpoints
             if (req.SiteId is { } sid && !await db.Sites.AnyAsync(s => s.Id == sid, ct))
                 return Results.Json(new { code = "invalid_site", message = "That site no longer exists." }, statusCode: 422);
             var date = DateTime.SpecifyKind(req.Date.Date, DateTimeKind.Utc);
+            if (!ValidYear(date.Year)) return BadYear();
             var key = title.ToLower();
             if (await db.CompanyHolidays.AnyAsync(h => h.Date == date && h.Title.ToLower() == key && (h.SiteId == null || h.SiteId == req.SiteId), ct))
                 return Results.Json(new { code = "duplicate", message = "That holiday is already on the calendar." }, statusCode: 409);
@@ -64,6 +76,7 @@ public static class CalendarHolidayEndpoints
         admin.MapPost("/{id:guid}/show", (Guid id, HttpContext http, IPopDbContext db, CancellationToken ct) => SetHiddenAsync(id, false, http, db, ct));
         admin.MapPost("/sync", async (int? year, HttpContext http, HolidaySyncService sync, IPopDbContext db, CancellationToken ct) =>
         {
+            if (!ValidYear(year)) return BadYear();
             var nik = http.User.FindFirst("nik")?.Value;
             var result = await sync.SyncAsync(ct, nik);
             db.AuditLogs.Add(new AuditLog
@@ -101,7 +114,7 @@ public static class CalendarHolidayEndpoints
     /// The holidays of a year that apply to someone of <paramref name="siteId"/> (hidden ones never).
     public static async Task<List<HolidayDto>> ListAsync(IPopDbContext db, int year, Guid? siteId, CancellationToken ct)
     {
-        var from = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var from = new DateTime(SafeYear(year), 1, 1, 0, 0, 0, DateTimeKind.Utc);
         return await HolidayQueries.VisibleTo(db, siteId).Where(h => h.Date >= from && h.Date < from.AddYears(1))
             .OrderBy(h => h.Date).ThenBy(h => h.Title).Select(h => new HolidayDto(h.Id, h.Date, h.Title, h.Kind)).ToListAsync(ct);
     }

@@ -14,6 +14,7 @@ public static class CalendarHolidayAdmin
 
     public static async Task<AdminHolidayPage> PageAsync(IPopDbContext db, int year, CancellationToken ct)
     {
+        year = CalendarHolidayEndpoints.SafeYear(year); // never a DateTime out of range
         var from = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var to = from.AddYears(1);
         var rows = await db.CompanyHolidays.AsNoTracking().Where(h => h.Date >= from && h.Date < to)

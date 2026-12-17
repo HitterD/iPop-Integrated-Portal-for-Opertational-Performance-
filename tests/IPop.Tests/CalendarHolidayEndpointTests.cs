@@ -111,6 +111,30 @@ public class CalendarHolidayEndpointTests
         Assert.Equal(["calendar.holiday.sync", "calendar.holiday.add", "calendar.holiday.hide", "calendar.holiday.show", "calendar.holiday.remove"], actions);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10000)]
+    [InlineData(1999)]
+    [InlineData(2101)]
+    public async Task A_year_out_of_range_is_422_never_500(int year)
+    {
+        using var t = new TestDb();
+        t.AddUser("Y-1");
+        var (app, c) = await StartAsync(t, new Google());
+        await using var _ = app;
+        foreach (var (m, path, admin) in new[] { (HttpMethod.Get, "/api/calendar/holidays", false), (HttpMethod.Get, "/api/admin/calendar/holidays/", true),
+            (HttpMethod.Post, "/api/admin/calendar/holidays/sync", true) })
+        {
+            var r = await c.SendAsync(Req(m, $"{path}?year={year}", "Y-1", admin));
+            Assert.Equal((HttpStatusCode)422, r.StatusCode);
+        }
+        var add = await c.SendAsync(Req(HttpMethod.Post, "/api/admin/calendar/holidays/", "Y-1", true, new { date = new DateTime(1990, 1, 1), title = "Old" }));
+        Assert.Equal((HttpStatusCode)422, add.StatusCode);
+        // The helpers clamp instead of throwing.
+        Assert.Empty(await CalendarHolidayEndpoints.ListAsync(t.Db, year, null, default));
+        Assert.Equal(CalendarHolidayEndpoints.SafeYear(year), (await CalendarHolidayAdmin.PageAsync(t.Db, year, default)).Year);
+    }
+
     [Fact]
     public async Task Everyone_lists_only_visible_days_of_all_sites_and_their_own_site()
     {

@@ -11,9 +11,11 @@ public static class HolidayIcs
     /// An event longer than this is not a holiday (a broken feed); only its first day is kept.
     private const int MaxDays = 14;
 
-    /// True when the text is an iCalendar document at all (an HTML error page or an empty body is not).
+    /// True when the text is a whole iCalendar document: BEGIN:VCALENDAR and END:VCALENDAR (an HTML error page, an empty body or a
+    /// download cut off half way is not).
     public static bool LooksLikeIcs(string? text) =>
-        !string.IsNullOrWhiteSpace(text) && text.Contains("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase);
+        !string.IsNullOrWhiteSpace(text) && text.Contains("BEGIN:VCALENDAR", StringComparison.OrdinalIgnoreCase)
+        && text.Contains("END:VCALENDAR", StringComparison.OrdinalIgnoreCase);
 
     /// "cuti" when the title or description says Cuti Bersama (any case), else "national".
     public static string KindOf(string title, string? description) =>

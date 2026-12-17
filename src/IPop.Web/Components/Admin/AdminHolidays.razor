@@ -51,9 +51,9 @@
 
 <div class="adm-card">
     <div class="adm-card-head">
-        <button type="button" class="cal-icon sm" title="Previous year" aria-label="Previous year" @onclick="() => SetYearAsync(year - 1)"><i data-lucide="chevron-left"></i></button>
+        <button type="button" class="cal-icon sm" title="Previous year" aria-label="Previous year" disabled="@(year <= 2000)" @onclick="() => SetYearAsync(year - 1)"><i data-lucide="chevron-left"></i></button>
         <span class="adm-card-title">@year</span>
-        <button type="button" class="cal-icon sm" title="Next year" aria-label="Next year" @onclick="() => SetYearAsync(year + 1)"><i data-lucide="chevron-right"></i></button>
+        <button type="button" class="cal-icon sm" title="Next year" aria-label="Next year" disabled="@(year >= 2100)" @onclick="() => SetYearAsync(year + 1)"><i data-lucide="chevron-right"></i></button>
         <span class="hol-filter cal-seg sm" role="tablist" aria-label="Show">
             @foreach (var (key, label) in AdminHolidayText.Filters)
             {
@@ -115,7 +115,7 @@
 
     private async Task LoadAsync() => data = await Auth.GetAsync<AdminHolidayPage>($"/api/admin/calendar/holidays/?year={year}");
 
-    private async Task SetYearAsync(int y) { year = y; data = null; showEarlier = false; await LoadAsync(); }
+    private async Task SetYearAsync(int y) { year = Math.Clamp(y, 2000, 2100); data = null; showEarlier = false; await LoadAsync(); }
 
     private void SetFilter(string f) { filter = f; }
 

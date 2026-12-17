@@ -17,7 +17,8 @@ public sealed class ExternalCalendarOptions
     public string? GoogleClientSecret { get; init; }
     public string? GoogleRedirectUri { get; init; }
     public string PublicWebUrl { get; init; } = "";
-    /// Calendar:HolidayIcsUrl (server config only; a test points it at a mock).
+    /// Calendar:HolidayIcsUrl (server config only). Must be an absolute https URL (checked by <see cref="IsHttpsUrl"/> before every sync,
+    /// like CalDav:BaseUrl); tests swap the HttpMessageHandler, not the scheme.
     public string HolidayIcsUrl { get; init; } = DefaultHolidayIcsUrl;
 
     public bool GoogleConfigured => !string.IsNullOrWhiteSpace(GoogleClientId) && !string.IsNullOrWhiteSpace(GoogleClientSecret)
@@ -38,6 +39,10 @@ public sealed class ExternalCalendarOptions
             HolidayIcsUrl = config["Calendar:HolidayIcsUrl"] is { Length: > 0 } h ? h.Trim() : DefaultHolidayIcsUrl,
         };
     }
+
+    /// An absolute https URL without user info.
+    public static bool IsHttpsUrl(string? value) =>
+        Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(u.UserInfo);
 
     /// Only an absolute https URL without user info, path reduced to its origin.
     public static Uri? HttpsBase(string? value) =>
