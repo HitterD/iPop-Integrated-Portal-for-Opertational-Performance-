@@ -24,6 +24,13 @@ for (const [name, set, bgs] of [['light', light, LIGHT_BG], ['dark', dark, DARK_
 }
 // Every slot has its class, so AvatarPalette.NameIndex(0..11) always lands on a colour.
 for (let i = 0; i < 12; i++) assert.ok(css.includes(`.b-name.nm-${i} { color: var(--nm-${i}); }`), `.nm-${i} rule missing`);
+// The line under a name (job title / department), the DM header sub-line and the Group info rows share one ink: >= 4.5:1 for 11px text.
+// Light: its own colour (--ink-3 is 2.7:1 on the grey bubble); dark: --ink-2 (#a9b0b7 in core/tokens.css and shell/v6.css).
+const jobLight = (css.match(/:root\s*\{\s*--job-ink:\s*(#[0-9a-fA-F]{6})/) || [])[1];
+assert.ok(jobLight, '--job-ink missing in :root');
+assert.match(css, /\[data-theme="dark"\]\s*\{\s*--job-ink:\s*var\(--ink-2\)/, 'dark --job-ink must be --ink-2');
+for (const bg of [...LIGHT_BG, '#F5F5F7', '#FFFFFF']) assert.ok(ratio(jobLight, bg) >= 4.5, `light --job-ink ${jobLight} on ${bg}: ${ratio(jobLight, bg).toFixed(2)}:1 < 4.5:1`);
+for (const bg of DARK_BG) assert.ok(ratio('#a9b0b7', bg) >= 4.5, `dark --ink-2 on ${bg}: ${ratio('#a9b0b7', bg).toFixed(2)}:1 < 4.5:1`);
 // The photo rule must stay scoped to a message row's own photo: ThreadPanel renders its reply rows (.msg.recv.thread-reply, with a .msg-avatar)
 // INSIDE the row, and an unscoped `.chat-area .msg.recv .msg-avatar { align-self: flex-start }` moved their photos from bottom to top (review of #74).
 const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -31,4 +38,4 @@ assert.ok(!/\.chat-area \.msg\.recv \.msg-avatar/.test(stripped), 'unscoped .msg
 assert.ok(stripped.includes('.chat-area .messages > .msg.recv > .msg-inner > .msg-avatar { align-self: flex-start;'), 'run photo rule must target only the row photo');
 // Nothing in the file may animate, blur or filter: the message list must scroll at a steady 60 fps.
 assert.ok(!/backdrop-filter|animation|transition|filter\s*:/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'message-runs.css must not use backdrop-filter, animation, transition or filter');
-console.log('ok   chat message-run name colours: 12 per theme, contrast >= 4.5:1');
+console.log('ok   chat message-run name colours and job line: contrast >= 4.5:1 per theme');

@@ -48,7 +48,7 @@
                         <span class="ph-row-lead"><PersonAvatar Nik="@mem.Nik" Name="@mem.Name" Size="40" Status="@(mem.PresenceStatus == "on" ? "on" : null)" Decorative="true" /></span>
                         <span class="ph-row-main">
                             <span class="ph-row-title">@IPop.Application.PersonName.Display(mem.Name)</span>
-                            <span class="ph-row-sub">@Presence(mem)</span>
+                            <span class="ph-row-sub">@Presence(mem)@(IPop.Application.Chat.ChatJobLine.Of(mem) is { } job ? " · " + job : "")</span>
                         </span>
                         @if (mem.Role is "owner" or "admin") { <span class="m-chat-role">Admin</span> }
                     </button>

@@ -18,9 +18,11 @@ public class ChatRunsFixtureTests
     [InlineData("group")]
     [InlineData("dm")]
     [InlineData("thread")]
+    [InlineData("group-admin")]
+    [InlineData("people")]
     public void Rendered_markup_matches_the_browser_fixture(string roomType)
     {
-        var actual = Render(roomType == "dm" ? "dm" : "group", withThread: roomType == "thread");
+        var actual = roomType == "people" ? RenderPeople() : Render(roomType == "dm" ? "dm" : "group", withThread: roomType == "thread", admin: roomType == "group-admin");
         var path = Path.Combine(RepoRoot(), "tests", "fixtures", $"chat-runs-{roomType}.html");
         if (Environment.GetEnvironmentVariable("UPDATE_CHAT_RUNS_FIXTURE") == "1")
         {
@@ -58,7 +60,7 @@ public class ChatRunsFixtureTests
         }
     }
 
-    private static string Render(string roomType, bool withThread = false)
+    private static string Render(string roomType, bool withThread = false, bool admin = false)
     {
         using var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -77,9 +79,13 @@ public class ChatRunsFixtureTests
         ctx.Services.AddScoped<IPop.Web.Services.PeopleLinks>();
         ctx.Services.AddScoped<IPop.Web.Services.CalendarLinks>();
 
-        MemberDto M(string nik, string name, string role) => new(new Guid(int.Parse(nik[1..]) + 100, 0, 0, new byte[8]), nik, name, role, "on");
+        // What the server sends: Department to everyone; Position only to an Admin viewer (admin fixture). Dimas has neither, so his runs
+        // carry no line and no empty space. Hendra's Department is long on purpose (one line, ellipsis).
+        MemberDto M(string nik, string name, string role, string? position = null, string? department = null) => new(
+            new Guid(int.Parse(nik[1..]) + 100, 0, 0, new byte[8]), nik, name, role, "on", null, admin ? position : null, department);
         var room = new ChatRoomDto(new Guid(900, 0, 0, new byte[8]), roomType, roomType == "group" ? "Line 2 Daily" : null, null, 4, 2,
-            [M("U0", "Me", "member"), M("U1", "Rina Kartika", "member"), M("U2", "Dimas Prasetyo", "member"), M("U3", "Hendra Wijaya", "owner")], "member", []);
+            [M("U0", "Me", "member", "Operator", "Production"), M("U1", "Rina Kartika", "member", "Supervisor", "Production"), M("U2", "Dimas Prasetyo", "member"),
+             M("U3", "Hendra Wijaya", "owner", "Asst. Manager 1", "ICT")], "member", []);
         typeof(ChatState).GetProperty(nameof(ChatState.ActiveRoom))!.SetValue(chat, room);
 
         var photo = new AttachmentDto(new Guid(801, 0, 0, new byte[8]), "line2.jpg", 2048, "image/jpeg", "/thumb/1.jpg");
@@ -124,13 +130,46 @@ public class ChatRunsFixtureTests
         return Normalize(cut.Markup);
     }
 
+    /// DM header sub-line and Group info > Members rows, for a normal user and for an Admin viewer (what the server sends each of them:
+    /// Position only to the Admin). tests/chat-message-runs.browser.cjs wraps each case in the real header / drawer structure.
+    private static string RenderPeople()
+    {
+        using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddScoped<PhotoViewerState>();
+        var html = new System.Text.StringBuilder();
+        MemberDto M(int n, string name, string role, string? status, string? position, string? department, bool admin) => new(
+            new Guid(n + 100, 0, 0, new byte[8]), $"U{n}", name, role, status, null, admin ? position : null, department);
+        foreach (var admin in new[] { false, true })
+        {
+            var who = admin ? "admin" : "user";
+            var members = new[]
+            {
+                M(3, "Hendra Wijaya", "owner", "on", "Asst. Manager 1", "ICT", admin),
+                M(1, "Rina Kartika", "admin", "away", "Supervisor", "Production", admin),
+                M(2, "Dimas Prasetyo", "member", "on", null, null, admin),                                  // nothing to show: no line, no space
+                M(4, "Bayu Pratnaya", "member", "busy", "Senior Supervisor Production Planning & Inventory Control", "PPIC", admin),   // long
+                M(5, "Eka Ratnaningsih", "member", "off", "QC Inspector", null, admin),                    // Position without a Department (admin only)
+            };
+            foreach (var m in members)
+            {
+                var line = ctx.Render<DmStatusLine>(p => p.Add(c => c.Status, m.PresenceStatus).Add(c => c.Presence, m.PresenceStatus switch { "on" => "Online", "away" => "Away", "busy" => "Busy", _ => "Last seen 5 min ago" })
+                    .Add(c => c.JobLine, ChatJobLine.Of(m)));
+                html.Append($"<div data-case=\"dm-{who}-{m.Nik}\">{line.Markup}</div>");
+            }
+            var rows = string.Concat(members.Select(m => ctx.Render<MemberRow>(p => p.Add(c => c.Member, m).Add(c => c.CurrentUserNik, "U1").Add(c => c.CurrentUserRole, "member")).Markup));
+            html.Append($"<div data-case=\"members-{who}\">{rows}</div>");
+        }
+        return Normalize(html.ToString());
+    }
+
     /// Removes what is not layout: Blazor event ids, whitespace runs, and the image tile's load state (a failed or pending
     /// thumbnail fetch must not change the fixture), which becomes one fixed tile.
     private static string Normalize(string html)
     {
         html = Regex.Replace(html, @"<button type=""button"" class=""media-tile img-tile landscape[^""]*""[\s\S]*?</button>",
             @"<button type=""button"" class=""media-tile img-tile landscape"" data-fixture-image></button>");
-        html = Regex.Replace(html, @" blazor:[a-z:]+(=""[^""]*"")?", "");
+        html = Regex.Replace(html, @" blazor:[A-Za-z:]+(=""[^""]*"")?", "");
         html = Regex.Replace(html, @"\s+", " ");
         return Regex.Replace(html, @">\s+<", "><").Trim();
     }
