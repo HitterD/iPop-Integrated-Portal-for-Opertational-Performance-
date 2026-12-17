@@ -68,7 +68,7 @@
                 <div role="listitem" class="hb-row @(t.Id == Selected ? "sel" : "")" @key="t.Id" tabindex="0" @onclick="() => Open(t.Id)"
                      @onkeydown='e => { if (e.Key is "Enter" or " ") Open(t.Id); }'>
                     @if (t.Unread) { <span class="hb-udot" title="New replies"></span> }
-                    <PersonAvatar Name="@t.CreatedBy.Name" Photo="@t.CreatedBy.PhotoUrl" Size="36" Decorative="true" />
+                    <PersonAvatar Name="@t.CreatedBy.Name" UserId="@t.CreatedBy.Id" Size="36" Decorative="true" />
                     <div class="hb-min">
                         <div class="hb-r1"><b>@t.CreatedBy.Name</b><span class="hb-ell">@t.CreatedBy.Department</span><span class="hb-t" title="@HubText.Full(t.LastActivityAt)">@HubText.Relative(t.LastActivityAt, DateTime.UtcNow)</span></div>
                         <div class="hb-rt">@t.Title</div>

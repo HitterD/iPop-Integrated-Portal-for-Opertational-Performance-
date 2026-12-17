@@ -26,6 +26,10 @@ public static class HubPeopleEndpoints
         g.MapGet("/people/suggested", (HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
             Run(http, async me => Results.Ok(await svc.SuggestedAsync(me, ct))));
 
+        // Direct chats of mine → the other person's user id (avatars in "Share to Chat" by id, never by NIK).
+        g.MapPost("/people/dm-recipients", (HubRoomIdsRequest req, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
+            Run(http, async me => Results.Ok(await svc.DmRecipientsAsync(me, req.RoomIds ?? [], ct))));
+
         g.MapGet("/departments/{deptId:guid}/people", (Guid deptId, HttpContext http, IHubPeopleService svc, CancellationToken ct) =>
             Run(http, async _ => Results.Ok(await svc.DepartmentPeopleAsync(deptId, ct))));
 

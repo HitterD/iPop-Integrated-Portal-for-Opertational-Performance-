@@ -10,7 +10,7 @@
     @if (invite.Count > 0)
     {
         <div class="hb-pop hb-invprompt" role="alertdialog" aria-label="Invite before posting" @onclick:stopPropagation="true">
-            <PersonAvatar Name="@invite[0].Name" Photo="@invite[0].PhotoUrl" Size="32" Decorative="true" />
+            <PersonAvatar Name="@invite[0].Name" UserId="@invite[0].Id" Size="32" Decorative="true" />
             <div class="hb-grow"><b>Invite @HubText.Names(invite.Select(p => p.Name).ToList()) to this topic?</b>
                 <div class="hb-sub">@(invite.Count == 1 ? $"{HubText.First(invite[0].Name)}{Dept(invite[0])} isn’t in this topic yet, so the mention won’t reach them." : "They aren’t in this topic yet, so the mention won’t reach them.") If you invite them, they can read the whole topic and reply.</div>
                 <div class="hb-row-btns"><button type="button" class="hb-btn sm pri" @onclick="InviteAndPostAsync"><i data-lucide="user-plus" class="s14"></i>Invite and post</button>
@@ -18,7 +18,7 @@
         </div>
     }
     <div class="hb-in">
-        <PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="36" Decorative="true" />
+        <PersonAvatar Name="@(S.Auth.Me?.Name)" UserId="@(S.Auth.Me?.UserId)" Size="36" Decorative="true" />
         <div class="hb-min hb-relb">
             @if (S.ReplyTo is { } rt)
             {
@@ -51,7 +51,7 @@
                             <div class="hb-pop-t">Who must answer?</div><div class="hb-sub hb-pad0">They get a tracked question and reminders after 2 working days.</div>
                             @foreach (var p in t.People.Where(p => p.Id != S.Me))
                             {
-                                <button type="button" class="hb-mi @(askTo == p.Id ? "hot" : "")" @onclick="() => { askTo = p.Id; S.CloseMenus(); }"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="22" Decorative="true" />@p.Name<small>@p.Department</small></button>
+                                <button type="button" class="hb-mi @(askTo == p.Id ? "hot" : "")" @onclick="() => { askTo = p.Id; S.CloseMenus(); }"><PersonAvatar Name="@p.Name" UserId="@p.Id" Size="22" Decorative="true" />@p.Name<small>@p.Department</small></button>
                             }
                             @if (askTo is not null) { <div class="hb-msep"></div><button type="button" class="hb-mi" @onclick="() => { askTo = null; S.CloseMenus(); }"><i data-lucide="x"></i>Nobody</button> }
                         </div>

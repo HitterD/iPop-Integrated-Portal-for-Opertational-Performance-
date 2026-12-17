@@ -22,7 +22,7 @@
             </span>
         </div>
         <div class="hb-db">
-            <div class="hb-nt-grid"><div><PersonAvatar Name="@(S.Auth.Me?.Name)" Nik="@(S.Auth.Me?.Nik)" Size="40" Decorative="true" /></div>
+            <div class="hb-nt-grid"><div><PersonAvatar Name="@(S.Auth.Me?.Name)" UserId="@(S.Auth.Me?.UserId)" Size="40" Decorative="true" /></div>
                 <div class="hb-min hb-relb">
                     @if (preview) { <HubNewTopicPreview Draft="draft" Uploads="uploads" /> }
                     else

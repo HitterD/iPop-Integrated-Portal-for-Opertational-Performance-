@@ -4,7 +4,7 @@
     <div class="hb-isearch sm">
         @foreach (var p in Chosen)
         {
-            <span class="hb-tok" @key="p.Id"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="20" Decorative="true" />@HubText.First(p.Name)
+            <span class="hb-tok" @key="p.Id"><PersonAvatar Name="@p.Name" UserId="@p.Id" Size="20" Decorative="true" />@HubText.First(p.Name)
                 <button type="button" aria-label="Take @p.Name off" @onclick="() => Remove(p)"><i data-lucide="x"></i></button></span>
         }
         <input id="hb-ppq" placeholder="Search people or departments" value="@q" @oninput="SearchAsync" aria-label="Search people or departments" />
@@ -38,7 +38,7 @@
     private RenderFragment Row(HubPersonDto p) => __builder =>
     {
         var on = Chosen.Any(c => c.Id == p.Id);
-        <div class="hb-pr @(on ? "hot" : "")" @key="p.Id" @onclick="() => Flip(p)"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+        <div class="hb-pr @(on ? "hot" : "")" @key="p.Id" @onclick="() => Flip(p)"><PersonAvatar Name="@p.Name" UserId="@p.Id" Size="32" Decorative="true" />
             <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@q" /></div><div class="hb-d">@p.Department</div></div>
             <div class="hb-r"><span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span></div></div>
     };

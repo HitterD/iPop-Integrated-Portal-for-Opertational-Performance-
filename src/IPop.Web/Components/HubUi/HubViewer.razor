@@ -52,14 +52,14 @@
     {
         var kids = S.Topic?.Posts.Where(p => p.ParentId == post.Id && !p.Deleted).ToList() ?? [];
         <aside class="hb-vside">
-            <div class="hb-vhead"><PersonAvatar Name="@(post.Author?.Name)" Photo="@(post.Author?.PhotoUrl)" Size="36" Decorative="true" />
+            <div class="hb-vhead"><PersonAvatar Name="@(post.Author?.Name)" UserId="@(post.Author?.Id)" Size="36" Decorative="true" />
                 <div><b>@(post.Author?.Name)</b><div class="hb-sub">@post.Author?.Department · @HubText.Relative(post.CreatedAt, DateTime.UtcNow)</div></div></div>
             <div class="hb-body"><HubBody Text="@post.Body" /></div>
             @if (post.Reactions is { Count: > 0 } rs) { <div class="hb-reacts">@foreach (var r in rs) {<span class="hb-rc"><span class="e">@r.Emoji</span>@r.Count</span>}</div> }
             <div class="hb-vthread">@HubText.Plural(kids.Count, "reply", "replies") in this thread</div>
             @foreach (var k in kids)
             {
-                <div class="hb-vkid"><PersonAvatar Name="@(k.Author?.Name)" Photo="@(k.Author?.PhotoUrl)" Size="28" Decorative="true" />
+                <div class="hb-vkid"><PersonAvatar Name="@(k.Author?.Name)" UserId="@(k.Author?.Id)" Size="28" Decorative="true" />
                     <div><b>@HubText.First(k.Author?.Name)</b> <span class="hb-muted">· @HubText.Relative(k.CreatedAt, DateTime.UtcNow)</span><div><HubBody Text="@k.Body" /></div></div></div>
             }
         </aside>

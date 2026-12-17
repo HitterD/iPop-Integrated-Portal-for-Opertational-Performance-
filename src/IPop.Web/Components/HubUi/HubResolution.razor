@@ -61,7 +61,7 @@ else
                         @if (res.History.Count == 0) { <div class="hb-sub">No changes yet.</div> }
                         @foreach (var c in res.History)
                         {
-                            <div class="hb-hrow"><PersonAvatar Name="@c.By.Name" Photo="@c.By.PhotoUrl" Size="24" Decorative="true" />
+                            <div class="hb-hrow"><PersonAvatar Name="@c.By.Name" UserId="@c.By.Id" Size="24" Decorative="true" />
                                 <div><b>@HubText.First(c.By.Name)</b> @c.Summary<div class="hb-hmeta"><span title="@HubText.Full(c.At)">@HubText.Ago(c.At)</span>
                                     @if (c.CanRestore && S.CanWrite) { <button type="button" class="hb-linkb" @onclick="() => RestoreAsync(c)"><i data-lucide="rotate-ccw" class="s14"></i>Restore the version before this</button> }</div></div></div>
                         }

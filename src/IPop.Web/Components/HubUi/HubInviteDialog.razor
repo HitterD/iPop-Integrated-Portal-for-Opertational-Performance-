@@ -9,7 +9,7 @@
         <div class="hb-isearch">
             @foreach (var p in chosen)
             {
-                <span class="hb-tok" @key="p.Id"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="22" Decorative="true" />@p.Name
+                <span class="hb-tok" @key="p.Id"><PersonAvatar Name="@p.Name" UserId="@p.Id" Size="22" Decorative="true" />@p.Name
                     <button type="button" aria-label="Take @p.Name off" @onclick="() => chosen.Remove(p)"><i data-lucide="x"></i></button></span>
             }
             <input id="hb-invq" placeholder="@(chosen.Count == 0 ? "Search people or departments" : "Add more…")" value="@q" @oninput="SearchAsync" aria-label="Search people or departments" />
@@ -41,7 +41,7 @@
         <div class="hb-sec-l">In this topic · @t.People.Count</div>
         @foreach (var p in t.People)
         {
-            <div class="hb-pr flat" @key="p.Id"><PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="28" Decorative="true" />
+            <div class="hb-pr flat" @key="p.Id"><PersonAvatar Name="@p.Name" UserId="@p.Id" Size="28" Decorative="true" />
                 <div class="hb-min"><div class="hb-n sm">@(p.Name)@if (p.Id == me) {<span class="hb-muted"> (you)</span>}</div><div class="hb-d">@p.Department</div></div>
                 <div class="hb-r">
                     @if (p.Id == t.CreatedBy.Id) { <span class="hb-role">Started it</span> }
@@ -79,7 +79,7 @@
         var inTopic = InTopic(p.Id);
         var on = chosen.Any(c => c.Id == p.Id);
         <div class="hb-pr @(on ? "hot" : "") @(inTopic ? "flat" : "")" @key="p.Id" @onclick="() => Flip(p)">
-            <PersonAvatar Name="@p.Name" Photo="@p.PhotoUrl" Size="32" Decorative="true" />
+            <PersonAvatar Name="@p.Name" UserId="@p.Id" Size="32" Decorative="true" />
             <div class="hb-min"><div class="hb-n"><HubMark Text="@p.Name" Query="@q" /></div><div class="hb-d"><HubMark Text="@(p.Department ?? "")" Query="@q" /></div></div>
             <div class="hb-r">@if (inTopic) {<span class="hb-role">In topic</span>} else {<span class="hb-cbx @(on ? "on" : "")">@if (on) {<i data-lucide="check"></i>}</span>}</div>
         </div>

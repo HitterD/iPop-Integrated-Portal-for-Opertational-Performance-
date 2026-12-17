@@ -15,7 +15,7 @@
     return;
 }
 <article class="@(Kid ? "hb-kid" : "hb-post") @(Op ? "op" : "") @(HasKids ? "has-kids" : "") @(Last ? "last" : "") @(p.Pinned ? "pinned" : "") @(p.IsNew ? "isnew" : "")" id="hb-p-@p.Id">
-    <div class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" Photo="@(p.Author?.PhotoUrl)" Size="40" Viewable="false" /></div>
+    <div class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" UserId="@(p.Author?.Id)" Size="40" Viewable="false" /></div>
     <div class="hb-min">
         @if (p.Pinned)
         {
@@ -48,7 +48,7 @@
             var answered = ask?.AnsweredAt is not null || (ask is null && p.AskAnswered);
             var name = ask?.To.Name ?? p.AskToName;
             <div class="hb-opmeta">
-                <span class="hb-ask @(answered ? "done" : "")"><PersonAvatar Name="@name" Photo="@(S.Person(to)?.PhotoUrl)" Size="20" Decorative="true" />
+                <span class="hb-ask @(answered ? "done" : "")"><PersonAvatar Name="@name" UserId="@to" Size="20" Decorative="true" />
                     Asked @(to == S.Me ? "you" : name) · <span class="hb-st">@(answered ? "Answered" : "Waiting for an answer")</span></span>
                 @if (to == S.Me && !answered && S.CanWrite)
                 {
