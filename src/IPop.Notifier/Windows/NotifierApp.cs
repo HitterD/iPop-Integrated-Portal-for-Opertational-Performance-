@@ -396,8 +396,9 @@ public sealed partial class NotifierApp : ApplicationContext
         return new
         {
             name = device.DisplayName ?? api.Session?.Name ?? "",
-            // The maximized Inbox's chat pane tells my own messages apart (MessageDto.SenderNik), as the popups do.
+            // The maximized Inbox's chat pane tells my own messages apart (MessageDto.SenderId, else SenderNik), as the popups do.
             nik = api.Session?.Nik,
+            userId = api.UserId,
             unread,
             act = actUnread,
             tiers = c.Tiers,

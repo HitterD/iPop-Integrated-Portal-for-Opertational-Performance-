@@ -5,7 +5,7 @@
   // popup-frame.js (mail HTML, NAS links, picture viewer) and popup-loaders.js (per module) load before this file.
   const mailFrame = (...a) => window.popupFrame.mailFrame(...a), nasMenu = (...a) => window.popupFrame.nasMenu(...a), viewer = (...a) => window.popupFrame.viewer(...a);
   const G = '([0-9a-fA-F-]{36})';
-  let N, STYLE, ME, NIK, MORE = 0, PENDING = null, CTX = null, root, view = {}, drawn = false, loaded = false, rang = false;
+  let N, STYLE, ME, NIK, UID, MORE = 0, PENDING = null, CTX = null, root, view = {}, drawn = false, loaded = false, rang = false;
   // Chat cards (BIGIS #162, popup-chat.js): AUTOHIDE = ms until the card closes itself (0 = never), OTHERS = the other chats waiting behind it, ah = the countdown.
   let AUTOHIDE = 0, OTHERS = [], ah = null, hiddenWired = false;
   // MANUAL: the person opened this window themselves (Notifications panel / Inbox): never dismissed or auto-hidden for them.
@@ -14,7 +14,7 @@
   // (popup-full.js) from the same real data the loaders fetch (view.src). Restoring goes back to the 440×560 card.
   const isMax = () => document.documentElement.classList.contains('max');
 
-  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; MORE = m.more || 0; AUTOHIDE = m.autoHide || 0; MANUAL = !!m.manual; OTHERS = m.others || []; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
+  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; UID = m.userId; MORE = m.more || 0; AUTOHIDE = m.autoHide || 0; MANUAL = !!m.manual; OTHERS = m.others || []; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
   // Tiers / leaders / VIPs changed (1.5.0): the header chip follows.
   app.on('context', m => { CTX = m.ctx; if (N && root && window.tiers) { const c = window.tiers.classify(N, CTX); N.leader = c.leader || N.leader; shell(); } });
   app.on('more', m => { MORE = m.count; showMore(); });
@@ -161,7 +161,7 @@
     const appr = N.kind === 'approval';
     if (appr) document.body.classList.add('k-approval');
     const name = N.kind === 'approval' ? 'Approval' : /^meeting\./.test(N.eventType || '') ? 'Meeting' : mod.n;
-    const env = { N, view, me: ME, nik: NIK, files: window.files, loaded };
+    const env = { N, view, me: ME, nik: NIK, uid: UID, files: window.files, loaded };
     const draft = fullDraft;
     // Theme / Text size / details loaded redraw the window: uploaded attachments and the keyboard stay.
     fullAtt = chipsOf(root) || fullAtt || kept?.att || '';
@@ -287,7 +287,7 @@
   function updateReplyHint() {
     const el = document.getElementById('replyTo'); if (!el) return;
     if (!view.mail) return;
-    const p = window.popupLoaders.replyPlan(view.mail, view.replyAll, NIK);
+    const p = window.popupLoaders.replyPlan(view.mail, view.replyAll, { nik: NIK, userId: UID });
     el.textContent = (view.replyAll ? 'Reply all' : 'Reply') + (p.notice ? ' · ' + p.notice : ` · to ${p.to.length + p.cc.length} ${p.to.length + p.cc.length === 1 ? 'person' : 'people'}`);
   }
 
@@ -602,7 +602,7 @@
       if (method === 'GET' && !r.ok && r.status !== 404 && r.status !== 403) v.detailFailed = true;
       return r;
     };
-    const loaders = window.popupLoaders.make({ N, view, NIK, ME, api: track, image, esc, post, snack, id, G, openIPop, markRead, openTool, readTool,
+    const loaders = window.popupLoaders.make({ N, view, NIK, UID, ME, api: track, image, esc, post, snack, id, G, openIPop, markRead, openTool, readTool,
       snoozeTool, closeOut, finish, okSnack, failSnack, departmentOf, saveRead, manual: MANUAL });
     const fn = loaders[N.module];
     if (!(fn && await fn() !== false)) view.tools = [openTool('Open in iPop', null, true), readTool, ...(N.tier === 'act' ? [snoozeTool(false)] : [])];

@@ -12,22 +12,23 @@
 (function () {
   const { esc } = window.app;
   const MAX_SHOWN = 3;
-  const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  // My own message / member, by user id when the payload has one, else by NIK (who.js; the server may stop sending NIKs).
+  const ownMsg = (x, me) => window.who.isMe(x.senderId, x.senderNik, me);
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
   // Which of the fetched messages are still unread for me. `unread` = the room's UnreadCount from the room list
   // (messages from others after my read position); without it, what others wrote after my last own message.
   // Returns the (up to 3) newest unread ones oldest-first, the total unread and how many are not shown.
-  function pick(items, nik, unread) {
+  function pick(items, me, unread) {
     const live = (items || []).filter(x => x && x.type !== 'system' && !x.threadParentId)
       .slice().sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)));
-    const others = live.filter(x => !same(x.senderNik, nik));
+    const others = live.filter(x => !ownMsg(x, me));
     let pool;
     if (unread !== undefined) pool = unread > 0 ? others.slice(-unread) : [];
     else {
       let lastOwn = -1;
-      live.forEach((x, i) => { if (same(x.senderNik, nik)) lastOwn = i; });
-      pool = live.slice(lastOwn + 1).filter(x => !same(x.senderNik, nik));
+      live.forEach((x, i) => { if (ownMsg(x, me)) lastOwn = i; });
+      pool = live.slice(lastOwn + 1).filter(x => !ownMsg(x, me));
     }
     const gone = pool.filter(x => x.isDeleted).length; // counted by the room list, but nothing left to show
     const visible = pool.filter(x => !x.isDeleted);
@@ -77,8 +78,8 @@
   }
 
   function make(ctx) {
-    const { N, view, NIK, api, id, G, openIPop, openTool, readTool, snoozeTool, closeOut, saveRead } = ctx;
-    const manual = !!ctx.manual;
+    const { N, view, NIK, UID, api, id, G, openIPop, openTool, readTool, snoozeTool, closeOut, saveRead } = ctx;
+    const manual = !!ctx.manual, me = { nik: NIK, userId: UID };
     return async function chat() {
       const room = id(new RegExp('^/chat/' + G));
       if (!room) return false;
@@ -92,12 +93,12 @@
       const whoOf = them => ({ name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title });
       if (manual) {
         // Opened by hand: the last messages whatever their read state, never dismissed; the "unread" chip only when there is any.
-        const last = pickLast(items), them = last.filter(x => !same(x.senderNik, NIK)).slice(-1)[0];
+        const last = pickLast(items), them = last.filter(x => !ownMsg(x, me)).slice(-1)[0];
         if (them) view.who = whoOf(them);
-        if (last.length) { view.body = `<div class="msg-list">${last.map(x => one(x, same(x.senderNik, NIK))).join('')}</div>`; view.files = filesOf(last); }
+        if (last.length) { view.body = `<div class="msg-list">${last.map(x => one(x, ownMsg(x, me))).join('')}</div>`; view.files = filesOf(last); }
         if (unread > 0) view.unread = unread;
       } else if (items.length || unread !== undefined) {
-        const p = pick(items, NIK, unread);
+        const p = pick(items, me, unread);
         // Read somewhere else before the card even loaded: nothing to show (an emergency always stays).
         if (unread === 0 && N.eventType !== 'chat.emergency') view.dismiss = true;
         if (p.shown.length) {
@@ -119,7 +120,7 @@
         if (list && list.length) { view.src.items = list; view.fullFiles = allFiles(list); }
         if (rm.ok && rm.json) {
           view.src.room = rm.json;
-          const other = rm.json.type === 'dm' ? (rm.json.members || []).find(m => (m.nik || '').toLowerCase() !== (NIK || '').toLowerCase()) : null;
+          const other = rm.json.type === 'dm' ? (rm.json.members || []).find(m => !window.who.isMe(m.userId, m.nik, me)) : null;
           if (other) view.src.dept = await ctx.departmentOf(other.userId, other.name);
         }
       };
