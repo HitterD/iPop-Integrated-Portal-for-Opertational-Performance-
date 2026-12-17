@@ -335,7 +335,7 @@ public sealed class MailComposeWindowTests
         Assert.Equal("Q4 target", cut.Find("input.subject-input").GetAttribute("value"));
         // Removing the chip takes the prefix away again.
         cut.Find(".mc-subj-x").Click();
-        Assert.Empty(cut.FindAll(".mc-sent"));
+        cut.WaitForAssertion(() => Assert.True(cut.FindAll(".mc-sent").Count == 0, "still there: " + cut.Find(".mc-subj").OuterHtml));
     }
 
     [Fact]
