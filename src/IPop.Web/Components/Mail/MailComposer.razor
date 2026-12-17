@@ -1406,6 +1406,9 @@
                 attendeeNiks.AddRange(detail.Members.Where(m => m.IsActive).Select(m => m.Nik));
             }
             attendeeNiks = attendeeNiks.Distinct().ToList();
+            // A recipient row may carry a user id instead of a NIK (mailto: lookups); the meeting API takes ids in attendeeIds.
+            var attendeeIds = attendeeNiks.Where(k => Guid.TryParse(k, out _)).Select(Guid.Parse).ToList();
+            attendeeNiks = attendeeNiks.Where(k => !Guid.TryParse(k, out _)).ToList();
 
             using var res = await Auth.SendAsync(HttpMethod.Post, "/api/meetings", new
             {
@@ -1415,7 +1418,7 @@
                 timeZone = (string?)null,
                 location = string.IsNullOrWhiteSpace(meetingLocation) ? null : meetingLocation,
                 link = (string?)null,
-                attendeeIds = (IReadOnlyList<Guid>?)null,
+                attendeeIds = (IReadOnlyList<Guid>?)(attendeeIds.Count > 0 ? attendeeIds : null),
                 requiredIds = (IReadOnlyList<Guid>?)null,
                 attendeeNiks,
                 reminderMinutes = meetingReminderMin,

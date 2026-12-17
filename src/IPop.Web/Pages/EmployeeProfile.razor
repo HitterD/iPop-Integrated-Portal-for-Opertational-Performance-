@@ -291,7 +291,8 @@ else
         nextFree = null;
         try
         {
-            var d = PLinks.Nik(Nik) is { } key ? await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}") : null;
+            var key = PLinks.Nik(Nik);
+            var d = key is not null ? (await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(key)}"))?.WithKey(key) : null;
             if (d is not null && version == loadVersion)
             {
                 person = new PersonRow(d.Nik, d.Name, d.Position, d.Department, d.DepartmentCode, d.Site, d.Manager, d.Email, d.Extension, d.Location, d.Status, d.PhotoPath, d.LastSeenAt);

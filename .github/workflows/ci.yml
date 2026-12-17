@@ -197,6 +197,9 @@ jobs:
           nohup dotnet "$RUNNER_TEMP/searchapi/IPop.SearchApiHost.dll" http://127.0.0.1:5290 > "$RUNNER_TEMP/searchapi.log" 2>&1 &
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5290/api/search/modules && break; sleep 1; done
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/chat-people-search.browser.cjs
+      - name: Chat users endpoints send no NIK to an ordinary user (New chat, Add member, mailto, profile drawer; the endpoints are the real ones over the seeded SQLite)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/chat-users-no-nik.browser.cjs
       - name: Global search v2 in Ctrl+K and on the phone (real keyboard, clicks and taps; Tab between chips, preview, admin-only facts; same search API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 SEARCH_API=http://127.0.0.1:5290 node tests/global-search.browser.cjs

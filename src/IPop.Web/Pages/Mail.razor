@@ -1030,7 +1030,7 @@
             toEmail = toEmail.Trim();
             var hit = await FindUserByEmailAsync(toEmail);
             if (hit is not null)
-                OpenComposer(initialTo: [new MemberSearchRow(hit.Nik, hit.Name, null, null)]);
+                OpenComposer(initialTo: [new MemberSearchRow(hit.Id.ToString(), hit.Name, null, null, hit.Id)]);   // the mail server takes a user id as the recipient key
             else
             {
                 OpenComposer();
@@ -1076,7 +1076,7 @@
         }
     }
 
-    private sealed record EmailUserHit(Guid Id, string Nik, string Name, string? Email);
+    private sealed record EmailUserHit(Guid Id, string? Nik, string Name, string? Email);
 
     private async Task<EmailUserHit?> FindUserByEmailAsync(string email)
     {
