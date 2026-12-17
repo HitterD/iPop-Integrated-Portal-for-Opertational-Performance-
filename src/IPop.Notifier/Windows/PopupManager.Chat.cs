@@ -10,11 +10,8 @@ public sealed partial class PopupManager
 {
     /// ~8 s, like the web banner's order of magnitude; the page owns the countdown and pauses it.
     public const int ChatAutoHideMs = 8000;
-    private const int MaxOtherChats = 20;
     private NoticeWindow? chatCard;
-    private readonly List<Notice> otherChats = [];
-    /// The card was acted on (read / replied / opened): the next waiting chat becomes the card.
-    private bool promoteNext;
+    private readonly ChatStack<Notice> chats = new(n => n.TargetUrl, IsEmergency, n => n.At);
 
     private static bool IsEmergency(Notice n) => n.EventType == "chat.emergency";
     /// Emergencies never close themselves.
@@ -30,60 +27,55 @@ public sealed partial class PopupManager
         if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway
         if (chatCard is { IsDisposed: false } card)
         {
-            if (card.Notice.TargetUrl == n.TargetUrl)
-            {
-                card.SetAutoHide(AutoHideFor(n));
-                card.Update(n);
-            }
-            else
-            {
-                otherChats.RemoveAll(o => o.TargetUrl == n.TargetUrl);
-                // The card stays while the person types in it, or when it is an emergency and this is not.
-                if (card.Replying || (IsEmergency(card.Notice) && !IsEmergency(n))) AddOther(n);
-                else { AddOther(card.Notice); card.SetAutoHide(AutoHideFor(n)); card.Update(n); }
-                card.SetOthers(otherChats);
-            }
+            ApplyToCard(card, n);
             if (!held) Sounds.Play(Sounds.For(n), s);
             return;
         }
         ShowWindow(n, s, held, chat: true);
     }
 
-    /// The next queued notification takes a free stack place. A queued chat becomes the tracked chat card (auto-hide,
-    /// "+N other chats"); when a chat card is already up it folds into that card's summary instead of a second card.
+    /// A chat reaches the card that is already up (ChatStack decides: refresh, fold behind it, or take its place).
+    private void ApplyToCard(NoticeWindow card, Notice n)
+    {
+        var outcome = chats.Incoming(n, card.Replying);
+        if (outcome != ChatIncoming.Fold) card.SetAutoHide(AutoHideFor(n));
+        if (outcome != ChatIncoming.Fold) card.Update(n);
+        card.SetOthers(chats.Others);
+    }
+
+    /// The next queued notification takes a free stack place. A queued chat is treated like a live one: it becomes the
+    /// tracked chat card (auto-hide, "+N other chats") or, when a card is already up, follows the same priority rules
+    /// (an emergency still takes an ordinary card; otherwise it folds into the summary).
     private void OpenWaiting(NotifierSettings s)
     {
         var n = waiting.Dequeue();
         if (n.Module != "chat") { Open(n, s with { Style = "stack" }, minimized: false); return; }
-        if (chatCard is { IsDisposed: false } card) { AddOther(n); card.SetOthers(otherChats); return; }
+        if (chatCard is { IsDisposed: false } card) { ApplyToCard(card, n); return; }
         Open(n, s with { Style = "stack" }, minimized: false, chat: true);
-    }
-
-    private void AddOther(Notice n)
-    {
-        otherChats.RemoveAll(o => o.TargetUrl == n.TargetUrl);
-        otherChats.Insert(0, n);
-        if (otherChats.Count > MaxOtherChats) otherChats.RemoveRange(MaxOtherChats, otherChats.Count - MaxOtherChats);
     }
 
     /// Called by Open for a chat card: remembered as THE card, with its auto-hide and the "+N other chats" it carries.
     private void TrackChatCard(NoticeWindow w)
     {
         chatCard = w;
+        chats.Track(w.Notice);
         w.SetAutoHide(AutoHideFor(w.Notice));
-        w.SetOthers(otherChats);
+        w.SetOthers(chats.Others);
         w.ChatDropped += (_, url) => DropOther(url);
     }
+
+    /// The screen style changed: the card is opened again (the other chats stay).
+    private void ForgetChatCard() { chatCard = null; chats.ForgetCard(); }
 
     /// "Open chat" / "Mark as read" on one of the other chats: it leaves the summary.
     private void DropOther(string url)
     {
-        if (otherChats.RemoveAll(o => o.TargetUrl == url) > 0 && chatCard is { IsDisposed: false } c) c.SetOthers(otherChats);
+        if (chats.Drop(url) && chatCard is { IsDisposed: false } c) c.SetOthers(chats.Others);
     }
 
     private void ChatCardActed(NoticeWindow w, string action)
     {
-        if (w == chatCard && action is "read" or "reply" or "open") promoteNext = true;
+        if (w == chatCard && action is "read" or "reply" or "open") chats.PromoteNext = true;
     }
 
     /// The card is gone. Acted on (read / reply / open) → the next waiting chat takes its place (no extra sound);
@@ -92,15 +84,7 @@ public sealed partial class PopupManager
     {
         if (w != chatCard) return;
         chatCard = null;
-        var promote = promoteNext;
-        promoteNext = false;
-        if (promote && otherChats.Count > 0 && !Held(otherChats[0], s))
-        {
-            var next = otherChats[0];
-            otherChats.RemoveAt(0);
-            Open(next, s, minimized: false, chat: true);
-        }
-        else otherChats.Clear();
+        if (chats.Closed(n => !Held(n, s)) is { } next) Open(next, s, minimized: false, chat: true);
     }
 
     /// "chatRead" (the room was read on the web / phone / here): its card, other-chat row, queued popup and Windows
@@ -108,7 +92,7 @@ public sealed partial class PopupManager
     public void ChatRead(string roomId)
     {
         bool Is(Notice n) => Toasts.RoomOf(n.TargetUrl) is { } r && string.Equals(r, roomId, StringComparison.OrdinalIgnoreCase);
-        var folded = otherChats.RemoveAll(Is) > 0;
+        var folded = chats.RemoveWhere(Is);
         if (waiting.Any(Is))
         {
             var keep = waiting.Where(n => !Is(n)).ToList();
@@ -117,13 +101,13 @@ public sealed partial class PopupManager
         }
         foreach (var w in open.Where(w => !w.IsDisposed && w.Notice.Module == "chat" && Is(w.Notice) && !w.Replying).ToList())
         {
-            if (w == chatCard) promoteNext = true;
+            if (w == chatCard) chats.PromoteNext = true;
             w.Close();
         }
-        if (folded && chatCard is { IsDisposed: false } c) c.SetOthers(otherChats);
+        if (folded && chatCard is { IsDisposed: false } c) c.SetOthers(chats.Others);
         UpdateMore();
         CountChanged?.Invoke();
     }
 
-    private void ResetChat() { chatCard = null; promoteNext = false; otherChats.Clear(); }
+    private void ResetChat() { chatCard = null; chats.Reset(); }
 }

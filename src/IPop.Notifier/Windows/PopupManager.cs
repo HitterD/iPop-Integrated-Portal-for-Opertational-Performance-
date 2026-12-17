@@ -310,7 +310,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     {
         var notices = open.Select(w => w.Notice).Concat(waiting).ToList();
         var card = chatCard?.Notice;
-        chatCard = null; // the chat card is tracked again below; the other chats stay
+        ForgetChatCard(); // the chat card is tracked again below; the other chats stay
         waiting.Clear();
         restyling = true;
         foreach (var w in open.ToList()) w.Close();

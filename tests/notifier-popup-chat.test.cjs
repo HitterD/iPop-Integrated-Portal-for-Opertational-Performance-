@@ -271,6 +271,7 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   const pm = read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.cs"));
   assert.ok(!/Open\(waiting\.Dequeue\(\)/.test(pm), "queued chats go through OpenWaiting (tracked chat card)");
   assert.match(read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.Chat.cs")), /Open\(n, s with \{ Style = "stack" \}, minimized: false, chat: true\)/);
+  assert.match(read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.Chat.cs")), /if \(chatCard is \{ IsDisposed: false \} card\) \{ ApplyToCard\(card, n\); return; \}/, "a queued chat follows the live priority rules");
   assert.match(feed, /hub\.On<System\.Text\.Json\.JsonElement>\(ChatReadEvent\.Name/);
   assert.match(read(path.join(root, "src/IPop.Notifier/Core/ChatReadEvent.cs")), /Name = "chatRead"/);
   assert.match(read(path.join(root, "src/IPop.Notifier/Windows/NotifierApp.cs")), /feed\.ChatRead \+= room => Post\(.*popups\.ChatRead\(room\); Toasts\.RemoveChat\(room\)/);
