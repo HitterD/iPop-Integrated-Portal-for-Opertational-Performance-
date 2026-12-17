@@ -126,4 +126,41 @@ public class DirectoryFavoriteContactsTests
         Assert.True(contacts.IsFavorite(C2));                                       // id from the PUT response
         Assert.Contains("PUT /api/directory/favorites/N-2", server.Requests);
     }
+
+    /// Step C: an older server ignores ?by=id and answers NIKs. They must not land in the v2 id cache and the
+    /// v1 cache must survive for the next load.
+    [Fact]
+    public async Task Nik_answer_to_the_id_read_is_not_stored_as_ids_and_keeps_v1()
+    {
+        var (storage, server, auth, contacts) = Make();
+        storage.Values["ipop.directory.favorites.v1.A"] = JsonSerializer.Serialize(new[] { "N-1" });
+        server.Ids = ["N-1", "N-2"]; server.Niks = ["N-1", "N-2"];   // an old server answers NIKs on both reads
+        Account(auth, "A", IdA);
+
+        await contacts.EnsureLoadedAsync();
+
+        Assert.Empty(contacts.All);
+        Assert.DoesNotContain($"ipop.directory.favorites.v2.{IdA}", storage.Values.Keys);
+        Assert.Contains("ipop.directory.favorites.v1.A", storage.Values.Keys);
+        Assert.True(contacts.IsFavorite("N-1"));                                     // the NIK answer still serves NIK callers
+    }
+
+    [Fact]
+    public async Task A_stale_v2_cache_holding_niks_is_filtered_to_ids()
+    {
+        var (storage, server, auth, contacts) = Make();
+        storage.Values[$"ipop.directory.favorites.v2.{IdA}"] = JsonSerializer.Serialize(new[] { "N-9", C1.ToString() });
+        server.Down = true;
+        Account(auth, "A", IdA);
+        await contacts.EnsureLoadedAsync();
+        Assert.Equal([C1.ToString("D")], contacts.All);
+    }
+
+    [Fact]
+    public void Split_ids_keeps_only_guids_as_ids()
+    {
+        var (ids, other) = FavoriteContacts.SplitIds([C1.ToString().ToUpperInvariant(), "90001", "", null, " N-2 "]);
+        Assert.Equal([C1.ToString("D")], ids);
+        Assert.Equal(["90001", "N-2"], other.Order());
+    }
 }

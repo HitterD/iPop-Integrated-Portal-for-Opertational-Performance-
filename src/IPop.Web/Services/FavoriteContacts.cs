@@ -58,7 +58,7 @@ public sealed class FavoriteContacts(IJSRuntime js, AuthState auth)
         var ownNik = auth.Me?.Nik;
         try
         {
-            if (await ReadAsync(KeyV2(owner)) is { } cached && owner == CurrentAccount) ids = cached;
+            if (await ReadAsync(KeyV2(owner)) is { } cached && owner == CurrentAccount) ids = SplitIds(cached).Ids;
             // v1 (NIKs) answers NIK lookups offline until the server has given us ids.
             if (ownNik is not null && await ReadAsync(KeyV1(ownNik)) is { } legacy && owner == CurrentAccount && niks.Count == 0) niks = legacy;
         }
@@ -67,11 +67,33 @@ public sealed class FavoriteContacts(IJSRuntime js, AuthState auth)
         {
             var server = await auth.GetAsync<string[]>("/api/directory/favorites?by=id");
             if (owner != CurrentAccount || server is null) return;
-            ids = server.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var (valid, notIds) = SplitIds(server);
+            if (notIds.Count > 0)
+            {
+                // An older server ignores ?by=id and answers NIKs: keep them as the NIK set (memory only), never
+                // store them as ids, and keep v1 for the next load.
+                foreach (var id in valid) ids.Add(id);
+                if (niks.Count == 0) niks = notIds;
+                return;
+            }
+            ids = valid;
             await Persist(owner);
             if (ownNik is not null) try { await js.InvokeVoidAsync("localStorage.removeItem", KeyV1(ownNik)); } catch { }
         }
         catch { }
+    }
+
+    /// Server entries that parse as a user id ("D" format) versus anything else (a NIK from an older server).
+    internal static (HashSet<string> Ids, HashSet<string> Other) SplitIds(IEnumerable<string?> values)
+    {
+        var good = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var other = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in values)
+        {
+            if (string.IsNullOrWhiteSpace(v)) continue;
+            if (Guid.TryParse(v, out var id)) good.Add(id.ToString("D")); else other.Add(v.Trim());
+        }
+        return (good, other);
     }
 
     private async Task LoadNiksAsync(string owner)

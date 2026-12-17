@@ -14,9 +14,12 @@ public sealed class PeopleLinks
     private readonly Dictionary<string, string> _keyByToken = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _tokenByKey = new(StringComparer.OrdinalIgnoreCase);
 
-    /// Token for a NIK (legacy) or a user id in "D" format.
-    public string Token(string key)
+    /// Token for a NIK (legacy) or a user id in "D" format. A missing key (null/blank, e.g. a person row
+    /// without a NIK for a non-admin viewer) gives "": the link then opens the page plain instead of throwing.
+    public string Token(string? key)
     {
+        if (string.IsNullOrWhiteSpace(key)) return "";
+        key = key.Trim();
         if (_tokenByKey.TryGetValue(key, out var t)) return t;
         do t = "p" + Random.Shared.NextInt64(0x10000000000, 0xFFFFFFFFFFFF).ToString("x");
         while (_keyByToken.ContainsKey(t));
@@ -27,9 +30,14 @@ public sealed class PeopleLinks
 
     public string Token(Guid userId) => Token(userId.ToString("D"));
 
-    public string Tokens(IEnumerable<string> niks) => string.Join(",", niks.Select(Token));
+    /// A missing or empty id gives "" (no token), never an exception.
+    public string Token(Guid? userId) => userId is { } id && id != Guid.Empty ? Token(id) : "";
 
-    public string Tokens(IEnumerable<Guid> userIds) => string.Join(",", userIds.Select(Token));
+    public string Tokens(IEnumerable<string?> niks) =>
+        string.Join(",", niks.Select(k => Token(k)).Where(t => t.Length > 0));
+
+    public string Tokens(IEnumerable<Guid> userIds) =>
+        string.Join(",", userIds.Select(id => Token((Guid?)id)).Where(t => t.Length > 0));
 
     /// The key behind a token (a NIK, or a user id for tokens made from one), or the value itself when it
     /// isn't one of ours (legacy NIK links).

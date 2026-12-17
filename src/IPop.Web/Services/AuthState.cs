@@ -225,6 +225,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             await _presence.StartAsync();
             SetConnectionState(DirectoryConnectionState.Live);
+            _ = PresenceClient.OptOutAsync(_presence);
         }
         catch
         {
@@ -248,6 +249,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
     private void OnHubBack()
     {
         SetConnectionState(DirectoryConnectionState.Live);
+        if (_presence is { } hub) _ = PresenceClient.OptOutAsync(hub);
         _ = SafeBeatAsync();
         DirectoryChanged?.Invoke();
         HubReconnected?.Invoke();

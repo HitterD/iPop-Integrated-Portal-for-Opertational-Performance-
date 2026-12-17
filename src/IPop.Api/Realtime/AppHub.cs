@@ -10,6 +10,9 @@ public class AppHub(PresenceConnections connections) : Hub
 {
     public override async Task OnConnectedAsync()
     {
+        // Joined before the client can call anything: a new or old client gets the legacy presence event
+        // until it opts out with PresenceIdOnly (item 230 step C).
+        await Groups.AddToGroupAsync(Context.ConnectionId, RealtimeEvents.PresenceLegacyGroup);
         var nik = Context.User?.FindFirst("nik")?.Value;
         if (!string.IsNullOrEmpty(nik))
         {
@@ -17,6 +20,17 @@ public class AppHub(PresenceConnections connections) : Hub
             connections.Connected(nik);
         }
         await base.OnConnectedAsync();
+    }
+
+    /// Item 230 step C: the caller's presence consumers all read presenceChangedById, so this connection
+    /// stops receiving presenceChanged(nik, ..). Per connection: a reconnect joins the legacy group again and
+    /// the client calls this again. Admins keep the legacy event (NIK is theirs to see). Returns true when left.
+    [HubMethodName(RealtimeEvents.PresenceIdOnlyMethod)]
+    public async Task<bool> PresenceIdOnly()
+    {
+        if (Context.User?.IsInRole("Admin") == true) return false;
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, RealtimeEvents.PresenceLegacyGroup);
+        return true;
     }
 
     /// The last tab closing starts the offline grace period (see PresenceConnections).

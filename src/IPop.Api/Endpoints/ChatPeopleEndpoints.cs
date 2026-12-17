@@ -11,7 +11,7 @@ public static class ChatPeopleEndpoints
 {
     /// The payload rows: NIK only for an admin, everyone else gets the opaque photo id and a server-computed tint instead.
     public static List<PeoplePersonDto> Shape(IEnumerable<PeopleRow> rows, bool admin) => rows.Select(r => new PeoplePersonDto(
-        r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Nik), r.PresenceStatus, r.BackOn)).ToList();
+        r.Id, PeopleViewer.Nik(admin, r.Nik), r.Name, r.Email, r.Department, r.Division, r.Mark, r.PhotoId, PeopleAvatar.ColorFor(r.Id), r.PresenceStatus, r.BackOn)).ToList();
 
     /// GET /api/chat/people?q=&amp;page=&amp;pageSize= — colleagues matching q whom the caller has no visible DM with yet
     /// (a DM the caller archived does not count as visible, so that partner is listed).

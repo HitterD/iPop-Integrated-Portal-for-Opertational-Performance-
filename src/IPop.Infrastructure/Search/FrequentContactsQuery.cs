@@ -73,7 +73,7 @@ public static class FrequentContactsQuery
         return order.Where(byId.ContainsKey).Take(Take).Select(id =>
         {
             var u = byId[id];
-            return new FrequentContactDto(u.Id, u.Name, SearchPaging.Initials(u.Name), PeopleAvatar.ColorFor(u.Nik), u.PhotoPath,
+            return new FrequentContactDto(u.Id, u.Name, SearchPaging.Initials(u.Name), PeopleAvatar.ColorFor(u.Id), u.PhotoPath,
                 PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, nowUtc, u.PresenceIsIdle),
                 PeopleViewer.LinkKey(admin, u.Id, u.Nik));
         }).ToList();
