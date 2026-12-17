@@ -217,7 +217,7 @@ public sealed class MailNikPrivacyTests
         Assert.DoesNotContain("NIK-S", json.GetRawText());
         Assert.DoesNotContain("NIK-OTH", json.GetRawText());   // my own NIK may stay
         var invitees = IPop.Web.Services.MailAddressing.MeetingInvitees(detail, w.Me.Id);
-        Assert.Equal([w.Sender.Id, w.Other.Id], invitees.Order());
+        Assert.Equal(new[] { w.Sender.Id, w.Other.Id }.Order(), invitees.Order());
 
         // The link carries them as tokens, and the Calendar page reads them back as user ids.
         var people = new IPop.Web.Services.PeopleLinks();
