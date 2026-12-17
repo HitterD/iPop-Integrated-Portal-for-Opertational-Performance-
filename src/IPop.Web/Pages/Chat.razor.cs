@@ -657,6 +657,7 @@ public partial class Chat
     {
         InitializeDraftLifecycle();
         InitializeMediaGallery();
+        SubscribePhotos();
         Layout.SetHeader("Messages");
         UpdateSubtitle();
         Layout.EscapePressed += OnEscapePressed;
@@ -962,6 +963,7 @@ public partial class Chat
     {
         DisposeDraftLifecycle();
         DisposeMediaGallery();
+        UnsubscribePhotos();
         CancelComposerUpload();
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();

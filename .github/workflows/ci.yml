@@ -189,6 +189,9 @@ jobs:
       - name: People search in Ctrl+K, the phone search and the chat sidebar (real keyboard, wheel and touch, API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/chat-people-search.browser.cjs
+      - name: Chat opened by a direct link shows profile photos on the first bubble of a run (photo map landing late, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/chat-coldlink-avatar.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true

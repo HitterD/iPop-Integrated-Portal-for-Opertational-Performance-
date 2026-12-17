@@ -10,14 +10,19 @@ public static class AvatarPhotos
 
     public static event Action? Changed;
 
+    /// Bumped on every Set/Clear. A component that skips re-rendering while its own inputs are unchanged
+    /// (chat rows) puts this in its change check, so a photo map that arrives late still redraws it.
+    public static int Version { get; private set; }
+
     public static void Set(Uri apiBase, IReadOnlyDictionary<string, string>? photoIds)
     {
         _urls = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}").ToString()) ?? [];
         _large = photoIds?.ToDictionary(kv => kv.Key, kv => new Uri(apiBase, $"/api/photos/{kv.Value}/large").ToString()) ?? [];
+        Version++;
         Changed?.Invoke();
     }
 
-    public static void Clear() { _urls = []; _large = []; Changed?.Invoke(); }
+    public static void Clear() { _urls = []; _large = []; Version++; Changed?.Invoke(); }
 
     public static string? Url(string? nik) => nik is not null && _urls.TryGetValue(nik, out var u) ? u : null;
 

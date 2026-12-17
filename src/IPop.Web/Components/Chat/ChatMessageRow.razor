@@ -166,7 +166,7 @@
         }
     }
 
-    private (MessageDto, string, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool)? _drawn;
+    private (MessageDto, string, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, int)? _drawn;
 
     protected override bool ShouldRender()
     {
@@ -176,7 +176,8 @@
             return true;
         }
         var now = (Message, CurrentUserNik, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
-            IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive);
+            IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive,
+            IPop.Web.Models.AvatarPhotos.Version);   // a photo map that lands after the row was drawn (deep link) redraws the first bubble of a run
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;
