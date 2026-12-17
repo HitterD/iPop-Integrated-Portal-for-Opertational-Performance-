@@ -341,6 +341,7 @@ builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRoomBo
 
 // Mail module
 builder.Services.AddScoped<IMailService, MailService>();
+builder.Services.Configure<IPop.Application.Mail.MailPrivacyOptions>(builder.Configuration.GetSection("Mail"));   // Mail:HideNik, see MailNikFilter
 builder.Services.AddScoped<IPop.Infrastructure.Mail.MailTagManager>();
 // Images pasted into mail bodies live in the attachment store (area "mail"); readable by the mail's participants.
 builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Mail.MailAttachmentPolicy>();

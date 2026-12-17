@@ -20,7 +20,8 @@ public static class MailGroupEndpoints
 
     public static IEndpointRouteBuilder MapMailGroups(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/mail/groups").RequireAuthorization().RequirePermission("mail.read");
+        var g = app.MapGroup("/api/mail/groups").RequireAuthorization().RequirePermission("mail.read")
+            .AddEndpointFilter<MailNikFilter>();
 
         // GET /api/mail/groups — shared + personal, counts of active members only.
         g.MapGet("", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>

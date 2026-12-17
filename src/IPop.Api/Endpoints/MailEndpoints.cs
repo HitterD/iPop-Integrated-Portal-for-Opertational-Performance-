@@ -13,7 +13,8 @@ public static class MailEndpoints
 {
     public static IEndpointRouteBuilder MapMail(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/mail").RequireAuthorization().RequirePermission("mail.read");
+        var g = app.MapGroup("/api/mail").RequireAuthorization().RequirePermission("mail.read")
+            .AddEndpointFilter<MailNikFilter>();
 
         // ──────────────────────────────────────────────────────────────────────
         // Folder queries
@@ -1422,7 +1423,7 @@ public static class MailEndpoints
             m.Body ?? "",
             m.IsHtml,
             m.Sender?.Name ?? "Unknown",
-            m.Sender?.Nik ?? "",
+            "",   // the renderers print names only; a NIK never goes into an export
             string.Join("; ", PdfVisibleRecipients(m, userId).Select(r => r.User?.Name ?? "Unknown")),
             m.Signature,
             m.Importance,
