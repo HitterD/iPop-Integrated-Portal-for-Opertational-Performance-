@@ -14,7 +14,7 @@
         <div class="m-search-results" aria-live="polite">
             @foreach (var group in Results.GroupBy(r => r.Module))
             {
-                @if (group.Key == "people" && People is not null)
+                @if (group.Key == IPop.Application.Search.SearchModules.Directory && People is not null)
                 {
                     @* Same rules as Ctrl+K: every match, 20 per page, "People · N" header sticks while the list scrolls. *@
                     <PeopleScroll Class="@(Filter is null ? "ppl-phone ppl-bounded" : "ppl-phone")" Total="People.Total" HasMore="People.HasMore" Loading="PeopleLoading" OnLoadMore="OnLoadMorePeople">

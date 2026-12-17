@@ -1,4 +1,4 @@
-// People search with REAL input in Chromium (Blazor app served by IPop.WebHost, API mocked in the browser, nothing real touched):
+// People search with REAL input in Chromium (Blazor app served by IPop.WebHost; the search API is the real one from tests/IPop.SearchApiHost, the rest is stubbed; nothing real is touched):
 // Ctrl+K "All" gives People their own scroll box (<= 60% of the window) with a sticky "People · N" header while the other
 // modules stay reachable below; 20 rows per request and the next 20 load when the list is scrolled near its end; each row shows
 // Department · Division and same-name colleagues in the same unit also show their email (never the NIK, office rule); the same on the phone and in the chat sidebar.
@@ -15,25 +15,16 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
 const ME = { nik: '0001', name: 'Demo User', position: 'Engineer', department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ',
   manager: null, email: 'demo@example.test', extension: null, location: null, status: 'online', roles: ['Admin'] };
 
-// 23 people matching "ratna", already in the server's ranking order (the server tests prove the order itself).
-const UNITS = [['ICT', 'IT Infrastructure'], ['Finance', 'Accounting'], ['Production', 'Assembly Line 2'], ['HR', 'Recruitment'], ['Finance', 'Tax'], ['Purchasing', 'Local Sourcing']];
-const NAMES = ['Ratna Wulandari', 'Ratna Dewi', 'Ratna Dewi', 'Ratnasari Putri', 'Ayu Ratnawati', 'Dewi Ratnasari', 'Dian Ratnasari', 'Bayu Pratnaya',
-  'Hendra Karatna', 'Yohana Seratna', 'Andi Suratna', 'Maya Ratnaningsih', 'Tri Ratnawulan', 'Sinta Ratnadewi', 'Fajar Ratnanto', 'Lina Ratnasih',
-  'Omar Ratnawan', 'Putu Ratna', 'Rizky Ratnaputra', 'Wulan Ratnasari', 'Zahra Ratnaya', 'Indah Permatasari', 'Yusuf Ratnamurti'];
-const PEOPLE = NAMES.map((name, i) => {
-  const [dept, div] = i === 2 ? UNITS[1] : UNITS[i % UNITS.length];
-  return { id: `p${i}`, nik: `19-${String(100 + i).padStart(4, '0')}`, name, dept: i === 1 ? 'Finance' : dept, div: i === 1 ? 'Accounting' : div };
-});
-// Ratna Dewi x2 share Finance · Accounting, so only they carry the tiebreaker.
-const twin = (p) => p.name === 'Ratna Dewi';
-const GUID = (id) => `00000000-0000-0000-0000-${id.slice(1).padStart(12, '0')}`;
-const initials = (n) => n.split(' ').map(w => w[0]).slice(0, 2).join('');
-const hit = (p) => ({ id: p.id, module: 'people', title: p.name, subtitle: `${p.dept} · ${p.div}`, snippet: null, url: `/directory/person/${p.id}`, icon: 'user',
-  updatedAt: '2026-12-01T00:00:00Z', match: 'contains', avatarColor: '#4a6fa5', initials: initials(p.name), nik: GUID(p.id),   // a non-admin gets the user id as link key, never the NIK
-   status: 'free', mark: twin(p) ? `${p.name.toLowerCase().replace(' ', '.')}.${p.id}@ipop.co.id` : null });
-const CHAT = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, module: 'chat', title: i === 0 ? 'Ratna Wulandari' : `QA Daily ${i}`, subtitle: 'Direct message', snippet: null, url: '/chat', icon: 'message-circle', updatedAt: null, match: 'contains' }));
-const MAIL = Array.from({ length: 2 }, (_, i) => ({ id: `m${i}`, module: 'mail', title: `Laporan ${i}`, subtitle: 'ratna@ipop.co.id', snippet: null, url: '/mail', icon: 'mail', updatedAt: null, match: 'contains' }));
-const MODULES = [{ key: 'people', label: 'People', icon: 'users', order: 1 }, { key: 'chat', label: 'Chat', icon: 'message-circle', order: 2 }, { key: 'mail', label: 'Mail', icon: 'mail', order: 3 }];
+// The search data is REAL: /api/search/modules*, and /api/chat/people are forwarded to tests/IPop.SearchApiHost (the real endpoints and
+// providers over a seeded SQLite database, signed in as an ordinary user): 30 people match "ratna", twins "Ratna Dewi" x2 in Finance · Accounting,
+// and Ratna Wulandari already has a DM with the signed-in user. Start it first:
+//   dotnet run --project tests/IPop.SearchApiHost -- http://127.0.0.1:5290      (SEARCH_API=http://127.0.0.1:5290)
+// Everything else the app asks for is stubbed in the browser. A mock here once used a module key the real API never sends ("people" instead
+// of "directory"), so the new People list was dead code in the real app while this test stayed green.
+const SEARCH_API = process.env.SEARCH_API;
+if (!SEARCH_API) { console.error('SEARCH_API is not set (start tests/IPop.SearchApiHost and pass its URL)'); process.exit(2); }
+const TOTAL = 30, SIDEBAR_TOTAL = 29;   // the sidebar leaves out Ratna Wulandari (existing DM)
+const KEY = 'directory';                  // SearchModules.Directory: the key the API really announces for People
 
 async function newPage(browser, { width, height, phone = false, theme = 'light' }) {
   const ctx = await browser.newContext({ viewport: { width, height }, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
@@ -51,31 +42,27 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
   const page = await ctx.newPage();
   const errors = [], reqs = [], unmocked = [], dms = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/**', r => {
+  const real = { chatPeopleFirstId: null };
+  await page.route('**/api/**', async r => {
     const u = new URL(r.request().url()), p = u.pathname, q = u.searchParams;
     const json = body => r.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
     if (p === '/api/auth/refresh') return json({ accessToken: 'x.y.z', refreshToken: 'r', accessTokenExpiresAt: new Date(Date.now() + 3600e3).toISOString(), mustChangePassword: false });
     if (p === '/api/directory/me') return json(ME);
     if (p === '/api/me/permissions') return json(['hub.use']);
-    if (p === '/api/search/modules') return json(MODULES);
     if (p === '/api/search/history') return json([]);
-    const m = p.match(/^\/api\/search\/modules\/(\w+)$/);
-    if (m) {
-      const page_ = +q.get('page') || 1, size = +q.get('pageSize') || 5, key = m[1];
-      reqs.push(`${key}:${page_}:${size}`);
-      const all = key === 'people' ? PEOPLE.map(hit) : key === 'chat' ? CHAT : MAIL;
-      const items = all.slice((page_ - 1) * size, page_ * size);
-      return json({ module: key, status: 'ready', items, total: all.length, page: page_, pageSize: size, hasMore: page_ * size < all.length });
-    }
-    if (p === '/api/chat/people') {                      // the chat sidebar: 22 people (Ratna Wulandari already has a DM and is left out)
-      const page_ = +q.get('page') || 1, size = +q.get('pageSize') || 20, all = PEOPLE.slice(1);
-      reqs.push(`chatpeople:${page_}:${size}`);
-      const items = all.slice((page_ - 1) * size, page_ * size).map(x => ({ id: GUID(x.id), nik: null, photoId: null, avatarColor: '#4f6d8f', name: x.name, email: `${x.id}@ipop.co.id`, department: x.dept, division: x.div,
-        mark: twin(x) ? `${x.name.toLowerCase().replace(' ', '.')}.${x.id}@ipop.co.id` : null, presenceStatus: 'off' }));
-      return json({ items, total: all.length, page: page_, pageSize: size, hasMore: page_ * size < all.length });
+    if (p === '/api/search/modules' || p.startsWith('/api/search/modules/') || p === '/api/chat/people') {
+      const resp = await r.fetch({ url: SEARCH_API + p + u.search });
+      if (!resp.ok()) console.log('search API', resp.status(), p + u.search, (await resp.text()).slice(0, 300));
+      const m = p.match(/^\/api\/search\/modules\/(\w+)$/);
+      if (m) reqs.push(`${m[1]}:${q.get('page')}:${q.get('pageSize')}`);
+      if (p === '/api/chat/people') {
+        reqs.push(`chatpeople:${q.get('page')}:${q.get('pageSize')}`);
+        if (q.get('page') === '1') real.chatPeopleFirstId = (await resp.json()).items[0].id;
+      }
+      return r.fulfill({ response: resp });
     }
     if (p === '/api/chat/rooms' || p === '/api/chat/rooms/search' || p === '/api/chat/rooms/archived') {
-      const dm = { id: '11111111-1111-1111-1111-111111111111', type: 'dm', name: null, recipientNik: PEOPLE[0].nik, recipientName: 'Ratna Wulandari', lastMessage: 'Siap, nanti saya kirim filenya',
+      const dm = { id: '11111111-1111-1111-1111-111111111111', type: 'dm', name: null, recipientNik: '19-0100', recipientName: 'Ratna Wulandari', lastMessage: 'Siap, nanti saya kirim filenya',
         lastMessageAt: new Date().toISOString(), unreadCount: 0, isMuted: false, isArchived: false, isPinned: false, presenceStatus: 'on', hasDraft: false, hasUnreadMention: false, muteExpiresAt: null, readReceiptsEnabled: true };
       const items = p === '/api/chat/rooms/archived' || q.get('tab') === 'groups' ? [] : [dm];
       return json({ items, totalCount: items.length, page: 1, pageSize: 50 });
@@ -87,7 +74,7 @@ async function newPage(browser, { width, height, phone = false, theme = 'light' 
     unmocked.push(p);
     return r.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
   });
-  return { ctx, page, errors, reqs, unmocked, dms };
+  return { ctx, page, errors, reqs, unmocked, dms, real };
 }
 
 const shot = (page, name) => OUT ? page.screenshot({ path: `${OUT}/${name}.png` }) : null;
@@ -103,7 +90,8 @@ async function frames(page, scroll) {
 }
 // Frame times depend on the machine (CI renders in software), so the budget is opt-in: FRAME_BUDGET_MS=20 on a real PC.
 const budget = (fr, what) => { const b = +process.env.FRAME_BUDGET_MS; if (b) assert.ok(fr.p95 <= b, `${what} stays smooth (p95 frame ${fr.p95.toFixed(1)} ms > ${b})`); };
-const text = (page, sel) => page.locator(sel).first().innerText();
+// textContent, not innerText: rows use content-visibility:auto, and innerText is '' for a row the browser has not rendered yet (slow CI).
+const text = async (page, sel) => ((await page.locator(sel).first().textContent()) ?? '').replace(/\s+/g, ' ').trim();
 
 async function openPalette(page, theme) {
   await page.goto(`${BASE}/dashboard`);
@@ -111,6 +99,18 @@ async function openPalette(page, theme) {
   await page.waitForTimeout(1500);
   await page.keyboard.press('Control+k');
   await page.waitForSelector('.cp-card input', { timeout: 20000 });
+  // What a screen reader is told: every insertion of the People live region and every change of its text.
+  await page.evaluate(() => {
+    window.__live = [];
+    const live = n => n.nodeType === 1 && n.matches?.('.ppl-head [aria-live]') ? n : n.querySelector?.('.ppl-head [aria-live]');
+    new MutationObserver(ms => {
+      for (const m of ms) {
+        for (const n of m.addedNodes) { const el = n.nodeType === 1 ? live(n) : null; if (el) window.__live.push('added:' + el.textContent); }
+        const t = m.target.nodeType === 3 ? m.target.parentElement : m.target;
+        if (t?.matches?.('.ppl-head [aria-live]') && t.textContent) window.__live.push(t.textContent);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   await page.keyboard.type('ratna', { delay: 40 });
   await page.waitForSelector('.ppl-head', { timeout: 20000 });
   await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length >= 20, null, { timeout: 20000 });
@@ -123,15 +123,19 @@ async function openPalette(page, theme) {
       // ── Desktop Ctrl+K ──
       const { page, errors, reqs } = await newPage(browser, { width: 1440, height: 900, theme });
       await openPalette(page, theme);
-      assert.equal((await text(page, '.ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), 'PEOPLE · 23', 'header carries the server total');
-      assert.equal(await page.locator('.ppl .cp-row').count(), 20, 'first page = 20 rows, not 5 and not all 23');
-      assert.ok(reqs.includes('people:1:20'), `People asked for 20 per page: ${reqs}`);
+      assert.equal((await text(page, '.ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`, 'header carries the server total');
+      assert.equal(await page.locator('.ppl .cp-row').count(), 20, 'first page = 20 rows, not 5 and not all 30');
+      assert.ok(reqs.includes(`${KEY}:1:20`), `People asked for 20 per page: ${reqs}`);
       await page.waitForFunction(() => window.__pplObservers.size === 1, null, { timeout: 5000 });   // one observer watches the first page
       const box = await page.locator('.ppl-bounded').boundingBox();
       assert.ok(box.height <= 900 * 0.6 + 1, `People box is at most 60% of the window: ${box.height}`);
       const sc = await page.locator('.ppl-bounded').evaluate(e => ({ sh: e.scrollHeight, ch: e.clientHeight, oy: getComputedStyle(e).overflowY }));
       assert.ok(sc.sh > sc.ch && /auto|scroll/.test(sc.oy), `People scrolls inside its own box: ${JSON.stringify(sc)}`);
-      assert.match(await text(page, '.ppl .cp-row .s'), /^ICT · IT Infrastructure/, 'row shows Department · Division');
+      assert.match(await text(page, '.ppl .cp-row .s'), /^Finance · Accounting/, 'row shows Department · Division');
+      // The real ranking, end to end: exact/starts-with names first, alphabetical inside the tier (Dewi < Wulandari < Ratnasari...).
+      const first = await page.$$eval('.ppl .cp-row .n', ns => ns.slice(0, 4).map(n => n.textContent.trim()));
+      ['Ratna Dewi', 'Ratna Dewi', 'Ratna Wulandari', 'Ratnasari Putri'].forEach((name, i) => assert.ok(first[i].startsWith(name), `ranking, row ${i + 1} should start with ${name}: ${JSON.stringify(first)}`));
+      assert.equal(await page.locator('.cp-more', { hasText: 'in People' }).count(), 0, 'no "View all N in People" button: People is not cut to a preview');
       const twins = await page.$$eval('.ppl .cp-row', rows => rows.filter(r => r.querySelector('.n')?.textContent.startsWith('Ratna Dewi')).map(r => !!r.querySelector('.ppl-mark')));
       assert.deepEqual(twins, [true, true], 'same name + same unit: both rows show the tiebreaker (email)');
       assert.equal(await page.locator('.ppl .cp-row .ppl-mark').count(), 2, 'no other row shows a tiebreaker');
@@ -157,12 +161,17 @@ async function openPalette(page, theme) {
       budget(fr, 'Ctrl+K People scroll');
       const headTop = await page.locator('.ppl-head').evaluate(e => e.getBoundingClientRect().top);
       near(headTop, box.y, 2, 'sticky header stays at the top of the People box');
-      await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length === 23, null, { timeout: 15000 });
-      assert.equal(reqs.filter(r => r.startsWith('people:2')).length, 1, `page 2 requested exactly once: ${reqs}`);
-      assert.ok(reqs.includes('people:2:20'));
+      await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length === 30, null, { timeout: 15000 });
+      assert.equal(reqs.filter(r => r.startsWith(`${KEY}:2`)).length, 1, `page 2 requested exactly once: ${reqs}`);
+      assert.ok(reqs.includes(`${KEY}:2:20`));
       assert.equal(await page.evaluate(() => window.__pplObservers.size), 0, 'no observer left behind once the last page is in');
       // A11y: the count is a polite live region, and the sidebar-style list is not announced as loose items.
       assert.equal(await page.locator('.ppl-head [aria-live="polite"]').count(), 1, 'People · N is a polite live region');
+      // ... that is in the DOM (empty) before its text appears, and only ever says the final total (never "People · 0" while loading).
+      const heard = await page.evaluate(() => window.__live);
+      assert.equal(heard.some(x => x === 'People · 0'), false, `the 0 while loading is never announced: ${JSON.stringify(heard)}`);
+      assert.deepEqual(heard.filter((x, i) => i === 0 || x !== heard[i - 1]).filter(x => x !== 'added:'), [`People · ${TOTAL}`], `announced once: ${JSON.stringify(heard)}`);
+      assert.equal(heard[0], 'added:', `the live region was inserted empty first: ${JSON.stringify(heard)}`);
       await page.waitForFunction(() => !document.querySelector('.ppl-loading'), null, { timeout: 5000 });
       assert.equal(await page.locator('.ppl-end').count(), 0, 'no more pages: sentinel gone');
       await shot(page, `ctrlk-${theme}-2-scrolled`);
@@ -198,10 +207,10 @@ async function openPalette(page, theme) {
       await page.keyboard.type('ratna', { delay: 40 });
       await page.waitForSelector('.m-search .ppl-head', { timeout: 20000 });
       await page.waitForFunction(() => document.querySelectorAll('.m-search .ppl .m-search-hit').length >= 20, null, { timeout: 20000 });
-      assert.equal((await text(page, '.m-search .ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), 'PEOPLE · 23');
+      assert.equal((await text(page, '.m-search .ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${TOTAL}`);
       assert.equal(await page.locator('.m-search .ppl .m-search-hit').count(), 20, 'phone: 20 rows first');
-      assert.match(await text(page, '.m-search .ppl .m-search-hit small'), /^ICT · IT Infrastructure/, 'phone row shows Department · Division');
-      assert.ok(reqs.includes('people:1:20'), `phone People asked for 20 per page: ${reqs}`);
+      assert.match(await text(page, '.m-search .ppl .m-search-hit small'), /^Finance · Accounting/, 'phone row shows Department · Division');
+      assert.ok(reqs.includes(`${KEY}:1:20`), `phone People asked for 20 per page: ${reqs}`);
       await page.waitForTimeout(400);
       await shot(page, 'phone-1-top');
       const cdp = await page.context().newCDPSession(page);
@@ -217,8 +226,8 @@ async function openPalette(page, theme) {
       assert.ok(pbox.height <= 844 * 0.6 + 1 && pbox.height > 300, `phone: People box is about 60% of the screen: ${pbox.height}`);
       for (let i = 0; i < 6; i++) { await swipe(400); if (process.env.DEBUG_PHONE) console.log(i, await page.evaluate(() => JSON.stringify({ inner: document.querySelector('.m-search .ppl-bounded').scrollTop, outer: document.querySelector('.m-search-results').scrollTop, top: document.querySelector('.m-search .ppl-bounded').getBoundingClientRect().top }))); }
       if (process.env.DEBUG_PHONE) console.log(await page.evaluate(() => { const b = document.querySelector('.m-search .ppl-bounded'); return JSON.stringify({ st: b.scrollTop, sh: b.scrollHeight, ch: b.clientHeight, end: !!document.querySelector('.ppl-end'), rows: document.querySelectorAll('.m-search .ppl .m-search-hit').length, outer: document.querySelector('.m-search-results').scrollTop }); }));
-      await page.waitForFunction(() => document.querySelectorAll('.m-search .ppl .m-search-hit').length === 23, null, { timeout: 15000 });
-      assert.equal(reqs.filter(r => r.startsWith('people:2')).length, 1, `phone: page 2 once: ${reqs}`);
+      await page.waitForFunction(() => document.querySelectorAll('.m-search .ppl .m-search-hit').length === 30, null, { timeout: 15000 });
+      assert.equal(reqs.filter(r => r.startsWith(`${KEY}:2`)).length, 1, `phone: page 2 once: ${reqs}`);
       const pos = await page.evaluate(() => ({ head: document.querySelector('.m-search .ppl-head').getBoundingClientRect().top, box: document.querySelector('.m-search-results').getBoundingClientRect().top }));
       const pb = await page.locator('.m-search .ppl-bounded').boundingBox();
       near(pos.head, pb.y, 2, 'phone: sticky header stays at the top of the People box');
@@ -226,6 +235,7 @@ async function openPalette(page, theme) {
       // Below the People box, a swipe on the rest of the screen reaches Chat and Mail.
       await drag(195, 830, 600);
       await page.waitForTimeout(300);
+      await page.waitForSelector('.m-search h3:has-text("Mail")', { timeout: 15000 }).catch(async e => { await shot(page, 'phone-fail'); console.log(await page.evaluate(() => document.querySelector('.m-search-results')?.innerText.slice(0, 600))); throw e; });
       const mailTop = await page.locator('.m-search h3', { hasText: 'Mail' }).first().boundingBox();
       assert.ok(mailTop && mailTop.y < 844, 'phone: Mail is reachable below People');
       await shot(page, 'phone-3-modules');
@@ -237,7 +247,7 @@ async function openPalette(page, theme) {
     }
     // ── Chat sidebar (desktop): search box → People under Conversations ──
     for (const theme of ['light', 'dark']) {
-      const { page, errors, reqs, dms } = await newPage(browser, { width: 1440, height: 900, theme });
+      const { page, errors, reqs, dms, real } = await newPage(browser, { width: 1440, height: 900, theme });
       await page.goto(`${BASE}/chat`);
       await page.waitForSelector('.room-search-box input', { timeout: 90000 });
       await page.waitForTimeout(1500);
@@ -245,11 +255,11 @@ async function openPalette(page, theme) {
       await page.keyboard.type('ratna', { delay: 40 });
       await page.waitForSelector('.ppl-side .ppl-head', { timeout: 20000 }).catch(async e => { await shot(page, 'sidebar-fail'); console.log(reqs, await page.locator('.room-search-box').innerHTML().catch(() => 'nobox')); throw e; });
       await page.waitForFunction(() => document.querySelectorAll('.ppl-side .room-person').length >= 20, null, { timeout: 20000 });
-      assert.equal((await text(page, '.ppl-side .ppl-head')).replace(/\s+/g, ' ').trim().toUpperCase(), 'PEOPLE · 22', 'sidebar header carries the server total (the DM partner is not counted)');
+      assert.equal((await text(page, '.ppl-side .ppl-head span[aria-hidden]')).replace(/\s+/g, ' ').trim().toUpperCase(), `PEOPLE · ${SIDEBAR_TOTAL}`, 'sidebar header carries the server total (the DM partner is not counted)');
       assert.equal(await page.locator('.ppl-side .room-person').count(), 20, 'sidebar: 20 rows first, not 8');
       assert.ok(reqs.includes('chatpeople:1:20'), `sidebar asked for 20 per page: ${reqs}`);
       assert.match(await text(page, '.ppl-side .nc-pos'), /^Finance · Accounting/, 'sidebar row shows Department · Division');
-      assert.ok(!/NIK/.test(await page.locator('.ppl-side').innerText()), 'no NIK in the sidebar list');
+      assert.ok(!/NIK/.test(await page.locator('.ppl-side').textContent()), 'no NIK in the sidebar list');
       assert.equal(await page.locator('.ppl-side .ppl-mark').count(), 2, 'sidebar: both same-name colleagues in the same unit carry the tiebreaker, nobody else');
       await page.waitForTimeout(400);
       await shot(page, `sidebar-${theme}-1-top`);
@@ -258,20 +268,20 @@ async function openPalette(page, theme) {
       await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
       const fr = await frames(page, async () => { for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(80); } });
       budget(fr, 'sidebar People scroll');
-      await page.waitForFunction(() => document.querySelectorAll('.ppl-side .room-person').length === 22, null, { timeout: 15000 });
+      await page.waitForFunction(() => document.querySelectorAll('.ppl-side .room-person').length === 29, null, { timeout: 15000 });
       assert.equal(reqs.filter(r => r.startsWith('chatpeople:2')).length, 1, `sidebar: page 2 once: ${reqs}`);
       const ht = await page.locator('.ppl-side .ppl-head').evaluate(e => e.getBoundingClientRect().top);
       near(ht, sb.y, 2, 'sidebar: sticky header at the top of the room list');
       await shot(page, `sidebar-${theme}-2-scrolled`);
-      assert.equal(await page.locator('.ppl-side [role="listitem"]').count(), 22, 'sidebar rows are list items...');
-      assert.equal(await page.locator('.ppl-side [role="list"] > [role="listitem"]').count(), 22, '...inside a role=list');
+      assert.equal(await page.locator('.ppl-side [role="listitem"]').count(), SIDEBAR_TOTAL, 'sidebar rows are list items...');
+      assert.equal(await page.locator('.ppl-side [role="list"] > [role="listitem"]').count(), SIDEBAR_TOTAL, '...inside a role=list');
       assert.equal(await page.evaluate(() => window.__pplObservers.size), 0, 'sidebar: no observer left behind');
       // Real click on "Chat now" for the first row: the request carries the user id only.
       await page.locator('.ppl-side .room-person').first().scrollIntoViewIfNeeded();
       await page.locator('.ppl-side .room-person .chat-now-btn').first().click();
       await page.waitForFunction(() => true);
       await page.waitForTimeout(400);
-      assert.deepEqual(dms, [{ recipientId: GUID('p1') }], 'Chat now opens the DM by user id');
+      assert.deepEqual(dms, [{ recipientId: real.chatPeopleFirstId }], 'Chat now opens the DM by user id');
       assert.deepEqual(errors, [], 'no page errors (sidebar)');
       await page.context().close();
     }

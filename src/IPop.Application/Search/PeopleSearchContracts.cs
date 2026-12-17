@@ -48,7 +48,11 @@ public static class PeopleSearch
     {
         if (string.IsNullOrWhiteSpace(text)) return "";
         var s = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return s.Length > MaxQueryLength ? s[..MaxQueryLength].TrimEnd() : s;
+        if (s.Length <= MaxQueryLength) return s;
+        // Never cut between the two halves of a surrogate pair (an emoji at the cut): a lone high surrogate is invalid
+        // UTF-16 and Npgsql refuses to encode it (500).
+        var cut = char.IsHighSurrogate(s[MaxQueryLength - 1]) ? MaxQueryLength - 1 : MaxQueryLength;
+        return s[..cut].TrimEnd();
     }
     public const string Separator = " · ";
 
