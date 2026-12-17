@@ -77,6 +77,9 @@ public class LeavePresenceEndpointTests
             var backOn = DateOnly.Parse(beat.GetProperty("backOn").GetString()!);
             Assert.True(backOn >= DateOnly.FromDateTime(Day(3)));
             Assert.Contains(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChanged && s.Args.SequenceEqual(new object?[] { "L1", "leave" }));
+            // Item 230 step B: the same change keyed by user id, with no NIK in the payload.
+            Assert.Contains(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChangedById && s.Args.SequenceEqual(new object?[] { me.Id, "leave" }));
+            Assert.DoesNotContain(rt.Sent, s => s.Evt == RealtimeEvents.PresenceChangedById && s.Args.Contains("L1"));
 
             // Manual Busy while on leave: stored, but leave shows.
             var busy = await Send(c, HttpMethod.Post, "/api/presence/status", "L1", new { status = "busy" });
