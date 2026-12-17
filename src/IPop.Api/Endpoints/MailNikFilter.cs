@@ -7,7 +7,7 @@ namespace IPop.Api.Endpoints;
 /// requests that address a person by NIK (compose To/Cc/Bcc, drafts, group members, the senderNik filter) are refused
 /// with the same "unknown person" answer as a missing user, and every NIK in the response is blanked except the caller's
 /// own. Off, or for an admin: the request passes through untouched.
-public sealed class MailNikFilter(IOptions<MailPrivacyOptions> options) : IEndpointFilter
+public sealed class MailNikFilter(IOptions<MailPrivacyOptions> options, ILogger<MailNikFilter> log) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
     {
@@ -21,9 +21,10 @@ public sealed class MailNikFilter(IOptions<MailPrivacyOptions> options) : IEndpo
         var me = IPop.Api.Auth.CurrentUser.IdFromToken(http.User);
         if (result is IStatusCodeHttpResult { StatusCode: not (null or 200) } || result is not IValueHttpResult { Value: { } value }) return result;
         // Fail closed: a response that reaches a NIK field without a redaction rule is never sent (a new DTO must get a rule).
-        return MailNikRedaction.Apply(value, me) is { } redacted
-            ? Results.Ok(redacted)
-            : Results.Json(new { code = "nik_redaction_missing", message = "This response can't be shown right now." }, statusCode: StatusCodes.Status500InternalServerError);
+        if (MailNikRedaction.Apply(value, me) is { } redacted) return Results.Ok(redacted);
+        log.LogError("Mail response of type {ResponseType} on {Route} reaches a NIK field but has no rule in MailNikRedaction: refused (500). Add a rule for it.",
+            value.GetType().FullName, http.Request.Path);
+        return Results.Json(new { code = "nik_redaction_missing", message = "This response can't be shown right now." }, statusCode: StatusCodes.Status500InternalServerError);
     }
 
     private static bool SendsNikKeys(EndpointFilterInvocationContext ctx)
