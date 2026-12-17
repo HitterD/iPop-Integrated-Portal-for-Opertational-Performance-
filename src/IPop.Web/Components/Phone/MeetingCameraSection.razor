@@ -1,0 +1,119 @@
+@implements IDisposable
+@inject MeetingRoomState Rooms
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+@* Meeting settings -> Devices -> Camera: a small live preview with a Flip button, and the cameras to pick from ("Front camera" /
+   "Back camera" on a phone, the device names elsewhere). Shown only when the room allows video and the device has a camera.
+   The camera itself is moved by js/meeting-rooms.js (the same switch Flip uses); with the camera off the choice is used the
+   next time it turns on. *@
+@if (Rooms.VideoAllowed && cams.Count > 0)
+{
+    var now = cams.FirstOrDefault(c => c.On);
+    var nowTitle = now is null ? null : TitleOf(now);
+    <section class="mx-cam">
+        <div class="@(Phone ? "ph-sec" : "cap-sec")">Camera</div>
+        <div class="@(Phone ? "mx-prevp" : "mx-prev")">
+            @if (Rooms.CamOn)
+            {
+                <video id="@PreviewId" class="mx-prev-v" autoplay playsinline muted aria-label="Your camera"></video>
+                @if (nowTitle is not null) { <span class="lb">@nowTitle</span> }
+            }
+            else
+            {
+                <div class="mx-prev-off"><i data-lucide="video-off"></i><span>Camera is off</span><button type="button" class="mx-prev-on" @onclick="Rooms.ToggleCameraAsync">Turn on camera</button></div>
+            }
+            @if (Rooms.CanFlip && Rooms.CamOn)
+            {
+                <button type="button" class="mx-flipbtn" @onclick="FlipAsync"><i data-lucide="switch-camera"></i>Flip</button>
+            }
+        </div>
+        <div class="@(Phone ? "ph-group" : "")" role="radiogroup" aria-label="Camera">
+            @for (var i = 0; i < cams.Count; i++)
+            {
+                var c = cams[i];
+                var title = TitleOf(c);
+                var icon = c.Facing == "user" ? "user-round" : "camera";
+                @if (Phone)
+                {
+                    <button type="button" class="ph-row @(c.On ? "is-on" : "")" role="radio" aria-checked="@(c.On ? "true" : "false")" @onclick="() => PickAsync(c)">
+                        <span class="ph-row-lead cas-ico"><i data-lucide="@icon"></i></span>
+                        <span class="ph-row-main"><span class="ph-row-title">@title</span></span>
+                        @if (c.On) { <i data-lucide="check" class="ph-row-chk"></i> }
+                    </button>
+                }
+                else
+                {
+                    <button type="button" class="cap-opt @(c.On ? "on" : "")" role="radio" aria-checked="@(c.On ? "true" : "false")" @onclick="() => PickAsync(c)">
+                        <i data-lucide="@(c.Facing == "user" ? "user-round" : "video")"></i><span>@title</span>
+                        @if (c.On) { <i data-lucide="check" class="cap-tick"></i> }
+                    </button>
+                }
+            }
+        </div>
+        @if (!Rooms.CamOn) { <p class="@(Phone ? "ph-note" : "cap-foot")">Your choice is used when you turn the camera on.</p> }
+    </section>
+}
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+
+    public const string PreviewId = "mx-prev-video";
+
+    private List<CameraChoice> cams = [];
+    private (bool CamOn, int Count, bool Video) seen;
+
+    protected override void OnInitialized() => Rooms.Changed += OnRoom;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    /// The room raises Changed for every speaker change: read the cameras again only when something about them changed.
+    private void OnRoom() => _ = InvokeAsync(async () =>
+    {
+        var now = (Rooms.CamOn, Rooms.CameraCount, Rooms.VideoAllowed);
+        if (now == seen) return;
+        await Load();
+        StateHasChanged();
+    });
+
+    private async Task Load()
+    {
+        seen = (Rooms.CamOn, Rooms.CameraCount, Rooms.VideoAllowed);
+        // Without camera permission the browser may hide ids: then there is nothing to pick yet, only a count for Flip.
+        cams = (await Rooms.ListCameraDevicesAsync()).ToList();
+    }
+
+    /// "Front camera" / "Back camera" when that is unambiguous (one lens per side), else the device's own name.
+    private string TitleOf(CameraChoice c)
+    {
+        if (c.Facing is "user" or "environment" && cams.Count(x => x.Facing == c.Facing) == 1)
+            return c.Facing == "user" ? "Front camera" : "Back camera";
+        var label = AudioPanel.Plain(c.Label ?? "");
+        return string.IsNullOrWhiteSpace(label) ? $"Camera {cams.IndexOf(c) + 1}" : label;
+    }
+
+    private async Task PickAsync(CameraChoice c)
+    {
+        if (c.On) return;
+        if (!await Rooms.SetCameraDeviceAsync(c.Id)) Toasts.Show("That camera can't be used.", ToastKind.Error);
+        await Load();
+    }
+
+    private async Task FlipAsync()
+    {
+        if (!await Rooms.FlipAsync()) Toasts.Show("Could not switch the camera.", ToastKind.Error);
+        await Load();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (Rooms.CamOn && cams.Count > 0) await Rooms.PreviewCameraAsync(PreviewId);
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public void Dispose() => Rooms.Changed -= OnRoom;
+}
