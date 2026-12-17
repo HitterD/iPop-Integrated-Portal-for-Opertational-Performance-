@@ -23,6 +23,7 @@ public class ChatUserEndpointsTests
 {
     private const string Secret = "SECRET-7741";
     private const string BossSecret = "BOSS-9902";
+    private const string PhotoGuid = "0f1e2d3c-4b5a-4968-8776-655443322110";
 
     private static async Task<(WebApplication App, HttpClient Client)> StartAsync(TestDb t)
     {
@@ -54,7 +55,7 @@ public class ChatUserEndpointsTests
         var boss = t.AddUser(BossSecret); boss.Name = "Budi Santoso"; boss.Email = "budi@ipop.co.id";
         var p = t.AddUser(Secret);
         p.Name = "Ratna Dewi"; p.Email = "ratna.dewi@ipop.co.id"; p.ManagerNik = BossSecret;
-        p.Position = "Head of Everything"; p.HrisPosition = "HRIS Head";
+        p.Position = "Head of Everything"; p.HrisPosition = "HRIS Head"; p.PhotoPath = PhotoGuid;
         t.Db.SaveChanges();
         return (p, boss);
     }
@@ -70,11 +71,11 @@ public class ChatUserEndpointsTests
             var body = await (await Get(c, "/api/chat/users/directory", "ME-3")).Content.ReadAsStringAsync();
             Assert.DoesNotContain(Secret, body);
             Assert.DoesNotContain(BossSecret, body);
-            Assert.DoesNotContain("\"nik\"", body, StringComparison.OrdinalIgnoreCase);
             var row = JsonSerializer.Deserialize<JsonElement>(body).EnumerateArray().Single(e => e.GetProperty("name").GetString() == "Ratna Dewi");
             Assert.Equal(p.Id, row.GetProperty("id").GetGuid());
             Assert.Equal("ratna.dewi@ipop.co.id", row.GetProperty("email").GetString());
-            Assert.Equal(p.Id.ToString(), row.GetProperty("photoId").GetString());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("nik").ValueKind);
+            Assert.Equal(PhotoGuid, row.GetProperty("photoId").GetString());
             Assert.Matches("^#[0-9a-f]{6}$", row.GetProperty("avatarColor").GetString()!);
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
@@ -90,6 +91,8 @@ public class ChatUserEndpointsTests
         {
             var body = await (await Get(c, "/api/chat/users/directory", "ADM-3", admin: true)).Content.ReadAsStringAsync();
             Assert.Contains(Secret, body);
+            var row = JsonSerializer.Deserialize<JsonElement>(body).EnumerateArray().Single(e => e.GetProperty("name").GetString() == "Ratna Dewi");
+            Assert.Equal(Secret, row.GetProperty("nik").GetString());
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
     }
@@ -132,6 +135,19 @@ public class ChatUserEndpointsTests
             Assert.Equal(Secret, j.GetProperty("nik").GetString());
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    [Fact]
+    public void Search_rows_carry_the_nik_for_an_admin_only_and_the_json_has_no_trace_of_it_otherwise()
+    {
+        var id = Guid.NewGuid();
+        var rows = new[] { (id, Secret, "Ratna Dewi", (string?)"ratna.dewi@ipop.co.id") };
+        var ordinary = JsonSerializer.Serialize(ChatUserEndpoints.ShapeSearch(rows, admin: false), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.DoesNotContain(Secret, ordinary);
+        Assert.Contains(id.ToString(), ordinary);
+        Assert.Contains("ratna.dewi@ipop.co.id", ordinary);
+        var admin = JsonSerializer.Serialize(ChatUserEndpoints.ShapeSearch(rows, admin: true), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Contains(Secret, admin);
     }
 
     [Fact]

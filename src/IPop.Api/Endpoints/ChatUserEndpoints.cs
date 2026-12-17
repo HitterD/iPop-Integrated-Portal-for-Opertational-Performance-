@@ -1,4 +1,7 @@
+using IPop.Application.Hris;
+using IPop.Application.Search;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
@@ -7,10 +10,32 @@ namespace IPop.Api.Endpoints;
 /// Office rule (hide-nik-position): NIK and job title are admin-only and are never sent to anyone else; people are told apart by user id / email.
 public static class ChatUserEndpoints
 {
+    /// One /users/search hit. Nik is filled for an Admin only; everyone else identifies the person by Id (and Email).
+    public sealed record SearchHit(Guid Id, string? Nik, string Name, string? Email);
+
+    /// One /users/directory row. Nik is admin-only; the avatar comes from PhotoId (the opaque photo guid, as in /api/chat/people)
+    /// and AvatarColor (tint the server derives from the NIK so the client does not need it).
+    public sealed record DirectoryRow(Guid Id, string? Nik, string Name, string? Email, string? Department, string PresenceStatus,
+        string? PhotoId, string AvatarColor);
+
+    public static List<SearchHit> ShapeSearch(IEnumerable<(Guid Id, string Nik, string Name, string? Email)> rows, bool admin) =>
+        rows.Select(u => new SearchHit(u.Id, PeopleViewer.Nik(admin, u.Nik), u.Name, u.Email)).ToList();
+
+    public static DirectoryRow ShapeDirectory(Guid id, string nik, string name, string? email, string? department, string presence,
+        string? photoPath, bool admin) =>
+        new(id, PeopleViewer.Nik(admin, nik), name, email, department, presence, photoPath, PeopleAvatar.ColorFor(nik));
+
+    /// The profile-drawer row. NIK is for an Admin only: everyone else gets an empty Nik and finds the person by UserId.
+    /// ManagerNik and Position are never sent here.
+    public static DirectoryEmployee ShapeProfile(Core.Entities.User u, string? manager, string status, bool admin) => new(
+        admin ? u.Nik : "", u.Name, null, u.Department?.Name, u.Department?.Code,
+        u.Site?.Name, u.Site?.Code, manager, u.Email, u.Extension, u.Location, status, null, u.PhotoPath, UserId: u.Id,
+        LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt));
+
     public static void Map(RouteGroupBuilder g)
     {
         // GET /api/chat/users/search?q=
-        g.MapGet("/users/search", async (string? q, IPopDbContext db, CancellationToken ct) =>
+        g.MapGet("/users/search", async (string? q, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2)
                 return Results.Json(new { code = "search_query_too_short", message = "Search query must be at least 2 characters." }, statusCode: 422);
@@ -26,7 +51,7 @@ public static class ChatUserEndpoints
                 .Select(u => new { u.Id, u.Nik, u.Name, u.Email })
                 .ToListAsync(ct);
 
-            return Results.Ok(users);
+            return Results.Ok(ShapeSearch(users.Select(u => (u.Id, u.Nik, u.Name, (string?)u.Email)), ChatEndpoints.CanSeePositions(http)));
         });
 
         // GET /api/chat/users/directory?q= — the new-conversation picker shows the whole
@@ -60,33 +85,29 @@ public static class ChatUserEndpoints
                     u.PresenceLastSeenAt,
                     u.PresenceManualStatus,
                     u.PresenceIsIdle,
+                    u.PhotoPath,
                     Department = u.Department != null ? u.Department.Name : null
                 })
                 .ToListAsync(ct);
 
             // ComputeStatus is not translatable, so presence is resolved after the query.
-            return Results.Ok(rows.Select(u => new
-            {
-                u.Id,
-                u.Nik,
-                u.Name,
-                u.Email,
-                u.Department,
-                PresenceStatus = IPop.Core.Presence.PresenceStatus.ComputeStatus(
-                    u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle)
-            }));
+            var admin = ChatEndpoints.CanSeePositions(http);
+            return Results.Ok(rows.Select(u => ShapeDirectory(u.Id, u.Nik, u.Name, u.Email, u.Department,
+                IPop.Core.Presence.PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, now, u.PresenceIsIdle),
+                u.PhotoPath, admin)));
         });
 
-        // GET /api/chat/users/{nik} — single employee profile for the chat avatar drawer.
+        // GET /api/chat/users/{key} — single employee profile for the chat avatar drawer.
         // Returns a DirectoryEmployee-shaped row (camelCase) so the client reuses ProfileDrawer
         // verbatim. Manager resolved Nik → Name via a second lookup (1 row, no N+1).
         // Accepts the user id (deep links carry it instead of the NIK) or, for older callers, a NIK.
-        g.MapGet("/users/{nik}", async (string nik, IPopDbContext db, CancellationToken ct) =>
+        // The NIK in the answer is for an Admin only (see ShapeProfile).
+        g.MapGet("/users/{key}", async (string key, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var users = db.Users.Include(x => x.Department).Include(x => x.Site).AsNoTracking();
-            var u = Guid.TryParse(nik, out var uid)
+            var u = Guid.TryParse(key, out var uid)
                 ? await users.FirstOrDefaultAsync(x => x.Id == uid, ct)
-                : await users.FirstOrDefaultAsync(x => x.Nik == nik, ct);
+                : await users.FirstOrDefaultAsync(x => x.Nik == key, ct);
             if (u is null || !u.IsActive)
                 return Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404);
 
@@ -95,10 +116,7 @@ public static class ChatUserEndpoints
                 manager = await db.Users.AsNoTracking().Where(x => x.Nik == u.ManagerNik).Select(x => x.Name).FirstOrDefaultAsync(ct);
 
             var status = IPop.Core.Presence.PresenceStatus.ComputeStatus(u.PresenceLastSeenAt, u.PresenceManualStatus, DateTime.UtcNow, u.PresenceIsIdle);
-            return Results.Ok(new IPop.Application.Hris.DirectoryEmployee(
-                u.Nik, u.Name, null, u.Department?.Name, u.Department?.Code,
-                u.Site?.Name, u.Site?.Code, manager, u.Email, u.Extension, u.Location, status, null, u.PhotoPath, UserId: u.Id,
-                LastSeenAt: IPop.Core.Presence.PresenceStatus.LastSeen(u.PresenceLastBeatAt, u.PresenceLastSeenAt)));
+            return Results.Ok(ShapeProfile(u, manager, status, ChatEndpoints.CanSeePositions(http)));
         });
     }
 
