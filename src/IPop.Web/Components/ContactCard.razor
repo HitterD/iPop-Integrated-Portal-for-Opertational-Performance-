@@ -186,6 +186,7 @@
             return;
         }
         if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+        // Person.Key = the user id (a NIK only for a caller that builds the Employee without one): /api/calls takes either.
         if (Person is not null && !string.IsNullOrWhiteSpace(Person.Key))
         {
             var room = await CallSvc.CreateAsync(Person.Key);

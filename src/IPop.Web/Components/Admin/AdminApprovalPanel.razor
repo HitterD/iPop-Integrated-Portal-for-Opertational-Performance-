@@ -48,7 +48,7 @@
                     }
                     else if (CanEdit)
                     {
-                        <AppMemberPicker Placeholder="Add (type a name)" Value="null" ValueChanged="r => SetSlot(idx, r?.Nik, r?.Name)" />
+                        <AppMemberPicker AdminMode="true" Placeholder="Add (type a name)" Value="null" ValueChanged="r => SetSlot(idx, r?.Nik, r?.Name)" />
                     }
                     else
                     {
@@ -132,6 +132,9 @@
 
     private void SetSlot(int idx, string? nik, string? name)
     {
+        // The picker row has a NIK only for an Admin or HC with approval.manage / directory.manage (server-checked);
+        // anyone else could not save the chain anyway, so an empty NIK changes nothing.
+        if (nik is { Length: 0 }) return;
         slots[idx] = nik;
         if (nik is not null && name is not null) names[nik] = name;
         QueueSave();

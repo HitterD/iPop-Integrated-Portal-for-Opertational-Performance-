@@ -20,8 +20,8 @@
     @if (selected is not null)
     {
         <PersonPhone Person="selected" Favorite="Favorites.IsFavorite(selected.Key)" OnFavorite="() => ToggleFavorite(selected)"
-            CalendarUrl="@CalendarUrl(selected)" MeetingUrl="@CalLinks.NewMeeting(niks: [selected.Nik], from: $"Meeting with {selected.Name}")"
-            OnBack="() => selected = null" OnChat="() => OpenChatWith(selected.Nik)" OnCall="() => StartCallWith(selected.Nik)" OnMail="() => OpenMailWith(selected.Nik)">
+            CalendarUrl="@CalendarUrl(selected)" MeetingUrl="@MeetingUrl(selected)"
+            OnBack="() => selected = null" OnChat="() => OpenChatWith(selected.Key)" OnCall="() => StartCallWith(selected.Key)" OnMail="() => OpenMailWith(selected.Key)">
             <Organization><a href="@ProfileUrl(selected)">View organization &amp; direct reports<i data-lucide="chevron-right"></i></a></Organization>
         </PersonPhone>
     }
@@ -46,7 +46,7 @@
                         <button type="button" disabled="@(loading || people.Count == 0)" @onclick='() => PhoneDepartmentAction("mail")'>Email all</button>
                         <button type="button" disabled="@(loading || people.Count == 0)" @onclick='() => PhoneDepartmentAction("meeting")'>Meeting</button>
                     </div>
-                    <PeoplePhone People="people" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Nik)" OnCall="p => StartCallWith(p.Nik)" Jump="PhoneJump" />
+                    <PeoplePhone People="people" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Key)" OnCall="p => StartCallWith(p.Key)" Jump="PhoneJump" />
                     @if (page < TotalPages) { <button type="button" class="m-directory-more" @onclick="() => Reload(page + 1, replace: false)">Load more members</button> }
                 }
                 else if (phoneTab == "departments" && phoneQuery.Length == 0)
@@ -79,7 +79,7 @@
                     {
                         @if (phoneScope is "All" or "People")
                         {
-                            <PeoplePhone People="PhonePeople" Query="phoneQuery" Selecting="phoneSelecting" Selected="selectedPeople.Keys" OnSelect="TogglePersonSelection" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Nik)" OnCall="p => StartCallWith(p.Nik)" Jump="PhoneJump" />
+                            <PeoplePhone People="PhonePeople" Query="phoneQuery" Selecting="phoneSelecting" Selected="selectedPeople.Keys" OnSelect="TogglePersonSelection" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Key)" OnCall="p => StartCallWith(p.Key)" Jump="PhoneJump" />
                             @if (phoneLoadingMore) { <p class="m-directory-note" role="status">Loading everyone else…@(phoneQuery.Length > 0 ? " Results so far are shown." : "")</p> }
                         }
                         @if (phoneQuery.Length > 0 && phoneScope is "All" or "Departments" or "Sites")
@@ -256,7 +256,7 @@ else
                                 <span class="presence @p.Status"></span>
                             </div>
                             <span class="n">@p.Name</span>
-                            <button type="button" class="act" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Nik)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true"><i data-lucide="message-circle"></i></button>
+                            <button type="button" class="act" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true"><i data-lucide="message-circle"></i></button>
                         </div>
                     }
                 </div>
@@ -332,11 +332,11 @@ else
                                     <span class="dc-pos" title="@p.Placement">@p.Placement</span>
                                     <span class="dc-meta">@(p.HasExtension ? $"Ext. {p.Extension}" : p.Site)</span>
                                     <div class="dc-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                        <button type="button" class="dc-msg" @onclick="() => OpenChatWith(p.Nik)"><i data-lucide="message-circle"></i>Message</button>
-                                        <button type="button" class="dc-ic" title="Call" aria-label="Call @p.Name" @onclick="() => StartCallWith(p.Nik)"><i data-lucide="phone"></i></button>
-                                        <button type="button" class="dc-ic" title="Email" aria-label="Email @p.Name" @onclick="() => OpenMailWith(p.Nik)"><i data-lucide="mail"></i></button>
+                                        <button type="button" class="dc-msg" @onclick="() => OpenChatWith(p.Key)"><i data-lucide="message-circle"></i>Message</button>
+                                        <button type="button" class="dc-ic" title="Call" aria-label="Call @p.Name" @onclick="() => StartCallWith(p.Key)"><i data-lucide="phone"></i></button>
+                                        <button type="button" class="dc-ic" title="Email" aria-label="Email @p.Name" @onclick="() => OpenMailWith(p.Key)"><i data-lucide="mail"></i></button>
                                         <a class="dc-ic" href="@CalendarUrl(p)" title="Calendar" aria-label="View @p.Name's calendar"><i data-lucide="calendar-search"></i></a>
-                                        <a class="dc-ic" href="@CalLinks.NewMeeting(niks: [p.Nik], from: $"Meeting with {p.Name}")" title="Invite to meeting" aria-label="Invite @p.Name to a meeting"><i data-lucide="calendar-plus"></i></a>
+                                        <a class="dc-ic" href="@MeetingUrl(p)" title="Invite to meeting" aria-label="Invite @p.Name to a meeting"><i data-lucide="calendar-plus"></i></a>
                                     </div>
                                 </div>
                             }
@@ -421,16 +421,16 @@ else
                                         </td>
                                         <td>
                                             <div class="row-acts">
-                                                <button type="button" class="ra" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Nik)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                                <button type="button" class="ra" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                                                     <i data-lucide="message-circle"></i>
                                                 </button>
-                                                <button type="button" class="ra" title="Call" aria-label="Call @p.Name" @onclick='() => StartCallWith(p.Nik)' @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                                <button type="button" class="ra" title="Call" aria-label="Call @p.Name" @onclick='() => StartCallWith(p.Key)' @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                                                     <i data-lucide="phone"></i>
                                                 </button>
                                                 <a class="ra" href="@CalendarUrl(p)" title="Calendar" aria-label="View @p.Name's calendar" @onclick:stopPropagation="true">
                                                     <i data-lucide="calendar-search"></i>
                                                 </a>
-                                                <a class="ra" href="@CalLinks.NewMeeting(niks: [p.Nik], from: $"Meeting with {p.Name}")" title="Invite to meeting" aria-label="Invite @p.Name to a meeting" @onclick:stopPropagation="true">
+                                                <a class="ra" href="@MeetingUrl(p)" title="Invite to meeting" aria-label="Invite @p.Name to a meeting" @onclick:stopPropagation="true">
                                                     <i data-lucide="calendar-plus"></i>
                                                 </a>
                                                 <button type="button" class="ra fav @(isFav ? "on" : "")" data-fav-nik="@p.Key"

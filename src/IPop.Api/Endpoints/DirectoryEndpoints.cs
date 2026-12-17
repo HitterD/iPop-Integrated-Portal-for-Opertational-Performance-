@@ -57,12 +57,14 @@ public static class DirectoryEndpoints
 
         // ── Kontak favorit — privat per pengguna ──
 
-        // GET /api/directory/favorites → favorite contacts of the caller: NIKs (legacy) or, with ?by=id, user ids.
+        // GET /api/directory/favorites → favorite contacts of the caller: user ids with ?by=id. The legacy NIK list is for an
+        // Admin only (item 230 step C); everyone else gets the user ids from either form.
         app.MapGet("/api/directory/favorites", async (string? by, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var nik = http.User.FindFirst("nik")?.Value;
             if (string.IsNullOrEmpty(nik)) return Results.Unauthorized();
-            return Results.Ok(await DirectoryPeople.FavoritesCore(db, nik, ById(by), ct));
+            var byId = ById(by) || !await DirectoryPeople.CanSeeNikAsync(http, db, ct);
+            return Results.Ok(await DirectoryPeople.FavoritesCore(db, nik, byId, ct));
         }).RequireAuthorization().RequirePermission("directory.read");
 
         // PUT /api/directory/favorites/{key} — favoritkan (idempotent); key = user id or NIK.
@@ -79,9 +81,13 @@ public static class DirectoryEndpoints
         {
             if (string.IsNullOrEmpty(http.User.FindFirst("nik")?.Value)) return Results.Unauthorized();
             var rel = await DirectoryPeople.RelationsCore(db, key, leave, ct);
-            return rel is null
-                ? Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404)
-                : Results.Ok(new { manager = rel.Manager, reports = rel.Reports });
+            if (rel is null) return Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404);
+            var admin = await DirectoryPeople.CanSeeNikAsync(http, db, ct);
+            return Results.Ok(new
+            {
+                manager = rel.Manager is { } m ? DirectoryPeople.ForViewer(m, admin) : null,
+                reports = rel.Reports.Select(r => DirectoryPeople.ForViewer(r, admin)).ToList(),
+            });
         }).RequireAuthorization().RequirePermission("directory.read");
 
         // GET /api/directory/employees/export.csv — ekspor CSV dari himpunan hasil yang
@@ -125,9 +131,13 @@ public static class DirectoryEndpoints
         app.MapGet("/api/directory/employees", async (HttpContext http, string? q, string? departmentCode,
             string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page,
             int? pageSize, bool? favorites, bool? grouped, IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
-            Results.Ok(await EmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager, sort, desc,
-                page, pageSize, http.User.FindFirst("nik")?.Value, db, ct, favorites, grouped, leave))
-        ).RequireAuthorization().RequirePermission("directory.read");
+        {
+            var result = await EmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager, sort, desc,
+                page, pageSize, http.User.FindFirst("nik")?.Value, db, ct, favorites, grouped, leave);
+            // Item 230 step C: NIK and manager NIK for an Admin only; rows carry UserId / ManagerId for everyone.
+            var admin = await DirectoryPeople.CanSeeNikAsync(http, db, ct);
+            return Results.Ok(admin ? result : result with { Items = result.Items.Select(e => DirectoryPeople.ForViewer(e, false)).ToArray() });
+        }).RequireAuthorization().RequirePermission("directory.read");
 
         // Structure tree: Site ▸ Department ▸ Division with live member counts, for the
         // Directory master-detail nav. A (Site, Department) pairing only appears if an active
@@ -154,19 +164,11 @@ public static class DirectoryEndpoints
             Results.Ok(await SearchDivisionsCore(q, db, ct))
         ).RequireAuthorization().RequirePermission("directory.read");
 
-        // Member picker: admin add-by-name on dir-group / org-node drawers.
-        // Public so any directory.read caller can reuse it; admins drive it via the picker.
-        app.MapGet("/api/directory/member-search", async (string? q, bool? full, HttpContext http, IPopDbContext db, CancellationToken ct) =>
-        {
-            // NIK and position are admin-only (office policy): only the /admin pickers ask for
-            // full=true, and only an Admin gets it; everyone else matches on name.
-            var admin = full == true && http.User.IsInRole("Admin");
-            if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2) return Results.Ok(Array.Empty<DirectoryPeople.MemberSearchRow>());
-            var pat = LikePattern(q);
-            return Results.Ok(await DirectoryPeople.ProjectMembers(db.Users.AsNoTracking().Where(u => u.IsActive)
-                .Where(u => EF.Functions.ILike(u.Name, pat, @"\") || (admin && EF.Functions.ILike(u.Nik, pat, @"\"))), admin)
-                .ToListAsync(ct));
-        }).RequireAuthorization().RequirePermission("directory.read");
+        // Member picker: every people picker (Mail, Calendar, Calls, Projects, News) and the /admin pickers (full=true).
+        app.MapGet("/api/directory/member-search", async (string? q, bool? full, HttpContext http, IPopDbContext db,
+            IPop.Application.Rbac.IPermissionEvaluator perms, CancellationToken ct) =>
+            Results.Ok(await DirectoryPeople.MemberSearchCore(q, full, http, db, perms, ct))
+        ).RequireAuthorization().RequirePermission("directory.read");
 
         // Custom directory groups — read-only for everyone, admin edits via /api/admin/dir-groups.
         app.MapGet("/api/directory/dir-groups", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>

@@ -89,7 +89,8 @@ public partial class Directory
         if (!IsCurrent()) return;
         if (members is null) { Toasts.Show("Could not load all members.", ToastKind.Error); return; }
         if (members.Count == 0) return;
-        var tokens = PLinks.Tokens(members);
+        // members are Employee keys (user ids); Chat's group link drops "me" by NIK only, so it is dropped here.
+        var tokens = PLinks.Tokens(action == "chat" ? members.Where(k => !IsMe(k)) : members);
         if (!IsCurrent()) return;
         Nav.NavigateTo(action switch { "chat" => $"/chat?new=group&members={tokens}", "mail" => $"/mail?compose=1&to={tokens}", _ => CalLinks.NewMeeting(niks: members, from: $"Meeting with {selectedName}") });
     }

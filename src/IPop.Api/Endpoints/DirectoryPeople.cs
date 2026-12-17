@@ -1,17 +1,53 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using IPop.Api.Presence;
 using IPop.Application.Hris;
+using IPop.Application.Rbac;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
 
 /// Person-keyed Directory reads and writes (relations, favorites, member search). Every {key} takes the
 /// user id (Guid) or, for clients not migrated yet, the NIK. Step A of item 230: the user id is the new
-/// key; NIK stays in the responses until every module has moved over.
+/// key. Step C (item 230): NIK, manager NIK and position go to an Admin only (owner 2026-12-17); the Approval & Org
+/// pickers also show the NIK to HC staff holding approval.manage or directory.manage (owner 2026-12-18).
 public static class DirectoryPeople
 {
+    /// The caller's user id: the token's sub, else the account behind its nik claim.
+    internal static async Task<Guid?> CallerIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
+    {
+        var sub = http.User.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? http.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (Guid.TryParse(sub, out var id)) return id;
+        var nik = http.User.FindFirstValue("nik");
+        if (string.IsNullOrEmpty(nik)) return null;
+        return await db.Users.AsNoTracking().Where(u => u.Nik == nik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
+    }
+
+    /// True for an Admin (DB role, PeopleViewer): the only caller who gets NIK, manager NIK and position in Directory reads.
+    internal static async Task<bool> CanSeeNikAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
+        => await CallerIdAsync(http, db, ct) is { } id && await PeopleViewer.CanSeeNikAsync(db, id, ct);
+
+    /// The Approval & Org pickers (member-search with full=true): an Admin, or HC staff with approval.manage or
+    /// directory.manage. Checked here from the database, never from a client flag; position stays Admin-only.
+    internal static async Task<(bool Nik, bool Position)> OrgPickerViewerAsync(HttpContext http, IPopDbContext db,
+        IPermissionEvaluator perms, CancellationToken ct)
+    {
+        if (await CallerIdAsync(http, db, ct) is not { } id) return (false, false);
+        if (await PeopleViewer.CanSeeNikAsync(db, id, ct)) return (true, true);
+        var hc = await perms.IsAllowedAsync(id, "approval.manage", null, ct)
+              || await perms.IsAllowedAsync(id, "directory.manage", null, ct);
+        return (hc, false);
+    }
+
+    /// A Directory row as a non-admin may receive it: no NIK (empty, the field is not nullable), no manager NIK, no position.
+    /// The user id and manager id stay: every client keys people by them.
+    public static DirectoryEmployee ForViewer(DirectoryEmployee e, bool admin)
+        => admin ? e : e with { Nik = "", ManagerNik = null, Position = null };
+
     public record MemberSearchRow(string Nik, string Name, string? Position, string? Department, Guid? UserId = null,
         string? Email = null, string? Site = null, string? PhotoId = null);
 
@@ -116,12 +152,34 @@ public static class DirectoryPeople
         return (200, new { nik = contactNik, userId = contactId, favorite = true });
     }
 
-    /// The member-search row: Email and Site tell two people with the same name apart; position only for an admin.
-    internal static IQueryable<MemberSearchRow> ProjectMembers(IQueryable<Core.Entities.User> users, bool admin) =>
-        users.OrderBy(u => u.Name).Take(8).Select(u => new MemberSearchRow(u.Nik, u.Name, admin ? u.Position : null,
+    /// The member-search row: Email and Site tell two people with the same name apart; NIK only when <paramref name="nik"/>
+    /// (Admin, or HC in the Approval & Org pickers), position only for an admin.
+    internal static IQueryable<MemberSearchRow> ProjectMembers(IQueryable<Core.Entities.User> users, bool admin, bool? nik = null)
+    {
+        var showNik = nik ?? admin;
+        return users.OrderBy(u => u.Name).Take(8).Select(u => new MemberSearchRow(showNik ? u.Nik : "", u.Name, admin ? u.Position : null,
             u.Department != null ? u.Department.Name : null, u.Id, u.Email,
             u.SiteId != null ? (u.Site != null ? u.Site.Name : null) : (u.Division != null && u.Division.Site != null ? u.Division.Site.Name : null),
             u.PhotoPath));
+    }
+
+    /// GET /api/directory/member-search. NIK and position are admin-only (office policy). Only the /admin pickers ask for
+    /// full=true: there an Admin gets both, and HC staff with approval.manage or directory.manage get the NIK (Approval and
+    /// Org, owner 2026-12-18), all checked on the server. Without full an Admin still gets the NIK (no position); everyone
+    /// else matches on name only and gets neither. <paramref name="match"/> replaces the ILIKE filter in SQLite tests.
+    internal static async Task<List<MemberSearchRow>> MemberSearchCore(string? q, bool? full, HttpContext http, IPopDbContext db,
+        IPermissionEvaluator perms, CancellationToken ct,
+        Func<IQueryable<Core.Entities.User>, string, bool, IQueryable<Core.Entities.User>>? match = null)
+    {
+        if (string.IsNullOrWhiteSpace(q) || q.Trim().Length < 2) return [];
+        var (nik, position) = full == true ? await OrgPickerViewerAsync(http, db, perms, ct) : (await CanSeeNikAsync(http, db, ct), false);
+        var users = db.Users.AsNoTracking().Where(u => u.IsActive);
+        users = match is not null ? match(users, q, nik) : IlikeNameOrNik(users, DirectoryEndpoints.LikePattern(q), nik);
+        return await ProjectMembers(users, position, nik).ToListAsync(ct);
+    }
+
+    private static IQueryable<Core.Entities.User> IlikeNameOrNik(IQueryable<Core.Entities.User> users, string pat, bool nik) =>
+        users.Where(u => EF.Functions.ILike(u.Name, pat, @"\") || (nik && EF.Functions.ILike(u.Nik, pat, @"\")));
 
     /// POST /api/directory/member-lookup: department / site / email / photo for people a form holds by key only (a Mail draft, a
     /// reply). Office rule (NIK and position are admin-only): a normal user can look people up by user id only, and the rows
