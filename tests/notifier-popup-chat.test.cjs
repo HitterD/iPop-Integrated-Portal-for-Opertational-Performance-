@@ -12,6 +12,7 @@ const ui = path.join(root, "src/IPop.Notifier/Ui");
 const read = p => fs.readFileSync(p, "utf8");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const win = { app: { esc } };
+vm.runInNewContext(read(path.join(ui, "who.js")), { window: win }); // popup.html loads it right after bridge.js
 vm.runInNewContext(read(path.join(ui, "popup-chat.js")), {
   window: win, IC: n => `[${n}]`, timeShort: iso => String(iso).slice(11, 16), app: { plainChat: s => String(s ?? "") }, crypto: { randomUUID: () => "u" },
   document: { body: { contains: () => true } }, Date, Math, Number, Promise, setInterval, clearInterval,
@@ -53,8 +54,28 @@ const msg = (nik, name, text, extra = {}) => ({ id: "m" + ++n, senderNik: nik, s
   assert.equal(unk.total, 5);
 }
 
+// ── NIK hidden by the server (office rule): my own messages are told apart by user id ──
+{
+  const UID = "aaaaaaaa-0000-4000-8000-000000000001";
+  const by = (id, nik, name, text) => msg(nik, name, text, { senderId: id });
+  const me = { nik: ME, userId: UID };
+  // Everybody's NIK blank, even mine: only the ids tell my messages apart (two blank NIKs are not the same person).
+  const hidden = [by("bbbbbbbb-0000-4000-8000-000000000002", "", "Budi", "hi"), by(UID, "", "Me", "thanks"), by("cccccccc-0000-4000-8000-000000000003", "", "Rina", "q1"), by("bbbbbbbb-0000-4000-8000-000000000002", "", "Budi", "q2")];
+  assert.deepEqual(C.pick(hidden, me, 2).shown.map(x => x.content), ["q1", "q2"]);
+  assert.deepEqual(C.pick(hidden, me, undefined).shown.map(x => x.content), ["q1", "q2"], "after my last own message");
+  assert.ok(!C.pick(hidden, me, 3).shown.some(x => x.content === "thanks"), "never my own message");
+  // Only my own NIK is sent (Mail:HideNik rule): still fine, with or without ids.
+  const own = [by("bbbbbbbb-0000-4000-8000-000000000002", "", "Budi", "a"), by(UID, ME, "Me", "mine"), by("cccccccc-0000-4000-8000-000000000003", "", "Rina", "b")];
+  assert.deepEqual(C.pick(own, me, 2).shown.map(x => x.content), ["a", "b"]);
+  assert.deepEqual(C.pick(own.map(x => ({ ...x, senderId: undefined })), ME, 2).shown.map(x => x.content), ["a", "b"], "older server without ids: NIK");
+  // Ids win over a NIK that disagrees (a reused / blank NIK never makes someone else "me").
+  assert.equal(C.pick([by("cccccccc-0000-4000-8000-000000000003", ME, "Rina", "x")], me, 1).shown.length, 1);
+  // My own id unknown yet (token not read) and the NIKs blanked: nothing is mine, nothing is lost.
+  assert.equal(C.pick(hidden, { nik: ME }, 4).shown.length, 3);
+}
+
 // ── the loader, against a fake iPop API ──
-function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eventType = "chat.message", readStatus = 204, manual = false, tier = "act" }) {
+function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eventType = "chat.message", readStatus = 204, manual = false, tier = "act", uid }) {
   const calls = [];
   const api = async (method, p, body) => {
     calls.push({ method, path: p, body });
@@ -67,7 +88,7 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   const view = { tools: [], chips: [], fa: {} };
   const noop = () => { };
   const closed = [];
-  const ctx = { N: { id: "n1", module: "chat", eventType, tier, leader: null, title: "IT Operations", targetUrl }, view, NIK: ME, ME: "Me", api,
+  const ctx = { N: { id: "n1", module: "chat", eventType, tier, leader: null, title: "IT Operations", targetUrl }, view, NIK: ME, UID: uid, ME: "Me", api,
     id: re => targetUrl.match(re)?.[1], G: "([0-9a-fA-F-]{36})", openIPop: u => calls.push({ opened: u }), openTool: l => ({ label: l, run: noop }),
     readTool: { label: "Mark as read", run: noop }, snoozeTool: () => ({ label: "Snooze", run: noop }), closeOut: a => closed.push(a), finish: noop,
     saveRead: async (b, fn) => { const r = await fn(); return [].concat(r).every(x => x && x.ok); }, departmentOf: async () => null, manual };
@@ -136,6 +157,16 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   t = ctxFor({ items, unread: 5, listOk: false, manual: true });
   await C.make(t.ctx)();
   assert.ok(!t.view.dismiss); assert.equal((t.view.body.match(/class="msg-it/g) || []).length, 3);
+  // NIK hidden by the server: the loader still tells my messages (by user id) from other people's, in both modes.
+  const UID2 = "aaaaaaaa-0000-4000-8000-000000000001", RINA = "cccccccc-0000-4000-8000-000000000003";
+  const blind = [msg("", "Rina", "hello", { senderId: RINA }), msg("", "Me", "hi Rina", { senderId: UID2 }), msg("", "Rina", "thanks", { senderId: RINA })];
+  t = ctxFor({ items: blind, unread: 0, manual: true, uid: UID2 });
+  await C.make(t.ctx)();
+  assert.equal((t.view.body.match(/msg-it sel me/g) || []).length, 1, "only my own message says You");
+  assert.equal(t.view.who.name, "Rina");
+  t = ctxFor({ items: blind, unread: 1, uid: UID2 });
+  await C.make(t.ctx)();
+  assert.deepEqual([...t.view.body.matchAll(/<p>(.*?)<\/p>/g)].map(m => m[1]), ["thanks"], "the automatic card lists only what others wrote");
   // An emergency opened by hand behaves the same; an empty room keeps the notice's own text and the buttons.
   t = ctxFor({ items: [], unread: 0, manual: true });
   await C.make(t.ctx)();
@@ -346,6 +377,13 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   const html2 = read(path.join(ui, "popup.html"));
   assert.ok(html2.indexOf("popup-chat.js") > 0 && html2.indexOf("popup-chat.js") < html2.indexOf("popup-loaders.js"), "popup-chat.js loads before the loaders");
   assert.match(html2, /popup-chat\.css/);
+  assert.ok(html2.indexOf("who.js") > html2.indexOf("bridge.js") && html2.indexOf("who.js") < html2.indexOf("popup-full.js"), "who.js (own messages by user id) loads right after bridge.js");
+  const inboxHtml = read(path.join(ui, "inbox.html"));
+  assert.ok(inboxHtml.indexOf("who.js") > inboxHtml.indexOf("bridge.js") && inboxHtml.indexOf("who.js") < inboxHtml.indexOf("inbox.js"), "the Inbox loads who.js too");
+  assert.match(popup, /UID = m\.userId/); assert.match(popup, /uid: UID/); assert.match(popup, /make\(\{ N, view, NIK, UID, ME,/);
+  assert.match(nw, /userId = Api\.UserId,/);
+  assert.match(read(path.join(root, "src/IPop.Notifier/Windows/NotifierApp.cs")), /nik = api\.Session\?\.Nik,\r?\n\s*userId = api\.UserId,/, "the Inbox gets my user id too");
+  assert.match(read(path.join(root, "src/IPop.Notifier/Core/IPopClient.cs")), /TokenUser\.IdOf\(access\)/);
   for (const f of ["popup-chat.js", "popup.js", "popup-loaders.js", "inbox.js"]) assert.ok(read(path.join(ui, f)).split("\n").length <= 800, f + " stays under 800 lines");
   const inbox = read(path.join(ui, "inbox.js"));
   assert.match(inbox, /api\/chat\/rooms\/\$\{room\}\/read/);

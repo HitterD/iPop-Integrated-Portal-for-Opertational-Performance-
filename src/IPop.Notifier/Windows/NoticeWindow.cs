@@ -93,6 +93,7 @@ public sealed class NoticeWindow : BridgedWindow
         notice = Notice,
         me = Api.Session?.Name,
         nik = Api.Session?.Nik,
+        userId = Api.UserId,
         more,
         autoHide = AutoHideMs,
         manual = Manual,
