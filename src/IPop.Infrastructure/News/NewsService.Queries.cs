@@ -100,11 +100,12 @@ public sealed partial class NewsService
             .Where(a => postIds.Contains(a.NewsPostId) && a.Attachment.DeletedAt == null)
             .GroupBy(a => a.NewsPostId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var videos = await VideoBriefsAsync(postIds, ct);
+        var people = await NewsUserTargets.LookupAsync(db, items.SelectMany(p => p.Targets).Select(t => (t.Kind, t.Value)), ct);
 
         var summaries = items.Select(p => new NewsSummaryDto(
             p.Id, p.Type, p.Title, NormalizeStatus(p.Status), p.Author.Name, AuthorNik: "", // unused by the list; detail carries it for the avatar
             p.PublishAt, p.PublishedAt, p.IsPinned, p.PinnedAt, p.RequiresAcknowledgement,
-            p.Targets.Select(t => new NewsTargetDto(t.Kind, t.Value)).ToList(),
+            p.Targets.Select(t => NewsUserTargets.ToDto(t.Kind, t.Value, people)).ToList(),
             ackedIds.Contains(p.Id), p.CreatedAt, p.UpdatedAt,
             Summary: Excerpt(p.BodyFormat == "html" ? Mail.MailHtml.ToPlainText(p.Body) : p.Body, 160),
             IsRead: readIds.Contains(p.Id),
