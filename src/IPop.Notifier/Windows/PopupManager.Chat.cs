@@ -25,6 +25,12 @@ public sealed partial class PopupManager
         var s = settings.Effective(DateTime.UtcNow);
         var held = Held(n, s);
         if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway
+        if (OtherWindowOfRoom(n) is { } own)
+        {
+            own.Update(n);
+            if (!held) Sounds.Play(Sounds.For(n), s);
+            return;
+        }
         if (chatCard is { IsDisposed: false } card)
         {
             ApplyToCard(card, n);
@@ -33,6 +39,13 @@ public sealed partial class PopupManager
         }
         ShowWindow(n, s, held, chat: true);
     }
+
+    /// A window of this conversation that is not the tracked card (one the person opened by hand): the new message
+    /// refreshes that window, it never becomes a second, automatic card of the same conversation.
+    private NoticeWindow? OtherWindowOfRoom(Notice n) =>
+        n.TargetUrl is { } url
+            ? open.FirstOrDefault(w => !w.IsDisposed && w != chatCard && w.Notice.Module == "chat" && w.Notice.TargetUrl == url)
+            : null;
 
     /// A chat reaches the card that is already up (ChatStack decides: refresh, fold behind it, or take its place).
     private void ApplyToCard(NoticeWindow card, Notice n)
@@ -51,6 +64,7 @@ public sealed partial class PopupManager
     {
         var n = waiting.Dequeue();
         if (n.Module != "chat") { Open(n, s with { Style = "stack" }, minimized: false); return; }
+        if (OtherWindowOfRoom(n) is { } own) { own.Update(n); return; }
         if (chatCard is { IsDisposed: false } card) { ApplyToCard(card, n); return; }
         Open(n, s with { Style = "stack" }, minimized: false, chat: true);
     }
