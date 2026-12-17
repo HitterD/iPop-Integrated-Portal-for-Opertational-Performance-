@@ -857,7 +857,7 @@
         var rows = RowsFor(row);
         foreach (var m in d.Members.Where(m => m.IsActive))
         {
-            var chip = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, m.Site);
+            var chip = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
             if (!rows.Any(x => MailRecipientKey.Same(x, chip))) rows.Add(chip);
         }
         GroupsFor(row).RemoveAll(x => x.Id == d.Id);

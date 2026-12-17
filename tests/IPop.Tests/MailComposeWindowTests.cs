@@ -17,7 +17,7 @@ namespace IPop.Tests;
 public sealed class MailComposeWindowTests
 {
     private static MemberSearchRow P(string nik, string name, string? dept, string? site = null, string? email = null, string? position = null, Guid? id = null, string? photo = null)
-        => new(nik, name, position, dept, id, site, email, photo);
+        => new(nik, name, position, dept, id, email, site, photo);
 
     // ── who is told apart, and how ──
 
@@ -152,7 +152,7 @@ public sealed class MailComposeWindowTests
         var gone = t.AddUser("C3", active: false); gone.Name = "Gone";
         t.Db.SaveChanges();
 
-        var user = await DirectoryEndpoints.LookupMembersCore(["A1", "B2", "C3", "NOPE", " "], null, admin: false, t.Db, default);
+        var user = await DirectoryPeople.LookupMembersCore(["A1", "B2", "C3", "NOPE", " "], null, admin: false, t.Db, default);
         Assert.Equal(["A1", "B2"], user.Select(r => r.Nik).Order());
         Assert.All(user, r => Assert.Null(r.Position));
         Assert.Equal("Sepanjang", user.Single(r => r.Nik == "A1").Site);
@@ -160,7 +160,7 @@ public sealed class MailComposeWindowTests
         Assert.Equal("budi@santos.co.id", user.Single(r => r.Nik == "A1").Email);
         Assert.Equal("ICT", user.Single(r => r.Nik == "A1").Department);
 
-        var admin = await DirectoryEndpoints.LookupMembersCore(["A1"], null, admin: true, t.Db, default);
+        var admin = await DirectoryPeople.LookupMembersCore(["A1"], null, admin: true, t.Db, default);
         Assert.Equal("Head of ICT", Assert.Single(admin).Position);
     }
 
@@ -171,23 +171,23 @@ public sealed class MailComposeWindowTests
         var a = t.AddUser("A1"); a.Name = "Budi"; a.PhotoPath = "photo-guid-1";
         var b = t.AddUser("B2"); b.Name = "Rina";
         t.Db.SaveChanges();
-        var rows = await DirectoryEndpoints.LookupMembersCore(null, [a.Id], admin: false, t.Db, default);
+        var rows = await DirectoryPeople.LookupMembersCore(null, [a.Id], admin: false, t.Db, default);
         var row = Assert.Single(rows);
         Assert.Equal(a.Id, row.UserId);
         Assert.Equal("photo-guid-1", row.PhotoId);
         // Both keys together: each person once.
-        Assert.Equal(2, (await DirectoryEndpoints.LookupMembersCore(["B2"], [a.Id], false, t.Db, default)).Length);
+        Assert.Equal(2, (await DirectoryPeople.LookupMembersCore(["B2"], [a.Id], false, t.Db, default)).Length);
     }
 
     [Fact]
     public async Task Lookup_is_capped_and_empty_input_is_empty()
     {
         using var t = new TestDb();
-        Assert.Empty(await DirectoryEndpoints.LookupMembersCore(null, null, false, t.Db, default));
-        Assert.Empty(await DirectoryEndpoints.LookupMembersCore([], [], false, t.Db, default));
-        for (var i = 0; i < DirectoryEndpoints.MemberLookupMax + 20; i++) t.AddUser($"U{i:000}");
-        var niks = Enumerable.Range(0, DirectoryEndpoints.MemberLookupMax + 20).Select(i => $"U{i:000}").ToArray();
-        Assert.Equal(DirectoryEndpoints.MemberLookupMax, (await DirectoryEndpoints.LookupMembersCore(niks, null, false, t.Db, default)).Length);
+        Assert.Empty(await DirectoryPeople.LookupMembersCore(null, null, false, t.Db, default));
+        Assert.Empty(await DirectoryPeople.LookupMembersCore([], [], false, t.Db, default));
+        for (var i = 0; i < DirectoryPeople.MemberLookupMax + 20; i++) t.AddUser($"U{i:000}");
+        var niks = Enumerable.Range(0, DirectoryPeople.MemberLookupMax + 20).Select(i => $"U{i:000}").ToArray();
+        Assert.Equal(DirectoryPeople.MemberLookupMax, (await DirectoryPeople.LookupMembersCore(niks, null, false, t.Db, default)).Length);
     }
 
     [Fact]

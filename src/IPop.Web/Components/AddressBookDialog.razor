@@ -176,7 +176,7 @@
                         <label class="ab-row @(already ? "already" : "")" role="option" aria-selected="@(on ? "true" : "false")">
                             <input type="checkbox" checked="@on" disabled="@already" @onchange="() => Toggle(r)" />
                             <PersonAvatar Nik="@r.Nik" Name="@r.Name" Size="30" Decorative="true" />
-                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.Where)</small></span>
+                            <span class="ab-name">@r.Name<small>@(already ? "Already added" : r.PlacementLabel)</small></span>
                         </label>
                     </Virtualize>
                 </div>
@@ -371,7 +371,7 @@
         var meNik = Auth.Me?.Nik;
         var meId = Auth.Me?.UserId;
         rows = (page?.Items ?? []).Where(e => e.UserId is { } id && meId is { } mine ? id != mine : e.Nik != meNik)
-            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Site, e.Email, e.PhotoPath)).ToList();
+            .Select(e => new MemberSearchRow(e.Nik, e.Name, e.Position, e.Department, e.UserId, e.Email, e.Site, e.PhotoPath)).ToList();
         loading = false;
         StateHasChanged();
     }
@@ -535,7 +535,7 @@
         if (detail is null) { Toasts.Show("That group no longer exists.", ToastKind.Error); await LoadGroupsAsync(); return; }
         picked.Clear();
         foreach (var m in detail.Members.Where(m => m.IsActive))
-            picked[m.Nik] = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, m.Site);
+            picked[m.Nik] = new MemberSearchRow(m.Nik, m.Name, null, m.Department, m.UserId, Site: m.Site);
         editingGroup = g;
         groupName = g.Name;
         tab = "people";
