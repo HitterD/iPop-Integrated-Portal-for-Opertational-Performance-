@@ -1,0 +1,95 @@
+@using IPop.Application.Mail
+@using IPop.Web.Components.Mail
+@inject MailTagService Tags
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@*
+    Admin → Mail → Official tags (mockup docs/mockups/mail-tags.html, "Admin: official tags"). Official tags are recognised in
+    every subject and listed in every mailbox. The name is fixed once created; meaning, colour, order and on/off change.
+    The server checks the Admin role on every call (AdminOnly), this page is only the door.
+*@
+<p class="adm-summary">
+    <span>A mail is tagged when its subject starts with <b>[KPI]</b> (any case). Unknown words in brackets stay plain text.</span>
+    <span>Turning a tag off keeps old subjects as text and hides it from every Tags list.</span>
+</p>
+
+<div class="adm-card">
+    @if (rows is null && !failed) { <div class="mtag-adm-empty"><span class="skel-inline"></span></div> }
+    else if (failed) { <div class="mtag-adm-empty" role="alert">Couldn't load the tags. <button type="button" class="btn-sm" @onclick="LoadAsync">Try again</button></div> }
+    else
+    {
+        <div class="mtag-adm-scroll"><table class="mtag-adm-tbl">
+            <thead><tr><th>Tag</th><th>Meaning (shown to users)</th><th>Colour</th><th class="num">Used, 30 days</th><th>On</th></tr></thead>
+            <tbody>
+            @foreach (var r in rows!)
+            {
+                var t = r.Tag;
+                <tr class="@(t.IsActive ? "" : "off")">
+                    <td><MailTagChip Tag="t" Large="true" /></td>
+                    <td><input class="adm-email-input mtag-adm-desc" aria-label="Meaning of @t.Name" maxlength="200" value="@t.Description"
+                               @onchange="e => SaveDescAsync(t, e.Value?.ToString())" /></td>
+                    <td><span class="mtag-sws" role="radiogroup" aria-label="Colour of @t.Name">
+                        @foreach (var c in MailSubjectTags.Palette)
+                        {
+                            var col = c;
+                            <button type="button" role="radio" class="mtag-sw @(string.Equals(t.Color, col, StringComparison.OrdinalIgnoreCase) ? "on" : "")" style="--c:@col"
+                                    aria-checked="@(string.Equals(t.Color, col, StringComparison.OrdinalIgnoreCase) ? "true" : "false")" aria-label="@col for @t.Name" @onclick="() => SaveAsync(t, color: col)"></button>
+                        }
+                    </span></td>
+                    <td class="num">@r.Used30Days.ToString("N0")</td>
+                    <td><button type="button" class="apple-switch @(t.IsActive ? "on" : "")" role="switch" aria-label="@t.Name is @(t.IsActive ? "on" : "off")"
+                                aria-checked="@(t.IsActive ? "true" : "false")" @onclick="() => SaveAsync(t, active: !t.IsActive)"><span class="apple-switch-knob"></span></button></td>
+                </tr>
+            }
+            </tbody>
+        </table></div>
+        <form class="mtag-adm-add" @onsubmit="AddAsync" @onsubmit:preventDefault>
+            <input class="adm-email-input" aria-label="New official tag name" maxlength="@MailSubjectTags.MaxNameLength" placeholder="New tag, e.g. FINANCE" autocomplete="off" @bind="newName" @bind:event="oninput" />
+            <input class="adm-email-input mtag-adm-desc" aria-label="Meaning of the new tag" maxlength="200" placeholder="What it means" autocomplete="off" @bind="newDesc" @bind:event="oninput" />
+            <button type="submit" class="btn-sm accent" disabled="@(busy || string.IsNullOrWhiteSpace(newName))"><i data-lucide="plus"></i> New official tag</button>
+            <small>Up to @MailSubjectTags.MaxNameLength characters: letters, numbers, spaces, dash. The name cannot change later.</small>
+        </form>
+    }
+</div>
+
+@if (error is not null) { <p class="adm-hris-result bad adm-email-banner" role="alert"><i data-lucide="alert-circle"></i><span>@error</span></p> }
+
+@code {
+    private List<OfficialTagAdminDto>? rows;
+    private bool failed, busy;
+    private string newName = "", newDesc = "";
+    private string? error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override async Task OnAfterRenderAsync(bool firstRender) => await JS.InvokeVoidAsync("ipop.icons");
+
+    private async Task LoadAsync()
+    {
+        failed = false;
+        try { rows = (await Tags.AdminListAsync())?.ToList(); failed = rows is null; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { failed = true; }
+    }
+
+    private async Task SaveDescAsync(MailTagDto t, string? text) => await SaveAsync(t, desc: text ?? "");
+
+    private async Task SaveAsync(MailTagDto t, string? desc = null, string? color = null, bool? active = null)
+    {
+        error = null;
+        var res = await Tags.AdminUpdateAsync(t.Id, desc, color, null, active);
+        if (res.Tag is null) { error = res.Error; return; }
+        await LoadAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        if (busy) return;
+        busy = true; error = null;
+        var color = MailSubjectTags.Palette[(rows?.Count ?? 0) % MailSubjectTags.Palette.Count];
+        var res = await Tags.AdminCreateAsync(newName, string.IsNullOrWhiteSpace(newDesc) ? null : newDesc, color);
+        busy = false;
+        if (res.Tag is null) { error = res.Error; return; }
+        newName = ""; newDesc = "";
+        Toasts.Show($"Official tag {res.Tag.Name} added", ToastKind.Success);
+        await LoadAsync();
+    }
+}

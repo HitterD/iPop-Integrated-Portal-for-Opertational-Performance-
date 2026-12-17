@@ -95,6 +95,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<MailInlineImage> MailInlineImages => Set<MailInlineImage>();
     // Surat Lanjutan (Fase 3)
     public DbSet<MailLabel> MailLabels => Set<MailLabel>();
+    public DbSet<MailTag> MailTags => Set<MailTag>();
     public DbSet<MailLabelAssignment> MailLabelAssignments => Set<MailLabelAssignment>();
     public DbSet<MailRule> MailRules => Set<MailRule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();
@@ -699,6 +700,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Color).HasMaxLength(9);
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+        MailTagModel.Configure(b);
         b.Entity<MailLabelAssignment>(e =>
         {
             e.HasIndex(x => new { x.LabelId, x.MailId }).IsUnique();
