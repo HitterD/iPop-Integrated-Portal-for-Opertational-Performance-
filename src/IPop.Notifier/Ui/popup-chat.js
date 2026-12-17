@@ -5,6 +5,9 @@
 //  2. "+N other chats": the other conversations that wait behind the one card (sent by PopupManager), a clickable
 //     summary row that expands to Open chat / Mark as read per chat;
 //  3. auto-hide: the card closes by itself after ~8 s and pauses while hovered, focused, replying or hidden.
+// Rules 1 and 3 (and "read elsewhere = dismiss") are for the AUTOMATIC card, a message that just arrived. A window the
+// person opened themselves (clicked in the Notifications panel / Inbox: `ctx.manual`) shows the last messages of the
+// room, read or not, with every button, and stays until they close it or act on it: nothing dismisses it.
 // Chat is also marked read on the chat itself (POST api/chat/rooms/{id}/read) so the badge and popup on the web follow.
 (function () {
   const { esc } = window.app;
@@ -31,6 +34,14 @@
     const total = unread !== undefined ? Math.max(visible.length, unread - gone) : visible.length;
     const shown = visible.slice(-MAX_SHOWN);
     return { shown, total, more: Math.max(0, total - shown.length) };
+  }
+
+  // The last (up to 3) messages of the room, oldest first, read or not, from either side (my own say "You"): what a
+  // window opened by hand shows. Deleted / system messages and thread replies never show.
+  function pickLast(items) {
+    const live = (items || []).filter(x => x && x.type !== 'system' && !x.threadParentId && !x.isDeleted)
+      .slice().sort((a, b) => (new Date(a.createdAt) - new Date(b.createdAt)));
+    return live.slice(-MAX_SHOWN);
   }
 
   // Both room lists (direct + groups) keyed by room id: UnreadCount, name and last message of every conversation.
@@ -67,6 +78,7 @@
 
   function make(ctx) {
     const { N, view, NIK, api, id, G, openIPop, openTool, readTool, snoozeTool, closeOut, saveRead } = ctx;
+    const manual = !!ctx.manual;
     return async function chat() {
       const room = id(new RegExp('^/chat/' + G));
       if (!room) return false;
@@ -75,17 +87,24 @@
       const [r, map] = await Promise.all([api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=20`), roomMap(api)]);
       const items = (r.ok && (r.json?.items || r.json?.Items)) || [];
       const unread = map ? unreadOf(map.get(room.toLowerCase())) : undefined;
-      if (items.length || unread !== undefined) {
+      const one = (x, mine) => `<div class="msg-it sel ${mine ? 'me' : ''}"><b>${esc(mine ? 'You' : x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
+      const filesOf = list => list.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
+      const whoOf = them => ({ name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title });
+      if (manual) {
+        // Opened by hand: the last messages whatever their read state, never dismissed; the "unread" chip only when there is any.
+        const last = pickLast(items), them = last.filter(x => !same(x.senderNik, NIK)).slice(-1)[0];
+        if (them) view.who = whoOf(them);
+        if (last.length) { view.body = `<div class="msg-list">${last.map(x => one(x, same(x.senderNik, NIK))).join('')}</div>`; view.files = filesOf(last); }
+        if (unread > 0) view.unread = unread;
+      } else if (items.length || unread !== undefined) {
         const p = pick(items, NIK, unread);
         // Read somewhere else before the card even loaded: nothing to show (an emergency always stays).
         if (unread === 0 && N.eventType !== 'chat.emergency') view.dismiss = true;
         if (p.shown.length) {
-          const them = p.shown[p.shown.length - 1];
-          view.who = { name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title };
-          const one = x => `<div class="msg-it sel"><b>${esc(x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
+          view.who = whoOf(p.shown[p.shown.length - 1]);
           const more = p.more ? `<div class="more-unread"><b>+${p.more} more unread message${p.more > 1 ? 's' : ''}</b><span>Unread only</span></div>` : '';
-          view.body = `<div class="msg-list">${p.shown.map(one).join('')}</div>${more}`;
-          view.files = p.shown.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
+          view.body = `<div class="msg-list">${p.shown.map(x => one(x, false)).join('')}</div>${more}`;
+          view.files = filesOf(p.shown);
           view.unread = p.total;
         }
       }
@@ -119,7 +138,7 @@
         { label: IC('reply') + 'Reply', cls: 'p', reply: true },
         { label: IC('arrow-up-right') + 'Open chat', run: async () => { openIPop(N.targetUrl); await markChat(false); closeOut('open'); } },
         { label: IC('check') + 'Mark as read', run: async b => saveRead(b, () => markChat(true)) },
-        ...(N.tier === 'act' ? [snoozeTool(false)] : []),
+        ...(N.tier === 'act' || manual ? [snoozeTool(false)] : []),
       ];
     };
   }
@@ -233,5 +252,5 @@
     });
   }
 
-  window.popupChat = { pick, roomMap, readRoom, make, autoHide, bindAutoHide, drawOthers, wireOthers, stripHtml, drawBar };
+  window.popupChat = { pick, pickLast, roomMap, readRoom, make, autoHide, bindAutoHide, drawOthers, wireOthers, stripHtml, drawBar };
 })();

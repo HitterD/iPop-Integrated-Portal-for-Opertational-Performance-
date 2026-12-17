@@ -54,7 +54,7 @@ const msg = (nik, name, text, extra = {}) => ({ id: "m" + ++n, senderNik: nik, s
 }
 
 // ── the loader, against a fake iPop API ──
-function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eventType = "chat.message", readStatus = 204 }) {
+function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eventType = "chat.message", readStatus = 204, manual = false, tier = "act" }) {
   const calls = [];
   const api = async (method, p, body) => {
     calls.push({ method, path: p, body });
@@ -67,10 +67,10 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   const view = { tools: [], chips: [], fa: {} };
   const noop = () => { };
   const closed = [];
-  const ctx = { N: { id: "n1", module: "chat", eventType, tier: "act", leader: null, title: "IT Operations", targetUrl }, view, NIK: ME, ME: "Me", api,
+  const ctx = { N: { id: "n1", module: "chat", eventType, tier, leader: null, title: "IT Operations", targetUrl }, view, NIK: ME, ME: "Me", api,
     id: re => targetUrl.match(re)?.[1], G: "([0-9a-fA-F-]{36})", openIPop: u => calls.push({ opened: u }), openTool: l => ({ label: l, run: noop }),
     readTool: { label: "Mark as read", run: noop }, snoozeTool: () => ({ label: "Snooze", run: noop }), closeOut: a => closed.push(a), finish: noop,
-    saveRead: async (b, fn) => { const r = await fn(); return [].concat(r).every(x => x && x.ok); }, departmentOf: async () => null };
+    saveRead: async (b, fn) => { const r = await fn(); return [].concat(r).every(x => x && x.ok); }, departmentOf: async () => null, manual };
   return { ctx, view, calls, closed };
 }
 
@@ -109,6 +109,47 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   t = ctxFor({ items, unread: 0, eventType: "chat.emergency" });
   await C.make(t.ctx)();
   assert.ok(!t.view.dismiss);
+
+  // ── opened by hand (Notifications panel / Inbox): the last messages, read or not, every button, never dismissed ──
+  // Regression (1.9.1): clicking an already-read chat notification opened a faded window with one message and no buttons that
+  // closed itself, because the automatic rules (unread === 0 → dismiss) ran for a window the person asked for.
+  t = ctxFor({ items, unread: 0, manual: true });
+  await C.make(t.ctx)();
+  assert.ok(!t.view.dismiss, "a manual open is never dismissed because the room is already read");
+  assert.equal((t.view.body.match(/class="msg-it/g) || []).length, 3, "the last 3 messages, read ones included");
+  assert.ok(/q3/.test(t.view.body) && /q4/.test(t.view.body) && /q5/.test(t.view.body) && !/q1/.test(t.view.body));
+  assert.ok(!/more unread|Unread only/.test(t.view.body), "no unread-only footer");
+  assert.ok(!t.view.unread, "no unread chip when everything is read");
+  assert.equal(t.view.who.name, "Rina");
+  assert.deepEqual([...t.view.tools.map(x => x.label.replace(/^\[[\w-]+\]/, ""))], ["Reply", "Open chat", "Mark as read", "Snooze"], "all buttons, Snooze too");
+  assert.ok(typeof t.view.send === "function" && t.view.reply, "inline reply is there");
+  // Both sides show; my own messages say "You" (accurate), the others their name.
+  t = ctxFor({ items, unread: 0, manual: true, eventType: "chat.message" });
+  const mixed = [msg("0003", "Rina", "hello"), msg(ME, "Me", "hi Rina"), msg("0003", "Rina", "thanks")];
+  t = ctxFor({ items: mixed, unread: 0, manual: true });
+  await C.make(t.ctx)();
+  assert.match(t.view.body, /<b>You<\/b>/); assert.match(t.view.body, /msg-it sel me/); assert.match(t.view.body, /<b>Rina<\/b>/);
+  // Unread ones still count in the chip; older history stays out; no unread count at all (room list down) still works.
+  t = ctxFor({ items, unread: 2, manual: true });
+  await C.make(t.ctx)();
+  assert.equal(t.view.unread, 2); assert.ok(!t.view.dismiss);
+  t = ctxFor({ items, unread: 5, listOk: false, manual: true });
+  await C.make(t.ctx)();
+  assert.ok(!t.view.dismiss); assert.equal((t.view.body.match(/class="msg-it/g) || []).length, 3);
+  // An emergency opened by hand behaves the same; an empty room keeps the notice's own text and the buttons.
+  t = ctxFor({ items: [], unread: 0, manual: true });
+  await C.make(t.ctx)();
+  assert.ok(!t.view.dismiss && t.view.tools.length === 4 && t.view.body === undefined);
+  // The automatic card is unchanged by all this: an act-tier card has Snooze, others do not; unread 0 still dismisses.
+  t = ctxFor({ items, unread: 0 });
+  await C.make(t.ctx)();
+  assert.equal(t.view.dismiss, true);
+  assert.equal(t.view.tools.length, 4);
+  t = ctxFor({ items, unread: 3, tier: "msg" });
+  await C.make(t.ctx)();
+  assert.equal(t.view.tools.length, 3, "automatic non-act card has no Snooze");
+  // pickLast: newest 3, oldest first, no deleted / system / thread.
+  assert.deepEqual([...C.pickLast([msg("0003", "R", "a"), msg("0003", "R", "gone", { isDeleted: true }), msg("0003", "R", "sys", { type: "system" }), msg("0003", "R", "th", { threadParentId: "x" }), msg("0003", "R", "b"), msg(ME, "Me", "c"), msg("0003", "R", "d")]).map(x => x.content)], ["b", "c", "d"]);
 
   // Room list unreachable: unknown unread count → still only what others wrote after my last message, never dismissed.
   t = ctxFor({ items, unread: 5, listOk: false });
@@ -281,7 +322,16 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   assert.match(read(path.join(root, "src/IPop.Notifier/Windows/NotifierApp.cs")), /feed\.ChatRead \+= room => Post\(.*popups\.ChatRead\(room\); Toasts\.RemoveChat\(room\)/);
 
   const popup = read(path.join(ui, "popup.js"));
-  assert.match(popup, /if \(view\.dismiss\) return closeOut\('read'\)/);
+  assert.match(popup, /if \(view\.dismiss && !MANUAL\) return closeOut\('read'\)/, "a manual window is never dismissed by the page");
+  assert.match(popup, /MANUAL = !!m\.manual/); assert.match(popup, /if \(!AUTOHIDE \|\| MANUAL \|\|/, "a manual window never starts the auto-hide countdown");
+  assert.match(popup, /departmentOf, saveRead, manual: MANUAL \}\)/, "the loaders know it was opened by hand");
+  const pmChat = read(path.join(root, "src/IPop.Notifier/Windows/PopupManager.Chat.cs"));
+  assert.match(pm, /Open\(n, s with \{ Style = "windows" \}, minimized: false, manual: true\)/, "the Inbox/panel click opens a manual window");
+  assert.match(pm, /same\.MakeManual\(\)/, "an automatic card of that room that is up becomes manual");
+  assert.match(pmChat, /chats\.Incoming\(n, card\.Replying \|\| card\.Manual\)/, "a manual card is not replaced by another chat");
+  assert.match(pmChat, /!w\.Replying && !w\.Manual\)/, "chatRead does not close a manual window");
+  const nw = read(path.join(root, "src/IPop.Notifier/Windows/NoticeWindow.cs"));
+  assert.match(nw, /manual = Manual,/); assert.match(nw, /AutoHideMs = Manual \? 0 : ms/);
   assert.match(popup, /onExpire: \(\) => closeOut\(\)/);
   assert.match(popup, /post\(\{ type: 'replying', on: true \}\)/);
   const html2 = read(path.join(ui, "popup.html"));

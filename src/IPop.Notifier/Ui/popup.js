@@ -8,11 +8,13 @@
   let N, STYLE, ME, NIK, MORE = 0, PENDING = null, CTX = null, root, view = {}, drawn = false, loaded = false, rang = false;
   // Chat cards (BIGIS #162, popup-chat.js): AUTOHIDE = ms until the card closes itself (0 = never), OTHERS = the other chats waiting behind it, ah = the countdown.
   let AUTOHIDE = 0, OTHERS = [], ah = null, hiddenWired = false;
+  // MANUAL: the person opened this window themselves (Notifications panel / Inbox): never dismissed or auto-hidden for them.
+  let MANUAL = false;
   // Maximised (1.5.1, mockup priority.html screen 7): the window becomes what was sent — one layout per source
   // (popup-full.js) from the same real data the loaders fetch (view.src). Restoring goes back to the 440×560 card.
   const isMax = () => document.documentElement.classList.contains('max');
 
-  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; MORE = m.more || 0; AUTOHIDE = m.autoHide || 0; OTHERS = m.others || []; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
+  app.on('notice', m => { const prev = N; N = m.notice; STYLE = m.style; ME = m.me; NIK = m.nik; MORE = m.more || 0; AUTOHIDE = m.autoHide || 0; MANUAL = !!m.manual; OTHERS = m.others || []; PENDING = m.pending || null; CTX = m.ctx || CTX; render(prev); });
   // Tiers / leaders / VIPs changed (1.5.0): the header chip follows.
   app.on('context', m => { CTX = m.ctx; if (N && root && window.tiers) { const c = window.tiers.classify(N, CTX); N.leader = c.leader || N.leader; shell(); } });
   app.on('more', m => { MORE = m.count; showMore(); });
@@ -52,7 +54,7 @@
     load().catch(() => { }).finally(() => {
       loaded = true;
       // A chat read somewhere else before the card loaded has nothing left to show.
-      if (view.dismiss) return closeOut('read');
+      if (view.dismiss && !MANUAL) return closeOut('read');
       shell();
     });
   }
@@ -78,7 +80,7 @@
   function armChat(box) {
     const C = window.popupChat;
     C.wireOthers(box, chatEnv); C.drawOthers(box, chatEnv);
-    if (!AUTOHIDE || !loaded || N.eventType === 'chat.emergency') return;
+    if (!AUTOHIDE || MANUAL || !loaded || N.eventType === 'chat.emergency') return;
     if (!ah) {
       ah = C.autoHide({ ms: AUTOHIDE, onExpire: () => closeOut(), onTick: (l, held) => { if (ah) C.drawBar(root.firstElementChild, AUTOHIDE, l, held ? ah.holds() : []); } });
       if (document.hidden) ah.hold('hidden');
@@ -601,7 +603,7 @@
       return r;
     };
     const loaders = window.popupLoaders.make({ N, view, NIK, ME, api: track, image, esc, post, snack, id, G, openIPop, markRead, openTool, readTool,
-      snoozeTool, closeOut, finish, okSnack, failSnack, departmentOf, saveRead });
+      snoozeTool, closeOut, finish, okSnack, failSnack, departmentOf, saveRead, manual: MANUAL });
     const fn = loaders[N.module];
     if (!(fn && await fn() !== false)) view.tools = [openTool('Open in iPop', null, true), readTool, ...(N.tier === 'act' ? [snoozeTool(false)] : [])];
     if (N.kind === 'approval') await approvalTools();
