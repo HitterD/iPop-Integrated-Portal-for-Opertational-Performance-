@@ -97,4 +97,28 @@ public class ChatNotifierNikTests
         Assert.DoesNotContain(Theirs, sent.Items[0].Json);
         Assert.True(new ChatPrivacyOptions().HideNik);
     }
+
+    /// Fail closed for the realtime side: EVERY method of IChatNotifier (so any event added later) is driven with a payload whose every string, NIK-named
+    /// ones included, is a marker. None may reach the socket; with the switch off the marker does show up in the messages (the guard is not vacuous).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Every_IChatNotifier_method_sends_no_NIK_and_a_future_one_is_caught_here(bool hide)
+    {
+        var (n, sent, db) = Make(hide); using var _ = db;
+        var methods = typeof(IChatNotifier).GetMethods();
+        Assert.True(methods.Length >= 13, "the interface was expected to have all its events");
+        foreach (var m in methods)
+        {
+            var args = m.GetParameters().Select(p => p.ParameterType == typeof(string) && p.Name!.Contains("nik", StringComparison.OrdinalIgnoreCase)
+                ? NikFiller.Marker + "-" + p.Name
+                : p.ParameterType == typeof(string) ? (p.Name == "excludingConnectionId" ? null : "x")
+                : p.ParameterType == typeof(IEnumerable<Guid>) ? new List<Guid> { Guid.NewGuid() }
+                : NikFiller.Build(p.ParameterType, 0, p.Name)).ToArray();
+            await (Task)m.Invoke(n, args)!;
+        }
+        Assert.True(sent.Items.Count >= 10, $"most methods send something ({sent.Items.Count})");
+        if (hide) Assert.All(sent.Items, i => Assert.DoesNotContain(NikFiller.Marker, i.Json));
+        else Assert.Contains(sent.Items, i => i.Json.Contains(NikFiller.Marker));
+    }
 }

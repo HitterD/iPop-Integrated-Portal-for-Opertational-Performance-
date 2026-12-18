@@ -19,7 +19,7 @@ public static class StickerEndpoints
 
     public static IEndpointRouteBuilder MapStickers(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/chat/stickers").RequireAuthorization();
+        var g = app.MapGroup("/api/chat/stickers").RequireAuthorization().AddEndpointFilter<ChatNikFilter>();
 
         g.MapGet("", async (HttpContext http, IStickerService svc, IPopDbContext db, CancellationToken ct) =>
         {

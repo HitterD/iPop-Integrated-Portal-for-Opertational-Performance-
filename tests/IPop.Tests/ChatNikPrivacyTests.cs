@@ -267,4 +267,18 @@ public class ChatNikPrivacyTests
         Assert.NotNull(ChatNikRedaction.Apply(new List<RoomMediaItemDto>(), me, "A"));
         Assert.NotNull(ChatNikRedaction.Apply(new ChatRoomDto(Guid.NewGuid(), "group", "G", null, 1, 0, [new MemberDto(me, "A", "n", "member", "on")], "owner", [new MentionUserDto(me, "A", "n", true)]), me, "A"));
     }
+
+    [Fact]
+    public async Task A_poll_that_carries_an_attachment_is_never_shown_as_the_media_caption()
+    {
+        // The UI cannot attach a file to a poll, the API can: the gallery's caption is the message text, which for a poll is its voter list.
+        using var w = new ChatNikPrivacyWorld();
+        var poll = w.T.AddMessage(w.Group.Id, w.Ra.Id, w.LegacyPoll.Content);
+        w.T.Db.ChatAttachments.Add(new IPop.Core.Entities.ChatAttachment { Id = Guid.NewGuid(), MessageId = poll.Id, FileName = "p.png", FileSize = 1, MimeType = "image/png", SynologyServer = "local", SynologyPath = "chat-files/p.png", Width = 1, Height = 1, CreatedAt = DateTime.UtcNow });
+        w.T.Db.SaveChanges();
+        var items = await new IPop.Infrastructure.Chat.ChatService(w.T.Verify()).GetRoomMediaAsync(w.Group.Id, w.Me.Id, default, 50);
+        var item = items.Single(i => i.MessageId == poll.Id);
+        Assert.Null(item.Caption);
+        Assert.Equal("photo of the belt", items.Single(i => i.MessageId == w.WithPhoto.Id).Caption);      // an ordinary caption is untouched
+    }
 }

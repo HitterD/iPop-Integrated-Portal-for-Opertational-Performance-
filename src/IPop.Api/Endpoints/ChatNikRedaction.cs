@@ -23,6 +23,10 @@ internal static class ChatNikRedaction
         IEnumerable<RoomListDto> l => l.Select(Room).ToList(),
         IEnumerable<RoomMediaItemDto> l => l.Select(x => Media(x, me)).ToList(),
         IEnumerable<MemberDto> l => l.Select(x => Member(x, me)).ToList(),
+        IEnumerable<MentionUserDto> l => l.Select(x => Mention(x, me)).ToList(),
+        MemberDto x => Member(x, me),
+        MentionUserDto x => Mention(x, me),
+        RoomMediaItemDto x => Media(x, me),
         ChatRoomDto c => c with { Members = c.Members.Select(x => Member(x, me)).ToList(), MentionDirectory = c.MentionDirectory.Select(x => Mention(x, me)).ToList() },
         RoomListDto r => Room(r),
         TypingDto t => t with { UserNik = "" },
@@ -51,9 +55,30 @@ internal static class ChatNikRedaction
     /// True when the type, or anything it holds (properties, list and generic arguments, nested), has a NIK field.
     internal static bool CarriesNik(Type t) => Carries.GetOrAdd(t, x => Reaches(x, []));
 
+    /// A property that can hold a NIK, by NAME (case-insensitive, so a lowercase `nik` of an anonymous object counts) and by shape: a string, or
+    /// any collection of strings (list, array, set). `ManagerNik`, `SenderNik`, `MentionedNiks`, `nik`, `niks`.
     internal static bool IsNikField(System.Reflection.PropertyInfo p) =>
-        (p.PropertyType == typeof(string) && p.Name.EndsWith("Nik", StringComparison.Ordinal))
-        || (p.PropertyType == typeof(IReadOnlyList<string>) && p.Name.EndsWith("Niks", StringComparison.Ordinal));
+        p.Name.Contains("nik", StringComparison.OrdinalIgnoreCase) && (p.PropertyType == typeof(string) || IsStringCollection(p.PropertyType));
+
+    private static bool IsStringCollection(Type t)
+        => t != typeof(string) && (t == typeof(string[]) || t.GetInterfaces().Append(t).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>) && i.GetGenericArguments()[0] == typeof(string)));
+
+    /// A property whose declared type says nothing about what it holds (object, a dictionary that may be keyed by NIK, a non-generic collection):
+    /// it cannot be shown to be NIK-free, so a response with one is refused unless somebody wrote a rule for its type.
+    internal static bool IsOpaque(System.Reflection.PropertyInfo p)
+    {
+        var t = p.PropertyType;
+        if (t == typeof(object) || t == typeof(string) || t.IsArray) return t == typeof(object);
+        foreach (var i in t.GetInterfaces().Append(t).Where(i => i.IsGenericType))
+        {
+            var d = i.GetGenericTypeDefinition();
+            // A dictionary keyed (or valued) by string/object may be keyed by NIK; one keyed by Guid or int cannot.
+            if (d == typeof(IDictionary<,>) || d == typeof(IReadOnlyDictionary<,>))
+                return i.GetGenericArguments().Any(a => a == typeof(string) || a == typeof(object));
+        }
+        // A non-generic collection says nothing about its items.
+        return !t.IsGenericType && (typeof(System.Collections.IDictionary).IsAssignableFrom(t) || typeof(System.Collections.IEnumerable).IsAssignableFrom(t));
+    }
 
     private static bool Reaches(Type t, HashSet<Type> seen)
     {
@@ -62,8 +87,9 @@ internal static class ChatNikRedaction
         if (t.IsGenericType && t.GetGenericArguments().Any(a => Reaches(a, seen))) return true;
         // Only DTOs and anonymous response objects are walked; framework types hold no NIK, and entities are not responses.
         if (t.IsPrimitive || t == typeof(string) || t.Namespace?.StartsWith("System") == true || t.Namespace?.StartsWith("IPop.Core") == true) return false;
-        if (t.GetProperties().Any(IsNikField)) return true;
-        return t.GetProperties().Any(p => Reaches(p.PropertyType, seen));
+        var props = t.GetProperties().Where(p => p.GetIndexParameters().Length == 0).ToList();
+        if (props.Any(p => IsNikField(p) || IsOpaque(p))) return true;
+        return props.Any(p => Reaches(p.PropertyType, seen));
     }
 
     private static string Own(string? nik, Guid? owner, Guid? me) => owner is { } o && o != Guid.Empty && o == me ? nik ?? "" : "";

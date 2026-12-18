@@ -95,6 +95,7 @@ data:
   IDesk__PublicUrl: "https://idesk.santos.co.id"
   IDesk__ClientId: "ipop"
   IDesk__SignInWithIpop: "true"
+  # Chat__HideNik: "false"   # EMERGENCY ONLY (docs/deploy/chat-hide-nik.md): default is true = no NIK of others for ordinary users. false rolls the privacy rule BACK.
   Oidc__Enabled: "true"
   Oidc__AllowHttp: "true"
   Logging__LogLevel__Default: "Information"

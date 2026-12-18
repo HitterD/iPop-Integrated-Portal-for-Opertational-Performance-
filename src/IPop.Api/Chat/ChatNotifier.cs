@@ -19,7 +19,13 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
     // One payload goes to every member of a room, so it can hold nobody's NIK (the same office rule as the REST filter; there is no "caller").
     // Chat:HideNik=false is the emergency way back for an older client that still reads them.
     private bool Hide => privacy?.Value.HideNik ?? true;
-    private MessageDto Safe(MessageDto m) => Hide ? IPop.Api.Endpoints.ChatNikRedaction.ForBroadcast(m) : m;
+
+    /// EVERY payload of this class goes through here (fail closed): a type that reaches a NIK field without a rule in ChatNikRedaction throws instead of
+    /// being sent, so a new hub DTO with a NIK can never reach a socket unnoticed (ChatNotifierNikTests drives every IChatNotifier method).
+    private object Out(object payload)
+        => !Hide ? payload
+            : IPop.Api.Endpoints.ChatNikRedaction.Apply(payload, null, null)
+              ?? throw new InvalidOperationException($"Realtime payload {payload.GetType().FullName} reaches a NIK field but has no rule in ChatNikRedaction.");
 
     public async Task NotifyNewMessageAsync(Guid roomId, MessageDto message, CancellationToken ct)
     {
@@ -46,7 +52,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         var evt = message.ThreadParentId is null ? "newMessage" : "threadReply";
         // A backplane (Redis) hiccup must not report a saved message as failed either; clients
         // that missed the fan-out catch up on reconnect/refresh.
-        try { await hub.Clients.Group(Group(roomId)).SendAsync(evt, Safe(message), CancellationToken.None); }
+        try { await hub.Clients.Group(Group(roomId)).SendAsync(evt, Out(message), CancellationToken.None); }
         catch (Exception ex)
         {
             log?.LogError("Realtime fan-out of message {MessageId} failed ({Error}).", message.Id, ex.GetType().Name);
@@ -54,13 +60,13 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
     }
 
     public Task NotifyMessageEditedAsync(Guid roomId, MessageDto message, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("messageEdited", Safe(message), ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("messageEdited", Out(message), ct);
 
     public Task NotifyMessageDeletedAsync(Guid roomId, Guid messageId, string replacement, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("messageDeleted", new DeletedDto(messageId, replacement), ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("messageDeleted", Out(new DeletedDto(messageId, replacement)), ct);
 
     public Task NotifyReactionAsync(Guid roomId, Guid messageId, ReactionDto reaction, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("reactionChanged", reaction, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("reactionChanged", Out(reaction), ct);
 
     public async Task NotifySeenUpdateAsync(Guid roomId, Guid messageId, SeenByDto reader, CancellationToken ct)
     {
@@ -69,7 +75,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         var totalRead = await db.ChatReadReceipts.CountAsync(r => r.MessageId == messageId && r.ReadAt != null && r.UserId != senderId, ct);
         var totalMembers = await db.ChatRoomMembers.CountAsync(m => m.RoomId == roomId && m.LeftAt == null, ct);
         var dto = new SeenUpdateDto(messageId, reader, totalRead, totalMembers);
-        await hub.Clients.Group(Group(roomId)).SendAsync("seenUpdate", dto, ct);
+        await hub.Clients.Group(Group(roomId)).SendAsync("seenUpdate", Out(dto), ct);
     }
 
     public Task NotifyTypingAsync(Guid roomId, Guid userId, string userNik, string displayName, bool isTyping, string? excludingConnectionId, CancellationToken ct)
@@ -80,18 +86,18 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
             : hub.Clients.GroupExcept(Group(roomId), excludingConnectionId);
         return clients.SendAsync(
             isTyping ? "typingStarted" : "typingStopped",
-            new TypingDto(roomId, Hide ? "" : userNik, displayName, isTyping, userId),
+            Out(new TypingDto(roomId, userNik, displayName, isTyping, userId)),
             ct);
     }
 
     public Task NotifyMemberChangeAsync(Guid roomId, MemberChangeDto change, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("memberChanged", change, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("memberChanged", Out(change), ct);
 
     public Task NotifyPinnedChangeAsync(Guid roomId, PinnedChangeDto change, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("pinnedChanged", change.SystemMessage is null ? change : change with { SystemMessage = Safe(change.SystemMessage) }, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("pinnedChanged", Out(change), ct);
 
     public Task NotifyDeliveryAsync(Guid userId, Guid messageId, CancellationToken ct)
-        => hub.Clients.User(userId.ToString()).SendAsync("deliveryUpdate", messageId, ct);
+        => hub.Clients.User(userId.ToString()).SendAsync("deliveryUpdate", Out(messageId), ct);
 
     public async Task NotifyRemovedAsync(Guid removedUserId, Guid roomId, CancellationToken ct)
     {
@@ -100,7 +106,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         await RemoveLocalConnectionsAsync(hub, removedUserId, roomId, ct);
         // Other API replicas hold other sockets of this user: tell them to do the same.
         if (ChatRemovalBus.Publish is { } publish) await publish(removedUserId, roomId);
-        await hub.Clients.User(removedUserId.ToString()).SendAsync("removedFromRoom", roomId, ct);
+        await hub.Clients.User(removedUserId.ToString()).SendAsync("removedFromRoom", Out(roomId), ct);
     }
 
     /// Pulls this process's sockets of the user out of the room group.
@@ -108,11 +114,11 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         => Task.WhenAll(ChatConnections.Of(userId).Select(c => hub.Groups.RemoveFromGroupAsync(c, Group(roomId), ct)));
 
     public Task NotifyAddedAsync(IEnumerable<Guid> userIds, Guid roomId, CancellationToken ct)
-        => hub.Clients.Users(userIds.Select(u => u.ToString()).ToList()).SendAsync("addedToRoom", roomId, ct);
+        => hub.Clients.Users(userIds.Select(u => u.ToString()).ToList()).SendAsync("addedToRoom", Out(roomId), ct);
 
     public Task NotifyRoomUpdatedAsync(Guid roomId, RoomUpdateDto update, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("roomUpdated", update, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("roomUpdated", Out(update), ct);
 
     public Task NotifyThreadReplyAsync(Guid roomId, MessageDto reply, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("threadReply", Safe(reply), ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("threadReply", Out(reply), ct);
 }
