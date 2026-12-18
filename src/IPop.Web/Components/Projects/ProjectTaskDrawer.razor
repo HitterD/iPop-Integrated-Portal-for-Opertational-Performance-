@@ -203,15 +203,7 @@
                             <textarea disabled="@ReadOnly" rows="3" @bind="editDesc" @bind:after="SaveSoon" placeholder="Describe the task: what, where, and anything the team should know…"></textarea>
                             <div class="td-section-head td-sub-head"><span>Checklist</span><span>@Subtasks.Count(s => s.Status == "done") of @Subtasks.Count</span></div>
                             @if (Subtasks.Count > 0) { <div class="td-progress"><div style="width:@(100 * Subtasks.Count(s => s.Status == "done") / Subtasks.Count)%"></div></div> }
-                            @foreach (var st in Subtasks)
-                            {
-                                var isDone = st.Status == "done";
-                                <div class="td-subtask" @key="st.Id" data-flip-key="@st.Id">
-                                    <button type="button" class="td-sub-check @(isDone ? "on" : "")" disabled="@ReadOnly" aria-label="Toggle @st.Title" @onclick="() => OnToggleSubtask.InvokeAsync(st)">@if (isDone) { <i data-lucide="check"></i> }</button>
-                                    <span class="@(isDone ? "done" : "")">@st.Title</span>
-                                    @if (!ReadOnly) { <button type="button" class="td-sub-remove" title="Remove" @onclick="() => OnDeleteSubtask.InvokeAsync(st.Id)"><i data-lucide="x"></i></button> }
-                                </div>
-                            }
+                            <ProjectChecklist Variant="drawer" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="OnToggleSubtask" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
                             @if (!ReadOnly)
                             {
                                 <div class="td-sub-add"><i data-lucide="plus"></i><input placeholder="Add a step and press Enter" @bind="newSubtaskTitle" @onkeydown="@(async e => { if (e.Key == "Enter") await HandleAddSubtask(); })" /><button type="button" aria-label="Add step" @onclick="HandleAddSubtask"><i data-lucide="arrow-up"></i></button></div>
@@ -436,6 +428,8 @@
     [Parameter] public EventCallback<string> OnAddSubtask { get; set; }
     [Parameter] public EventCallback<ProjectTaskDto> OnToggleSubtask { get; set; }
     [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
+    [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
     /// The current view's filtered task order; drives the "n / N" pager (Alt+Left/Right).
     [Parameter] public List<ProjectTaskDto> NavTasks { get; set; } = [];
     [Parameter] public EventCallback<ProjectTaskDto> OnNavigate { get; set; }

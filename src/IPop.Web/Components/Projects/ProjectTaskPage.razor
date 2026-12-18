@@ -185,14 +185,7 @@
                         <div class="tp-sec-h"><h3><span class="tp-ic c-green"><i data-lucide="list-checks"></i></span>Checklist</h3><small class="pv2-num">@done of @Subtasks.Count</small></div>
                         @if (Subtasks.Count > 0) { <div class="tp-meter" role="img" aria-label="@done of @Subtasks.Count done"><i style="width:@(100 * done / Subtasks.Count)%"></i></div> }
                         <div class="tp-cl">
-                            @foreach (var st in Subtasks)
-                            {
-                                var sub = st;
-                                var d = sub.Status == "done";
-                                <button type="button" class="tp-li @(d ? "dn" : "")" @key="sub.Id" role="checkbox" aria-checked="@(d ? "true" : "false")" disabled="@ReadOnly" @onclick="() => OnToggleSubtask.InvokeAsync(sub)">
-                                    <span class="tp-ck"><i data-lucide="check"></i></span><span class="tx">@sub.Title</span>
-                                </button>
-                            }
+                            <ProjectChecklist Variant="page" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="OnToggleSubtask" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
                             @if (!ReadOnly)
                             {
                                 <label class="tp-li add"><i data-lucide="plus"></i><input type="text" maxlength="200" placeholder="Add an item and press Enter" aria-label="Add a checklist item" @bind="newItem" @bind:event="oninput" @onkeydown="AddItemKey" /></label>
@@ -352,6 +345,9 @@
     [Parameter] public EventCallback<(Guid TaskId, Guid UserId, bool IsAssigned)> OnToggleAssignee { get; set; }
     [Parameter] public EventCallback<ProjectTaskDto> OnToggleSubtask { get; set; }
     [Parameter] public EventCallback<string> OnAddSubtask { get; set; }
+    [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
+    [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, string? Priority)> OnPriority { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Due)> OnDue { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Start)> OnStart { get; set; }

@@ -132,15 +132,7 @@
 
                 <div class="pv2p-sec" data-sec="checklist">
                     <h4>Checklist <em class="pv2-num @(clFlash ? "flash" : "")" id="pv2p-clc">@Subtasks.Count(s => s.Status == "done")/@Subtasks.Count</em></h4>
-                    @foreach (var st in Subtasks)
-                    {
-                        var sub = st;
-                        var done = sub.Status == "done";
-                        <div class="pv2p-cl @(done ? "done" : "")" @key="sub.Id">
-                            <button type="button" class="pv2-cb @(done ? "on" : "")" role="checkbox" aria-checked="@(done ? "true" : "false")" aria-label="@sub.Title" disabled="@ReadOnly" @onclick="() => ToggleSub(sub)"></button>
-                            <span class="tx">@sub.Title</span>
-                        </div>
-                    }
+                    <ProjectChecklist Variant="panel" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="ToggleSub" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
                     @if (Subtasks.Count == 0) { <div class="pv2p-muted">No checklist yet.</div> }
                     @if (!ReadOnly)
                     {
@@ -251,6 +243,9 @@
     [Parameter] public EventCallback<(Guid TaskId, Guid UserId, bool IsAssigned)> OnToggleAssignee { get; set; }
     [Parameter] public EventCallback<ProjectTaskDto> OnToggleSubtask { get; set; }
     [Parameter] public EventCallback<string> OnAddSubtask { get; set; }
+    [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
+    [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, string? Priority)> OnPriority { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Due)> OnDue { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Start)> OnStart { get; set; }

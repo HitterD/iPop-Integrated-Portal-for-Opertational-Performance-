@@ -392,3 +392,42 @@ textarea.tp-desc:focus { border-color: var(--accent); background: var(--surface)
 .pv2p-dates > .dp { width: 130px; min-width: 0; flex: none; }
 .pv2p-dates > .dp .dp-field { width: 100%; }
 .pv2p-dates > .pv2p-late { flex-basis: 100%; }
+
+/* checklist rows (ProjectChecklist): click the text to edit, bin on hover, drag to reorder */
+.cl-row { position: relative; }
+.tp-li.cl-row { cursor: default; }
+.tp-li.cl-row.ro:hover { background: none; }
+.tp-li.cl-row.ro:hover .tp-ck { border-color: var(--line-2); }
+.tp-ckb { border: 0; background: none; padding: 0; margin: 0; display: grid; place-items: center; flex: none; cursor: pointer; border-radius: 50%; }
+.tp-ckb:disabled { cursor: default; }
+.tp-ckb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cl-row .cl-text { cursor: text; border-radius: 6px; }
+.cl-row .cl-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cl-row.ro .tx { cursor: default; }
+.tp-li .tx { overflow-wrap: anywhere; }
+.pv2p-cl .tx { min-width: 0; overflow-wrap: anywhere; }
+.cl-edit { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--accent); border-radius: 8px; padding: 3px 8px; outline: 0; box-shadow: 0 0 0 3px var(--accent-soft); }
+.cl-acts { margin: -6px 0 -6px auto; flex: none; display: flex; align-items: center; gap: 2px; }
+.cl-del, .cl-more { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--ink-3); cursor: pointer; opacity: 0; transition: opacity .15s, background .15s, color .15s; }
+.cl-del .lucide, .cl-more .lucide { width: 14px; height: 14px; }
+.cl-row:hover .cl-del, .cl-row:focus-within .cl-del, .cl-row:hover .cl-more, .cl-row:focus-within .cl-more, .cl-more[aria-expanded="true"] { opacity: 1; }
+.cl-more:hover, .cl-more:focus-visible, .cl-more[aria-expanded="true"] { background: var(--surface-3, rgba(0, 0, 0, .06)); color: var(--ink); }
+.cl-del:hover, .cl-del:focus-visible { background: color-mix(in srgb, var(--danger, #e03131) 12%, transparent); color: var(--danger, #e03131); }
+.cl-del.td-sub-remove { opacity: 1; }
+@media (hover: none) { .cl-del, .cl-more { opacity: 1; } }
+.cl-grip { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 10px; display: grid; place-items: center; color: var(--ink-3); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.cl-grip .lucide { width: 10px; height: 14px; }
+.cl-row[draggable="true"]:hover .cl-grip { opacity: .7; }
+.cl-row.cl-drag { opacity: .45; }
+.cl-row.cl-over-up::before, .cl-row.cl-over-dn::after { content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.cl-row.cl-over-up::before { top: -2px; }
+.cl-row.cl-over-dn::after { bottom: -2px; }
+.cl-more { display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--ink-3); cursor: pointer; opacity: 0; transition: opacity .15s, background .15s, color .15s; }
+.cl-menu-scrim { position: fixed; inset: 0; z-index: 40; background: transparent; }
+.cl-menu { position: absolute; right: 4px; top: calc(100% - 4px); z-index: 41; min-width: 150px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 10px 28px -8px rgba(20, 24, 22, .28), 0 2px 6px rgba(20, 24, 22, .08); }
+.cl-mi { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.cl-mi:hover, .cl-mi:focus-visible { background: var(--accent-soft); outline: 0; }
+.cl-mi .lucide { width: 15px; height: 15px; color: var(--ink-3); }
+@media (hover: none) { .cl-mi { min-height: 44px; font-size: 15px; } }
+.cl-menu .cl-mi { justify-content: flex-start; color: var(--ink); }
+.cl-menu .cl-mi:hover, .cl-menu .cl-mi:focus-visible { background: var(--accent-soft); }
