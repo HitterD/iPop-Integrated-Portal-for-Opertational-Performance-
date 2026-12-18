@@ -88,7 +88,7 @@
       const [r, map] = await Promise.all([api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=20`), roomMap(api)]);
       const items = (r.ok && (r.json?.items || r.json?.Items)) || [];
       const unread = map ? unreadOf(map.get(room.toLowerCase())) : undefined;
-      const one = (x, mine) => `<div class="msg-it sel ${mine ? 'me' : ''}"><b>${esc(mine ? 'You' : x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
+      const one = (x, mine) => `<div class="msg-it sel ${mine ? 'me' : ''}"><b>${esc(mine ? 'You' : x.senderName)}</b><small>${esc(timeShort(x.createdAt))}</small><p>${esc(app.plainChat(x.content, x.type) || (x.attachments?.length ? '📎 ' + x.attachments.map(a => a.fileName).join(', ') : ''))}</p></div>`;
       const filesOf = list => list.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || '') })));
       const whoOf = them => ({ name: them.senderName, sub: N.leader ? (N.leader === 'VIP' ? 'VIP' : 'Your leader · ' + N.leader) : N.title });
       if (manual) {
@@ -211,7 +211,7 @@
     const names = rows.slice(0, 2).map(r => r.name).join(', ') + (rows.length > 2 ? '…' : '');
     return `<button type="button" class="oth-bar ${urgent ? 'urgent' : ''}" data-oth-toggle aria-expanded="false">${IC('messages-square')}<b>+${rows.length} other chat${rows.length > 1 ? 's' : ''}</b><span class="oth-n">${esc(names)}</span>${urgent ? `<em class="oth-em">${urgent} emergency</em>` : ''}${total ? `<em>${total} unread</em>` : ''}${IC('chevron-down')}</button>`
       + `<div class="oth-list" hidden><div class="oth-hd"><b>Other unread chats (${rows.length})</b><button type="button" class="oth-x" data-oth-toggle>Collapse</button></div>`
-      + rows.map(r => `<div class="oth-row" data-url="${esc(r.o.url)}"><span class="oth-av">${esc(initials(r.name))}</span><span class="oth-tx"><b>${esc(r.name)}${r.o.emergency ? '<em class="oth-em">Emergency</em>' : ''}${r.n ? `<em>${r.n} unread</em>` : ''}<small>${esc(timeShort(r.o.at))}</small></b><span>${esc(r.o.body)}</span></span>`
+      + rows.map(r => `<div class="oth-row" data-url="${esc(r.o.url)}"><span class="oth-av">${esc(initials(r.name))}</span><span class="oth-tx"><b>${esc(r.name)}${r.o.emergency ? '<em class="oth-em">Emergency</em>' : ''}${r.n ? `<em>${r.n} unread</em>` : ''}<small>${esc(timeShort(r.o.at))}</small></b><span>${esc(app.plainChat(r.o.body))}</span></span>`
         + `<span class="oth-a"><button type="button" data-oth-open>${IC('arrow-up-right')}Open chat</button><button type="button" data-oth-read>${IC('check')}Mark as read</button></span></div>`).join('')
       + `</div>`;
   }

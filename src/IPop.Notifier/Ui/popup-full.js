@@ -238,7 +238,7 @@
     const sub = group ? `${room.memberCount || (room.members || []).length} members` : s.dept || '';
     let fi = 0;
     const list = items.map(x => ({ me: mine(x), name: x.senderName, at: x.createdAt, status: mine(x) && x.deliveryStatus === 'read' ? 'Read' : '',
-      text: (window.app && app.plainChat ? app.plainChat(x.content) : x.content) || '',
+      text: (window.app && app.plainChat ? app.plainChat(x.content, x.type) : x.content) || '',
       reacts: x.reactions || [],
       atts: (x.attachments || []).map(a => `<button data-fp="${fi++}">${ic(/^image\//.test(a.mimeType || '') ? 'image' : 'file-text')}${esc(a.fileName)}</button>`) }));
     return `<div class="fbody"><div class="fcol pane">

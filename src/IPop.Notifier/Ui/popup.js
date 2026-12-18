@@ -47,7 +47,7 @@
     root.style.removeProperty('--m'); // module colour comes from body.m-* (popup.css), light and dark
     // body = normal view; more = "Read full message" link when cut (maximises). src = what the maximised layout
     // shows (popup-full.js; none = the info card); extras = more of it, fetched only once maximised.
-    view = { tools: [], chips: [], title: N.title, who: null, body: `<p class="txt sel">${esc(N.body)}</p>`, more: true, done: 'Done', files: null,
+    view = { tools: [], chips: [], title: N.title, who: null, body: `<p class="txt sel">${esc(N.module === 'chat' ? app.plainChat(N.body) : N.body)}</p>`, more: true, done: 'Done', files: null,
       src: null, extras: null, fa: {}, sentLocal: [] };
     drawn = false; loaded = false; rang = false; extrasRun = false;
     shell();

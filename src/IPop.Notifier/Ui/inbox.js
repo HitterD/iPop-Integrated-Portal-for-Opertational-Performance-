@@ -494,7 +494,7 @@
         const r = await api('GET', `api/chat/rooms/${room}/messages?page=1&pageSize=20`);
         const items = ((r.ok && (r.json?.items || r.json?.Items)) || []).filter(x => !x.isDeleted && x.type !== 'system');
         items.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
-        d.conv = items.map(x => ({ name: x.senderName, me: window.who.isMe(x.senderId, x.senderNik, ctx), text: app.plainChat(x.content), at: x.createdAt, atts: (x.attachments || []).map(a => a.fileName) }));
+        d.conv = items.map(x => ({ name: x.senderName, me: window.who.isMe(x.senderId, x.senderNik, ctx), text: app.plainChat(x.content, x.type), at: x.createdAt, atts: (x.attachments || []).map(a => a.fileName) }));
         d.files = items.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || ''),
           thumb: (a.mimeType || a.contentType || '').startsWith('image/') ? `api/chat/attachments/${a.id}/thumbnail` : null }))).reverse();
         d.reply = {
@@ -544,7 +544,7 @@
     } else if (d.ticket && !d.conv) {
       html += `<div class="rbody sel"><p>${esc(d.ticket.description || t.line.text)}</p></div>`;
     } else if (!d.conv) {
-      html += `<div class="rbody sel">${String(h.body || '').split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join('')}</div>`;
+      html += `<div class="rbody sel">${String(t.mod === 'chat' ? app.plainChat(h.body) : h.body || '').split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join('')}</div>`;
     }
     if (d.conv && d.conv.length) html += `<div class="sect">${IC('messages-square')}Conversation · <span id="hcount">${d.conv.length}</span> messages</div><div class="hist" id="hist">${d.conv.map(bubble).join('')}</div>`;
     else if (d.conv && !d.facts) html += `<div class="rbody sel"><p>${esc(t.line.text)}</p></div><div class="hist" id="hist"></div>`;

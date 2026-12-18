@@ -76,7 +76,9 @@
       const t = ticketParts(i.body);
       return { who: i.actorName || t.who, text: t.text, tag: t.number };
     }
-    const text = String(i.body || '').replace(/\s+/g, ' ').trim();
+    // A chat body is normally server-made ("📊 Poll"); a raw "[poll]{json}" must never reach the list.
+    const plain = mod === 'chat' && root.app && root.app.plainChat;
+    const text = String(plain ? plain(i.body) : i.body || '').replace(/\s+/g, ' ').trim();
     // A chat notification is titled with the sender already.
     return { who: mod === 'chat' ? null : i.actorName || null, text, tag: null };
   }
