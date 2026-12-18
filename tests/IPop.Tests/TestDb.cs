@@ -9,7 +9,9 @@ namespace IPop.Tests;
 
 /// SQLite in-memory — a real relational engine, so ExecuteUpdateAsync works
 /// (the InMemory provider would throw on it). The connection must stay open
-/// for the database to live.
+/// for the database to live. One connection means one thread at a time: EF registers its SQLite functions on it for every
+/// new DbContext, and SQLite refuses (error 5) while another statement is active, so a test must not read or build a context
+/// from its own thread while a background worker or a parallel request is using the same TestDb.
 public sealed class TestDb : IDisposable
 {
     private readonly SqliteConnection _conn;
