@@ -20,7 +20,7 @@
             }
         </div>
         <div class="pbulk-wrap">
-            <button type="button" class="pbulk-btn" aria-haspopup="menu" aria-expanded="@(open == "assign" ? "true" : "false")" @onclick='() => Toggle("assign")'><i data-lucide="user-plus"></i>Assign</button>
+            <button type="button" class="pbulk-btn" aria-haspopup="menu" aria-expanded="@(open == "assign" ? "true" : "false")" @onclick='() => Toggle("assign")'><i data-lucide="user-plus"></i>Owner</button>
             @if (open == "assign")
             {
                 <div class="pbulk-menu" role="menu">
@@ -52,7 +52,7 @@
         @if (Groups.Count > 1)
         {
             <div class="pbulk-wrap">
-                <button type="button" class="pbulk-btn" aria-haspopup="menu" aria-expanded="@(open == "group" ? "true" : "false")" @onclick='() => Toggle("group")'><i data-lucide="folder-input"></i>Group</button>
+                <button type="button" class="pbulk-btn" aria-haspopup="menu" aria-expanded="@(open == "group" ? "true" : "false")" @onclick='() => Toggle("group")'><i data-lucide="folder-input"></i>Move to group</button>
                 @if (open == "group")
                 {
                     <div class="pbulk-menu" role="menu">
@@ -76,6 +76,7 @@
                 </div>
             }
         </div>
+        <button type="button" class="pbulk-btn" @onclick='() => Pick("duplicate", null)'><i data-lucide="copy"></i>Duplicate</button>
         <button type="button" class="pbulk-btn danger" @onclick='() => Pick("delete", null)'><i data-lucide="trash-2"></i>Delete</button>
     </div>
     <button type="button" class="pbulk-close" aria-label="Clear selection (Esc)" title="Clear selection (Esc)" @onclick="() => OnClear.InvokeAsync()"><i data-lucide="x"></i></button>

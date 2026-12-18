@@ -215,7 +215,7 @@
                                     {
                                         var value = FieldValues.GetValueOrDefault(field.Id);
                                         <div class="td-field-row"><label>@field.Name</label>
-                                            <ProjectFieldCell ReadOnly="ReadOnly" Field="field" Value="value" Members="Members"
+                                            <ProjectFieldCell ReadOnly="ReadOnly" Field="field" Value="@value" Members="Members"
                                                               ValueChanged="v => OnSetFieldValue.InvokeAsync((Task.Id, field.Id, v))" />
                                         </div>
                                     }
