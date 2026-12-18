@@ -132,6 +132,8 @@ public class ProjectV2TableBoardTests
         var b = MkTask("Fix scanner", "doing", Stuck.Id);
         var c = MkTask("Legacy", "doing", null); // first option of stage "doing" = Stuck
         var board = new KanbanBoardDto(Project, [a], [b, c], [], []);
+        // Done is folded into a strip by default (theme A); this test is about the columns, so open it.
+        ctx.JSInterop.Setup<string?>("ipop.prefGet", _ => true).SetResult("1");
         var cut = ctx.Render<ProjectKanbanBoard>(p => p.Add(x => x.Kanban, board).Add(x => x.StatusOptions, Options));
 
         var cols = cut.FindAll(".kanban-column");

@@ -2,15 +2,30 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-<div class="kanban-board-grid @(draggingTaskId.HasValue ? "is-dragging" : "")">
+<div class="kanban-board-grid pa-grid @(draggingTaskId.HasValue ? "is-dragging" : "")">
     @foreach (var opt in Opts)
     {
-        @RenderKanbanCol(opt, TasksFor(opt))
+        @if (opt.Stage == "done" && !doneOpen)
+        {
+            @RenderFoldedDone(opt, Filtered(TasksFor(opt)).Count)
+        }
+        else
+        {
+            @RenderKanbanCol(opt, TasksFor(opt))
+        }
+    }
+    @if (CanManage && !ReadOnly && StatusOptions.Count > 0)
+    {
+        <ProjectBoardAddStatus ProjectId="ProjectId" Options="StatusOptions" OnSaved="OnStatusesSaved" />
     }
 </div>
 
 @code {
     [Parameter] public bool ReadOnly { get; set; }
+    /// Project owner or manager: sees the "+ Add status" column (the server checks again).
+    [Parameter] public bool CanManage { get; set; }
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter] public EventCallback<List<ProjectStatusOptionDto>> OnStatusesSaved { get; set; }
     [Parameter] public KanbanBoardDto? Kanban { get; set; }
     /// The project's custom statuses: one column each. Empty falls back to the four stages.
     [Parameter] public List<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
@@ -80,6 +95,7 @@
             }
             catch { }
         }
+        if (doneLoadedKey != DonePrefKey) await LoadDonePrefAsync();
         await SyncMenuPortalAsync();
     }
 
@@ -205,13 +221,11 @@
         moreTaskId = null;
     }
 
-    private RenderFragment RenderKanbanCol(ProjectStatusOptionDto opt, List<ProjectTaskDto> items)
+    private bool HasFilter => MyTasksOnly || OverdueOnly || !string.IsNullOrWhiteSpace(PriorityFilter) || !string.IsNullOrWhiteSpace(SearchQuery);
+
+    private List<ProjectTaskDto> Filtered(List<ProjectTaskDto> items)
     {
-        var statusKey = ColKey(opt);
-        var title = opt.Label;
-        var dotClass = opt.Stage;
-        var colThemeClass = "col-" + opt.Stage;
-        var ccolor = ProjectStatusUi.SafeColor(opt.Color);
+        if (!HasFilter) return items;
         var filteredItems = items.AsEnumerable();
         if (MyTasksOnly)
         {
@@ -230,8 +244,56 @@
             filteredItems = filteredItems.Where(t => t.Title.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
                 || (t.Tags?.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase) ?? false));
         }
-        var taskList = !MyTasksOnly && !OverdueOnly && string.IsNullOrWhiteSpace(PriorityFilter) && string.IsNullOrWhiteSpace(SearchQuery)
-            ? items : filteredItems.ToList();
+        return filteredItems.ToList();
+    }
+
+    // Done is folded into a strip by default; the choice is remembered per user and project (localStorage pref).
+    private bool doneOpen;
+    private string? doneLoadedKey;
+    private string DonePrefKey => $"projects.doneOpen.{CurrentUserId}.{ProjectId}";
+
+    private async Task LoadDonePrefAsync()
+    {
+        var key = DonePrefKey;
+        doneLoadedKey = key;
+        try
+        {
+            var open = await JS.InvokeAsync<string?>("ipop.prefGet", key) == "1";
+            if (open != doneOpen) { doneOpen = open; StateHasChanged(); }
+        }
+        catch { /* prerender / disposed circuit */ }
+    }
+
+    private async Task SetDoneOpen(bool open)
+    {
+        doneOpen = open;
+        try { await JS.InvokeVoidAsync("ipop.prefSet", DonePrefKey, open ? "1" : "0"); } catch { }
+    }
+
+    private RenderFragment RenderFoldedDone(ProjectStatusOptionDto opt, int count)
+    {
+        var ccolor = ProjectStatusUi.SafeColor(opt.Color);
+        return @<div class="kanban-column col-done pa-folded" data-lane="@ColKey(opt)" style="--pv2-col:@ccolor"
+                     role="button" tabindex="0" title="Show @opt.Label" aria-label="Show @opt.Label, @count @(count == 1 ? "task" : "tasks")" aria-expanded="false"
+                     @onclick="() => SetDoneOpen(true)"
+                     @onkeydown="@(async e => { if (e.Key is "Enter" or " ") await SetDoneOpen(true); })"
+                     @ondragover:preventDefault="true"
+                     @ondrop="e => OnDrop(opt, e)">
+            <span class="col-dot" style="background:@ccolor"></span>
+            <span class="pa-fold-t">@opt.Label</span>
+            <span class="pa-fold-n" data-pv2-count>@count</span>
+            <i data-lucide="chevrons-left-right"></i>
+        </div>;
+    }
+
+    private RenderFragment RenderKanbanCol(ProjectStatusOptionDto opt, List<ProjectTaskDto> items)
+    {
+        var statusKey = ColKey(opt);
+        var title = opt.Label;
+        var dotClass = opt.Stage;
+        var colThemeClass = "col-" + opt.Stage;
+        var ccolor = ProjectStatusUi.SafeColor(opt.Color);
+        var taskList = Filtered(items);
 
         @* Lane highlight is toggled in ipop.initKanbanDragFollower so dragover never re-renders Blazor. *@
         return @<div class="kanban-column @colThemeClass" data-lane="@statusKey" style="--pv2-col:@ccolor"
@@ -241,8 +303,18 @@
                 <span class="col-dot @dotClass" style="background:@ccolor"></span>
                 <div class="col-title">
                     <span>@title</span>
+                    @if (ProjectStatusCategory.Caption(opt) is { } caption)
+                    {
+                        <span class="pa-colcat">@caption</span>
+                    }
                 </div>
                 <span class="col-count @dotClass" data-pv2-count>@taskList.Count</span>
+                @if (opt.Stage == "done")
+                {
+                    <button type="button" class="col-quick-icon pa-fold-btn" title="Fold @title" aria-label="Fold @title" @onclick="() => SetDoneOpen(false)">
+                        <i data-lucide="chevrons-right-left" style="width:15px;height:15px"></i>
+                    </button>
+                }
                 <button type="button" class="col-quick-icon" title="Add task" @onclick="() => StartQuickAdd(statusKey)">
                     <i data-lucide="plus" style="width:15px;height:15px"></i>
                 </button>
@@ -292,6 +364,10 @@
                             @if (evidence.IsExtended)
                             {
                                 <span class="kc-pill info" title="@evidence.LatestExtension?.Reason">Extended ×@evidence.ExtensionHistory.Count</span>
+                            }
+                            @if (t.Status != "done" && !string.IsNullOrWhiteSpace(t.Priority))
+                            {
+                                <span class="kc-pill pa-prio @pp.Key" title="Priority: @pp.Label"><i></i>@pp.Label</span>
                             }
                             @if (t.IsBlocked)
                             {
