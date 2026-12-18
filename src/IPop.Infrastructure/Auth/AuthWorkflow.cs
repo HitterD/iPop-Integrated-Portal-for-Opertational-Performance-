@@ -7,9 +7,11 @@ namespace IPop.Infrastructure.Auth;
 
 /// Implements spec §3: local auth, null-hash default-password mechanism,
 /// 5-attempt lockout, refresh rotation, global invalidation on password change.
-public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenService tokens, HashGate? hashGate = null) : IAuthWorkflow
+public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenService tokens, HashGate? hashGate = null,
+    ClientLoginAttempts? clientAttempts = null) : IAuthWorkflow
 {
     private readonly HashGate gate = hashGate ?? HashGate.Shared;
+    private readonly ClientLoginAttempts appAttempts = clientAttempts ?? ClientLoginAttempts.Shared;
     internal static readonly AuthError Busy = new("busy", "Many people are signing in right now. Please try again in a moment.");
 
     private const string DefaultPassword = "1234";
@@ -22,7 +24,15 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
     /// A token rotated this recently may be presented again while its session is alive (see RefreshAsync).
     internal static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(30);
 
-    public async Task<(LoginResponse?, AuthError?, int)> LoginAsync(LoginRequest req, string? ip, CancellationToken ct)
+    public Task<(LoginResponse?, AuthError?, int)> LoginAsync(LoginRequest req, string? ip, CancellationToken ct)
+        => LoginCoreAsync(req, null, ip, ct);
+
+    /// NIK + iPop password typed into a registered app (/connect/token). Its wrong passwords count per (app, account)
+    /// in ClientLoginAttempts and never lock the account itself; an account lock still refuses the app.
+    public Task<(LoginResponse?, AuthError?, int)> PasswordGrantAsync(LoginRequest req, string clientId, string? ip, CancellationToken ct)
+        => LoginCoreAsync(req with { DeviceFingerprint = "oidc:" + clientId }, clientId, ip, ct);
+
+    private async Task<(LoginResponse?, AuthError?, int)> LoginCoreAsync(LoginRequest req, string? app, string? ip, CancellationToken ct)
     {
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == req.Nik, ct);
 
@@ -30,6 +40,8 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             return (null, LockedError(user.LockedUntil.Value), 423);
         if (user is null)
             return (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        if (app is not null && appAttempts.IsBlocked(app, user.Nik))
+            return (null, AppLockedError, 423);
 
         // Null hash → only the default password is accepted (spec §3.3).
         bool ok;
@@ -48,6 +60,15 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         if (!user.IsActive)
             return ok ? (null, new AuthError("deactivated", "This account is not active. Contact ICT to reactivate it."), 403)
                       : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+
+        if (!ok && app is not null)
+        {
+            appAttempts.RecordFailure(app, user.Nik);
+            var blocked = appAttempts.IsBlocked(app, user.Nik);
+            await Audit(user.Nik, "auth.login_failed", "User", user.Nik, ip, ct, ClientDetail(req.DeviceFingerprint, null));
+            return blocked ? (null, AppLockedError, 423) : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        }
+        if (app is not null) appAttempts.RecordSuccess(app, user.Nik);
 
         if (!ok)
         {
@@ -250,6 +271,9 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         return fields;
     }
 
+    private static readonly AuthError AppLockedError = new("locked",
+        $"Too many wrong passwords from this app. Try again in {(int)ClientLoginAttempts.Window.TotalMinutes} minutes, or use Sign in with iPop.");
+
     /// Admin lock (far future) vs the wrong-password lock: only the latter has a "try again in".
     private static AuthError LockedError(DateTime lockedUntil)
     {
@@ -262,7 +286,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
     }
 
     /// Which client sent the attempt (browser fingerprint, "notifier:PC", "oidc:app"), never the password.
-    private static string ClientDetail(string? fingerprint, int failures) => System.Text.Json.JsonSerializer.Serialize(new
+    private static string ClientDetail(string? fingerprint, int? failures) => System.Text.Json.JsonSerializer.Serialize(new
     {
         client = fingerprint is { Length: > 120 } f ? f[..120] : fingerprint,
         failures,

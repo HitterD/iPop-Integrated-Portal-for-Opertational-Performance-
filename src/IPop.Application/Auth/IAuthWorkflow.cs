@@ -5,6 +5,8 @@ namespace IPop.Application.Auth;
 public interface IAuthWorkflow
 {
     Task<(LoginResponse? Ok, AuthError? Err, int Status)> LoginAsync(LoginRequest req, string? ip, CancellationToken ct);
+    /// Password typed into a registered app (OIDC password grant): its failures never lock the account itself.
+    Task<(LoginResponse? Ok, AuthError? Err, int Status)> PasswordGrantAsync(LoginRequest req, string clientId, string? ip, CancellationToken ct);
     /// nik comes from the verified access token, never from the request body.
     Task<(AuthError? Err, int Status)> ChangePasswordAsync(string nik, ChangePasswordRequest req, string? ip, CancellationToken ct);
     Task<(RefreshResponse? Ok, AuthError? Err, int Status)> RefreshAsync(RefreshRequest req, string? ip, CancellationToken ct);

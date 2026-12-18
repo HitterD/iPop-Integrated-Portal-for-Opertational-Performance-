@@ -94,8 +94,11 @@ public static class SsoEndpoints
             {
                 // NIK + iPop password typed into a registered app's own form (confidential clients only — enforced by
                 // OpenIddict client permissions). Same lockout/audit path as the iPop login page.
-                var (ok, err, _) = await auth.LoginAsync(new LoginRequest(request.Username ?? "", request.Password ?? "", "oidc:" + request.ClientId),
-                    http.Connection.RemoteIpAddress?.ToString(), http.RequestAborted);
+                // Wrong passwords count per (app, account), never on the account (AuthWorkflow.PasswordGrantAsync). The address
+                // is the app server's unless it forwards the browser's through a trusted proxy hop (ClientAddress).
+                var (ok, err, _) = await auth.PasswordGrantAsync(new LoginRequest(request.Username ?? "", request.Password ?? "", null),
+                    request.ClientId ?? "unknown", IPop.Api.Endpoints.AuthEndpoints.ClientIp(http, http.RequestServices.GetRequiredService<IConfiguration>()),
+                    http.RequestAborted);
                 // One generic message for the app: no attempt counts or lock timing leave iPop (lockout still applies).
                 if (ok is null) return Forbid(Errors.InvalidGrant, err?.Code switch
                 {

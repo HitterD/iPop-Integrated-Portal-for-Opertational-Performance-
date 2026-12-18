@@ -110,4 +110,39 @@ public class AuthLockoutTests
         Assert.Contains("oidc:idesk", row.DetailJson);
         Assert.DoesNotContain("bad", row.DetailJson);
     }
+
+    [Fact]
+    public async Task Wrong_passwords_typed_into_an_app_do_not_lock_the_iPop_account()
+    {
+        // Prod: 30 locks in 30 days from 192.168.2.136 = the iDesk server. iDesk tries the iPop password grant after
+        // every failed iDesk sign-in (credential-validator.service.ts), so iDesk typos locked iPop accounts of
+        // people who then could not sign in to iPop.
+        using var t = new TestDb();
+        t.AddUser(Nik);
+        var attempts = new ClientLoginAttempts();
+        AuthWorkflow W() => new(t.Verify(), Hasher, Tokens, null, attempts);
+
+        for (var i = 0; i < 4; i++)
+            Assert.Equal(401, (await W().PasswordGrantAsync(Req("idesk-typo"), "idesk", "192.168.2.136", default)).Item3);
+        var fifth = await W().PasswordGrantAsync(Req("idesk-typo"), "idesk", "192.168.2.136", default);
+        Assert.Equal(423, fifth.Item3);
+        // Still refused to that app, even with the right password, until the window ends (no brute force via the app).
+        Assert.Equal(423, (await W().PasswordGrantAsync(Req("1234"), "idesk", null, default)).Item3);
+
+        var u = await t.Verify().Users.SingleAsync();
+        Assert.Null(u.LockedUntil);
+        Assert.Equal(0, u.FailedLoginCount);
+        Assert.Equal(200, (await W().LoginAsync(Req("1234"), null, default)).Item3);
+        Assert.Equal(5, await t.Verify().AuditLogs.CountAsync(a => a.Action == "auth.login_failed" && a.DetailJson!.Contains("oidc:idesk")));
+    }
+
+    [Fact]
+    public async Task A_client_named_device_on_the_iPop_login_still_counts_against_the_account()
+    {
+        // The app channel is chosen by the server (/connect/token), never by the device string a browser sends.
+        using var t = new TestDb();
+        t.AddUser(Nik);
+        for (var i = 0; i < 5; i++) await Wf(t).LoginAsync(Req("bad", "oidc:idesk"), null, default);
+        Assert.NotNull((await t.Verify().Users.SingleAsync()).LockedUntil);
+    }
 }
