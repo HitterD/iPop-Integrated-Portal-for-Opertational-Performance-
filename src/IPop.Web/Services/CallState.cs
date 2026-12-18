@@ -200,7 +200,7 @@ public partial class CallState : IAsyncDisposable
                     if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
                     else if (_peerConnection is not null && _peerConnection != signal.From) return;
                 }
-                await _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload);
+                await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload).AsTask());
             }
         });
 

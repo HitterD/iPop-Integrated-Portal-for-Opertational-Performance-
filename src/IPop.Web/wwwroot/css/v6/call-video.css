@@ -1,0 +1,12 @@
+/* Video in 1:1 calls (mockup call-video-share, vx-*). PR 1 = the stage the camera feeds land in; the full
+   window (bars, share, floating, phone layout) comes with the UI step. */
+.vx-feed { width: 100%; height: 100%; object-fit: cover; display: block; background: #0f1a14; }
+.vx-feed.mirror { transform: scaleX(-1); }
+.callx-ctrl.vx-live > span { background: var(--accent); color: #fff; }
+.callx-ctrl.vx-live:hover > span { background: var(--accent-600); }
+
+.callx-window.vx-win { width: 440px; }
+.vx-stage { position: relative; margin: 4px 14px 12px; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; background: #0f1a14; isolation: isolate; }
+.vx-remote { position: absolute; inset: 0; }
+.vx-self { position: absolute; right: 10px; bottom: 10px; z-index: 3; width: 124px; height: 88px; border-radius: 12px; overflow: hidden; background: #1d3a2e; box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 8px 18px rgba(0,0,0,.4); }
+.vx-stage > [hidden] { display: none; }

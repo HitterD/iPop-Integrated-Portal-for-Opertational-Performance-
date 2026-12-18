@@ -140,6 +140,7 @@ public partial class CallState
     private async Task UpgradeToLiveKitCoreAsync(CallRoomDto room)
     {
         var wasMuted = ActiveMe?.IsMuted == true;
+        await StopVideoForGroupAsync(room.Id);   // group calls are audio only: the camera closes, the screen says why
         Current = room;
         _webRtcActiveCallId = null;
         _peerConnection = null;

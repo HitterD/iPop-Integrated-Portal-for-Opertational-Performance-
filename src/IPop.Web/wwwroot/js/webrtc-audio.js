@@ -27,6 +27,9 @@
         outputSupported: () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype
     };
     const devices = () => window.ipopCallDevices || NO_DEVICES;
+    // Camera for 1:1 calls lives in webrtc-video.js; without it the call is audio only, as before.
+    const NO_VIDEO = { onPeer() { }, onRemoteOffer() { }, onNegotiated() { }, onTrack() { }, onEnd() { } };
+    const video = () => window.ipopCallVideo || NO_VIDEO;
     const pipe = {
         input: async id => (await switchInput(id)).ok,
         output: id => switchOutput(id),
@@ -507,7 +510,9 @@
                     peerConnection.addTransceiver('audio', { direction: 'recvonly' });
                 }
 
+                video().onPeer(peerConnection, callId, isCaller, notify);
                 peerConnection.ontrack = (event) => {
+                    if (event.track && event.track.kind === 'video') { video().onTrack(event, peerConnection); return; }
                     const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
                     ensureRemoteAudio(stream);
                     attachMeter(stream, 'remote');
@@ -521,7 +526,7 @@
 
                 armConnectTimer();
                 startStats();
-                if (isCaller) await sendOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+                if (isCaller) await sendOffer({ offerToReceiveAudio: true });   // video: the transceivers onPeer added
                 return { success: true };
             } catch (err) {
                 const msg = err.message || 'Couldn\'t start audio.';
@@ -541,6 +546,8 @@
 
     async function handleSignal(callId, type, payload) {
         try {
+            // Only SDP and ICE here: any other signal (a newer client's "media") must never start a peer connection.
+            if (type !== 'offer' && type !== 'answer' && type !== 'candidate') return;
             if (!peerConnection && !initPromise) {
                 if (type === 'candidate') {
                     candidateQueue.push(JSON.parse(payload));
@@ -559,15 +566,18 @@
                 }
                 await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
                 await drainCandidateQueue();
+                await video().onRemoteOffer(peerConnection);
                 const answer = await peerConnection.createAnswer();
                 await peerConnection.setLocalDescription(answer);
                 notify('OnAnswerGenerated', callId, JSON.stringify(answer));
+                video().onNegotiated(peerConnection);
             } else if (type === 'answer') {
                 // Only an answer to our own pending offer applies; a late or duplicate
                 // answer (already "stable") is harmless and must not surface as an error.
                 if (peerConnection.signalingState !== 'have-local-offer') return;
                 await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
                 await drainCandidateQueue();
+                video().onNegotiated(peerConnection);
             } else if (type === 'candidate') {
                 const candidate = JSON.parse(payload);
                 if (peerConnection.remoteDescription && peerConnection.remoteDescription.type) {
@@ -605,6 +615,7 @@
         levels.remote = 0;
         document.querySelectorAll('.avatar-local-speaker, .avatar-remote-speaker').forEach(el => el.classList.remove('speaking'));
         currentCallId = null;
+        video().onEnd(!!keep);
         devices().detach(pipe, !!keep);
     }
 

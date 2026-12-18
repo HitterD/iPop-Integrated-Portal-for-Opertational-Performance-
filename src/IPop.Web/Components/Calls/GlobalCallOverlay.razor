@@ -12,7 +12,7 @@
    and a short "call ended" toast. The Calls page only lists history.
    The window and pill are draggable (and the window resizable) by js/call-drag.js, which
    owns their inline style: never render a style attribute on the @ref="dragEl" elements. *@
-@{ renderedDragKind = DragKind; }
+@{ renderedDragKind = DragKind; renderedStage = false; }
 
 @if (CallSvc.IsIncomingRing && CallSvc.IsGroup)
 {
@@ -114,6 +114,10 @@ else if (CallSvc.IsInGroupCall)
                 {
                     <p class="callx-warn"><i data-lucide="shield-alert"></i> The microphone needs HTTPS — other members can't hear you.</p>
                 }
+                else if (CallSvc.VideoNotice is { } videoNotice)
+                {
+                    <p class="callx-warn" role="status"><i data-lucide="video-off"></i> @videoNotice</p>
+                }
             </div>
             @if (showAddPerson)
             {
@@ -202,10 +206,18 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
     }
     else
     {
-        <div @ref="dragEl" class="callx-window@(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")" role="dialog" aria-label="Voice call with @peerName">
+        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(HasVideo ? " vx-win" : "")}")" role="dialog" aria-label="Voice call with @peerName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"Voice call · {FormattedElapsed}")
             @WaitingBanner()
 
+            @if (HasVideo)
+            {
+                renderedStage = true;
+                <div class="vx-stage" @ref="stageEl">
+                    <div class="vx-remote" hidden="@(!CallSvc.PeerCameraOn)"><video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted></video></div>
+                    <div class="vx-self" hidden="@(!CallSvc.CameraOn)"><video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted></video></div>
+                </div>
+            }
             <div class="callx-body">
                 <PersonAvatar UserId="@peerId" Nik="@peerNik" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
                 <h2>@peerName</h2>
@@ -250,6 +262,13 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                     <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
                         <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
                     </button>
+                    @if (CallSvc.VideoEnabled)
+                    {
+                        <button type="button" class="callx-ctrl vx-cam@(CallSvc.CameraOn ? " vx-live" : "")" @onclick="ToggleCamera" aria-pressed="@(CallSvc.CameraOn ? "true" : "false")"
+                                disabled="@(!CallSvc.CanVideo && !CallSvc.CameraOn)" title="@(CallSvc.PeerNeedsUpdate ? "This person needs to update iPop" : CallSvc.CameraOn ? "Turn camera off" : "Turn camera on")">
+                            <span><i data-lucide="@(CallSvc.CameraOn ? "video" : "video-off")"></i></span>Camera
+                        </button>
+                    }
                 }
                 @if (CanAddPerson)
                 {
@@ -330,11 +349,23 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         : CallSvc.IsOutgoingRing || CallSvc.IsActiveCall ? (isMinimized ? "pill" : "window")
         : null;
 
+    // The video stage (js/webrtc-video.js paints into it and observes only it): handed over when it appears or is replaced.
+    private ElementReference stageEl;
+    private bool renderedStage;
+    private string? watchedStageId;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         try
         {
             if (firstRender) await CallSvc.WatchDeviceSwitchesAsync();
+            var stageId = renderedStage ? stageEl.Id : null;
+            if (stageId != watchedStageId)
+            {
+                watchedStageId = stageId;
+                if (renderedStage) await JS.InvokeVoidAsync("ipopCallVideo.watch", stageEl);
+                else await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
+            }
             if (renderedDragKind is null)
             {
                 if (attachedDragId is null) return;
@@ -592,6 +623,8 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     }
 
     private Task ToggleMute() => CallSvc.ToggleMuteAudioAsync();
+    private Task ToggleCamera() => CallSvc.ToggleCameraAsync();
+    private bool HasVideo => CallSvc.CameraOn || CallSvc.PeerCameraOn;
 
     /// The sheet (phone) or dropdown (desktop) is open; only the dropdown needs the window to let it spill out.
     private bool AudioPopOpen => showAudio && !Phone.IsPhone;
