@@ -242,7 +242,8 @@ public sealed partial class GanttService(IPopDbContext db) : IGanttService
                 t.DeadlineDate, t.ConstraintType, t.ConstraintDate,
                 hasBaseline ? b.Start : null, hasBaseline ? b.Due : null,
                 hasBaseline ? Variance(cal, t.DueDate, t.StartDate, b) : null,
-                dependsOn.GetValueOrDefault(t.Id) ?? []));
+                dependsOn.GetValueOrDefault(t.Id) ?? [], false,
+                t.StartDate is null && t.DueDate is null ? DefaultDays(t.EstimatedHours) : 0));
         }
 
         var critical = analysis.CriticalPath.ToHashSet();
@@ -292,9 +293,15 @@ public sealed partial class GanttService(IPopDbContext db) : IGanttService
         var byId = tasks.ToDictionary(t => t.Id);
         if (!byId.ContainsKey(req.TaskId)) return Fail<(ReschedulePreviewDto, Dictionary<Guid, ProjectTask>)>("task_not_found");
 
+        var holidays = await HolidaysAsync(projectId, ct);
+        var newStart = UtcDates.AsUtcDate(req.NewStart).Date;
+        var newDue = req.NewDue is { } d ? UtcDates.AsUtcDate(d).Date : (DateTime?)null;
+        // A task without dates dropped on the timeline gets a span: its estimate, else 3 working days.
+        var target = byId[req.TaskId];
+        if (newDue is null && target.StartDate is null && target.DueDate is null)
+            newDue = DefaultDue(newStart, target.EstimatedHours, holidays);
         var outcome = GanttScheduler.PreviewReschedule(tasks.Select(ProjectService.ToSched), await LinksAsync(projectId, ct),
-            await HolidaysAsync(projectId, ct), req.TaskId, UtcDates.AsUtcDate(req.NewStart).Date, req.Mode,
-            req.NewDue is { } d ? UtcDates.AsUtcDate(d).Date : null);
+            holidays, req.TaskId, newStart, req.Mode, newDue);
         if (outcome.Error is not null) return Fail<(ReschedulePreviewDto, Dictionary<Guid, ProjectTask>)>(outcome.Error);
 
         var preview = new ReschedulePreviewDto(

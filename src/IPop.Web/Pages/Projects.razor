@@ -34,6 +34,7 @@
                 <div class="m-project-views">
                     <button type="button" aria-pressed="@(tab == 0 ? "true" : "false")" @onclick="() => SwitchTab(0)">Board</button>
                     <button type="button" aria-pressed="@(tab == 1 ? "true" : "false")" @onclick="() => SwitchTab(1)">List</button>
+                    <button type="button" aria-pressed="@(tab == 7 ? "true" : "false")" @onclick="() => SwitchTab(7)">Timeline</button>
                     <button type="button" aria-pressed="@(tab == 5 ? "true" : "false")" @onclick="() => SwitchTab(5)">Reports</button>
                 </div>
                 @if (selectedProject is null || kanban is null)
@@ -43,6 +44,11 @@
                 else if (tab == 5)
                 {
                     <div class="m-project-reports"><ProjectReportsPanel PhoneLayout="true" ReadOnly="@(!CanWriteTasks)" Project="selectedProject" AllTasks="AllCurrentTasks" Members="projectMembers" OnViewOverdue="ViewOverdueFromReports" /></div>
+                }
+                else if (tab == 7)
+                {
+                    <TimelinePhone ProjectId="selectedProjectId" GroupId="selectedGroupId" SearchQuery="@taskSearchQuery" MyTasksOnly="myTasksOnly" OverdueOnly="overdueOnly"
+                                   PriorityFilter="@priorityFilter" CurrentUserId="@currentUserId" Version="ganttVersion" OnOpen="OpenTaskById" />
                 }
                 else if (tab == 1)
                 {

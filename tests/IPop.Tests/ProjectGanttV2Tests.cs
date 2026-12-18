@@ -184,6 +184,13 @@ public class ProjectGanttV2Tests
         ctx.Render<ProjectGanttView>(p => p.Add(x => x.ProjectId, Guid.NewGuid()).Add(x => x.ReadOnly, ro).Add(x => x.CanManage, manage)
             .Add(x => x.SearchQuery, search).Add(x => x.Today, Mon.AddDays(3)));
 
+    /// Opens the View menu if it is closed and flips one layer switch.
+    private static void Layer(IRenderedComponent<ProjectGanttView> cut, string key)
+    {
+        if (cut.FindAll(".pv2g-vmenu").Count == 0) cut.Find(".pv2g-viewbtn").Click();
+        cut.Find($".pv2g-vm[data-layer='{key}']").Click();
+    }
+
     [Fact]
     public void Renders_rows_groups_bars_and_milestones_from_the_dto()
     {
@@ -206,9 +213,9 @@ public class ProjectGanttV2Tests
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".pv2g-bar.crit").Count), Wait);
         Assert.Contains("WBS", cut.Find(".pv2g-row.h").TextContent);
-        cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Critical")).Click();
+        Layer(cut, "crit");
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-bar.crit")), Wait);
-        cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("WBS")).Click();
+        Layer(cut, "wbs");
         cut.WaitForAssertion(() => Assert.DoesNotContain("WBS", cut.Find(".pv2g-row.h").TextContent), Wait);
     }
 
@@ -219,7 +226,7 @@ public class ProjectGanttV2Tests
         var cut = Render(ctx);
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".pv2g-slack:not(.off)")), Wait);
-        cut.FindAll(".pv2g-tog").First(b => b.TextContent.Contains("Slack")).Click();
+        Layer(cut, "slack");
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pv2g-slack:not(.off)")), Wait);
     }
 
@@ -265,7 +272,7 @@ public class ProjectGanttV2Tests
     [Fact]
     public void Empty_state_when_nothing_is_dated()
     {
-        using var ctx = Ctx(Dto(false) with { Milestones = [] });
+        using var ctx = Ctx(Dto(false) with { Milestones = [], Rows = [] });
         var cut = Render(ctx);
         cut.WaitForAssertion(() => Assert.Contains("Add dates to your tasks to see them here", cut.Markup), Wait);
         Assert.Contains("Open Table", cut.Markup);

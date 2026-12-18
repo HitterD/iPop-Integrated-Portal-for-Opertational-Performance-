@@ -10,7 +10,7 @@
    right with bars, arrows, baseline, slack, deadline flags, milestones and holiday shading. Drag, resize, link and keyboard
    moves are handled in js/projects-v2.js (pointer capture) and reported here once per drop; every move goes through the
    reschedule preview/apply endpoints and has Undo. *@
-<div class="pv2 pv2g" @ref="rootRef" data-px="@Px" data-ro="@(ReadOnly ? "1" : "0")" data-view="gantt">
+<div class="pv2 pv2g" @ref="rootRef" data-px="@Px" data-ro="@(ReadOnly ? "1" : "0")" data-view="gantt" data-hol="@HolidayList">
     @if (state == LoadState.Loading)
     {
         <div class="pv2g-skel" role="status" aria-label="Loading Gantt">
@@ -58,10 +58,8 @@
             <button type="button" class="pv2g-chip" @onclick="FitProject">@GanttIcons.Svg("max")Fit project</button>
             <button type="button" class="pv2g-chip" @onclick="ScrollToday">@GanttIcons.Svg("target")Today</button>
             <span class="pv2g-sep"></span>
-            @Toggle("Critical path", showCrit, () => { showCrit = !showCrit; return SavePrefs(); })
-            @Toggle("Baseline", showBase, () => { showBase = !showBase; return SavePrefs(); })
-            @Toggle("Slack", showSlack, () => { showSlack = !showSlack; return SavePrefs(); })
-            @Toggle("WBS", showWbs, () => { showWbs = !showWbs; return SavePrefs(); })
+            <GanttViewMenu Open="@(popup == "view")" Crit="showCrit" Base="showBase" Slack="showSlack" Wbs="showWbs" Unsched="showUnsched"
+                           OnToggle='() => OpenPopup("view")' OnClose="ClosePopup" OnFlip="FlipLayer" OnCollapseAll="CollapseAll" OnExpandAll="ExpandAll" />
             <span class="pv2g-spacer"></span>
             @if (CanManage)
             {
@@ -70,11 +68,11 @@
             <button type="button" class="pv2g-chip" aria-expanded="@(popup == "export" ? "true" : "false")" @onclick='() => OpenPopup("export")'>@GanttIcons.Svg("download")Export</button>
             @if (CanManage)
             {
-                <button type="button" class="pv2g-chip" @onclick="OpenImport">@GanttIcons.Svg("upload")Import</button>
+                <button type="button" class="pv2g-chip" @onclick="() => { popup = null; importDlg?.Show(); }">@GanttIcons.Svg("upload")Import</button>
             }
         </div>
 
-        @if (!layout.HasDates)
+        @if (!layout.HasDates && !layout.HasUnscheduled)
         {
             <div class="pv2g-empty">
                 <span class="pv2g-bigic">@GanttIcons.Svg("gantt")</span>
@@ -85,7 +83,7 @@
         }
         else
         {
-            <div class="pv2g-wrap" style="--pv2g-gl:@(gl)px">
+            <div class="pv2g-wrap" style="--pv2g-gl:@(gl)px" data-origin="@origin.ToString("yyyy-MM-dd")">
                 <div class="pv2g-in">
                     <div class="pv2g-left">
                         <div class="pv2g-row h" style="--pv2g-cols:@cols">
@@ -101,7 +99,7 @@
                                 <div class="pv2g-row g @(l.Collapsed ? "col" : "")" style="--pv2g-cols:@cols" role="button" tabindex="0" aria-expanded="@(l.Collapsed ? "false" : "true")"
                                      data-g="@l.Id" @onclick="() => ToggleGroup(g.Id)" @onkeydown="ke => GroupKey(ke, g.Id)">
                                     @if (showWbs) { <span class="w">@l.Wbs</span> }
-                                    <span>@GanttIcons.Svg("chev", "pv2g-cv") @l.Title</span>
+                                    <span>@GanttIcons.Svg("chev", "pv2g-cv") @l.Title <small class="pv2g-gcnt" title="@(l.Count == 1 ? "1 item" : l.Count + " items")">@l.Count</small></span>
                                     <span class="w pv2g-num">@(l.SpanDays > 0 ? l.SpanDays.ToString() : "")</span>
                                     <span class="w pv2g-num">@(l.Start is { } s ? GanttMath.FormatShort(s) : "")</span>
                                     <span class="w pv2g-num">@(l.End is { } e ? GanttMath.FormatShort(e) : "")</span>
@@ -118,6 +116,22 @@
                                     <span class="w pv2g-num">@GanttMath.FormatShort(m.Date)</span>
                                     <span class="w pv2g-num">@GanttMath.FormatShort(m.Date)</span>
                                     <span class="w pv2g-num"></span>
+                                </div>
+                            }
+                            else if (l.Kind == GanttLineKind.Unscheduled)
+                            {
+                                var u = l.Task!;
+                                var uid = u.Id;
+                                <div class="pv2g-row un @(l.Hidden ? "hid" : "") @(ReadOnly ? "" : "can")" style="--pv2g-cols:@cols" data-hid="@uid" data-un="@uid" data-days="@u.DefaultDays" data-title="@u.Title">
+                                    @if (showWbs) { <span class="w pv2g-num">@l.Wbs</span> }
+                                    <span class="pv2g-unnm">
+                                        @if (!ReadOnly) { <span class="pv2g-grip" title="Drag onto the timeline to give it dates" aria-hidden="true">@GanttIcons.Svg("grip")</span> }
+                                        <i class="pv2g-dot" style="background:@ProjectStatusUi.SafeColor(l.Color)"></i>
+                                        <span class="pv2g-nm" @onclick="() => OnOpenTask.InvokeAsync(uid)" title="@u.Title">@u.Title</span>
+                                    </span>
+                                    <span></span>
+                                    <span class="w pv2g-undates" style="grid-column:span 2">No dates</span>
+                                    <span></span>
                                 </div>
                             }
                             else
@@ -195,12 +209,23 @@
                                 var y = l.Y * GanttMath.RowHeight;
                                 if (l.Kind == GanttLineKind.Group)
                                 {
-                                    if (l.Start is { } gs && l.End is { } ge)
+                                    if (l.Id == GanttLayout.UnscheduledGroupId)
                                     {
-                                        <div class="pv2g-gsum" style="top:@(y + 12)px;left:@(GanttMath.DayIndex(origin, gs) * px)px;width:@((GanttMath.DayIndex(origin, ge) - GanttMath.DayIndex(origin, gs) + 1) * px)px"></div>
+                                        var unRows = l.Collapsed ? 1 : 1 + layout.Lines.Count(x => x.GroupId == l.Id && x.Kind == GanttLineKind.Unscheduled);
+                                        <div class="pv2g-unband" style="top:@(y)px;height:@(unRows * GanttMath.RowHeight)px"></div>
+                                        <div class="pv2g-unlane" style="top:@(y)px"><span>@(ReadOnly ? "These tasks have no dates yet" : "Drag a task onto the timeline to give it dates")</span></div>
+                                    }
+                                    else if (l.Start is { } gs && l.End is { } ge && l.Collapsed)
+                                    {
+                                        <div class="pv2g-gcol" style="top:@(y + 6)px;left:@(GanttMath.DayIndex(origin, gs) * px)px;width:@((GanttMath.DayIndex(origin, ge) - GanttMath.DayIndex(origin, gs) + 1) * px)px;--gc:@ProjectStatusUi.SafeColor(l.Color)" title="@l.Title"><span>@l.Title · @l.Count @(l.Id == GanttLayout.MilestonesGroupId ? (l.Count == 1 ? "milestone" : "milestones") : (l.Count == 1 ? "task" : "tasks"))</span></div>
+                                    }
+                                    else if (l.Start is { } gs2 && l.End is { } ge2)
+                                    {
+                                        <div class="pv2g-gsum" style="top:@(y + 12)px;left:@(GanttMath.DayIndex(origin, gs2) * px)px;width:@((GanttMath.DayIndex(origin, ge2) - GanttMath.DayIndex(origin, gs2) + 1) * px)px"></div>
                                     }
                                     continue;
                                 }
+                                if (l.Kind == GanttLineKind.Unscheduled) { continue; }
                                 if (l.Kind == GanttLineKind.Milestone)
                                 {
                                     var m = l.Milestone!;
@@ -316,46 +341,7 @@
         </div>
     }
 
-    @if (importOpen)
-    {
-        <div class="pv2 pv2-scrim" @onclick="CloseImport">
-            <div class="pv2-modal" role="dialog" aria-modal="true" aria-labelledby="pv2g-imp-title" @onclick:stopPropagation="true">
-                <div class="pv2-mh">
-                    <h2 id="pv2g-imp-title">Import from MS Project</h2>
-                    <span class="pv2-sp"></span>
-                    <button type="button" class="pv2-ibtn" aria-label="Close" @onclick="CloseImport">@GanttIcons.Svg("x")</button>
-                </div>
-                <div class="pv2-mbody pv2g-imp">
-                    <p class="pv2-mnote">Pick a Microsoft Project file saved as <b>XML</b>. A <b>.mpp</b> file can't be read directly: in Microsoft Project use <b>File → Save As → XML</b> first.</p>
-                    <InputFile OnChange="OnImportFile" accept=".xml,application/xml,text/xml" class="pv2g-file" aria-label="Choose an XML file" />
-                    @if (importName is not null) { <p class="pv2-note">@importName</p> }
-                    @if (importError is not null) { <div class="pv2g-imp-err" role="alert">@importError</div> }
-                    @if (importPreview is { } ip)
-                    {
-                        <div class="pv2g-imp-sum">
-                            <div><b>@ip.GroupCount</b><span>phases</span></div>
-                            <div><b>@ip.TaskCount</b><span>tasks</span></div>
-                            <div><b>@ip.LinkCount</b><span>links</span></div>
-                            <div><b>@ip.MilestoneCount</b><span>milestones</span></div>
-                        </div>
-                        @if (ip.Warnings.Count > 0)
-                        {
-                            <ul class="pv2g-imp-warn">
-                                @foreach (var w in ip.Warnings.Take(12)) { <li>@w</li> }
-                                @if (ip.Warnings.Count > 12) { <li>and @(ip.Warnings.Count - 12) more</li> }
-                            </ul>
-                        }
-                        <p class="pv2-note">Nothing has been imported yet. Import adds these to this project.</p>
-                    }
-                </div>
-                <div class="pv2-mf">
-                    <span class="pv2-sp"></span>
-                    <button type="button" class="pv2g-btn" @onclick="CloseImport">Cancel</button>
-                    <button type="button" class="pv2g-btn pri" disabled="@(importPreview is null || busy)" @onclick="ConfirmImport">Import</button>
-                </div>
-            </div>
-        </div>
-    }
+    <GanttImportDialog @ref="importDlg" ProjectId="ProjectId" OnImported="OnImportedAsync" />
 
     @if (toast is { } tt2)
     {
@@ -378,7 +364,7 @@
     private sealed record GToast(Guid Id, string Html, bool Warn, List<ToastAction> Actions);
     private sealed record Arrow(string Path, string Css, Guid PredId, Guid SuccId, string Type, int Lag, string PredTitle, string SuccTitle, bool Editable);
     private sealed record LinkEdit(Guid PredId, Guid SuccId, string PredTitle, string SuccTitle, string Type, int Lag, double X, double Y);
-    private sealed record Prefs(bool Crit = true, bool Base = true, bool Slack = true, bool Wbs = true, string Zoom = "Week");
+    private sealed record Prefs(bool Crit = true, bool Base = true, bool Slack = true, bool Wbs = true, string Zoom = "Week", bool Unsched = true);
 
     public const string PrefsKey = "ipop.gantt.prefs";
 
@@ -412,7 +398,8 @@
     private readonly HashSet<Guid> collapsed = [];
     private readonly HashSet<string> pendingConflicts = [];
     private GanttZoom zoom = GanttZoom.Week;
-    private bool showCrit = true, showBase = true, showSlack = true, showWbs = true;
+    private bool showCrit = true, showBase = true, showSlack = true, showWbs = true, showUnsched = true;
+    private GanttImportDialog? importDlg;
     private string localSearch = "";
     private string? popup;
     private string baselineName = "";
@@ -435,12 +422,6 @@
     private string filterSig = "";
     private bool disposed;
 
-    // import dialog
-    private bool importOpen;
-    private string? importName, importError;
-    private byte[]? importBytes;
-    private MsProjectImportResultDto? importPreview;
-
     private int Px => GanttMath.PxPerDay(zoom);
     private DateTime TodayDate => (Today ?? DateTime.Today).Date;
     private bool filtersActive => !string.IsNullOrWhiteSpace(SearchQuery) || !string.IsNullOrWhiteSpace(localSearch) || MyTasksOnly || OverdueOnly || !string.IsNullOrWhiteSpace(PriorityFilter);
@@ -456,7 +437,7 @@
         {
             var newProject = ProjectId != loadedProject;
             loadedProject = ProjectId; loadedGroup = GroupId; loadedVersion = Version;
-            if (newProject) { dto = null; layout = null; needScroll = true; collapsed.Clear(); pendingConflicts.Clear(); }
+            if (newProject) { dto = null; layout = null; needScroll = true; collapsed.Clear(); pendingConflicts.Clear(); collapsedLoaded = false; }
             await LoadAsync(dto is not null);
         }
         else if (Version != loadedVersion)
@@ -485,6 +466,7 @@
             holidaySet = dto.Holidays.Select(h => h.Date.Date).ToHashSet();
             if (layout is null) shownLines = FirstChunk;
             state = LoadState.Ready;
+            if (!collapsedLoaded) await LoadCollapsedAsync();
             Relayout();
         }
         else if (!quiet || dto is null)
@@ -518,7 +500,7 @@
         bool KeepMs(GanttMilestoneDto m) => onlyText
             && (q.Length == 0 || m.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
             && (lq.Length == 0 || m.Title.Contains(lq, StringComparison.OrdinalIgnoreCase));
-        layout = GanttLayout.Build(dto, Keep, KeepMs, collapsed, filtersActive);
+        layout = GanttLayout.Build(dto, Keep, KeepMs, collapsed, filtersActive, showUnsched);
         holidayBands = GanttMath.HolidayBands(dto.Holidays, layout.Origin, layout.TotalDays, zoom);
     }
 
@@ -578,7 +560,7 @@
             if (string.IsNullOrWhiteSpace(raw)) return;
             var p = JsonSerializer.Deserialize<Prefs>(raw, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             if (p is null) return;
-            showCrit = p.Crit; showBase = p.Base; showSlack = p.Slack; showWbs = p.Wbs;
+            showCrit = p.Crit; showBase = p.Base; showSlack = p.Slack; showWbs = p.Wbs; showUnsched = p.Unsched;
             if (Enum.TryParse<GanttZoom>(p.Zoom, true, out var z)) zoom = z;
             if (dto is not null) Relayout();
             StateHasChanged();
@@ -588,22 +570,9 @@
 
     private async Task SavePrefs()
     {
-        try { await JS.InvokeVoidAsync("localStorage.setItem", PrefsKey, JsonSerializer.Serialize(new Prefs(showCrit, showBase, showSlack, showWbs, zoom.ToString()), new JsonSerializerOptions(JsonSerializerDefaults.Web))); }
+        try { await JS.InvokeVoidAsync("localStorage.setItem", PrefsKey, JsonSerializer.Serialize(new Prefs(showCrit, showBase, showSlack, showWbs, zoom.ToString(), showUnsched), new JsonSerializerOptions(JsonSerializerDefaults.Web))); }
         catch { }
     }
-
-    private RenderFragment Toggle(string label, bool on, Func<Task> flip) => b =>
-    {
-        b.OpenElement(0, "button");
-        b.AddAttribute(1, "type", "button");
-        b.AddAttribute(2, "class", "pv2g-tog" + (on ? " on" : ""));
-        b.AddAttribute(3, "aria-pressed", on ? "true" : "false");
-        b.AddAttribute(4, "onclick", EventCallback.Factory.Create(this, flip));
-        b.OpenElement(5, "i");
-        b.CloseElement();
-        b.AddContent(6, label);
-        b.CloseElement();
-    };
 
     // ── toolbar ──
     private async Task SetZoom(GanttZoom z)
@@ -634,6 +603,7 @@
     {
         if (!collapsed.Remove(id)) collapsed.Add(id);
         Relayout();
+        _ = SaveCollapsedAsync();
     }
 
     private void GroupKey(KeyboardEventArgs e, Guid id)
@@ -755,118 +725,6 @@
             ? $"{GanttMath.FormatLong(s)} → {GanttMath.FormatLong(e)}" + (r.DurationDays > 0 ? $" · {r.DurationDays} days" : "")
             : "No dates";
         return TipObj(r.Title, line, spans);
-    }
-
-    // ── moves (called from js/projects-v2.js once per drop) ──
-    [JSInvokable]
-    public Task OnBarClick(string id) => InvokeAsync(async () =>
-    {
-        if (Guid.TryParse(id, out var g) && (layout?.ByTask.ContainsKey(g) ?? false)) await OnOpenTask.InvokeAsync(g);
-        else if (Guid.TryParse(id, out var m) && (dto?.Milestones.Any(x => x.Id == m) ?? false)) { /* milestones have no drawer */ }
-    });
-
-    [JSInvokable]
-    public Task OnBarMoved(string id, int days, string kind) => InvokeAsync(async () =>
-    {
-        // One move at a time: a second one would start from the not-yet-reloaded layout and double-apply or race the Undo.
-        if (moving) { renderKey++; StateHasChanged(); return; }
-        moving = true;
-        try { await HandleMovedAsync(id, days, kind); }
-        finally { moving = false; }
-    });
-    private bool moving;
-
-    private async Task HandleMovedAsync(string idText, int days, string kind)
-    {
-        if (ReadOnly || days == 0 || dto is null || layout is null || !Guid.TryParse(idText, out var id)) { renderKey++; StateHasChanged(); return; }
-        CloseToast();
-        pendingConflicts.Clear();
-        if (kind == "milestone") { await MoveMilestoneAsync(id, days); return; }
-        if (!layout.ByTask.TryGetValue(id, out var line) || line.Start is not { } start || line.End is not { } end) { renderKey++; StateHasChanged(); return; }
-        var title = line.Title;
-        var resize = kind == "resize";
-        var newStart = resize ? start : start.AddDays(days);
-        DateTime? newDue = resize ? end.AddDays(days) : null;
-        if (newDue is { } nd && nd < newStart) { renderKey++; StateHasChanged(); return; }
-
-        var single = new RescheduleRequest(id, Utc(newStart), "single", newDue is { } d1 ? Utc(d1) : null);
-        var prev = await Post<ReschedulePreviewDto>($"/api/projects/{ProjectId}/gantt/reschedule/preview", single);
-        if (prev.Value is null) { await Fail(prev.Code, resize ? "change the finish" : "move this task"); return; }
-
-        var known = dto.Conflicts.Select(c => c.FromTaskId + ">" + c.ToTaskId).ToHashSet();
-        var fresh = (prev.Value.Conflicts ?? []).Where(c => !known.Contains(c.FromTaskId + ">" + c.ToTaskId)).ToList();
-        if (fresh.Count == 0)
-        {
-            await ApplyAsync(single, resize ? $"Changed the finish of \"<b>{E(title)}</b>\". Nothing else had to move."
-                : $"Moved \"<b>{E(title)}</b>\" {Dist(days)}. Nothing else had to move.");
-            return;
-        }
-
-        var all = new RescheduleRequest(id, single.NewStart, "cascade", single.NewDue);
-        var casc = await Post<ReschedulePreviewDto>($"/api/projects/{ProjectId}/gantt/reschedule/preview", all);
-        var k = Math.Max(0, (casc.Value?.Changes.Count ?? 1) - 1);
-        var newFinish = casc.Value?.NewProjectFinish ?? prev.Value.NewProjectFinish;
-        var goLive = newFinish is { } nf && dto.ProjectFinish is { } of && nf.Date != of.Date
-            ? $"Go-live moves to <b>{GanttMath.FormatLong(nf)}</b>."
-            : newFinish is { } nf2 ? $"Go-live stays on <b>{GanttMath.FormatLong(nf2)}</b>." : "";
-        foreach (var c in fresh) pendingConflicts.Add(c.FromTaskId + ">" + c.ToTaskId);
-        var head = resize ? $"Change the finish of \"{E(title)}\"?" : $"Move \"{E(title)}\" {Dist(days)}?";
-        ShowToast($"<b>{head}</b><br>{k} task{(k == 1 ? "" : "s")} waiting for it will move too. {goLive}", warn: true, persist: true,
-        [
-            new ToastAction("Only this task", !DependentsFollow, async () =>
-            {
-                await ApplyAsync(single, "Moved only this task. The dashed red links show what now overlaps.");
-            }),
-            new ToastAction("Move all", DependentsFollow, async () =>
-            {
-                var goNow = newFinish is { } f ? $" Go-live is now <b>{GanttMath.FormatLong(f)}</b>." : "";
-                await ApplyAsync(all, $"Moved {{n}} task{{s}}.{goNow}");
-            }),
-            new ToastAction("Cancel", false, () => { pendingConflicts.Clear(); renderKey++; StateHasChanged(); return Task.CompletedTask; }),
-        ]);
-        StateHasChanged();
-    }
-
-    private async Task ApplyAsync(RescheduleRequest req, string message)
-    {
-        busy = true;
-        var res = await Post<ReschedulePreviewDto>($"/api/projects/{ProjectId}/gantt/reschedule/apply", req);
-        busy = false;
-        if (res.Value is null) { await Fail(res.Code, "move this task"); return; }
-        var undo = res.Value.Changes.Select(c => new RevertChangeDto(c.TaskId, c.OldStart, c.OldDue)).ToList();
-        var n = res.Value.Changes.Count;
-        message = message.Replace("{n}", n.ToString()).Replace("{s}", n == 1 ? "" : "s");
-        renderKey++;
-        await LoadAsync(true);
-        ShowToast(message, warn: false, persist: false, [new ToastAction("Undo", false, () => UndoAsync(undo))]);
-    }
-
-    private async Task UndoAsync(List<RevertChangeDto> changes)
-    {
-        var res = await Post<RescheduleRevertResultDto>($"/api/projects/{ProjectId}/gantt/reschedule/revert", new RescheduleRevertRequest(changes));
-        renderKey++;
-        if (res.Value is null) { await Fail(res.Code, "undo that"); return; }
-        await LoadAsync(true);
-        ShowToast("Undone.", warn: false, persist: false, [], 1800);
-    }
-
-    private async Task MoveMilestoneAsync(Guid id, int days)
-    {
-        var m = dto?.Milestones.FirstOrDefault(x => x.Id == id);
-        if (m is null) { renderKey++; StateHasChanged(); return; }
-        var from = m.Date.Date;
-        var to = from.AddDays(days);
-        var res = await Send(HttpMethod.Patch, $"/api/projects/{ProjectId}/milestones/{id}?localToday={TodayDate:yyyy-MM-dd}", new { DueDate = Utc(to) });
-        if (!res.Ok) { await Fail(res.Code, "move this milestone"); return; }
-        renderKey++;
-        await LoadAsync(true);
-        ShowToast($"Moved milestone \"<b>{E(m.Title)}</b>\" to <b>{GanttMath.FormatLong(to)}</b>.", warn: false, persist: false, [new ToastAction("Undo", false, async () =>
-        {
-            var back = await Send(HttpMethod.Patch, $"/api/projects/{ProjectId}/milestones/{id}?localToday={TodayDate:yyyy-MM-dd}", new { DueDate = Utc(from) });
-            renderKey++;
-            await LoadAsync(true);
-            ShowToast(back.Ok ? "Undone." : "Couldn't undo that.", warn: !back.Ok, persist: false, [], 1800);
-        })]);
     }
 
     // ── links ──
@@ -996,84 +854,6 @@
         }
         catch (Exception) { ShowToast("Couldn't export the plan.", true, false, [], 3500); }
     }
-
-    private void OpenImport()
-    {
-        popup = null;
-        importOpen = true; importName = null; importError = null; importBytes = null; importPreview = null;
-    }
-
-    private void CloseImport() { importOpen = false; importBytes = null; importPreview = null; }
-
-    private async Task OnImportFile(InputFileChangeEventArgs e)
-    {
-        importError = null; importPreview = null; importBytes = null; importName = e.File.Name;
-        if (e.File.Name.EndsWith(".mpp", StringComparison.OrdinalIgnoreCase))
-        {
-            importError = "A .mpp file can't be read directly. In Microsoft Project use File → Save As → XML, then pick that file.";
-            return;
-        }
-        try
-        {
-            await using var s = e.File.OpenReadStream(20L * 1024 * 1024);
-            using var ms = new MemoryStream();
-            await s.CopyToAsync(ms);
-            importBytes = ms.ToArray();
-        }
-        catch (IOException) { importError = "That file is too large. The limit is 20 MB."; return; }
-        busy = true;
-        var res = await PostImportAsync(true);
-        busy = false;
-        if (res.Value is null) importError = res.Message ?? "That file could not be read.";
-        else importPreview = res.Value;
-    }
-
-    private async Task ConfirmImport()
-    {
-        if (importBytes is null) return;
-        busy = true;
-        var res = await PostImportAsync(false);
-        busy = false;
-        if (res.Value is null) { importError = res.Message ?? "The import failed."; return; }
-        importOpen = false; importBytes = null; importPreview = null;
-        renderKey++;
-        await LoadAsync(true);
-        ShowToast($"Imported <b>{res.Value.TaskCount}</b> tasks in {res.Value.GroupCount} phases.", false, false, [], 4000);
-    }
-
-    private sealed record ImportResult(MsProjectImportResultDto? Value, string? Message);
-
-    private async Task<ImportResult> PostImportAsync(bool dryRun)
-    {
-        try
-        {
-            using var form = new MultipartFormDataContent();
-            var file = new ByteArrayContent(importBytes!);
-            file.Headers.ContentType = new MediaTypeHeaderValue("application/xml");
-            form.Add(file, "file", importName ?? "plan.xml");
-            var res = await Auth.SendMultipartAsync($"/api/projects/{ProjectId}/import/msproject" + (dryRun ? "?dryRun=true" : ""), form);
-            if (res.IsSuccessStatusCode)
-            {
-                // Practice mode answers a bare {success:true}: Warnings would be null and the preview would throw in render.
-                var value = await res.Content.ReadFromJsonAsync<MsProjectImportResultDto>();
-                if (value is not null && value.Warnings is null) value = value with { Warnings = [] };
-                return new ImportResult(value, null);
-            }
-            var err = await ReadError(res);
-            return new ImportResult(null, err.Message is { Length: > 0 } m && m != err.Code ? m : ImportMessage(err.Code, res.StatusCode));
-        }
-        catch (Exception) { return new ImportResult(null, "Couldn't reach the server. Try again."); }
-    }
-
-    private static string ImportMessage(string? code, HttpStatusCode status) => code switch
-    {
-        "mpp_not_supported" => "Save the plan as XML in Microsoft Project (File → Save As → XML) and import that file.",
-        "invalid_file" => "That doesn't look like an MS Project XML file.",
-        "file_too_large" => "That file is too large. The limit is 20 MB.",
-        "too_many_tasks" => "That plan has too many tasks to import at once.",
-        "forbidden" => "Only the project owner or a manager can import a plan.",
-        _ => status == HttpStatusCode.Forbidden ? "Only the project owner or a manager can import a plan." : "The import failed.",
-    };
 
     // ── helpers ──
     private sealed record Reply<T>(T? Value, string? Code, bool Ok);

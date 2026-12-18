@@ -2,7 +2,8 @@ using IPop.Application.Projects;
 
 namespace IPop.Web.Components.Projects;
 
-public enum GanttLineKind { Group, Task, Milestone }
+/// Unscheduled: a task with no dates, listed in the section at the bottom until it is dropped on the timeline.
+public enum GanttLineKind { Group, Task, Milestone, Unscheduled }
 
 /// One line of the Gantt: a group summary, a task or a milestone. Y is the row index it is drawn on;
 /// Hidden lines (inside a collapsed group) sit on their group's row and fade out.
@@ -22,6 +23,8 @@ public sealed class GanttLine
     public int Y { get; set; }
     public bool Hidden { get; set; }
     public bool Collapsed { get; set; }
+    /// Group lines: how many tasks (checklist items not counted) or milestones the group holds, shown next to its name.
+    public int Count { get; set; }
     public int SpanDays => Start is { } s && End is { } e ? (int)(e.Date - s.Date).TotalDays + 1 : 0;
 }
 
@@ -33,17 +36,24 @@ public sealed class GanttLayout
     public IReadOnlyList<GanttLine> Lines { get; private init; } = [];
     public int VisibleRows { get; private init; }
     public bool HasDates { get; private init; }
+    public bool HasUnscheduled { get; private init; }
     public IReadOnlyDictionary<Guid, GanttLine> ByTask { get; private init; } = new Dictionary<Guid, GanttLine>();
 
     public static readonly Guid MilestonesGroupId = Guid.Parse("00000000-0000-0000-0000-00000000f00d");
+    public static readonly Guid UnscheduledGroupId = Guid.Parse("00000000-0000-0000-0000-00000000fade");
+
+    /// A top-level task with neither a start nor a finish: it is listed under Unscheduled, not inside its group
+    /// (checklist items without dates stay under their parent as before).
+    public static bool IsUnscheduled(GanttRowDto r) => r.StartDate is null && r.DueDate is null && r.ParentTaskId is null;
 
     public static GanttLayout Build(GanttV2Dto dto, Func<GanttRowDto, bool>? keepTask = null, Func<GanttMilestoneDto, bool>? keepMilestone = null,
-        ISet<Guid>? collapsed = null, bool filtering = false)
+        ISet<Guid>? collapsed = null, bool filtering = false, bool showUnscheduled = true)
     {
         collapsed ??= new HashSet<Guid>();
         var lines = new List<GanttLine>();
         var byTask = new Dictionary<Guid, GanttLine>();
-        var tasksByGroup = dto.Rows.Where(r => keepTask is null || keepTask(r)).ToLookup(r => r.GroupId);
+        var kept = dto.Rows.Where(r => keepTask is null || keepTask(r)).ToList();
+        var tasksByGroup = kept.Where(r => !IsUnscheduled(r)).ToLookup(r => r.GroupId);
         var y = 0;
         DateTime? min = null, max = null;
         void Span(DateTime? a, DateTime? b)
@@ -57,7 +67,11 @@ public sealed class GanttLayout
             var kids = children.ToList();
             if (kids.Count == 0 && filtering) return;
             var isCollapsed = collapsed.Contains(groupId);
-            var head = new GanttLine { Kind = GanttLineKind.Group, Id = groupId, GroupId = groupId, Wbs = wbs, Title = name, Color = color, Y = y, Collapsed = isCollapsed };
+            var head = new GanttLine
+            {
+                Kind = GanttLineKind.Group, Id = groupId, GroupId = groupId, Wbs = wbs, Title = name, Color = color, Y = y, Collapsed = isCollapsed,
+                Count = kids.Count(k => k.Task is null || k.Task.ParentTaskId is null),
+            };
             var dated = kids.Where(k => k.Start.HasValue).ToList();
             if (dated.Count > 0) { head.Start = dated.Min(k => k.Start); head.End = dated.Max(k => k.End); }
             lines.Add(head);
@@ -98,9 +112,25 @@ public sealed class GanttLayout
             }));
         }
 
+        var groupColor = dto.Groups.ToDictionary(g => g.Id, g => g.Color);
+        var undated = showUnscheduled ? kept.Where(IsUnscheduled).ToList() : [];
+        if (undated.Count > 0)
+        {
+            Section(UnscheduledGroupId, (dto.Groups.Count + (ms.Count > 0 ? 2 : 1)).ToString(), "Unscheduled", "#8b9198", undated.Select((r, i) =>
+            {
+                var line = new GanttLine
+                {
+                    Kind = GanttLineKind.Unscheduled, Id = r.Id, GroupId = UnscheduledGroupId, Wbs = r.WbsPath, Title = r.Title,
+                    Color = groupColor.GetValueOrDefault(r.GroupId, "#8b9198"), Task = r,
+                };
+                byTask[r.Id] = line;
+                return line;
+            }));
+        }
+
         Span(dto.Window.Start, dto.Window.End);
         Span(dto.Project.Start, dto.Project.Deadline);
-        var hasDates = lines.Any(l => l.Kind != GanttLineKind.Group && l.Start.HasValue);
+        var hasDates = lines.Any(l => (l.Kind is GanttLineKind.Task or GanttLineKind.Milestone) && l.Start.HasValue);
         var first = min ?? DateTime.Today;
         var last = max ?? first.AddDays(30);
         var origin = GanttMath.OriginFor(first);
@@ -108,7 +138,7 @@ public sealed class GanttLayout
         var total = GanttMath.TotalDays(origin, last.AddDays(14));
         return new GanttLayout
         {
-            Origin = origin, TotalDays = total, Lines = lines, VisibleRows = y, HasDates = hasDates, ByTask = byTask,
+            Origin = origin, TotalDays = total, Lines = lines, VisibleRows = y, HasDates = hasDates, HasUnscheduled = undated.Count > 0, ByTask = byTask,
         };
     }
 
