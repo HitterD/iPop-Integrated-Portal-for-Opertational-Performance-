@@ -17,7 +17,7 @@ public class CallVideoStateTests
         new(CallId, kind, status, null, Guid.NewGuid(), DateTime.UtcNow, DateTime.UtcNow, null, null, [],
             null, null, null, null);
 
-    private static readonly VideoState Capable = new(true, false, false, false, false, "user");
+    private static readonly VideoState Capable = new(true, true, false, false, false, false, "user");
 
     [Fact]
     public void Nothing_is_on_without_a_call()
@@ -65,12 +65,33 @@ public class CallVideoStateTests
     }
 
     [Fact]
+    public async Task Video_flag_off_by_default_means_no_video_at_all()
+    {
+        using var ctx = Context(out var calls);
+        SetCurrent(calls, Room());
+        calls.OnConnectionStateChanged("connected");
+        calls.OnVideoState(Capable with { Enabled = false, CameraOn = true, PeerCameraOn = true });
+        Assert.False(calls.VideoEnabled);
+        Assert.False(calls.CanVideo);
+        Assert.False(calls.CameraOn);
+        Assert.False(calls.PeerCameraOn);
+        Assert.False(calls.PeerNeedsUpdate);   // hidden, not "needs update"
+        Assert.False(await calls.ToggleCameraAsync());
+        Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);
+
+        var sent = new List<WebRtcSignalDto>();
+        calls.SignalSink = s => { sent.Add(s); return Task.CompletedTask; };
+        await calls.OnVideoSignal(CallId, "{\"cam\":false,\"screen\":false}");
+        Assert.Empty(sent);   // no "media" signal while off
+    }
+
+    [Fact]
     public void Old_peer_connected_without_video_reads_as_needs_update()
     {
         using var ctx = Context(out var calls);
         SetCurrent(calls, Room());
         calls.OnConnectionStateChanged("connected");
-        calls.OnVideoState(VideoState.None);
+        calls.OnVideoState(Capable with { CanVideo = false });
         Assert.True(calls.PeerNeedsUpdate);
         Assert.False(calls.CanVideo);
 
@@ -97,7 +118,7 @@ public class CallVideoStateTests
     {
         using var ctx = Context(out var calls);
         SetCurrent(calls, Room());
-        calls.OnVideoState(VideoState.None);
+        calls.OnVideoState(Capable with { CanVideo = false });
         Assert.False(await calls.ToggleCameraAsync());
         Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);
     }
@@ -118,6 +139,7 @@ public class CallVideoStateTests
     {
         using var ctx = Context(out var calls);
         SetCurrent(calls, Room());
+        calls.OnVideoState(Capable);
         var sent = new List<WebRtcSignalDto>();
         calls.SignalSink = s => { sent.Add(s); return Task.CompletedTask; };
 

@@ -22,7 +22,7 @@ test('video slots: the video m-lines in SDP order are [camera, screen], audio is
 });
 
 test('transceiver mapping follows the mids, never the creation order', () => {
-  const audio = { mid: '0' }, b = { mid: '2' }, a = { mid: '1' }, dead = { mid: '1', stopped: true };
+  const audio = { mid: '0' }, b = { mid: '2' }, a = { mid: '1' }, dead = { mid: '1', currentDirection: 'stopped' };
   const slots = pure.pickSlots([dead, audio, b, a], ['1', '2']);
   assert.equal(slots.camera, a);
   assert.equal(slots.screen, b);
@@ -85,11 +85,12 @@ function fakePc({ caller }) {
   };
 }
 
-function harness() {
+function harness(flag = '1') {
   const calls = [];
   const pending = [];
   const opened = [];
-    const window = {};
+  const store = { 'ipop.call.video': flag };
+  const window = { localStorage: { getItem: k => (k in store ? store[k] : null) } };
   const navigator = { mediaDevices: {
     getUserMedia: c => new Promise((resolve, reject) => pending.push({ c, resolve: () => { const t = track(); opened.push(t); resolve({ getVideoTracks: () => [t] }); }, reject })),
     enumerateDevices: async () => [],
@@ -240,4 +241,72 @@ test('webrtc-audio.js: a "media" signal never builds a peer connection (older an
     RTCPeerConnection: class { constructor() { built++; } }, console, setTimeout, clearTimeout, setInterval, clearInterval });
   await window.ipopAudio.handleSignal('c1', 'media', '{"cam":true}');
   assert.equal(built, 0);
+});
+
+test('flag off (default): no video transceiver, callee keeps video recvonly, no "media", no camera prompt', async () => {
+  const h = harness(null);
+  const caller = fakePc({ caller: true });
+  h.v.onPeer(caller, 'c1', true, h.notify);
+  assert.equal(caller.list.length, 1, 'offer stays audio only');
+
+  const callee = fakePc({ caller: false });
+  h.v.onPeer(callee, 'c2', false, h.notify);
+  callee.list.push(transceiver('1', 'recvonly'), transceiver('2', 'recvonly'));   // a flag-on caller offered video
+  await h.v.onRemoteOffer(callee);
+  assert.deepEqual(callee.list.slice(1).map(t => t.direction), ['recvonly', 'recvonly']);
+  callee.negotiated('recvonly');
+  h.v.onNegotiated(callee);
+  assert.equal(h.v.state().canVideo, false);
+  assert.equal(h.v.state().enabled, false);
+  assert.equal(h.calls.filter(c => c[0] === 'OnVideoSignal').length, 0);
+  assert.equal(plain(await h.v.setCamera(true)).code, 'disabled');
+  assert.equal(h.pending.length, 0);
+});
+
+// ---------- the audio element of a callee, old (no kind filter) and new ----------
+// Runs the real webrtc-audio.js as the callee. "Old" = the same file without the kind filter line, which is exactly the
+// ontrack of iPop before this change (main 00bc4bd0 webrtc-audio.js:510-514). The offer is what a caller with this
+// change sends: audio only with the flag off, audio + 2 video m-lines with the flag on. Chromium fires ontrack once per
+// receiving m-line, in SDP order; the last stream the old code sees ends up on #ipop-remote-audio.
+const AUDIO_SRC = fs.readFileSync(path.join(__dirname, '../src/IPop.Web/wwwroot/js/webrtc-audio.js'), 'utf8');
+const FILTER = "if (event.track && event.track.kind === 'video') { video().onTrack(event, peerConnection); return; }";
+
+async function calleeAudio({ old, offerVideo }) {
+  const src = old ? AUDIO_SRC.replace(FILTER, '') : AUDIO_SRC;
+  assert.notEqual(src.includes(FILTER), !!old, 'the kind filter line is where the test expects it');
+  let pcInstance = null;
+  const audioEl = { style: {}, play: () => Promise.resolve(), pause() { }, setSinkId: () => Promise.resolve(), srcObject: null };
+  const timers = [];
+  const window = { isSecureContext: true, AudioContext: class { constructor() { this.state = 'running'; } createMediaStreamSource() { return { connect() { }, disconnect() { } }; } createAnalyser() { return { fftSize: 0, getByteTimeDomainData() { } }; } } };
+  const document = { querySelectorAll: () => [], getElementById: id => (id === 'ipop-remote-audio' && audioEl.attached ? audioEl : null),
+    createElement: () => audioEl, body: { appendChild: el => { el.attached = true; } }, addEventListener() { } };
+  const mic = { kind: 'audio', enabled: true, readyState: 'live', stop() { } };
+  const navigator = { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [mic], getTracks: () => [mic] }) } };
+  vm.runInNewContext(src, { window, navigator, document, console: { warn() { }, error() { }, debug() { }, log() { } },
+    MediaStream: class { constructor(t) { this.t = t; } getAudioTracks() { return this.t.filter(x => x.kind === 'audio'); } getVideoTracks() { return this.t.filter(x => x.kind === 'video'); } },
+    RTCPeerConnection: class { constructor() { pcInstance = this; } addTrack() { } addTransceiver() { } close() { } getSenders() { return []; } getTransceivers() { return []; } },
+    setTimeout: (f, ms) => { timers.push(f); return timers.length; }, clearTimeout() { }, setInterval: () => 1, clearInterval() { },
+    requestAnimationFrame: () => 1 });
+  await window.ipopAudio.initCall('c1', false, { invokeMethodAsync: () => Promise.resolve() });
+  const stream = kind => ({ getAudioTracks: () => kind === 'audio' ? [{ kind }] : [], getVideoTracks: () => kind === 'video' ? [{ kind }] : [], kind });
+  const lines = offerVideo ? ['audio', 'video', 'video'] : ['audio'];
+  for (const kind of lines) pcInstance.ontrack({ track: { kind }, streams: [stream(kind)], transceiver: { mid: kind } });
+  const playing = audioEl.srcObject;
+  window.ipopAudio.endCall();
+  return playing;
+}
+
+test('old callee + caller with the flag OFF: the old ontrack keeps the caller\'s audio', async () => {
+  const s = await calleeAudio({ old: true, offerVideo: false });
+  assert.equal(s.kind, 'audio');
+});
+
+test('old callee + caller with the flag ON: the old ontrack puts a video-only stream on the audio element (why the flag is off)', async () => {
+  const s = await calleeAudio({ old: true, offerVideo: true });
+  assert.equal(s.kind, 'video');   // reproduces the review finding: the old callee hears nothing
+});
+
+test('new callee (any flag) + caller offering video: the audio element keeps the audio stream', async () => {
+  const s = await calleeAudio({ old: false, offerVideo: true });
+  assert.equal(s.kind, 'audio');
 });

@@ -92,7 +92,7 @@ public class CallAudioPanelTests
         var cut = Rendered(ctx, calls);
 
         var labels = cut.FindAll(".callx-controls > button").Select(b => b.TextContent.Trim()).ToList();
-        Assert.Equal(["Mute", "Camera", "Audio", "End"], labels.Where(l => l != "Add person"));   // Camera: 1:1 video (disabled until both sides can)
+        Assert.Equal(["Mute", "Audio", "End"], labels.Where(l => l != "Add person"));   // no Camera while 1:1 video is switched off (default)
         Assert.DoesNotContain("Devices", labels);
         var audio = cut.Find(".callx-audio");
         Assert.Equal("Audio, Jabra Evolve2 65", audio.GetAttribute("aria-label"));

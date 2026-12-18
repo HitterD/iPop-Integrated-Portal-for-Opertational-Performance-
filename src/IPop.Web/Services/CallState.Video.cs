@@ -14,16 +14,20 @@ public partial class CallState
 {
     private VideoState _video = VideoState.None;
 
+    /// Video is switched on for this browser's current 1:1 call (webrtc-video.js flag, off by default until every
+    /// client filters video tracks off its audio element). Off = no camera UI at all, not a disabled one.
+    public bool VideoEnabled => IsVideoCall && _video.Enabled;
+
     /// Both sides can do video: a 1:1 call, connected, and the other person runs an iPop that has it.
-    public bool CanVideo => IsVideoCall && _video.CanVideo;
+    public bool CanVideo => VideoEnabled && _video.CanVideo;
 
     /// Connected 1:1 call, but the other side's iPop has no video yet ("This person needs to update iPop").
-    public bool PeerNeedsUpdate => IsVideoCall && WebRtcState == "connected" && !_video.CanVideo;
+    public bool PeerNeedsUpdate => VideoEnabled && WebRtcState == "connected" && !_video.CanVideo;
 
-    public bool CameraOn => IsVideoCall && _video.CameraOn;
+    public bool CameraOn => VideoEnabled && _video.CameraOn;
 
     /// Screen share comes with the next step; always false for now.
-    public bool Sharing => IsVideoCall && _video.Sharing;
+    public bool Sharing => VideoEnabled && _video.Sharing;
 
     public bool PeerCameraOn => CanVideo && _video.PeerCameraOn;
 
@@ -43,7 +47,7 @@ public partial class CallState
     /// a reason the person can act on goes to <see cref="LastError"/>.
     public async Task<bool> ToggleCameraAsync()
     {
-        if (!IsVideoCall) return false;
+        if (!VideoEnabled) return false;
         var want = !CameraOn;
         if (want && !CanVideo) return false;
         VideoResult? res;
@@ -74,7 +78,7 @@ public partial class CallState
     /// js: tell the other side what we have on. Relayed like the SDP, through the hub, stamped with our tab.
     [JSInvokable]
     public Task OnVideoSignal(Guid callId, string payload) =>
-        Current?.Id == callId && !IsGroup ? SendSignalAsync(new WebRtcSignalDto(callId, "media", payload, Tab: _tabId)) : Task.CompletedTask;
+        Current?.Id == callId && !IsGroup && _video.Enabled ? SendSignalAsync(new WebRtcSignalDto(callId, "media", payload, Tab: _tabId)) : Task.CompletedTask;
 
     /// The peer's "media" signal (CallState.cs routes it here instead of to the SDP handler). Anything long is junk.
     private async Task OnPeerMediaAsync(WebRtcSignalDto signal)
@@ -114,9 +118,9 @@ public partial class CallState
 }
 
 /// Mirror of webrtc-video.js state(): what this side and the other side have on.
-public record VideoState(bool CanVideo, bool CameraOn, bool Sharing, bool PeerCameraOn, bool PeerSharing, string? Facing)
+public record VideoState(bool Enabled, bool CanVideo, bool CameraOn, bool Sharing, bool PeerCameraOn, bool PeerSharing, string? Facing)
 {
-    public static readonly VideoState None = new(false, false, false, false, false, null);
+    public static readonly VideoState None = new(false, false, false, false, false, false, null);
 }
 
 public record VideoResult(bool Ok, string? Code = null, string? Message = null, string? Facing = null);

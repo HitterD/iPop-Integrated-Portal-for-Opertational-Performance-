@@ -8,6 +8,11 @@
 // answers them sendrecv, and turning the camera on or off is sender.replaceTrack(). So no offer can collide with
 // another one (glare). A peer on an older iPop answers them recvonly (or offers none): canVideo stays false.
 // Remote video plays in <video muted data-call-video="remote-camera">; the call's sound stays on #ipop-remote-audio.
+//
+// OFF BY DEFAULT until every client has the ontrack kind filter: an iPop from before it plays the LAST track it
+// receives on its audio element, so a video m-line in our offer would silence the call for it. While off, no video
+// transceiver is created or accepted, no "media" signal is sent and the call UI shows no camera. QA turns it on per
+// browser with localStorage['ipop.call.video'] = '1' (read when each call's peer connection is built).
 (function () {
   // ---------- pure helpers (unit-tested in tests/webrtc-video.test.cjs) ----------
 
@@ -24,7 +29,7 @@
 
   /// The camera and screen transceivers of a negotiated connection, picked by the mids above.
   function pickSlots(transceivers, mids) {
-    const byMid = mid => transceivers.find(t => t.mid === mid && !t.stopped) || null;
+    const byMid = mid => transceivers.find(t => t.mid === mid && t.currentDirection !== 'stopped') || null;
     return { camera: mids[0] !== undefined ? byMid(mids[0]) : null, screen: mids[1] !== undefined ? byMid(mids[1]) : null };
   }
 
@@ -69,7 +74,14 @@
     return;
   }
 
+  const FLAG = 'ipop.call.video';
+  /// Video for 1:1 calls is on in this browser (QA override; the default flips to on in a later release).
+  function enabled() {
+    try { return window.localStorage.getItem(FLAG) === '1'; } catch { return false; }
+  }
+
   // ---------- state ----------
+  let flagOn = false;            // enabled() when this call's peer connection was built
   let pc = null;
   let callId = null;
   let notifyFn = null;
@@ -89,7 +101,7 @@
 
   function report() {
     notify('OnVideoState', {
-      canVideo, cameraOn: !!camera, sharing: false,
+      enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false,
       peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing,
     });
   }
@@ -99,7 +111,9 @@
   }
 
   // ---------- painting: any <video data-call-video="local-camera|remote-camera"> shows its stream ----------
+  // The call window hands over its stage element after each render (watch); a re-render inside it repaints.
   let observer = null;
+  let stage = null;
   function streams() {
     return {
       'local-camera': camera ? new MediaStream([camera]) : null,
@@ -108,7 +122,7 @@
   }
   function paint() {
     const now = streams();
-    document.querySelectorAll('video[data-call-video]').forEach(el => {
+    (stage || document).querySelectorAll('video[data-call-video]').forEach(el => {
       const key = el.dataset.callVideo;
       if (!(key in now)) return;
       el.muted = true;   // never a second audio path: the call's sound is #ipop-remote-audio
@@ -120,11 +134,17 @@
       el.srcObject = want;
       if (want) el.play().catch(() => { });
     });
-    const live = Object.values(now).some(Boolean);
-    if (live && !observer && typeof MutationObserver !== 'undefined') {
+  }
+
+  /// The call window's video stage (null = gone): observed on its own, never the whole page.
+  function watch(el) {
+    if (observer) { observer.disconnect(); observer = null; }
+    stage = el || null;
+    if (stage && typeof MutationObserver !== 'undefined') {
       observer = new MutationObserver(() => paint());
-      observer.observe(document.body, { childList: true, subtree: true });
-    } else if (!live && observer) { observer.disconnect(); observer = null; }
+      observer.observe(stage, { childList: true, subtree: true });
+    }
+    paint();
   }
 
   function changed() { report(); paint(); }
@@ -138,9 +158,10 @@
   /// A new peer connection for this call. The caller adds the two video transceivers before its first offer.
   function onPeer(connection, id, isCaller, notifier) {
     pc = connection; callId = id; notifyFn = notifier || notifyFn;
+    flagOn = enabled();
     canVideo = false; sentFor = null; peer.cam = false; peer.screen = false; remote = new Map();
     slots = { camera: null, screen: null };
-    if (isCaller && pc.addTransceiver) {
+    if (flagOn && isCaller && pc.addTransceiver) {
       slots.camera = pc.addTransceiver('video', { direction: 'sendrecv' });
       slots.screen = pc.addTransceiver('video', { direction: 'sendrecv' });
       if (camera) attachLocal();
@@ -151,7 +172,7 @@
   /// Callee side, after setRemoteDescription(offer) and before createAnswer: take the offered video slots
   /// as sendrecv. A later offer (ICE restart) finds them already set up.
   async function onRemoteOffer(connection) {
-    if (connection !== pc) return;
+    if (connection !== pc || !flagOn) return;   // off: the offered video stays recvonly, so the caller sees no video either
     slots = pickSlots(pc.getTransceivers(), videoMids(pc.remoteDescription && pc.remoteDescription.sdp));
     for (const t of [slots.camera, slots.screen]) if (t && t.direction !== 'sendrecv') t.direction = 'sendrecv';
     if (camera) await attachLocal();
@@ -159,7 +180,7 @@
 
   /// Offer/answer finished (either side): can the peer do video? Tell it our state once per connection.
   function onNegotiated(connection) {
-    if (connection !== pc) return;
+    if (connection !== pc || !flagOn) return;
     const desc = pc.currentLocalDescription || pc.localDescription;
     const picked = pickSlots(pc.getTransceivers(), videoMids(desc && desc.sdp));
     if (picked.camera) slots = picked;
@@ -216,6 +237,7 @@
       tell(); changed();
       return { ok: true };
     }
+    if (!flagOn) return { ok: false, code: 'disabled', message: null };
     if (!canVideo) return { ok: false, code: 'unsupported', message: 'This person needs to update iPop.' };
     if (camera) return { ok: true };
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return { ok: false, code: 'unsupported', message: 'This browser can\'t use the camera.' };
@@ -254,7 +276,11 @@
     old.stop();   // phones often refuse a second open camera
     let track;
     try { track = await openCamera(constraints); }
-    catch { camera = null; tell(); changed(); return { ok: false }; }
+    catch {
+      camera = null;
+      if (slots.camera) { try { await slots.camera.sender.replaceTrack(null); } catch { } }   // never leave the stopped track on the sender
+      tell(); changed(); return { ok: false };
+    }
     if (mine !== generation || camera !== old) { track.stop(); return { ok: false }; }
     track.contentHint = 'motion';
     camera = track;
@@ -284,8 +310,8 @@
   }
 
   function state() {
-    return { canVideo, cameraOn: !!camera, sharing: false, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing };
+    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing };
   }
 
-  window.ipopCallVideo = { onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, peerMedia, stopAll, state, paint };
+  window.ipopCallVideo = { enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, peerMedia, stopAll, state, paint, watch };
 })();
