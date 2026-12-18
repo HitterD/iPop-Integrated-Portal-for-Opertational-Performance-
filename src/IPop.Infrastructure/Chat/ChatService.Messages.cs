@@ -588,7 +588,8 @@ public sealed partial class ChatService
         var messagesQuery = db.ChatMessages
             .AsNoTracking()
             .Where(m => m.RoomId == roomId && m.ThreadParentId == null && !m.IsDeleted
-                && EF.Functions.ILike(m.Content, pattern));
+                && EF.Functions.ILike(m.Content, pattern)
+                && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker));   // a poll's voter list (old rows hold NIKs) is never searchable
         messagesQuery = ExcludeCleared(messagesQuery, userId);
 
         var totalCount = await messagesQuery.CountAsync(ct);
@@ -624,6 +625,7 @@ public sealed partial class ChatService
             .AsNoTracking()
             .Where(m => m.ThreadParentId == null && !m.IsDeleted
                 && EF.Functions.ILike(m.Content, pattern)
+                && !m.Content.Contains(ChatSearchPrivacy.VoteListMarker)   // a poll's voter list (old rows hold NIKs) is never searchable
                 && db.ChatRoomMembers.Any(mm => mm.RoomId == m.RoomId && mm.UserId == userId && mm.LeftAt == null));
 
         messagesQuery = ExcludeCleared(messagesQuery, userId);

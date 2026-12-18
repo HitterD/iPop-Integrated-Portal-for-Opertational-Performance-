@@ -520,7 +520,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     /// One line for the toast body: mention markup flattened, cards/attachments named.
     internal static string ChatPreview(string content, int attachments)
     {
-        if (content.StartsWith("[poll]")) return "📊 Poll";
+        if (IPop.Application.Chat.PollVotes.IsPollLike(content)) return "📊 Poll";
         if (content.StartsWith("[note]")) return "📝 Shared a note";
         var text = IPop.Application.Chat.Mentions.MentionPlainText.Project(content, 120).Trim();
         if (text.Length > 0) return text;

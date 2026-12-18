@@ -125,17 +125,15 @@ public class ChatUserEndpointsTests
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
     }
 
-    [Theory]
-    [InlineData(false)] // by user id (deep links)
-    [InlineData(true)]  // by NIK (older callers still send it)
-    public async Task Profile_has_no_nik_or_position_for_an_ordinary_user(bool byNik)
+    [Fact] // by user id (deep links): the only key an ordinary user can look somebody else up by
+    public async Task Profile_has_no_nik_or_position_for_an_ordinary_user()
     {
         using var t = new TestDb();
         var (p, _) = Seed(t);
         var (app, c) = await StartAsync(t);
         try
         {
-            var res = await Get(c, $"/api/chat/users/{(byNik ? Secret : p.Id.ToString())}", "ME-3");
+            var res = await Get(c, $"/api/chat/users/{p.Id}", "ME-3");
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);
             var body = await res.Content.ReadAsStringAsync();
             Assert.DoesNotContain(Secret, body);
@@ -148,6 +146,46 @@ public class ChatUserEndpointsTests
             Assert.Equal(IPop.Application.Search.PeopleAvatar.ColorFor(Secret), j.GetProperty("avatarColor").GetString());
             Assert.Equal("Budi Santoso", j.GetProperty("manager").GetString());
             Assert.Equal("ratna.dewi@ipop.co.id", j.GetProperty("email").GetString());
+        }
+        finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    [Fact] // item 237 B3: the NIK lookup is no oracle any more
+    public async Task An_ordinary_user_cannot_look_a_person_up_by_NIK_and_gets_the_answer_a_missing_user_gets()
+    {
+        using var t = new TestDb();
+        var (p, _) = Seed(t);
+        var (app, c) = await StartAsync(t);
+        try
+        {
+            var real = await Get(c, $"/api/chat/users/{Secret}", "ME-3");               // a NIK that exists
+            var none = await Get(c, "/api/chat/users/NOBODY-0000", "ME-3");             // a NIK that does not
+            var noId = await Get(c, $"/api/chat/users/{Guid.NewGuid()}", "ME-3");       // an id that does not
+            Assert.Equal(HttpStatusCode.NotFound, real.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
+            Assert.Equal(await none.Content.ReadAsStringAsync(), await real.Content.ReadAsStringAsync());     // byte for byte: no way to tell them apart
+            Assert.Equal(await noId.Content.ReadAsStringAsync(), await real.Content.ReadAsStringAsync());
+            Assert.DoesNotContain(Secret, await real.Content.ReadAsStringAsync());
+            // The caller's OWN NIK is still a key (own data), and the person is still reachable by id.
+            Assert.Equal(HttpStatusCode.OK, (await Get(c, "/api/chat/users/ME-3", "ME-3")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Get(c, $"/api/chat/users/{p.Id}", "ME-3")).StatusCode);
+        }
+        finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    [Fact] // an older client (an admin's) that still sends the NIK keeps working
+    public async Task An_admin_can_still_use_a_NIK_as_the_key()
+    {
+        using var t = new TestDb();
+        var (p, _) = Seed(t);
+        var (app, c) = await StartAsync(t);
+        try
+        {
+            var res = await Get(c, $"/api/chat/users/{Secret}", "ADM-3", admin: true);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            var j = JsonSerializer.Deserialize<JsonElement>(await res.Content.ReadAsStringAsync());
+            Assert.Equal(p.Id, j.GetProperty("userId").GetGuid());
+            Assert.Equal(Secret, j.GetProperty("nik").GetString());
         }
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
     }

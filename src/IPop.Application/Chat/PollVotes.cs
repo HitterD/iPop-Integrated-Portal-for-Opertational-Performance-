@@ -20,7 +20,26 @@ public static class PollVotes
     // useless as a NIK oracle because the salt is random per process.
     private static readonly byte[] Salt = RandomNumberGenerator.GetBytes(16);
 
+    /// What the CLIENT draws as a poll card: the content starts with "[poll]".
     public static bool IsPoll(string? content) => content is not null && content.StartsWith(Prefix, StringComparison.Ordinal);
+
+    private const string ForwardedPrefix = "[forwarded]";
+
+    /// Where the "[poll]" starts: 0, or right after the legacy "[forwarded]" prefix (and the blanks after it) that older forwards put in front of
+    /// the text. Such a message is not drawn as a card (it shows as raw text), but its JSON still holds the voter list, so every privacy rule
+    /// (Normalize, search, previews) treats it as a poll. -1 when it is not one.
+    internal static int PollStart(string? content)
+    {
+        if (content is null) return -1;
+        if (content.StartsWith(Prefix, StringComparison.Ordinal)) return 0;
+        if (!content.StartsWith(ForwardedPrefix, StringComparison.Ordinal)) return -1;
+        var i = ForwardedPrefix.Length;
+        while (i < content.Length && char.IsWhiteSpace(content[i])) i++;
+        return string.CompareOrdinal(content, i, Prefix, 0, Prefix.Length) == 0 ? i : -1;
+    }
+
+    /// A poll, drawn as a card or still wearing the legacy "[forwarded]" prefix.
+    public static bool IsPollLike(string? content) => PollStart(content) >= 0;
 
     /// A voter key as stored: the user id (current) or the NIK (legacy rows).
     public static bool IsId(string key) => Guid.TryParse(key, out _);
@@ -29,10 +48,11 @@ public static class PollVotes
     /// a Votes object, and anything that is not valid JSON: those are shown untouched.
     public static ParsedPoll? Parse(string? content)
     {
-        if (!IsPoll(content) || !content!.Contains("\"Votes\"", StringComparison.Ordinal)) return null;
+        var start = PollStart(content);
+        if (start < 0 || !content!.Contains("\"Votes\"", StringComparison.Ordinal)) return null;
         try
         {
-            if (JsonNode.Parse(content[Prefix.Length..]) is not JsonObject poll || poll["Votes"] is not JsonObject votes) return null;
+            if (JsonNode.Parse(content[(start + Prefix.Length)..]) is not JsonObject poll || poll["Votes"] is not JsonObject votes) return null;
             var read = new List<(string Option, List<string> Keys)>();
             var dropped = false;
             foreach (var (option, list) in votes)
@@ -47,7 +67,7 @@ public static class PollVotes
                 else dropped = true;                              // an option whose voters are not a list
                 read.Add((option, keys));
             }
-            return new ParsedPoll(poll, read, dropped);
+            return new ParsedPoll(poll, read, dropped, content[..start]);
         }
         catch (Exception) { return null; }                         // JsonException, depth, InvalidOperation...: never fatal
     }
@@ -91,10 +111,11 @@ public static class PollVotes
         private readonly JsonObject _poll;
         private readonly List<(string Option, List<string> Keys)> _votes;
         private readonly bool _dropped;
+        private readonly string _head;
 
-        internal ParsedPoll(JsonObject poll, List<(string Option, List<string> Keys)> votes, bool dropped)
+        internal ParsedPoll(JsonObject poll, List<(string Option, List<string> Keys)> votes, bool dropped, string head)
         {
-            _poll = poll; _votes = votes; _dropped = dropped;
+            _poll = poll; _votes = votes; _dropped = dropped; _head = head;
             LegacyKeys = votes.SelectMany(v => v.Keys).Where(k => !IsId(k)).ToHashSet(StringComparer.Ordinal);
         }
 
@@ -121,9 +142,9 @@ public static class PollVotes
                     rebuilt[option] = JsonSerializer.SerializeToNode(mapped);
                 }
                 _poll["Votes"] = rebuilt;
-                return Prefix + _poll.ToJsonString();
+                return _head + Prefix + _poll.ToJsonString();
             }
-            catch (Exception) { return Prefix + "{}"; }            // cannot happen for parsed input; never leak the raw list if it does
+            catch (Exception) { return _head + Prefix + "{}"; }            // cannot happen for parsed input; never leak the raw list if it does
         }
     }
 }

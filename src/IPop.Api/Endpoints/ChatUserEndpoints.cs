@@ -106,12 +106,17 @@ public static class ChatUserEndpoints
         // verbatim. Manager resolved Nik → Name via a second lookup (1 row, no N+1).
         // Accepts the user id (deep links carry it instead of the NIK) or, for older callers, a NIK.
         // The NIK in the answer is for an Admin only (see ShapeProfile).
-        g.MapGet("/users/{key}", async (string key, HttpContext http, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave, CancellationToken ct) =>
+        g.MapGet("/users/{key}", async (string key, HttpContext http, IPopDbContext db, [Microsoft.AspNetCore.Mvc.FromServices] ICalendarLeaveService? leave,
+            [Microsoft.AspNetCore.Mvc.FromServices] Microsoft.Extensions.Options.IOptions<IPop.Application.Chat.ChatPrivacyOptions> privacy, CancellationToken ct) =>
         {
             var users = db.Users.Include(x => x.Department).Include(x => x.Site).AsNoTracking();
+            // A NIK is a key for an Admin and for the caller's own NIK only. For anybody else it is refused with the SAME answer as a person that
+            // does not exist, so the endpoint cannot be used to ask "is there somebody with this NIK, and who". A user id works for everyone.
+            var nikMayBeUsed = !privacy.Value.HideNik || http.User.IsInRole("Admin")
+                || string.Equals(key, http.User.FindFirst("nik")?.Value, StringComparison.OrdinalIgnoreCase);
             var u = Guid.TryParse(key, out var uid)
                 ? await users.FirstOrDefaultAsync(x => x.Id == uid, ct)
-                : await users.FirstOrDefaultAsync(x => x.Nik == key, ct);
+                : nikMayBeUsed ? await users.FirstOrDefaultAsync(x => x.Nik == key, ct) : null;
             if (u is null || !u.IsActive)
                 return Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404);
 

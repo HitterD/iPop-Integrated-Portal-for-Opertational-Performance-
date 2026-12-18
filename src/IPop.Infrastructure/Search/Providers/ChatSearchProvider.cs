@@ -38,5 +38,6 @@ public sealed class ChatSearchProvider(IChatService chat, IPermissionEvaluator? 
         return new SearchPage(Info.Key, SearchStatus.Ready, hits, total, q.Page, q.PageSize, hasMore);
     }
 
-    private static string Clean(string content) => content.StartsWith("[forwarded]", StringComparison.OrdinalIgnoreCase) ? content["[forwarded]".Length..] : content;
+    private static string Clean(string content) => IPop.Application.Chat.PollVotes.IsPollLike(content) ? "📊 Poll"   // never the voter list
+        : content.StartsWith("[forwarded]", StringComparison.OrdinalIgnoreCase) ? content["[forwarded]".Length..] : content;
 }

@@ -80,7 +80,7 @@ public sealed partial class ChatService
                 r.SenderNik,
                 !string.IsNullOrWhiteSpace(r.SenderPhotoPath) ? $"/api/photos/{r.SenderPhotoPath}" : null,
                 r.MessageCreatedAt,
-                string.IsNullOrWhiteSpace(r.Caption) || r.Caption.Trim() == "(attachment)" ? null : r.Caption))
+                string.IsNullOrWhiteSpace(r.Caption) || r.Caption.Trim() == "(attachment)" || PollVotes.IsPollLike(r.Caption) ? null : r.Caption))   // a poll's JSON (voters) is never a caption
             .ToList();
     }
 
