@@ -67,6 +67,7 @@ public partial class ProjectGanttView
         CloseToast();
         pendingConflicts.Clear();
         var day = layout.Origin.AddDays(Math.Clamp(dayIndex, 0, layout.TotalDays - 1));
+        while (GanttMath.IsWeekend(day)) day = day.AddDays(1);   // the server starts it on the next working day; say that date
         var title = line.Title;
         string Span(ReschedulePreviewDto p) => p.Changes.FirstOrDefault(c => c.TaskId == id) is { } c
             ? $"{GanttMath.FormatLong(c.NewStart)} to {GanttMath.FormatLong(c.NewDue)}" : GanttMath.FormatLong(day);

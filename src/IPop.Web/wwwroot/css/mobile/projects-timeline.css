@@ -1,7 +1,7 @@
 /* Phone Timeline (Components/Phone/Projects/TimelinePhone.razor): the Gantt as a read-only overview, mockup phone-mgantt.
    Same query as mobile/projects.css; loaded after it. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
-  .m-tl { --m-tl-name: 128px; padding: 0 0 24px; }
+  .m-tl { --m-tl-name: 128px; padding: 0 0 96px; }
   .m-tl-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; }
   .m-tl-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--fill); }
   .m-tl-seg button, .m-tl-today { min-height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--ink-3); font: inherit; font-size: 14px; }
@@ -15,8 +15,8 @@
   .m-tl-row:last-of-type { border-bottom: 0; }
   .m-tl-name { position: sticky; left: 0; z-index: 2; flex: none; width: var(--m-tl-name); box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-right: 1px solid var(--sep); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .m-tl-cells { position: relative; flex: none; background-image: repeating-linear-gradient(90deg, transparent 0 calc(5 * var(--px)), color-mix(in srgb, var(--ink-3) 9%, transparent) calc(5 * var(--px)) calc(7 * var(--px))); }
-  .m-tl-head { height: 34px; background: var(--fill); }
-  .m-tl-head .m-tl-name { background: var(--fill); color: var(--ink-3); font-weight: 650; font-size: 13px; }
+  .m-tl-head { height: 34px; background: linear-gradient(var(--fill), var(--fill)), var(--surface); }
+  .m-tl-head .m-tl-name { background: linear-gradient(var(--fill), var(--fill)), var(--surface); color: var(--ink-3); font-weight: 650; font-size: 13px; }
   .m-tl-head .m-tl-cells { background-image: none; }
   .m-tl-head i { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; font-style: normal; font-size: 11px; color: var(--ink-3); padding-left: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .m-tl-head i.we { opacity: .5; }
@@ -26,7 +26,8 @@
   .m-tl-chev { width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin: -3px 3px 0 0; flex: none; transition: transform .2s; }
   .m-tl-group .m-tl-name[aria-expanded="false"] .m-tl-chev { transform: rotate(-45deg); margin: 0 3px 0 0; }
   .m-tl-bar-t { position: absolute; top: 11px; height: 18px; border-radius: 6px; }
-  .m-tl-gbar { position: absolute; top: 8px; height: 24px; min-width: max-content; box-sizing: border-box; padding: 0 8px; display: flex; align-items: center; border-radius: 8px; font-size: 12px; color: var(--ink); background: color-mix(in srgb, var(--gc) 24%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gc) 55%, transparent); white-space: nowrap; }
+  .m-tl-gbar { position: absolute; top: 8px; height: 24px; min-width: 70px; box-sizing: border-box; padding: 0; display: flex; align-items: center; border-radius: 8px; font-size: 12px; color: var(--ink); background: color-mix(in srgb, var(--gc) 24%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gc) 55%, transparent); white-space: nowrap; }
+  .m-tl-gbar span { position: sticky; left: calc(var(--m-tl-name) + 8px); padding-right: 8px; }
   .m-tl-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 1; pointer-events: none; }
   .m-tl-unsched { display: flex; flex-direction: column; gap: 4px; margin: 12px 16px 0; padding: 14px 16px; border: 1px solid var(--sep); border-radius: 16px; background: var(--surface); }
   .m-tl-unsched strong { font-size: 16px; }

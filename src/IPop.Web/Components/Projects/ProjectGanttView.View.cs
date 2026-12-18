@@ -30,6 +30,7 @@ public partial class ProjectGanttView
     private Task CollapseAll()
     {
         if (layout is null) return Task.CompletedTask;
+        popup = null;
         foreach (var l in layout.Lines.Where(l => l.Kind == GanttLineKind.Group && l.Id != GanttLayout.UnscheduledGroupId)) collapsed.Add(l.Id);
         Relayout();
         return SaveCollapsedAsync();
@@ -37,6 +38,7 @@ public partial class ProjectGanttView
 
     private Task ExpandAll()
     {
+        popup = null;
         collapsed.Clear();
         Relayout();
         return SaveCollapsedAsync();

@@ -249,6 +249,7 @@ public class GanttUnscheduledViewTests
         cut.FindAll(".pv2g-vbtns button").First(b => b.TextContent.Contains("Collapse")).Click();
         cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".pv2g-gcol").Count), Wait);
         Assert.Equal(["Plan · 1 task", "Build · 1 task", "Milestones · 1 milestone"], cut.FindAll(".pv2g-gcol").Select(x => x.TextContent.Trim()));
+        Assert.Empty(cut.FindAll(".pv2g-vmenu"));   // the menu closes after the action
         Assert.Equal(3, cut.FindAll(".pv2g-row.g.col").Count);   // Plan, Build and Milestones
         Assert.Empty(cut.FindAll(".pv2g-row.un.hid"));                                              // the Unscheduled section keeps its own switch
         Assert.Equal(2, cut.FindAll(".pv2g-bar.hid").Count);
@@ -295,7 +296,7 @@ public class GanttUnscheduledViewTests
         var cut = Render(ctx);
         Ready(cut);
         Assert.NotNull(cut.Find(".pv2g-wrap").GetAttribute("data-origin"));
-        var day = DayOf(cut, Mon.AddDays(19));   // Sat 21 Nov
+        var day = DayOf(cut, Mon.AddDays(19));   // Sat 21 Nov: the drop says Mon 23 Nov, where the server starts it
         await cut.InvokeAsync(() => cut.Instance.OnUnscheduledDropped(U1.ToString(), day));
         cut.WaitForAssertion(() => Assert.Contains("Scheduled", cut.Find(".pv2g-toast").TextContent), Wait);
         List<(HttpMethod Method, string Path, string Body)> calls;
@@ -306,7 +307,7 @@ public class GanttUnscheduledViewTests
             var json = JsonDocument.Parse(c.Body).RootElement;
             Assert.Equal(U1, json.GetProperty("taskId").GetGuid());
             Assert.Equal("single", json.GetProperty("mode").GetString());
-            Assert.Equal(Mon.AddDays(19), json.GetProperty("newStart").GetDateTime().Date);
+            Assert.Equal(Mon.AddDays(21), json.GetProperty("newStart").GetDateTime().Date);   // rolled to the next working day
             Assert.Equal(JsonValueKind.Null, json.GetProperty("newDue").ValueKind);   // the server gives it the estimate or 3 days
         }
         Assert.Contains("Print templates", cut.Find(".pv2g-toast").TextContent);

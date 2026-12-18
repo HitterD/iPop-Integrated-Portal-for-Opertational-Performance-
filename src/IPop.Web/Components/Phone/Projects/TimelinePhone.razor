@@ -42,7 +42,7 @@
                 <div class="m-tl-scroll" @ref="scrollRef">
                     <div class="m-tl-in" style="--px:@(px)px;width:calc(var(--m-tl-name) + @(width)px)">
                         <div class="m-tl-row m-tl-head">
-                            <span class="m-tl-name">@(layout.Origin.AddDays(0).ToString("MMM yyyy", En))</span>
+                            <span class="m-tl-name">@(TodayDate.ToString("MMM yyyy", En))</span>
                             <span class="m-tl-cells" style="width:@(width)px">
                                 @for (var d = 0; d < layout.TotalDays; d++)
                                 {
@@ -64,7 +64,7 @@
                                     <span class="m-tl-cells" style="width:@(width)px">
                                         @if (l.Collapsed && l.Start is { } gs && l.End is { } ge)
                                         {
-                                            <b class="m-tl-gbar" style="left:@(GanttMath.DayIndex(layout.Origin, gs) * px)px;width:@((GanttMath.DayIndex(layout.Origin, ge) - GanttMath.DayIndex(layout.Origin, gs) + 1) * px)px">@l.Count @(l.Count == 1 ? "task" : "tasks")</b>
+                                            <b class="m-tl-gbar" style="left:@(GanttMath.DayIndex(layout.Origin, gs) * px)px;width:@((GanttMath.DayIndex(layout.Origin, ge) - GanttMath.DayIndex(layout.Origin, gs) + 1) * px)px"><span>@l.Count @(l.Count == 1 ? "task" : "tasks")</span></b>
                                         }
                                     </span>
                                 </div>

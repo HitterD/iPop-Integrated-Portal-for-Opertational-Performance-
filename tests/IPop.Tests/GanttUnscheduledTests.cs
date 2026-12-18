@@ -221,6 +221,7 @@ public class GanttUnscheduledEndpointTests
         s.AddScoped<IProjectService, ProjectService>();
         s.AddScoped<IProjectFieldService, ProjectFieldService>();
         s.AddScoped<IProjectStatusService, ProjectStatusService>();
+        s.AddScoped<IProjectStatusSetService, ProjectStatusSetService>();
         s.AddScoped<IPortfolioService, PortfolioService>();
         s.AddScoped<IMyWorkService, MyWorkService>();
         s.AddScoped<IProjectFormService, ProjectFormService>();
