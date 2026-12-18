@@ -42,12 +42,12 @@ public class CallsNikPrivacyUiTests
         Assert.False(call.HasAttribute("disabled"));
         call.Click();
         Assert.Equal(Peer.ToString(), placed);
-        Assert.Equal(Peer.ToString(), links.Nik(Token(row.QuerySelector(".calls-row-actions a")!.GetAttribute("href")!)));
+        Assert.Equal(Peer, links.UserId(Token(row.QuerySelector(".calls-row-actions a")!.GetAttribute("href")!)));
 
         row.Click();
         var detail = cut.WaitForElement(".calls-detail-actions");
         var profile = detail.QuerySelectorAll("a").Single(a => a.TextContent.Contains("Profile"));
-        Assert.Equal(Peer.ToString(), links.Nik(profile.GetAttribute("href")!.Split('/').Last()));
+        Assert.Equal(Peer, links.UserId(profile.GetAttribute("href")!.Split('/').Last()));
         Assert.Contains("1 calls", cut.Find(".calls-contact-history").TextContent);
         placed = null;
         detail.QuerySelector("button")!.Click();
@@ -147,6 +147,26 @@ public class CallsNikPrivacyUiTests
         cut.WaitForElement(".callx-add-opt").Click();
 
         cut.WaitForAssertion(() => Assert.Contains(api.Posts, p => p.Path == $"/api/calls/{room.Id}/invite" && p.Body.Contains($"\"{Peer}\"")));
+    }
+
+    [Fact]
+    public void Recents_row_with_only_a_NIK_still_calls_back_but_has_no_chat_link()
+    {
+        // An older server sends PeerNik without PeerUserId: Call keeps working (POST /api/calls takes a NIK),
+        // Chat and Profile need a user id, so they are not offered.
+        var api = new Api();
+        api.Json["/api/calls/history"] = new CallHistoryPage(
+            [new CallHistoryDto(Guid.NewGuid(), "incoming", "completed", 42, DateTime.UtcNow.AddMinutes(-9), DateTime.UtcNow.AddMinutes(-8),
+                "Budi Santoso", PeerNik: "NIK778899", PeerUserId: null, PeerPhotoId: null)], 1, 1, 50);
+        using var ctx = Context(api, out var calls);
+        string? placed = null;
+        calls.PracticeCall = key => { placed = key; return true; };
+        var cut = ctx.Render<Calls>();
+
+        var row = cut.WaitForElement(".calls-history-row");
+        Assert.Empty(row.QuerySelectorAll(".calls-row-actions a"));
+        row.QuerySelector(".calls-row-actions button")!.Click();
+        Assert.Equal("NIK778899", placed);
     }
 
     private static string Token(string href) => href[(href.IndexOf("p=", StringComparison.Ordinal) + 2)..];

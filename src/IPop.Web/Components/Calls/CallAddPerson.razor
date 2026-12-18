@@ -35,7 +35,7 @@
                 <li>
                     <button type="button" class="callx-add-opt" role="option" aria-selected="false" disabled="@(calling || busyKey is not null)"
                             @onclick="() => Add(r)">
-                        <PersonAvatar UserId="@r.UserId" Nik="@(r.UserId is null ? r.Nik : null)" Name="@r.Name" Size="28" Decorative="true" />
+                        <PersonAvatar UserId="@r.UserId" Name="@r.Name" Size="28" Decorative="true" />
                         <span class="callx-add-txt"><strong>@r.Name</strong><small>@r.PositionLabel</small></span>
                         <span class="callx-add-state">@(calling ? "Calling…" : busyKey == Key(r) ? "Adding…" : "Add")</span>
                     </button>
