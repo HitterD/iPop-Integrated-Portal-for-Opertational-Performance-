@@ -3,57 +3,74 @@
 @inject IJSRuntime JS
 @implements IDisposable
 
-@* "Statuses for this project" (docs/mockups/ipop-apple/projects-v2.html statusModal): rename, recolour,
-   reorder, set the stage and add/remove statuses. Autosaves ~600 ms after the last change. *@
+@* "Statuses for this project" (docs/mockups/ipop-apple/projects-v2.html statusModal, grouped by the Projects monday
+   mockup theme A): statuses sit in three groups (Not started / In progress / Done) over the four stored stages;
+   "Needs check" is the review stage. Rename, recolour, reorder, move between groups, add/remove.
+   Autosaves ~600 ms after the last change. *@
 <div class="pv2 pv2-scrim" @onclick="Close">
-    <div class="pv2-modal" role="dialog" aria-modal="true" aria-labelledby="pv2-sm-title" @onclick:stopPropagation="true" @onkeydown="OnKey">
+    <div class="pv2-modal pa-modal" role="dialog" aria-modal="true" aria-labelledby="pv2-sm-title" @onclick:stopPropagation="true" @onkeydown="OnKey">
         <div class="pv2-mh">
             <h2 id="pv2-sm-title">Statuses for this project</h2>
             <span class="pv2-sp"></span>
             <button type="button" class="pv2-ibtn" aria-label="Close" @onclick="Close"><i data-lucide="x"></i></button>
         </div>
         <div class="pv2-mbody">
-            <p class="pv2-mnote">Name them your way. The <b>stage</b> tells iPop what each status means, so progress, Reports and reminders keep working.</p>
-            <div class="pv2-sel pv2-sel-head"><span></span><span></span><span>Label</span><span>Stage</span><span></span></div>
-            @for (var i = 0; i < rows.Count; i++)
+            <p class="pv2-mnote">Name them your way. The group a status sits in tells iPop whether its tasks are open or finished, so progress, late counts and Reports stay right.</p>
+            @foreach (var cat in ProjectStatusCategory.All)
             {
-                var idx = i;
-                var r = rows[i];
-                <div class="pv2-sel @(dragKey == r.Key ? "dragging" : "") @(dragOverKey == r.Key ? "over" : "")" @key="r.Key"
-                     draggable="@(CanEdit ? "true" : "false")"
-                     @ondragstart="() => dragKey = r.Key" @ondragend="() => { dragKey = null; dragOverKey = null; }"
-                     @ondragover="() => dragOverKey = r.Key" @ondragover:preventDefault="@CanEdit"
-                     @ondrop="() => DropOn(r.Key)">
-                    <span class="pv2-grip" title="Drag to reorder" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>
-                    <button type="button" class="pv2-sw" style="background:@ProjectStatusUi.SafeColor(r.Color)" disabled="@(!CanEdit)" aria-label="Change colour of @r.Label" aria-expanded="@(paletteKey == r.Key ? "true" : "false")"
-                            @onclick="() => paletteKey = paletteKey == r.Key ? null : r.Key"></button>
-                    <input class="pv2-nm" value="@r.Label" maxlength="@ProjectStatusDefaults.MaxLabelLength" disabled="@(!CanEdit)" aria-label="Status name"
-                           @oninput="e => { r.Label = e.Value?.ToString() ?? string.Empty; Touch(); }" />
-                    <AppSelect Value="@r.Stage" ValueChanged="v => { r.Stage = v ?? r.Stage; Touch(); }" Options="StageOptions" Label="@($"Stage of {r.Label}")" Block="true" Disabled="@(!CanEdit)" CssClass="pv2-stage" />
-                    <button type="button" class="pv2-ibtn" aria-label="Delete @r.Label" disabled="@(!CanEdit)" @onclick="() => AskDelete(r)"><i data-lucide="x"></i></button>
-                </div>
-                @if (paletteKey == r.Key)
-                {
-                    <div class="pv2-palette" role="group" aria-label="Colours">
-                        @foreach (var c in ProjectStatusUi.Palette)
+                var list = rows.Where(r => ProjectStatusCategory.KeyOf(r.Stage) == cat.Key).ToList();
+                <div class="pa-cat" data-cat="@cat.Key" role="group" aria-label="@cat.Label"
+                     @ondragover="() => dragOverKey = null" @ondragover:preventDefault="@CanEdit"
+                     @ondrop="() => DropOnCategory(cat.Key)">
+                    <div class="pa-cat-h"><b>@cat.Label</b><small>@cat.Hint</small></div>
+                    @foreach (var r in list)
+                    {
+                        <div class="pv2-sel pa-sel @(dragKey == r.Key ? "dragging" : "") @(dragOverKey == r.Key ? "over" : "")" @key="r.Key"
+                             draggable="@(CanEdit ? "true" : "false")"
+                             @ondragstart="() => dragKey = r.Key" @ondragend="() => { dragKey = null; dragOverKey = null; }"
+                             @ondragover="() => dragOverKey = r.Key" @ondragover:preventDefault="@CanEdit" @ondragover:stopPropagation="true"
+                             @ondrop="() => DropOn(r.Key)" @ondrop:stopPropagation="true">
+                            <span class="pv2-grip" title="Drag to reorder or move to another group" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>
+                            <button type="button" class="pv2-sw" style="background:@ProjectStatusUi.SafeColor(r.Color)" disabled="@(!CanEdit)" aria-label="Change colour of @r.Label" aria-expanded="@(paletteKey == r.Key ? "true" : "false")"
+                                    @onclick="() => paletteKey = paletteKey == r.Key ? null : r.Key"></button>
+                            <input class="pv2-nm" value="@r.Label" maxlength="@ProjectStatusDefaults.MaxLabelLength" disabled="@(!CanEdit)" aria-label="Status name"
+                                   @oninput="e => { r.Label = e.Value?.ToString() ?? string.Empty; Touch(); }" />
+                            @if (cat.Key == "active")
+                            {
+                                <button type="button" role="checkbox" class="pa-chk @(r.Stage == "review" ? "on" : "")" aria-checked="@(r.Stage == "review" ? "true" : "false")" disabled="@(!CanEdit)"
+                                        title="Tasks here wait for the verifier" @onclick="() => ToggleNeedsCheck(r)">
+                                    <span class="pa-cb">@if (r.Stage == "review") { <i data-lucide="check"></i> }</span>Needs check
+                                </button>
+                            }
+                            else { <span></span> }
+                            <span class="pa-cnt pv2-num">@r.TaskCount @(r.TaskCount == 1 ? "task" : "tasks")</span>
+                            <button type="button" class="pv2-ibtn" aria-label="Delete @r.Label" disabled="@(!CanEdit || !CanDelete(r))"
+                                    title="@(CanDelete(r) ? "Delete status" : "Keep at least one status in this group")" @onclick="() => AskDelete(r)"><i data-lucide="x"></i></button>
+                        </div>
+                        @if (paletteKey == r.Key)
                         {
-                            <button type="button" style="background:@c" aria-label="@c" class="@(string.Equals(c, r.Color, StringComparison.OrdinalIgnoreCase) ? "on" : "")" @onclick="() => { r.Color = c; paletteKey = null; Touch(); }"></button>
+                            <div class="pv2-palette" role="group" aria-label="Colours">
+                                @foreach (var c in ProjectStatusUi.Palette)
+                                {
+                                    <button type="button" style="background:@c" aria-label="@c" class="@(string.Equals(c, r.Color, StringComparison.OrdinalIgnoreCase) ? "on" : "")" @onclick="() => { r.Color = c; paletteKey = null; Touch(); }"></button>
+                                }
+                            </div>
                         }
-                    </div>
-                }
-                @if (deleting?.Key == r.Key)
-                {
-                    <div class="pv2-reassign" role="group" aria-label="Move tasks before deleting">
-                        <span><b>@r.TaskCount</b> @(r.TaskCount == 1 ? "task uses" : "tasks use") “@r.Label”. Move them to</span>
-                        <AppSelect Value="@(reassignTo?.ToString())" ValueChanged="v => reassignTo = Guid.TryParse(v, out var g) ? g : null" Options="ReassignOptions(r)" Label="Move tasks to" />
-                        <button type="button" class="pv2-btn pri" disabled="@(reassignTo is null)" @onclick="ConfirmDelete">Move and delete</button>
-                        <button type="button" class="pv2-btn" @onclick="() => deleting = null">Cancel</button>
-                    </div>
-                }
-            }
-            @if (CanEdit)
-            {
-                <button type="button" class="pv2-btn ghost pv2-add" disabled="@(rows.Count >= ProjectStatusDefaults.MaxOptions)" @onclick="AddRow"><i data-lucide="plus"></i>Add status</button>
+                        @if (deleting?.Key == r.Key)
+                        {
+                            <div class="pv2-reassign" role="group" aria-label="Move tasks before deleting">
+                                <span><b>@r.TaskCount</b> @(r.TaskCount == 1 ? "task uses" : "tasks use") “@r.Label”. Move them to</span>
+                                <AppSelect Value="@(reassignTo?.ToString())" ValueChanged="v => reassignTo = Guid.TryParse(v, out var g) ? g : null" Options="ReassignOptions(r)" Label="Move tasks to" />
+                                <button type="button" class="pv2-btn pri" disabled="@(reassignTo is null)" @onclick="ConfirmDelete">Move and delete</button>
+                                <button type="button" class="pv2-btn" @onclick="() => deleting = null">Cancel</button>
+                            </div>
+                        }
+                    }
+                    @if (CanEdit)
+                    {
+                        <button type="button" class="pv2-btn ghost pa-add" disabled="@(rows.Count >= ProjectStatusDefaults.MaxOptions)" @onclick="() => AddRow(cat.Key)"><i data-lucide="plus"></i>Add to @cat.Label</button>
+                    }
+                </div>
             }
             <div class="pv2-warn"><i data-lucide="triangle-alert"></i><span>@(CanEdit ? "Deleting a status that is in use asks where its tasks should go." : "Only the project owner or a manager can change statuses.")</span></div>
             @if (error is not null) { <div class="pv2-err" role="alert">@error</div> }
@@ -97,8 +114,6 @@
     private CancellationTokenSource? debounce;
     private bool dirty, saving, loaded;
 
-    private static readonly List<AppOption> StageOptions = ProjectStatusUi.Stages.Select(s => new AppOption(s.Value, s.Label)).ToList();
-
     protected override void OnParametersSet()
     {
         if (loaded) return;
@@ -115,11 +130,37 @@
     private List<AppOption> ReassignOptions(Row removing) =>
         rows.Where(x => x.Id is not null && x.Key != removing.Key).Select(x => new AppOption(x.Id!.Value.ToString(), x.Label)).ToList();
 
-    private void AddRow()
+    private void AddRow(string categoryKey)
     {
         if (!CanEdit || rows.Count >= ProjectStatusDefaults.MaxOptions) return;
-        rows.Add(new Row { Label = "New status", Color = ProjectStatusUi.Palette[rows.Count % ProjectStatusUi.Palette.Length], Stage = "doing" });
+        rows.Add(new Row
+        {
+            Label = ProjectStatusCategory.UniqueLabel(rows.Select(r => r.Label), "New status"),
+            Color = ProjectStatusUi.Palette[rows.Count % ProjectStatusUi.Palette.Length],
+            Stage = ProjectStatusCategory.StageFor(categoryKey, false),
+        });
+        Normalize();
         Touch();
+    }
+
+    /// The server needs at least one Not started and one Done status, so the last one of those groups stays.
+    private bool CanDelete(Row r) =>
+        ProjectStatusCategory.KeyOf(r.Stage) is "active" || rows.Count(x => ProjectStatusCategory.KeyOf(x.Stage) == ProjectStatusCategory.KeyOf(r.Stage)) > 1;
+
+    private void ToggleNeedsCheck(Row r)
+    {
+        if (!CanEdit) return;
+        r.Stage = r.Stage == "review" ? "doing" : "review";
+        Touch(0);
+    }
+
+    /// Statuses are kept grouped Not started, In progress, Done (the stable sort keeps each group's own order),
+    /// so Done always ends up at the right end of the Board.
+    private void Normalize()
+    {
+        var ordered = rows.OrderBy(r => ProjectStatusCategory.Order(r.Stage)).ToList();
+        rows.Clear();
+        rows.AddRange(ordered);
     }
 
     private void AskDelete(Row r)
@@ -127,7 +168,10 @@
         if (!CanEdit) return;
         if (r.Id is null || r.TaskCount == 0) { rows.Remove(r); Touch(); return; }
         deleting = r;
-        reassignTo = ReassignOptions(r).Select(o => Guid.Parse(o.Value)).Cast<Guid?>().FirstOrDefault();
+        // Suggest a status of the same group first, so finished tasks do not silently become "Not started".
+        var group = ProjectStatusCategory.KeyOf(r.Stage);
+        reassignTo = rows.FirstOrDefault(x => x.Id is not null && x.Key != r.Key && ProjectStatusCategory.KeyOf(x.Stage) == group)?.Id
+            ?? ReassignOptions(r).Select(o => Guid.Parse(o.Value)).Cast<Guid?>().FirstOrDefault();
     }
 
     private void ConfirmDelete()
@@ -144,13 +188,38 @@
     private void DropOn(Guid targetKey)
     {
         if (!CanEdit || dragKey is not { } src || src == targetKey) { dragKey = dragOverKey = null; return; }
-        var from = rows.FindIndex(x => x.Key == src);
-        var to = rows.FindIndex(x => x.Key == targetKey);
+        var item = rows.FirstOrDefault(x => x.Key == src);
+        var target = rows.FirstOrDefault(x => x.Key == targetKey);
         dragKey = dragOverKey = null;
-        if (from < 0 || to < 0) return;
-        var item = rows[from];
-        rows.RemoveAt(from);
+        if (item is null || target is null) return;
+        // Dropping on a row of another group moves the status into that group.
+        if (ProjectStatusCategory.KeyOf(item.Stage) != ProjectStatusCategory.KeyOf(target.Stage))
+        {
+            if (!CanDelete(item)) { error = ProjectStatusCategory.FriendlyError("stage_required"); return; }
+            item.Stage = ProjectStatusCategory.StageFor(ProjectStatusCategory.KeyOf(target.Stage), false);
+        }
+        var to = rows.IndexOf(target);
+        rows.Remove(item);
         rows.Insert(to, item);
+        Normalize();
+        Touch(0);
+    }
+
+    /// Dropping on a group's empty space (or its header) moves the status to the end of that group.
+    private void DropOnCategory(string categoryKey)
+    {
+        if (!CanEdit || dragKey is not { } src) { dragKey = dragOverKey = null; return; }
+        var item = rows.FirstOrDefault(x => x.Key == src);
+        dragKey = dragOverKey = null;
+        if (item is null) return;
+        if (ProjectStatusCategory.KeyOf(item.Stage) != categoryKey)
+        {
+            if (!CanDelete(item)) { error = ProjectStatusCategory.FriendlyError("stage_required"); return; }
+            item.Stage = ProjectStatusCategory.StageFor(categoryKey, false);
+        }
+        rows.Remove(item);
+        rows.Add(item);
+        Normalize();
         Touch(0);
     }
 
@@ -193,7 +262,7 @@
             {
                 var body = "";
                 try { body = await res.Content.ReadAsStringAsync(); } catch { }
-                error = FriendlyError(body);
+                error = ProjectStatusCategory.FriendlyError(body);
                 state = SaveState.Idle;
                 dirty = true;
                 return;
@@ -214,29 +283,6 @@
         }
         finally { saving = false; StateHasChanged(); }
     }
-
-    private static string FriendlyError(string body) =>
-        (body.Contains("duplicate_label") ? "duplicate_label"
-        : body.Contains("invalid_label") ? "invalid_label"
-        : body.Contains("invalid_color") ? "invalid_color"
-        : body.Contains("invalid_stage") ? "invalid_stage"
-        : body.Contains("stage_required") ? "stage_required"
-        : body.Contains("too_many") ? "too_many"
-        : body.Contains("reassign_required") ? "reassign_required"
-        : body.Contains("invalid_status_option") ? "invalid_status_option"
-        : body.Contains("forbidden") ? "forbidden" : "") switch
-        {
-            "duplicate_label" => "Two statuses have the same name. Give each one its own name.",
-            "invalid_label" => $"A status name must be 1 to {ProjectStatusDefaults.MaxLabelLength} characters.",
-            "invalid_color" => "That colour isn't allowed. Pick one from the palette.",
-            "invalid_stage" => "Pick a stage for every status.",
-            "stage_required" => "Keep at least one “Not started” and one “Done” status.",
-            "too_many" => $"A project can have at most {ProjectStatusDefaults.MaxOptions} statuses.",
-            "reassign_required" => "Choose where the tasks of a deleted status should go.",
-            "invalid_status_option" => "These statuses are out of date. Close this window and reopen it.",
-            "forbidden" => "Only the project owner or a manager can change statuses.",
-            _ => "Couldn't save the statuses. Try again.",
-        };
 
     private async Task OnKey(KeyboardEventArgs e)
     {

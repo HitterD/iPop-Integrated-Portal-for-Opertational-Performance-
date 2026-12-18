@@ -212,6 +212,9 @@ else
                             {
                                 <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, highlightTaskId, CanWriteTasks))">
                                 <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)"
+                                    ProjectId="selectedProjectId"
+                                    CanManage="CanManageMembers"
+                                    OnStatusesSaved="HandleStatusesSaved"
                                     Kanban="kanban"
                                     StatusOptions="statusOptions"
                                     Members="projectMembers"
