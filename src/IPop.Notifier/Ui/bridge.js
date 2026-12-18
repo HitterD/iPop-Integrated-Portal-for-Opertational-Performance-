@@ -43,8 +43,23 @@
     setTimeout(() => s.remove(), 3200);
   }
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // Chat text as people read it: mention tokens "@[Name](u:id)" / "@[all](all)" / project and task links → "@Name".
-  const plainChat = s => String(s ?? '').replace(/@\[([^\[\]\r\n]{1,100})\]\((?:all|[upt]:[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\)/g, '@$1');
+  const mentions = s => s.replace(/@\[([^\[\]\r\n]{1,100})\]\((?:all|[upt]:[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\)/g, '@$1');
+  // A poll message is "[poll]{json}" and its Votes hold voter keys (NIKs in old rows): never shown raw. "Poll: <question>",
+  // or just "Poll" when the JSON has no readable question. Same wording as the Dashboard snippet; nothing else of the JSON is read.
+  function pollLine(s) {
+    let q = '';
+    try { const o = JSON.parse(s.slice(6)); if (o && typeof o.Question === 'string') q = mentions(o.Question).split(/\s+/).filter(Boolean).join(' '); } catch { /* not JSON, or too deep */ }
+    return q ? 'Poll: ' + (q.length > 100 ? q.slice(0, 100).trimEnd() + '…' : q) : 'Poll';
+  }
+  // Chat text as people read it: mention tokens "@[Name](u:id)" / "@[all](all)" / project and task links → "@Name";
+  // polls, shared notes and stickers (stored as "[poll]{json}", "[note]{json}", "fluent:slug") → a short label, never the raw payload.
+  const plainChat = (s, type) => {
+    const t = String(s ?? '');
+    if (type === 'sticker') return 'Sticker';
+    if (t.startsWith('[poll]')) return pollLine(t);
+    if (t.startsWith('[note]')) return 'Shared a note';
+    return mentions(t);
+  };
 
   window.app = {
     post, api, image, snack, esc, plainChat,
