@@ -23,7 +23,9 @@ else
 @code {
     /// The person (item 230 step B): photo from /api/photos?by=id, fallback colour from the user id.
     [Parameter] public Guid? UserId { get; set; }
-    /// Compat for call-sites not moved to UserId yet; ignored when UserId is set. Remove in step C.
+    /// Compat for rows that have no user id (admin-only NIK, legacy rows); ignored when UserId is set. Every
+    /// remaining call-site passes it only when UserId is null (item 261 list); removed in step E.
+    [Obsolete(IPop.Web.Services.NikCompat.Plan)]
     [Parameter] public string? Nik { get; set; }
     [Parameter] public string? Name { get; set; }
     /// Edge length in px; radius and font scale with it.
@@ -43,7 +45,9 @@ else
     [Parameter] public string? Photo { get; set; }
 
     /// The cache and palette key: the user id when known, else the legacy NIK.
+#pragma warning disable CS0618 // the compat parameter itself
     private string? Key => UserId is { } id ? AvatarPhotos.Key(id) : Nik;
+#pragma warning restore CS0618
     private string? PhotoUrl => Photo ?? AvatarPhotos.Url(Key);
     private bool CanView => Viewable && PhotoUrl is not null;
     private string Text => Initials ?? AvatarPhotos.Initials(Name);

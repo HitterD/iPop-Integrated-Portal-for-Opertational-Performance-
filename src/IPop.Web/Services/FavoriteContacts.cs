@@ -10,7 +10,7 @@ namespace IPop.Web.Services;
 /// first server read; that read returns every favorite as a user id (the server converts its NIK rows), is
 /// written as v2 and v1 is removed. Nothing is lost: a v1 entry the server no longer has was unfavorited.
 ///
-/// Compat (remove in step C): IsFavorite/ToggleAsync still take a NIK from call-sites not moved yet. The
+/// Compat (marked [Obsolete] in step D, item 261; remove in step E): IsFavorite/ToggleAsync(string) still take a NIK from call-sites not moved yet. The
 /// NIK list (GET /api/directory/favorites) is then fetched once, in memory only, never cached in v2.
 public sealed class FavoriteContacts(IJSRuntime js, AuthState auth)
 {
@@ -39,6 +39,7 @@ public sealed class FavoriteContacts(IJSRuntime js, AuthState auth)
     public bool IsFavorite(Guid userId) { SyncAccount(); return ids.Contains(userId.ToString("D")); }
 
     /// A user id ("D" format) or, compat, a NIK.
+    [Obsolete(NikCompat.Plan)]
     public bool IsFavorite(string key)
     {
         if (Guid.TryParse(key, out var id)) return IsFavorite(id);
@@ -108,10 +109,13 @@ public sealed class FavoriteContacts(IJSRuntime js, AuthState auth)
         catch { loadingNiks = null; }
     }
 
-    public Task<bool> ToggleAsync(Guid userId) => ToggleAsync(userId.ToString("D"));
+    public Task<bool> ToggleAsync(Guid userId) => ToggleKeyAsync(userId.ToString("D"));
 
     /// Toggles by user id or, compat, NIK; true when the contact is a favorite afterwards.
-    public async Task<bool> ToggleAsync(string key)
+    [Obsolete(NikCompat.Plan)]
+    public Task<bool> ToggleAsync(string key) => ToggleKeyAsync(key);
+
+    private async Task<bool> ToggleKeyAsync(string key)
     {
         await EnsureLoadedAsync();
         SyncAccount();

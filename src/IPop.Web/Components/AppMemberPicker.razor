@@ -47,7 +47,7 @@
                         @onmousemove="() => activeIdx = idx" @onmousedown="() => Pick(r)">
                     @if (tell is not null)
                     {
-                        <PersonAvatar Nik="@MailRecipientKey.Identity(r)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, r.PhotoId)" Name="@r.Name" Size="34" Decorative="true" />
+                        <PersonAvatar UserId="@MailRecipientKey.IdOf(r)" Nik="@(MailRecipientKey.IdOf(r) is null ? MailRecipientKey.Identity(r) : null)" Photo="@MailRecipientKey.PhotoUrl(Http.BaseAddress, r.PhotoId)" Name="@r.Name" Size="34" Decorative="true" />
                         <span class="txt"><span class="n">@r.Name @if (tell.IsSameName(r)) { <span class="mpo-same">Same name</span> }</span><span class="s">@tell.Sub(r)</span></span>
                     }
                     else
