@@ -1,0 +1,140 @@
+@using System.Net
+@using System.Net.Http.Headers
+@using IPop.Application.Projects
+@inject IPop.Web.Services.AuthState Auth
+
+@* Import from MS Project (XML): pick a file, see what it holds (dry run), then import. Owned by ProjectGanttView, which calls Show(). *@
+@if (open)
+{
+    <div class="pv2 pv2-scrim" @onclick="Close">
+        <div class="pv2-modal" role="dialog" aria-modal="true" aria-labelledby="pv2g-imp-title" @onclick:stopPropagation="true">
+            <div class="pv2-mh">
+                <h2 id="pv2g-imp-title">Import from MS Project</h2>
+                <span class="pv2-sp"></span>
+                <button type="button" class="pv2-ibtn" aria-label="Close" @onclick="Close">@GanttIcons.Svg("x")</button>
+            </div>
+            <div class="pv2-mbody pv2g-imp">
+                <p class="pv2-mnote">Pick a Microsoft Project file saved as <b>XML</b>. A <b>.mpp</b> file can't be read directly: in Microsoft Project use <b>File → Save As → XML</b> first.</p>
+                <InputFile OnChange="OnImportFile" accept=".xml,application/xml,text/xml" class="pv2g-file" aria-label="Choose an XML file" />
+                @if (importName is not null) { <p class="pv2-note">@importName</p> }
+                @if (importError is not null) { <div class="pv2g-imp-err" role="alert">@importError</div> }
+                @if (importPreview is { } ip)
+                {
+                    <div class="pv2g-imp-sum">
+                        <div><b>@ip.GroupCount</b><span>phases</span></div>
+                        <div><b>@ip.TaskCount</b><span>tasks</span></div>
+                        <div><b>@ip.LinkCount</b><span>links</span></div>
+                        <div><b>@ip.MilestoneCount</b><span>milestones</span></div>
+                    </div>
+                    @if (ip.Warnings.Count > 0)
+                    {
+                        <ul class="pv2g-imp-warn">
+                            @foreach (var w in ip.Warnings.Take(12)) { <li>@w</li> }
+                            @if (ip.Warnings.Count > 12) { <li>and @(ip.Warnings.Count - 12) more</li> }
+                        </ul>
+                    }
+                    <p class="pv2-note">Nothing has been imported yet. Import adds these to this project.</p>
+                }
+            </div>
+            <div class="pv2-mf">
+                <span class="pv2-sp"></span>
+                <button type="button" class="pv2g-btn" @onclick="Close">Cancel</button>
+                <button type="button" class="pv2g-btn pri" disabled="@(importPreview is null || busy)" @onclick="ConfirmImport">Import</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    /// The import went through; the Gantt reloads and says how much came in.
+    [Parameter] public EventCallback<MsProjectImportResultDto> OnImported { get; set; }
+
+    private bool open, busy;
+    private string? importName, importError;
+    private byte[]? importBytes;
+    private MsProjectImportResultDto? importPreview;
+
+    public void Show()
+    {
+        open = true; importName = null; importError = null; importBytes = null; importPreview = null;
+        StateHasChanged();
+    }
+
+    private void Close() { open = false; importBytes = null; importPreview = null; }
+
+    private async Task OnImportFile(InputFileChangeEventArgs e)
+    {
+        importError = null; importPreview = null; importBytes = null; importName = e.File.Name;
+        if (e.File.Name.EndsWith(".mpp", StringComparison.OrdinalIgnoreCase))
+        {
+            importError = "A .mpp file can't be read directly. In Microsoft Project use File → Save As → XML, then pick that file.";
+            return;
+        }
+        try
+        {
+            await using var s = e.File.OpenReadStream(20L * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            importBytes = ms.ToArray();
+        }
+        catch (IOException) { importError = "That file is too large. The limit is 20 MB."; return; }
+        busy = true;
+        var res = await PostImportAsync(true);
+        busy = false;
+        if (res.Value is null) importError = res.Message ?? "That file could not be read.";
+        else importPreview = res.Value;
+    }
+
+    private async Task ConfirmImport()
+    {
+        if (importBytes is null) return;
+        busy = true;
+        var res = await PostImportAsync(false);
+        busy = false;
+        if (res.Value is null) { importError = res.Message ?? "The import failed."; return; }
+        Close();
+        await OnImported.InvokeAsync(res.Value);
+    }
+
+    private sealed record ImportResult(MsProjectImportResultDto? Value, string? Message);
+    private sealed record ApiErr(string? Code, string? Message);
+
+    private async Task<ImportResult> PostImportAsync(bool dryRun)
+    {
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            var file = new ByteArrayContent(importBytes!);
+            file.Headers.ContentType = new MediaTypeHeaderValue("application/xml");
+            form.Add(file, "file", importName ?? "plan.xml");
+            var res = await Auth.SendMultipartAsync($"/api/projects/{ProjectId}/import/msproject" + (dryRun ? "?dryRun=true" : ""), form);
+            if (res.IsSuccessStatusCode)
+            {
+                // Practice mode answers a bare {success:true}: Warnings would be null and the preview would throw in render.
+                var value = await res.Content.ReadFromJsonAsync<MsProjectImportResultDto>();
+                if (value is not null && value.Warnings is null) value = value with { Warnings = [] };
+                return new ImportResult(value, null);
+            }
+            var err = await ReadError(res);
+            return new ImportResult(null, err.Message is { Length: > 0 } m && m != err.Code ? m : ImportMessage(err.Code, res.StatusCode));
+        }
+        catch (Exception) { return new ImportResult(null, "Couldn't reach the server. Try again."); }
+    }
+
+    private static async Task<ApiErr> ReadError(HttpResponseMessage res)
+    {
+        try { return await res.Content.ReadFromJsonAsync<ApiErr>() ?? new ApiErr(null, null); }
+        catch { return new ApiErr(null, null); }
+    }
+
+    private static string ImportMessage(string? code, HttpStatusCode status) => code switch
+    {
+        "mpp_not_supported" => "Save the plan as XML in Microsoft Project (File → Save As → XML) and import that file.",
+        "invalid_file" => "That doesn't look like an MS Project XML file.",
+        "file_too_large" => "That file is too large. The limit is 20 MB.",
+        "too_many_tasks" => "That plan has too many tasks to import at once.",
+        "forbidden" => "Only the project owner or a manager can import a plan.",
+        _ => status == HttpStatusCode.Forbidden ? "Only the project owner or a manager can import a plan." : "The import failed.",
+    };
+}

@@ -1,0 +1,49 @@
+@* The Gantt "View" menu (mockup Theme C): the four chart layers (Critical path, Baseline, Slack, WBS numbers) plus the
+   Unscheduled rows switch and Collapse all / Expand all. One button instead of four toggles in the toolbar. *@
+<span class="pv2g-vw">
+    <button type="button" class="pv2g-chip pv2g-viewbtn" aria-haspopup="menu" aria-expanded="@(Open ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync()">
+        @GanttIcons.Svg("sliders")View<span class="pv2g-vcount" aria-label="@LayersOn layers on">@LayersOn</span>@GanttIcons.Svg("chev", "pv2g-vchev")
+    </button>
+    @if (Open)
+    {
+        <div class="pv2-pick-backdrop pv2g-backdrop" @onclick="() => OnClose.InvokeAsync()"></div>
+        <div class="pv2g-pop pv2g-vmenu" role="menu" aria-label="View" @onkeydown="Key">
+            <h5>Show on the chart</h5>
+            @Row("crit", "Critical path", "Tasks that move the go-live date", Crit)
+            @Row("base", "Baseline", "Saved plan under each bar", Base)
+            @Row("slack", "Slack", "Days a task can slip", Slack)
+            @Row("wbs", "WBS numbers", "1.2, 1.3 ... in the task list", Wbs)
+            <hr />
+            <h5>Rows</h5>
+            @Row("unsched", "Unscheduled tasks", "Tasks without dates, at the bottom", Unsched)
+            <div class="pv2g-vbtns">
+                <button type="button" class="pv2g-btn sm" @onclick="() => OnCollapseAll.InvokeAsync()">Collapse all groups</button>
+                <button type="button" class="pv2g-btn sm" @onclick="() => OnExpandAll.InvokeAsync()">Expand all</button>
+            </div>
+        </div>
+    }
+</span>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool Crit { get; set; }
+    [Parameter] public bool Base { get; set; }
+    [Parameter] public bool Slack { get; set; }
+    [Parameter] public bool Wbs { get; set; }
+    [Parameter] public bool Unsched { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// "crit" | "base" | "slack" | "wbs" | "unsched"
+    [Parameter] public EventCallback<string> OnFlip { get; set; }
+    [Parameter] public EventCallback OnCollapseAll { get; set; }
+    [Parameter] public EventCallback OnExpandAll { get; set; }
+
+    /// How many of the four chart layers are on (the badge on the button).
+    private int LayersOn => (Crit ? 1 : 0) + (Base ? 1 : 0) + (Slack ? 1 : 0) + (Wbs ? 1 : 0);
+
+    private void Key(KeyboardEventArgs e) { if (e.Key == "Escape") _ = OnClose.InvokeAsync(); }
+
+    private RenderFragment Row(string key, string title, string sub, bool on) => @<button type="button" class="pv2g-vm @(on ? "on" : "")" role="menuitemcheckbox" aria-checked="@(on ? "true" : "false")" data-layer="@key" @onclick="() => OnFlip.InvokeAsync(key)">
+        <span class="pv2g-vt"><b>@title</b><small>@sub</small></span><i class="pv2g-sw"></i>
+    </button>;
+}

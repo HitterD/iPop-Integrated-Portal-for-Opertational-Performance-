@@ -32,11 +32,26 @@
 .pv2g-seg button { border: 0; background: none; padding: 4px 11px; border-radius: 7px; font-size: 12px; color: var(--ink-2); position: relative; z-index: 1; transition: color .2s; }
 .pv2g-seg button.on { color: var(--ink); font-weight: 650; }
 .pv2g-knob { position: absolute; top: 2px; bottom: 2px; border-radius: 7px; background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); transition: left .3s var(--pv2-smooth), width .3s var(--pv2-smooth); }
-.pv2g-tog { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); background: none; border: 0; padding: 0 4px; white-space: nowrap; }
-.pv2g-tog i { width: 30px; height: 18px; border-radius: 9px; background: var(--line-2); position: relative; transition: background .25s; flex: none; }
-.pv2g-tog i::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .3s var(--pv2-spring); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
-.pv2g-tog.on i { background: var(--accent); }
-.pv2g-tog.on i::after { left: 14px; }
+.pv2g-sw { width: 30px; height: 18px; border-radius: 9px; background: var(--line-2); position: relative; transition: background .25s; flex: none; }
+.pv2g-sw::after { content: ""; position: absolute; width: 14px; height: 14px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .3s var(--pv2-spring); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
+.pv2g-vm.on .pv2g-sw { background: var(--accent); }
+.pv2g-vm.on .pv2g-sw::after { left: 14px; }
+
+/* ---------- View menu (Theme C) ---------- */
+.pv2g-vw { position: relative; display: inline-flex; }
+.pv2g-viewbtn .pv2g-vcount { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+.pv2g-viewbtn .pv2g-vchev { width: 12px; height: 12px; transition: transform .2s var(--pv2-ease); }
+.pv2g-viewbtn[aria-expanded="true"] .pv2g-vchev { transform: rotate(180deg); }
+.pv2g-vmenu { top: 34px; left: 0; width: 292px; padding: 10px 10px 12px; transform-origin: top left; }
+.pv2g-vmenu h5 { margin: 2px 6px 4px; }
+.pv2g-vmenu hr { border: 0; border-top: 1px solid var(--line); margin: 8px 2px; }
+.pv2g-vm { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 6px; border: 0; background: none; border-radius: 9px; text-align: left; color: var(--ink); transition: background .12s; }
+.pv2g-vm:hover { background: var(--surface-3, var(--tray)); }
+.pv2g-vt { display: flex; flex-direction: column; min-width: 0; }
+.pv2g-vt b { font-size: 13px; font-weight: 600; }
+.pv2g-vt small { font-size: 11.5px; color: var(--ink-3); }
+.pv2g-vbtns { display: flex; gap: 8px; margin-top: 8px; }
+.pv2g-vbtns .pv2g-btn { flex: 1; justify-content: center; padding: 0 6px; }
 
 .pv2g-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); font-size: 13px; white-space: nowrap; transition: transform .14s var(--pv2-ease), background .15s, box-shadow .2s, filter .15s; }
 .pv2g-btn:hover:not(:disabled) { background: var(--surface-3, var(--tray)); }
@@ -120,6 +135,27 @@
 .pv2g-arrows path.pv2g-hit { stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; animation: none; }
 .pv2g-arrows path.pv2g-hit:hover { stroke: color-mix(in srgb, var(--info) 25%, transparent); }
 @keyframes pv2g-pulse { 50% { opacity: .35; } }
+
+/* ---------- group count, collapsed group bar, Unscheduled (Theme C) ---------- */
+.pv2g-gcnt { margin-left: 4px; padding: 0 6px; border-radius: 8px; background: var(--surface-3, var(--tray)); color: var(--ink-3); font-size: 11px; font-weight: 650; vertical-align: 1px; }
+.pv2g-gcol { position: absolute; height: 22px; min-width: max-content; display: flex; align-items: center; padding: 0 9px; border-radius: 8px; z-index: 3; white-space: nowrap; font-size: 11.5px; font-weight: 700; color: var(--ink);
+  background: color-mix(in srgb, var(--gc) 24%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gc) 55%, transparent); animation: pv2-fade .25s; }
+.pv2g-row.un { user-select: none; -webkit-user-select: none; }
+.pv2g-row.un.can { cursor: grab; }
+.pv2g-row.un.dragging { opacity: .55; cursor: grabbing; }
+.pv2g-unnm { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.pv2g-unnm .pv2g-nm { overflow: hidden; text-overflow: ellipsis; }
+.pv2g-grip { display: inline-flex; color: var(--ink-3); flex: none; }
+.pv2g-grip .pv2g-i { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+.pv2g-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.pv2g-undates { color: var(--ink-3); font-size: 12px; }
+.pv2g-unband { position: absolute; left: 0; right: 0; z-index: 0; pointer-events: none; transition: background .2s;
+  background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--ink-3) 9%, transparent) 6px 7px); }
+.pv2g-drop-ok .pv2g-unband { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 6%, transparent) 0 6px, color-mix(in srgb, var(--accent) 16%, transparent) 6px 7px); }
+.pv2g-unlane { position: absolute; left: 0; right: 0; height: 34px; display: flex; align-items: center; pointer-events: none; z-index: 1; }
+.pv2g-unlane span { position: sticky; left: calc(var(--pv2g-gl) + 24px); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.pv2g-ghost { position: absolute; height: 18px; border-radius: 6px; z-index: 7; pointer-events: none; box-shadow: 0 10px 24px -6px rgba(0, 0, 0, .4); outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; transition: opacity .15s; }
+.pv2g-dragging-un, .pv2g-dragging-un * { cursor: grabbing !important; }
 
 /* ---------- legend ---------- */
 .pv2g-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 11.5px; color: var(--ink-3); padding: 8px 20px; border-top: 1px solid var(--line); background: var(--surface); flex: none; }

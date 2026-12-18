@@ -1,0 +1,210 @@
+@using IPop.Application.Projects
+@using IPop.Web.Components.Projects
+@inject IPop.Web.Services.AuthState Auth
+@inject IJSRuntime JS
+@implements IDisposable
+
+@* Phone Timeline (Theme C): the Gantt as a read-only overview. Tasks and groups as rows, bars on a scrolling time grid, today line,
+   red = critical path. No drag, links, baseline or edit (too small to be exact); tapping a task opens it, which is where dates
+   are changed. Same payload and layout as the desktop Gantt (GanttLayout); phone phase 1 = view-only for the newer views. *@
+<div class="m-tl" data-view="timeline-phone">
+    <div class="m-tl-bar">
+        <div class="m-tl-seg" role="group" aria-label="Zoom">
+            @foreach (var z in Zooms)
+            {
+                var zz = z;
+                <button type="button" aria-pressed="@(zoom == z.Key ? "true" : "false")" @onclick="() => SetZoom(zz.Key)">@z.Label</button>
+            }
+        </div>
+        <button type="button" class="m-tl-today" @onclick="ScrollToday">Today</button>
+    </div>
+    @if (state == LoadState.Loading)
+    {
+        <p class="m-tl-note" role="status">Loading the timeline…</p>
+    }
+    else if (state == LoadState.Error)
+    {
+        <p class="m-tl-note" role="alert">Couldn't load the timeline.</p>
+        <button type="button" class="m-project-move" @onclick="() => LoadAsync(false)">Retry</button>
+    }
+    else if (layout is not null)
+    {
+        var px = Px;
+        var width = layout.TotalDays * px;
+        var todayIdx = GanttMath.DayIndex(layout.Origin, TodayDate);
+        <div class="m-tl-card">
+            @if (!layout.HasDates)
+            {
+                <p class="m-tl-note">No task has dates yet.</p>
+            }
+            else
+            {
+                <div class="m-tl-scroll" @ref="scrollRef">
+                    <div class="m-tl-in" style="--px:@(px)px;width:calc(var(--m-tl-name) + @(width)px)">
+                        <div class="m-tl-row m-tl-head">
+                            <span class="m-tl-name">@(layout.Origin.AddDays(0).ToString("MMM yyyy", En))</span>
+                            <span class="m-tl-cells" style="width:@(width)px">
+                                @for (var d = 0; d < layout.TotalDays; d++)
+                                {
+                                    if (zoom != "week" && d % 7 != 0) { continue; }
+                                    var day = layout.Origin.AddDays(d);
+                                    <i class="@(GanttMath.IsWeekend(day) ? "we" : "")" style="left:@(d * px)px">@(zoom != "week" && day.Day <= 7 ? day.ToString("d MMM", En) : day.Day.ToString())</i>
+                                }
+                            </span>
+                        </div>
+                        @foreach (var l in layout.Lines)
+                        {
+                            if (l.Kind == GanttLineKind.Unscheduled || l.Id == GanttLayout.UnscheduledGroupId || l.Kind == GanttLineKind.Milestone || l.Id == GanttLayout.MilestonesGroupId) { continue; }
+                            if (l.Hidden) { continue; }
+                            if (l.Kind == GanttLineKind.Group)
+                            {
+                                var gid = l.Id;
+                                <div class="m-tl-row m-tl-group" style="--gc:@ProjectStatusUi.SafeColor(l.Color)">
+                                    <button type="button" class="m-tl-name" aria-expanded="@(l.Collapsed ? "false" : "true")" @onclick="() => Toggle(gid)"><i class="m-tl-chev"></i>@l.Title <small>@l.Count</small></button>
+                                    <span class="m-tl-cells" style="width:@(width)px">
+                                        @if (l.Collapsed && l.Start is { } gs && l.End is { } ge)
+                                        {
+                                            <b class="m-tl-gbar" style="left:@(GanttMath.DayIndex(layout.Origin, gs) * px)px;width:@((GanttMath.DayIndex(layout.Origin, ge) - GanttMath.DayIndex(layout.Origin, gs) + 1) * px)px">@l.Count @(l.Count == 1 ? "task" : "tasks")</b>
+                                        }
+                                    </span>
+                                </div>
+                            }
+                            else
+                            {
+                                var r = l.Task!;
+                                <div class="m-tl-row" data-row="@r.Id">
+                                    <button type="button" class="m-tl-name" title="@r.Title" @onclick="() => OnOpen.InvokeAsync(r.Id)">@r.Title</button>
+                                    <span class="m-tl-cells" style="width:@(width)px">
+                                        @if (l.Start is { } st && l.End is { } en)
+                                        {
+                                            var left = GanttMath.DayIndex(layout.Origin, st) * px;
+                                            var w = Math.Max((GanttMath.DayIndex(layout.Origin, en) - GanttMath.DayIndex(layout.Origin, st) + 1) * px, 6);
+                                            <b class="m-tl-bar-t @(r.IsCritical ? "crit" : "")" style="left:@(left)px;width:@(w)px;background:@(r.IsCritical ? "var(--danger)" : ProjectStatusUi.SafeColor(l.Color))" aria-label="@r.Title, @GanttMath.FormatShort(st) to @GanttMath.FormatShort(en)"></b>
+                                        }
+                                    </span>
+                                </div>
+                            }
+                        }
+                        @if (todayIdx >= 0 && todayIdx < layout.TotalDays)
+                        {
+                            <i class="m-tl-line" style="left:calc(var(--m-tl-name) + @(todayIdx * px + px / 2)px)" aria-hidden="true"></i>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        @if (unscheduled > 0)
+        {
+            <div class="m-tl-unsched" data-count="@unscheduled">
+                <strong>@unscheduled @(unscheduled == 1 ? "task" : "tasks") without dates</strong>
+                <span>Give @(unscheduled == 1 ? "it" : "them") dates on a computer, or open a task to set dates.</span>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private enum LoadState { Loading, Ready, Error }
+    private static readonly System.Globalization.CultureInfo En = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+    private static readonly (string Key, string Label)[] Zooms = [("week", "Week"), ("2weeks", "2 weeks"), ("month", "Month")];
+
+    [Parameter, EditorRequired] public Guid ProjectId { get; set; }
+    [Parameter] public Guid? GroupId { get; set; }
+    [Parameter] public string? SearchQuery { get; set; }
+    [Parameter] public bool MyTasksOnly { get; set; }
+    [Parameter] public bool OverdueOnly { get; set; }
+    [Parameter] public string? PriorityFilter { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
+    /// Changes whenever the page refreshed this project (live update): the timeline reloads quietly.
+    [Parameter] public int Version { get; set; }
+    [Parameter] public DateTime? Today { get; set; }
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+
+    private ElementReference scrollRef;
+    private LoadState state = LoadState.Loading;
+    private GanttV2Dto? dto;
+    private GanttLayout? layout;
+    private readonly HashSet<Guid> collapsed = [];
+    private string zoom = "week";
+    private int unscheduled;
+    private Guid loadedProject;
+    private Guid? loadedGroup;
+    private int loadedVersion = -1;
+    private int loadSeq;
+    private string filterSig = "";
+    private bool needScroll = true, disposed;
+
+    // Phone widths: a week fills the screen, two weeks half as wide, a month thin bars to scan.
+    private int Px => zoom switch { "month" => 7, "2weeks" => 16, _ => 34 };
+    private DateTime TodayDate => (Today ?? DateTime.Today).Date;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var sig = $"{SearchQuery}|{MyTasksOnly}|{OverdueOnly}|{PriorityFilter}|{CurrentUserId}";
+        var filterChanged = sig != filterSig;
+        filterSig = sig;
+        if (ProjectId == Guid.Empty) return;
+        if (ProjectId != loadedProject || GroupId != loadedGroup)
+        {
+            if (ProjectId != loadedProject) { dto = null; layout = null; collapsed.Clear(); needScroll = true; }
+            loadedProject = ProjectId; loadedGroup = GroupId; loadedVersion = Version;
+            await LoadAsync(dto is not null);
+        }
+        else if (Version != loadedVersion) { loadedVersion = Version; await LoadAsync(true); }
+        else if (filterChanged && dto is not null) Relayout();
+    }
+
+    private async Task LoadAsync(bool quiet)
+    {
+        var seq = ++loadSeq;
+        if (!quiet) state = LoadState.Loading;
+        var q = GroupId is { } g ? $"?groupId={g}" : "";
+        GetResult<GanttV2Dto> res;
+        try { res = await Auth.GetResultAsync($"/api/projects/{ProjectId}/gantt/v2{q}", GanttJson.Default.GanttV2Dto); }
+        catch (OperationCanceledException) { return; }
+        if (seq != loadSeq || disposed) return;
+        if (res.IsOk && res.Value is not null) { dto = res.Value; state = LoadState.Ready; Relayout(); }
+        else if (!quiet || dto is null) state = LoadState.Error;
+    }
+
+    private void Relayout()
+    {
+        if (dto is null) return;
+        var q = (SearchQuery ?? "").Trim();
+        var today = TodayDate;
+        bool Keep(GanttRowDto r) =>
+            (q.Length == 0 || r.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
+            && (!MyTasksOnly || (CurrentUserId is not null && r.Assignees.Any(a => a.UserId == CurrentUserId)))
+            && (!OverdueOnly || (r.DueDate.HasValue && r.DueDate.Value.Date < today && r.StageStatus != "done"))
+            && (string.IsNullOrWhiteSpace(PriorityFilter) || string.Equals(r.Priority, PriorityFilter, StringComparison.OrdinalIgnoreCase));
+        var filtering = q.Length > 0 || MyTasksOnly || OverdueOnly || !string.IsNullOrWhiteSpace(PriorityFilter);
+        layout = GanttLayout.Build(dto, Keep, _ => false, collapsed, filtering);
+        unscheduled = layout.Lines.Count(l => l.Kind == GanttLineKind.Unscheduled);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!needScroll || layout is not { HasDates: true } lay || state != LoadState.Ready) return;
+        needScroll = false;
+        try { await JS.InvokeVoidAsync("ipopPv2.scrollToX", scrollRef, Math.Max(0, (GanttMath.DayIndex(lay.Origin, TodayDate) - 2) * Px), false); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void Toggle(Guid id) { if (!collapsed.Remove(id)) collapsed.Add(id); Relayout(); }
+
+    private void SetZoom(string z)
+    {
+        if (z == zoom) return;
+        zoom = z; needScroll = true; Relayout();
+    }
+
+    private async Task ScrollToday()
+    {
+        if (layout is null) return;
+        try { await JS.InvokeVoidAsync("ipopPv2.scrollToX", scrollRef, Math.Max(0, (GanttMath.DayIndex(layout.Origin, TodayDate) - 2) * Px), true); }
+        catch (JSException) { }
+    }
+
+    public void Dispose() => disposed = true;
+}
