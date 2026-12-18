@@ -136,7 +136,7 @@
                     }
                     <div class="pv2n-f pv2n-owner"><label>Project owner <span class="opt">(defaults to you)</span></label>
                         <div @onkeydown:stopPropagation="true"><AppMemberPicker Placeholder="Search by name for owner..." ValueChanged="r => createOwner = r" /></div>
-                        @if (createOwner is not null) { <span class="pv2n-ownernote">@createOwner.Name · @createOwner.PositionLabel</span> }
+                        @if (createOwner is not null) { <span class="pv2n-ownernote">@createOwner.Name · @createOwner.PlacementLabel</span> }
                     </div>
                 </div>
                 <div class="pv2n-right">
