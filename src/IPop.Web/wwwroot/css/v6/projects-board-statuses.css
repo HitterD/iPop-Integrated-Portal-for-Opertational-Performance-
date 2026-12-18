@@ -3,7 +3,7 @@
    Kept out of modules/projects/kanban.css (over the size limit); loads after projects-v2*.css. */
 
 /* ---- Board: columns share the row, Done can fold into a strip, "+ Add status" sits at the right end ---- */
-@media (min-width: 768px) {
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
   .pv2-ws .kanban-board-grid.pa-grid { display: flex; align-items: flex-start; grid-template-columns: none; }
   .pv2-ws .kanban-board-grid.pa-grid > .kanban-column:not(.pa-folded) { flex: 1 1 0; min-width: 230px; }
 }
@@ -70,7 +70,7 @@
 .pa-cb .lucide { width: 11px; height: 11px; }
 .pa-add { margin: 2px 0 2px 36px; font-size: 12.5px; }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .pv2-ws .kanban-column.pa-folded { flex: 0 0 52px; min-width: 52px; scroll-snap-align: start; }
   .pa-addcol { flex: 0 0 min(85vw, 260px); scroll-snap-align: start; }
   .pv2-sel.pa-sel { grid-template-columns: 18px 22px minmax(0, 1fr) auto auto 28px; gap: 6px; }
