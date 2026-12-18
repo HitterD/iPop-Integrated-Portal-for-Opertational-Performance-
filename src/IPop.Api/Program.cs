@@ -361,6 +361,7 @@ builder.Services.AddHostedService<IPop.Api.Calls.CallReaperWorker>();
 builder.Services.AddScoped<IPop.Application.Projects.IProjectService, IPop.Infrastructure.Projects.ProjectService>();
 builder.Services.AddScoped<IPop.Application.Projects.IProjectFieldService, IPop.Infrastructure.Projects.ProjectFieldService>();
 builder.Services.AddScoped<IPop.Application.Projects.IProjectStatusService, IPop.Infrastructure.Projects.ProjectStatusService>();
+builder.Services.AddScoped<IPop.Application.Projects.IProjectStatusSetService, IPop.Infrastructure.Projects.ProjectStatusSetService>();
 builder.Services.AddScoped<IPop.Application.Projects.IPortfolioService, IPop.Infrastructure.Projects.PortfolioService>();
 builder.Services.AddScoped<IPop.Application.Projects.ITaskFileService, IPop.Infrastructure.Projects.TaskFileService>();
 builder.Services.AddScoped<IPop.Application.Projects.IMyWorkService, IPop.Infrastructure.Projects.MyWorkService>();

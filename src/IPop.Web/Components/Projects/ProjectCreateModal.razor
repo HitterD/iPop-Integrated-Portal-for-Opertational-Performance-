@@ -144,6 +144,7 @@
                     {
                         <b class="pv2n-h">Start blank</b>
                         <p class="pv2n-sub">The project opens with one empty group. Add people from the Team button once it exists.</p>
+                        <ProjectStatusSetPicker Sets="statusSets" Value="statusSetId" ValueChanged="id => statusSetId = id" />
                     }
                     else
                     {
@@ -218,7 +219,9 @@
         /// The day task and milestone offsets count from.
         DateTime? StartDate = null,
         /// Template roles: roleKey -> people who get that role's tasks.
-        IReadOnlyDictionary<string, IReadOnlyList<Guid>>? RoleAssignments = null);
+        IReadOnlyDictionary<string, IReadOnlyList<Guid>>? RoleAssignments = null,
+        /// Blank projects: the chosen starting status set; null = Standard (what a blank project always had).
+        Guid? StatusSetId = null);
 
     private static readonly string[] PaletteColors = ["#2e9d6b", "#579bfc", "#a25ddc", "#fdab3d", "#e2445c", "#e05a9b"];
     private const string AllCat = "All templates";
@@ -235,6 +238,8 @@
     private string category = AllCat;
     private string search = "";
     private Guid selectedId;            // Guid.Empty = blank project
+    private List<ProjectStatusSetDto> statusSets = [];
+    private Guid statusSetId = ProjectStatusSetCatalog.StandardId;
     private bool detailLoading;
     private Guid? menuFor;
     private bool deleting;
@@ -269,6 +274,9 @@
         catch { apiCategories = []; }
         try { scope = await Auth.GetAsync<ProjectTemplateScopeDto>("/api/projects/templates/scope"); }
         catch { scope = null; }
+        try { statusSets = await Auth.GetAsync<List<ProjectStatusSetDto>>("/api/projects/status-sets") ?? []; }
+        catch { statusSets = []; }
+        if (statusSets.Count > 0 && statusSets.All(s => s.Id != statusSetId)) statusSetId = statusSets[0].Id;
         if (templates.Count > 0) { selectedId = templates[0].Id; await LoadDetailAsync(selectedId); }
         _ = PrefetchAsync();
     }
@@ -639,7 +647,8 @@
             IsBlank ? createDeadline : null,
             string.IsNullOrWhiteSpace(createGoal) ? null : createGoal.Trim(),
             createOwner?.UserId, selectedColor,
-            IsBlank ? null : selectedId, start, roles));
+            IsBlank ? null : selectedId, start, roles,
+            IsBlank && statusSets.Count > 0 && statusSetId != ProjectStatusSetCatalog.StandardId ? statusSetId : null));
     }
 
     private async Task OnKey(KeyboardEventArgs e)

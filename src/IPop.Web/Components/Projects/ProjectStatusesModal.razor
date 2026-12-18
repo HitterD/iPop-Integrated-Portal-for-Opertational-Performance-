@@ -16,6 +16,7 @@
         </div>
         <div class="pv2-mbody">
             <p class="pv2-mnote">Name them your way. The group a status sits in tells iPop whether its tasks are open or finished, so progress, late counts and Reports stay right.</p>
+            <ProjectStatusSetBar ProjectId="ProjectId" CanEdit="CanEdit" Current="CurrentOptions()" Flush="FlushAsync" OnApplied="SetApplied" />
             @foreach (var cat in ProjectStatusCategory.All)
             {
                 var list = rows.Where(r => ProjectStatusCategory.KeyOf(r.Stage) == cat.Key).ToList();
@@ -125,6 +126,32 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
+    }
+
+    /// The rows as the set bar needs them: to name the matching set and to save them as a set.
+    private IReadOnlyList<ProjectStatusOptionDto> CurrentOptions() =>
+        rows.Select((r, i) => new ProjectStatusOptionDto(r.Id ?? Guid.Empty, r.Label, r.Color, r.Stage, i, r.TaskCount)).ToList();
+
+    /// Saves any pending edit, then hands back the saved statuses (the set bar needs their ids to match tasks).
+    private async Task<IReadOnlyList<ProjectStatusOptionDto>> FlushAsync()
+    {
+        debounce?.Cancel();
+        for (var waited = 0; saving && waited < 10_000; waited += 100) await Task.Delay(100);
+        if (dirty && !saving && error is null) await SaveAsync();
+        return rows.Where(r => r.Id is not null).Select((r, i) => new ProjectStatusOptionDto(r.Id!.Value, r.Label, r.Color, r.Stage, i, r.TaskCount)).ToList();
+    }
+
+    /// A set was applied on the server: show its statuses and drop any edit that was still waiting.
+    private async Task SetApplied(List<ProjectStatusOptionDto> saved)
+    {
+        debounce?.Cancel();
+        dirty = false; error = null; deleting = null; paletteKey = null;
+        reassign.Clear();
+        rows.Clear();
+        foreach (var o in saved.OrderBy(o => o.SortOrder))
+            rows.Add(new Row { Id = o.Id, Label = o.Label, Color = o.Color, Stage = o.Stage, TaskCount = o.TaskCount });
+        state = SaveState.Saved;
+        await OnSaved.InvokeAsync(saved);
     }
 
     private List<AppOption> ReassignOptions(Row removing) =>

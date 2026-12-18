@@ -61,9 +61,33 @@
     {
         suppressDragRender = false;
         var key = (Kanban, StatusOptions);
-        if (Equals(laneKey, key)) return;
+        if (Equals(laneKey, key)) { ReadDonePrefEarly(); return; }
         lanes = AllKanbanTasks.GroupBy(t => ProjectStatusUi.Resolve(t, Opts)).ToDictionary(g => g.Key, g => g.ToList());
         laneKey = key;
+        ReadDonePrefEarly();
+    }
+
+    /// Runs before the first render (OnParametersSet), then again for the deep link: Done must not flash folded
+    /// before its saved choice is known, and a deep link to a card inside it must open it.
+    private void ReadDonePrefEarly()
+    {
+        // Blazor WebAssembly can read localStorage synchronously, so the saved choice is known before the first render.
+        if (doneLoadedKey != DonePrefKey && JS is IJSInProcessRuntime sync)
+        {
+            try { doneOpen = sync.Invoke<string?>("ipop.prefGet", DonePrefKey) == "1"; doneLoadedKey = DonePrefKey; }
+            catch { /* the async load in OnAfterRender covers it */ }
+        }
+        OpenDoneForHighlight();
+    }
+
+    private Guid? autoOpenedFor;
+    /// A deep-linked task that sits in the folded Done column opens it (once per link; not saved as the user's choice).
+    private void OpenDoneForHighlight()
+    {
+        if (doneOpen || HighlightTaskId is not { } id || autoOpenedFor == id) return;
+        if (!Opts.Where(o => o.Stage == "done").Any(o => TasksFor(o).Any(t => t.Id == id))) return;
+        autoOpenedFor = id;
+        doneOpen = true;
     }
     protected override bool ShouldRender()
     {
@@ -258,7 +282,7 @@
         doneLoadedKey = key;
         try
         {
-            var open = await JS.InvokeAsync<string?>("ipop.prefGet", key) == "1";
+            var open = await JS.InvokeAsync<string?>("ipop.prefGet", key) == "1" || doneOpen && autoOpenedFor is not null;
             if (open != doneOpen) { doneOpen = open; StateHasChanged(); }
         }
         catch { /* prerender / disposed circuit */ }

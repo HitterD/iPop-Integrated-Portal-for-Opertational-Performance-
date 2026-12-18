@@ -1,0 +1,32 @@
+@using IPop.Application.Projects
+
+@* New project > Start blank: "Statuses" - pick the starting set (mockup: Projects monday theme A, desk-create).
+   Hidden when no set could be loaded, so a blank project then simply starts with the Standard statuses. *@
+@if (Sets.Count > 0)
+{
+    <div class="pa-sets" role="radiogroup" aria-label="Statuses">
+        <b class="pv2n-h pa-sets-h">Statuses</b>
+        <p class="pv2n-sub">Pick a starting set. You can rename, recolour, add or remove statuses later.</p>
+        @foreach (var s in Sets)
+        {
+            var set = s;
+            var on = set.Id == Value;
+            <button type="button" role="radio" class="pa-setc @(on ? "on" : "")" aria-checked="@(on ? "true" : "false")" data-set="@set.Id"
+                    @onclick="() => ValueChanged.InvokeAsync(set.Id)">
+                <span class="pa-setn">@set.Name @if (ProjectStatusSetUi.Tag(set) is { } tag) { <small>@tag</small> }</span>
+                <span class="pa-setp">
+                    @foreach (var st in set.Statuses)
+                    {
+                        <span style="background:@ProjectStatusUi.SafeColor(st.Color)">@st.Label</span>
+                    }
+                </span>
+            </button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ProjectStatusSetDto> Sets { get; set; } = [];
+    [Parameter] public Guid Value { get; set; }
+    [Parameter] public EventCallback<Guid> ValueChanged { get; set; }
+}

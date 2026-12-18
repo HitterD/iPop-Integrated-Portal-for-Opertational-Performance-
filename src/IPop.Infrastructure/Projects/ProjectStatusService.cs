@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
@@ -9,11 +8,8 @@ namespace IPop.Infrastructure.Projects;
 
 /// Per-project custom statuses and the tab layout. A task's <see cref="ProjectTask.Status"/> stays the
 /// four-stage key; <see cref="ProjectTask.StatusOptionId"/> only says which label of that stage it shows.
-public sealed partial class ProjectStatusService(IPopDbContext db) : IProjectStatusService
+public sealed class ProjectStatusService(IPopDbContext db) : IProjectStatusService
 {
-    [GeneratedRegex("^#[0-9a-fA-F]{6}$")]
-    private static partial Regex HexColor();
-
     public async Task<ProjectStatusResult<IReadOnlyList<ProjectStatusOptionDto>>> GetAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
         if (!await db.Projects.AnyAsync(p => p.Id == projectId && p.IsActive, ct)) return Fail<IReadOnlyList<ProjectStatusOptionDto>>("project_not_found");
@@ -28,21 +24,9 @@ public sealed partial class ProjectStatusService(IPopDbContext db) : IProjectSta
         if (!await db.Projects.AnyAsync(p => p.Id == projectId && p.IsActive, ct)) return Error("project_not_found");
         if (!await CanManageAsync(projectId, userId, ct)) return Error("forbidden");
 
-        var submitted = request?.Options ?? [];
-        if (submitted.Count > ProjectStatusDefaults.MaxOptions) return Error("too_many");
-        var rows = new List<(Guid? Id, string Label, string Color, string Stage)>();
-        foreach (var o in submitted)
-        {
-            var label = o?.Label?.Trim() ?? "";
-            if (label.Length is 0 or > ProjectStatusDefaults.MaxLabelLength) return Error("invalid_label");
-            var color = o!.Color?.Trim() ?? "";
-            if (!HexColor().IsMatch(color)) return Error("invalid_color");
-            var stage = o.Stage?.Trim().ToLowerInvariant() ?? "";
-            if (!ProjectStatusDefaults.Stages.Contains(stage)) return Error("invalid_stage");
-            rows.Add((o.Id, label, color.ToLowerInvariant(), stage));
-        }
-        if (rows.Select(r => r.Label).Distinct(StringComparer.OrdinalIgnoreCase).Count() != rows.Count) return Error("duplicate_label");
-        if (!rows.Any(r => r.Stage == "todo") || !rows.Any(r => r.Stage == "done")) return Error("stage_required");
+        var (valid, invalid) = ProjectStatusRules.Validate(request?.Options);
+        if (invalid is not null) return Error(invalid);
+        var rows = valid!.Select(r => (r.Id, r.Label, r.Color, r.Stage)).ToList();
 
         await EnsureStatusesAsync(projectId, ct);
         var existing = await db.ProjectStatusOptions.Where(o => o.ProjectId == projectId).ToListAsync(ct);

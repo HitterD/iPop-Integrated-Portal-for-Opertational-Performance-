@@ -70,6 +70,28 @@
 .pa-cb .lucide { width: 11px; height: 11px; }
 .pa-add { margin: 2px 0 2px 36px; font-size: 12.5px; }
 
+/* ---- Status sets (theme A2): New project picker + the "Status set" row of the Statuses modal ---- */
+.pa-sets { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 12px; }
+.pa-sets-h { font-size: 13px; }
+.pa-setc { display: flex; flex-direction: column; gap: 6px; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 10px; font: inherit; color: var(--ink); cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s; }
+.pa-setc:hover { border-color: var(--line-2); }
+.pa-setc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pa-setc.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.pa-setn { font-weight: 650; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; }
+.pa-setn small { font-weight: 500; color: var(--ink-3); font-size: 11.5px; }
+.pa-setp { display: flex; flex-wrap: wrap; gap: 4px; }
+.pa-setp span { font-size: 11px; color: #fff; padding: 2px 7px; border-radius: 5px; font-weight: 600; }
+.pa-setbar { margin: 10px 0 2px; }
+.pa-set { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); flex-wrap: wrap; }
+.pa-set .lucide { width: 15px; height: 15px; flex: none; }
+.pa-setpanel { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 12.5px; color: var(--ink-2); }
+.pa-setpanel p { margin: 0; line-height: 1.45; }
+.pa-setpanel small { color: var(--ink-3); font-size: 12px; }
+.pa-setpanel .pa-in { height: 34px; }
+.pa-setbar .pv2-err { margin-top: 8px; }
+.pv2-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.pv2-btn.danger:hover:not(:disabled) { background: var(--danger-soft); }
+
 @media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
   .pv2-ws .kanban-column.pa-folded { flex: 0 0 52px; min-width: 52px; scroll-snap-align: start; }
   .pa-addcol { flex: 0 0 min(85vw, 260px); scroll-snap-align: start; }

@@ -53,7 +53,7 @@
                 }
                 else
                 {
-                    <BoardPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" ReadOnly="@(!CanWriteTasks)" OnOpen="OpenTaskEditor" OnMove="HandleTaskMove" />
+                    <BoardPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" StatusOptions="statusOptions" ReadOnly="@(!CanWriteTasks)" OnOpen="OpenTaskEditor" OnMove="HandleTaskMoveWithOption" />
                 }
             </ChildContent>
         </PhoneScreen>
@@ -1740,7 +1740,6 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    private Task HandleTaskMove((Guid TaskId, string TargetStatus) arg) => MoveTo(arg.TaskId, arg.TargetStatus, null);
 
     /// Board/phone/checkbox moves. A stage-only move lands on the first status of that stage.
     private async Task MoveTo(Guid taskId, string targetStatus, Guid? optionId)
@@ -2762,7 +2761,7 @@ else
             {
                 var create = new CreateProjectRequest(
                     m.Name, null, m.Year, m.OwnerId ?? Guid.Empty,
-                    m.StartDate, m.Deadline, null, null, null, m.Color, m.Goal);
+                    m.StartDate, m.Deadline, null, null, null, m.Color, m.Goal, m.StatusSetId);
                 res = await Auth.SendAsync(HttpMethod.Post, "/api/projects", create);
             }
             if (!res.IsSuccessStatusCode)

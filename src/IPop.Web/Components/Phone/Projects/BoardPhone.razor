@@ -1,47 +1,101 @@
 @using IPop.Application.Projects
+@using IPop.Web.Components.Projects
 @implements IDisposable
+@inject IJSRuntime JS
 
+@* Phone Board (Projects monday mockup, theme A2): the tabs are the project's own statuses (dot, name, count), swipe
+   sideways, Done at the right. Cards are compact. "Move to" lists the statuses grouped by Not started / In progress /
+   Done with the current one ticked. Without loaded statuses the four stages stand in, as before. Phone phase 1 stays
+   view-only for the newer views; moving a task is the one action this board has always had. *@
 <div class="m-project-board" @ontouchstart="TouchStart" @ontouchend="TouchEnd">
     <div class="m-project-columns" role="tablist" aria-label="Task status">
         @foreach (var column in Columns)
         {
-            <button type="button" role="tab" data-status="@column.Key" aria-selected="@(status == column.Key ? "true" : "false")" @onclick="() => status = column.Key">@column.Label <span>@Tasks.Count(t => t.Status == column.Key)</span></button>
+            var key = KeyOf(column);
+            <button type="button" role="tab" data-status="@key" aria-selected="@(Selected == key ? "true" : "false")" @onclick="() => selected = key">
+                <i class="pa-mdot" style="background:@ProjectStatusUi.SafeColor(column.Color)"></i>@column.Label <span>@TasksOf(column).Count</span>
+            </button>
         }
     </div>
-    <div role="tabpanel" aria-label="@Columns.First(c => c.Key == status).Label">
-        @foreach (var task in Tasks.Where(t => t.Status == status))
+    <div role="tabpanel" aria-label="@Current.Label">
+        @foreach (var task in TasksOf(Current))
         {
-            <article class="m-project-task" @key="task.Id">
-                <button type="button" class="m-project-task-open" @onpointerdown="e => StartHold(task, e)" @onpointerup="CancelHold" @onpointercancel="CancelHold" @onpointermove="MoveHold" @onclick="() => Open(task)"><strong>@task.Title</strong>
-                    <span>@task.Priority @if (task.DueDate is { } due) { <span>· @due.ToString("dd MMM")</span> }</span>
-                    @if (task.Assignees.Count > 0) { <span>@string.Join(", ", task.Assignees.Select(a => a.Name))</span> }
-                    @if (task.SubtaskCount > 0) { <span>@task.SubtaskDoneCount / @task.SubtaskCount checklist</span> }
+            var pill = ProjectUiHelpers.GetPriorityPill(task.Priority);
+            var due = ProjectUiHelpers.GetDueState(task);
+            <article class="m-project-task pa-mcard" style="--st:@ProjectStatusUi.SafeColor(Current.Color)" @key="task.Id">
+                <button type="button" class="m-project-task-open" @onpointerdown="e => StartHold(task, e)" @onpointerup="CancelHold" @onpointercancel="CancelHold" @onpointermove="MoveHold" @onclick="() => Open(task)">
+                    <strong>@task.Title</strong>
+                    <span class="pa-mmeta">
+                        @if (task.Status != "done" && !string.IsNullOrWhiteSpace(task.Priority)) { <span class="pa-mprio @pill.Key"><i></i>@pill.Label</span> }
+                        @if (task.DueDate is { } dueDate) { <span class="pa-mdue @due"><i data-lucide="calendar"></i>@dueDate.ToString("MMM d")@(due == "overdue" ? " · late" : "")</span> }
+                        @if (task.CommentCount > 0) { <span class="pa-mcnt"><i data-lucide="message-square"></i>@task.CommentCount</span> }
+                    </span>
+                    @if (task.SubtaskCount > 0)
+                    {
+                        <span class="pa-mbar" role="img" aria-label="@task.SubtaskDoneCount of @task.SubtaskCount checklist items done"><i style="width:@(task.SubtaskDoneCount * 100 / task.SubtaskCount)%"></i></span>
+                        <span class="pa-mchk">@task.SubtaskDoneCount / @task.SubtaskCount checklist</span>
+                    }
+                    @if (task.Assignees.Count > 0)
+                    {
+                        <span class="pa-mpeople" aria-label="@string.Join(", ", task.Assignees.Select(a => a.Name))">
+                            @foreach (var a in task.Assignees.Take(3)) { <PersonAvatar UserId="@a.UserId" Name="@a.Name" Size="24" Decorative="true" /> }
+                            @if (task.Assignees.Count > 3) { <em>+@(task.Assignees.Count - 3)</em> }
+                        </span>
+                    }
                 </button>
                 @if (!ReadOnly) { <button type="button" class="ph-ib" aria-label="Move task" @onclick="() => moving = task"><i data-lucide="ellipsis"></i></button> }
             </article>
         }
-        @if (!Tasks.Any(t => t.Status == status)) { <p class="m-project-empty">No tasks in this column.</p> }
+        @if (TasksOf(Current).Count == 0) { <p class="m-project-empty">No tasks in this column.</p> }
     </div>
 </div>
-<BottomSheet Open="@(moving is not null)" OpenChanged="value => { if (!value) moving = null; }" Title="Move to">
-    @foreach (var column in Columns)
+<BottomSheet Open="@(moving is not null)" OpenChanged="value => { if (!value) moving = null; }" Title="@(moving is null ? "Move to" : $"Move “{moving.Title}”")">
+    @foreach (var group in Groups)
     {
-        <button type="button" class="m-project-move" data-move="@column.Key" @onclick="() => Move(column.Key)">@column.Label</button>
+        <div class="pa-mgroup" role="group" aria-label="@group.Label">
+            <b class="pa-mgroup-h">@group.Label</b>
+            @foreach (var column in group.Columns)
+            {
+                var here = moving is not null && ReferenceEquals(ProjectStatusUi.Resolve(moving, Options), column);
+                <button type="button" class="m-project-move pa-mmove @(here ? "on" : "")" data-move="@KeyOf(column)" aria-current="@(here ? "true" : null)" @onclick="() => Move(column)">
+                    <i class="pa-mdot" style="background:@ProjectStatusUi.SafeColor(column.Color)"></i><span>@column.Label</span>
+                    @if (here) { <i class="pa-mtick" data-lucide="check"></i> }
+                </button>
+            }
+        </div>
     }
 </BottomSheet>
 
 @code {
     [Parameter] public IReadOnlyList<ProjectTaskDto> Tasks { get; set; } = [];
+    /// The project's statuses; empty = the four stages.
+    [Parameter] public IReadOnlyList<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public EventCallback<ProjectTaskDto> OnOpen { get; set; }
-    [Parameter] public EventCallback<(Guid TaskId, string TargetStatus)> OnMove { get; set; }
-    private static readonly (string Key, string Label)[] Columns = [("todo", "To do"), ("doing", "In progress"), ("review", "Review"), ("done", "Done")];
-    private string status = "todo";
+    /// Task, the stage of the chosen status and its option id (null for the stage stand-ins: the server then moves by stage).
+    [Parameter] public EventCallback<(Guid TaskId, string TargetStatus, Guid? StatusOptionId)> OnMove { get; set; }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch { /* prerender / disposed circuit */ }
+    }
+
+    private string? selected;
     private ProjectTaskDto? moving;
     private double touchX, touchY;
     private CancellationTokenSource? hold;
     private double holdX, holdY;
     private bool suppressClick;
+
+    private IReadOnlyList<ProjectStatusOptionDto> Options => StatusOptions.Count > 0 ? StatusOptions : ProjectStatusUi.StageDefaults;
+    private List<ProjectStatusOptionDto> Columns => Options.OrderBy(o => ProjectStatusCategory.Order(o.Stage)).ThenBy(o => o.SortOrder).ToList();
+    /// Tab key: the option id, or the stage for the stand-ins.
+    private string KeyOf(ProjectStatusOptionDto o) => o.Id == Guid.Empty ? o.Stage : o.Id.ToString();
+    private string Selected => selected is not null && Columns.Any(c => KeyOf(c) == selected) ? selected : KeyOf(Columns[0]);
+    private ProjectStatusOptionDto Current => Columns.First(c => KeyOf(c) == Selected);
+    private List<ProjectTaskDto> TasksOf(ProjectStatusOptionDto column) => Tasks.Where(t => ReferenceEquals(ProjectStatusUi.Resolve(t, Options), column)).ToList();
+    private IEnumerable<(string Label, List<ProjectStatusOptionDto> Columns)> Groups =>
+        ProjectStatusCategory.All.Select(c => (c.Label, Columns.Where(o => ProjectStatusCategory.KeyOf(o.Stage) == c.Key).ToList())).Where(g => g.Item2.Count > 0);
+
     private async Task StartHold(ProjectTaskDto task, PointerEventArgs e)
     {
         CancelHold(); suppressClick = false;
@@ -61,11 +115,13 @@
         if (e.ChangedTouches.Length == 0) return;
         var dx = e.ChangedTouches[0].ClientX - touchX; var dy = e.ChangedTouches[0].ClientY - touchY;
         if (Math.Abs(dx) < 60 || Math.Abs(dx) < Math.Abs(dy)) return;
-        status = Columns[Math.Clamp(Array.FindIndex(Columns, c => c.Key == status) + (dx < 0 ? 1 : -1), 0, Columns.Length - 1)].Key;
+        var cols = Columns;
+        selected = KeyOf(cols[Math.Clamp(cols.FindIndex(c => KeyOf(c) == Selected) + (dx < 0 ? 1 : -1), 0, cols.Count - 1)]);
     }
-    private async Task Move(string target)
+    private async Task Move(ProjectStatusOptionDto target)
     {
         var task = moving; moving = null;
-        if (!ReadOnly && task is not null && task.Status != target) await OnMove.InvokeAsync((task.Id, target));
+        if (ReadOnly || task is null || ReferenceEquals(ProjectStatusUi.Resolve(task, Options), target)) return;
+        await OnMove.InvokeAsync((task.Id, target.Stage, ProjectStatusUi.RealId(target)));
     }
 }
