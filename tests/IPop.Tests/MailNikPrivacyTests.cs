@@ -201,9 +201,10 @@ public sealed class MailNikPrivacyTests
         using var t = new TestDb();
         var u = t.AddUser("NIK-P"); u.PhotoPath = "abc"; t.Db.SaveChanges();
 
-        Assert.Equal(new Dictionary<string, string> { ["NIK-P"] = "abc" }, await DirectoryPeople.PhotoMapCore(t.Db, byId: false, default, withIdsInLegacy: false));
-        Assert.Equal(new Dictionary<string, string> { [u.Id.ToString()] = "abc" }, await DirectoryPeople.PhotoMapCore(t.Db, byId: true, default, withIdsInLegacy: false));
-        Assert.Equal(2, (await DirectoryPeople.PhotoMapCore(t.Db, byId: false, default)).Count);   // an admin's legacy map keeps both
+        var viaId = new Dictionary<string, string> { [u.Id.ToString()] = "abc" };
+        Assert.Equal(viaId, await DirectoryPeople.PhotoMapCore(t.Db, byId: false, admin: false, default));   // item 277: no NIK key at all
+        Assert.Equal(viaId, await DirectoryPeople.PhotoMapCore(t.Db, byId: true, admin: false, default));
+        Assert.Equal(2, (await DirectoryPeople.PhotoMapCore(t.Db, byId: false, admin: true, default)).Count);   // an admin's legacy map keeps both
     }
 
     [Fact]

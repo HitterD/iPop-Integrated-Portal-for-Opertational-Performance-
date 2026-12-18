@@ -4,10 +4,9 @@ namespace IPop.Web.Models;
 /// /api/photos?by=id and reloaded on directoryChanged, so no list DTO has to carry photo fields. One
 /// signed-in user per browser tab, so a static cache is safe here.
 ///
-/// Compat (remove in step C, once no caller looks a photo up by NIK): a lookup by a key that is not a
-/// user id (a NIK) asks <see cref="LegacyLoader"/> once for the old NIK-keyed map. The NIK map is only
-/// fetched when such a caller actually renders, so it stops being downloaded by itself once every
-/// module passes user ids.
+/// Compat for the Admin pages (item 277): a lookup by a key that is not a user id (a NIK) asks
+/// <see cref="LegacyLoader"/> once for GET /api/photos. Only an Admin's answer holds NIK keys; for everyone else
+/// the server sends the user id map again, so a stray NIK lookup finds nothing and costs one request.
 public static class AvatarPhotos
 {
     private static Dictionary<string, string> _ids = new(StringComparer.OrdinalIgnoreCase);
@@ -36,7 +35,7 @@ public static class AvatarPhotos
         Bump();
     }
 
-    /// The legacy map (NIK and user id → photo id) from /api/photos.
+    /// The default /api/photos map: NIK and user id → photo id for an Admin, user id → photo id for everyone else.
     public static void SetLegacy(Uri apiBase, IReadOnlyDictionary<string, string>? photoIds)
     {
         _base = apiBase;

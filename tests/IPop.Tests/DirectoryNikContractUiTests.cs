@@ -94,16 +94,15 @@ public class DirectoryNikContractUiTests : IDisposable
     }
 
     [Fact]
-    public async Task Contact_card_from_a_chat_nik_favorites_by_the_resolved_user_id()
+    public void Contact_card_from_a_chat_nik_never_looks_the_user_id_up()
     {
-        // Review C2 #2: the server no longer takes another person's NIK from a normal user, so the card looks the id up.
+        // Item 277: Chat B2 (#120) always sends the UserId, so the NIK-only lookup through /api/chat/users/{nik} is gone.
         var (ctx, server) = Context();
         using var _ctx = ctx;
         var chatPerson = NoNik() with { Nik = "OTHER-NIK", UserId = null, ManagerId = null };
         var card = ctx.Render<ContactCard>(p => p.Add(x => x.Person, chatPerson));
-        await card.InvokeAsync(() => card.Find("button.inset-action-row").Click());
-        Assert.Contains($"PUT /api/directory/favorites/{Jane:D}", server.Requests);
-        Assert.DoesNotContain(server.Requests, r => r.Contains("/api/directory/favorites/OTHER-NIK"));
+        Assert.Empty(card.FindAll("button.inset-action-row"));
+        Assert.Empty(server.Requests);
     }
 
     [Fact]

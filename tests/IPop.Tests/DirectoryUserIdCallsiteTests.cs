@@ -13,7 +13,7 @@ using Xunit;
 namespace IPop.Tests;
 
 /// Item 230 step B, Directory call-sites: avatars, photo viewer, favorites, profile links and presence use the
-/// user id; Chat's ContactCard callers that build an Employee without one keep working on the NIK.
+/// user id (item 277: ContactCard takes the id from the Employee only, no NIK lookup).
 [Collection("AvatarPhotos")]
 public class DirectoryUserIdCallsiteTests : IDisposable
 {
@@ -126,16 +126,15 @@ public class DirectoryUserIdCallsiteTests : IDisposable
     }
 
     [Fact]
-    public async Task Contact_card_still_works_for_chat_callers_that_only_have_a_nik()
+    public void Contact_card_for_a_person_without_a_user_id_offers_no_favorite_and_asks_the_server_for_nothing()
     {
-        var legacyLoads = 0;
-        AvatarPhotos.LegacyLoader = () => { legacyLoads++; return Task.CompletedTask; };
+        // Item 277: every caller passes the UserId now, so the card no longer looks one up through /api/chat/users/{nik}.
+        AvatarPhotos.LegacyLoader = () => Task.CompletedTask;
         var (ctx, server) = Context();
         using var _ctx = ctx;
         var card = ctx.Render<ContactCard>(p => p.Add(x => x.Person, Legacy()));
-        Assert.Equal(1, legacyLoads);                 // the avatar asked for the NIK map: compat path still live
-        await card.InvokeAsync(() => card.Find("button.inset-action-row").Click());
-        Assert.Contains("PUT /api/directory/favorites/SECRET-NIK", server.Requests);
+        Assert.Empty(card.FindAll("button.inset-action-row"));
+        Assert.DoesNotContain(server.Requests, r => r.Contains("/api/chat/users/") || r.Contains("/api/directory/favorites"));
     }
 
     [Theory]

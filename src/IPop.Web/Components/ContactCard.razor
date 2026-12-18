@@ -6,7 +6,6 @@
 @inject IPop.Web.Services.FavoriteContacts Favorites
 @inject IPop.Web.Services.PeopleLinks PLinks
 @inject IPop.Web.Services.CalendarLinks CalLinks
-@inject IPop.Web.Services.AuthState Auth
 
 @if (Person is not null)
 {
@@ -115,21 +114,24 @@
             </div>
 
             <!-- Options / Favorite -->
-            <div class="inset-group">
-                <div class="inset-sec-title">Options</div>
-                <div class="inset-box">
-                    @{
-                        var isFav = Favorites.IsFavorite(FavoriteKey);
-                    }
-                    <button type="button" class="inset-action-row" @onclick="ToggleFavorite">
-                        <div class="inset-action-left">
-                            <i data-lucide="star" style="color:@(isFav ? "var(--warn)" : "var(--ink-3)");fill:@(isFav ? "currentColor" : "none")"></i>
-                            <span>@(isFav ? "Remove from Favorites" : "Add to Favorites")</span>
-                        </div>
-                        <i data-lucide="chevron-right" class="inset-action-chev"></i>
-                    </button>
+            @if (FavoriteKey.Length > 0)
+            {
+                <div class="inset-group">
+                    <div class="inset-sec-title">Options</div>
+                    <div class="inset-box">
+                        @{
+                            var isFav = Favorites.IsFavorite(FavoriteKey);
+                        }
+                        <button type="button" class="inset-action-row" @onclick="ToggleFavorite">
+                            <div class="inset-action-left">
+                                <i data-lucide="star" style="color:@(isFav ? "var(--warn)" : "var(--ink-3)");fill:@(isFav ? "currentColor" : "none")"></i>
+                                <span>@(isFav ? "Remove from Favorites" : "Add to Favorites")</span>
+                            </div>
+                            <i data-lucide="chevron-right" class="inset-action-chev"></i>
+                        </button>
+                    </div>
                 </div>
-            </div>
+            }
         </div>
     </div>
 }
@@ -211,23 +213,9 @@
         catch { Toasts.Show("Could not copy to the clipboard.", ToastKind.Error); }
     }
 
-    /// Favorites go by user id: the server takes another person's NIK from an Admin only (item 230 step C2). A Chat caller
-    /// that builds the Employee from a NIK alone gets the id looked up once (/api/chat/users/{nik} takes a NIK); if that
-    /// fails the NIK is used as before.
-    private string? resolvedFor;
-    private Guid? resolvedId;
-    private string FavoriteKey => Person?.UserId is { } id ? IPop.Web.Models.AvatarPhotos.Key(id)
-        : resolvedId is { } r && resolvedFor == Person?.Nik ? IPop.Web.Models.AvatarPhotos.Key(r) : Person?.Key ?? "";
-
-    protected override async Task OnParametersSetAsync()
-    {
-        var nik = Person?.Nik;
-        if (Person is null || Person.UserId is not null || string.IsNullOrWhiteSpace(nik) || Guid.TryParse(nik, out _) || nik == resolvedFor) return;
-        resolvedFor = nik;
-        resolvedId = null;
-        try { resolvedId = (await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}"))?.UserId; }
-        catch { }
-    }
+    /// Favorites go by user id: the server takes another person's NIK from an Admin only (item 230 step C2). Every caller
+    /// builds the Employee with its UserId (Directory rows, Chat's profile and DM cards); a person without one has no favorite key.
+    private string FavoriteKey => Person?.UserId is { } id ? IPop.Web.Models.AvatarPhotos.Key(id) : "";
 
     private async Task ToggleFavorite()
     {

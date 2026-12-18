@@ -65,6 +65,7 @@ public class DirectoryNikContractTests
         b.Logging.ClearProviders();
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
         b.Services.AddMemoryCache();
+        b.Services.AddSingleton<IPop.Application.Realtime.IDirectoryChangeNotifier, NoNotifier>();
         b.Services.AddScoped<ICalendarLeaveService, CalendarLeaveLookup>();
         b.Services.AddScoped<IPermissionEvaluator>(sp => new PermissionEvaluator(sp.GetRequiredService<IPopDbContext>()));
         b.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
@@ -73,6 +74,7 @@ public class DirectoryNikContractTests
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapDirectory();
+        app.MapProfile();
         await app.StartAsync();
         return (app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) });
     }
@@ -345,6 +347,48 @@ public class DirectoryNikContractTests
     }
 
     [Fact]
+    public async Task Photos_map_gives_a_normal_user_user_ids_only_with_or_without_by_id()
+    {
+        var w = Seed();
+        using var _t = w.T;
+        w.Boss.PhotoPath = "ph-boss"; w.Rep.PhotoPath = "ph-rep"; w.T.Db.SaveChanges();
+        var (app, c) = await StartAsync(w.T);
+        try
+        {
+            var expected = new Dictionary<string, string> { [w.Boss.Id.ToString()] = "ph-boss", [w.Rep.Id.ToString()] = "ph-rep" };
+            foreach (var caller in new[] { w.Viewer, w.HcApproval, w.HcReadOnly })
+                foreach (var path in new[] { "/api/photos", "/api/photos?by=id" })
+                {
+                    var body = await Body(c, path, caller.Nik);
+                    Assert.DoesNotContain("SECRET-", body);   // item 277: no NIK key, with or without ?by=id
+                    Assert.Equal(expected, JsonSerializer.Deserialize<Dictionary<string, string>>(body));
+                }
+        }
+        finally { await app.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task Photos_map_keeps_the_nik_keys_for_an_admins_default_request_only()
+    {
+        var w = Seed();
+        using var _t = w.T;
+        w.Boss.PhotoPath = "ph-boss"; w.Rep.PhotoPath = "ph-rep"; w.T.Db.SaveChanges();
+        var (app, c) = await StartAsync(w.T);
+        try
+        {
+            var both = JsonSerializer.Deserialize<Dictionary<string, string>>(await Body(c, "/api/photos", w.Admin.Nik))!;
+            Assert.Equal(new Dictionary<string, string>
+            {
+                [BossNik] = "ph-boss", [RepNik] = "ph-rep", [w.Boss.Id.ToString()] = "ph-boss", [w.Rep.Id.ToString()] = "ph-rep",
+            }, both);
+            var byId = await Body(c, "/api/photos?by=id", w.Admin.Nik);
+            Assert.DoesNotContain("SECRET-", byId);
+            Assert.Equal(2, JsonSerializer.Deserialize<Dictionary<string, string>>(byId)!.Count);
+        }
+        finally { await app.DisposeAsync(); }
+    }
+
+    [Fact]
     public void For_viewer_blanks_nik_manager_nik_and_position_only_for_a_non_admin()
     {
         var e = new IPop.Application.Hris.DirectoryEmployee(RepNik, "Rina", RepPosition, null, null, null, null, "Budi", "r@x", null, null,
@@ -353,6 +397,11 @@ public class DirectoryNikContractTests
         Assert.Equal(("", null, null), (hidden.Nik, hidden.ManagerNik, hidden.Position));
         Assert.Equal((e.UserId, e.ManagerId, e.Name), (hidden.UserId, hidden.ManagerId, hidden.Name));
         Assert.Same(e, DirectoryPeople.ForViewer(e, admin: true));
+    }
+
+    private sealed class NoNotifier : IPop.Application.Realtime.IDirectoryChangeNotifier
+    {
+        public Task NotifyAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 
     private sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)
