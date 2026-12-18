@@ -59,6 +59,10 @@ patches:
       - op: replace
         path: /data/Workers__Outbound
         value: "false"
+      # Test environment: Mail NIK hiding stays off (prod turns it on in ipop-base).
+      - op: replace
+        path: /data/Mail__HideNik
+        value: "false"
       - op: replace
         path: /data/App__PublicWebUrl
         value: http://staging.192.168.2.89.nip.io

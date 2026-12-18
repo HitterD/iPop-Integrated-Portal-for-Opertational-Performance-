@@ -57,6 +57,9 @@ data:
   Notifier__LogPath: "/data/notifier-logs"
   AndroidApp__LatestPath: "/data/android/latest.json"
   AndroidApp__ReleasePath: "/data/android/release.json"
+  # NIK is admin-only (office rule): with true a normal user gets no NIK but their own from any Mail endpoint and NIK keys are refused.
+  # Notifier 1.9.4 (mandatory, all users) replies by user id; verified in the release feed 2026-12-18. false = rollback. Code default stays off; staging stays off.
+  Mail__HideNik: "true"
   # ONLYOFFICE runs in the cluster; the browser reaches it through the same host at /onlyoffice.
   OnlyOffice__ServerUrl: "http://onlyoffice.ipop.svc"
   OnlyOffice__PublicServerUrl: "https://ipop.santos.co.id/onlyoffice"
