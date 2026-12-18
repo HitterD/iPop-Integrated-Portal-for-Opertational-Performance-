@@ -39,7 +39,8 @@ public partial class Directory
 
     private async Task OnSortChanged() => await Reload(1, replace: true);
 
-    private void OpenMailWith(string nik) => Nav.NavigateTo(PLinks.Mail(nik));
+    /// key = Employee.Key (the user id; a NIK only for a row without one). Mail resolves either.
+    private void OpenMailWith(string key) { if (!string.IsNullOrWhiteSpace(key)) Nav.NavigateTo(PLinks.Mail(key)); }
 
     private DirectoryConnectionState ConnectionState => Auth.ConnectionState;
     private int TotalPages => total == 0 ? 1 : (int)Math.Ceiling(total / (double)PageSize);
@@ -162,7 +163,7 @@ public partial class Directory
         if (d is null) return;
         searchQ = d.Name;
         await Reload(1, replace: true);
-        selected = people.FirstOrDefault(p => d.UserId is { } id ? p.UserId == id : string.Equals(p.Nik, d.Nik, StringComparison.OrdinalIgnoreCase)) ?? selected;
+        selected = people.FirstOrDefault(p => d.UserId is { } id ? p.UserId == id : !string.IsNullOrEmpty(d.Nik) && string.Equals(p.Nik, d.Nik, StringComparison.OrdinalIgnoreCase)) ?? selected;
         StateHasChanged();
     }
 
@@ -232,12 +233,13 @@ public partial class Directory
         await Reload(1, replace: true);
     }
 
-    private void OpenChatWith(string nik) => Nav.NavigateTo(PLinks.Chat(nik));
+    /// key = Employee.Key: Chat's ?p= and /api/calls take a user id (a NIK still works for old rows).
+    private void OpenChatWith(string key) { if (!string.IsNullOrWhiteSpace(key)) Nav.NavigateTo(PLinks.Chat(key)); }
 
-    private async Task StartCallWith(string nik)
+    private async Task StartCallWith(string key)
     {
-        if (string.IsNullOrWhiteSpace(nik)) return;
-        var room = await CallSvc.CreateAsync(nik);
+        if (string.IsNullOrWhiteSpace(key)) return;
+        var room = await CallSvc.CreateAsync(key);
         if (room is not null) Nav.NavigateTo("/calls");
     }
 

@@ -4,14 +4,20 @@ using Microsoft.JSInterop;
 
 namespace IPop.Web.Pages;
 
-/// Directory: multi-select, bulk actions and favorites. Keys are Employee.Key (the user id, item 230);
-/// links into Chat/Mail/Calls/Calendar still pass the NIK until those pages read user ids (step B).
+/// Directory: multi-select, bulk actions and favorites. Keys are Employee.Key (the user id, item 230); the links into
+/// Chat/Mail/Calls/Calendar pass it too (step C2: every receiver on main takes a user id), so they work when the server
+/// sends a non-admin no NIK.
 public partial class Directory
 {
     /// Selected people by Employee.Key; the row is kept so a bulk action still reaches people no longer loaded.
     private Dictionary<string, Employee> selectedPeople = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<Employee> DisplayedPeople => people;
-    private IEnumerable<string> SelectedNiks => selectedPeople.Values.Select(p => p.Nik);
+    private IEnumerable<string> SelectedKeys => selectedPeople.Values.Select(p => p.Key);
+
+    /// The signed-in user's own key: Chat's group link still drops "me" by NIK, which a user id never matches.
+    private bool IsMe(string key) =>
+        (Auth.Me?.UserId is { } me && string.Equals(key, AvatarPhotos.Key(me), StringComparison.OrdinalIgnoreCase))
+        || (!string.IsNullOrEmpty(Auth.Me?.Nik) && string.Equals(key, Auth.Me.Nik, StringComparison.OrdinalIgnoreCase));
 
     private void TogglePersonSelection(Employee person)
     {
@@ -35,13 +41,13 @@ public partial class Directory
 
     private void BulkMessage()
     {
-        if (selectedPeople.Count == 1) OpenChatWith(selectedPeople.Values.First().Nik);
+        if (selectedPeople.Count == 1) OpenChatWith(selectedPeople.Values.First().Key);
         else Nav.NavigateTo("/chat");
     }
 
-    private void BulkCreateGroup() => Nav.NavigateTo($"/chat?new=group&members={PLinks.Tokens(SelectedNiks)}");
+    private void BulkCreateGroup() => Nav.NavigateTo($"/chat?new=group&members={PLinks.Tokens(SelectedKeys.Where(k => !IsMe(k)))}");
 
-    private void BulkEmail() => Nav.NavigateTo($"/mail?to={PLinks.Tokens(SelectedNiks)}&compose=1");
+    private void BulkEmail() => Nav.NavigateTo($"/mail?to={PLinks.Tokens(SelectedKeys)}&compose=1");
 
     private async Task BulkFavorite()
     {
@@ -103,6 +109,11 @@ public partial class Directory
 
     /// The profile page reads user ids (PeopleLinks.UserId) and still falls back to a NIK.
     private string ProfileUrl(Employee person) => person.UserId is { } id ? PLinks.Profile(id) : PLinks.Profile(person.Nik);
+
+    /// Calendar → New meeting with this person, by user id (Calendar resolves either key).
+    private string MeetingUrl(Employee person) => person.UserId is { } id
+        ? CalLinks.NewMeeting(userIds: [id], from: $"Meeting with {person.Name}")
+        : CalLinks.NewMeeting(niks: [person.Nik], from: $"Meeting with {person.Name}");
 
     /// The calendar person page and /api/calendar/* accept user ids (#99).
     private string CalendarUrl(Employee person) => person.UserId is { } id ? PLinks.Calendar(id) : PLinks.Calendar(person.Nik);
