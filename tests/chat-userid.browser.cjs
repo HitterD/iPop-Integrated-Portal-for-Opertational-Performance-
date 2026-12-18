@@ -2,8 +2,9 @@
 // The Blazor app is served by IPop.WebHost; its ApiBase is pointed at tests/IPop.ChatApiHost, so REST AND the SignalR hubs
 // (/hubs/chat, /hubs/app) are the REAL ones over a seeded SQLite database. Only sign-in (refresh/me/permissions) and the shell's
 // unrelated modules are stubbed in the browser; nothing outside the loopback is ever touched.
-// "Blind" sessions (the ordinary user) additionally blank EVERY NIK field the server still sends today (REST bodies and hub frames), which is
-// what step B3 will do on the server: the client must work with them gone. The admin session sees the NIKs untouched.
+// Step B3: the server itself no longer sends other people's NIK to an ordinary user. Nothing is blanked in the browser any more: every REST body and
+// every SignalR frame an ordinary-user session received is AUDITED after its scenario (no NIK of anybody else anywhere on the wire), and the
+// scenarios prove the client works without them. The admin session still gets the NIKs over REST.
 // Start first: dotnet run --project tests/IPop.ChatApiHost -- http://127.0.0.1:5295 ; dotnet run --project src/IPop.WebHost --urls http://127.0.0.1:5173
 // Run: BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-userid.browser.cjs   (CHROME=<path>, OUT=<screenshot dir> optional)
 const { chromium } = require('playwright');
@@ -16,28 +17,6 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
 const OUT = process.env.OUT;
 if (OUT) fs.mkdirSync(OUT, { recursive: true });
 
-// ── Blanking every NIK the server still sends (the shape of step B3) ──
-const NIK_KEYS = new Set(['nik', 'senderNik', 'recipientNik', 'userNik', 'managerNik']);
-function blankNiks(v) {
-  if (Array.isArray(v)) return v.map(blankNiks);
-  if (v && typeof v === 'object') {
-    const o = {};
-    for (const [k, x] of Object.entries(v)) o[k] = k === 'mentionedNiks' ? [] : NIK_KEYS.has(k) && typeof x === 'string' ? '' : blankNiks(x);
-    return o;
-  }
-  return v;
-}
-// A SignalR JSON frame batch: records separated by \x1e.
-// Hub invocations carry POSITIONAL arguments: presenceChanged(nik, status) has the NIK in slot 0, which no key name would reveal.
-const POSITIONAL_NIK = { presenceChanged: [0] };
-const blankFrame = (f) => {
-  const o = blankNiks(JSON.parse(f));
-  if (o && o.type === 1 && POSITIONAL_NIK[o.target]) for (const i of POSITIONAL_NIK[o.target]) if (typeof o.arguments?.[i] === 'string') o.arguments[i] = '';
-  return JSON.stringify(o);
-};
-const blankFrames = (data) => typeof data !== 'string' ? data
-  : data.split('\x1e').map(f => { if (!f) return f; try { return blankFrame(f); } catch { return f; } }).join('\x1e');
-
 (async () => {
   const users = await (await fetch(API + '/__test/users')).json();
   const seed = await (await fetch(API + '/__test/seed')).json();
@@ -48,8 +27,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   const errors = [];
   const sessions = [];
-  /** One signed-in browser context. blind: every NIK field is blanked on its way to the page (REST and WebSocket). */
-  const open = async (user, { blind = false, width = 1440 } = {}) => {
+  /** One signed-in browser context. ordinary: an ordinary user (not an admin): its wire is audited for foreign NIKs after the scenario. */
+  const open = async (user, { ordinary = false, width = 1440 } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });   // the PWA service worker would answer appsettings.json before the route sees it
     await ctx.addInitScript(() => { try { localStorage.setItem('ipop-theme', 'light'); localStorage.setItem('ipop.refresh', 'r'); } catch {} });
     const page = await ctx.newPage();
@@ -69,13 +48,9 @@ const blankFrames = (data) => typeof data !== 'string' ? data
       if (p.startsWith('/hubs/')) return r.continue();
       if (p.startsWith('/api/chat/') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) {
         if (method !== 'GET' && p.startsWith('/api/chat/')) wire.posts.push({ method, path: p, body: req.postData() });
-        if (!blind || p.startsWith('/api/photos')) { const resp = await r.fetch(); wire.rest.push({ path: p, search: u.search, status: resp.status(), body: resp.headers()['content-type']?.includes('json') ? await resp.text() : '' }); return r.fulfill({ response: resp }); }
         const resp = await r.fetch();
-        const text = await resp.text();
-        let body = text;
-        try { body = JSON.stringify(blankNiks(JSON.parse(text))); } catch { }
-        wire.rest.push({ path: p, search: u.search, status: resp.status(), body });
-        return r.fulfill({ response: resp, body });
+        wire.rest.push({ path: p, search: u.search, status: resp.status(), body: resp.headers()['content-type']?.includes('json') ? await resp.text() : '' });
+        return r.fulfill({ response: resp });
       }
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
       return r.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' });
@@ -83,19 +58,29 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     await page.routeWebSocket(/\/hubs\//, ws => {
       const server = ws.connectToServer();
       ws.onMessage(m => server.send(m));
-      server.onMessage(m => { if (/\/hubs\/chat/.test(ws.url())) wire.frames.push(typeof m === 'string' ? m : ''); ws.send(blind ? blankFrames(m) : m); });
+      server.onMessage(m => { if (typeof m === 'string') wire.frames.push({ hub: new URL(ws.url()).pathname, data: m }); ws.send(m); });
       ws.onClose((c, r) => server.close({ code: c, reason: r }));
       server.onClose((c, r) => ws.close({ code: c, reason: r }));
     });
-    const s = { user, page, ctx, wire, blind };
+    const s = { user, page, ctx, wire, ordinary };
     sessions.push(s);
     return s;
   };
   const shot = async (s, name) => { if (OUT) await s.page.screenshot({ path: `${OUT}/${name}.png` }); };
   const results = [];
+  // Every NIK of everybody except the session's own user: none of them may appear in anything an ordinary user's browser received.
+  const auditWire = (s) => {
+    if (!s.ordinary) return;
+    const foreign = users.filter(u => u.nik !== s.user.nik).map(u => u.nik);
+    const seen = [...s.wire.rest.map(r => ({ where: `REST ${r.path}`, text: r.body })), // The app presence hub (/hubs/app) is Platform's: it still sends the legacy presenceChanged(nik, ..) to a tab until PresenceClient.IdOnly is switched on
+      // (item 230 step C, reported separately; every Chat consumer already reads presenceChangedById). Chat's own hub and REST are audited here.
+      ...s.wire.frames.filter(f => f.hub === '/hubs/chat').map(f => ({ where: `hub ${f.hub}`, text: f.data }))];
+    for (const { where, text } of seen) for (const nik of foreign) assert.ok(!text.includes(nik), `${s.user.name} (ordinary) received the NIK ${nik} in ${where}: ${text.slice(Math.max(0, text.indexOf(nik) - 80), text.indexOf(nik) + 40)}`);
+    assert.ok(seen.length > 3, 'the audit saw traffic');
+  };
   const run = async (name, fn) => {
     const before = sessions.length;
-    try { await fn(); console.log('ok  ', name); }
+    try { await fn(); for (const s of sessions.slice(before)) auditWire(s); console.log('ok  ', name); }
     catch (e) { results.push(name); for (const s of sessions.slice(before)) await shot(s, 'FAIL-' + results.length).catch(() => {}); console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, 6).join('\n     ')); }
     for (const s of sessions.splice(before)) { await s.page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {}); await s.ctx.close(); }
   };
@@ -114,12 +99,12 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   const msgByText = (s, text) => s.page.locator(`.msg:has-text("${text}")`).first();
   const bgOf = (loc) => loc.evaluate(e => ({ image: getComputedStyle(e).backgroundImage, color: getComputedStyle(e).backgroundColor }));
   const unique = () => Math.random().toString(36).slice(2, 8);
-  const noNikInPage = async (s) => { if (s.blind) assert.doesNotMatch(await s.page.evaluate(() => document.body.innerText), NIK_TEXT, 'no NIK text on screen'); };
-  const readFrame = (s, ev) => s.wire.frames.join('').split('\x1e').filter(f => f.includes(`"target":"${ev}"`));
+  const noNikInPage = async (s) => { if (s.ordinary) assert.doesNotMatch(await s.page.evaluate(() => document.body.innerText), NIK_TEXT, 'no NIK text on screen'); };
+  const readFrame = (s, ev) => s.wire.frames.filter(f => f.hub === '/hubs/chat').map(f => f.data).join('').split('\x1e').filter(f => f.includes(`"target":"${ev}"`));
 
   // ── 1. New chat → a click opens the DM by USER ID; people carry photo and tint ──
-  await run('New chat (ordinary user, NIKs blanked): photo and tint show, the DM is opened by user id', async () => {
-    const s = await open(ME, { blind: true });
+  await run('New chat (ordinary user, the server sends no NIK): photo and tint show, the DM is opened by user id', async () => {
+    const s = await open(ME, { ordinary: true });
     await openChat(s); await dismissTour(s);
     await s.page.click('.compose-btn');
     await s.page.waitForSelector('.nc-row:has-text("Lani Newcomer")', { timeout: 30000 });
@@ -132,8 +117,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 2. DM: two real users, live, own vs received without any NIK ──
-  await run('DM: A sends, B receives live as "received"; each sees their own as "sent" (ordinary users, NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true }), b = await open(RATNA, { blind: true });
+  await run('DM: A sends, B receives live as "received"; each sees their own as "sent" (ordinary users, the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true });
     await openChat(a, roomPath(seed.dmRoomId)); await openChat(b, roomPath(seed.dmRoomId));
     await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
     const t1 = 'hello-' + unique(), t2 = 'reply-' + unique();
@@ -153,8 +138,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 3. Group: mention by id, click on the chip, "mentions me" ring, unread-mention flag ──
-  await run('Group mention: the chip carries the user id, a click opens that person, the mentioned user is rung (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true }), eka = await open(EKA, { blind: true });
+  await run('Group mention: the chip carries the user id, a click opens that person, the mentioned user is rung (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true }), eka = await open(EKA, { ordinary: true });
     await openChat(eka);                                              // Eka is in the list, not in the room
     await openChat(a); await openRoom(a, 'Line 2 Daily');
     const t = 'ping-' + unique();
@@ -180,8 +165,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 4. Typing ──
-  await run('Typing: B sees A typing by name, A never sees their own echo; stops when A stops (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true }), b = await open(RATNA, { blind: true });
+  await run('Typing: B sees A typing by name, A never sees their own echo; stops when A stops (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true });
     await openChat(a, roomPath(seed.groupRoomId)); await openChat(b, roomPath(seed.groupRoomId));
     await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
     await composer(a).click();
@@ -193,8 +178,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 5. Seen by ──
-  await run('Seen: readers show as avatars and in the list, by user id (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true }), b = await open(RATNA, { blind: true });
+  await run('Seen: readers show as avatars and in the list, by user id (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true });
     await openChat(a); await openRoom(a, 'Line 2 Daily');
     const t = 'seen-' + unique();
     await sendText(a, t);
@@ -211,8 +196,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 6. Thread ──
-  await run('Thread: opens from the reply count, shows the reply with the photo/tint by id, a new reply arrives live (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true }), b = await open(RATNA, { blind: true });
+  await run('Thread: opens from the reply count, shows the reply with the photo/tint by id, a new reply arrives live (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true });
     await openChat(a, roomPath(seed.groupRoomId)); await openChat(b, roomPath(seed.groupRoomId));
     await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
     await a.page.click('.msg:has-text("Line 2 report is ready") :text("1 replies")');
@@ -224,8 +209,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 7. Gallery + photos ──
-  await run('Photos by user id: room list, header, message avatars and the media viewer show Ratna\'s photo; Budi (no photo) has a tint (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true });
+  await run('Photos by user id: room list, header, message avatars and the media viewer show Ratna\'s photo; Budi (no photo) has a tint (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true });
     await openChat(a); await dismissTour(a);
     const row = await bgOf(a.page.locator('.room-item:has-text("Ratna Wulandari") .room-av').first());
     assert.match(row.image, /\/api\/photos\/photo-ratna/, `DM row photo: ${JSON.stringify(row)}`);
@@ -253,11 +238,11 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 8. Presence ──
-  await run('Presence: a colleague signing in turns the dot green live, by user id (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true });
+  await run('Presence: a colleague signing in turns the dot green live, by user id (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true });
     await openChat(a); await dismissTour(a);
     await a.page.waitForSelector('.room-item:has-text("Ratna Wulandari") .presence-dot.off', { timeout: 20000 });
-    const b = await open(RATNA, { blind: true });
+    const b = await open(RATNA, { ordinary: true });
     await openChat(b);                                              // the app beats on start: off → on
     await a.page.waitForSelector('.room-item:has-text("Ratna Wulandari") .presence-dot.on', { timeout: 30000 });
     await a.page.click('.room-item:has-text("Ratna Wulandari")');
@@ -267,11 +252,11 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 9. Deep links ──
-  await run('Links: /chat?p=<user id> opens that DM; ?new=group&members=<ids> preselects them (NIKs blanked)', async () => {
-    const a = await open(ME, { blind: true });
+  await run('Links: /chat?p=<user id> opens that DM; ?new=group&members=<ids> preselects them (the server sends no NIK)', async () => {
+    const a = await open(ME, { ordinary: true });
     await a.page.goto(`${BASE}/chat?p=${RATNA.id}`);
     await a.page.waitForSelector('.conv-header .header-name:has-text("Ratna Wulandari")', { timeout: 90000 });
-    const b = await open(ME, { blind: true });
+    const b = await open(ME, { ordinary: true });
     await b.page.goto(`${BASE}/chat?new=group&members=${EKA.id},${LANI.id}`);
     await b.page.waitForSelector('.nc-chip:has-text("Eka")', { timeout: 90000 });
     assert.ok(await b.page.locator('.nc-chip:has-text("Lani")').count(), 'both people are preselected');
@@ -279,9 +264,9 @@ const blankFrames = (data) => typeof data !== 'string' ? data
   });
 
   // ── 9b. Contact card: every action reaches the person although an ordinary user's card has no NIK ──
-  for (const [label, user, blind, dmWith, groupMsg, other] of [['ordinary user, NIKs blanked', ME, true, 'Ratna Wulandari', 'Line 2 report is ready', RATNA], ['admin, NIKs on the wire', ADMIN, false, 'Budi Santoso', 'Line 2 report is ready', RATNA]]) {
+  for (const [label, user, blind, dmWith, groupMsg, other] of [['ordinary user, the server sends no NIK', ME, true, 'Ratna Wulandari', 'Line 2 report is ready', RATNA], ['admin, NIKs on the wire', ADMIN, false, 'Budi Santoso', 'Line 2 report is ready', RATNA]]) {
     await run(`Contact card (${label}): Invite to meeting, Message, Mail, Calendar carry the person in the profile drawer and in the DM info card`, async () => {
-      const s = await open(user, { blind });
+      const s = await open(user, { ordinary: blind });
       await openChat(s); await dismissTour(s);
       // The DM info card (the DM partner's card IS the info page).
       await s.page.click(`.room-item:has-text("${dmWith}")`);
@@ -306,13 +291,36 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     });
   }
 
+  // ── 9c. Old polls and old links ──
+  await run('Old polls (NIK voters stored before item 237): the card works, the raw forwarded text shows no NIK, and my own old vote is still ticked (ordinary user)', async () => {
+    const s = await open(ME, { ordinary: true });
+    await openChat(s, roomPath(seed.groupRoomId));
+    await s.page.waitForSelector('.poll-card', { timeout: 30000 });
+    const opt0 = s.page.locator('.poll-card .poll-opt').first();
+    assert.ok((await opt0.getAttribute('class')).includes('voted'), 'my old vote (stored under my NIK) is ticked');
+    assert.match(await opt0.innerText(), /\(3\)/, 'three voters on the first option');
+    const raw = await s.page.locator('.msg:has-text("[poll]")').first().innerText();
+    assert.doesNotMatch(raw, NIK_TEXT, 'the forwarded raw text shows no NIK');
+    await noNikInPage(s);
+  });
+
+  await run('Old link with a NIK (ordinary user): nothing is opened, the NIK lookup answers like a missing person', async () => {
+    const s = await open(ME, { ordinary: true });
+    await s.page.goto(`${BASE}/chat?p=19-0100`);
+    await s.page.waitForSelector('.compose-btn', { timeout: 90000 });
+    await s.page.waitForTimeout(1500);
+    assert.equal(await s.page.locator('.conv-header .header-name:has-text("Ratna Wulandari")').count(), 0, 'no DM opened from a foreign NIK');
+    const lookup = s.wire.rest.find(r => r.path === '/api/chat/users/19-0100');
+    assert.ok(lookup && lookup.status === 404, 'the NIK lookup is refused like an unknown person');
+  });
+
   // ── 10. Admin: the same screens with the NIKs still on the wire ──
   await run('Admin (NIKs on the wire): own/received, mention chip and typing behave the same; the real payload still has the NIKs', async () => {
-    const adm = await open(ADMIN), b = await open(RATNA, { blind: true });
+    const adm = await open(ADMIN), b = await open(RATNA, { ordinary: true });
     await openChat(adm); await dismissTour(adm);
     await openChat(b);
     await adm.page.waitForSelector('.room-item:has-text("Budi Santoso")', { timeout: 30000 });
-    assert.ok(adm.wire.rest.some(r => r.path === '/api/chat/rooms' && /"recipientNik":"19-0500"/.test(r.body)), 'the admin\'s room list carries the NIK of the DM partner (the real payload, nothing blanked)');
+    assert.ok(adm.wire.rest.some(r => r.path === '/api/chat/rooms' && /"recipientNik":"19-0500"/.test(r.body)), 'the admin\'s room list carries the NIK of the DM partner (the real payload)');
     await adm.page.click('.room-item:has-text("Line 2 Daily")'); await adm.page.waitForSelector('.msg', { timeout: 30000 });
     await b.page.click('.room-item:has-text("Line 2 Daily")'); await b.page.waitForSelector('.msg', { timeout: 30000 });
     const t = 'admin-' + unique();
@@ -328,6 +336,8 @@ const blankFrames = (data) => typeof data !== 'string' ? data
     assert.equal(await mine.locator(`.mention[data-userid="${EKA.id}"]`).count(), 1, 'the chip carries the user id (and the NIK while the server still sends it)');
     await b.page.waitForSelector(`.msg.recv:has-text("${t}")`, { timeout: 30000 });
     assert.equal(await adm.page.locator(`.msg.recv:has-text("${t}")`).count(), 0, 'the admin\'s own message is never "received"');
+    // Realtime is one payload for the whole room: even the admin's socket carries ids only (the REST answers above are the admin's NIK source).
+    assert.ok(readFrame(adm, 'newMessage').length > 0 && readFrame(adm, 'newMessage').every(f => !NIK_TEXT.test(f)), 'realtime frames hold no NIK, for the admin too');
     // The admin sees the real NIK wherever the server sends one: the payload (NIKs of others) is untouched.
     assert.ok(adm.wire.rest.some(r => r.path === `/api/chat/rooms/${seed.groupRoomId}` && r.body.includes('"nik":"19-0100"')), 'members carry NIKs for an admin');
   });

@@ -54,6 +54,7 @@ b.Services.AddScoped<IChatService>(sp => new ChatService(sp.GetRequiredService<I
 b.Services.AddScoped<IChatNotifier, ChatNotifier>();
 b.Services.AddSingleton<IPermissionEvaluator>(new AllowAll());
 b.Services.AddSignalR();
+b.Services.Configure<IPop.Application.Chat.ChatPrivacyOptions>(b.Configuration.GetSection("Chat"));   // Chat__HideNik=false = the server as it was before step B3
 b.Services.AddSingleton<IRealtime, HubRealtime>();
 b.Services.AddSingleton<PresenceBroadcaster>();
 b.Services.AddSingleton<PresenceConnections>();
@@ -146,6 +147,10 @@ static void Seed(IPopDbContext db, string contentRoot)
     db.ChatAttachments.Add(new ChatAttachment { Id = Guid.NewGuid(), MessageId = photoMsg.Id, FileName = "belt.png", FileSize = Pix.Png.Length, MimeType = "image/png", SynologyServer = "local",
         SynologyPath = "chat-files/belt.png", ThumbnailPath = "chat-files/belt.png", Width = 4, Height = 4, CreatedAt = now });
     Msg(grp, budi2, "Second Budi here (HR).", 10);
+    // Rows written before item 237: the voters are NIKs in the stored text (one drawn as a card, one forwarded by the legacy "[forwarded]" prefix = raw text).
+    var votes = """{"Question":"Lunch?","Options":["Rice","Noodles"],"AllowMultiple":false,"Votes":{"0":["19-0100","19-0500","ME-1"],"1":["ADM-1","19-0501"]}}""";
+    Msg(grp, ratna, "[poll]" + votes, 8);
+    Msg(grp, budi, "[forwarded] [poll]" + votes, 6);
     db.SaveChanges();
     SeedInfo.Current = new SeedInfo(dm.Id, grp.Id, report.Id);
 }
