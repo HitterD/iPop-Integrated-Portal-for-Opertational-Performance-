@@ -91,7 +91,9 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
   assert.ok(targets(adm, 'presenceChanged').some(f => f.includes(RATNA.nik)), 'the admin tab still got presenceChanged(nik, ..)');
 
   assert.deepEqual(errors, [], 'no page errors');
-  for (const s of [a, adm, r]) await s.ctx.close();
+  // Heartbeats may still be in a route callback: drop the routes first, or route.fetch throws on a closed context
+  // after every assertion has passed (CI flake on main and PR runs, 2026-12-18).
+  for (const s of [a, adm, r]) { await s.page.unrouteAll({ behavior: 'ignoreErrors' }); await s.ctx.close(); }
   await browser.close();
   console.log('ok   presence: ordinary tab live by user id with no NIK on /hubs/app; admin keeps the legacy event');
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });
