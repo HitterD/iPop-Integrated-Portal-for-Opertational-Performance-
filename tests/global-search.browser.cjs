@@ -145,11 +145,21 @@ async function open(page) {
     }
     // Admin: NIK next to the name, position in front of Department · Division, an Admin only block; loading skeleton; no results; < 900 px
     {
-      const { page, errors } = await newPage(browser, { width: 1280, height: 800, admin: true, slowMail: 2500 });
+      const { page, errors } = await newPage(browser, { width: 1280, height: 800, admin: true, slowMail: 6000 });
       await open(page);
       await page.waitForSelector('.cp-card input');
       await page.keyboard.type('ratna', { delay: 30 });
       await page.waitForFunction(() => document.querySelectorAll('.ppl .cp-row').length >= 20, null, { timeout: 20000 });
+      // Only Mail is held back (slowMail); every other module is answered by the real search API, which on a loaded runner can
+      // still be busy when People has filled (Build and deploy on 96b1e32 saw 4 skeleton rows: Mail plus one more module).
+      // Wait until Mail is the one module still searching, then check its skeleton. Mail is held 6 s so that window stays open.
+      await page.waitForFunction(() => {
+        const busy = [...document.querySelectorAll('.cp-group-h')].filter(h => /Searching/.test(h.querySelector('.cp-group-s')?.textContent || ''));
+        return busy.length === 1 && /Mail/.test(busy[0].firstElementChild?.textContent || '');
+      }, null, { timeout: 4000, polling: 20 }).catch(async () => {
+        const busy = await page.locator('.cp-group-h', { hasText: 'Searching' }).allTextContents();
+        throw new Error(`only Mail should still be searching once People has filled, still searching: ${JSON.stringify(busy)}`);
+      });
       assert.equal(await page.locator('.gs-skrow').count(), 2, 'two skeleton rows for Mail, still searching');
       assert.equal(await page.locator('.cp-chip', { hasText: 'Mail' }).locator('.cp-chip-dot').count(), 1, 'the Mail chip has a dot');
       await shot(page, 'desk-loading-light');
