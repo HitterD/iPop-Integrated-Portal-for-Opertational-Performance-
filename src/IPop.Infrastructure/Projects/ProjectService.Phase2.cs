@@ -510,6 +510,9 @@ public sealed partial class ProjectService
                         .ExecuteUpdateAsync(set => set.SetProperty(t => t.GroupId, groupId), ct);
                 break;
             }
+            case "duplicate":
+                updated = await DuplicateTasksAsync(projectId, tasks, actorId, now, skipped, ct);
+                break;
             case "delete":
             {
                 batchId = Guid.NewGuid();

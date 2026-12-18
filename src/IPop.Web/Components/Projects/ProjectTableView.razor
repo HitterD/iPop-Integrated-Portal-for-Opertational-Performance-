@@ -6,8 +6,10 @@
 
 @* Projects v2 Table: monday-style groups with a coloured edge, full-width custom status cells,
    timeline bars, progress and a status-distribution summary (docs/mockups/ipop-apple/projects-v2.html).
-   Everything is namespaced under .pv2 (css/v6/projects-v2.css). *@
-<div class="pv2 pv2-root" @ref="rootRef">
+   Theme B1: every column can be moved, resized and hidden (ProjectTableColumns), Task stays pinned on the left,
+   and subtasks open as rows under their task. Everything is namespaced under .pv2 (css/v6/projects-v2.css,
+   css/v6/projects-table-cols.css). Logic lives in the ProjectTableView*.cs partials. *@
+<div class="pv2 pv2-root" @ref="rootRef" @onkeydown="RootKeyHandler">
     @{ BeginRender(); }
     @if (FilteredTasks.Count == 0 && Tasks.Count > 0)
     {
@@ -15,7 +17,7 @@
     }
     @foreach (var group in Groups.OrderBy(g => g.SortOrder))
     {
-        @RenderGroup(group, GroupItems(group.Id))
+        @RenderGroup(group, GroupItems(group.Id), GroupRows(group.Id))
     }
     @if (Groups.Count == 0)
     {
@@ -35,581 +37,9 @@
 </div>
 
 @code {
-    [Parameter] public bool ReadOnly { get; set; }
-    [Parameter] public IReadOnlyList<ProjectTaskDto> Tasks { get; set; } = [];
-    [Parameter] public List<ProjectMemberDto> Members { get; set; } = [];
-    [Parameter] public List<ProjectGroupDto> Groups { get; set; } = [];
-    [Parameter] public List<ProjectFieldDto> Fields { get; set; } = [];
-    [Parameter] public Dictionary<Guid, Dictionary<Guid, string>> FieldValues { get; set; } = [];
-    [Parameter] public EventCallback<(Guid TaskId, Guid FieldId, string? Value)> OnSetFieldValue { get; set; }
-    [Parameter] public EventCallback<Guid> OnDeleteField { get; set; }
-    [Parameter] public bool CanManageGroups { get; set; }
-    [Parameter] public EventCallback<string> OnCreateGroup { get; set; }
-    [Parameter] public EventCallback<(Guid Id, string Name, string Color)> OnUpdateGroup { get; set; }
-    [Parameter] public EventCallback<Guid> OnDeleteGroup { get; set; }
-    [Parameter] public EventCallback<(Guid Id, int Offset)> OnReorderGroup { get; set; }
-    [Parameter] public EventCallback<(Guid TaskId, Guid GroupId)> OnMoveToGroup { get; set; }
-    [Parameter] public string SearchQuery { get; set; } = "";
-    [Parameter] public bool MyTasksOnly { get; set; }
-    [Parameter] public bool OverdueOnly { get; set; }
-    [Parameter] public string PriorityFilter { get; set; } = "";
-    [Parameter] public Guid? CurrentUserId { get; set; }
-    [Parameter] public string StatusFilter { get; set; } = "";
-
-    [Parameter] public EventCallback<ProjectTaskDto> OnTaskClick { get; set; }
-    [Parameter] public EventCallback<string> OnFilterChanged { get; set; }
-    [Parameter] public EventCallback<(ProjectTaskDto Task, string NewStatus, Guid? StatusOptionId)> OnStatusChangeDirect { get; set; }
-    /// The project's custom statuses (label, colour, stage); empty falls back to the four stages.
-    [Parameter] public List<ProjectStatusOptionDto> StatusOptions { get; set; } = [];
-    [Parameter] public bool CanEditStatuses { get; set; }
-    [Parameter] public EventCallback OnEditStatuses { get; set; }
-    /// "+" column button: the page opens its add-field flow.
-    [Parameter] public EventCallback OnAddField { get; set; }
-    [Parameter] public EventCallback<(ProjectTaskDto Task, string? Priority)> OnPriorityChangeDirect { get; set; }
-    [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? DueDate)> OnDueDateChangeDirect { get; set; }
-    [Parameter] public EventCallback<(ProjectTaskDto Task, decimal? EstimatedHours)> OnEstimateChangeDirect { get; set; }
-    [Parameter] public EventCallback<(Guid TaskId, string Title)> OnQuickAddSubtask { get; set; }
-    [Parameter] public EventCallback<(string Status, string Title)> OnQuickAdd { get; set; }
-    [Parameter] public EventCallback<(Guid GroupId, string Title)> OnQuickAddInGroup { get; set; }
-    [Parameter] public EventCallback<(Guid TaskId, Guid UserId, bool IsAssigned)> OnToggleAssignee { get; set; }
-    [Parameter] public EventCallback<ProjectTaskDto> OnRequestExtension { get; set; }
-
-    [Parameter] public string? PrefKey { get; set; }
-
-    // ---- Fase 2c: selection for bulk actions (owned by the page, which renders the bulk bar) ----
-    [Parameter] public IReadOnlySet<Guid> SelectedIds { get; set; } = new HashSet<Guid>();
-    [Parameter] public EventCallback<IReadOnlySet<Guid>> OnSelectionChanged { get; set; }
-
-    private Task Mutate(Func<Task> action) => ReadOnly ? Task.CompletedTask : action();
-
-    private Guid? selectionAnchor;
-    private CancellationTokenSource? longPressCts;
-    private bool suppressNextClick;
-
-    /// Top-level tasks in on-screen order (groups by SortOrder), for shift-range and select-all.
-    private List<Guid> VisibleOrder => renderOrder ??= ComputeVisibleOrder();
-
-    private List<Guid> ComputeVisibleOrder()
-    {
-        {
-            var filtered = FilteredTasks;
-            return Groups.OrderBy(g => g.SortOrder)
-                .SelectMany(g => collapsedGroups.Contains(g.Id) ? Enumerable.Empty<ProjectTaskDto>() : filtered.Where(t => t.GroupId == g.Id && t.ParentTaskId is null))
-                .Select(t => t.Id).ToList();
-        }
-    }
-
-    private Task SetSelection(IEnumerable<Guid> ids) => ReadOnly ? Task.CompletedTask : OnSelectionChanged.InvokeAsync(ids.ToHashSet());
-
-    private Task ToggleSelect(Guid id, bool shift)
-    {
-        if (ReadOnly) return Task.CompletedTask;
-        var next = SelectedIds.ToHashSet();
-        var order = VisibleOrder;
-        if (shift && selectionAnchor is { } anchor && order.IndexOf(anchor) is var a and >= 0 && order.IndexOf(id) is var b and >= 0)
-        {
-            var on = !next.Contains(id);
-            foreach (var x in order.Skip(Math.Min(a, b)).Take(Math.Abs(a - b) + 1))
-                if (on) next.Add(x); else next.Remove(x);
-        }
-        else if (!next.Remove(id)) next.Add(id);
-        selectionAnchor = id;
-        return OnSelectionChanged.InvokeAsync(next);
-    }
-
-    private async Task RowClick(ProjectTaskDto t)
-    {
-        if (suppressNextClick) { suppressNextClick = false; return; }
-        await OnTaskClick.InvokeAsync(t);
-    }
-
-    // Touch: hold 450ms to select (a tap still opens the task).
-    private async Task StartLongPress(Guid id, PointerEventArgs e)
-    {
-        if (ReadOnly) return;
-        if (e.PointerType != "touch") return;
-        CancelLongPress();
-        var cts = longPressCts = new CancellationTokenSource();
-        try { await Task.Delay(450, cts.Token); }
-        catch (TaskCanceledException) { return; }
-        if (cts.IsCancellationRequested) return;
-        suppressNextClick = true;
-        await ToggleSelect(id, false);
-    }
-
-    private void CancelLongPress()
-    {
-        longPressCts?.Cancel();
-        longPressCts = null;
-    }
-
-    private static string BlockedTitle(ProjectTaskDto t) =>
-        "Waiting on: " + string.Join(", ", (t.DependsOn ?? []).Where(d => d.Status != "done").Select(d => d.Title));
-
-    // Field columns: hide/resize is a local, per-user-per-project preference; values stay editable in the drawer.
-    private const int MinFieldWidth = 80, MaxFieldWidth = 480;
-    private readonly HashSet<Guid> hiddenFieldIds = [];
-    private readonly Dictionary<Guid, int> fieldWidths = [];
-    private string? loadedPrefKey;
-    private bool showColumnsMenu;
-    private ElementReference rootRef;
-    private bool colResizeReady;
-
-    private List<ProjectFieldDto> VisibleFields => renderFields ?? Fields.Where(f => !hiddenFieldIds.Contains(f.Id)).ToList();
-
-    // Per-render snapshot: with 300 rows the column template, visible fields, filtered list and select-all order
-    // were rebuilt for every row and group header (thousands of LINQ/string allocations per render).
-    private Dictionary<Guid, List<ProjectTaskDto>> groupedRows = [];
-    private object? groupedRowsKey;
-    private List<ProjectTaskDto> GroupItems(Guid groupId) => groupedRows.GetValueOrDefault(groupId) ?? [];
-    private List<ProjectFieldDto>? renderFields;
-    private string? renderColumns;
-    private List<ProjectTaskDto>? renderFiltered;
-    private List<Guid>? renderOrder;
-    private void BeginRender()
-    {
-        renderFields = null; renderColumns = null; renderFiltered = null; renderOrder = null;
-        renderFields = VisibleFields;
-        renderColumns = BuildColumnsStyle();
-        var key = (Tasks, SearchQuery, MyTasksOnly, OverdueOnly, PriorityFilter, CurrentUserId, StatusFilter);
-        if (!Equals(groupedRowsKey, key))
-        {
-            renderFiltered = ComputeFiltered();
-            groupedRows = renderFiltered.Where(t => t.ParentTaskId is null).GroupBy(t => t.GroupId)
-                .ToDictionary(g => g.Key, g => g.ToList());
-            groupedRowsKey = key;
-        }
-    }
-
-    // edge, select, task, owner, status, due, timeline, priority, progress, custom fields, "+"
-    private string ColumnsStyle => renderColumns ?? BuildColumnsStyle();
-    private string BuildColumnsStyle() =>
-        $"grid-template-columns: 6px 34px minmax(240px, 1fr) 92px 132px 104px 150px 84px 112px {string.Concat(VisibleFields.Select(f => $"var(--pv2fw-{f.Id}, {(fieldWidths.TryGetValue(f.Id, out var w) ? $"{w}px" : "minmax(120px, 1fr)")}) "))}56px";
-
-    private sealed record ColumnPrefs(List<Guid>? Hidden, Dictionary<Guid, int>? Widths);
-
-    protected override async Task OnParametersSetAsync()
-    {
-        if (ReadOnly) { CloseAllPopovers(); CancelLongPress(); suppressNextClick = false; dragTaskId = null; addingGroup = false; editingGroupId = null; }
-        TrackFreshRows();
-        if (PrefKey == loadedPrefKey) return;
-        loadedPrefKey = PrefKey;
-        hiddenFieldIds.Clear();
-        fieldWidths.Clear();
-        if (string.IsNullOrEmpty(PrefKey)) return;
-        try
-        {
-            var json = await JS.InvokeAsync<string?>("ipop.prefGet", PrefKey);
-            if (string.IsNullOrEmpty(json)) return;
-            var prefs = System.Text.Json.JsonSerializer.Deserialize<ColumnPrefs>(json);
-            foreach (var id in prefs?.Hidden ?? []) hiddenFieldIds.Add(id);
-            foreach (var (id, w) in prefs?.Widths ?? []) fieldWidths[id] = Math.Clamp(w, MinFieldWidth, MaxFieldWidth);
-        }
-        catch { /* corrupt or unavailable storage: fall back to defaults */ }
-    }
-
-    /// Rows that appeared since the last render rise in (not on first load or when switching project).
-    private void TrackFreshRows()
-    {
-        var ids = Tasks.Select(t => t.Id).ToHashSet();
-        var pid = Tasks.Count > 0 ? Tasks[0].ProjectId : (Guid?)null;
-        freshIds = knownIds is not null && pid == knownProjectId ? ids.Where(id => !knownIds.Contains(id)).ToHashSet() : [];
-        knownIds = ids;
-        knownProjectId = pid;
-    }
-
-    private async Task SaveColumnPrefs()
-    {
-        if (string.IsNullOrEmpty(PrefKey)) return;
-        var json = System.Text.Json.JsonSerializer.Serialize(new ColumnPrefs(hiddenFieldIds.ToList(), fieldWidths));
-        try { await JS.InvokeVoidAsync("ipop.prefSet", PrefKey, json); } catch { }
-    }
-
-    public int HiddenFieldCount => hiddenFieldIds.Count;
-    public bool IsFieldHidden(Guid fieldId) => hiddenFieldIds.Contains(fieldId);
-    public async Task ToggleFieldColumnAsync(Guid fieldId) { await ToggleFieldColumn(fieldId); StateHasChanged(); }
-
-    private async Task ToggleFieldColumn(Guid fieldId)
-    {
-        if (!hiddenFieldIds.Remove(fieldId)) hiddenFieldIds.Add(fieldId);
-        await SaveColumnPrefs();
-    }
-
-    /// Column drag ends (js/projects-v2.js colResize): the only .NET call of a resize, so pointer moves never render the table.
-    [JSInvokable]
-    public async Task ColumnResized(string fieldId, int width)
-    {
-        if (!Guid.TryParse(fieldId, out var id) || !Fields.Any(f => f.Id == id)) return;
-        fieldWidths[id] = Math.Clamp(width, MinFieldWidth, MaxFieldWidth);
-        StateHasChanged();
-        await SaveColumnPrefs();
-    }
-
-    private async Task ResetWidth(Guid fieldId)
-    {
-        if (fieldWidths.Remove(fieldId)) await SaveColumnPrefs();
-    }
-
-    private async Task ResizeByKey(Guid fieldId, KeyboardEventArgs e)
-    {
-        var step = e.Key switch { "ArrowLeft" => -16, "ArrowRight" => 16, _ => 0 };
-        if (step == 0) return;
-        var current = fieldWidths.TryGetValue(fieldId, out var w) ? w : 140;
-        fieldWidths[fieldId] = Math.Clamp(current + step, MinFieldWidth, MaxFieldWidth);
-        await SaveColumnPrefs();
-    }
-    private static readonly string[] GroupColors = ["#8E8E93", "#0A84FF", "#FF9F0A", "#34C759", "#7657C4", "#C0513A"];
-    private static List<AppOption>? groupColorOptions;
-    private static List<AppOption> GroupColorOptions => groupColorOptions ??= GroupColors.Select(c => new AppOption(c, ColorName(c))).ToList();
-    private static string ColorName(string hex) => hex switch { "#8E8E93" => "Gray", "#0A84FF" => "Blue", "#FF9F0A" => "Orange", "#34C759" => "Green", "#7657C4" => "Purple", "#C0513A" => "Brick red", _ => hex };
-    private readonly HashSet<Guid> collapsedGroups = [];
-    private bool addingGroup;
-    private string newGroupName = "";
-    private Guid? editingGroupId;
-    private string editingGroupName = "";
-    private Guid? dragTaskId;
-
-    private string quickSubtaskTitle = "";
-
-    private Guid? openStatusDropdownTaskId;
-    private Guid? quickAssignTaskId;
-    private Guid? openPriorityTaskId;
-    private Guid? openDateTaskId;
-    private Guid? openSubtaskTaskId;
-    private Guid? openEstimateTaskId;
-
-    private void CloseAllPopovers()
-    {
-        openStatusDropdownTaskId = null;
-        quickAssignTaskId = null;
-        openPriorityTaskId = null;
-        openDateTaskId = null;
-        openSubtaskTaskId = null;
-        openEstimateTaskId = null;
-        openMoreTaskId = null;
-        showColumnsMenu = false;
-        openGroupMenuId = null;
-    }
-
-    private void ToggleStatusDropdown(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = openStatusDropdownTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) openStatusDropdownTaskId = taskId;
-    }
-
-    private void ToggleQuickAssign(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = quickAssignTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) quickAssignTaskId = taskId;
-    }
-
-    private void TogglePriorityDropdown(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = openPriorityTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) openPriorityTaskId = taskId;
-    }
-
-    private void ToggleDateDropdown(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = openDateTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) openDateTaskId = taskId;
-    }
-
-    private void ToggleSubtaskDropdown(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = openSubtaskTaskId;
-        CloseAllPopovers();
-        quickSubtaskTitle = "";
-        if (prev != taskId) openSubtaskTaskId = taskId;
-    }
-
-    private void ToggleEstimateDropdown(Guid taskId)
-    {
-        if (ReadOnly) return;
-        var prev = openEstimateTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) openEstimateTaskId = taskId;
-    }
-
-    private async Task SetPriority(ProjectTaskDto task, string? priority)
-    {
-        if (ReadOnly) return;
-        CloseAllPopovers();
-        await OnPriorityChangeDirect.InvokeAsync((task, priority));
-    }
-
-    private async Task SetDueDate(ProjectTaskDto task, DateTime? dueDate)
-    {
-        if (ReadOnly) return;
-        CloseAllPopovers();
-        await OnDueDateChangeDirect.InvokeAsync((task, dueDate));
-    }
-
-    private async Task SetEstimate(ProjectTaskDto task, decimal? estimate)
-    {
-        if (ReadOnly) return;
-        CloseAllPopovers();
-        await OnEstimateChangeDirect.InvokeAsync((task, estimate));
-    }
-
-    private async Task SubmitQuickSubtask(Guid taskId)
-    {
-        if (ReadOnly) return;
-        if (string.IsNullOrWhiteSpace(quickSubtaskTitle)) return;
-        var title = quickSubtaskTitle.Trim();
-        quickSubtaskTitle = "";
-        CloseAllPopovers();
-        await OnQuickAddSubtask.InvokeAsync((taskId, title));
-    }
-
-    private List<ProjectTaskDto> FilteredTasks => renderFiltered ?? ComputeFiltered();
-
-    private List<ProjectTaskDto> ComputeFiltered()
-    {
-        {
-            var list = Tasks.AsEnumerable();
-            if (!string.IsNullOrEmpty(StatusFilter))
-                list = list.Where(t => t.Status == StatusFilter || (Guid.TryParse(StatusFilter, out var sid) && t.StatusOptionId == sid));
-            if (MyTasksOnly)
-                list = list.Where(t => ProjectUiHelpers.IsAssignedToUser(t, CurrentUserId));
-            if (OverdueOnly)
-                list = list.Where(t => t.DueDate.HasValue && t.DueDate.Value.Date < DateTime.Today && t.Status != "done");
-            if (!string.IsNullOrWhiteSpace(PriorityFilter))
-                list = list.Where(t => string.Equals(t.Priority, PriorityFilter, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrWhiteSpace(SearchQuery))
-                list = list.Where(t => t.Title.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
-                    || (t.Tags?.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase) ?? false));
-            return list.ToList();
-        }
-    }
-
-    private async Task SaveNewGroup()
-    {
-        if (ReadOnly) return;
-        var name = newGroupName.Trim();
-        if (name.Length == 0) return;
-        addingGroup = false;
-        newGroupName = "";
-        await OnCreateGroup.InvokeAsync(name);
-    }
-
-    private async Task OnGroupNameKey(KeyboardEventArgs args)
-    {
-        if (args.Key == "Enter") await SaveNewGroup();
-        if (args.Key == "Escape") addingGroup = false;
-    }
-
-    private void StartRename(ProjectGroupDto group)
-    {
-        if (ReadOnly) return;
-        editingGroupId = group.Id;
-        editingGroupName = group.Name;
-    }
-
-    private async Task SaveRename(ProjectGroupDto group)
-    {
-        if (ReadOnly) return;
-        var name = editingGroupName.Trim();
-        editingGroupId = null;
-        if (name.Length > 0 && name != group.Name)
-            await OnUpdateGroup.InvokeAsync((group.Id, name, group.Color));
-    }
-
-    private async Task OnRenameKey(KeyboardEventArgs args, ProjectGroupDto group)
-    {
-        if (args.Key == "Enter") await SaveRename(group);
-        if (args.Key == "Escape") editingGroupId = null;
-    }
-
-    private async Task DropInGroup(ProjectGroupDto group)
-    {
-        if (ReadOnly) return;
-        if (dragTaskId is not { } taskId) return;
-        dragTaskId = null;
-        var task = Tasks.FirstOrDefault(t => t.Id == taskId);
-        if (task is not null && task.GroupId != group.Id)
-            await OnMoveToGroup.InvokeAsync((taskId, group.Id));
-    }
-
-    private Guid? openMoreTaskId;
-
-    // Row popovers are portalled to <body> (ipop.menuSync) so the scrolling canvas can't clip
-    // them near the bottom of the list; only one is open at a time and menuRef points at it.
-    private ElementReference menuRef;
-    private string? portalKey;
-    private DotNetObjectReference<ProjectTableView>? selfRef;
-
-    private string? OpenMenuKey =>
-        openStatusDropdownTaskId is { } a ? $"status:{a}"
-        : openPriorityTaskId is { } b ? $"priority:{b}"
-        : quickAssignTaskId is { } c ? $"assign:{c}"
-        : openDateTaskId is { } d ? $"due:{d}"
-        : openSubtaskTaskId is { } e ? $"sub:{e}"
-        : openMoreTaskId is { } f ? $"more:{f}"
-        : openEstimateTaskId is { } g ? $"est:{g}"
-        : showColumnsMenu ? "cols"
-        : null;
-
-    private bool OpenMenuAlignsRight => openMoreTaskId.HasValue || openEstimateTaskId.HasValue || showColumnsMenu;
-
-    // Popovers render inside this component, so the parent's icon pass never sees them.
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        // The per-render snapshot is only valid while rendering; events read live values.
-        renderFields = null; renderColumns = null; renderFiltered = null; renderOrder = null;
-        await JS.InvokeVoidAsync("ipop.icons");
-        if (!colResizeReady)
-        {
-            selfRef ??= DotNetObjectReference.Create(this);
-            try { await JS.InvokeVoidAsync("ipopPv2.colResize", rootRef, selfRef); colResizeReady = true; } catch { /* disposed circuit / prerender */ }
-        }
-        var key = OpenMenuKey;
-        try
-        {
-            if (key is null)
-            {
-                if (portalKey is not null) await JS.InvokeVoidAsync("ipop.menuClose");
-            }
-            else
-            {
-                selfRef ??= DotNetObjectReference.Create(this);
-                await JS.InvokeVoidAsync("ipop.menuSync", menuRef, selfRef, OpenMenuAlignsRight ? "right" : "left");
-            }
-        }
-        catch { /* disposed circuit */ }
-        portalKey = key;
-    }
-
-    [JSInvokable]
-    public Task CloseMenuFromJs()
-    {
-        if (OpenMenuKey is null) return Task.CompletedTask;
-        CloseAllPopovers();
-        portalKey = null;
-        return InvokeAsync(StateHasChanged);
-    }
-
-    // Phase 3: ▶/⏸ per row. Viewers and outsiders cannot log time (the server enforces it too).
-    private bool CanTrackTime => !ReadOnly && Members.Any(m => m.UserId == CurrentUserId && m.Role != "viewer");
-    private Guid? timerBusy;
-    private bool timerHooked;
-
-    protected override void OnInitialized()
-    {
-        Timer.Changed += OnTimerChanged;
-        timerHooked = true;
-    }
-
-    private void OnTimerChanged() => _ = InvokeAsync(StateHasChanged);
-
-    private async Task ToggleTimer(Guid taskId)
-    {
-        if (ReadOnly) return;
-        timerBusy = taskId;
-        try
-        {
-            var err = Timer.IsRunning(taskId) ? await Timer.StopTimerAsync() : await Timer.StartTimerAsync(taskId);
-            if (err is not null) Toasts.Show(err == "forbidden" ? "You can't log time in this project." : "Couldn't update the timer.", IPop.Web.Services.ToastKind.Error);
-        }
-        finally { timerBusy = null; }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (timerHooked) Timer.Changed -= OnTimerChanged;
-        if (colResizeReady) { try { await JS.InvokeVoidAsync("ipopPv2.colResizeOff", rootRef); } catch { } }
-        if (portalKey is not null)
-        {
-            try { await JS.InvokeVoidAsync("ipop.menuDrop"); } catch { }
-        }
-        selfRef?.Dispose();
-    }
-
-    private void ToggleMoreMenu(Guid taskId)
-    {
-        var prev = openMoreTaskId;
-        CloseAllPopovers();
-        if (prev != taskId) openMoreTaskId = taskId;
-    }
-
-    private async Task RunMore(Func<Task> action)
-    {
-        CloseAllPopovers();
-        await action();
-    }
-
-    // ---- v2 helpers ----
-    private IReadOnlyList<ProjectStatusOptionDto> Opts => StatusOptions.Count > 0 ? StatusOptions : ProjectStatusUi.StageDefaults;
-    private ProjectStatusOptionDto OptionOf(ProjectTaskDto t) => ProjectStatusUi.Resolve(t, Opts);
-    private static string Css(string? c) => ProjectStatusUi.SafeColor(c);
-
-    private HashSet<Guid> freshIds = [];
-    private HashSet<Guid>? knownIds;
-    private Guid? knownProjectId;
-
-    private string GetInlineTitle(Guid groupId) => inlineTitles.GetValueOrDefault(groupId) ?? "";
-    private readonly Dictionary<Guid, string> inlineTitles = [];
-
-    private async Task SubmitInlineAdd(ProjectGroupDto group)
-    {
-        if (ReadOnly) return;
-        var title = GetInlineTitle(group.Id).Trim();
-        if (title.Length == 0) return;
-        inlineTitles.Remove(group.Id);
-        await OnQuickAddInGroup.InvokeAsync((group.Id, title));
-    }
-
-    private async Task OnInlineKey(KeyboardEventArgs e, ProjectGroupDto group)
-    {
-        if (e.Key == "Enter") await SubmitInlineAdd(group);
-        else if (e.Key == "Escape") inlineTitles.Remove(group.Id);
-    }
-
-    private Guid? openGroupMenuId;
-    private void ToggleGroupMenu(Guid id) { var prev = openGroupMenuId; CloseAllPopovers(); if (prev != id) openGroupMenuId = id; }
-
-    private static string ShortDate(DateTime d) => d.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture);
-
-    private static (DateTime Start, DateTime End)? RangeOf(IEnumerable<ProjectTaskDto> items)
-    {
-        var dates = items.SelectMany(t => new[] { t.StartDate, t.DueDate }).Where(d => d.HasValue).Select(d => d!.Value).ToList();
-        return dates.Count == 0 ? null : (dates.Min(), dates.Max());
-    }
-
-    private async Task PickStatus(ProjectTaskDto task, ProjectStatusOptionDto option)
-    {
-        if (ReadOnly) return;
-        CloseAllPopovers();
-        await OnStatusChangeDirect.InvokeAsync((task, option.Stage, ProjectStatusUi.RealId(option)));
-    }
-
-    private async Task EditStatuses()
-    {
-        CloseAllPopovers();
-        await OnEditStatuses.InvokeAsync();
-    }
-
-    private async Task ToggleDone(ProjectTaskDto t)
-    {
-        if (ReadOnly) return;
-        var target = t.Status == "done" ? "todo" : "done";
-        var opt = ProjectStatusUi.FirstOfStage(Opts, target);
-        CloseAllPopovers();
-        await OnStatusChangeDirect.InvokeAsync((t, target, opt is null ? null : ProjectStatusUi.RealId(opt)));
-    }
-
     private static readonly Dictionary<string, object> InertAttr = new() { ["inert"] = true };
 
-    private RenderFragment RenderGroup(ProjectGroupDto group, List<ProjectTaskDto> groupItems)
+    private RenderFragment RenderGroup(ProjectGroupDto group, List<ProjectTaskDto> groupItems, List<TableRow> rows)
     {
         var isCollapsed = collapsedGroups.Contains(group.Id);
         var range = RangeOf(groupItems);
@@ -662,8 +92,8 @@
             <div class="pv2-gbody"><div>
                 <div class="pv2-tbl">
                     <div class="pv2-row pv2-head" style="@ColumnsStyle">
-                        <div class="pv2-edge" style="background:@gcolor"></div>
-                        <div class="pv2-lead">
+                        <div class="pv2-edge pv2-stick" style="background:@gcolor"></div>
+                        <div class="pv2-lead pv2-stick">
                             @if (!ReadOnly)
                             {
                                 var visibleIds = VisibleOrder; var allVisible = visibleIds.Count > 0 && visibleIds.All(SelectedIds.Contains);
@@ -671,333 +101,17 @@
                                         @onclick="() => SetSelection(allVisible ? SelectedIds.Except(visibleIds) : SelectedIds.Union(visibleIds))"></button>
                             }
                         </div>
-                        <div class="pv2-h-task">Task</div><div>Owner</div><div>Status</div><div>Due</div><div>Timeline</div><div>Priority</div><div>Progress</div>
-                        @foreach (var field in VisibleFields)
-                        {
-                            <div class="pv2-field-heading plist-field-heading">
-                                <span class="nm" title="@field.Name">@field.Name</span>
-                                @if (!ReadOnly && CanManageGroups) { <button type="button" aria-label="Delete @field.Name field" @onclick="() => Mutate(() => OnDeleteField.InvokeAsync(field.Id))">×</button> }
-                                <span class="plist-col-resize" role="separator" aria-orientation="vertical" aria-label="Resize @field.Name column"
-                                      tabindex="0" title="Drag to resize · double-click to reset"
-                                      data-fid="@field.Id" @ondblclick="() => ResetWidth(field.Id)"
-                                      @onkeydown="e => ResizeByKey(field.Id, e)"></span>
-                            </div>
-                        }
+                        @foreach (var col in Cols) { @HeadCell(col, group) }
                         <div class="pv2-colplus">
                             @if (!ReadOnly && CanManageGroups)
                             {
                                 <button type="button" class="pv2-ibtn pv2-plus" aria-label="Add field column" @onclick="() => OnAddField.InvokeAsync()"><i data-lucide="plus"></i></button>
                             }
-                            @if (Fields.Count > 0 && Groups.OrderBy(g => g.SortOrder).First().Id == group.Id)
-                            {
-                                <button type="button" class="pv2-ibtn" data-menu-trigger aria-haspopup="true" aria-expanded="@(showColumnsMenu ? "true" : "false")"
-                                        title="Show or hide columns" aria-label="Show or hide field columns" @onclick="() => showColumnsMenu = !showColumnsMenu">
-                                    <i data-lucide="columns-3"></i>@if (hiddenFieldIds.Count > 0) { <span class="pv2-count">@hiddenFieldIds.Count</span> }
-                                </button>
-                                @if (showColumnsMenu)
-                                {
-                                    <div class="plist-backdrop" @onclick="() => showColumnsMenu = false"></div>
-                                    <div class="plist-cols-menu" role="menu" aria-label="Field columns" @ref="menuRef">
-                                        <div class="plist-menu-head">Columns</div>
-                                        @foreach (var field in Fields)
-                                        {
-                                            var shown = !hiddenFieldIds.Contains(field.Id);
-                                            <label class="plist-cols-opt"><input type="checkbox" checked="@shown" @onchange="() => ToggleFieldColumn(field.Id)" /><span>@field.Name</span></label>
-                                        }
-                                        <p class="plist-cols-note">Hidden columns still appear in task details.</p>
-                                    </div>
-                                }
-                            }
                         </div>
                     </div>
 
-                    <Microsoft.AspNetCore.Components.Web.Virtualization.Virtualize Items="groupItems" Context="t" ItemSize="40" OverscanCount="4">
-                        <ItemContent>
-                        @{
-                        var isOverdue = t.DueDate.HasValue && t.DueDate.Value < DateTime.UtcNow && t.Status != "done";
-                        var evidence = TaskEvidenceHelper.Parse(t.Description).Evidence;
-                        var pp = ProjectUiHelpers.GetPriorityPill(t.Priority);
-                        var dueState = ProjectUiHelpers.GetDueState(t);
-                        var selected = SelectedIds.Contains(t.Id);
-                        var opt = OptionOf(t);
-                        var done = t.Status == "done";
-                        var progress = done ? 100 : t.SubtaskCount > 0 ? t.SubtaskDoneCount * 100 / t.SubtaskCount : 0;
-                        var due = t.DueDate;
-                        var start = t.StartDate ?? due;
-                        double fill = 0;
-                        if (start.HasValue && due.HasValue)
-                        {
-                            var span = Math.Max(1, (due.Value.Date - start.Value.Date).TotalDays + 1);
-                            fill = done ? 100 : Math.Clamp(((DateTime.Today - start.Value.Date).TotalDays + 1) / span * 100, 0, 100);
-                        }
-                        }
-                        <div @key="t.Id" data-flip-key="@t.Id" class="pv2-row pv2-task plist-task @(done ? "is-done" : "") @(isOverdue ? "late" : "") @(selected ? "sel is-selected" : "") @(SelectedIds.Count > 0 ? "selecting" : "") @(freshIds.Contains(t.Id) ? "pv2-rise" : "")" style="@ColumnsStyle" draggable="@(ReadOnly ? "false" : "true")" @ondragstart="() => { if (!ReadOnly) dragTaskId = t.Id; }" @ondragend="() => dragTaskId = null"
-                             @onclick="() => RowClick(t)" @onpointerdown="e => StartLongPress(t.Id, e)" @onpointerup="CancelLongPress" @onpointercancel="CancelLongPress">
-                            <div class="pv2-edge" style="background:@gcolor"></div>
-                            <div class="pv2-lead" @onclick:stopPropagation="true">
-                                @if (!ReadOnly)
-                                {
-                                    <button type="button" class="pv2-cb @(selected ? "on" : "")" role="checkbox" aria-checked="@(selected ? "true" : "false")" aria-label="Select @t.Title" @onclick="e => ToggleSelect(t.Id, e.ShiftKey)"></button>
-                                }
-                            </div>
-
-                            <div class="pv2-name">
-                                <span class="pv2-tt" title="@t.Title">@t.Title</span>
-                                <span class="pv2-meta">
-                                    @if (CanTrackTime)
-                                    {
-                                        var timing = Timer.IsRunning(t.Id);
-                                        <button type="button" class="pv2-timer @(timing ? "running" : "")" @onclick:stopPropagation="true"
-                                                aria-pressed="@(timing ? "true" : "false")" title="@(timing ? "Pause timer" : "Start timer")"
-                                                aria-label="@(timing ? "Pause timer" : "Start timer") @t.Title" disabled="@(timerBusy == t.Id)"
-                                                @onclick="() => ToggleTimer(t.Id)">
-                                            <i data-lucide="@(timing ? "pause" : "play")"></i>
-                                        </button>
-                                    }
-                                    @if (t.IsBlocked)
-                                    {
-                                        <span class="pv2-badge warn" title="@BlockedTitle(t)" aria-label="@BlockedTitle(t)"><i data-lucide="lock"></i></span>
-                                    }
-                                    @if (t.IsRecurring)
-                                    {
-                                        <span class="pv2-badge" title="Recurring task"><i data-lucide="repeat"></i></span>
-                                    }
-                                    @if (evidence.IsExtended)
-                                    {
-                                        <span class="pv2-badge info" title="@evidence.LatestExtension?.Reason">Extended ×@evidence.ExtensionHistory.Count</span>
-                                    }
-                                    @if (!string.IsNullOrWhiteSpace(t.Tags))
-                                    {
-                                        @foreach (var tag in t.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                                        {
-                                            <span class="pv2-badge tag">#@tag.TrimStart('#')</span>
-                                        }
-                                    }
-                                    <span class="pv2-subwrap" @onclick:stopPropagation="true">
-                                        <button type="button" disabled="@ReadOnly" class="pv2-badge pv2-sub @(t.SubtaskCount > 0 ? "has" : "")" data-menu-trigger aria-haspopup="true" aria-label="Subtasks" aria-expanded="@(openSubtaskTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleSubtaskDropdown(t.Id)">
-                                            <i data-lucide="list-checks"></i>@(t.SubtaskCount > 0 ? $"{t.SubtaskDoneCount}/{t.SubtaskCount}" : "")
-                                        </button>
-                                        @if (!ReadOnly && openSubtaskTaskId == t.Id)
-                                        {
-                                            <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                            <div class="plist-menu wide" role="dialog" aria-label="Subtasks" @ref="menuRef">
-                                                <div class="plist-menu-head">Subtasks (@t.SubtaskDoneCount/@t.SubtaskCount)
-                                                    <button type="button" class="lnk" @onclick="() => RunMore(() => OnTaskClick.InvokeAsync(t))">Details</button>
-                                                </div>
-                                                <div class="plist-inline">
-                                                    <input class="plist-input" data-autofocus placeholder="Add subtask…" @bind="quickSubtaskTitle"
-                                                           @onkeydown="@(async e => { if (e.Key == "Enter") await SubmitQuickSubtask(t.Id); })" />
-                                                    <button type="button" class="plist-add-btn" aria-label="Add subtask" @onclick="() => SubmitQuickSubtask(t.Id)"><i data-lucide="plus"></i></button>
-                                                </div>
-                                            </div>
-                                        }
-                                    </span>
-                                    @if (t.CommentCount > 0)
-                                    {
-                                        <span class="pv2-badge"><i data-lucide="message-square"></i>@t.CommentCount</span>
-                                    }
-                                    @if (t.AttachmentCount > 0)
-                                    {
-                                        <span class="pv2-badge" title="@($"{t.AttachmentCount} attachments")"><i data-lucide="paperclip"></i>@t.AttachmentCount</span>
-                                    }
-                                </span>
-                                <span class="pv2-open" aria-hidden="true">Open <i data-lucide="chevron-right"></i></span>
-                            </div>
-
-                            @* Owner *@
-                            <div class="pv2-cell pv2-c" @onclick:stopPropagation="true">
-                                <button type="button" disabled="@ReadOnly" class="pv2-owner @(t.Assignees.Count == 0 ? "none" : "")" data-menu-trigger aria-haspopup="true" aria-label="@(t.Assignees.Count == 0 ? "Assign" : "Assignees: " + string.Join(", ", t.Assignees.Select(a => a.Name)))" aria-expanded="@(quickAssignTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleQuickAssign(t.Id)">
-                                    @if (t.Assignees.Count > 0)
-                                    {
-                                        @foreach (var a in t.Assignees.Take(3))
-                                        {
-                                            <PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="24" Class="pv2-av" Title="@a.Name" Decorative="true" />
-                                        }
-                                        @if (t.Assignees.Count > 3) { <span class="pv2-av-more">+@(t.Assignees.Count - 3)</span> }
-                                    }
-                                    else
-                                    {
-                                        <i data-lucide="user-plus"></i>
-                                    }
-                                </button>
-                                @if (!ReadOnly && quickAssignTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="quick-assign-popover table-popover" role="dialog" aria-label="Assign member" @ref="menuRef" @onclick:stopPropagation="true">
-                                        <div class="quick-assign-popover-head">
-                                            <span>Assign Member</span>
-                                            <button type="button" aria-label="Close" style="background:none;border:none;cursor:pointer;padding:2px;color:var(--ink-3);display:flex;align-items:center" @onclick="() => quickAssignTaskId = null">
-                                                <i data-lucide="x" style="width:12px;height:12px"></i>
-                                            </button>
-                                        </div>
-                                        <div class="quick-assign-popover-list">
-                                            @if (Members.Count == 0)
-                                            {
-                                                <div class="quick-assign-empty">No team members in this project.</div>
-                                            }
-                                            else
-                                            {
-                                                @foreach (var m in Members.Where(m => m.Role != "viewer"))
-                                                {
-                                                    var isAssigned = t.Assignees.Any(a => a.UserId == m.UserId);
-                                                    <div class="quick-assign-item @(isAssigned ? "assigned" : "")" role="menuitemcheckbox" tabindex="-1" aria-checked="@(isAssigned ? "true" : "false")"
-                                                         @onclick="() => Mutate(() => OnToggleAssignee.InvokeAsync((t.Id, m.UserId, isAssigned)))">
-                                                        <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
-                                                        <div class="quick-assign-item-info">
-                                                            <div class="name">@m.Name</div>
-                                                            <div class="role">@m.Role</div>
-                                                        </div>
-                                                        @if (isAssigned)
-                                                        {
-                                                            <i data-lucide="check" style="width:13px;height:13px;color:var(--accent);flex-shrink:0"></i>
-                                                        }
-                                                    </div>
-                                                }
-                                            }
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-
-                            @* Status: full-width custom-colour cell; the popover lists this project's statuses *@
-                            <div class="pv2-stc" @onclick:stopPropagation="true">
-                                <button type="button" disabled="@ReadOnly" class="pv2-st" data-pv2-st="@t.Id" data-pv2-stage="@t.Status" style="--c:@Css(opt.Color)" data-menu-trigger aria-haspopup="true" aria-expanded="@(openStatusDropdownTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleStatusDropdown(t.Id)">@opt.Label</button>
-                                @if (!ReadOnly && openStatusDropdownTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="pv2-stpop" role="menu" aria-label="Status" @ref="menuRef">
-                                        @foreach (var o in Opts)
-                                        {
-                                            var cur = o == opt;
-                                            <button type="button" role="menuitemradio" aria-checked="@(cur ? "true" : "false")" class="pv2-pill @(cur ? "cur" : "")" style="--c:@Css(o.Color)" @onclick="() => PickStatus(t, o)">@o.Label</button>
-                                        }
-                                        @if (CanEditStatuses)
-                                        {
-                                            <button type="button" class="pv2-edit" @onclick="EditStatuses"><i data-lucide="pencil"></i>Edit statuses</button>
-                                        }
-                                    </div>
-                                }
-                            </div>
-
-                            @* Due *@
-                            <div class="pv2-cell pv2-due-cell" @onclick:stopPropagation="true">
-                                <button type="button" disabled="@ReadOnly" class="pv2-due @dueState @(t.DueDate.HasValue ? "" : "empty")" data-menu-trigger aria-haspopup="true" aria-expanded="@(openDateTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleDateDropdown(t.Id)">
-                                    @if (dueState == "overdue") { <i data-lucide="triangle-alert"></i> }
-                                    @(t.DueDate.HasValue ? ShortDate(t.DueDate.Value) : "Add date")
-                                </button>
-                                @if (!ReadOnly && openDateTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="plist-menu" role="dialog" aria-label="Due date" @ref="menuRef">
-                                        <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date)">Today<span class="hint">@DateTime.Now.ToString("MMM d")</span></button>
-                                        <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date.AddDays(1))">Tomorrow<span class="hint">@DateTime.Now.AddDays(1).ToString("MMM d")</span></button>
-                                        <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date.AddDays(7))">Next week<span class="hint">@DateTime.Now.AddDays(7).ToString("MMM d")</span></button>
-                                        <div class="sep"></div>
-                                        <AppDatePicker TValue="DateTime?" Value="t.DueDate" Compact="true" Class="dp-block" AriaLabel="Due date"
-                                                       ValueChanged="async d => { if (d is { } picked) await SetDueDate(t, picked); }" />
-                                        @if (t.DueDate.HasValue)
-                                        {
-                                            <div class="sep"></div>
-                                            <button type="button" class="danger" @onclick="() => SetDueDate(t, null)"><i data-lucide="x"></i>Clear date</button>
-                                        }
-                                    </div>
-                                }
-                            </div>
-
-                            @* Timeline bar: start-due, filled up to today *@
-                            <div class="pv2-cell">
-                                @if (start.HasValue && due.HasValue)
-                                {
-                                    <div class="pv2-tl" title="@ShortDate(start.Value) – @ShortDate(due.Value)"><i style="width:@(fill.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%;background:@gcolor"></i><span class="pv2-num">@ShortDate(start.Value) – @ShortDate(due.Value)</span></div>
-                                }
-                            </div>
-
-                            @* Priority *@
-                            <div class="pv2-cell pv2-c" @onclick:stopPropagation="true">
-                                <button type="button" disabled="@ReadOnly" class="pv2-pri @pp.Key @(pp.Key == "none" ? "empty" : "")" data-menu-trigger aria-haspopup="true" aria-expanded="@(openPriorityTaskId == t.Id ? "true" : "false")" @onclick="() => TogglePriorityDropdown(t.Id)">
-                                    @(pp.Key == "none" ? "—" : pp.Label)
-                                </button>
-                                @if (!ReadOnly && openPriorityTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="plist-menu" role="menu" @ref="menuRef">
-                                        @foreach (var key in new[] { "urgent", "high", "medium", "low" })
-                                        {
-                                            var po = ProjectUiHelpers.GetPriorityPill(key);
-                                            var on = string.Equals(t.Priority, key, StringComparison.OrdinalIgnoreCase);
-                                            <button type="button" class="@(on ? "active" : "")" @onclick="() => SetPriority(t, key)">
-                                                <span class="v6-pri @po.Key"><i data-lucide="@po.Icon"></i>@po.Label</span>
-                                                @if (on) { <i data-lucide="check" class="ck"></i> }
-                                            </button>
-                                        }
-                                        <button type="button" @onclick="() => SetPriority(t, null)">
-                                            <span class="muted">No priority</span>
-                                            @if (string.IsNullOrEmpty(t.Priority)) { <i data-lucide="check" class="ck"></i> }
-                                        </button>
-                                    </div>
-                                }
-                            </div>
-
-                            @* Progress *@
-                            <div class="pv2-cell">
-                                <div class="pv2-pbar"><b><i style="width:@(progress)%"></i></b><span class="pv2-num">@(progress)%</span></div>
-                            </div>
-
-                            @foreach (var field in VisibleFields)
-                            {
-                                var value = FieldValues.GetValueOrDefault(t.Id)?.GetValueOrDefault(field.Id);
-                                <ProjectFieldCell Field="field" Value="value" Members="Members"
-                                                  ReadOnly="ReadOnly" ValueChanged="v => Mutate(() => OnSetFieldValue.InvokeAsync((t.Id, field.Id, v)))" />
-                            }
-
-                            @* More *@
-                            <div class="pv2-cell pv2-end" @onclick:stopPropagation="true">
-                                <button type="button" class="pv2-ibtn pv2-more" data-menu-trigger aria-haspopup="true" aria-expanded="@(openMoreTaskId == t.Id ? "true" : "false")" title="More" aria-label="More actions" @onclick="() => ToggleMoreMenu(t.Id)"><i data-lucide="ellipsis"></i></button>
-                                @if (openMoreTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="plist-menu right" role="menu" @ref="menuRef">
-                                        <button type="button" @onclick="() => RunMore(() => OnTaskClick.InvokeAsync(t))"><i data-lucide="square-pen"></i>Open details</button>
-                                        @if (!ReadOnly && Groups.Count > 1)
-                                        {
-                                            <div class="plist-menu-head">Move to group</div>
-                                            @foreach (var destination in Groups.Where(g => g.Id != t.GroupId))
-                                            {
-                                                <button type="button" @onclick="() => RunMore(() => Mutate(() => OnMoveToGroup.InvokeAsync((t.Id, destination.Id))))"><span class="plist-dot" style="background:@Css(destination.Color)"></span>@destination.Name</button>
-                                            }
-                                        }
-                                        @if (!ReadOnly) { <button type="button" @onclick="() => ToggleEstimateDropdown(t.Id)"><i data-lucide="clock"></i>Estimate<span class="hint">@(t.EstimatedHours.HasValue ? $"{t.EstimatedHours}h" : "—")</span></button> }
-                                        @if (!ReadOnly && t.DueDate.HasValue && t.Status != "done")
-                                        {
-                                            <button type="button" class="@(isOverdue ? "danger" : "")" @onclick="() => RunMore(() => Mutate(() => OnRequestExtension.InvokeAsync(t)))"><i data-lucide="clock-alert"></i>Request extension</button>
-                                        }
-                                    </div>
-                                }
-                                @if (!ReadOnly && openEstimateTaskId == t.Id)
-                                {
-                                    <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
-                                    <div class="plist-menu right wide" role="dialog" aria-label="Estimated hours" @ref="menuRef">
-                                        <div class="plist-menu-head">Estimated hours</div>
-                                        <div class="plist-chips">
-                                            @foreach (var h in new decimal[] { 1, 2, 4, 8, 16, 40 })
-                                            {
-                                                <button type="button" class="@(t.EstimatedHours == h ? "on" : "")" @onclick="() => SetEstimate(t, h)">@(h)h</button>
-                                            }
-                                        </div>
-                                        <div class="plist-inline">
-                                            <input type="number" step="0.5" class="plist-input" value="@(t.EstimatedHours ?? 0)"
-                                                   @onchange="async e => { if (decimal.TryParse(e.Value?.ToString(), out var h)) await SetEstimate(t, h > 0 ? h : null); }" />
-                                            <span class="hint">hours</span>
-                                        </div>
-                                        @if (t.EstimatedHours.HasValue)
-                                        {
-                                            <button type="button" class="danger" @onclick="() => SetEstimate(t, null)"><i data-lucide="x"></i>Clear estimate</button>
-                                        }
-                                    </div>
-                                }
-                            </div>
-                        </div>
-                        </ItemContent>
+                    <Microsoft.AspNetCore.Components.Web.Virtualization.Virtualize Items="rows" Context="r" ItemSize="40" OverscanCount="4">
+                        <ItemContent>@(r.IsAdd ? AddSubRow(r.Task, gcolor) : TaskRow(r, gcolor))</ItemContent>
                     </Microsoft.AspNetCore.Components.Web.Virtualization.Virtualize>
 
                     @if (!ReadOnly)
@@ -1011,37 +125,446 @@
                     }
 
                     <div class="pv2-row pv2-sum" style="@ColumnsStyle">
-                        <div></div><div></div><div></div><div></div>
-                        <div class="pv2-dist-cell">
-                            @if (groupItems.Count > 0)
-                            {
-                                <div class="pv2-dist" role="img" aria-label="Status mix">
-                                    @foreach (var o in Opts)
-                                    {
-                                        if (counts.TryGetValue(o, out var n) && n > 0)
-                                        {
-                                            <i @key="o.Id" style="background:@Css(o.Color);width:@((n * 100.0 / groupItems.Count).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%" title="@o.Label: @n"></i>
-                                        }
-                                    }
-                                </div>
-                            }
-                        </div>
+                        <div class="pv2-stick"></div><div class="pv2-stick"></div>
+                        @foreach (var col in Cols) { @SumCell(col, groupItems, counts, range) }
                         <div></div>
-                        <div class="pv2-num pv2-c">@(range is { } rr ? $"{ShortDate(rr.Start)} – {ShortDate(rr.End)}" : "")</div>
-                        <div></div><div></div>
-                        @foreach (var field in VisibleFields)
-                        {
-                            if (field.Type == "Number" && groupItems.Count > 0)
-                            {
-                                var sum = groupItems.Sum(t => decimal.TryParse(FieldValues.GetValueOrDefault(t.Id)?.GetValueOrDefault(field.Id), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0m);
-                                <div class="pv2-num" title="@field.Name total">Σ @sum</div>
-                            }
-                            else { <div></div> }
-                        }
                     </div>
                 </div>
             </div></div>
             }
         </div>;
     }
+
+    // ---- head ----
+
+    private RenderFragment HeadCell(TableColumn col, ProjectGroupDto group)
+    {
+        var menuOpen = openColMenu == col.Key && openColMenuGroup == group.Id;
+        var cols = Cols;
+        var at = cols.FindIndex(c => c.Key == col.Key);
+        return @<div class="pv2-hc @(col.IsTask ? "pv2-h-task pv2-stick" : "") @(col.IsField ? "pv2-field-heading plist-field-heading" : "")" data-col="@col.Key" @key="col.Key">
+            @if (!col.IsTask)
+            {
+                <span class="pv2-col-grip" data-col="@col.Key" title="Drag to move the @col.Label column" aria-hidden="true"><i data-lucide="grip-vertical"></i></span>
+            }
+            <span class="nm" title="@col.Label">@col.Label</span>
+            <button type="button" class="pv2-hc-menu" data-menu-trigger aria-haspopup="menu" aria-expanded="@(menuOpen ? "true" : "false")"
+                    aria-label="@col.Label column options" title="Column options" @onclick="() => ToggleColMenu(group.Id, col.Key)"><i data-lucide="chevron-down"></i></button>
+            @if (menuOpen)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="plist-menu pv2-colmenu" role="menu" aria-label="@col.Label column" @ref="menuRef">
+                    @if (!col.IsTask)
+                    {
+                        <button type="button" role="menuitem" disabled="@(at <= 1)" @onclick="() => MoveColumn(col.Key, -1)"><i data-lucide="arrow-left"></i>Move left</button>
+                        <button type="button" role="menuitem" disabled="@(at >= cols.Count - 1)" @onclick="() => MoveColumn(col.Key, 1)"><i data-lucide="arrow-right"></i>Move right</button>
+                        <div class="sep"></div>
+                    }
+                    <button type="button" role="menuitem" @onclick="() => ResetWidth(col.Key)"><i data-lucide="move-horizontal"></i>Reset width</button>
+                    @if (!col.Locked)
+                    {
+                        <button type="button" role="menuitem" @onclick="() => HideColumn(col.Key)"><i data-lucide="eye-off"></i>Hide column</button>
+                    }
+                    @if (col.IsField && !ReadOnly && CanManageGroups)
+                    {
+                        <div class="sep"></div>
+                        <button type="button" role="menuitem" class="danger" aria-label="Delete @col.Label field" @onclick="() => RunMore(() => Mutate(() => OnDeleteField.InvokeAsync(col.Field!.Id)))"><i data-lucide="trash-2"></i>Delete field</button>
+                    }
+                </div>
+            }
+            <span class="plist-col-resize" role="separator" aria-orientation="vertical" aria-label="Resize @col.Label column"
+                  tabindex="0" title="Drag to resize · double-click to reset" data-col="@col.Key"
+                  @ondblclick="() => ResetWidth(col.Key)" @onkeydown="e => ResizeByKey(col.Key, e)"></span>
+        </div>;
+    }
+
+    // ---- summary row ----
+
+    private RenderFragment SumCell(TableColumn col, List<ProjectTaskDto> groupItems, Dictionary<ProjectStatusOptionDto, int> counts, (DateTime Start, DateTime End)? range)
+    {
+        switch (col.Key)
+        {
+            case ProjectTableColumns.Task:
+                return @<div class="pv2-stick"></div>;
+            case ProjectTableColumns.Status:
+                return @<div class="pv2-dist-cell">
+                    @if (groupItems.Count > 0)
+                    {
+                        <div class="pv2-dist" role="img" aria-label="Status mix">
+                            @foreach (var o in Opts)
+                            {
+                                if (counts.TryGetValue(o, out var n) && n > 0)
+                                {
+                                    <i @key="o.Id" style="background:@Css(o.Color);width:@((n * 100.0 / groupItems.Count).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%" title="@o.Label: @n"></i>
+                                }
+                            }
+                        </div>
+                    }
+                </div>;
+            case ProjectTableColumns.Due:
+                return @<div class="pv2-num pv2-c">@(range is { } rr ? $"{ShortDate(rr.Start)} – {ShortDate(rr.End)}" : "")</div>;
+        }
+        if (col.Field is { Type: "Number" } && groupItems.Count > 0)
+        {
+            var sum = groupItems.Sum(t => decimal.TryParse(FieldValues.GetValueOrDefault(t.Id)?.GetValueOrDefault(col.Field.Id), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0m);
+            return @<div class="pv2-num" title="@col.Label total">Σ @sum</div>;
+        }
+        return @<div></div>;
+    }
+
+    // ---- rows ----
+
+    private RenderFragment AddSubRow(ProjectTaskDto parent, string gcolor) =>
+        @<div @key="@($"add-{parent.Id}")" class="pv2-row pv2-subadd" style="@ColumnsStyle">
+            <div class="pv2-edge pv2-stick" style="background:@gcolor"></div><div class="pv2-lead pv2-stick"></div>
+            <div class="pv2-name pv2-stick pv2-subname">
+                <span class="pv2-twisty"></span><span class="pv2-subtick"></span>
+                <input class="pv2-addin" aria-label="Add subtask to @parent.Title" placeholder="+ Add subtask (press Enter)" maxlength="300"
+                       @bind="subAddTitle" @bind:event="oninput" @onkeydown="e => OnSubAddKey(e, parent.Id)" />
+            </div>
+            <div class="pv2-subfill"></div>
+        </div>;
+
+    private RenderFragment TaskRow(TableRow row, string gcolor)
+    {
+        var t = row.Task;
+        var isOverdue = t.DueDate.HasValue && t.DueDate.Value < DateTime.UtcNow && t.Status != "done";
+        var selected = SelectedIds.Contains(t.Id);
+        var done = t.Status == "done";
+        var dueState = ProjectUiHelpers.GetDueState(t);
+        return @<div @key="t.Id" data-flip-key="@t.Id" class="pv2-row pv2-task plist-task @(row.IsSub ? "pv2-subrow" : "") @(done ? "is-done" : "") @(isOverdue ? "late" : "") @(selected ? "sel is-selected" : "") @(SelectedIds.Count > 0 ? "selecting" : "") @(freshIds.Contains(t.Id) ? "pv2-rise" : "")" style="@ColumnsStyle" draggable="@(ReadOnly || row.IsSub ? "false" : "true")" @ondragstart="() => { if (!ReadOnly && !row.IsSub) dragTaskId = t.Id; }" @ondragend="() => dragTaskId = null"
+                     @onclick="() => RowClick(t)" @onpointerdown="e => StartLongPress(t.Id, e)" @onpointerup="CancelLongPress" @onpointercancel="CancelLongPress">
+            <div class="pv2-edge pv2-stick" style="background:@gcolor"></div>
+            <div class="pv2-lead pv2-stick" @onclick:stopPropagation="true">
+                @if (!ReadOnly)
+                {
+                    <button type="button" class="pv2-cb @(selected ? "on" : "")" role="checkbox" aria-checked="@(selected ? "true" : "false")" aria-label="Select @t.Title" @onclick="e => ToggleSelect(t.Id, e.ShiftKey)"></button>
+                }
+            </div>
+            @foreach (var col in Cols)
+            {
+                @CellFor(col, row, gcolor, isOverdue, dueState)
+            }
+            @MoreCell(t, row.IsSub, isOverdue)
+        </div>;
+    }
+
+    private RenderFragment CellFor(TableColumn col, TableRow row, string gcolor, bool isOverdue, string dueState)
+    {
+        var t = row.Task;
+        switch (col.Key)
+        {
+            case ProjectTableColumns.Task: return NameCell(row);
+            case ProjectTableColumns.Owner: return OwnerCell(t);
+            case ProjectTableColumns.Status: return StatusCell(t);
+            case ProjectTableColumns.Due: return DueCell(t, dueState);
+        }
+        // Subtasks only carry Task, Owner, Status and Due: the other cells stay empty.
+        if (row.IsSub) return @<div class="pv2-cell"></div>;
+        switch (col.Key)
+        {
+            case ProjectTableColumns.Timeline: return TimelineCell(t, gcolor);
+            case ProjectTableColumns.Priority: return PriorityCell(t);
+            case ProjectTableColumns.Progress: return ProgressCell(t);
+        }
+        var field = col.Field!;
+        var value = FieldValues.GetValueOrDefault(t.Id)?.GetValueOrDefault(field.Id);
+        return @<ProjectFieldCell Field="field" Value="@value" Members="Members"
+                      ReadOnly="ReadOnly" ValueChanged="v => Mutate(() => OnSetFieldValue.InvokeAsync((t.Id, field.Id, v)))" />;
+    }
+
+    private RenderFragment NameCell(TableRow row)
+    {
+        var t = row.Task;
+        var evidence = TaskEvidenceHelper.Parse(t.Description).Evidence;
+        var hasKids = t.SubtaskCount > 0 && Tasks.Any(s => s.ParentTaskId == t.Id);
+        var open = expanded.Contains(t.Id);
+        return @<div class="pv2-name pv2-stick @(row.IsSub ? "pv2-subname" : "")">
+            @if (row.IsSub)
+            {
+                <span class="pv2-twisty"></span><span class="pv2-subtick"></span>
+            }
+            else if (hasKids)
+            {
+                <button type="button" class="pv2-twisty on @(open ? "open" : "")" aria-expanded="@(open ? "true" : "false")" aria-label="@(open ? "Hide" : "Show") subtasks of @t.Title"
+                        @onclick:stopPropagation="true" @onclick="() => ToggleExpanded(t.Id)"><i data-lucide="chevron-right"></i></button>
+            }
+            else { <span class="pv2-twisty"></span> }
+            <span class="pv2-tt" title="@t.Title">@t.Title</span>
+            <span class="pv2-meta">
+                @if (CanTrackTime && !row.IsSub)
+                {
+                    var timing = Timer.IsRunning(t.Id);
+                    <button type="button" class="pv2-timer @(timing ? "running" : "")" @onclick:stopPropagation="true"
+                            aria-pressed="@(timing ? "true" : "false")" title="@(timing ? "Pause timer" : "Start timer")"
+                            aria-label="@(timing ? "Pause timer" : "Start timer") @t.Title" disabled="@(timerBusy == t.Id)"
+                            @onclick="() => ToggleTimer(t.Id)">
+                        <i data-lucide="@(timing ? "pause" : "play")"></i>
+                    </button>
+                }
+                @if (t.IsBlocked)
+                {
+                    <span class="pv2-badge warn" title="@BlockedTitle(t)" aria-label="@BlockedTitle(t)"><i data-lucide="lock"></i></span>
+                }
+                @if (t.IsRecurring)
+                {
+                    <span class="pv2-badge" title="Recurring task"><i data-lucide="repeat"></i></span>
+                }
+                @if (evidence.IsExtended)
+                {
+                    <span class="pv2-badge info" title="@evidence.LatestExtension?.Reason">Extended ×@evidence.ExtensionHistory.Count</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(t.Tags))
+                {
+                    @foreach (var tag in t.Tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        <span class="pv2-badge tag">#@tag.TrimStart('#')</span>
+                    }
+                }
+                @if (!row.IsSub)
+                {
+                    <span class="pv2-subwrap" @onclick:stopPropagation="true">
+                        <button type="button" disabled="@ReadOnly" class="pv2-badge pv2-sub @(t.SubtaskCount > 0 ? "has" : "")" data-menu-trigger aria-haspopup="true" aria-label="Subtasks" aria-expanded="@((hasKids ? open : openSubtaskTaskId == t.Id) ? "true" : "false")" @onclick="() => BadgeClick(t)">
+                            <i data-lucide="list-checks"></i>@(t.SubtaskCount > 0 ? $"{t.SubtaskDoneCount}/{t.SubtaskCount}" : "")
+                        </button>
+                        @if (!ReadOnly && openSubtaskTaskId == t.Id)
+                        {
+                            <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                            <div class="plist-menu wide" role="dialog" aria-label="Subtasks" @ref="menuRef">
+                                <div class="plist-menu-head">Subtasks (@t.SubtaskDoneCount/@t.SubtaskCount)
+                                    <button type="button" class="lnk" @onclick="() => RunMore(() => OnTaskClick.InvokeAsync(t))">Details</button>
+                                </div>
+                                <div class="plist-inline">
+                                    <input class="plist-input" data-autofocus placeholder="Add subtask…" @bind="quickSubtaskTitle"
+                                           @onkeydown="@(async e => { if (e.Key == "Enter") await SubmitQuickSubtask(t.Id); })" />
+                                    <button type="button" class="plist-add-btn" aria-label="Add subtask" @onclick="() => SubmitQuickSubtask(t.Id)"><i data-lucide="plus"></i></button>
+                                </div>
+                            </div>
+                        }
+                    </span>
+                }
+                @if (t.CommentCount > 0)
+                {
+                    <span class="pv2-badge"><i data-lucide="message-square"></i>@t.CommentCount</span>
+                }
+                @if (t.AttachmentCount > 0)
+                {
+                    <span class="pv2-badge" title="@($"{t.AttachmentCount} attachments")"><i data-lucide="paperclip"></i>@t.AttachmentCount</span>
+                }
+            </span>
+            <span class="pv2-open" aria-hidden="true">Open <i data-lucide="chevron-right"></i></span>
+        </div>;
+    }
+
+    private RenderFragment OwnerCell(ProjectTaskDto t) =>
+        @<div class="pv2-cell pv2-c" @onclick:stopPropagation="true">
+            <button type="button" disabled="@ReadOnly" class="pv2-owner @(t.Assignees.Count == 0 ? "none" : "")" data-menu-trigger aria-haspopup="true" aria-label="@(t.Assignees.Count == 0 ? "Assign" : "Assignees: " + string.Join(", ", t.Assignees.Select(a => a.Name)))" aria-expanded="@(quickAssignTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleQuickAssign(t.Id)">
+                @if (t.Assignees.Count > 0)
+                {
+                    @foreach (var a in t.Assignees.Take(3))
+                    {
+                        <PersonAvatar UserId="@(a.UserId)" Name="@a.Name" Size="24" Class="pv2-av" Title="@a.Name" Decorative="true" />
+                    }
+                    @if (t.Assignees.Count > 3) { <span class="pv2-av-more">+@(t.Assignees.Count - 3)</span> }
+                }
+                else
+                {
+                    <i data-lucide="user-plus"></i>
+                }
+            </button>
+            @if (!ReadOnly && quickAssignTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="quick-assign-popover table-popover" role="dialog" aria-label="Assign member" @ref="menuRef" @onclick:stopPropagation="true">
+                    <div class="quick-assign-popover-head">
+                        <span>Assign Member</span>
+                        <button type="button" aria-label="Close" style="background:none;border:none;cursor:pointer;padding:2px;color:var(--ink-3);display:flex;align-items:center" @onclick="() => quickAssignTaskId = null">
+                            <i data-lucide="x" style="width:12px;height:12px"></i>
+                        </button>
+                    </div>
+                    <div class="quick-assign-popover-list">
+                        @if (Members.Count == 0)
+                        {
+                            <div class="quick-assign-empty">No team members in this project.</div>
+                        }
+                        else
+                        {
+                            @foreach (var m in Members.Where(m => m.Role != "viewer"))
+                            {
+                                var isAssigned = t.Assignees.Any(a => a.UserId == m.UserId);
+                                <div class="quick-assign-item @(isAssigned ? "assigned" : "")" role="menuitemcheckbox" tabindex="-1" aria-checked="@(isAssigned ? "true" : "false")"
+                                     @onclick="() => Mutate(() => OnToggleAssignee.InvokeAsync((t.Id, m.UserId, isAssigned)))">
+                                    <PersonAvatar UserId="@(m.UserId)" Name="@m.Name" Size="22" Class="team-avatar-circ" Decorative="true" />
+                                    <div class="quick-assign-item-info">
+                                        <div class="name">@m.Name</div>
+                                        <div class="role">@m.Role</div>
+                                    </div>
+                                    @if (isAssigned)
+                                    {
+                                        <i data-lucide="check" style="width:13px;height:13px;color:var(--accent);flex-shrink:0"></i>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+        </div>;
+
+    // Status: full-width custom-colour cell; the popover lists this project's statuses
+    private RenderFragment StatusCell(ProjectTaskDto t)
+    {
+        var opt = OptionOf(t);
+        return @<div class="pv2-stc" @onclick:stopPropagation="true">
+            <button type="button" disabled="@ReadOnly" class="pv2-st" data-pv2-st="@t.Id" data-pv2-stage="@t.Status" style="--c:@Css(opt.Color)" data-menu-trigger aria-haspopup="true" aria-expanded="@(openStatusDropdownTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleStatusDropdown(t.Id)">@opt.Label</button>
+            @if (!ReadOnly && openStatusDropdownTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="pv2-stpop" role="menu" aria-label="Status" @ref="menuRef">
+                    @foreach (var o in Opts)
+                    {
+                        var cur = o == opt;
+                        <button type="button" role="menuitemradio" aria-checked="@(cur ? "true" : "false")" class="pv2-pill @(cur ? "cur" : "")" style="--c:@Css(o.Color)" @onclick="() => PickStatus(t, o)">@o.Label</button>
+                    }
+                    @if (CanEditStatuses)
+                    {
+                        <button type="button" class="pv2-edit" @onclick="EditStatuses"><i data-lucide="pencil"></i>Edit statuses</button>
+                    }
+                </div>
+            }
+        </div>;
+    }
+
+    private RenderFragment DueCell(ProjectTaskDto t, string dueState) =>
+        @<div class="pv2-cell pv2-due-cell" @onclick:stopPropagation="true">
+            <button type="button" disabled="@ReadOnly" class="pv2-due @dueState @(t.DueDate.HasValue ? "" : "empty")" data-menu-trigger aria-haspopup="true" aria-expanded="@(openDateTaskId == t.Id ? "true" : "false")" @onclick="() => ToggleDateDropdown(t.Id)">
+                @if (dueState == "overdue") { <i data-lucide="triangle-alert"></i> }
+                @(t.DueDate.HasValue ? ShortDate(t.DueDate.Value) : "Add date")
+            </button>
+            @if (!ReadOnly && openDateTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="plist-menu" role="dialog" aria-label="Due date" @ref="menuRef">
+                    <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date)">Today<span class="hint">@DateTime.Now.ToString("MMM d")</span></button>
+                    <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date.AddDays(1))">Tomorrow<span class="hint">@DateTime.Now.AddDays(1).ToString("MMM d")</span></button>
+                    <button type="button" @onclick="() => SetDueDate(t, DateTime.UtcNow.Date.AddDays(7))">Next week<span class="hint">@DateTime.Now.AddDays(7).ToString("MMM d")</span></button>
+                    <div class="sep"></div>
+                    <AppDatePicker TValue="DateTime?" Value="t.DueDate" Compact="true" Class="dp-block" AriaLabel="Due date"
+                                   ValueChanged="async d => { if (d is { } picked) await SetDueDate(t, picked); }" />
+                    @if (t.DueDate.HasValue)
+                    {
+                        <div class="sep"></div>
+                        <button type="button" class="danger" @onclick="() => SetDueDate(t, null)"><i data-lucide="x"></i>Clear date</button>
+                    }
+                </div>
+            }
+        </div>;
+
+    // Timeline bar: start-due, filled up to today
+    private RenderFragment TimelineCell(ProjectTaskDto t, string gcolor)
+    {
+        var done = t.Status == "done";
+        var due = t.DueDate;
+        var start = t.StartDate ?? due;
+        double fill = 0;
+        if (start.HasValue && due.HasValue)
+        {
+            var span = Math.Max(1, (due.Value.Date - start.Value.Date).TotalDays + 1);
+            fill = done ? 100 : Math.Clamp(((DateTime.Today - start.Value.Date).TotalDays + 1) / span * 100, 0, 100);
+        }
+        return @<div class="pv2-cell">
+            @if (start.HasValue && due.HasValue)
+            {
+                <div class="pv2-tl" title="@ShortDate(start.Value) – @ShortDate(due.Value)"><i style="width:@(fill.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%;background:@gcolor"></i><span class="pv2-num">@ShortDate(start.Value) – @ShortDate(due.Value)</span></div>
+            }
+        </div>;
+    }
+
+    private RenderFragment PriorityCell(ProjectTaskDto t)
+    {
+        var pp = ProjectUiHelpers.GetPriorityPill(t.Priority);
+        return @<div class="pv2-cell pv2-c" @onclick:stopPropagation="true">
+            <button type="button" disabled="@ReadOnly" class="pv2-pri @pp.Key @(pp.Key == "none" ? "empty" : "")" data-menu-trigger aria-haspopup="true" aria-expanded="@(openPriorityTaskId == t.Id ? "true" : "false")" @onclick="() => TogglePriorityDropdown(t.Id)">
+                @(pp.Key == "none" ? "—" : pp.Label)
+            </button>
+            @if (!ReadOnly && openPriorityTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="plist-menu" role="menu" @ref="menuRef">
+                    @foreach (var key in new[] { "urgent", "high", "medium", "low" })
+                    {
+                        var po = ProjectUiHelpers.GetPriorityPill(key);
+                        var on = string.Equals(t.Priority, key, StringComparison.OrdinalIgnoreCase);
+                        <button type="button" class="@(on ? "active" : "")" @onclick="() => SetPriority(t, key)">
+                            <span class="v6-pri @po.Key"><i data-lucide="@po.Icon"></i>@po.Label</span>
+                            @if (on) { <i data-lucide="check" class="ck"></i> }
+                        </button>
+                    }
+                    <button type="button" @onclick="() => SetPriority(t, null)">
+                        <span class="muted">No priority</span>
+                        @if (string.IsNullOrEmpty(t.Priority)) { <i data-lucide="check" class="ck"></i> }
+                    </button>
+                </div>
+            }
+        </div>;
+    }
+
+    private RenderFragment ProgressCell(ProjectTaskDto t)
+    {
+        var progress = t.Status == "done" ? 100 : t.SubtaskCount > 0 ? t.SubtaskDoneCount * 100 / t.SubtaskCount : 0;
+        return @<div class="pv2-cell">
+            <div class="pv2-pbar"><b><i style="width:@(progress)%"></i></b><span class="pv2-num">@(progress)%</span></div>
+        </div>;
+    }
+
+    private RenderFragment MoreCell(ProjectTaskDto t, bool isSub, bool isOverdue) =>
+        @<div class="pv2-cell pv2-end" @onclick:stopPropagation="true">
+            <button type="button" class="pv2-ibtn pv2-more" data-menu-trigger aria-haspopup="true" aria-expanded="@(openMoreTaskId == t.Id ? "true" : "false")" title="More" aria-label="More actions" @onclick="() => ToggleMoreMenu(t.Id)"><i data-lucide="ellipsis"></i></button>
+            @if (openMoreTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="plist-menu right" role="menu" @ref="menuRef">
+                    <button type="button" @onclick="() => RunMore(() => OnTaskClick.InvokeAsync(t))"><i data-lucide="square-pen"></i>Open details</button>
+                    @if (!ReadOnly && !isSub)
+                    {
+                        <button type="button" @onclick="() => RunMore(() => { ToggleSubtaskDropdown(t.Id); return Task.CompletedTask; })"><i data-lucide="list-plus"></i>Add subtask</button>
+                    }
+                    @if (!ReadOnly && !isSub && Groups.Count > 1)
+                    {
+                        <div class="plist-menu-head">Move to group</div>
+                        @foreach (var destination in Groups.Where(g => g.Id != t.GroupId))
+                        {
+                            <button type="button" @onclick="() => RunMore(() => Mutate(() => OnMoveToGroup.InvokeAsync((t.Id, destination.Id))))"><span class="plist-dot" style="background:@Css(destination.Color)"></span>@destination.Name</button>
+                        }
+                    }
+                    @if (!ReadOnly) { <button type="button" @onclick="() => ToggleEstimateDropdown(t.Id)"><i data-lucide="clock"></i>Estimate<span class="hint">@(t.EstimatedHours.HasValue ? $"{t.EstimatedHours}h" : "—")</span></button> }
+                    @if (!ReadOnly && t.DueDate.HasValue && t.Status != "done")
+                    {
+                        <button type="button" class="@(isOverdue ? "danger" : "")" @onclick="() => RunMore(() => Mutate(() => OnRequestExtension.InvokeAsync(t)))"><i data-lucide="clock-alert"></i>Request extension</button>
+                    }
+                </div>
+            }
+            @if (!ReadOnly && openEstimateTaskId == t.Id)
+            {
+                <div class="plist-backdrop" @onclick="CloseAllPopovers"></div>
+                <div class="plist-menu right wide" role="dialog" aria-label="Estimated hours" @ref="menuRef">
+                    <div class="plist-menu-head">Estimated hours</div>
+                    <div class="plist-chips">
+                        @foreach (var h in new decimal[] { 1, 2, 4, 8, 16, 40 })
+                        {
+                            <button type="button" class="@(t.EstimatedHours == h ? "on" : "")" @onclick="() => SetEstimate(t, h)">@(h)h</button>
+                        }
+                    </div>
+                    <div class="plist-inline">
+                        <input type="number" step="0.5" class="plist-input" value="@(t.EstimatedHours ?? 0)"
+                               @onchange="async e => { if (decimal.TryParse(e.Value?.ToString(), out var h)) await SetEstimate(t, h > 0 ? h : null); }" />
+                        <span class="hint">hours</span>
+                    </div>
+                    @if (t.EstimatedHours.HasValue)
+                    {
+                        <button type="button" class="danger" @onclick="() => SetEstimate(t, null)"><i data-lucide="x"></i>Clear estimate</button>
+                    }
+                </div>
+            }
+        </div>;
 }

@@ -52,10 +52,8 @@
                 }
                 else if (tab == 1)
                 {
-                    @foreach (var task in AllCurrentTasks.Where(MatchesTaskFilters))
-                    {
-                        <ListRow Title="@task.Title" Subtitle="@($"{task.Status} · {task.Priority}")" OnClick="() => OpenTaskEditor(task)" Chevron="true" />
-                    }
+                    <TaskListPhone Tasks="AllCurrentTasks.Where(MatchesTaskFilters).ToList()" AllTasks="AllCurrentTasks" Groups="projectGroups" StatusOptions="statusOptions"
+                                   CurrentUserId="@currentUserId" MyTasksOnly="myTasksOnly" OverdueOnly="overdueOnly" OnQuick="SetPhoneQuickFilter" OnFilter="() => phoneMenu = true" OnOpen="OpenTaskEditor" />
                 }
                 else
                 {
@@ -721,24 +719,23 @@ else
                 <div class="pv2-tbw">
                     <button type="button" class="pv2-chip" aria-haspopup="true" aria-expanded="@(openTb == "hide" ? "true" : "false")" @onclick='() => ToggleTb("hide")'>
                         <i data-lucide="eye"></i>Hide
-                        @if (tableView?.HiddenFieldCount > 0) { <span class="pv2-n">@tableView.HiddenFieldCount</span> }
+                        @if (tableView?.HiddenColumnCount > 0) { <span class="pv2-n">@tableView.HiddenColumnCount</span> }
                     </button>
                     @if (openTb == "hide")
                     {
                         <div class="pv2-tbback" @onclick="CloseTb"></div>
                         <div class="pv2-tbpop" role="menu" aria-label="Field columns">
                             <div class="pf-label">Columns</div>
-                            @if (projectFields.Count == 0) { <p class="pv2-tbnote">No custom fields yet.</p> }
-                            @foreach (var f in projectFields)
+                            @foreach (var c in tableView?.AllColumns ?? [])
                             {
-                                var fid = f.Id;
-                                <label class="pf-row"><input type="checkbox" checked="@(!(tableView?.IsFieldHidden(fid) ?? false))" @onchange="async () => { if (tableView is not null) await tableView.ToggleFieldColumnAsync(fid); }" /><span>@f.Name</span></label>
+                                var key = c.Key;
+                                <label class="pf-row @(c.Locked ? "locked" : "")" title="@(c.Locked ? c.Label + " is always shown" : "")"><input type="checkbox" checked="@(!(tableView?.IsColumnHidden(key) ?? false))" disabled="@c.Locked" @onchange="async () => { if (tableView is not null) await tableView.ToggleColumnAsync(key); }" /><span>@c.Label</span></label>
                             }
                             @if (CanManageMembers)
                             {
                                 <button type="button" class="pf-row add" @onclick="() => { addingField = true; CloseTb(); }"><i data-lucide="plus"></i>Add field</button>
                             }
-                            <p class="pv2-tbnote">Hidden columns still appear in task details.</p>
+                            <p class="pv2-tbnote">Hidden columns still appear in task details. Drag a column heading to move it.</p>
                         </div>
                     }
                 </div>
@@ -762,19 +759,7 @@ else
             @if (addingField && CanManageMembers && tab == 1)
             {
                 <div class="pv2-tbback" @onclick="() => addingField = false"></div>
-                <div class="project-fields-create pv2-fieldform">
-                    <strong>Add field</strong>
-                    <div class="project-field-presets">
-                        <button type="button" @onclick="PresetBiaya">Cost · Rp</button>
-                        <button type="button" @onclick="PresetLokasi">Location · Text</button>
-                        <button type="button" @onclick="PresetVendor">Vendor · Dropdown</button>
-                    </div>
-                    <input aria-label="Field name" maxlength="100" placeholder="Field name" @bind="newFieldName" />
-                    <AppSelect Value="@newFieldType" ValueChanged="v => newFieldType = v ?? newFieldType" Options="FieldTypeOptions" Label="Field type" CssClass="project-field-type" />
-                    @if (newFieldType == "Dropdown") { <input aria-label="Dropdown options" placeholder="Options separated by commas" @bind="newFieldOptions" /> }
-                    <button type="button" @onclick="CreateField">Add field</button>
-                    <button type="button" @onclick="() => addingField = false">Cancel</button>
-                </div>
+                <ProjectAddFieldPanel OnCreate="CreateField" OnClose="() => addingField = false" />
             }
         </div>
     };
@@ -827,9 +812,6 @@ else
     private List<ProjectFieldDto> projectFields = [];
     private Dictionary<Guid, Dictionary<Guid, string>> taskFieldValues = [];
     private bool addingField;
-    private string newFieldName = "";
-    private string newFieldType = "Text";
-    private string newFieldOptions = "";
 
     private int tab = 0; // 0=Board, 1=Table, 2=Timeline, 3=Workload, 7=Gantt
     private string taskSearchQuery = "";
@@ -1578,27 +1560,12 @@ else
         taskFieldValues.Clear();
     }
 
-    private void PresetBiaya() => SelectFieldPreset("Cost", "Number");
-    private void PresetLokasi() => SelectFieldPreset("Location", "Text");
-    private void PresetVendor() => SelectFieldPreset("Vendor", "Dropdown");
-
-    private void SelectFieldPreset(string name, string type)
-    {
-        newFieldName = name;
-        newFieldType = type;
-    }
-
-    private async Task CreateField()
+    private async Task CreateField(CreateProjectFieldRequest request)
     {
         if (selectedProjectId == Guid.Empty || !CanManageMembers) return;
-        var options = newFieldType == "Dropdown"
-            ? newFieldOptions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
-            : null;
-        var result = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{selectedProjectId}/fields", new CreateProjectFieldRequest(newFieldName, newFieldType, options));
+        var result = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{selectedProjectId}/fields", request);
         if (!result.IsSuccessStatusCode) { Toasts.Show("Couldn't create the field. Check the name and options.", ToastKind.Error); return; }
         addingField = false;
-        newFieldName = newFieldOptions = "";
-        newFieldType = "Text";
         await LoadFields();
         StateHasChanged();
     }
@@ -1635,8 +1602,6 @@ else
     private List<AppOption> GroupFilterOptions => [new("", "All groups"), .. projectGroups.Select(g => new AppOption(g.Id.ToString(), g.Name))];
     private static List<AppOption>? priorityFilterOptions;
     private static List<AppOption> PriorityFilterOptions => priorityFilterOptions ??= [new("", "All priorities"), new("urgent", "Urgent"), new("high", "High"), new("normal", "Normal"), new("low", "Low")];
-    private static List<AppOption>? fieldTypeOptions;
-    private static List<AppOption> FieldTypeOptions => fieldTypeOptions ??= new[] { "Text", "Number", "Date", "Dropdown", "Person", "Link" }.Select(t => new AppOption(t, t)).ToList();
 
     private async Task ChangeGroupFilter(string? value)
     {
@@ -2286,93 +2251,6 @@ else
         }
         await InvokeAsync(StateHasChanged);
         await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    // ---- Fase 2c: bulk actions on the List selection ----
-    private IReadOnlySet<Guid> selectedTaskIds = new HashSet<Guid>();
-    private bool bulkBusy;
-    private string? bulkEvidenceStatus;
-
-    private void ClearSelection() => selectedTaskIds = new HashSet<Guid>();
-
-    private async Task HandleBulkAction((string Action, string? Value) arg)
-    {
-        if (selectedTaskIds.Count == 0) return;
-        if (arg.Action == "status" && Guid.TryParse(arg.Value, out var bulkOptId) && OptionOf(bulkOptId) is { } bulkOpt)
-        {
-            if (bulkOpt.Stage is "doing" or "review" or "done")
-            {
-                var firstSel = AllCurrentTasks.FirstOrDefault(t => selectedTaskIds.Contains(t.Id));
-                if (firstSel is null) return;
-                bulkEvidenceStatus = arg.Value;
-                evidenceTargetStatus = bulkOpt.Stage;
-                evidenceTask = firstSel with { Id = Guid.Empty, Title = $"{selectedTaskIds.Count} selected {(selectedTaskIds.Count == 1 ? "task" : "tasks")}", Description = null };
-                showEvidenceModal = true;
-                return;
-            }
-            await RunBulk(arg.Action, arg.Value, null);
-            return;
-        }
-        if (arg.Action == "status" && arg.Value is "doing" or "review" or "done")
-        {
-            // One shared evidence for every selected task; the modal only needs a task to title itself.
-            var first = AllCurrentTasks.FirstOrDefault(t => selectedTaskIds.Contains(t.Id));
-            if (first is null) return;
-            bulkEvidenceStatus = arg.Value;
-            evidenceTargetStatus = arg.Value;
-            evidenceTask = first with { Id = Guid.Empty, Title = $"{selectedTaskIds.Count} selected {(selectedTaskIds.Count == 1 ? "task" : "tasks")}", Description = null };
-            showEvidenceModal = true;
-            return;
-        }
-        if (arg.Action == "delete"
-            && !await Confirm.AskAsync("Delete selected tasks?", $"{selectedTaskIds.Count} {(selectedTaskIds.Count == 1 ? "task" : "tasks")} and their subtasks will be deleted. You can undo this for 8 seconds.", "Delete"))
-            return;
-        await RunBulk(arg.Action, arg.Value, null);
-    }
-
-    private async Task RunBulk(string action, string? value, string? evidence)
-    {
-        if (!CanWriteTasks) return;
-        if (bulkBusy || selectedProjectId == Guid.Empty || selectedTaskIds.Count == 0) return;
-        bulkBusy = true;
-        var projectId = selectedProjectId;
-        try
-        {
-            var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/{projectId}/tasks/bulk",
-                new BulkTaskRequest(selectedTaskIds.ToList(), action, value, evidence));
-            BulkTaskResultDto? result = null;
-            try { result = await res.Content.ReadFromJsonAsync<BulkTaskResultDto>(); } catch { }
-            if (!res.IsSuccessStatusCode || result is null || !result.Success)
-            {
-                Toasts.Show(result?.Error switch
-                {
-                    "forbidden" => "You don't have access to do this.",
-                    "invalid_tasks" => "Some tasks no longer exist. Reload and try again.",
-                    _ => "Couldn't run the bulk action.",
-                }, ToastKind.Error);
-                return;
-            }
-            if (action == "delete") await LeaveTasks(selectedTaskIds.ToList());
-            selectedTaskIds = new HashSet<Guid>();
-            await ReloadCurrentView();
-            RefreshEditingTask();
-            if (action == "delete" && result.BatchId is { } batchId)
-                Toasts.ShowUndo($"{result.Updated} {(result.Updated == 1 ? "task" : "tasks")} deleted.", () => RestoreTasks(projectId, batchId), "Undo", 8000);
-            else
-                Toasts.Show($"{result.Updated} {(result.Updated == 1 ? "task" : "tasks")} updated.", ToastKind.Success);
-            var blocked = result.Skipped.Count(x => x.Reason == "unmet_dependencies");
-            var tooLong = result.Skipped.Count(x => x.Reason == "description_too_long");
-            var parentFirst = result.Skipped.Count(x => x.Reason == "move_parent_instead");
-            if (blocked > 0) Toasts.Show($"{blocked} {(blocked == 1 ? "task" : "tasks")} skipped: waiting on other tasks.", ToastKind.Warning);
-            if (tooLong > 0) Toasts.Show($"{tooLong} {(tooLong == 1 ? "task" : "tasks")} skipped: description too long for evidence.", ToastKind.Warning);
-            if (parentFirst > 0) Toasts.Show($"{parentFirst} {(parentFirst == 1 ? "subtask" : "subtasks")} skipped: move the parent task instead.", ToastKind.Warning);
-        }
-        finally
-        {
-            bulkBusy = false;
-            StateHasChanged();
-            await JS.InvokeVoidAsync("ipop.icons");
-        }
     }
 
     // ---- Fase 2c: saved views ----

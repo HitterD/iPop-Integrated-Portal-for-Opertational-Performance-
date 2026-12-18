@@ -575,48 +575,7 @@
     },
   });
 
-  // ---- Table field-column resize: pointer capture on the handle, widths live in a CSS variable while dragging,
-  // C# only hears the final width (one call per drop), so moving the mouse never renders the table. ----
-  const colSt = new WeakMap();
-  Object.assign(window.ipopPv2, {
-    colResize(root, dotNet) {
-      if (!root) return;
-      const old = colSt.get(root); if (old) old.off();
-      let d = null;
-      const down = e => {
-        const h = e.target.closest && e.target.closest('.plist-col-resize[data-fid]');
-        if (!h || !root.contains(h) || e.button !== 0) return;
-        const head = h.closest('.pv2-field-heading');
-        d = { h, fid: h.dataset.fid, x0: e.clientX, w0: Math.round(head ? head.getBoundingClientRect().width : 140), w: null };
-        try { h.setPointerCapture(e.pointerId); } catch (_) { }
-        root.classList.add('is-resizing');
-        e.preventDefault();
-      };
-      const move = e => {
-        if (!d) return;
-        const w = Math.max(80, Math.min(480, Math.round(d.w0 + e.clientX - d.x0)));
-        if (w === d.w) return;
-        d.w = w;
-        root.style.setProperty('--pv2fw-' + d.fid, w + 'px');
-      };
-      const up = e => {
-        if (!d) return;
-        const x = d; d = null;
-        try { x.h.releasePointerCapture(e.pointerId); } catch (_) { }
-        root.classList.remove('is-resizing');
-        if (x.w == null || e.type === 'pointercancel') { root.style.removeProperty('--pv2fw-' + x.fid); return; }
-        // Keep the dragged width until .NET has rendered it inline, then drop the override.
-        dotNet.invokeMethodAsync('ColumnResized', x.fid, x.w)
-          .catch(() => { }).finally(() => root.style.removeProperty('--pv2fw-' + x.fid));
-      };
-      root.addEventListener('pointerdown', down);
-      root.addEventListener('pointermove', move);
-      root.addEventListener('pointerup', up);
-      root.addEventListener('pointercancel', up);
-      colSt.set(root, { off() { root.removeEventListener('pointerdown', down); root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); colSt.delete(root); } });
-    },
-    colResizeOff(root) { const s = root && colSt.get(root); if (s) s.off(); },
-  });
+  // Table column resize and move moved to js/projects-table-cols.js (theme B1).
 
   // ---- Stage 4 (web B): sliding knob for the page segmented controls (.pv2pg-seg) ----
   Object.assign(window.ipopPv2, {
