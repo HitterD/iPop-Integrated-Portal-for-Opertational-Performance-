@@ -13,7 +13,7 @@
        not by a hidden button. *@
     @if (ShowRunHead)
     {
-        <button type="button" class="msg-avatar avatar avatar-btn hover-lift" style="@AvatarPhotos.Style(Message.SenderNik)" @onclick="() => OnProfile.InvokeAsync(Message.SenderNik)">
+        <button type="button" class="msg-avatar avatar avatar-btn hover-lift" style="@AvatarPhotos.Style(Message.SenderId)" @onclick="() => OnProfile.InvokeAsync(Message.SenderId)">
             @Initials(Message.SenderName)
             <span class="avatar-ring"></span>
         </button>
@@ -167,7 +167,7 @@
 @code {
     [Parameter] public MessageDto Message { get; set; } = default!;
     [Parameter] public EventCallback<(Guid, Microsoft.AspNetCore.Components.Web.MouseEventArgs)> OnCtx { get; set; }
-    [Parameter] public EventCallback<string> OnProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnProfile { get; set; }
     [Parameter] public EventCallback<(Guid, string)> OnReact { get; set; }
     [Parameter] public EventCallback<Guid> OnThread { get; set; }
     [Parameter] public EventCallback<AttachmentDto> OnAttachmentOpen { get; set; }
@@ -198,11 +198,11 @@
     /// filters it), so a normal user sees the Department alone; nothing at all when both are empty. Not on a big emoji/sticker (no bubble).
     private RenderFragment SenderHead => __builder =>
     {
-        var member = ChatMemberIndex.Find(RoomCtx, Message.SenderNik);
+        var member = ChatMemberIndex.Find(RoomCtx, Message.SenderId);
         var role = member?.Role;
         var title = NameOutsideBubble ? null : ChatJobLine.Of(member);
         <div class="b-head@(NameOutsideBubble ? " out" : "")">
-            <span class="b-name nm-@AvatarPalette.NameIndex(Message.SenderNik)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
+            <span class="b-name nm-@AvatarPalette.NameIndex(SenderKey)">@IPop.Application.PersonName.Display(Message.SenderName)</span>
             @if (role is "owner")
             {
                 <span class="role-badge owner">Owner</span>
@@ -272,17 +272,27 @@
     [Parameter] public bool IsPinned { get; set; }
 
     /// Orange v6 ring on received messages that mention the viewer (directly or via @all).
-    private bool MentionsMe =>
-        !isSent && !Message.IsDeleted && Auth.Me?.Nik is { Length: > 0 } me
-        && (Message.MentionsAll || (Message.MentionedNiks?.Contains(me) ?? false));
+    private bool MentionsMe => !isSent && !Message.IsDeleted && ChatIdentity.MentionsMe(Message, Auth.Me);
+
+    /// The palette/name-colour key of the sender (their user id), built once per sender instead of once per render.
+    private Guid _senderKeyFor;
+    private string _senderKey = "";
+    private string SenderKey
+    {
+        get
+        {
+            if (_senderKeyFor != Message.SenderId) { _senderKeyFor = Message.SenderId; _senderKey = AvatarPhotos.Key(Message.SenderId); }
+            return _senderKey;
+        }
+    }
 
     private IReadOnlyList<AttachmentDto> Attachments => Message.Attachments ?? Array.Empty<AttachmentDto>();
     private IReadOnlyList<ReactionGroupDto> Reactions => Message.Reactions ?? Array.Empty<ReactionGroupDto>();
-    private bool isSent => Message.SenderNik == Auth.Me?.Nik;
+    private bool isSent => ChatIdentity.IsOwn(Message, Auth.Me);
 
     private bool IsForwarded =>
         Message.ForwardedFromSenderName is not null ||
-        Message.Content?.StartsWith("[forwarded]") == true;
+        Message.Content?.StartsWith("[forwarded]", StringComparison.Ordinal) == true;
 
     private string FullMessageClass
     {
@@ -365,7 +375,7 @@
             // A sent @all past the cap (or switched off) went out as plain text: show it plain, not as a chip.
             var plainAll = !Message.MentionsAll && !isPending && Message.Type is "text" or null;
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
-            var text = Message.Content.StartsWith("[forwarded]") ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
+            var text = Message.Content.StartsWith("[forwarded]", StringComparison.Ordinal) ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
             var dir = CachedDir(room);
             var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room), Auth.Me?.UserId);
             if (plainAll) html = html.Replace(MentionAllChip, "<span class=\"mention plain\">@all</span>", StringComparison.Ordinal);
@@ -383,7 +393,7 @@
         {
             if (Message.IsDeleted || Message.LinkPreviewOff || Message.Type is "system" or "sticker" or "event" or "emergency"
                 || string.IsNullOrWhiteSpace(Message.Content) || IsAttachmentPlaceholder(Message)
-                || Message.Content.StartsWith("[note]") || IsPollMessage(Message)) return null;
+                || Message.Content.StartsWith("[note]", StringComparison.Ordinal) || IsPollMessage(Message)) return null;
             if (!ReferenceEquals(_previewFor, Message.Content))
                 (_previewFor, _previewUrl) = (Message.Content, MentionRenderer.FirstWebLink(Message.Content));
             return _previewUrl;
@@ -459,7 +469,7 @@
 
     protected override bool ShouldRender()
     {
-        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(Message.SenderNik), ContinuesPrev);
+        var now = (Message, IsPinned, IsGroup, Bare, isPending, isFailed, _hasLoadedPreview, RoomCtx, AvatarPhotos.Style(SenderKey), ContinuesPrev);
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;
         return true;
@@ -480,7 +490,7 @@
 
     private static IPop.Application.Notes.NoteCardDto? NoteCard(MessageDto m)
     {
-        if (string.IsNullOrEmpty(m.Content) || !m.Content.StartsWith("[note]")) return null;
+        if (string.IsNullOrEmpty(m.Content) || !m.Content.StartsWith("[note]", StringComparison.Ordinal)) return null;
         try { return System.Text.Json.JsonSerializer.Deserialize<IPop.Application.Notes.NoteCardDto>(m.Content[6..], new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)); }
         catch (System.Text.Json.JsonException) { return null; }
     }
@@ -489,8 +499,8 @@
         "indigo" => "#5856D6", "purple" => "#AF52DE", "pink" => "#FF2D55", "red" => "#FF3B30", "orange" => "#FF9500",
         "yellow" => "#FFCC00", "green" => "#34C759", "teal" => "#30B0C7", "gray" => "#8E8E93", _ => "#0A84FF",
     };
-    private static bool IsPollMessage(MessageDto m) => !string.IsNullOrEmpty(m.Content) && m.Content.StartsWith("[poll]");
-    private static string ExtractPollJson(string? content) => string.IsNullOrEmpty(content) ? "" : content.StartsWith("[poll]") ? content.Substring(6) : "";
+    private static bool IsPollMessage(MessageDto m) => IPop.Application.Chat.PollVotes.IsPoll(m.Content);   // the server's definition: ordinal, so a ZWSP-prefixed "[poll]" is text on both sides
+    private static string ExtractPollJson(string? content) => IPop.Application.Chat.PollVotes.IsPoll(content) ? content![IPop.Application.Chat.PollVotes.Prefix.Length..] : "";
 
     /// Room members' full names, so legacy plain-text "@Full Name" highlights as one unit.
     /// Only needed when the message actually has a loose '@' that is not a token.

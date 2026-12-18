@@ -60,9 +60,9 @@ public partial class Chat
             .FirstOrDefault(r => r.Id == roomId)?.UnreadCount ?? 0;
         if (unread <= 0) return;
 
-        var me = GetCurrentUserNik();
+        var me = GetCurrentUserId();
         var candidates = ChatSvc.ActiveMessages
-            .Where(m => m.SenderNik != me && m.Type != "system")
+            .Where(m => !ChatIdentity.IsOwn(m, me) && m.Type != "system")
             .ToList();
         if (candidates.Count == 0) return;
 
@@ -138,13 +138,13 @@ public partial class Chat
     private async Task EnsureDmPersonLoadedAsync()
     {
         if (ChatSvc.ActiveRoom?.Type != "dm") { dmPerson = null; return; }
-        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-        if (dmMember is null || string.IsNullOrWhiteSpace(dmMember.Nik)) { dmPerson = null; return; }
-        if (dmPerson?.Nik == dmMember.Nik) return;
+        var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+        if (dmMember is null || dmMember.UserId == Guid.Empty) { dmPerson = null; return; }
+        if (dmPerson?.UserId == dmMember.UserId) return;
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(dmMember.Nik)}");
-            if (d is not null) dmPerson = MapEmployee(IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, dmMember.Nik));
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{dmMember.UserId:D}");
+            if (d is not null) dmPerson = MapEmployee(d, dmMember.UserId);
         }
         catch { dmPerson = null; }
         StateHasChanged();
@@ -229,19 +229,19 @@ public partial class Chat
 
     /// "Message" on a contact card: already in that DM → just get back to typing;
     /// anyone else → open (or create) the DM with them.
-    private async Task MessagePerson(string? nik)
+    private async Task MessagePerson(Guid? userId)
     {
         var inThatDm = ChatSvc.ActiveRoom?.Type == "dm"
-            && (string.IsNullOrWhiteSpace(nik)
-                || ChatSvc.ActiveRoom.Members.Any(m => m.Nik != GetCurrentUserNik() && string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase)));
+            && (userId is null
+                || ChatSvc.ActiveRoom.Members.Any(m => m.UserId != GetCurrentUserId() && m.UserId == userId));
         CloseDetail();
-        if (inThatDm || string.IsNullOrWhiteSpace(nik))
+        if (inThatDm || userId is not { } id)
         {
             try { await composerRef.FocusAsync(); } catch { }
             return;
         }
-        if (string.Equals(nik, GetCurrentUserNik(), StringComparison.OrdinalIgnoreCase)) return;
-        await OpenDmByNik(nik);
+        if (id == GetCurrentUserId()) return;
+        await OpenDmWith(id.ToString("D"));
     }
 
     /// The DM partner as a contact card: the directory record once loaded (live presence
@@ -250,10 +250,10 @@ public partial class Chat
     {
         if (other is null) return dmPerson;
         var status = string.IsNullOrWhiteSpace(other.PresenceStatus) ? "off" : other.PresenceStatus;
-        if (dmPerson is not null && string.Equals(dmPerson.Nik, other.Nik, StringComparison.OrdinalIgnoreCase))
+        if (dmPerson is not null && dmPerson.UserId == other.UserId)
             return dmPerson.Status == status ? dmPerson : dmPerson with { Status = status };
-        return new IPop.Web.Models.Employee(other.Name, "—", other.Nik, "—", "—", "—", null, "—", null, "—", "",
-            status, IPop.Web.Models.AvatarPalette.For(other.Nik));
+        return new IPop.Web.Models.Employee(other.Name, "—", other.Nik ?? "", "—", "—", "—", null, "—", null, "—", "",
+            status, IPop.Web.Models.AvatarPalette.For(other.UserId.ToString("D")), UserId: other.UserId);
     }
 
     /// A pin from another conversation in the unified Pinned panel: switch room, then jump.
@@ -277,10 +277,10 @@ public partial class Chat
     }
 
     /// Same compose URL everywhere a contact's Mail button appears.
-    private void MailPerson(string? nik)
+    private void MailPerson(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik)) return;
-        Nav.NavigateTo(PLinks.Mail(nik));
+        if (userId is not { } id || id == Guid.Empty) return;
+        Nav.NavigateTo(PLinks.Mail(id));
     }
 
     private void OpenPinnedSection()
@@ -462,7 +462,7 @@ public partial class Chat
     // ---- Emergency Broadcast State (Task 18.1) ----
     private bool emergencyConfirmOpen;
     private string emergencyContent = "";
-    private bool IsGroupAdmin => ChatSvc.ActiveRoom?.Type == "group" && ChatSvc.ActiveRoom.Members.Any(m => m.Nik == GetCurrentUserNik() && m.Role is "owner" or "admin");
+    private bool IsGroupAdmin => ChatSvc.ActiveRoom?.Type == "group" && ChatSvc.ActiveRoom.Members.Any(m => m.UserId == GetCurrentUserId() && m.Role is "owner" or "admin");
 
     /// Backend pin rule: any member may pin, in DMs and groups.
     private bool CanPinInActiveRoom => ChatSvc.ActiveRoom is not null;
@@ -473,7 +473,7 @@ public partial class Chat
         var room = ChatSvc.ActiveRoom;
         if (room is null) return false;
         if (room.Type != "group" || IsGroupAdmin) return true;
-        var me = room.Members.FirstOrDefault(m => m.Nik == GetCurrentUserNik());
+        var me = room.Members.FirstOrDefault(m => m.UserId == GetCurrentUserId());
         return me is not null && pin.PinnedByUserId == me.UserId;
     }
 
@@ -699,9 +699,10 @@ public partial class Chat
             StartNewDm();
         else
         {
-            var nik = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
-            if (!string.IsNullOrWhiteSpace(nik))
-                await OpenDmByNik(nik);
+            // A token or id first; a NIK in an old link or bookmark still resolves (the server decides who may look one up).
+            var key = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
+            if (!string.IsNullOrWhiteSpace(key))
+                await OpenDmWith(key);
         }
     }
 
@@ -711,9 +712,9 @@ public partial class Chat
     {
         var targetRoom = RoomId; // route param value already updated by Blazor before this fires
         if (targetRoom is not null) return;
-        var nik = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
-        if (!string.IsNullOrWhiteSpace(nik))
-            _ = OpenDmByNik(nik);
+        var key = PLinks.Nik(QueryValue("p") ?? QueryValue("nik"));
+        if (!string.IsNullOrWhiteSpace(key))
+            _ = OpenDmWith(key);
     }
 
     /// The room this page has already requested. Compared against instead of
@@ -1127,8 +1128,8 @@ public partial class Chat
         var notes = fromMessage is { Length: > 120 } ? fromMessage : null;
         if (room.Type == "dm")
         {
-            var other = room.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
-            return CalLinks.NewMeeting(title, other is null ? null : [other.Nik], notes: notes, from: $"From chat with {other?.Name ?? "this person"}");
+            var other = room.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
+            return CalLinks.NewMeeting(title, other is null ? null : [other.UserId.ToString("D")], notes: notes, from: $"From chat with {other?.Name ?? "this person"}");
         }
         return CalLinks.NewMeeting(title, roomId: room.Id, notes: notes, from: $"From chat {room.Name ?? "group"}");
     }

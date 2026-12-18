@@ -119,7 +119,7 @@ public partial class Chat
     private bool CanEditMsg(Guid msgId)
     {
         var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        return m is not null && m.SenderNik == GetCurrentUserNik() && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
+        return m is not null && ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
     }
 
     // ---- Forward (Task 13.4) ----
@@ -330,7 +330,7 @@ public partial class Chat
     {
         if (ChatSvc.ActiveRoomId is null || ChatSvc.ActiveRoom is null) return;
         var role = ChatSvc.ActiveRoom.CurrentUserRole;
-        var others = ChatSvc.ActiveRoom.Members.Where(m => m.Nik != GetCurrentUserNik()).ToList();
+        var others = ChatSvc.ActiveRoom.Members.Where(m => m.UserId != GetCurrentUserId()).ToList();
         if (role == "owner" && others.Count > 0)
         {
             var next = others.OrderBy(m => m.Role == "admin" ? 0 : 1).First();
@@ -525,7 +525,7 @@ public partial class Chat
 
     private async Task ToggleBlockDmUser()
     {
-        var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik());
+        var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
         if (other is null) return;
         var method = dmUserBlocked ? HttpMethod.Delete : HttpMethod.Post;
         if (!dmUserBlocked && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
@@ -691,14 +691,14 @@ public partial class Chat
         }
     }
 
-    private async Task StartCallWith(string? nik)
+    private async Task StartCallWith(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik))
+        if (userId is not { } id || id == Guid.Empty)
         {
-            Toasts.Show("Could not start call: Contact NIK is missing.", ToastKind.Error);
+            Toasts.Show("Could not start call: the contact is missing.", ToastKind.Error);
             return;
         }
-        var room = await CallStateSvc.CreateAsync(nik);
+        var room = await CallStateSvc.CreateAsync(id.ToString("D"));
         if (room is null)
         {
             var msg = !string.IsNullOrWhiteSpace(CallStateSvc.LastError)

@@ -12,7 +12,7 @@
         @foreach (var p in items)
         {
             <div class="nc-row static room-person" role="listitem" @key="p.Id">
-                <PersonAvatar Nik="@p.Nik" Photo="@PhotoUrl(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="36" Status="@(p.PresenceStatus is "on" or "leave" ? p.PresenceStatus : null)" Decorative="true" />
+                <PersonAvatar UserId="@p.Id" Photo="@PhotoUrl(p.PhotoId)" Color="@p.AvatarColor" Name="@p.Name" Size="36" Status="@(p.PresenceStatus is "on" or "leave" ? p.PresenceStatus : null)" Decorative="true" />
                 <div class="nc-info">
                     <div class="nc-name" title="@p.Name">@SearchHighlight.Mark(p.Name, Query)@if (p.Mark is { Length: > 0 }) { <span class="ppl-mark" title="@p.Mark">@p.Mark</span> }</div>
                     @if (PeopleSearch.Line(p.Department, p.Division) is { Length: > 0 } line) { <div class="nc-pos" title="@line">@line</div> }

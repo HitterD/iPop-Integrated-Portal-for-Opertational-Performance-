@@ -19,7 +19,7 @@
                 @foreach (var r in (Message.ReadPreview ?? visibleAvatars))
                 {
                     var reader = r;
-                    <PersonAvatar Nik="@NikOf(reader.UserId)" Name="@reader.UserName" Size="16" Class="seen-avatar avatar" Decorative="true" />
+                    <PersonAvatar UserId="@reader.UserId" Name="@reader.UserName" Size="16" Class="seen-avatar avatar" Decorative="true" />
                 }
             }
             <span class="seen-label">@SummaryLabel</span>
@@ -62,7 +62,7 @@
 
 @code {
     [Parameter] public MessageDto Message { get; set; } = default!;
-    [Parameter] public string? CurrentUserNik { get; set; }
+    [Parameter] public Guid? CurrentUserId { get; set; }
     [Parameter] public string? RoomType { get; set; }
     private bool listOpen;
     private bool loading;
@@ -83,14 +83,14 @@
 
     private bool shouldShow =>
         RoomType == "group"
-        && Message.SenderNik == CurrentUserNik
+        && ChatIdentity.IsOwn(Message, CurrentUserId)
         && Message.Type != "system"
         && readCount > 0;
 
     private RenderFragment Row(SeenByDto r, string? meta) => __builder =>
     {
         <div class="seen-row">
-            <PersonAvatar Nik="@NikOf(r.UserId)" Name="@r.UserName" Size="24" Class="avatar avatar-24" Decorative="true" />
+            <PersonAvatar UserId="@r.UserId" Name="@r.UserName" Size="24" Class="avatar avatar-24" Decorative="true" />
             <span class="seen-name" title="@r.UserName">@r.UserName</span>
             @if (meta is not null) { <span class="seen-time">@meta</span> }
         </div>
@@ -99,7 +99,7 @@
     protected override async Task OnParametersSetAsync()
     {
         ChatSvc.SeenUpdated -= OnSeenUpdate;
-        if (RoomType != "group" || Message.SenderNik != CurrentUserNik || Message.Type == "system") return;
+        if (RoomType != "group" || !ChatIdentity.IsOwn(Message, CurrentUserId) || Message.Type == "system") return;
         ChatSvc.SeenUpdated += OnSeenUpdate;
         if (Message.ReadCount is not null || loadedFor == Message.Id) return;
         loadedFor = Message.Id;
@@ -147,7 +147,6 @@
     }
 
     // SeenByDto carries no NIK; the active room's member list maps the user id to one.
-    private string? NikOf(Guid userId) => ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.UserId == userId)?.Nik;
 
     public void Dispose() => ChatSvc.SeenUpdated -= OnSeenUpdate;
 }

@@ -388,7 +388,7 @@ public sealed partial class ChatService
         var now = DateTime.UtcNow;
         // Konten bersih: lepas prefix legacy "[forwarded]" — metadata terusan kini
         // hidup di kolom ForwardedFrom*, tidak lagi di dalam teks pesan.
-        var cleanContent = original.Content?.StartsWith("[forwarded]") == true
+        var cleanContent = original.Content?.StartsWith("[forwarded]", StringComparison.Ordinal) == true
             ? original.Content["[forwarded]".Length..].TrimStart()
             : original.Content;
         // A poll is forwarded only as an exact copy of a real, well-formed poll. A message that merely LOOKS like one after the legacy

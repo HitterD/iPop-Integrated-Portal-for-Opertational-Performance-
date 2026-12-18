@@ -48,16 +48,16 @@ public class ChatLeaveFixtureTests
         foreach (var (tag, backOn) in new[] { ("date", "2026-12-21"), ("nodate", (string?)null) })
         {
             var room = Dm(Rina("leave", backOn));
-            Case($"header-pill-{tag}", ctx.Render<DmLeave>(p => p.Add(c => c.Room, room).Add(c => c.CurrentUserNik, "U0")).Markup);
-            Case($"strip-{tag}", ctx.Render<DmLeave>(p => p.Add(c => c.Room, room).Add(c => c.CurrentUserNik, "U0").Add(c => c.Strip, true)).Markup);
+            Case($"header-pill-{tag}", ctx.Render<DmLeave>(p => p.Add(c => c.Room, room).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8]))).Markup);
+            Case($"strip-{tag}", ctx.Render<DmLeave>(p => p.Add(c => c.Room, room).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8])).Add(c => c.Strip, true)).Markup);
             Case($"status-line-{tag}", ctx.Render<DmStatusLine>(p => p.Add(c => c.Status, "leave").Add(c => c.Presence, LeaveLabel.Text(backOn)).Add(c => c.JobLine, "Finance")).Markup);
-            Case($"member-{tag}", ctx.Render<MemberRow>(p => p.Add(c => c.Member, Rina("leave", backOn)).Add(c => c.CurrentUserNik, "U0").Add(c => c.CurrentUserRole, "member")).Markup);
+            Case($"member-{tag}", ctx.Render<MemberRow>(p => p.Add(c => c.Member, Rina("leave", backOn)).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8])).Add(c => c.CurrentUserRole, "member")).Markup);
             Case($"pill-full-{tag}", ctx.Render<LeavePill>(p => p.Add(c => c.Status, "leave").Add(c => c.BackOn, backOn)).Markup);
         }
         var online = Dm(Rina("on", null));
-        Case("header-pill-none", ctx.Render<DmLeave>(p => p.Add(c => c.Room, online).Add(c => c.CurrentUserNik, "U0")).Markup);
-        Case("strip-none", ctx.Render<DmLeave>(p => p.Add(c => c.Room, online).Add(c => c.CurrentUserNik, "U0").Add(c => c.Strip, true)).Markup);
-        Case("member-on", ctx.Render<MemberRow>(p => p.Add(c => c.Member, Rina("on", null)).Add(c => c.CurrentUserNik, "U0").Add(c => c.CurrentUserRole, "member")).Markup);
+        Case("header-pill-none", ctx.Render<DmLeave>(p => p.Add(c => c.Room, online).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8]))).Markup);
+        Case("strip-none", ctx.Render<DmLeave>(p => p.Add(c => c.Room, online).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8])).Add(c => c.Strip, true)).Markup);
+        Case("member-on", ctx.Render<MemberRow>(p => p.Add(c => c.Member, Rina("on", null)).Add(c => c.CurrentUserId, new Guid(100, 0, 0, new byte[8])).Add(c => c.CurrentUserRole, "member")).Markup);
         return Normalize(html.ToString());
     }
 

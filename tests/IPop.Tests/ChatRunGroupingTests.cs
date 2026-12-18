@@ -69,6 +69,6 @@ public class ChatRunGroupingTests
     }
 
     private static MessageDto Msg(string nik, DateTime at, string type = "text") => new(
-        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), nik, nik, type, "hi",
+        Guid.NewGuid(), Guid.NewGuid(), ChatTestIds.Of(nik), nik, nik, type, "hi",
         at, null, false, null, null, null, null, 0, null, [], [], [], false, Guid.NewGuid());
 }

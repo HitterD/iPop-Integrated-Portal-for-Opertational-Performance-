@@ -596,9 +596,9 @@
   color: var(--accent-ink); background: rgba(var(--accent-rgb, 46, 158, 91), 0.14);
   opacity: 1;
 }
-.chat-area .msg .bubble .mention[data-nik] { cursor: pointer; transition: background 0.12s ease; }
-.chat-area .msg .bubble .mention[data-nik]:hover { background: rgba(var(--accent-rgb, 46, 158, 91), 0.24); text-decoration: underline; text-underline-offset: 2px; }
-.chat-area .msg .bubble .mention[data-nik]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chat-area .msg .bubble .mention[data-userid] { cursor: pointer; transition: background 0.12s ease; }
+.chat-area .msg .bubble .mention[data-userid]:hover { background: rgba(var(--accent-rgb, 46, 158, 91), 0.24); text-decoration: underline; text-underline-offset: 2px; }
+.chat-area .msg .bubble .mention[data-userid]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chat-area .msg .bubble .mention.legacy { opacity: 1; }
 .chat-area .msg .bubble .mention.inactive { opacity: 0.6; cursor: default; text-decoration: line-through; text-decoration-thickness: 1px; }
 /* A mention of the viewer (direct or @all) — stronger, orange like the bubble ring. */
@@ -607,7 +607,7 @@
 /* Own (accent-filled) bubbles: white pill so the token stays readable. */
 .chat-area .msg.sent .bubble .mention,
 .chat-area .msg.sent .bubble .mention.me { color: #fff; background: rgba(255, 255, 255, 0.22); box-shadow: none; }
-.chat-area .msg.sent .bubble .mention[data-nik]:hover { background: rgba(255, 255, 255, 0.32); }
+.chat-area .msg.sent .bubble .mention[data-userid]:hover { background: rgba(255, 255, 255, 0.32); }
 [data-theme="dark"] .chat-area .msg.recv .bubble .mention { color: var(--accent-ink); background: rgba(48, 209, 88, 0.18); }
 [data-theme="dark"] .chat-area .msg.recv .bubble .mention.me,
 [data-theme="dark"] .chat-area .msg .bubble.mention-me .mention.mention-all-tag { color: #FFC266; background: rgba(255, 159, 10, 0.22); box-shadow: inset 0 0 0 1px rgba(255, 159, 10, 0.4); }

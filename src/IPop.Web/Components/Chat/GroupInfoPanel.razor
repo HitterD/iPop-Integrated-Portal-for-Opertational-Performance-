@@ -25,7 +25,7 @@
             @foreach (var m in FilteredMembers)
             {
                 var member = m;
-                <MemberRow Member="member" CurrentUserNik="@(Auth.Me?.Nik ?? "")" CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")" OnRemove="ConfirmRemove" OnChangeRole="DoChangeRole" />
+                <MemberRow Member="member" CurrentUserId="@(Auth.Me?.UserId ?? Guid.Empty)" CurrentUserRole="@(ChatSvc.ActiveRoom?.CurrentUserRole ?? "")" OnRemove="ConfirmRemove" OnChangeRole="DoChangeRole" />
             }
             @if (!FilteredMembers.Any())
             {
@@ -43,7 +43,7 @@
                     {
                         var user = u;
                         <div class="group-add-row" @onclick="() => AddMember(user)">
-                            <PersonAvatar Nik="@user.Nik" Photo="@AvatarPhotos.ById(user.PhotoId)" Color="@user.AvatarColor" Name="@user.Name" Size="24" Class="avatar avatar-24" Decorative="true" />
+                            <PersonAvatar UserId="@user.Id" Photo="@AvatarPhotos.ById(user.PhotoId)" Color="@user.AvatarColor" Name="@user.Name" Size="24" Class="avatar avatar-24" Decorative="true" />
                             <span class="group-add-name">@user.Name</span>
                         </div>
                     }
@@ -103,7 +103,7 @@
             if ((list.Count) > 20 && !string.IsNullOrWhiteSpace(memberFilter))
             {
                 var q = memberFilter.Trim();
-                list = list.Where(m => m.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || m.Nik.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+                list = list.Where(m => m.Name.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
             }
             return ChatSorting.SortMembers(list);
         }
@@ -196,10 +196,10 @@
     private void ConfirmLeave()
     {
         var role = ChatSvc.ActiveRoom?.CurrentUserRole;
-        var others = ChatSvc.ActiveRoom?.Members.Where(m => m.Nik != Auth.Me?.Nik).ToList() ?? [];
+        var others = ChatSvc.ActiveRoom?.Members.Where(m => m.UserId != Auth.Me?.UserId).ToList() ?? [];
         if (role == "owner" && others.Count > 0)
         {
-            var sorted = others.OrderBy(m => ChatSvc.ActiveRoom!.Members.First(x => x.Nik == m.Nik).Role == "admin" ? 0 : 1).ToList();
+            var sorted = others.OrderBy(m => m.Role == "admin" ? 0 : 1).ToList();
             leaveMessage = $"You are the owner. Ownership will transfer to {sorted[0].Name}. Leave {ChatSvc.ActiveRoom?.Name}?";
         }
         else if (role == "owner" && others.Count == 0) leaveMessage = $"You are the last member. The group will be archived. Leave {ChatSvc.ActiveRoom?.Name}?";

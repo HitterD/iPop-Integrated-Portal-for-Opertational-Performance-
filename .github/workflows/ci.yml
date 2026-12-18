@@ -211,9 +211,15 @@ jobs:
       - name: Chat opened by a direct link shows profile photos on the first bubble of a run (photo map landing late, API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/chat-coldlink-avatar.browser.cjs
+      - name: Chat by user id as an ordinary user (NIKs blanked) and an admin (REST and SignalR are the real ones over a seeded SQLite)
+        run: |
+          dotnet build tests/IPop.ChatApiHost/IPop.ChatApiHost.csproj -c Release -o "$RUNNER_TEMP/chatapi"
+          cd "$RUNNER_TEMP/chatapi" && nohup dotnet IPop.ChatApiHost.dll http://127.0.0.1:5295 > "$RUNNER_TEMP/chatapi.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5295/__test/seed && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-userid.browser.cjs
       - name: Web host log
         if: failure()
-        run: tail -n 80 "$RUNNER_TEMP/webhost.log" || true
+        run: tail -n 80 "$RUNNER_TEMP/webhost.log" "$RUNNER_TEMP/chatapi.log" || true
 
   draw-editor:
     name: Drawing bundle tests (whiteboard canvas + old Excalidraw)

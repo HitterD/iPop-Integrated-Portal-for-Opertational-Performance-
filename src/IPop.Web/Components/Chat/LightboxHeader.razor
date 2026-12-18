@@ -7,7 +7,7 @@
     @if (MediaContext is { } ctx)
     {
         <div class="lb-sender">
-            <div class="lb-av" style="@AvatarPhotos.Style(ctx.SenderNik)">@AvatarPhotos.Initials(ctx.SenderName)</div>
+            <div class="lb-av" style="@AvatarPhotos.Style(ctx.SenderId)">@AvatarPhotos.Initials(ctx.SenderName)</div>
             <div class="lb-meta">
                 <div class="lb-name">@PersonName.Display(ctx.SenderName)</div>
                 <div class="lb-time">@FormatWhen(ctx.MessageCreatedAt)@(TotalCount > 1 ? $" · {Index + 1} dari {TotalCount}" : "")</div>

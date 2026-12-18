@@ -1907,16 +1907,17 @@ window.ipop = {
         return;
       }
       // @person mention → open their profile.
-      const u = e.target.closest('.mention[data-nik]');
+      // data-userid is the key (item 237); data-nik only exists on spans an older build rendered.
+      const u = e.target.closest('.mention[data-userid], .mention[data-nik]');
       if (u) {
-        const nik = u.getAttribute('data-nik');
-        if (nik) { e.preventDefault(); e.stopPropagation(); dotNet.invokeMethodAsync('OnMentionUserClick', nik); }
+        const key = u.getAttribute('data-userid') || u.getAttribute('data-nik');
+        if (key) { e.preventDefault(); e.stopPropagation(); dotNet.invokeMethodAsync('OnMentionUserClick', key); }
       }
     };
     // Keyboard: Enter/Space on a focused @person mention behaves like a click.
     const k = (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      const u = e.target.closest && e.target.closest('.mention[data-nik]');
+      const u = e.target.closest && e.target.closest('.mention[data-userid], .mention[data-nik]');
       if (u) { e.preventDefault(); u.click(); }
     };
     container.addEventListener('click', h);

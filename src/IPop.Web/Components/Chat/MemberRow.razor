@@ -3,7 +3,7 @@
 @using IPop.Web.Services
 
 <div class="grp-member member-row-clickable" @onclick="HandleClick" @onclick:stopPropagation>
-    <PersonAvatar Nik="@Member.Nik" Name="@Member.Name" Size="32" Class="avatar member-row-avatar" Decorative="true" />
+    <PersonAvatar UserId="@Member.UserId" Name="@Member.Name" Size="32" Class="avatar member-row-avatar" Decorative="true" />
     <div class="member-row-copy">
         <div class="name">@Member.Name</div>
         @* Second line: presence, then "Position · Department" (c-job-title mockup; Position only reaches an Admin viewer). One line, ellipsis. *@
@@ -51,7 +51,7 @@
 @code {
     [Parameter] public MemberDto Member { get; set; } = default!;
     [Parameter] public string CurrentUserRole { get; set; } = "member";
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public EventCallback<MemberDto> OnRemove { get; set; }
     [Parameter] public EventCallback<(MemberDto, ChatMemberRole)> OnChangeRole { get; set; }
     [Parameter] public bool ShowActions { get; set; } = true;
@@ -65,17 +65,17 @@
     }
 
     private string? JobLine => ChatJobLine.Of(Member);
-    private bool IsSelf => Member.Nik == CurrentUserNik;
+    private bool IsSelf => Member.UserId == CurrentUserId;
     private bool IsOwner => Member.Role == "owner";
     private bool CanRemove => !IsSelf && !IsOwner && (CurrentUserRole == "owner" || (CurrentUserRole == "admin" && Member.Role == "member"));
     private bool CanChangeRole => !IsSelf && !IsOwner && CurrentUserRole == "owner";
 
-    [Parameter] public EventCallback<string> OnProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnProfile { get; set; }
 
     private async Task HandleClick()
     {
         if (OnProfile.HasDelegate)
-            await OnProfile.InvokeAsync(Member.Nik);
+            await OnProfile.InvokeAsync(Member.UserId);
     }
 
     private static string PresenceLabel(string? status, DateTime? lastSeen, string? backOn = null) => status switch

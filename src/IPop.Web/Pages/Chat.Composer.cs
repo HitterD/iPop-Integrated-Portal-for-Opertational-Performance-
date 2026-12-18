@@ -497,8 +497,8 @@ public partial class Chat
         if (!useTaskTrigger)
         {
             // Group rooms: the members; DMs: the other person. Never yourself.
-            var me = GetCurrentUserNik();
-            var members = (ChatSvc.ActiveRoom?.Members ?? []).Where(m => m.Nik != me).ToList();
+            var me = GetCurrentUserId();
+            var members = (ChatSvc.ActiveRoom?.Members ?? []).Where(m => m.UserId != me).ToList();
             mentionSuggestions = ComposerMentionModel.Filter(members, query, 10).ToList();
             // Members see @all greyed when an admin switched it off, so the rule is visible.
             mentionShowAll = MayMentionAll || MentionAllOff;
@@ -661,14 +661,14 @@ public partial class Chat
 
     // ---- Profile Drawer (avatar click) ----
 
-    private async Task OpenUserProfile(string? nik)
+    private async Task OpenUserProfile(Guid? userId)
     {
-        if (string.IsNullOrWhiteSpace(nik)) return;
+        if (userId is not { } id || id == Guid.Empty) return;
         // The DM partner's card IS the DM's info page — show that instead of a second copy.
         var dmOther = ChatSvc.ActiveRoom?.Type == "dm"
-            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.Nik != GetCurrentUserNik())
+            ? ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId())
             : null;
-        if (dmOther is not null && string.Equals(dmOther.Nik, nik, StringComparison.OrdinalIgnoreCase))
+        if (dmOther is not null && dmOther.UserId == id)
         {
             if (drawerOpen) NavigateDetail(DetailPanelView.Main);
             else OpenDetailView(DetailPanelView.Main);
@@ -682,9 +682,9 @@ public partial class Chat
         StateHasChanged();
         try
         {
-            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{Uri.EscapeDataString(nik)}");
+            var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{id:D}");
             // Ignore a late answer if the user already moved on.
-            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(IPop.Web.Services.DirectoryEmployeeKeys.WithKey(d, nik));
+            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d, id);
         }
         catch { profilePerson = null; }
         StateHasChanged();
@@ -696,8 +696,10 @@ public partial class Chat
         return Task.CompletedTask;
     }
 
-    private static IPop.Web.Models.Employee MapEmployee(IPop.Web.Services.DirectoryEmployeeDto d)
-        => new(d.Name, d.Position ?? "—", d.Nik, d.Extension ?? "—", d.Location ?? "—",
+    /// The contact card's person. The id is the key (the NIK is admin-only data and may be empty here).
+    private static IPop.Web.Models.Employee MapEmployee(IPop.Web.Services.DirectoryEmployeeDto d, Guid id)
+        => new(d.Name, d.Position ?? "—", d.Nik ?? "", d.Extension ?? "—", d.Location ?? "—",
                d.Department ?? "—", d.DepartmentCode, d.Site ?? "—", d.SiteCode,
-               d.Manager ?? "—", d.Email, d.Status, IPop.Web.Models.AvatarPalette.For(d.Nik), d.PhotoPath, d.ManagerNik);
+               d.Manager ?? "—", d.Email, d.Status, IPop.Web.Models.AvatarPalette.For(id.ToString("D")), d.PhotoPath, d.ManagerNik,
+               UserId: d.UserId ?? id);
 }

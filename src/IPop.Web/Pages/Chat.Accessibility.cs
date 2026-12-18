@@ -39,7 +39,7 @@ public partial class Chat
     /// Concise accessible name for a message row: sender, time, delivery problem. Never content
     /// (private; the bubble stays readable in browse mode). Empty for system rows.
     private string A11yRowLabel(MessageDto msg) =>
-        ChatA11yLabels.RowLabel(msg, msg.SenderNik == GetCurrentUserNik(),
+        ChatA11yLabels.RowLabel(msg, IPop.Web.Services.ChatIdentity.IsOwn(msg, GetCurrentUserId()),
             ChatSvc.IsPending(msg.Id), ChatSvc.IsFailed(msg.Id));
 
     // ---- Keyboard context menu ----
@@ -103,7 +103,7 @@ public partial class Chat
     private void AnnounceIncoming(MessageDto msg)
     {
         if (msg.RoomId != ChatSvc.ActiveRoomId) return;
-        var own = string.Equals(msg.SenderNik, GetCurrentUserNik(), StringComparison.OrdinalIgnoreCase);
+        var own = IPop.Web.Services.ChatIdentity.IsOwn(msg, GetCurrentUserId());
         a11yLive.Incoming(msg, own, quiet: ChatSvc.IsLoadingMessages || openingRoom);
     }
 

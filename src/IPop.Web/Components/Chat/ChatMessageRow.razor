@@ -77,7 +77,7 @@
 
         @if (IsSent && !IsPending && !IsFailed && !Message.IsDeleted && Message.Type != "system" && RoomType == "group")
         {
-            <SeenIndicator @key="Message.Id" Message="Message" CurrentUserNik="@CurrentUserNik" RoomType="@RoomType" />
+            <SeenIndicator @key="Message.Id" Message="Message" CurrentUserId="@CurrentUserId" RoomType="@RoomType" />
         }
 
         @if (IsFailed)
@@ -102,7 +102,7 @@
 
 @code {
     [Parameter, EditorRequired] public MessageDto Message { get; set; } = default!;
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public string RoomType { get; set; } = "dm";
     [Parameter] public bool IsGrouped { get; set; }
     [Parameter] public bool ContinuesNext { get; set; }
@@ -133,7 +133,7 @@
     [Parameter] public EventCallback<(Guid, string)> OnQuickReact { get; set; }
     [Parameter] public EventCallback<Guid> OnStartReply { get; set; }
     [Parameter] public EventCallback<Guid> OnPin { get; set; }
-    [Parameter] public EventCallback<string> OnOpenProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnOpenProfile { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenThread { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenForward { get; set; }
     [Parameter] public EventCallback<Guid> OnOpenReply { get; set; }
@@ -141,7 +141,7 @@
     [Parameter] public EventCallback<Guid> OnRetryFailed { get; set; }
     [Parameter] public EventCallback<Guid> OnRestoreFailed { get; set; }
 
-    private bool IsSent => Message.SenderNik == CurrentUserNik;
+    private bool IsSent => ChatIdentity.IsOwn(Message, CurrentUserId);
 
     private string RowCssClass
     {
@@ -166,7 +166,7 @@
         }
     }
 
-    private (MessageDto, string, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, int)? _drawn;
+    private (MessageDto, Guid, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, int)? _drawn;
 
     protected override bool ShouldRender()
     {
@@ -175,7 +175,7 @@
             _drawn = null;
             return true;
         }
-        var now = (Message, CurrentUserNik, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
+        var now = (Message, CurrentUserId, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
             IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive,
             IPop.Web.Models.AvatarPhotos.Version);   // a photo map that lands after the row was drawn (deep link) redraws the first bubble of a run
         if (_drawn is { } d && d.Equals(now)) return false;

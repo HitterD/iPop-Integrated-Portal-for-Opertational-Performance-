@@ -191,7 +191,7 @@
     {
         get
         {
-            var others = room?.Members.Count(m => m.Nik != Auth.Me?.Nik) ?? 0;
+            var others = room?.Members.Count(m => m.UserId != Auth.Me?.UserId) ?? 0;
             return room?.CurrentUserRole == "owner"
                 ? others > 0 ? "Ownership moves to the next admin (or longest member)." : "You are the last member — the group will be archived."
                 : "The conversation is removed from your list.";
@@ -340,7 +340,7 @@
 
     private async Task LeaveAsync()
     {
-        var others = room?.Members.Where(m => m.Nik != Auth.Me?.Nik).ToList() ?? [];
+        var others = room?.Members.Where(m => m.UserId != Auth.Me?.UserId).ToList() ?? [];
         var body = room?.CurrentUserRole == "owner" && others.Count > 0
             ? $"You are the owner. Ownership will transfer to {others.OrderBy(m => m.Role == "admin" ? 0 : 1).First().Name}."
             : room?.CurrentUserRole == "owner" ? "You are the last member. The group will be archived."

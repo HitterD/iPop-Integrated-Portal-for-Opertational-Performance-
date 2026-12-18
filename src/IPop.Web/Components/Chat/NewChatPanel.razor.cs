@@ -73,7 +73,7 @@ public partial class NewChatPanel
     protected override void OnInitialized()
     {
         step = GroupMode ? NewChatStep.Members : NewChatStep.Chat;
-        Auth.PresenceChanged += OnPresenceChanged;
+        Auth.PresenceChangedById += OnPresenceChanged;
         _ = LoadPeopleAsync();
     }
 
@@ -311,9 +311,9 @@ public partial class NewChatPanel
         return parts.Length > 0 ? string.Join(" · ", parts) : "";
     }
 
-    private void OnPresenceChanged(string nik, string status)
+    private void OnPresenceChanged(Guid userId, string status)
     {
-        var i = people.FindIndex(p => string.Equals(p.Nik, nik, StringComparison.OrdinalIgnoreCase));
+        var i = people.FindIndex(p => p.Id == userId);
         if (i < 0 || people[i].PresenceStatus == status) return;
         people[i] = people[i] with { PresenceStatus = status };
         _ = InvokeAsync(StateHasChanged);
@@ -322,7 +322,7 @@ public partial class NewChatPanel
     public void Dispose()
     {
         disposed = true;
-        Auth.PresenceChanged -= OnPresenceChanged;
+        Auth.PresenceChangedById -= OnPresenceChanged;
         searchCts?.Cancel();
         searchCts?.Dispose();
     }

@@ -45,8 +45,8 @@
             {
                 var mem = m;
                 <div class="m-chat-mem">
-                    <button type="button" class="ph-row" @onclick="() => OnProfile.InvokeAsync(mem.Nik)">
-                        <span class="ph-row-lead"><PersonAvatar Nik="@mem.Nik" Name="@mem.Name" Size="40" Status="@(mem.PresenceStatus is "on" or "leave" ? mem.PresenceStatus : null)" Decorative="true" /></span>
+                    <button type="button" class="ph-row" @onclick="() => OnProfile.InvokeAsync(mem.UserId)">
+                        <span class="ph-row-lead"><PersonAvatar UserId="@mem.UserId" Name="@mem.Name" Size="40" Status="@(mem.PresenceStatus is "on" or "leave" ? mem.PresenceStatus : null)" Decorative="true" /></span>
                         <span class="ph-row-main">
                             <span class="ph-row-title">@IPop.Application.PersonName.Display(mem.Name)</span>
                             <span class="ph-row-sub">@Presence(mem)@(IPop.Application.Chat.ChatJobLine.Of(mem) is { } job ? " · " + job : "")</span>
@@ -104,7 +104,7 @@
     [Parameter] public EventCallback OnAllMembers { get; set; }
     [Parameter] public EventCallback OnSettings { get; set; }
     [Parameter] public EventCallback OnLeave { get; set; }
-    [Parameter] public EventCallback<string> OnProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnProfile { get; set; }
 
     private bool IsGroup => Room.Type == "group";
 

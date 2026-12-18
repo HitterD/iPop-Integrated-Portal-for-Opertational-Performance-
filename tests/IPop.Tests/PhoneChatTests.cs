@@ -23,7 +23,7 @@ public class PhoneChatTests
     private static ChatRoomDto Group(params MemberDto[] members) =>
         new(Guid.NewGuid(), "group", "ICT Team", null, members.Length, 1, members, "member", []);
 
-    private static MemberDto M(string nik, string name, string role = "member", string? pres = "on") => new(Guid.NewGuid(), nik, name, role, pres);
+    private static MemberDto M(string nik, string name, string role = "member", string? pres = "on") => new(ChatTestIds.Of(nik), nik, name, role, pres);
 
     // ---------- CH3 long-press actions ----------
 
@@ -152,9 +152,9 @@ public class PhoneChatTests
     {
         using var ctx = Ctx();
         var room = Group(M("00061058", "Go Sonny Gozali", "owner", "busy"), M("00099991", "Jason Kristanto", "member", "on"));
-        string? profile = null;
+        Guid? profile = null;
         var cut = ctx.Render<ChatInfoPhone>(p => p.Add(x => x.Room, room).Add(x => x.Title, "ICT Team")
-            .Add(x => x.OnProfile, (string nik) => profile = nik));
+            .Add(x => x.OnProfile, (Guid? id) => profile = id));
 
         var rows = cut.FindAll(".m-chat-mem");
         Assert.Equal(2, rows.Count);
@@ -164,7 +164,7 @@ public class PhoneChatTests
         Assert.DoesNotContain("00061058", cut.Find(".m-chat-info").TextContent);
         Assert.DoesNotContain("00099991", rows[1].TextContent);
         rows[1].QuerySelector("button")!.Click();
-        Assert.Equal("00099991", profile);
+        Assert.Equal(ChatTestIds.Of("00099991"), profile);
     }
 
     [Fact]

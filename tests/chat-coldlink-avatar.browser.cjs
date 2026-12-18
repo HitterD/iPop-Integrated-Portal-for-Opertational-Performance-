@@ -16,7 +16,7 @@ const g = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 const ROOM = g(900), PHOTO_ID = g(777);
 const ME = { nik: '0001', name: 'Demo User', position: 'Engineer', department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ',
   manager: null, email: 'demo@example.test', extension: null, location: null, status: 'online', roles: ['Employee'] };
-// Rina has a profile photo, Dimas does not: the photo shows on Rina's first bubble, Dimas keeps his initials.
+// The photo map is keyed by user id (item 237; Rina is member g(2)). Rina has a profile photo, Dimas does not: the photo shows on Rina's first bubble, Dimas keeps his initials.
 const MEMBERS = [['0001', 'Demo User', 'member', 1], ['19-0001', 'Rina Kartika', 'member', 2], ['19-0002', 'Dimas Prasetyo', 'member', 3]]
   .map(([nik, name, role, n]) => ({ userId: g(n), nik, name, role, presenceStatus: 'off', lastSeenAt: null }));
 const at = (min) => new Date(Date.UTC(2026, 11, 17, 3, min)).toISOString();
@@ -49,7 +49,7 @@ async function newPage(browser, { photos }) {
     if (p === '/api/auth/refresh') return json({ accessToken: 'x.y.z', refreshToken: 'r', accessTokenExpiresAt: new Date(Date.now() + 3600e3).toISOString(), mustChangePassword: false });
     if (p === '/api/directory/me') return json(ME);
     if (p === '/api/me/permissions') return json(['hub.use']);
-    if (p === '/api/photos') { if (photos === 'after-bubbles') await held; await json({ '19-0001': PHOTO_ID }); return photosDone(); }
+    if (p === '/api/photos') { if (photos === 'after-bubbles') await held; await json({ [g(2)]: PHOTO_ID }); return photosDone(); }
     if (p.startsWith('/api/photos/')) return r.fulfill({ contentType: 'image/png', body: PNG });
     if (p === '/api/chat/rooms') return json({ items: [ROOM_ITEM], totalCount: 1, page: 1, pageSize: 50 });
     if (p === '/api/chat/rooms/archived' || p === '/api/chat/rooms/search') return json({ items: [], totalCount: 0, page: 1, pageSize: 50 });

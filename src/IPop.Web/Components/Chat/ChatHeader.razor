@@ -6,8 +6,8 @@
     </button>
     @if (Room.Type == "dm")
     {
-        var dmMember = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
-        <button type="button" class="avatar round avatar-btn hover-scale" style="background:@RoomColor" title="View profile" @onclick="() => OnOpenProfile.InvokeAsync(dmMember?.Nik)">
+        var dmMember = Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId);
+        <button type="button" class="avatar round avatar-btn hover-scale" style="background:@RoomColor" title="View profile" @onclick="() => OnOpenProfile.InvokeAsync(dmMember?.UserId)">
             @RoomInitials
             <span class="presence-indicator @(dmMember?.PresenceStatus ?? "off")"></span>
         </button>
@@ -29,7 +29,7 @@
             </div>
             @if (Room.Type == "dm")
             {
-                var dmMember = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
+                var dmMember = Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId);
                 if (dmMember is not null)
                 {
                     <span class="status-badge @(dmMember.PresenceStatus ?? "off")">
@@ -57,10 +57,10 @@
         </button>
         @if (Room.Type == "dm")
         {
-            var dmMember = Room.Members.FirstOrDefault(m => m.Nik != CurrentUserNik);
+            var dmMember = Room.Members.FirstOrDefault(m => m.UserId != CurrentUserId);
             if (dmMember is not null)
             {
-                <button type="button" title="Audio / Video call" @onclick="() => OnStartCall.InvokeAsync(dmMember.Nik)">
+                <button type="button" title="Audio / Video call" @onclick="() => OnStartCall.InvokeAsync(dmMember.UserId)">
                     <i data-lucide="phone"></i>
                 </button>
             }
@@ -85,7 +85,7 @@
 
 @code {
     [Parameter] public ChatRoomDto Room { get; set; } = default!;
-    [Parameter] public string CurrentUserNik { get; set; } = "";
+    [Parameter] public Guid CurrentUserId { get; set; }
     [Parameter] public string RoomName { get; set; } = "";
     [Parameter] public string RoomInitials { get; set; } = "";
     [Parameter] public string RoomColor { get; set; } = "";
@@ -98,9 +98,9 @@
     [Parameter] public string MuteTooltip { get; set; } = "Notifications muted";
 
     [Parameter] public EventCallback OnBackMobile { get; set; }
-    [Parameter] public EventCallback<string?> OnOpenProfile { get; set; }
+    [Parameter] public EventCallback<Guid?> OnOpenProfile { get; set; }
     [Parameter] public EventCallback OnToggleSearch { get; set; }
-    [Parameter] public EventCallback<string> OnStartCall { get; set; }
+    [Parameter] public EventCallback<Guid> OnStartCall { get; set; }
     [Parameter] public EventCallback OnOpenPinned { get; set; }
     [Parameter] public EventCallback OnOpenMedia { get; set; }
     [Parameter] public EventCallback OnOpenMembers { get; set; }

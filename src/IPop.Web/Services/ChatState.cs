@@ -179,7 +179,7 @@ public partial class ChatState : IAsyncDisposable
         _roomCacheOrder.Remove(roomId);
     }
     public int TotalUnread => DirectRooms.Sum(r => r.UnreadCount) + GroupRooms.Sum(r => r.UnreadCount);
-    public HashSet<string> TypingUsers { get; } = [];
+    public TypingSet TypingUsers { get; } = new();
 
     // ---- Events (subscribed by Blazor components) ----
 
@@ -249,7 +249,7 @@ public partial class ChatState : IAsyncDisposable
         // Subscribe to presence changes so room-list presence dots update in real-time
         if (!_presenceSubscribed)
         {
-            _auth.PresenceChanged += OnPresenceChanged;
+            _auth.PresenceChangedById += OnPresenceChanged;
             _auth.HubReconnected += OnAppHubReconnected;
             _presenceSubscribed = true;
         }
@@ -523,7 +523,7 @@ public partial class ChatState : IAsyncDisposable
             {
                 await _hub.InvokeAsync("JoinRoom", roomId);
                 var incomingToConfirm = ActiveMessages
-                    .Where(m => !string.Equals(m.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase))
+                    .Where(m => !ChatIdentity.IsOwn(m, _auth.Me))
                     .TakeLast(20);
                 foreach (var inc in incomingToConfirm)
                 {
@@ -771,14 +771,14 @@ public partial class ChatState : IAsyncDisposable
 
     /// The message whose read receipt covers the open room: the newest one from someone else,
     /// else the newest confirmed one. Optimistic bubbles (outbox temp ids) never qualify.
-    internal static MessageDto? LatestReadable(IReadOnlyList<MessageDto> messages, string? myNik, Func<Guid, bool> isPending)
+    internal static MessageDto? LatestReadable(IReadOnlyList<MessageDto> messages, Guid? myId, Func<Guid, bool> isPending)
     {
         MessageDto? latestAny = null;
         for (var i = messages.Count - 1; i >= 0; i--)
         {
             var m = messages[i];
             if (m.Id == Guid.Empty || isPending(m.Id)) continue;
-            if (!string.Equals(m.SenderNik, myNik, StringComparison.OrdinalIgnoreCase)) return m;
+            if (!ChatIdentity.IsOwn(m, myId)) return m;
             latestAny ??= m;
         }
         return latestAny;
@@ -789,7 +789,7 @@ public partial class ChatState : IAsyncDisposable
     public Task MarkActiveRoomReadAsync()
     {
         if (ActiveRoomId is null || PracticeSend is not null || !CanMarkRead) return Task.CompletedTask;
-        var latest = LatestReadable(ActiveMessages, _auth.Me?.Nik, _outbox.ContainsKey);
+        var latest = LatestReadable(ActiveMessages, _auth.Me?.UserId, _outbox.ContainsKey);
         return latest is null ? Task.CompletedTask : MarkReadAsync(latest.Id);
     }
 
@@ -828,7 +828,7 @@ public partial class ChatState : IAsyncDisposable
         if (!_receivedMessageIds.Add(message.Id)) return;
         _receivedMessageOrder.Enqueue(message.Id);
         if (_receivedMessageOrder.Count > 4096) _receivedMessageIds.Remove(_receivedMessageOrder.Dequeue());
-        var isOwn = string.Equals(message.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase);
+        var isOwn = ChatIdentity.IsOwn(message, _auth.Me);
         if (!isOwn && _hub?.State == HubConnectionState.Connected)
         {
             _ = _hub.InvokeAsync("DeliveryConfirm", message.Id);
@@ -853,8 +853,7 @@ public partial class ChatState : IAsyncDisposable
         }
         else
         {
-            var myNik = _auth.Me?.Nik;
-            if (myNik != null && (message.MentionsAll || message.MentionedNiks.Contains(myNik, StringComparer.OrdinalIgnoreCase)))
+            if (ChatIdentity.MentionsMe(message, _auth.Me))
             {
                 _mentionFlags[message.RoomId] = true;
                 // also flag room list DTO
@@ -929,9 +928,7 @@ public partial class ChatState : IAsyncDisposable
     private void RaiseIncoming(MessageDto message, bool isActiveRoom)
     {
         var room = DirectRooms.Concat(GroupRooms).FirstOrDefault(r => r.Id == message.RoomId);
-        var myNik = _auth.Me?.Nik;
-        var mentionsMe = myNik != null
-            && (message.MentionsAll || message.MentionedNiks.Contains(myNik, StringComparer.OrdinalIgnoreCase));
+        var mentionsMe = ChatIdentity.MentionsMe(message, _auth.Me);
         var isMuted = room is { IsMuted: true } && (room.MuteExpiresAt is null || room.MuteExpiresAt > DateTime.UtcNow);
         // ActiveRoomId survives navigating away from /chat, so the shell still checks the route.
         IncomingMessage?.Invoke(new IncomingChatMessage(message, room, isActiveRoom, mentionsMe, isMuted));
@@ -968,7 +965,7 @@ public partial class ChatState : IAsyncDisposable
             if (idx < 0) return false;
             var r = list[idx];
             var preview = RoomPreview.Build(r.Type, message.Type, message.Content, message.IsDeleted, message.SenderName,
-                string.Equals(message.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase),
+                ChatIdentity.IsOwn(message, _auth.Me),
                 attachmentMime: message.Attachments.FirstOrDefault()?.MimeType, attachmentCount: message.Attachments.Count);
             var updated = r with
             {
@@ -1008,7 +1005,7 @@ public partial class ChatState : IAsyncDisposable
             if (idx < 0 || list[idx].LastMessageAt is not { } at
                 || Math.Abs((at - message.CreatedAt).Ticks) >= TimeSpan.TicksPerMillisecond) return false;
             var preview = RoomPreview.Build(list[idx].Type, message.Type, message.Content, message.IsDeleted, message.SenderName,
-                string.Equals(message.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase),
+                ChatIdentity.IsOwn(message, _auth.Me),
                 attachmentMime: message.Attachments.FirstOrDefault()?.MimeType, attachmentCount: message.Attachments.Count);
             if (list[idx].LastMessage == preview) return false;
             list[idx] = list[idx] with { LastMessage = preview };
@@ -1041,7 +1038,7 @@ public partial class ChatState : IAsyncDisposable
         for (int i = 0; i < ActiveMessages.Count; i++)
         {
             var m = ActiveMessages[i];
-            if (string.Equals(m.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase))
+            if (ChatIdentity.IsOwn(m, _auth.Me))
             {
                 if (m.Id == messageId || (targetMsg != null && m.CreatedAt <= targetCreatedAt))
                 {
@@ -1074,7 +1071,7 @@ public partial class ChatState : IAsyncDisposable
         for (int i = 0; i < ActiveMessages.Count; i++)
         {
             var m = ActiveMessages[i];
-            if (string.Equals(m.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase))
+            if (ChatIdentity.IsOwn(m, _auth.Me))
             {
                 if (m.Id == update.MessageId || (targetMsg != null && m.CreatedAt <= targetCreatedAt))
                 {
@@ -1107,7 +1104,7 @@ public partial class ChatState : IAsyncDisposable
         if (!immediate) await Task.Delay(250); // coalesce bursts of seenUpdate (one per reader, per message)
         if (gen != _readCountsGen || ActiveRoom?.Id != roomId) return;
         var ids = ActiveMessages
-            .Where(m => string.Equals(m.SenderNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase)
+            .Where(m => ChatIdentity.IsOwn(m, _auth.Me)
                         && m.Type != "system" && !m.IsDeleted && !IsPending(m.Id) && !IsFailed(m.Id))
             .Select(m => m.Id).TakeLast(200).ToList();
         if (ids.Count == 0) return;
@@ -1204,27 +1201,28 @@ public partial class ChatState : IAsyncDisposable
         if (dto.RoomId != ActiveRoomId) return;
         // Defence-in-depth: never show our own "is typing" — the server excludes the caller,
         // but a second connection on the same account (or a backplane timing race) could echo back.
-        if (string.Equals(dto.UserNik, _auth.Me?.Nik, StringComparison.OrdinalIgnoreCase)) return;
-        if (_typingCts.TryGetValue(dto.DisplayName, out var old)) { old.Cancel(); old.Dispose(); _typingCts.Remove(dto.DisplayName); }
+        if (ChatIdentity.IsMe(dto, _auth.Me)) return;
+        // Keyed by the person (two colleagues can share a display name); a payload without the id twin falls back to the name.
+        var key = dto.UserId != Guid.Empty ? dto.UserId.ToString("D") : dto.DisplayName;
+        if (_typingCts.TryGetValue(key, out var old)) { old.Cancel(); old.Dispose(); _typingCts.Remove(key); }
 
         if (isTyping)
-            TypingUsers.Add(dto.DisplayName);
+            TypingUsers.Add(key, dto.DisplayName);
         else
-            TypingUsers.Remove(dto.DisplayName);
+            TypingUsers.Remove(key);
 
         TypingChanged?.Invoke();
         StateChanged?.Invoke();
 
         if (!isTyping) return;
         var cts = new CancellationTokenSource();
-        _typingCts[dto.DisplayName] = cts;
-        var name = dto.DisplayName;
+        _typingCts[key] = cts;
         var token = cts.Token;
         _ = Task.Delay(8000, token).ContinueWith(t =>
         {
             if (t.IsCanceled) return;
-            _typingCts.Remove(name);
-            if (TypingUsers.Remove(name))
+            _typingCts.Remove(key);
+            if (TypingUsers.Remove(key))
             {
                 TypingChanged?.Invoke();
                 StateChanged?.Invoke();
@@ -1232,38 +1230,38 @@ public partial class ChatState : IAsyncDisposable
         }, TaskScheduler.Default);
     }
 
-    private void OnPresenceChanged(string nik, string status)
+    private void OnPresenceChanged(Guid userId, string status)
     {
         // Patch the pushed status into the room lists (DM partner) and the open room's
         // members, so dots, header status and "N online" update without a reload.
-        DirectRooms = PatchRoomPresence(DirectRooms, nik, status);
-        GroupRooms = PatchRoomPresence(GroupRooms, nik, status);
-        ArchivedRooms = PatchRoomPresence(ArchivedRooms, nik, status);
-        if (ActiveRoom is not null) ActiveRoom = PatchMemberPresence(ActiveRoom, nik, status);
+        DirectRooms = PatchRoomPresence(DirectRooms, userId, status);
+        GroupRooms = PatchRoomPresence(GroupRooms, userId, status);
+        ArchivedRooms = PatchRoomPresence(ArchivedRooms, userId, status);
+        if (ActiveRoom is not null) ActiveRoom = PatchMemberPresence(ActiveRoom, userId, status);
         StateChanged?.Invoke();
-        RefreshBackOn(nik, status);
+        RefreshBackOn(userId, status);
     }
 
-    internal static List<RoomListDto> PatchRoomPresence(List<RoomListDto> rooms, string nik, string status)
+    internal static List<RoomListDto> PatchRoomPresence(List<RoomListDto> rooms, Guid userId, string status)
     {
-        var i = rooms.FindIndex(r => r.Type == "dm" && string.Equals(r.RecipientNik, nik, StringComparison.OrdinalIgnoreCase));
+        var i = rooms.FindIndex(r => r.Type == "dm" && r.RecipientUserId == userId);
         if (i < 0) return rooms;
         var copy = new List<RoomListDto>(rooms);
-        // A NIK has one DM with the viewer, but patch every match in case of duplicates.
+        // A person has one DM with the viewer, but patch every match in case of duplicates.
         for (; i < copy.Count; i++)
-            if (copy[i].Type == "dm" && string.Equals(copy[i].RecipientNik, nik, StringComparison.OrdinalIgnoreCase)
+            if (copy[i].Type == "dm" && copy[i].RecipientUserId == userId
                 && copy[i].PresenceStatus != status)
                 copy[i] = copy[i] with { PresenceStatus = status, BackOn = KeepBackOn(status, copy[i].BackOn) };
         return copy;
     }
 
     /// OnlineCount mirrors the server (ChatService.GetRoomAsync): members whose status is "on".
-    internal static ChatRoomDto PatchMemberPresence(ChatRoomDto room, string nik, string status)
+    internal static ChatRoomDto PatchMemberPresence(ChatRoomDto room, Guid userId, string status)
     {
-        if (!room.Members.Any(m => string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase) && m.PresenceStatus != status))
+        if (!room.Members.Any(m => m.UserId == userId && m.PresenceStatus != status))
             return room;
         var members = room.Members
-            .Select(m => string.Equals(m.Nik, nik, StringComparison.OrdinalIgnoreCase)
+            .Select(m => m.UserId == userId
                 // Going offline live: they were here until just now.
                 ? m with { PresenceStatus = status, LastSeenAt = status == "off" ? DateTime.UtcNow : m.LastSeenAt, BackOn = KeepBackOn(status, m.BackOn) }
                 : m)
@@ -1407,7 +1405,7 @@ public partial class ChatState : IAsyncDisposable
     {
         if (_presenceSubscribed)
         {
-            _auth.PresenceChanged -= OnPresenceChanged;
+            _auth.PresenceChangedById -= OnPresenceChanged;
             _auth.HubReconnected -= OnAppHubReconnected;
             _presenceSubscribed = false;
         }

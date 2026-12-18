@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Test-only host: the REAL Chat REST endpoints, the REAL ChatHub (SignalR) and the REAL presence hub over a seeded SQLite database.
+       Browser tests (tests/chat-userid.browser.cjs) point the Web app's ApiBase at it, so what Chromium gets over HTTP and WebSocket
+       is exactly what the API sends, for an ordinary user and for an admin. Not part of the product build or any deploy path. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);MSB3277;NU1903</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\IPop.Api\IPop.Api.csproj" />
+    <ProjectReference Include="..\..\src\IPop.Infrastructure\IPop.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

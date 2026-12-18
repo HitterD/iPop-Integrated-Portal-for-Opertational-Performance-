@@ -35,24 +35,24 @@ public class ChatMessageRunsTests
     }
 
     [Fact]
-    public void MemberIndex_finds_by_nik_first_wins_and_survives_missing_rooms()
+    public void MemberIndex_finds_by_user_id_first_wins_and_survives_missing_rooms()
     {
         var room = Room("group", Member("U1", "owner"), Member("U2", "member"), Member("U2", "admin"));
-        Assert.Equal("owner", ChatMemberIndex.Find(room, "U1")?.Role);
-        Assert.Equal("member", ChatMemberIndex.Find(room, "U2")?.Role);
-        Assert.Null(ChatMemberIndex.Find(room, "U9"));
-        Assert.Null(ChatMemberIndex.Find(null, "U1"));
-        Assert.Null(ChatMemberIndex.Find(Room("group"), "U1"));
-        Assert.Null(ChatMemberIndex.Find(room, null));
+        Assert.Equal("owner", ChatMemberIndex.Find(room, ChatTestIds.Of("U1"))?.Role);
+        Assert.Equal("member", ChatMemberIndex.Find(room, ChatTestIds.Of("U2"))?.Role);
+        Assert.Null(ChatMemberIndex.Find(room, ChatTestIds.Of("U9")));
+        Assert.Null(ChatMemberIndex.Find(null, ChatTestIds.Of("U1")));
+        Assert.Null(ChatMemberIndex.Find(Room("group"), ChatTestIds.Of("U1")));
+        Assert.Null(ChatMemberIndex.Find(room, Guid.Empty));
     }
 
     [Fact]
     public void MemberIndex_follows_a_swapped_member_list()
     {
         var before = Room("group", Member("U1", "member"));
-        Assert.Equal("member", ChatMemberIndex.Find(before, "U1")?.Role);
+        Assert.Equal("member", ChatMemberIndex.Find(before, ChatTestIds.Of("U1"))?.Role);
         var after = before with { Members = [Member("U1", "admin")] };
-        Assert.Equal("admin", ChatMemberIndex.Find(after, "U1")?.Role);
+        Assert.Equal("admin", ChatMemberIndex.Find(after, ChatTestIds.Of("U1"))?.Role);
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class ChatMessageRunsTests
 
         Assert.Single(cut.FindAll("button.msg-avatar"));
         var name = cut.Find(".b-head .b-name");
-        Assert.Contains($"nm-{AvatarPalette.NameIndex("U1")}", name.ClassName);
+        Assert.Contains($"nm-{AvatarPalette.NameIndex(ChatTestIds.Of("U1").ToString("D"))}", name.ClassName);
         Assert.Contains("Rina", name.TextContent);
         Assert.Single(cut.FindAll(".b-head .role-badge.owner"));
         // The name is inside the bubble now, not in the old pill above it.
@@ -137,12 +137,12 @@ public class ChatMessageRunsTests
         return ctx;
     }
 
-    private static MemberDto Member(string nik, string role) => new(Guid.NewGuid(), nik, nik, role, "off");
+    private static MemberDto Member(string nik, string role) => new(ChatTestIds.Of(nik), nik, nik, role, "off");
 
     private static ChatRoomDto Room(string type, params MemberDto[] members) =>
         new(Guid.NewGuid(), type, type == "group" ? "Line 2" : null, null, members.Length, 0, members, "member", []);
 
     private static MessageDto Msg(string nik, string name, string content = "hi", AttachmentDto? att = null) => new(
-        Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), name, nik, "text", content,
+        Guid.NewGuid(), Guid.NewGuid(), ChatTestIds.Of(nik), name, nik, "text", content,
         T0, null, false, null, null, null, null, 0, null, att is null ? [] : [att], [], [], false, Guid.NewGuid());
 }
