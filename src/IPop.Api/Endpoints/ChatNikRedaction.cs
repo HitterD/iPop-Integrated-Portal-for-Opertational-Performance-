@@ -11,32 +11,43 @@ internal static class ChatNikRedaction
 {
     /// The response with every foreign NIK blanked, or the same object when it carries none. me/myNik = the caller. Null = FAIL CLOSED: the
     /// response type reaches a NIK field but has no rule here (a new DTO), so it must not go out as it is.
-    public static object? Apply(object value, Guid? me, string? myNik) => value switch
+    public static object? Apply(object value, Guid? me, string? myNik)
     {
-        MessageDto m => Message(m, me, myNik),
-        MessageResultDto r => r with { Message = r.Message is null ? null : Message(r.Message, me, myNik) },
-        PinnedResultDto r => r with { SystemMessage = r.SystemMessage is null ? null : Message(r.SystemMessage, me, myNik) },
-        PinnedChangeDto c => c with { SystemMessage = c.SystemMessage is null ? null : Message(c.SystemMessage, me, myNik) },
-        PagedResult<MessageDto> p => p with { Items = p.Items.Select(m => Message(m, me, myNik)).ToList() },
-        PagedResult<RoomListDto> p => p with { Items = p.Items.Select(Room).ToList() },
-        IEnumerable<MessageDto> l => l.Select(m => Message(m, me, myNik)).ToList(),
-        IEnumerable<RoomListDto> l => l.Select(Room).ToList(),
-        IEnumerable<RoomMediaItemDto> l => l.Select(x => Media(x, me)).ToList(),
-        IEnumerable<MemberDto> l => l.Select(x => Member(x, me)).ToList(),
-        IEnumerable<MentionUserDto> l => l.Select(x => Mention(x, me)).ToList(),
-        MemberDto x => Member(x, me),
-        MentionUserDto x => Mention(x, me),
-        RoomMediaItemDto x => Media(x, me),
-        ChatRoomDto c => c with { Members = c.Members.Select(x => Member(x, me)).ToList(), MentionDirectory = c.MentionDirectory.Select(x => Mention(x, me)).ToList() },
-        RoomListDto r => Room(r),
-        TypingDto t => t with { UserNik = "" },
+        try { return Rules(value, me, myNik); }
+        catch (NotRuledException) { return null; }          // a subtype of a ruled DTO with fields of its own: refused, never half-blanked
+    }
+
+    private sealed class NotRuledException : Exception;
+
+    /// A rule is written for exactly one DTO type: a record DERIVED from it (a `with` copy keeps the derived type and its extra fields) has no rule.
+    private static T E<T>(T x) where T : class => x.GetType() == typeof(T) ? x : throw new NotRuledException();
+
+    private static object? Rules(object value, Guid? me, string? myNik) => value switch
+    {
+        MessageDto m => Message(E(m), me, myNik),
+        MessageResultDto r => E(r) with { Message = r.Message is null ? null : Message(E(r.Message), me, myNik) },
+        PinnedResultDto r => E(r) with { SystemMessage = r.SystemMessage is null ? null : Message(E(r.SystemMessage), me, myNik) },
+        PinnedChangeDto c => E(c) with { SystemMessage = c.SystemMessage is null ? null : Message(E(c.SystemMessage), me, myNik) },
+        PagedResult<MessageDto> p => E(p) with { Items = p.Items.Select(m => Message(E(m), me, myNik)).ToList() },
+        PagedResult<RoomListDto> p => E(p) with { Items = p.Items.Select(r => Room(E(r))).ToList() },
+        IEnumerable<MessageDto> l => l.Select(m => Message(E(m), me, myNik)).ToList(),
+        IEnumerable<RoomListDto> l => l.Select(r => Room(E(r))).ToList(),
+        IEnumerable<RoomMediaItemDto> l => l.Select(x => Media(E(x), me)).ToList(),
+        IEnumerable<MemberDto> l => l.Select(x => Member(E(x), me)).ToList(),
+        IEnumerable<MentionUserDto> l => l.Select(x => Mention(E(x), me)).ToList(),
+        MemberDto x => Member(E(x), me),
+        MentionUserDto x => Mention(E(x), me),
+        RoomMediaItemDto x => Media(E(x), me),
+        ChatRoomDto c => E(c) with { Members = c.Members.Select(x => Member(E(x), me)).ToList(), MentionDirectory = c.MentionDirectory.Select(x => Mention(E(x), me)).ToList() },
+        RoomListDto r => Room(E(r)),
+        TypingDto t => E(t) with { UserNik = "" },
         // Already shaped for the caller by their own endpoint (People, directory pickers, profile drawer): the same "own only" rule once more.
-        ChatUserEndpoints.SearchHit h => h with { Nik = OwnOrNull(h.Nik, h.Id, me) },
-        ChatUserEndpoints.DirectoryRow d => d with { Nik = OwnOrNull(d.Nik, d.Id, me) },
-        IEnumerable<ChatUserEndpoints.SearchHit> l => l.Select(h => h with { Nik = OwnOrNull(h.Nik, h.Id, me) }).ToList(),
-        IEnumerable<ChatUserEndpoints.DirectoryRow> l => l.Select(d => d with { Nik = OwnOrNull(d.Nik, d.Id, me) }).ToList(),
-        DirectoryEmployee e => e with { Nik = Own(e.Nik, e.UserId, me), ManagerNik = null },
-        PeoplePageDto p => p with { Items = p.Items.Select(x => x with { Nik = OwnOrNull(x.Nik, x.Id, me) }).ToList() },
+        ChatUserEndpoints.SearchHit h => E(h) with { Nik = OwnOrNull(h.Nik, h.Id, me) },
+        ChatUserEndpoints.DirectoryRow d => E(d) with { Nik = OwnOrNull(d.Nik, d.Id, me) },
+        IEnumerable<ChatUserEndpoints.SearchHit> l => l.Select(h => E(h) with { Nik = OwnOrNull(h.Nik, h.Id, me) }).ToList(),
+        IEnumerable<ChatUserEndpoints.DirectoryRow> l => l.Select(d => E(d) with { Nik = OwnOrNull(d.Nik, d.Id, me) }).ToList(),
+        DirectoryEmployee e => E(e) with { Nik = Own(e.Nik, e.UserId, me), ManagerNik = null },
+        PeoplePageDto p => E(p) with { Items = p.Items.Select(x => E(x) with { Nik = OwnOrNull(x.Nik, x.Id, me) }).ToList() },
         _ => CarriesNik(value.GetType()) ? null : value,
     };
 
@@ -63,26 +74,36 @@ internal static class ChatNikRedaction
     private static bool IsStringCollection(Type t)
         => t != typeof(string) && (t == typeof(string[]) || t.GetInterfaces().Append(t).Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>) && i.GetGenericArguments()[0] == typeof(string)));
 
-    /// A property whose declared type says nothing about what it holds (object, a dictionary that may be keyed by NIK, a non-generic collection):
-    /// it cannot be shown to be NIK-free, so a response with one is refused unless somebody wrote a rule for its type.
-    internal static bool IsOpaque(System.Reflection.PropertyInfo p)
+    /// A declared type that says nothing about what it holds, so it cannot be shown to be NIK-free: object (alone or as an element/argument of a list,
+    /// array, tuple), System.Text.Json values, dictionaries and key/value pairs and tuples with a string or object in them (a NIK may be the key),
+    /// non-generic collections. A response with one is refused unless somebody wrote a rule for its type.
+    internal static bool IsOpaqueType(Type t)
     {
-        var t = p.PropertyType;
-        if (t == typeof(object) || t == typeof(string) || t.IsArray) return t == typeof(object);
-        foreach (var i in t.GetInterfaces().Append(t).Where(i => i.IsGenericType))
+        if (t == typeof(string)) return false;
+        if (t == typeof(object)) return true;
+        if (t.Namespace is { } ns && (ns == "System.Text.Json" || ns.StartsWith("System.Text.Json.", StringComparison.Ordinal))) return true;
+        if (t.IsArray) return IsOpaqueType(t.GetElementType()!);
+        if (t.IsGenericType)
         {
-            var d = i.GetGenericTypeDefinition();
-            // A dictionary keyed (or valued) by string/object may be keyed by NIK; one keyed by Guid or int cannot.
-            if (d == typeof(IDictionary<,>) || d == typeof(IReadOnlyDictionary<,>))
-                return i.GetGenericArguments().Any(a => a == typeof(string) || a == typeof(object));
+            var args = t.GetGenericArguments();
+            if (args.Any(a => a == typeof(object))) return true;
+            var def = t.GetGenericTypeDefinition();
+            if (t.GetInterfaces().Append(t).Any(i => i.IsGenericType
+                && (i.GetGenericTypeDefinition() == typeof(IDictionary<,>) || i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>))
+                && i.GetGenericArguments().Any(a => a == typeof(string)))) return true;
+            if ((def == typeof(KeyValuePair<,>) || def.FullName!.StartsWith("System.Tuple`") || def.FullName.StartsWith("System.ValueTuple`")) && args.Any(a => a == typeof(string))) return true;
+            return false;
         }
         // A non-generic collection says nothing about its items.
-        return !t.IsGenericType && (typeof(System.Collections.IDictionary).IsAssignableFrom(t) || typeof(System.Collections.IEnumerable).IsAssignableFrom(t));
+        return typeof(System.Collections.IEnumerable).IsAssignableFrom(t);
     }
+
+    internal static bool IsOpaque(System.Reflection.PropertyInfo p) => IsOpaqueType(p.PropertyType);
 
     private static bool Reaches(Type t, HashSet<Type> seen)
     {
         if (!seen.Add(t)) return false;
+        if (IsOpaqueType(t)) return true;
         if (t.IsArray) return Reaches(t.GetElementType()!, seen);
         if (t.IsGenericType && t.GetGenericArguments().Any(a => Reaches(a, seen))) return true;
         // Only DTOs and anonymous response objects are walked; framework types hold no NIK, and entities are not responses.

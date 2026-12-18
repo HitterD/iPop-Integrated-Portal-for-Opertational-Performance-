@@ -48,10 +48,10 @@ public class ChatNotifierNikTests
         new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Rina", Theirs, "text", content, DateTime.UtcNow, null, false, null, null, null, null, 0, null,
             [], [], [Theirs, Mine], false, Guid.NewGuid(), MentionedUserIds: [Guid.NewGuid()]);
 
-    private static (ChatNotifier N, Sent S, TestDb Db) Make(bool hide = true)
+    private static (ChatNotifier N, Sent S, TestDb Db) Make(bool hide = true, bool strict = true, Microsoft.Extensions.Logging.ILogger<ChatNotifier>? log = null)
     {
         var sent = new Sent(); var db = new TestDb();
-        return (new ChatNotifier(new Hub(sent), db.Db, null, null, Options.Create(new ChatPrivacyOptions { HideNik = hide })), sent, db);
+        return (new ChatNotifier(new Hub(sent), db.Db, null, log, Options.Create(new ChatPrivacyOptions { HideNik = hide, StrictRedaction = strict })), sent, db);
     }
 
     [Fact]
@@ -120,5 +120,32 @@ public class ChatNotifierNikTests
         Assert.True(sent.Items.Count >= 10, $"most methods send something ({sent.Items.Count})");
         if (hide) Assert.All(sent.Items, i => Assert.DoesNotContain(NikFiller.Marker, i.Json));
         else Assert.Contains(sent.Items, i => i.Json.Contains(NikFiller.Marker));
+    }
+
+    private sealed record Unruled(Guid Id, string senderNik);
+
+    private sealed class Capture : Microsoft.Extensions.Logging.ILogger<ChatNotifier>
+    {
+        public readonly List<string> Errors = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id, TState state, Exception? ex, Func<TState, Exception?, string> f)
+        { if (level >= Microsoft.Extensions.Logging.LogLevel.Error) Errors.Add(f(state, ex)); }
+    }
+
+    [Fact]
+    public async Task A_payload_with_a_NIK_and_no_rule_is_dropped_and_logged_in_production_and_throws_in_strict_mode()
+    {
+        var log = new Capture();
+        var (prod, sent, db) = Make(strict: false, log: log); using var _ = db;
+        await prod.Send(new Proxy(sent), "somethingNew", new Unruled(Guid.NewGuid(), Theirs), default);      // does NOT throw: the saved change must not turn into a 500
+        Assert.Empty(sent.Items);                                                                            // and nothing half-redacted goes out
+        Assert.Single(log.Errors);
+        Assert.Contains("Unruled", log.Errors[0]);
+        Assert.DoesNotContain(Theirs, log.Errors[0]);
+
+        var (strict, sent2, db2) = Make(strict: true); using var _2 = db2;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => strict.Send(new Proxy(sent2), "somethingNew", new Unruled(Guid.NewGuid(), Theirs), default));
+        Assert.Empty(sent2.Items);
     }
 }

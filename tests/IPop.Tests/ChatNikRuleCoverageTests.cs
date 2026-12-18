@@ -65,6 +65,18 @@ public class ChatNikRuleCoverageTests
     private sealed record ByNikObject(string Name, IReadOnlyDictionary<string, object> Extra);
     private sealed record ByGuid(string Name, Dictionary<Guid, int> Counts);
     private sealed record Plain(string Name, int Count, List<string> Tags, Guid Id);
+    private sealed record ObjectList(string Name, List<object> Items);
+    private sealed record ObjectEnumerable(string Name, IEnumerable<object> Items);
+    private sealed record ObjectArray(string Name, object[] Items);
+    private sealed record JsonProp(string Name, System.Text.Json.JsonElement Body);
+    private sealed record JsonNodeProp(string Name, System.Text.Json.Nodes.JsonNode? Body);
+    private sealed record PairProp(string Name, KeyValuePair<string, string> Pair);
+    private sealed record TupleProp(string Name, (string, string) Pair);
+    /// A record DERIVED from a ruled DTO, with a NIK field of its own: the base rule blanks the base fields only.
+    private sealed record ForwardedMessage(Guid Id, Guid RoomId, Guid SenderId, string SenderName, string SenderNik, string Type, string Content, DateTime CreatedAt, DateTime? EditedAt,
+        bool IsDeleted, string? DeletedByType, Guid? ReplyToId, ReplyPreviewDto? ReplyPreview, Guid? ThreadParentId, int ThreadReplyCount, DateTime? LastThreadReplyAt,
+        IReadOnlyList<AttachmentDto> Attachments, IReadOnlyList<ReactionGroupDto> Reactions, IReadOnlyList<string> MentionedNiks, bool MentionsAll, Guid IdempotencyKey, string ForwarderNik)
+        : MessageDto(Id, RoomId, SenderId, SenderName, SenderNik, Type, Content, CreatedAt, EditedAt, IsDeleted, DeletedByType, ReplyToId, ReplyPreview, ThreadParentId, ThreadReplyCount, LastThreadReplyAt, Attachments, Reactions, MentionedNiks, MentionsAll, IdempotencyKey);
 
     [Fact]
     public void The_detector_sees_a_NIK_in_any_case_any_string_collection_inside_object_and_dictionaries_and_nested_DTOs()
@@ -85,6 +97,42 @@ public class ChatNikRuleCoverageTests
     // ── The filter: Results<A,B>, TypedResults, bare objects, anonymous objects, custom results ──
 
     private sealed class CustomResult : IResult { public Task ExecuteAsync(HttpContext httpContext) => Task.CompletedTask; }
+
+    [Fact]
+    public void Collections_of_object_json_values_key_value_pairs_and_derived_records_are_refused_not_passed()
+    {
+        var me = Guid.NewGuid();
+        var member = new MemberDto(Guid.NewGuid(), "NIKLEAK-1", "n", "member", "on");
+        // 1. object as an element / generic argument, at the top level and as a property
+        Assert.Null(ChatNikRedaction.Apply(new List<object> { member }, me, null));
+        Assert.Null(ChatNikRedaction.Apply(new object[] { member }, me, null));
+        Assert.Null(ChatNikRedaction.Apply(new ObjectList("n", [member]), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new ObjectEnumerable("n", new object[] { member }), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new ObjectArray("n", [member]), me, null));
+        // 2. System.Text.Json values: top level and as a property
+        var json = System.Text.Json.JsonDocument.Parse("{\"nik\":\"NIKLEAK-2\"}").RootElement;
+        Assert.Null(ChatNikRedaction.Apply(json, me, null));
+        Assert.Null(ChatNikRedaction.Apply(System.Text.Json.Nodes.JsonNode.Parse("{\"nik\":\"NIKLEAK-3\"}")!, me, null));
+        Assert.Null(ChatNikRedaction.Apply(System.Text.Json.Nodes.JsonNode.Parse("{\"niks\":[\"NIKLEAK-3\"]}")!.AsObject(), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new JsonProp("n", json), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new JsonNodeProp("n", null), me, null));
+        // 4. key/value pairs and tuples with a string in them
+        Assert.Null(ChatNikRedaction.Apply(new KeyValuePair<string, string>("NIKLEAK-4", "x"), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new PairProp("n", new("NIKLEAK-5", "x")), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new TupleProp("n", ("NIKLEAK-6", "x")), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new Dictionary<string, int> { ["NIKLEAK-7"] = 1 }, me, null));
+        // 3. a record derived from a ruled DTO: refused at any depth, never blanked on its base fields only
+        var derived = new ForwardedMessage(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "n", "NIKLEAK-8", "text", "hi", DateTime.UtcNow, null, false, null, null, null, null, 0, null, [], [], [], false, Guid.NewGuid(), "NIKLEAK-9");
+        Assert.Null(ChatNikRedaction.Apply(derived, me, null));
+        Assert.Null(ChatNikRedaction.Apply(new MessageResultDto(true, derived, null), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new PagedResult<MessageDto>([derived], 1, 1, 20), me, null));
+        Assert.Null(ChatNikRedaction.Apply(new List<MessageDto> { derived }, me, null));
+        Assert.Null(ChatNikRedaction.Apply(new PinnedChangeDto(Guid.NewGuid(), Guid.NewGuid(), true, "x", derived), me, null));
+        // ...while the exact DTOs, and shapes that cannot hold a NIK, still pass or are blanked as before.
+        Assert.NotNull(ChatNikRedaction.Apply(new List<MemberDto> { member }, me, null));
+        Assert.Same(((object)new Plain("n", 1, ["a"], Guid.NewGuid())).GetType(), ChatNikRedaction.Apply(new Plain("n", 1, ["a"], Guid.NewGuid()), me, null)!.GetType());
+        Assert.NotNull(ChatNikRedaction.Apply(new Dictionary<Guid, int> { [Guid.NewGuid()] = 1 }, me, null));
+    }
 
     [Fact]
     public async Task The_filter_refuses_what_it_cannot_clear_whatever_the_wrapper_and_clears_what_it_has_a_rule_for()

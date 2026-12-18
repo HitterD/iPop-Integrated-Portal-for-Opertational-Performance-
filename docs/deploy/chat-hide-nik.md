@@ -15,6 +15,14 @@ anybody else to an ordinary user, and an ordinary user cannot look a person up b
 * `GET /api/chat/users/{key}`: a NIK is a valid key only for an admin and for the caller's own NIK; for anybody else it gets the same 404 as a missing person.
 * Old polls (voters stored as NIK before item 237) are shown with ids, never rewritten in the database.
 
+## Rules for developers (kept by tests)
+* A field that can hold a NIK **must have "nik" in its name** (any case: `Nik`, `ManagerNik`, `MentionedNiks`, `nik`); that is how it is found. A NIK under another
+  name (`Nip`, `EmployeeNo`, `Identifier`) cannot be detected.
+* A Chat response or realtime payload whose type reaches such a field, or holds something opaque (`object`, `JsonElement`/`JsonNode`, a dictionary, key/value pair or
+  tuple with a string in it, a non-generic collection), needs a rule in `ChatNikRedaction`; a record derived from a ruled DTO is refused until it has its own.
+  REST: the response is refused with 500 `nik_redaction_missing`. Realtime: the event is logged and dropped (the saved change is not failed); in tests/CI
+  (`Chat:StrictRedaction`, never set in a deployment) it throws so the build fails first.
+
 ## Emergency way back
 Only if a client older than the item 237 step B2 build (or a Notifier older than 1.9.3) mis-shows "mine / received" because it reads `senderNik`:
 
