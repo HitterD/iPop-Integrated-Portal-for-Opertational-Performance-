@@ -59,7 +59,8 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                                 mention.NotifiedAt = now;
                                 continue;
                             }
-                            var preview = IPop.Application.Chat.Mentions.MentionPlainText.Project(mention.Message.Content, 120);
+                            // Poll/note cards are stored as JSON: the toast gets "Poll: <question>" / "Note: <title>", never the JSON.
+                            var preview = ChatPreviewText.Notification(mention.Message.Content, ChatPreviewText.DefaultMax);
                             var senderName = mention.Message.Sender?.Name ?? "Unknown";
                             // A DM has no name: title it after the sender rather than a generic "Chat".
                             var roomName = mention.Message.Room?.Name ?? senderName;
