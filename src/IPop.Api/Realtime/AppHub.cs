@@ -6,13 +6,14 @@ namespace IPop.Api.Realtime;
 
 /// The single hub (/hubs/app). Every connection joins its user group so IRealtime.ToUserAsync
 /// reaches all of that user's tabs; conversation groups are joined by module hub methods.
-public class AppHub(PresenceConnections connections) : Hub
+public class AppHub(PresenceConnections connections, IConfiguration config, ILogger<AppHub> log) : Hub
 {
     public override async Task OnConnectedAsync()
     {
-        // Joined before the client can call anything: a new or old client gets the legacy presence event
-        // until it opts out with PresenceIdOnly (item 230 step C).
-        await Groups.AddToGroupAsync(Context.ConnectionId, RealtimeEvents.PresenceLegacyGroup);
+        // Joined before the client can call anything, so a marked (?idOnly=1) tab never sees a legacy event.
+        var decision = PresenceLegacyPolicy.OnConnect(config, IsAdmin, HasIdOnlyMarker());
+        if (decision.Join) await Groups.AddToGroupAsync(Context.ConnectionId, RealtimeEvents.PresenceLegacyGroup);
+        log.LogDebug("presence-legacy on connect: {Join} ({Reason})", decision.Join, decision.Reason);
         var nik = Context.User?.FindFirst("nik")?.Value;
         if (!string.IsNullOrEmpty(nik))
         {
@@ -22,16 +23,23 @@ public class AppHub(PresenceConnections connections) : Hub
         await base.OnConnectedAsync();
     }
 
-    /// Item 230 step C: the caller's presence consumers all read presenceChangedById, so this connection
-    /// stops receiving presenceChanged(nik, ..). Per connection: a reconnect joins the legacy group again and
-    /// the client calls this again. Admins keep the legacy event (NIK is theirs to see). Returns true when left.
+    /// Backup for the ?idOnly=1 marker (and the opt-out of clients from step C): leave the legacy group. Per
+    /// connection; the client calls it after every (re)connect. Admins keep the legacy event (NIK is theirs to
+    /// see), and with Presence:ClientIdOnly=false (rollback) nobody leaves. Returns true when left.
     [HubMethodName(RealtimeEvents.PresenceIdOnlyMethod)]
     public async Task<bool> PresenceIdOnly()
     {
-        if (Context.User?.IsInRole("Admin") == true) return false;
+        var leave = PresenceLegacyPolicy.MayOptOut(config, IsAdmin);
+        log.LogDebug("presence-legacy opt-out: {Leave}", leave);
+        if (!leave) return false;
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, RealtimeEvents.PresenceLegacyGroup);
         return true;
     }
+
+    private bool IsAdmin => Context.User?.IsInRole("Admin") == true;
+
+    private bool HasIdOnlyMarker() =>
+        Context.GetHttpContext()?.Request.Query[PresenceLegacyPolicy.QueryKey].ToString() == "1";
 
     /// The last tab closing starts the offline grace period (see PresenceConnections).
     public override async Task OnDisconnectedAsync(Exception? exception)

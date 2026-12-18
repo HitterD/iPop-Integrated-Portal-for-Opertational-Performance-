@@ -476,7 +476,7 @@
     /// SearchQuery/SearchChanged contract the pages already listen to.
     public void SetSearch(string? q) { SearchQuery = q; SearchChanged?.Invoke(); }
 
-    private void OnPresenceChanged(string nik, string status)
+    private void OnPresenceChanged(Guid userId, string status)
         => _ = InvokeAsync(StateHasChanged);
 
     private void OnConnectionStateChanged() => _ = InvokeAsync(StateHasChanged);
@@ -725,7 +725,7 @@
     protected override async Task OnInitializedAsync()
     {
         Tutorials.ResumePractice();
-        Auth.PresenceChanged += OnPresenceChanged;
+        Auth.PresenceChangedById += OnPresenceChanged;
         Auth.ConnectionStateChanged += OnConnectionStateChanged;
         Auth.SessionEnded += OnSessionEnded;
         Auth.RequestFailed += OnRequestFailed;
@@ -891,7 +891,7 @@
         selfRef?.Dispose();
         Phone.Changed -= OnPhoneChanged;
         Overlays.ClosedByBack -= OnOverlayClosedByBack;
-        Auth.PresenceChanged -= OnPresenceChanged;
+        Auth.PresenceChangedById -= OnPresenceChanged;
         Auth.ConnectionStateChanged -= OnConnectionStateChanged;
         Auth.SessionEnded -= OnSessionEnded;
         Auth.RequestFailed -= OnRequestFailed;

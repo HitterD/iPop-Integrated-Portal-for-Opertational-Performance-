@@ -18,6 +18,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
     private DateTime _accessExpiresAt = DateTime.MinValue;
     private bool _keepSignedIn = true;
     private HubConnection? _presence;
+    private bool _presenceStarting;
+    /// Presence:ClientIdOnly from the server, read once per hub start (item 261).
+    private bool _idOnly = PresenceClient.DefaultIdOnly;
     private Timer? _heartbeat;
 
     /// Serializes token refresh; _refreshGeneration lets a caller that queued behind a successful
@@ -52,8 +55,6 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// Presence-hub link state, for the Directory page's status pill.
     public DirectoryConnectionState ConnectionState { get; private set; } = DirectoryConnectionState.Connecting;
     public event Action? ConnectionStateChanged;
-    /// (nik, status). Compat until step C of item 230: new consumers use PresenceChangedById.
-    public event Action<string, string>? PresenceChanged;
     /// (userId, status) from presenceChangedById: no NIK on the wire.
     public event Action<Guid, string>? PresenceChangedById;
     public event Action? DirectoryChanged;
@@ -193,17 +194,19 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// Starts the real-time presence connection, idle detection, and a 30-second heartbeat.
     public async Task StartPresenceAsync()
     {
+        if (!IsAuthenticated || IsSuspended || _presence is not null || _presenceStarting) return;
+        _presenceStarting = true;
+        try { _idOnly = await PresenceClient.LoadIdOnlyAsync(this); }
+        finally { _presenceStarting = false; }
         if (!IsAuthenticated || IsSuspended || _presence is not null) return;
-        var hubUrl = new Uri(new Uri(http.BaseAddress!, "/"), "hubs/app");
+        var hubUrl = PresenceClient.HubUrl(new Uri(new Uri(http.BaseAddress!, "/"), "hubs/app"), _idOnly);
         _presence = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = HubAccessTokenAsync)
             .WithAutomaticReconnect()
             .Build();
-        _presence.On<string, string>(RealtimeEvents.PresenceChanged, (nik, status) =>
-        {
-            if (Me?.Nik == nik) { MyStatus = status; if (status != "busy") BusyUntil = null; }
-            PresenceChanged?.Invoke(nik, status);
-        });
+        // Admins (and, with Presence:LegacyForUnmarkedClients, unmarked tabs) still get presenceChanged(nik, ..);
+        // every consumer reads the id event, so the legacy one is only acknowledged here (no missing-handler warning).
+        _presence.On<string, string>(RealtimeEvents.PresenceChanged, (_, _) => { });
         _presence.On<Guid, string>(RealtimeEvents.PresenceChangedById, (userId, status) =>
         {
             if (Me?.UserId == userId) { MyStatus = status; if (status != "busy") BusyUntil = null; }
@@ -225,7 +228,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             await _presence.StartAsync();
             SetConnectionState(DirectoryConnectionState.Live);
-            _ = PresenceClient.OptOutAsync(_presence);
+            _ = PresenceClient.OptOutAsync(_presence, _idOnly);
         }
         catch
         {
@@ -249,7 +252,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
     private void OnHubBack()
     {
         SetConnectionState(DirectoryConnectionState.Live);
-        if (_presence is { } hub) _ = PresenceClient.OptOutAsync(hub);
+        if (_presence is { } hub) _ = PresenceClient.OptOutAsync(hub, _idOnly);
         _ = SafeBeatAsync();
         DirectoryChanged?.Invoke();
         HubReconnected?.Invoke();
@@ -281,7 +284,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         var body = await res.Content.ReadFromJsonAsync<PresenceDto>();
         if (body is not null)
         {
-            MyStatus = body.Status; BusyUntil = body.BusyUntil; PresenceChanged?.Invoke(Me?.Nik ?? "", MyStatus);
+            MyStatus = body.Status; BusyUntil = body.BusyUntil;
             if (Me?.UserId is { } myId) PresenceChangedById?.Invoke(myId, MyStatus);
         }
     }
