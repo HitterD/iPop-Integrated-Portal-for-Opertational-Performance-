@@ -447,7 +447,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
             // retrying brings it back. Tear down the timer and the hub, then tell the shell — the
             // heartbeat used to keep firing against a corpse, which is what put the red error bar
             // on screen and left "Reconnecting…" up forever.
-            await ClearAsync();
+            await ClearAsync(spent: refresh);
             SessionEnded?.Invoke();
             return false;
         }
@@ -617,7 +617,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
         catch { /* old cached script or prerender: the native app retries on its next start */ }
     }
 
-    private async Task ClearAsync()
+    /// <paramref name="spent"/>: the refresh token the server refused. Tabs share localStorage, so it is only
+    /// removed while it is still that token; one another tab stored meanwhile stays (AuthStaleTabClearTests).
+    private async Task ClearAsync(string? spent = null)
     {
         try { await js.InvokeVoidAsync("ipopNative.signedOut"); } catch { }
         // Everything synchronous first: an in-flight request on the old session can end it
@@ -663,8 +665,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
         var presence = _presence;
         _presence = null;
         if (presence is not null) await presence.DisposeAsync();
-        await js.InvokeVoidAsync("localStorage.removeItem", RefreshKey);
-        await js.InvokeVoidAsync("sessionStorage.removeItem", RefreshKey);
+        foreach (var store in new[] { "localStorage", "sessionStorage" })
+            if (spent is null || await js.InvokeAsync<string?>(store + ".getItem", RefreshKey) == spent)
+                await js.InvokeVoidAsync(store + ".removeItem", RefreshKey);
         await ShareUserAsync();
         SetConnectionState(DirectoryConnectionState.Connecting);
     }

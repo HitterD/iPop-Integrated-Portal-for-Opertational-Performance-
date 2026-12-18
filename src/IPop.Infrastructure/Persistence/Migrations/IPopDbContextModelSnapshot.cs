@@ -6991,6 +6991,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsManuallyEdited")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("LastFailedLoginAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Location")
                         .HasColumnType("text");
 
