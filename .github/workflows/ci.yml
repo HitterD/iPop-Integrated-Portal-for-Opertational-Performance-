@@ -190,6 +190,9 @@ jobs:
       - name: Calendar page does not scroll document on source focus or view switches (API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-page-scroll.browser.cjs
+      - name: A late failure of the page just left never replaces the new page (real sidebar click, API mocked)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/shell-route-race.browser.cjs
       - name: Calendar event detail drawer scrolls smoothly with 14+ invitees (API mocked)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 node tests/calendar-detail-scroll.browser.cjs

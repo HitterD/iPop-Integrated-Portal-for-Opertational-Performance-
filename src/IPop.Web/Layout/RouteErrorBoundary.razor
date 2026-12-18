@@ -1,0 +1,15 @@
+@* Shell error boundary scoped to one page. An exception that arrives late from a page the user already left (a slow
+   /api/dashboard answering garbage after the click on Calendar) is delivered to its own, now disposed, boundary
+   instead of replacing the page that is on screen. The page type comes from App.razor (cascading "RoutePage"). *@
+<ErrorBoundary @key="(object?)RoutePage ?? this" @ref="inner" ChildContent="ChildContent" ErrorContent="ErrorContent" />
+
+@code {
+    private ErrorBoundary? inner;
+
+    /// The page the router is showing; a new page gets a new boundary, and the old one leaves with its page.
+    [CascadingParameter(Name = "RoutePage")] public Type? RoutePage { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment<Exception>? ErrorContent { get; set; }
+
+    public void Recover() => inner?.Recover();
+}
