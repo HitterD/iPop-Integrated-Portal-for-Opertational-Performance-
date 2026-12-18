@@ -1,12 +1,106 @@
-/* Video in 1:1 calls (mockup call-video-share, vx-*). PR 1 = the stage the camera feeds land in; the full
-   window (bars, share, floating, phone layout) comes with the UI step. */
+/* Video in 1:1 calls (mockup call-video-share, pairs 01-05 + 10; prefix vx-). Every rule here hangs off a class the call
+   window only gets while 1:1 video is switched on (.vx-win / .vx-on / .vx-vid, CallState.ShowVideoUi), or off a vx-
+   element that only exists then: with the flag off the call looks exactly as before. Loaded after call-audio.css. */
+
+/* ---------- shared bits ---------- */
 .vx-feed { width: 100%; height: 100%; object-fit: cover; display: block; background: #0f1a14; }
 .vx-feed.mirror { transform: scaleX(-1); }
+.vx-feed[hidden] { display: none; }
+.vx-ind { display: inline-flex; align-items: center; margin-left: 6px; vertical-align: -2px; color: #9be8b6; }
+.vx-ind svg.lucide { width: 12px; height: 12px; stroke-width: 2.4; }
+.vx-avwrap { position: relative; display: inline-flex; flex: none; }
+.vx-avb { position: absolute; right: -4px; bottom: -4px; width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; box-shadow: 0 0 0 2px var(--surface); }
+.vx-avb svg.lucide { width: 10px; height: 10px; stroke-width: 2.6; }
 .callx-ctrl.vx-live > span { background: var(--accent); color: #fff; }
 .callx-ctrl.vx-live:hover > span { background: var(--accent-600); }
+.callx-ctrl.vx-na { cursor: not-allowed; color: var(--ink-3); }
+.callx-ctrl.vx-na > span { opacity: .4; }
 
+/* ---------- desktop window: 340 -> 440 px so six controls fit ---------- */
 .callx-window.vx-win { width: 440px; }
-.vx-stage { position: relative; margin: 4px 14px 12px; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; background: #0f1a14; isolation: isolate; }
+.callx-window.vx-win .callx-controls { gap: 6px; justify-content: space-between; padding: 14px 14px 16px; }
+.callx-window.vx-win .callx-ctrl { min-width: 56px; }
+.vx-stage { position: relative; flex: none; margin: 4px 14px 12px; aspect-ratio: 16 / 10; border-radius: 16px; overflow: hidden; background: #0f1a14; isolation: isolate; }
+.callx-window[data-sized] .vx-stage { flex: 1 1 auto; min-height: 120px; aspect-ratio: auto; }
 .vx-remote { position: absolute; inset: 0; }
+.vx-remote.nocam { display: grid; place-items: center; background: radial-gradient(120% 100% at 30% 0%, #2c5846, #0f1f19 75%); }
+.vx-avbig { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.vx-off { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: rgba(255,255,255,.78); }
+.vx-off svg.lucide { width: 14px; height: 14px; }
+.vx-nm { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: calc(100% - 160px); padding: 0 10px; border-radius: 999px; background: rgba(0,0,0,.52); color: #fff; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.vx-nm small { font-size: 11.5px; font-weight: 500; opacity: .75; margin-left: 2px; }
+.vx-nm .sp { display: none; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #30d158; box-shadow: 0 0 0 3px rgba(48,209,88,.28); }
+.vx-nm.speaking .sp { display: block; }   /* webrtc-audio.js marks .avatar-remote-speaker while they talk */
+.vx-nm.sm { left: 6px; bottom: 6px; height: 20px; max-width: none; padding: 0 7px; font-size: 11px; }
 .vx-self { position: absolute; right: 10px; bottom: 10px; z-index: 3; width: 124px; height: 88px; border-radius: 12px; overflow: hidden; background: #1d3a2e; box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 8px 18px rgba(0,0,0,.4); }
-.vx-stage > [hidden] { display: none; }
+.vx-flip { position: absolute; right: 0; top: 0; width: 48px; height: 48px; border: 0; padding: 0; background: transparent; color: #fff; display: grid; place-items: center; cursor: pointer; }
+.vx-flip::before { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,.5); }
+.vx-flip svg.lucide { position: relative; width: 16px; height: 16px; }
+.vx-flip:focus-visible { outline: 2px solid #fff; outline-offset: -6px; }
+.vx-notes { padding: 0 14px; }
+.vx-notes:empty { display: none; }
+.vx-notes > * { margin: 0 0 10px; }
+
+/* ---------- Audio panel: gear -> Meeting settings (pair 05) ---------- */
+.vx-pop-h { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 0 10px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.vx-gear { width: 34px; height: 34px; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: var(--ink-2); cursor: pointer; }
+.vx-gear:hover { background: var(--surface-3); }
+.vx-gear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vx-gear svg.lucide { width: 18px; height: 18px; }
+.vx-gear.ph { width: 48px; height: 48px; color: var(--ph-green); }
+.vx-win .callx-audio-pop.vx-set { left: 14px; right: 14px; width: auto; }
+
+/* ---------- start buttons next to Call (pairs 01-02) ---------- */
+.m-chat-acts4.vx-acts5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+
+/* ---------- phone: full-screen call ---------- */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  /* Six equal columns, 52 px circles; the whole column stays the touch target (>= 48 px). White icons on the dark circles. */
+  .callx-window.m-call-full.vx-on .callx-controls { gap: 2px; padding: 12px 8px 0; }
+  .callx-window.m-call-full.vx-on .callx-ctrl { font-size: 11.5px; min-height: 76px; }
+  .callx-window.m-call-full.vx-on .callx-ctrl > span { width: 52px; height: 52px; }
+  .callx-window.m-call-full.vx-on .callx-ctrl:not(.on) > span { color: #fff; }
+  .callx-window.m-call-full.vx-on .callx-ctrl.vx-live > span { background: #2e9e5b; }
+  .callx-window.m-call-full.vx-on .callx-ctrl.vx-na { color: rgba(255,255,255,.55); }
+  .callx-window.m-call-full.vx-on .callx-ctrl.vx-na > span { opacity: .45; }
+
+  /* Video: the other person fills the screen under the header and the controls, with soft gradients for legibility. */
+  .callx-window.m-call-full.vx-vid { background: #0b1410; }
+  .callx-window.m-call-full.vx-vid::before, .callx-window.m-call-full.vx-vid::after { content: ""; position: absolute; left: 0; right: 0; z-index: 1; pointer-events: none; }
+  .callx-window.m-call-full.vx-vid::before { top: 0; height: calc(var(--m-safe-t) + 120px); background: linear-gradient(rgba(0,0,0,.6), transparent); }
+  .callx-window.m-call-full.vx-vid::after { bottom: 0; height: calc(var(--m-safe-b) + 190px); background: linear-gradient(transparent, rgba(0,0,0,.72)); }
+  .callx-window.m-call-full.vx-vid > .m-call-top, .callx-window.m-call-full.vx-vid > .callx-controls, .callx-window.m-call-full.vx-vid > .vx-notes { position: relative; z-index: 2; }
+  .callx-window.m-call-full.vx-vid > .vx-notes { margin-top: auto; padding: 0 16px; }
+  /* Controls at the bottom; when a note shows, the note takes the push instead (it sits right above them). */
+  .callx-window.m-call-full.vx-vid > .vx-notes:empty + .callx-controls { margin-top: auto; }
+  .callx-window.m-call-full .vx-layer { display: contents; }
+  .callx-window.m-call-full .vx-bg { position: absolute; inset: 0; z-index: 0; background: #0b1410; overflow: hidden; }
+  .callx-window.m-call-full .vx-bg .vx-nm { left: 14px; top: calc(var(--m-safe-t) + 66px); bottom: auto; }
+  /* z-index 1: over the video, under the header / controls layer (2) where the Audio sheet opens. */
+  .callx-window.m-call-full .vx-self.ph { z-index: 1; top: calc(var(--m-safe-t) + 100px); right: 12px; bottom: auto; width: 100px; height: 136px; border-radius: 16px; }
+  .callx-window.m-call-full .vx-self.ph .vx-flip { top: auto; bottom: 0; }
+  .callx-window.m-call-full .vx-self.ph .vx-nm { display: none; }
+  .callx-window.m-call-full .vx-ind { color: #9be8b6; }
+}
+
+/* ---------- phone landscape: rail on the right, icon-only, 48 px ---------- */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .callx-window.m-call-full.vx-on > .callx-controls { gap: 6px; padding: 0 8px 0 4px; }
+  .callx-window.m-call-full.vx-on .callx-ctrl { width: 48px; min-height: 48px; font-size: 0; gap: 0; }
+  .callx-window.m-call-full.vx-on .callx-ctrl > span { width: 48px; height: 48px; }
+  .callx-window.m-call-full.vx-vid > .callx-controls, .callx-window.m-call-full.vx-vid > .vx-notes:empty + .callx-controls { grid-row: 1 / -1; align-self: center; margin-top: 0; }
+  .callx-window.m-call-full.vx-vid > .m-call-top { grid-column: 1; grid-row: 1; }   /* the rail takes the full height on the right */
+  .callx-window.m-call-full.vx-vid > .callx-controls::before { content: ""; position: absolute; inset: 50% 2px auto; transform: translateY(-50%); height: calc(100% - 20px); max-height: 380px; border-radius: 30px; background: rgba(0,0,0,.42); z-index: -1; }
+  .callx-window.m-call-full.vx-vid > .vx-notes { grid-column: 1; grid-row: 2; align-self: end; margin: 0; }
+  .callx-window.m-call-full.vx-vid::before { height: calc(var(--m-safe-t) + 70px); }
+  .callx-window.m-call-full.vx-vid::after { display: none; }
+  .callx-window.m-call-full .vx-bg .vx-nm { top: calc(var(--m-safe-t) + 66px); }
+  .callx-window.m-call-full .vx-self.ph { top: auto; bottom: calc(14px + var(--m-safe-b)); right: calc(var(--m-safe-r) + 76px); width: 128px; height: 92px; }
+  .callx-window.m-call-full .vx-self.ph .vx-flip { top: 0; bottom: auto; }
+}
+
+/* Calls -> Call now: "Video call" is a secondary button next to Call; ?video=1 (a Video call link) arms it instead. */
+.cx-callbtn.vx-videobtn { background: var(--surface-3); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.cx-callbtn.vx-videobtn:hover:not(:disabled) { background: var(--line); }
+.cx-callbtn.vx-videobtn.vx-armed { box-shadow: 0 0 0 2px var(--accent); }
+.cx-callbtn.vx-videobtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

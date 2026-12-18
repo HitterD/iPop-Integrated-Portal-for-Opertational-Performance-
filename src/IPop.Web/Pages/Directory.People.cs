@@ -243,6 +243,14 @@ public partial class Directory
         if (room is not null) Nav.NavigateTo("/calls");
     }
 
+    /// Phone person page "Video" (only while 1:1 video is switched on): the same call, camera on once connected.
+    private async Task StartVideoCallWith(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return;
+        var room = await CallSvc.CreateVideoAsync(key);
+        if (room is not null) Nav.NavigateTo("/calls");
+    }
+
     private async Task Reload(int requestedPage, bool replace)
     {
         var generation = ++requestGeneration;

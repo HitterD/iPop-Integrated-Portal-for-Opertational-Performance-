@@ -1,0 +1,80 @@
+using IPop.Application.Calls;
+using Microsoft.JSInterop;
+
+namespace IPop.Web.Services;
+
+/// <summary>
+/// The screen side of 1:1 video (mockup call-video-share, pairs 01-05): the "Video call" buttons, the camera that turns on
+/// by itself once a video call connects, the "Rina turned on the camera" toast, Flip, and the camera list of Meeting
+/// settings. Everything here is off while the webrtc-video.js flag is off (<see cref="VideoFeature"/>): no button, no toast.
+/// </summary>
+public partial class CallState
+{
+    /// 1:1 video is switched on in this browser (read with the browser checks when the call hub connects). The "Video call"
+    /// buttons next to "Call" show only then.
+    public bool VideoFeature => Support?.Video == true;
+
+    /// The camera controls and the wider window belong on screen: a live 1:1 call with video switched on.
+    public bool ShowVideoUi => IsVideoCall && (_video.Enabled || VideoFeature);
+
+    /// Something to show on the video stage: my camera or the other person's.
+    public bool HasVideo => CameraOn || PeerCameraOn;
+
+    /// Flip is offered only when there is another camera to flip to.
+    public bool CanFlip => CameraOn && _video.Cameras > 1;
+
+    /// "Rina turned on the camera": shown by the call window as a neutral toast (it asks nothing of you).
+    public event Action<string>? VideoToast;
+
+    // A "Video call" I placed: the camera turns on once the call connects and both sides can do video.
+    private Guid? _startCameraFor;
+
+    /// "Video call": an ordinary 1:1 call whose camera turns on by itself once connected. The ring on the other side is
+    /// the same "Incoming call"; their camera stays off until they turn it on.
+    public async Task<CallRoomDto?> CreateVideoAsync(string peerKey)
+    {
+        var room = await CreateAsync(peerKey);
+        if (room is not null && VideoFeature)
+        {
+            _startCameraFor = room.Id;
+            await StartPendingCameraAsync();   // the other side answered before the request returned
+        }
+        return room;
+    }
+
+    private void AfterVideoState(VideoState was)
+    {
+        if (_video.PeerCameraOn && !was.PeerCameraOn && CanVideo)
+            VideoToast?.Invoke($"{FirstNameOf(RemotePeer?.Name ?? "They")} turned on the camera");
+        if (_video.CanVideo && !was.CanVideo) _ = StartPendingCameraAsync();
+    }
+
+    private async Task StartPendingCameraAsync()
+    {
+        if (_startCameraFor is not { } id) return;
+        if (Current?.Id != id || IsGroup) { _startCameraFor = null; return; }
+        if (!CanVideo) return;   // not connected yet (or the other side's iPop has no video: the button says so)
+        _startCameraFor = null;
+        if (!CameraOn) await ToggleCameraAsync();
+    }
+
+    /// Meeting settings -> Camera in a 1:1 call: the cameras of this device, the one in use ticked.
+    public async Task<IReadOnlyList<CameraChoice>> ListCallCamerasAsync()
+    {
+        try { return await _js.InvokeAsync<List<CameraChoice>>("ipopCallVideoDevices.list"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { return []; }
+    }
+
+    /// Use this camera now (camera on) or next time it turns on.
+    public async Task<bool> SelectCallCameraAsync(string id)
+    {
+        try { return (await _js.InvokeAsync<VideoResult>("ipopCallVideo.selectCamera", id))?.Ok == true; }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { return false; }
+    }
+
+    public async Task PreviewCallCameraAsync(string elementId)
+    {
+        try { await _js.InvokeVoidAsync("ipopCallVideoDevices.preview", elementId); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

@@ -1,0 +1,46 @@
+@implements IDisposable
+@inject CallState CallSvc
+@inject ToastService Toasts
+
+@* The Camera control of a 1:1 call (mockup call-video-share 03 A1): grey with video-off = off; green = your camera is
+   sending. Disabled with "This person needs to update iPop" while the other side's iPop has no video. Rendered only while
+   1:1 video is switched on (CallState.ShowVideoUi). It also shows "Rina turned on the camera" (a neutral toast that asks
+   nothing of you), because it is on screen for the whole call. *@
+@{
+    var on = CallSvc.CameraOn;
+    var blocked = !CallSvc.CanVideo && !on;
+    var title = CallSvc.PeerNeedsUpdate ? "This person needs to update iPop" : blocked ? "Camera is available once the call connects" : on ? "Turn camera off" : "Turn camera on";
+}
+<button type="button" class="@($"callx-ctrl vx-cam{(on ? " vx-live" : "")}{(blocked ? " vx-na" : "")}")" @onclick="ToggleAsync"
+        aria-pressed="@(on ? "true" : "false")" aria-label="@(CallSvc.PeerNeedsUpdate ? "Camera unavailable: this person needs to update iPop" : on ? "Camera on" : "Camera off")"
+        disabled="@blocked" title="@title">
+    <span><i data-lucide="@(on ? "video" : "video-off")"></i></span>Camera
+</button>
+
+@code {
+    private bool busy;
+
+    protected override void OnInitialized()
+    {
+        CallSvc.VideoToast += OnToast;
+        CallSvc.StateChanged += OnState;   // no parameters: the call window re-rendering does not redraw this button
+    }
+
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnToast(string message) => _ = InvokeAsync(() => Toasts.ShowDetailed(null, message, ToastKind.Info, "video"));
+
+    private async Task ToggleAsync()
+    {
+        if (busy) return;
+        busy = true;
+        try { await CallSvc.ToggleCameraAsync(); }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        CallSvc.VideoToast -= OnToast;
+        CallSvc.StateChanged -= OnState;
+    }
+}

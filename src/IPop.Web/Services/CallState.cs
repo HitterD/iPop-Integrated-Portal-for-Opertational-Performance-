@@ -1086,7 +1086,7 @@ public partial class CallState : IAsyncDisposable
 
 public record CallApiError(string? Code, string? Message);
 public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds);
-public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect);
+public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect, bool Video = false);
 public record MicCheck(bool Ok, string? Code, string? Message, string? Label = null);
 public record AudioDevice(string Id, string Label);
 public record AudioDevices(List<AudioDevice> Inputs, List<AudioDevice> Outputs, string? InputId = null, string? OutputId = null);

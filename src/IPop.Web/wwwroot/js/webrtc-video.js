@@ -90,6 +90,8 @@
   let sentFor = null;          // the peer connection we already told our media state to
   let camera = null;           // local camera MediaStreamTrack
   let facing = 'user';
+  let chosen = null;           // camera picked in Meeting settings (device id), used whenever the camera opens
+  let cameraCount = 0;         // cameras on this device, known once the camera permission was given
   // Bumped by every camera request and by the end of the call: a camera prompt that resolves after the call
   // ended, or after a newer on/off, is stopped instead of being left on.
   let generation = 0;
@@ -102,7 +104,7 @@
   function report() {
     notify('OnVideoState', {
       enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false,
-      peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing,
+      peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount,
     });
   }
 
@@ -225,7 +227,9 @@
 
   function cameraConstraints(deviceId) {
     const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
-    return deviceId ? { ...base, deviceId: { exact: deviceId } } : { ...base, facingMode: facing };
+    if (deviceId) return { ...base, deviceId: { exact: deviceId } };
+    // A picked camera is "ideal", not "exact": one that went away must not make the next turn-on fail.
+    return chosen ? { ...base, deviceId: { ideal: chosen } } : { ...base, facingMode: facing };
   }
 
   /// Camera on/off. { ok, code?, message? }; the state comes back through OnVideoState either way.
@@ -253,33 +257,58 @@
     track.addEventListener('ended', () => { if (camera === track) { camera = null; tell(); changed(); } });
     await attachLocal();
     tell(); changed();
+    countCameras();
+    const dev = window.ipopCallVideoDevices;
+    if (dev && dev.speakerForVideo) { try { dev.speakerForVideo(); } catch { } }   // phone: video calls play on the loudspeaker
     return { ok: true };
+  }
+
+  async function countCameras() {
+    try {
+      const n = new Set((await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId).map(d => d.deviceId)).size;
+      if (n !== cameraCount) { cameraCount = n; report(); }
+    } catch { }
   }
 
   /// Front/back on a phone, the next camera elsewhere. { ok, facing }.
   async function flipCamera() {
     if (!camera) return { ok: false };
-    const mine = ++generation;
     const current = camera.getSettings ? camera.getSettings() : {};
-    let constraints;
     if (current.facingMode === 'user' || current.facingMode === 'environment') {
       facing = current.facingMode === 'user' ? 'environment' : 'user';
-      constraints = cameraConstraints(null);
-    } else {
-      let list = [];
-      try { list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch { }
-      const next = nextCameraId(list, current.deviceId);
-      if (!next) return { ok: false };
-      constraints = cameraConstraints(next);
+      chosen = null;
+      return swapCamera(cameraConstraints(null));
     }
+    let list = [];
+    try { list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch { }
+    const next = nextCameraId(list, current.deviceId);
+    if (!next || !camera) return { ok: false };
+    chosen = next;
+    return swapCamera(cameraConstraints(next));
+  }
+
+  /// Meeting settings -> Camera: use this camera now (camera on) or the next time it turns on (camera off).
+  async function selectCamera(id) {
+    if (!id) return { ok: false };
+    chosen = id;
+    if (!camera) { changed(); return { ok: true }; }
+    return swapCamera(cameraConstraints(id));
+  }
+
+  /// The camera track is replaced in place (no renegotiation): the old one stops first, phones refuse a second open camera.
+  async function swapCamera(constraints) {
+    const mine = ++generation;
     const old = camera;
-    old.stop();   // phones often refuse a second open camera
+    old.stop();
     let track;
     try { track = await openCamera(constraints); }
     catch {
-      camera = null;
-      if (slots.camera) { try { await slots.camera.sender.replaceTrack(null); } catch { } }   // never leave the stopped track on the sender
-      tell(); changed(); return { ok: false };
+      if (camera === old) {
+        camera = null;
+        if (slots.camera) { try { await slots.camera.sender.replaceTrack(null); } catch { } }   // never leave the stopped track on the sender
+        tell(); changed();
+      }
+      return { ok: false };
     }
     if (mine !== generation || camera !== old) { track.stop(); return { ok: false }; }
     track.contentHint = 'motion';
@@ -310,8 +339,10 @@
   }
 
   function state() {
-    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing };
+    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount };
   }
 
-  window.ipopCallVideo = { enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, peerMedia, stopAll, state, paint, watch };
+  const localTrack = () => camera;
+  const chosenCamera = () => chosen;
+  window.ipopCallVideo = { enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
 })();

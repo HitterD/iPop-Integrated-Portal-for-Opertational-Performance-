@@ -10,6 +10,7 @@
         <div class="m-directory-actions">
             <button type="button" @onclick="OnChat"><i data-lucide="message-circle"></i>Chat</button>
             <button type="button" @onclick="OnCall"><i data-lucide="phone"></i>Call</button>
+            @if (OnVideoCall.HasDelegate) { <button type="button" @onclick="OnVideoCall"><i data-lucide="video"></i>Video</button> }
             <button type="button" @onclick="OnMail"><i data-lucide="mail"></i>Mail</button>
             <a href="@CalendarUrl" aria-label="View calendar"><i data-lucide="calendar-days"></i>Calendar</a>
         </div>
@@ -44,6 +45,8 @@
     [Parameter] public EventCallback OnFavorite { get; set; }
     [Parameter] public EventCallback OnChat { get; set; }
     [Parameter] public EventCallback OnCall { get; set; }
+    /// 1:1 video switched on: "Video" next to Call starts a video call (no delegate = no button).
+    [Parameter] public EventCallback OnVideoCall { get; set; }
     [Parameter] public EventCallback OnMail { get; set; }
     [Parameter] public RenderFragment? Organization { get; set; }
 }

@@ -310,3 +310,33 @@ test('new callee (any flag) + caller offering video: the audio element keeps the
   const s = await calleeAudio({ old: false, offerVideo: true });
   assert.equal(s.kind, 'audio');
 });
+
+test('Meeting settings camera pick: camera on = the track is swapped on the same sender; camera off = used next time', async () => {
+  const { h, cam } = await connected();
+  assert.deepEqual(plain(await h.v.selectCamera('cam2')), { ok: true });   // camera off: remembered only
+  assert.equal(h.pending.length, 0);
+  const on = h.v.setCamera(true);
+  await h.answerCamera();
+  await on;
+  assert.deepEqual(plain(h.opened.length), 1);
+  const first = cam.sender.track;
+  const pick = h.v.selectCamera('cam3');
+  await h.answerCamera();
+  assert.equal((await pick).ok, true);
+  assert.equal(first.stopped, true, 'the old camera stops first (phones refuse two open cameras)');
+  assert.notEqual(cam.sender.track, first);
+  assert.equal(cam.sender.track, h.opened[1]);
+});
+
+test('a camera pick that fails leaves the camera off and the sender empty', async () => {
+  const { h, cam } = await connected();
+  const on = h.v.setCamera(true);
+  await h.answerCamera();
+  await on;
+  const pick = h.v.selectCamera('gone');
+  const p = h.pending.shift();
+  p.reject(Object.assign(new Error('x'), { name: 'NotFoundError' }));
+  assert.equal((await pick).ok, false);
+  assert.equal(h.v.state().cameraOn, false);
+  assert.equal(cam.sender.track, null);
+});
