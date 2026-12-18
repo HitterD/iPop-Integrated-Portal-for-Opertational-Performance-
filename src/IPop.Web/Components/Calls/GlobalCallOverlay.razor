@@ -114,6 +114,10 @@ else if (CallSvc.IsInGroupCall)
                 {
                     <p class="callx-warn"><i data-lucide="shield-alert"></i> The microphone needs HTTPS — other members can't hear you.</p>
                 }
+                else if (CallSvc.VideoNotice is { } videoNotice)
+                {
+                    <p class="callx-warn" role="status"><i data-lucide="video-off"></i> @videoNotice</p>
+                }
             </div>
             @if (showAddPerson)
             {
@@ -202,10 +206,17 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
     }
     else
     {
-        <div @ref="dragEl" class="callx-window@(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")" role="dialog" aria-label="Voice call with @peerName">
+        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(HasVideo ? " vx-win" : "")}")" role="dialog" aria-label="Voice call with @peerName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"Voice call · {FormattedElapsed}")
             @WaitingBanner()
 
+            @if (HasVideo)
+            {
+                <div class="vx-stage">
+                    <div class="vx-remote" hidden="@(!CallSvc.PeerCameraOn)"><video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted></video></div>
+                    <div class="vx-self" hidden="@(!CallSvc.CameraOn)"><video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted></video></div>
+                </div>
+            }
             <div class="callx-body">
                 <PersonAvatar UserId="@peerId" Nik="@peerNik" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
                 <h2>@peerName</h2>
@@ -249,6 +260,10 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                 {
                     <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
                         <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
+                    </button>
+                    <button type="button" class="callx-ctrl vx-cam@(CallSvc.CameraOn ? " vx-live" : "")" @onclick="ToggleCamera" aria-pressed="@(CallSvc.CameraOn ? "true" : "false")"
+                            disabled="@(!CallSvc.CanVideo && !CallSvc.CameraOn)" title="@(CallSvc.PeerNeedsUpdate ? "This person needs to update iPop" : CallSvc.CameraOn ? "Turn camera off" : "Turn camera on")">
+                        <span><i data-lucide="@(CallSvc.CameraOn ? "video" : "video-off")"></i></span>Camera
                     </button>
                 }
                 @if (CanAddPerson)
@@ -592,6 +607,8 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     }
 
     private Task ToggleMute() => CallSvc.ToggleMuteAudioAsync();
+    private Task ToggleCamera() => CallSvc.ToggleCameraAsync();
+    private bool HasVideo => CallSvc.CameraOn || CallSvc.PeerCameraOn;
 
     /// The sheet (phone) or dropdown (desktop) is open; only the dropdown needs the window to let it spill out.
     private bool AudioPopOpen => showAudio && !Phone.IsPhone;

@@ -85,14 +85,14 @@ public class CallAudioPanelTests
     // ── what is drawn ───────────────────────────────────────────────────────────
 
     [Fact]
-    public void Phone_call_has_four_buttons_with_Audio_instead_of_Devices_and_opens_a_sheet()
+    public void Phone_call_has_Audio_instead_of_Devices_and_opens_a_sheet()
     {
         using var ctx = Context(true, Web(outputId: "usb-out"), out var calls);
         SetCurrent(calls, ActiveCall());
         var cut = Rendered(ctx, calls);
 
         var labels = cut.FindAll(".callx-controls > button").Select(b => b.TextContent.Trim()).ToList();
-        Assert.Equal(["Mute", "Audio", "End"], labels.Where(l => l != "Add person"));
+        Assert.Equal(["Mute", "Camera", "Audio", "End"], labels.Where(l => l != "Add person"));   // Camera: 1:1 video (disabled until both sides can)
         Assert.DoesNotContain("Devices", labels);
         var audio = cut.Find(".callx-audio");
         Assert.Equal("Audio, Jabra Evolve2 65", audio.GetAttribute("aria-label"));
