@@ -38,6 +38,8 @@ public sealed class ChatSearchProvider(IChatService chat, IPermissionEvaluator? 
         return new SearchPage(Info.Key, SearchStatus.Ready, hits, total, q.Page, q.PageSize, hasMore);
     }
 
-    private static string Clean(string content) => IPop.Application.Chat.PollVotes.IsPollLike(content) ? "📊 Poll"   // never the voter list
+    /// The text a snippet is cut from. A poll or note card is JSON (a poll's voters, a note's excerpt): it is summarised as "Poll: <question>" /
+    /// "Note: <title>", the same line the @mention toast shows, never raw. Everything else keeps its text.
+    private static string Clean(string content) => ChatPreviewText.IsCard(content) ? ChatPreviewText.Notification(content, 160)
         : content.StartsWith("[forwarded]", StringComparison.OrdinalIgnoreCase) ? content["[forwarded]".Length..] : content;
 }
