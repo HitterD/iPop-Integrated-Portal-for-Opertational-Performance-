@@ -91,3 +91,61 @@ public class ClientAddressTests
         Assert.Equal("10.42.1.1", ClientAddress.Of(Request("10.42.1.1", "192.168.2.2"), cfg));
     }
 }
+
+/// The cluster's real list (deploy/k8s/apps/ipop-base/config.yaml) with the iDesk server added (item 319).
+/// iDesk calls https://ipop.santos.co.id, so its requests arrive Zoraxy (192.168.2.2) → Traefik → pod like a browser's.
+public class ClientAddressIdeskProxyTests
+{
+    private static readonly string[] Configured = File.ReadAllLines(Path.Combine(RepoRoot(), "deploy", "k8s", "apps", "ipop-base", "config.yaml"))
+        .Select(l => l.Trim()).Where(l => l.StartsWith("Notifier__TrustedProxies__"))
+        .Select(l => l[(l.IndexOf(':') + 1)..].Trim().Trim('"')).ToArray();
+
+    private static string RepoRoot()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d is not null && !File.Exists(Path.Combine(d.FullName, "IPop.slnx"))) d = d.Parent;
+        return d?.FullName ?? throw new InvalidOperationException("repo root not found");
+    }
+
+    private static IConfiguration Cfg() => new ConfigurationBuilder()
+        .AddInMemoryCollection(Configured.Select((p, i) => new KeyValuePair<string, string?>($"Notifier:TrustedProxies:{i}", p))).Build();
+
+    private static HttpContext Via(string peer, string xff)
+    {
+        var http = new DefaultHttpContext();
+        http.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        http.Request.Headers["X-Forwarded-For"] = xff;
+        return http;
+    }
+
+    [Fact]
+    public void The_existing_proxies_are_kept_and_the_iDesk_server_is_added()
+    {
+        Assert.Equal(["10.42.0.0/16", "192.168.2.2", "192.168.2.3", "192.168.2.88", "192.168.2.112", "192.168.2.113", "192.168.2.136"], Configured);
+    }
+
+    [Fact]
+    public void iDesk_forwarding_the_person_address_is_believed_through_the_ingress_and_directly()
+    {
+        // iDesk sends X-Forwarded-For: <PC>, Zoraxy appends iDesk, Traefik appends Zoraxy.
+        Assert.Equal("10.12.12.67", ClientAddress.Of(Via("10.42.1.7", "10.12.12.67, 192.168.2.136, 192.168.2.2"), Cfg()));
+        Assert.Equal("10.12.12.67", IPop.Api.Endpoints.AuthEndpoints.ClientIp(Via("10.42.1.7", "10.12.12.67, 192.168.2.136, 192.168.2.2"), Cfg()));
+        Assert.Equal("10.12.12.67", ClientAddress.Of(Via("192.168.2.136", "10.12.12.67"), Cfg()));
+    }
+
+    [Fact]
+    public void Another_host_cannot_borrow_the_trust()
+    {
+        // A neighbour on the LAN writes the same header: what Zoraxy saw (the neighbour) is the address, not its claim.
+        Assert.Equal("192.168.2.137", ClientAddress.Of(Via("10.42.1.7", "10.12.12.67, 192.168.2.137, 192.168.2.2"), Cfg()));
+        Assert.Equal("192.168.2.137", ClientAddress.Of(Via("192.168.2.137", "10.12.12.67"), Cfg()));
+    }
+
+    [Fact]
+    public void Until_iDesk_forwards_the_address_its_calls_fall_back_to_the_pod_hop()
+    {
+        // Known interim effect (deploy order): a chain made only of trusted hops falls back to the peer, so iDesk's own
+        // address (192.168.2.136) is no longer what the audit shows until iDesk sends X-Forwarded-For.
+        Assert.Equal("10.42.1.7", ClientAddress.Of(Via("10.42.1.7", "192.168.2.136, 192.168.2.2"), Cfg()));
+    }
+}

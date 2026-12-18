@@ -53,6 +53,10 @@ data:
   Notifier__TrustedProxies__3: "192.168.2.88"
   Notifier__TrustedProxies__4: "192.168.2.112"
   Notifier__TrustedProxies__5: "192.168.2.113"
+  # 192.168.2.136 = SPJ-PRD-DOCKER-02, the iDesk server: its "Sign in with iPop" password grant forwards the person's
+  # address in X-Forwarded-For, so auth.login_failed / auth.locked show the PC, not iDesk (BIGIS, item 319). Anything
+  # else running on that host is trusted the same way.
+  Notifier__TrustedProxies__6: "192.168.2.136"
   Notifier__ReleasesPath: "/data/notifier/releases"
   Notifier__LogPath: "/data/notifier-logs"
   AndroidApp__LatestPath: "/data/android/latest.json"
