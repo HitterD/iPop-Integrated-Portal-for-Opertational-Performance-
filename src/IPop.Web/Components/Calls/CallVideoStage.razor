@@ -1,0 +1,83 @@
+@implements IAsyncDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* The video of a 1:1 call (mockup call-video-share 03/04): the other person full size (or their big avatar with "X's camera
+   is off"), a name chip with a speaking dot, and my own camera small in the corner with Flip when there is another camera.
+   Desktop: a 16:10 stage inside the call window. Phone: the other person fills the screen behind the header and controls,
+   my camera sits under the header on the right. js/webrtc-video.js paints the <video data-call-video> elements and watches
+   only this component's root. The call sound never plays from these elements (they are muted). *@
+@{
+    var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
+    var peerCam = CallSvc.PeerCameraOn;
+}
+<div class="@(Phone ? "vx-layer" : "vx-stage")" @ref="root">
+    @if (Phone)
+    {
+        <div class="vx-bg">@Remote(first, peerCam, 120)</div>
+    }
+    else
+    {
+        @Remote(first, peerCam, 96)
+    }
+    @if (CallSvc.CameraOn)
+    {
+        <div class="vx-self@(Phone ? " ph" : "")">
+            <video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted aria-label="Your camera"></video>
+            <span class="vx-nm sm" aria-hidden="true">You</span>
+            @if (CallSvc.CanFlip)
+            {
+                <button type="button" class="vx-flip" @onclick="FlipAsync" aria-label="Flip camera" title="Flip camera"><i data-lucide="switch-camera"></i></button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public string PeerName { get; set; } = "";
+    [Parameter] public Guid? PeerId { get; set; }
+    [Parameter] public string Elapsed { get; set; } = "";
+
+    private ElementReference root;
+    private bool watched;
+
+    private RenderFragment Remote(string first, bool peerCam, int avatar) => __builder =>
+    {
+        <div class="vx-remote@(peerCam ? "" : " nocam")">
+            <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted hidden="@(!peerCam)" aria-label="@($"{PeerName}'s camera")"></video>
+            @if (!peerCam)
+            {
+                <div class="vx-avbig">
+                    <PersonAvatar UserId="@PeerId" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
+                    <span class="vx-off"><i data-lucide="video-off"></i>@first's camera is off</span>
+                </div>
+            }
+            <span class="vx-nm avatar-remote-speaker"><i class="sp" aria-hidden="true"></i>@PeerName<small>@Elapsed</small></span>
+        </div>
+    };
+
+    private async Task FlipAsync() => await CallSvc.FlipCameraAsync();
+
+    // Camera states change without any parameter changing: redraw on the call's own state changes.
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (!watched) { watched = true; await JS.InvokeVoidAsync("ipopCallVideo.watch", root); }
+            else await JS.InvokeVoidAsync("ipopCallVideo.paint");
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        CallSvc.StateChanged -= OnState;
+        try { await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

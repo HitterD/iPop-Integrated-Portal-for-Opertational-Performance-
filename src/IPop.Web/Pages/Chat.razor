@@ -409,6 +409,12 @@
                             <button type="button" class="header-icon-btn" title="Call" aria-label="Start call" @onclick="() => StartCallWith(dmMember.UserId)">
                                 <i data-lucide="phone"></i>
                             </button>
+                            @if (CallStateSvc.VideoFeature)
+                            {
+                                <button type="button" class="header-icon-btn" title="Video call" aria-label="Start video call" @onclick="() => StartVideoCallWith(dmMember.UserId)">
+                                    <i data-lucide="video"></i>
+                                </button>
+                            }
                         }
                     }
                     else
@@ -1075,7 +1081,7 @@
                                     Subtitle="@InfoSubtitle(infoDm)" LeaveStatus="@infoDm?.PresenceStatus" LeaveBackOn="@infoDm?.BackOn"
                                     PinnedCount="pinnedMessages.Count" Muted="IsActiveRoomMuted" MeetingHref="@MeetingFromRoom()"
                                     CallDisabled="@(ChatSvc.ActiveRoom.Type == "group" && (groupCallBusy || CallStateSvc.IsInGroupCall))"
-                                    OnCall="PhoneInfoCall" OnSearch="() => { CloseDetail(); searchOpen = true; }" OnMute="ToggleMuteRoom"
+                                    OnCall="PhoneInfoCall" OnVideoCall="@(infoDm is not null && CallStateSvc.VideoFeature ? EventCallback.Factory.Create(this, () => { CloseDetail(); return StartVideoCallWith(infoDm.UserId); }) : default)" OnSearch="() => { CloseDetail(); searchOpen = true; }" OnMute="ToggleMuteRoom"
                                     OnPinned="() => NavigateDetail(DetailPanelView.Pinned)" OnMedia="() => NavigateDetail(DetailPanelView.Media)"
                                     OnAddMember="@(CanManageMembers ? EventCallback.Factory.Create(this, OpenAddMember) : default)"
                                     OnAllMembers="() => NavigateDetail(DetailPanelView.Members)"

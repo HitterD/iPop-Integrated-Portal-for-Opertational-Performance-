@@ -294,5 +294,6 @@
         setNotifier: ref => { notifier = ref; },
         outputSupported,
         attached: () => pipes.size,
+        routePicked: () => touched.route,   // a speaker route chosen by hand in this call (webrtc-video-devices.js leaves it alone)
     };
 })();

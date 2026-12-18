@@ -62,11 +62,11 @@
 .mx-prev { margin: 2px 4px 6px; height: 118px; border-radius: 12px; }
 .mx-prev video, .mx-prevp video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }
 .mx-prev .lb, .mx-prevp .lb { position: absolute; left: 8px; bottom: 8px; height: 22px; padding: 0 9px; border-radius: 999px; display: flex; align-items: center; background: rgba(0, 0, 0, .5); color: #fff; font-size: 11.5px; font-weight: 600; }
-.mr-meet .mx-flipbtn { position: absolute; right: 8px; bottom: 8px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; display: flex; align-items: center; gap: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; font-weight: 600; }
-.mr-meet .mx-flipbtn svg.lucide { width: 15px; height: 15px; }
+.mr-meet .mx-flipbtn, .callx-window .mx-flipbtn { position: absolute; right: 8px; bottom: 8px; height: 30px; padding: 0 12px 0 9px; border-radius: 999px; display: flex; align-items: center; gap: 6px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12.5px; font-weight: 600; }
+.mr-meet .mx-flipbtn svg.lucide, .callx-window .mx-flipbtn svg.lucide { width: 15px; height: 15px; }
 .mx-prev-off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #c7c7cc; font-size: 12.5px; }
 .mx-prev-off svg.lucide { width: 20px; height: 20px; }
-.mr-meet .mx-prev-on { height: 32px; padding: 0 14px; border-radius: 999px; background: #2e9e5b; color: #fff; font-size: 12.5px; font-weight: 650; }
+.mr-meet .mx-prev-on, .callx-window .mx-prev-on { height: 32px; padding: 0 14px; border-radius: 999px; background: #2e9e5b; color: #fff; font-size: 12.5px; font-weight: 650; }
 .mx-row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 9px; }
 .mx-row .t { flex: 1; min-width: 0; }
 .mx-row b { display: block; font-size: 13.5px; font-weight: 600; color: var(--ink); }
@@ -110,9 +110,9 @@
   .callx-audio-sheet.mx-sheet .ph-sheet-body { padding-bottom: 8px; }
   .mx-sheet .mx-prevp { height: 150px; margin: 0 16px 12px; border-radius: 14px; }
   .mx-sheet .mx-prevp .lb { left: 10px; bottom: 10px; height: 24px; padding: 0 10px; font-size: 12px; }
-  .mr-meet .mx-sheet .mx-flipbtn { right: 10px; bottom: 10px; height: 48px; padding: 0 18px 0 14px; gap: 8px; border: .5px solid rgba(255, 255, 255, .3); font-size: 15px; backdrop-filter: blur(10px); }
-  .mr-meet .mx-sheet .mx-flipbtn svg.lucide { width: 20px; height: 20px; }
-  .mr-meet .mx-sheet .mx-prev-on { height: 48px; padding: 0 18px; font-size: 15px; }
+  .mr-meet .mx-sheet .mx-flipbtn, .callx-window .mx-sheet .mx-flipbtn { right: 10px; bottom: 10px; height: 48px; padding: 0 18px 0 14px; gap: 8px; border: .5px solid rgba(255, 255, 255, .3); font-size: 15px; backdrop-filter: blur(10px); }
+  .mr-meet .mx-sheet .mx-flipbtn svg.lucide, .callx-window .mx-sheet .mx-flipbtn svg.lucide { width: 20px; height: 20px; }
+  .mr-meet .mx-sheet .mx-prev-on, .callx-window .mx-sheet .mx-prev-on { height: 48px; padding: 0 18px; font-size: 15px; }
   .mx-sheet .mx-prev-off { font-size: 14px; }
   .mx-sheet .ph-row .ph-row-sub { white-space: normal; font-size: 13.5px; line-height: 1.3; }
   .mx-sheet .ph-sw { margin-left: 8px; }
@@ -127,7 +127,7 @@
   .mr-meet .mx-sheet .ph-seg button.on { color: var(--ph-ink); background-color: var(--ph-card); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .12)); }   /* the dark meeting chrome flattens buttons */
   .mx-sheet .ph-row-title { white-space: normal; }
   .mx-sheet .ph-sw::after { content: ""; position: absolute; inset: -2px -6px; }   /* 48 px tall hit box around the 44 px kit switch */
-  .mr-meet .mx-sheet .ph-sheet-trail .ph-txtb { min-height: 48px; min-width: 56px; }
+  .mr-meet .mx-sheet .ph-sheet-trail .ph-txtb, .callx-window .mx-sheet .ph-sheet-trail .ph-txtb { min-height: 48px; min-width: 56px; }
   .mr-meet .mx-sheet .ph-note .mx-reset { display: inline; min-height: 48px; color: var(--ph-green); }
 }
 

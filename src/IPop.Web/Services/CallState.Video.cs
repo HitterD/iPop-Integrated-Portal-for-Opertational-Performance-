@@ -71,7 +71,9 @@ public partial class CallState
     [JSInvokable]
     public void OnVideoState(VideoState state)
     {
+        var was = _video;
         _video = state ?? VideoState.None;
+        AfterVideoState(was);
         StateChanged?.Invoke();
     }
 
@@ -118,7 +120,7 @@ public partial class CallState
 }
 
 /// Mirror of webrtc-video.js state(): what this side and the other side have on.
-public record VideoState(bool Enabled, bool CanVideo, bool CameraOn, bool Sharing, bool PeerCameraOn, bool PeerSharing, string? Facing)
+public record VideoState(bool Enabled, bool CanVideo, bool CameraOn, bool Sharing, bool PeerCameraOn, bool PeerSharing, string? Facing, int Cameras = 0)
 {
     public static readonly VideoState None = new(false, false, false, false, false, false, null);
 }

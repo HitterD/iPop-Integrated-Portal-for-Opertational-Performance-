@@ -26,7 +26,7 @@
     @if (person is not null)
     {
         <PersonPhone Person="@PhonePerson" Favorite="isFav" OnFavorite="ToggleFavorite" OnBack='() => Nav.NavigateTo("/directory")'
-            OnChat="OpenChat" OnCall="OpenCall" OnMail="OpenMail" CalendarUrl="@CalendarUrl" MeetingUrl="@MeetingUrl(null)">
+            OnChat="OpenChat" OnCall="OpenCall" OnVideoCall="@(CallSvc.VideoFeature ? EventCallback.Factory.Create(this, OpenVideoCall) : default)" OnMail="OpenMail" CalendarUrl="@CalendarUrl" MeetingUrl="@MeetingUrl(null)">
             <Organization>
                 @if (manager is not null) { <button type="button" @onclick="() => OpenPerson(manager)">View @IPop.Application.PersonName.Display(manager.Name)</button> }
                 <h3 class="m-directory-section">Direct reports · @reports.Count</h3>
@@ -85,6 +85,10 @@ else
                 <button type="button" class="ep-act primary m-chat" @onclick="OpenChat"><span class="ic"><i data-lucide="message-circle"></i></span>Message</button>
                 <button type="button" class="ep-act m-mail" @onclick="OpenMail"><span class="ic"><i data-lucide="mail"></i></span>Mail</button>
                 <button type="button" class="ep-act m-call" @onclick="OpenCall"><span class="ic"><i data-lucide="phone"></i></span>Call</button>
+                @if (CallSvc.VideoFeature)
+                {
+                    <button type="button" class="ep-act m-call" @onclick="OpenVideoCall"><span class="ic"><i data-lucide="video"></i></span>Video call</button>
+                }
                 <a class="ep-act m-calendar" href="@CalendarUrl"><span class="ic"><i data-lucide="calendar-search"></i></span>Calendar</a>
                 <a class="ep-act m-meeting" href="@MeetingUrl(null)"><span class="ic"><i data-lucide="calendar-plus"></i></span>Invite</a>
                 <button type="button" class="ep-act m-fav @(isFav ? "on" : "")" aria-pressed="@(isFav ? "true" : "false")"
@@ -495,6 +499,14 @@ else
     {
         if (person is null) return;
         var room = await CallSvc.CreateAsync(LinkKey);
+        if (room is null) Toasts.Show("Unable to start a call with this colleague.", ToastKind.Error);
+    }
+
+    /// "Video call" (only while 1:1 video is switched on): the same call, camera on once connected.
+    private async Task OpenVideoCall()
+    {
+        if (person is null) return;
+        var room = await CallSvc.CreateVideoAsync(LinkKey);
         if (room is null) Toasts.Show("Unable to start a call with this colleague.", ToastKind.Error);
     }
 

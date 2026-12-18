@@ -3,10 +3,14 @@
 @inject CallState CallSvc
 
 <div class="cx-picker" id="calls-picker" role="region" aria-labelledby="cx-picker-t">
-    <div class="cx-picker-h"><b id="cx-picker-t">Who do you want to call?</b><span>Type a name, then press Call. Only people who are online can answer right away.@if (!CallSvc.IsConnected) {<text> Connecting…</text>}</span></div>
+    <div class="cx-picker-h"><b id="cx-picker-t">Who do you want to call?</b><span>Type a name, then press @(Video ? "Call or Video call" : "Call"). Only people who are online can answer right away.@if (!CallSvc.IsConnected) {<text> Connecting…</text>}</span></div>
     <div class="cx-pick-row">
         <div class="cx-pick-in"><AppMemberPicker Placeholder="Type a name…" Value="@Peer" ValueChanged="PeerChanged" /></div>
         <button type="button" class="btn-primary cx-callbtn" disabled="@(Peer is null)" @onclick="OnCall"><i data-lucide="phone-outgoing"></i>Call</button>
+        @if (Video)
+        {
+            <button type="button" class="cx-callbtn vx-videobtn@(VideoFirst ? " vx-armed" : "")" disabled="@(Peer is null)" @onclick="OnVideoCall"><i data-lucide="video"></i>Video call</button>
+        }
     </div>
     @if (!string.IsNullOrEmpty(Notice))
     {
@@ -20,4 +24,9 @@
     /// "Calling Ayu…" while the outgoing call rings.
     [Parameter] public string? Notice { get; set; }
     [Parameter] public EventCallback OnCall { get; set; }
+    /// 1:1 video switched on: a secondary "Video call" next to Call (no delegate = no button).
+    [Parameter] public EventCallback OnVideoCall { get; set; }
+    /// Opened by /calls?callee=…&video=1 (Ctrl+K, a "Video call" link): the Video call button is the one to press.
+    [Parameter] public bool VideoFirst { get; set; }
+    private bool Video => OnVideoCall.HasDelegate;
 }

@@ -9,9 +9,14 @@
         <small>@(Subtitle ?? (IsGroup ? $"Group · {Room.Members.Count} members" : ""))</small>
         <LeavePill Status="@LeaveStatus" BackOn="@LeaveBackOn" />
     </div>
-    <div class="m-chat-acts4">
+    <div class="m-chat-acts4@(OnVideoCall.HasDelegate ? " vx-acts5" : "")">
         <button type="button" @onclick="OnCall" disabled="@CallDisabled"><i data-lucide="phone"></i>Call</button>
-        <a href="@MeetingHref"><i data-lucide="video"></i>Meeting</a>
+        @if (OnVideoCall.HasDelegate)
+        {
+            @* 1:1 video switched on: "Video" starts a video call, so Meeting (scheduling) takes calendar-plus. *@
+            <button type="button" @onclick="OnVideoCall" disabled="@CallDisabled"><i data-lucide="video"></i>Video</button>
+        }
+        <a href="@MeetingHref"><i data-lucide="@(OnVideoCall.HasDelegate ? "calendar-plus" : "video")"></i>Meeting</a>
         <button type="button" @onclick="OnSearch"><i data-lucide="search"></i>Search</button>
         <button type="button" @onclick="OnMute"><i data-lucide="@(Muted ? "bell-off" : "bell")"></i>@(Muted ? "Unmute" : "Mute")</button>
     </div>
@@ -93,6 +98,8 @@
     [Parameter] public bool CallDisabled { get; set; }
     [Parameter] public string MeetingHref { get; set; } = "/calendar";
     [Parameter] public EventCallback OnCall { get; set; }
+    /// DM with 1:1 video switched on: a "Video" action next to Call (no delegate = no button).
+    [Parameter] public EventCallback OnVideoCall { get; set; }
     [Parameter] public EventCallback OnSearch { get; set; }
     [Parameter] public EventCallback OnMute { get; set; }
     [Parameter] public EventCallback OnPinned { get; set; }

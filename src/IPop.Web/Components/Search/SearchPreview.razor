@@ -44,6 +44,10 @@
                 <div class="gs-pv-acts">
                     <button type="button" class="gs-btn pri" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Chat(key))"><i data-lucide="message-circle"></i>Chat</button>
                     <button type="button" class="gs-btn" @onclick="() => CallAsync(key)"><i data-lucide="phone"></i>Call</button>
+                    @if (Services.GetService(typeof(CallState)) is CallState { VideoFeature: true })
+                    {
+                        <button type="button" class="gs-btn" @onclick="() => CallAsync(key, video: true)"><i data-lucide="video"></i>Video call</button>
+                    }
                     <button type="button" class="gs-btn" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Calendar(key))"><i data-lucide="calendar-search"></i>Calendar</button>
                     <button type="button" class="gs-btn" @onclick="() => OnGoUrl.InvokeAsync(PLinks.Invite(key))"><i data-lucide="calendar-plus"></i>Invite</button>
                 </div>
@@ -153,11 +157,12 @@
         try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }   // the mail detail lands after the palette's own render pass
     }
 
-    private async Task CallAsync(string key)
+    /// video: "Video call" (only while 1:1 video is switched on): the same call, camera on once connected.
+    private async Task CallAsync(string key, bool video = false)
     {
         await OnClose.InvokeAsync();
         if (Services.GetService(typeof(CallState)) is not CallState calls) return;
-        if (await calls.CreateAsync(key) is null && Services.GetService(typeof(ToastService)) is ToastService toasts)
+        if (await (video ? calls.CreateVideoAsync(key) : calls.CreateAsync(key)) is null && Services.GetService(typeof(ToastService)) is ToastService toasts)
             toasts.Show(!string.IsNullOrWhiteSpace(calls.LastError) ? calls.LastError : "Could not start the call.", ToastKind.Error);
     }
 

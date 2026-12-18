@@ -21,7 +21,7 @@
     {
         <PersonPhone Person="selected" Favorite="Favorites.IsFavorite(selected.Key)" OnFavorite="() => ToggleFavorite(selected)"
             CalendarUrl="@CalendarUrl(selected)" MeetingUrl="@MeetingUrl(selected)"
-            OnBack="() => selected = null" OnChat="() => OpenChatWith(selected.Key)" OnCall="() => StartCallWith(selected.Key)" OnMail="() => OpenMailWith(selected.Key)">
+            OnBack="() => selected = null" OnChat="() => OpenChatWith(selected.Key)" OnCall="() => StartCallWith(selected.Key)" OnVideoCall="@(CallSvc.VideoFeature ? EventCallback.Factory.Create(this, () => StartVideoCallWith(selected.Key)) : default)" OnMail="() => OpenMailWith(selected.Key)">
             <Organization><a href="@ProfileUrl(selected)">View organization &amp; direct reports<i data-lucide="chevron-right"></i></a></Organization>
         </PersonPhone>
     }

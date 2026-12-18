@@ -29,7 +29,7 @@
     </div>
     <h2 class="cl-ptitle">Calls &amp; Meetings</h2>
     @if (!mDetail) { <CallsActionCards CallOpen="PickerOpen" OnCallNow="ToggleCallPicker" OnSchedule="ScheduleVoice" OnBookRoom="BookRoomCard" /> }
-    @if (PickerOpen && !mDetail) { <CallNowPanel Peer="selectedPeer" PeerChanged="OnPickPeer" Notice="@notice" OnCall="CallPeer" /> }
+    @if (PickerOpen && !mDetail) { <CallNowPanel Peer="selectedPeer" PeerChanged="OnPickPeer" Notice="@notice" OnCall="CallPeer" OnVideoCall="@(CallSvc.VideoFeature ? EventCallback.Factory.Create(this, VideoCallPeer) : default)" VideoFirst="videoArmed" /> }
     <div class="toolbar calls-toolbar">
         <div class="calls-tabs" role="tablist" aria-label="Calls and meetings">
             <button role="tab" aria-selected="@(tab == "recents" ? "true" : "false")" class="@(tab == "recents" ? "active" : "")" @onclick='() => SetTab("recents")'><i data-lucide="history"></i><span class="cl-seg-long"> Recents </span><span class="cl-seg-short">Recents</span><span>@history.Total</span></button>
@@ -373,13 +373,15 @@
         var query = Nav.ToAbsoluteUri(Nav.Uri).Query.TrimStart('?');
         if (string.IsNullOrEmpty(query) || _lastHandledQuery == query) return;
         string? callee = null;
+        videoArmed = false;
         foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var eq = part.IndexOf('=');
             if (eq < 0) continue;
-            if (!part[..eq].Equals("callee", StringComparison.OrdinalIgnoreCase)) continue;
+            // &video=1: the Video call button is the armed one (still never auto-ring).
+            if (part[..eq].Equals("video", StringComparison.OrdinalIgnoreCase)) { videoArmed = part[(eq + 1)..] == "1"; continue; }
+            if (!part[..eq].Equals("callee", StringComparison.OrdinalIgnoreCase) || callee is not null) continue;
             callee = Uri.UnescapeDataString(part[(eq + 1)..]);
-            break;
         }
         // Receiving side of /calls?callee=: a user id (token or raw Guid) first, a NIK only from an old link.
         callee = PLinks.UserId(callee)?.ToString("D") ?? PLinks.Nik(callee);
@@ -444,10 +446,16 @@
         StateHasChanged();
     }
 
-    private async Task CallPeer()
+    private bool videoArmed;
+
+    private Task CallPeer() => CallPeerAsync(video: false);
+    private Task VideoCallPeer() => CallPeerAsync(video: true);
+
+    private async Task CallPeerAsync(bool video)
     {
         if (selectedPeer is null) return;
-        var room = await CallSvc.CreateAsync(selectedPeer.UserId?.ToString() ?? selectedPeer.Nik);
+        var key = selectedPeer.UserId?.ToString() ?? selectedPeer.Nik;
+        var room = await (video ? CallSvc.CreateVideoAsync(key) : CallSvc.CreateAsync(key));
         if (room is null) { Toasts.Show(CallSvc.LastError ?? "Couldn't start the call. Try again.", ToastKind.Error); return; }
         notice = $"Calling {selectedPeer.Name}…";
         StateHasChanged();
