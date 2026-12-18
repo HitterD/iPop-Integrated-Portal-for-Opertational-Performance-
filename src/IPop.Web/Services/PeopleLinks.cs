@@ -16,7 +16,10 @@ public sealed class PeopleLinks
 
     /// Token for a NIK (legacy) or a user id in "D" format. A missing key (null/blank, e.g. a person row
     /// without a NIK for a non-admin viewer) gives "": the link then opens the page plain instead of throwing.
-    public string Token(string? key)
+    [Obsolete(NikCompat.Plan)]
+    public string Token(string? key) => KeyToken(key);
+
+    private string KeyToken(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return "";
         key = key.Trim();
@@ -28,54 +31,62 @@ public sealed class PeopleLinks
         return t;
     }
 
-    public string Token(Guid userId) => Token(userId.ToString("D"));
+    public string Token(Guid userId) => KeyToken(userId.ToString("D"));
 
     /// A missing or empty id gives "" (no token), never an exception.
     public string Token(Guid? userId) => userId is { } id && id != Guid.Empty ? Token(id) : "";
 
+    [Obsolete(NikCompat.Plan)]
     public string Tokens(IEnumerable<string?> niks) =>
-        string.Join(",", niks.Select(k => Token(k)).Where(t => t.Length > 0));
+        string.Join(",", niks.Select(KeyToken).Where(t => t.Length > 0));
 
     public string Tokens(IEnumerable<Guid> userIds) =>
         string.Join(",", userIds.Select(id => Token((Guid?)id)).Where(t => t.Length > 0));
 
     /// The key behind a token (a NIK, or a user id for tokens made from one), or the value itself when it
     /// isn't one of ours (legacy NIK links).
-    public string? Nik(string? tokenOrNik)
+    [Obsolete(NikCompat.Plan)]
+    public string? Nik(string? tokenOrNik) => KeyOf(tokenOrNik);
+
+    private string? KeyOf(string? tokenOrNik)
     {
         if (string.IsNullOrWhiteSpace(tokenOrNik)) return null;
         var v = tokenOrNik.Trim();
         return _keyByToken.TryGetValue(v, out var key) ? key : v;
     }
 
+    [Obsolete(NikCompat.Plan)]
     public List<string> Niks(string? csv) =>
-        Split(csv).Select(Nik).OfType<string>().ToList();
+        Split(csv).Select(KeyOf).OfType<string>().ToList();
 
     /// The user id behind a token, or a raw Guid; null for a NIK (old tab or bookmark): the caller then falls
     /// back to <see cref="Nik"/>, which every person endpoint of step A still accepts.
-    public Guid? UserId(string? tokenOrId) => Guid.TryParse(Nik(tokenOrId), out var id) ? id : null;
+    public Guid? UserId(string? tokenOrId) => Guid.TryParse(KeyOf(tokenOrId), out var id) ? id : null;
 
     public List<Guid> UserIds(string? csv) => Split(csv).Select(UserId).OfType<Guid>().ToList();
 
-    public string Chat(string nik) => $"/chat?p={Token(nik)}";
-    public string Mail(string nik) => $"/mail?to={Token(nik)}&compose=1";
-    public string Profile(string nik) => $"/directory/person/{Token(nik)}";
-    public string Calendar(string nik) => $"/calendar/person/{Token(nik)}";
+    [Obsolete(NikCompat.Plan)]
+    public string Chat(string nik) => $"/chat?p={KeyToken(nik)}";
+    [Obsolete(NikCompat.Plan)]
+    public string Mail(string nik) => $"/mail?to={KeyToken(nik)}&compose=1";
+    [Obsolete(NikCompat.Plan)]
+    public string Profile(string nik) => $"/directory/person/{KeyToken(nik)}";
+    [Obsolete(NikCompat.Plan)]
+    public string Calendar(string nik) => $"/calendar/person/{KeyToken(nik)}";
     /// Calendar → New meeting with this person.
-    public string Invite(string nik) => $"/calendar?invite={Token(nik)}";
+    [Obsolete(NikCompat.Plan)]
+    public string Invite(string nik) => $"/calendar?invite={KeyToken(nik)}";
 
-    public string Chat(Guid userId) => Chat(userId.ToString("D"));
-    public string Mail(Guid userId) => Mail(userId.ToString("D"));
-    public string Profile(Guid userId) => Profile(userId.ToString("D"));
-    public string Calendar(Guid userId) => Calendar(userId.ToString("D"));
-    public string Invite(Guid userId) => Invite(userId.ToString("D"));
+    public string Chat(Guid userId) => $"/chat?p={Token(userId)}";
+    public string Mail(Guid userId) => $"/mail?to={Token(userId)}&compose=1";
+    public string Profile(Guid userId) => $"/directory/person/{Token(userId)}";
+    public string Calendar(Guid userId) => $"/calendar/person/{Token(userId)}";
+    public string Invite(Guid userId) => $"/calendar?invite={Token(userId)}";
 
     private static string[] Split(string? csv) =>
         (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
-
-    public void RememberName(string nik, string name) => _names[nik] = name;
 
     /// Display name for a NIK (e.g. a news "user" target), looked up once per tab.
     public async Task<string> NameAsync(AuthState auth, string nik)
