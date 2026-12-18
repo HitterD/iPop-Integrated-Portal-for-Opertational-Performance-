@@ -386,6 +386,79 @@ public class DashboardAndSearchTests
 
         Assert.Equal(3, dto.Kpis.ChatUnread);   // 1 after the read mark + 2 in the never-read room
     }
+
+    // BIGIS #229: a poll's Content is "[poll]{json}" and its Votes may hold voter NIKs (old rows): the widget shows a label only.
+    [Fact]
+    public async Task Dashboard_chat_snippet_of_a_poll_is_a_friendly_label_and_never_leaks_votes_or_raw_json()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("DP_ME"); var b = t.AddUser("DP_B");
+        var room = t.AddRoom("group", "Lunch");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        t.AddMessage(room.Id, b.Id, "[poll]{\"Question\":\"Where   do we\\nlunch?\",\"Options\":[\"A\",\"B\"],\"AllowMultiple\":false,\"Votes\":{\"0\":[\"1234567\",\"7654321\"]}}");
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        var text = Assert.Single(dto.Chats).LastMessage;
+        Assert.Equal("Poll: Where do we lunch?", text);
+        Assert.DoesNotContain("1234567", text); Assert.DoesNotContain("Votes", text); Assert.DoesNotContain("[poll]", text); Assert.DoesNotContain("{", text);
+    }
+
+    [Fact]
+    public async Task Dashboard_chat_snippet_of_a_long_poll_question_is_cut_and_other_messages_stay_untouched()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("DP2_ME"); var b = t.AddUser("DP2_B");
+        var poll = t.AddRoom("group", "P"); var plain = t.AddRoom("group", "T");
+        foreach (var r in new[] { poll, plain }) { t.AddMember(r.Id, me.Id); t.AddMember(r.Id, b.Id); }
+        t.AddMessage(poll.Id, b.Id, "[poll]{\"Question\":\"" + new string('q', 200) + "\",\"Options\":[\"A\",\"B\"],\"Votes\":{\"1\":[\"9999999\"]}}");
+        t.AddMessage(plain.Id, b.Id, "see you at [poll] time");
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        var cut = dto.Chats.Single(c => c.Id == poll.Id).LastMessage!;
+        Assert.StartsWith("Poll: qqq", cut); Assert.EndsWith("…", cut); Assert.True(cut.Length <= 81); Assert.DoesNotContain("9999999", cut);
+        Assert.Equal("see you at [poll] time", dto.Chats.Single(c => c.Id == plain.Id).LastMessage);
+    }
+
+    [Fact]
+    public async Task Dashboard_chat_snippet_of_an_unreadable_poll_falls_back_to_plain_Poll()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("DP3_ME"); var b = t.AddUser("DP3_B");
+        var bad = new[] { "[poll]{not json 7777777", "[poll]{\"Question\":\"  \",\"Votes\":{\"0\":[\"7777777\"]}}", "[poll]{\"Votes\":{\"0\":[\"7777777\"]}}", "[poll]{\"Question\":42,\"Votes\":{\"0\":[\"7777777\"]}}" };
+        foreach (var (content, i) in bad.Select((c, i) => (c, i)))
+        {
+            var room = t.AddRoom("group", "R" + i);
+            t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+            t.AddMessage(room.Id, b.Id, content);
+        }
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        Assert.Equal(4, dto.Chats.Count);
+        Assert.All(dto.Chats, c => Assert.Equal("Poll", c.LastMessage));
+    }
+
+    [Fact]
+    public async Task Dashboard_mention_attention_row_of_a_poll_message_shows_the_label_not_the_json()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("DP4_ME"); var b = t.AddUser("DP4_B");
+        var room = t.AddRoom("group", "Mentions");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        var msg = t.AddMessage(room.Id, b.Id, "[poll]{\"Question\":\"Friday?\",\"Options\":[\"Y\",\"N\"],\"Votes\":{\"0\":[\"5555555\"]}}");
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
+        Assert.Equal("Poll: Friday?", row.Sub);
+    }
     [Fact]
     public async Task Dashboard_missed_calls_show_count_and_newest_three_callers()
     {
