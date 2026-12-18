@@ -657,6 +657,7 @@ app.MapMailTags();
 app.MapMailSettings();
 app.MapProjects();
 app.MapProjectFields();
+app.MapProjectChecklist();
 app.MapProjectTime();
 app.MapProjectPortfolio();
 app.MapMeetings();

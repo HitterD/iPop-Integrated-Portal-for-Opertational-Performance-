@@ -32,6 +32,8 @@ public interface IProjectService
     Task<TaskResultDto> UpdateTaskAsync(Guid actorId, Guid taskId, UpdateTaskRequest req, CancellationToken ct);
     /// Soft delete (task + subtasks share one batch id); undo via RestoreTasksAsync.
     Task<DeleteTaskResultDto> DeleteTaskAsync(Guid actorId, Guid taskId, CancellationToken ct);
+    /// Orders a task's checklist (subtask) items; the list must hold every live item once.
+    Task<MemberResultDto> ReorderSubtasksAsync(Guid actorId, Guid parentTaskId, IReadOnlyList<Guid> orderedIds, CancellationToken ct);
     Task<MemberResultDto> RestoreTasksAsync(Guid actorId, Guid projectId, Guid batchId, CancellationToken ct);
     Task<int> PurgeDeletedTasksAsync(DateTime olderThanUtc, CancellationToken ct);
 

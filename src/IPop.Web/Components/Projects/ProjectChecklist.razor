@@ -1,0 +1,173 @@
+@using IPop.Application.Projects
+@using Microsoft.AspNetCore.Components.Web
+@inject IJSRuntime JS
+@* The rows of a task's checklist (subtasks) in the three task surfaces. Click the text to edit (Enter saves, Esc
+   cancels), the bin deletes, and on desktop a row drags to a new place. The "add an item" input stays with the
+   host surface, so the look of each surface is unchanged. Variant: page | panel | drawer. *@
+@foreach (var st in Rows)
+{
+    var sub = st;
+    var done = sub.Status == "done";
+    var editing = editingId == sub.Id;
+    var title = pendingTitles.GetValueOrDefault(sub.Id, sub.Title);
+    var rowCls = $"{RowClass(done)} cl-row{(ReadOnly ? " ro" : "")}{(dragId == sub.Id ? " cl-drag" : "")}{OverClass(sub.Id)}";
+    <div class="@rowCls" @key="sub.Id" data-flip-key="@sub.Id" data-cl-id="@sub.Id" role="listitem"
+         draggable="@(CanDrag && !editing ? "true" : "false")"
+         @ondragstart="() => StartDrag(sub.Id)" @ondragenter="() => overId = sub.Id"
+         @ondragover:preventDefault @ondrop="() => DropOn(sub.Id)" @ondragend="EndDrag">
+        @if (CanDrag) { <span class="cl-grip" aria-hidden="true"><i data-lucide="grip-vertical"></i></span> }
+        @if (Variant == "panel")
+        {
+            <button type="button" class="pv2-cb @(done ? "on" : "")" role="checkbox" aria-checked="@(done ? "true" : "false")" aria-label="@title" disabled="@ReadOnly" @onclick="() => OnToggle.InvokeAsync(sub)"></button>
+        }
+        else if (Variant == "drawer")
+        {
+            <button type="button" class="td-sub-check @(done ? "on" : "")" disabled="@ReadOnly" aria-label="Toggle @title" @onclick="() => OnToggle.InvokeAsync(sub)">@if (done) { <i data-lucide="check"></i> }</button>
+        }
+        else
+        {
+            <button type="button" class="tp-ckb" role="checkbox" aria-checked="@(done ? "true" : "false")" aria-label="@title" disabled="@ReadOnly" @onclick="() => OnToggle.InvokeAsync(sub)"><span class="tp-ck"><i data-lucide="check"></i></span></button>
+        }
+        @if (editing)
+        {
+            <input type="text" class="cl-edit" maxlength="200" aria-label="Edit checklist item" @ref="editBox" @onkeydown:stopPropagation="true"
+                   @bind="editText" @bind:event="oninput" @onkeydown="e => EditKey(e, sub)" @onblur="() => Commit(sub)" />
+        }
+        else if (ReadOnly)
+        {
+            <span class="@TextClass(done)">@title</span>
+        }
+        else
+        {
+            <span class="@TextClass(done) cl-text" tabindex="0" role="button" title="Click to edit" @onclick="() => StartEdit(sub)" @onkeydown="e => TextKey(e, sub)" @onkeydown:stopPropagation="true">@title</span>
+        }
+        @if (!ReadOnly && !editing)
+        {
+            <button type="button" class="cl-del @(Variant == "drawer" ? "td-sub-remove" : "")" title="Delete item" aria-label="Delete @title" @onclick="() => OnDelete.InvokeAsync(sub.Id)"><i data-lucide="@(Variant == "drawer" ? "x" : "trash-2")"></i></button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<ProjectTaskDto> Items { get; set; } = [];
+    [Parameter] public string Variant { get; set; } = "page";
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<ProjectTaskDto> OnToggle { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+    [Parameter] public EventCallback<(Guid Id, string Title)> OnRename { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorder { get; set; }
+
+    private Guid? editingId, dragId, overId;
+    private string editText = "";
+    private bool focusEdit;
+    private ElementReference editBox;
+    private List<Guid>? localOrder;
+    private string lastSig = "";
+    private int lastCount = -1;
+    private readonly Dictionary<Guid, string> pendingTitles = [];
+
+    // Touch screens have no HTML5 drag, so the phone drawer keeps its order as is.
+    private bool CanDrag => !ReadOnly && Variant != "drawer" && Items.Count > 1;
+
+    private IEnumerable<ProjectTaskDto> Rows
+    {
+        get
+        {
+            if (localOrder is null) return Items;
+            var byId = Items.ToDictionary(i => i.Id);
+            return localOrder.Where(byId.ContainsKey).Select(id => byId[id]);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        var sig = string.Join(',', Items.Select(i => i.Id));
+        if (sig != lastSig) { localOrder = null; lastSig = sig; }
+        if (editingId is { } id && Items.All(i => i.Id != id)) editingId = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusEdit)
+        {
+            focusEdit = false;
+            try { await editBox.FocusAsync(); } catch { }
+        }
+        if (Items.Count != lastCount)
+        {
+            lastCount = Items.Count;
+            try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
+        }
+    }
+
+    private string RowClass(bool done) => Variant switch
+    {
+        "panel" => $"pv2p-cl{(done ? " done" : "")}",
+        "drawer" => "td-subtask",
+        _ => $"tp-li{(done ? " dn" : "")}"
+    };
+
+    private string TextClass(bool done) => Variant switch
+    {
+        "drawer" => done ? "done" : "",
+        _ => "tx"
+    };
+
+    private string OverClass(Guid id)
+    {
+        if (dragId is not { } d || overId != id || d == id) return "";
+        var order = Rows.Select(r => r.Id).ToList();
+        return order.IndexOf(d) < order.IndexOf(id) ? " cl-over-dn" : " cl-over-up";
+    }
+
+    // ---- edit in place ----
+    private void StartEdit(ProjectTaskDto sub)
+    {
+        if (ReadOnly) return;
+        editingId = sub.Id;
+        editText = pendingTitles.GetValueOrDefault(sub.Id, sub.Title);
+        focusEdit = true;
+    }
+
+    private void TextKey(KeyboardEventArgs e, ProjectTaskDto sub)
+    {
+        if (e.Key is "Enter" or "F2") StartEdit(sub);
+    }
+
+    private async Task EditKey(KeyboardEventArgs e, ProjectTaskDto sub)
+    {
+        if (e.Key == "Enter") await Commit(sub);
+        else if (e.Key == "Escape") editingId = null;
+    }
+
+    private async Task Commit(ProjectTaskDto sub)
+    {
+        if (editingId != sub.Id) return;
+        editingId = null;
+        var text = editText.Trim();
+        if (ReadOnly || text.Length == 0 || text == sub.Title) return;
+        pendingTitles[sub.Id] = text;
+        try { await OnRename.InvokeAsync((sub.Id, text)); }
+        finally { pendingTitles.Remove(sub.Id); }
+    }
+
+    // ---- drag to reorder ----
+    private void StartDrag(Guid id) { if (CanDrag) dragId = id; }
+
+    private void EndDrag() { dragId = null; overId = null; }
+
+    private async Task DropOn(Guid targetId)
+    {
+        var moving = dragId;
+        dragId = null; overId = null;
+        if (!CanDrag || moving is not { } m || m == targetId) return;
+        var order = Rows.Select(r => r.Id).ToList();
+        var to = order.IndexOf(targetId);
+        if (order.IndexOf(m) < 0 || to < 0) return;
+        order.Remove(m);
+        order.Insert(to, m);
+        localOrder = order;
+        try { await OnReorder.InvokeAsync(order); }
+        finally { localOrder = null; }
+    }
+}

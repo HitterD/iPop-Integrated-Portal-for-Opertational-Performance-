@@ -352,6 +352,7 @@ else
                     OnBackToPanel="BackToPanel" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart"
                     OnMoveToGroup="HandleMoveTaskToGroup" OnRequestExtension="OpenExtensionModal" OnDelete="HandleDeleteTask"
                     OnTaskChanged="HandleDrawerTaskChanged" />
@@ -364,6 +365,7 @@ else
                     OnClose="CloseTaskEditor" OnOpenFull="OpenFullEditor" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart" OnTaskChanged="HandleDrawerTaskChanged" />
             }
         }
@@ -429,6 +431,7 @@ else
         OnAddSubtask="HandleAddSubtask"
         OnToggleSubtask="HandleToggleSubtask"
         OnDeleteSubtask="HandleDeleteSubtask"
+        OnRenameSubtask="HandleRenameSubtask"
         NavTasks="DrawerNavTasks"
         OnNavigate="OpenTaskEditor"
         OnStatusChange="HandleStatusChangeDirect"

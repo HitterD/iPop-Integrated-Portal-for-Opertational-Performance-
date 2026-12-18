@@ -238,3 +238,6 @@ public record TaskResultDto(bool Success, ProjectTaskDto? Task, string? Error);
 public record MemberResultDto(bool Success, string? Error);
 
 public record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
+
+/// The full, ordered list of a task's checklist (subtask) ids.
+public record ReorderSubtasksRequest(IReadOnlyList<Guid> Ids);

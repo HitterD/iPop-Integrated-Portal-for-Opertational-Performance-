@@ -592,7 +592,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
 
         var now = DateTime.UtcNow;
         var maxSort = await db.ProjectTasks
-            .Where(t => t.ProjectId == req.ProjectId && t.Status == status && t.ParentTaskId == req.ParentTaskId)
+            // A checklist item goes to the end of its checklist whatever the status of its neighbours.
+            .Where(t => t.ProjectId == req.ProjectId && (req.ParentTaskId != null || t.Status == status) && t.ParentTaskId == req.ParentTaskId)
             .Select(t => (int?)t.SortOrder)
             .MaxAsync(ct) ?? 0;
 
@@ -969,7 +970,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
                 .Where(t => t.ProjectId == task.ProjectId && t.Status == newStatus && t.ParentTaskId == task.ParentTaskId)
                 .Select(t => (int?)t.SortOrder)
                 .MaxAsync(ct) ?? 0;
-            task.SortOrder = req.SortOrder ?? (maxSort + 100);
+            // Ticking a checklist item must not reshuffle the checklist: it keeps its place.
+            if (req.SortOrder.HasValue || task.ParentTaskId is null) task.SortOrder = req.SortOrder ?? (maxSort + 100);
             if (newStatus == "done") nextRecurringId = await QueueNextRecurrenceAsync(task, actorId, ct);
             SetStatus(task, newStatus, DateTime.UtcNow);
         }
