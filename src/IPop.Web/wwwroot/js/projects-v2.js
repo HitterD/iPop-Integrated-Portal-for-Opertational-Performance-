@@ -358,7 +358,7 @@
       panelHandler = e => {
         if (e.defaultPrevented || !document.getElementById('pv2-panel')) return;
         if (e.key !== 'Escape' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        if (e.target.closest && e.target.closest('.cl-edit')) return;   // a checklist item being edited: Esc only cancels that edit
+        if (e.target.closest && e.target.closest('.cl-edit, .cl-menu')) return;   // a checklist item being edited or its move menu: Esc only closes that
         // Date picker and AppSelect popups own their arrow keys and Esc (Esc closes the popup, not the panel).
         if (document.querySelector(OVERLAYS) || document.querySelector('.pv2-stpop, .pv2p-deppop, .quick-assign-popover, .plist-menu, .dp-pop, .app-select-pop.on')) return;
         if (e.key !== 'Escape' && typing(e.target)) return;
@@ -378,7 +378,7 @@
       pageHandler = e => {
         if (e.defaultPrevented || !document.getElementById('tdp')) return;
         if (e.key !== 'Escape' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        if (e.target.closest && e.target.closest('.cl-edit')) return;   // a checklist item being edited: Esc only cancels that edit
+        if (e.target.closest && e.target.closest('.cl-edit, .cl-menu')) return;   // a checklist item being edited or its move menu: Esc only closes that
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
         if (document.querySelector('.proj-modal, .pv2-scrim, .rep-scrim, .evidence-modal-backdrop, .confirm-center, .confirm-backdrop, .modal-backdrop, .av-backdrop, .attachment-viewer, .nas-picker'))
           return;

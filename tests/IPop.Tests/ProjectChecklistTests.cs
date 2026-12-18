@@ -234,6 +234,7 @@ public class ProjectChecklistRowsTests
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddScoped<IPop.Web.Services.OverlayStack>();
         return ctx;
     }
 
@@ -363,6 +364,105 @@ public class ProjectChecklistRowsTests
         Assert.All(cut.FindAll(".cl-row button"), x => Assert.True(x.HasAttribute("disabled")));
     }
 
+    [Theory]
+    [InlineData("page")]
+    [InlineData("panel")]
+    [InlineData("drawer")]
+    public void Move_menu_offers_up_and_down_but_not_past_the_ends(string variant)
+    {
+        using var ctx = NewCtx();
+        var a = Item("A"); var b = Item("B"); var c = Item("C"); var spy = new Spy();
+        var cut = Render(ctx, variant, [a, b, c], spy);
+        Assert.Equal(3, cut.FindAll("button.cl-more").Count);
+        Assert.Empty(cut.FindAll(".cl-menu"));
+
+        cut.FindAll("button.cl-more")[0].Click();
+        Assert.Equal(["down"], cut.FindAll(".cl-menu [data-move]").Select(x => x.GetAttribute("data-move")));
+        cut.FindAll("button.cl-more")[0].Click();                       // the same button closes it
+        Assert.Empty(cut.FindAll(".cl-menu"));
+
+        cut.FindAll("button.cl-more")[1].Click();
+        Assert.Equal(["up", "down"], cut.FindAll(".cl-menu [data-move]").Select(x => x.GetAttribute("data-move")));
+        cut.Find(".cl-menu-scrim").Click();                              // a tap outside closes it
+        Assert.Empty(cut.FindAll(".cl-menu"));
+
+        cut.FindAll("button.cl-more")[2].Click();
+        Assert.Equal(["up"], cut.FindAll(".cl-menu [data-move]").Select(x => x.GetAttribute("data-move")));
+        Assert.Contains("Move up", cut.Find(".cl-menu").TextContent);
+        Assert.DoesNotContain("Move down", cut.Find(".cl-menu").TextContent);
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("drawer")]
+    public void Move_up_and_Move_down_send_the_full_new_order_and_close_the_menu(string variant)
+    {
+        using var ctx = NewCtx();
+        var a = Item("A"); var b = Item("B"); var c = Item("C"); var spy = new Spy();
+        var cut = Render(ctx, variant, [a, b, c], spy);
+
+        cut.FindAll("button.cl-more")[1].Click();
+        cut.Find(".cl-menu [data-move=down]").Click();                   // B down: A C B
+        Assert.Equal([a.Id, c.Id, b.Id], spy.Orders[0]);
+        Assert.Empty(cut.FindAll(".cl-menu"));
+
+        cut.FindAll("button.cl-more")[2].Click();
+        cut.Find(".cl-menu [data-move=up]").Click();                     // C up: A C B (the host has not reloaded, so rows are still A B C)
+        Assert.Equal([a.Id, c.Id, b.Id], spy.Orders[1]);
+
+        cut.FindAll("button.cl-more")[0].Click();
+        cut.Find(".cl-menu [data-move=down]").Click();                   // A down: B A C
+        Assert.Equal([b.Id, a.Id, c.Id], spy.Orders[2]);
+    }
+
+    [Fact]
+    public async Task Escape_and_phone_Back_close_the_move_menu_first_without_reordering()
+    {
+        using var ctx = NewCtx();
+        var stack = ctx.Services.GetRequiredService<IPop.Web.Services.OverlayStack>();
+        var spy = new Spy();
+        var cut = Render(ctx, "drawer", [Item("A"), Item("B")], spy);
+        Assert.False(stack.Any);
+        cut.FindAll("button.cl-more")[0].Click();
+        Assert.True(stack.Any);                                           // Esc / Back now close the menu, not the sheet behind it
+        Assert.True(await stack.CloseTopAsync());
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".cl-menu")));
+        Assert.False(stack.Any);
+        Assert.Empty(spy.Orders);
+
+        cut.FindAll("button.cl-more")[0].Click();                         // picking an item and a tap outside both release the layer
+        cut.Find(".cl-menu [data-move=down]").Click();
+        Assert.False(stack.Any);
+        cut.FindAll("button.cl-more")[1].Click();
+        cut.Find(".cl-menu-scrim").Click();
+        Assert.False(stack.Any);
+    }
+
+    [Theory]
+    [InlineData("page")]
+    [InlineData("panel")]
+    [InlineData("drawer")]
+    public void Viewer_and_a_single_item_have_no_move_menu(string variant)
+    {
+        using var ctx = NewCtx();
+        var viewer = Render(ctx, variant, [Item("A"), Item("B")], new Spy(), ro: true);
+        Assert.Empty(viewer.FindAll("button.cl-more, .cl-menu, .cl-menu-scrim"));
+        var single = Render(ctx, variant, [Item("Only")], new Spy());
+        Assert.Empty(single.FindAll("button.cl-more"));
+        Assert.Single(single.FindAll("button.cl-del"));
+    }
+
+    [Fact]
+    public void Phone_sheet_passes_the_reorder_handler_through()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "IPop.slnx"))) dir = dir.Parent;
+        var page = File.ReadAllText(Path.Combine(dir!.FullName, "src/IPop.Web/Pages/Projects.razor"));
+        Assert.Contains("OnReorderSubtasks=\"HandleReorderSubtasks\"", page[page.IndexOf("<ProjectTaskDrawer ", StringComparison.Ordinal)..]);
+        var drawer = File.ReadAllText(Path.Combine(dir.FullName, "src/IPop.Web/Components/Projects/ProjectTaskDrawer.razor"));
+        Assert.Contains("OnReorder=\"OnReorderSubtasks\"", drawer);
+    }
+
     private sealed class NoApi : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
@@ -421,6 +521,9 @@ public class ProjectChecklistRowsTests
             .Add(x => x.Today, DateTime.Today).Add(x => x.Options, ProjectStatusUi.StageDefaults)
             .Add(x => x.OnDeleteSubtask, (Guid id) => deleted.Add(id))
             .Add(x => x.OnRenameSubtask, ((Guid Id, string Title) m) => renamed.Add((m.Id, m.Title))));
+        cut.WaitForState(() => cut.FindAll(".pv2p-cl .cl-del").Count > 0, TimeSpan.FromSeconds(5));
+        // The panel body renders one frame late and again after it shows; let that settle before clicking.
+        System.Threading.Thread.Sleep(60);
         cut.WaitForState(() => cut.FindAll(".pv2p-cl .cl-del").Count > 0, TimeSpan.FromSeconds(5));
         cut.Find(".pv2p-cl .cl-del").Click();
         Assert.Equal([a.Id], deleted);
