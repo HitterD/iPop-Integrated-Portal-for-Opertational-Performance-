@@ -5,7 +5,10 @@
    Restore happens once — after that the in-memory token answers. *@
 <Router AppAssembly="@typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)" OnNavigateAsync="Guard">
     <Found Context="routeData">
-        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)"/>
+        @* The layout's error boundary is per page: a late failure of the page just left must not replace this one. *@
+        <CascadingValue Name="RoutePage" Value="routeData.PageType">
+            <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)"/>
+        </CascadingValue>
         <FocusOnNavigate RouteData="@routeData" Selector="h1" />
     </Found>
 </Router>
