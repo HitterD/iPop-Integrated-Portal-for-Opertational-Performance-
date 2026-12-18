@@ -253,7 +253,7 @@ else
                                     FieldValues="taskFieldValues"
                                     OnSetFieldValue="SetFieldValue"
                                     OnDeleteField="DeleteField"
-                                    PrefKey="@($"projects.cols.{currentUserNik}.{selectedProjectId}")"
+                                    PrefKey="@(currentUserId is { } colsUser ? $"projects.cols.{colsUser}.{selectedProjectId}" : null)" LegacyPrefKey="@(string.IsNullOrEmpty(currentUserNik) ? null : $"projects.cols.{currentUserNik}.{selectedProjectId}")"
                                     CanManageGroups="CanManageMembers"
                                     OnCreateGroup="CreateGroup"
                                     OnUpdateGroup="UpdateGroup"
@@ -356,7 +356,7 @@ else
                     OnBackToPanel="BackToPanel" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
-                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart"
                     OnMoveToGroup="HandleMoveTaskToGroup" OnRequestExtension="OpenExtensionModal" OnDelete="HandleDeleteTask"
                     OnTaskChanged="HandleDrawerTaskChanged" />
@@ -369,7 +369,7 @@ else
                     OnClose="CloseTaskEditor" OnOpenFull="OpenFullEditor" OnNavigate="OpenTaskEditor"
                     OnStatusChange="HandleStatusChangeDirect" OnToggleAssignee="HandleToggleAssignee"
                     OnToggleSubtask="HandleToggleSubtask" OnAddSubtask="HandleAddSubtask"
-                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks"
+                    OnDeleteSubtask="HandleDeleteSubtask" OnRenameSubtask="HandleRenameSubtask" OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
                     OnPriority="HandlePanelPriority" OnDue="HandlePanelDue" OnStart="HandlePanelStart" OnTaskChanged="HandleDrawerTaskChanged" />
             }
         }
@@ -436,7 +436,7 @@ else
         OnToggleSubtask="HandleToggleSubtask"
         OnDeleteSubtask="HandleDeleteSubtask"
         OnRenameSubtask="HandleRenameSubtask"
-        OnReorderSubtasks="HandleReorderSubtasks"
+        OnReorderSubtasks="HandleReorderSubtasks" OnSubtaskMade="HandleSubtaskMade"
         NavTasks="DrawerNavTasks"
         OnNavigate="OpenTaskEditor"
         OnStatusChange="HandleStatusChangeDirect"
@@ -604,7 +604,7 @@ else
     private bool overdueOnly = false;
     private string priorityFilter = "";
     private HashSet<Guid> criticalPathIds = [];
-    private string? currentUserNik;   // own NIK: only the column-pref key
+    private string? currentUserNik;   // own NIK: only to read the old column-pref key once
     private Guid? currentUserId;
 
     private int VisibleTaskCount

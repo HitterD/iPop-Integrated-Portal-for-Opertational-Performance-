@@ -183,6 +183,7 @@ public class ProjectChecklistEndpointTests
         b.Services.AddSingleton<IRealtime>(realtime);
         b.Services.AddSingleton<INotificationGatewayService, HubWorld.Gateway>();
         b.Services.AddScoped<IProjectService, ProjectService>();
+        b.Services.AddScoped<IProjectChecklistItems, ProjectService>();
         await using var app = b.Build();
         app.UseAuthentication();
         app.UseAuthorization();

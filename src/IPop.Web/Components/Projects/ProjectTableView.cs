@@ -53,6 +53,9 @@ public partial class ProjectTableView
 
     /// localStorage key of the column preference (order, hidden, widths): per user and per project.
     [Parameter] public string? PrefKey { get; set; }
+    /// The key older builds wrote (the caller's NIK in place of the user id): read once when PrefKey has nothing yet,
+    /// then copied to PrefKey. Never written after that.
+    [Parameter] public string? LegacyPrefKey { get; set; }
 
     // Selection for bulk actions (owned by the page, which renders the bulk bar).
     [Parameter] public IReadOnlySet<Guid> SelectedIds { get; set; } = new HashSet<Guid>();

@@ -10,8 +10,8 @@ public sealed partial class ProjectService
     private const int MaxDuplicateRows = 600;
 
     /// Copies the selected tasks into the same group (a selected subtask is copied under its own parent) and
-    /// returns how many copies were made. A copy starts "not started"; the evidence block, time logged, comments,
-    /// files and dependencies stay with the original. Subtasks whose parent is also selected are copied with it.
+    /// returns how many copies were made. A copy starts "not started" (its light checklist items come along, unticked); the evidence block, time logged, comments,
+    /// files, dependencies and the repeat rule stay with the original. Subtasks whose parent is also selected are copied with it.
     private async Task<int> DuplicateTasksAsync(Guid projectId, IReadOnlyList<ProjectTask> selected, Guid actorId, DateTime now,
         List<BulkSkippedDto> skipped, CancellationToken ct)
     {
@@ -30,6 +30,7 @@ public sealed partial class ProjectService
         var sourceIds = sources.Select(t => t.Id).ToList();
         var assignees = await db.ProjectTaskAssignees.AsNoTracking().Where(a => sourceIds.Contains(a.TaskId)).ToListAsync(ct);
         var values = await db.ProjectTaskFieldValues.AsNoTracking().Where(v => sourceIds.Contains(v.ProjectTaskId)).ToListAsync(ct);
+        var checklist = await db.ProjectTaskChecklistItems.AsNoTracking().Where(i => sourceIds.Contains(i.TaskId)).ToListAsync(ct);
 
         var todo = await ResolveStatusAsync(projectId, "todo", null, null, ct);
         var nextSort = (await db.ProjectTasks.Where(t => t.ProjectId == projectId && t.Status == "todo" && t.ParentTaskId == null)
@@ -50,7 +51,7 @@ public sealed partial class ProjectService
                 Status = "todo", StatusOptionId = todo.OptionId, Priority = s.Priority,
                 StartDate = s.StartDate, DueDate = s.DueDate, DeadlineDate = s.DeadlineDate,
                 ConstraintType = s.ConstraintType, ConstraintDate = s.ConstraintDate, EstimatedHours = s.EstimatedHours,
-                SortOrder = sort, IsRecurring = s.IsRecurring, RecurrenceRule = s.RecurrenceRule, Tags = s.Tags,
+                SortOrder = sort, Tags = s.Tags,   // a copy does not repeat: IsRecurring / RecurrenceRule are not copied, so no second series starts
                 CreatedById = actorId, CreatedAt = now, UpdatedAt = now
             };
             db.ProjectTasks.Add(copy);
@@ -59,6 +60,10 @@ public sealed partial class ProjectService
             foreach (var v in values.Where(v => v.ProjectTaskId == s.Id))
                 db.ProjectTaskFieldValues.Add(new ProjectTaskFieldValue
                     { Id = Guid.NewGuid(), ProjectTaskId = id, ProjectFieldId = v.ProjectFieldId, Value = v.Value, UpdatedAt = now });
+            // The light checklist (theme B2) comes along, every item unticked like a not-started copy.
+            foreach (var i in checklist.Where(i => i.TaskId == s.Id))
+                db.ProjectTaskChecklistItems.Add(new ProjectTaskChecklistItem
+                    { Id = Guid.NewGuid(), TaskId = id, Text = i.Text, IsDone = false, SortOrder = i.SortOrder, CreatedAt = now, CreatedById = actorId, UpdatedAt = now });
             db.ProjectTaskActivities.Add(new ProjectTaskActivity
                 { Id = Guid.NewGuid(), TaskId = id, ActorId = actorId, Action = "duplicated", OldValue = s.Title, CreatedAt = now });
             return copy;

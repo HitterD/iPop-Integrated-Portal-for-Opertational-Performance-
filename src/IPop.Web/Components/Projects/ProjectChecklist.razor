@@ -5,7 +5,8 @@
 @implements IDisposable
 @* The rows of a task's checklist (subtasks) in the three task surfaces. Click the text to edit (Enter saves, Esc
    cancels), the bin deletes, and on desktop a row drags to a new place. The "add an item" input stays with the
-   host surface, so the look of each surface is unchanged. Variant: page | panel | drawer. *@
+   host surface, so the look of each surface is unchanged. Variant: page | panel | drawer. The light checklist
+   (ProjectLightChecklist) reuses these rows for its items and adds the "Make subtask" button. *@
 @foreach (var st in Rows)
 {
     var sub = st;
@@ -32,7 +33,7 @@
         }
         @if (editing)
         {
-            <input type="text" class="cl-edit" maxlength="200" aria-label="Edit checklist item" @ref="editBox" @onkeydown:stopPropagation="true"
+            <input type="text" class="cl-edit" maxlength="@MaxLength" aria-label="Edit checklist item" @ref="editBox" @onkeydown:stopPropagation="true"
                    @bind="editText" @bind:event="oninput" @onkeydown="e => EditKey(e, sub)" @onblur="() => Commit(sub)" />
         }
         else if (ReadOnly)
@@ -47,6 +48,10 @@
         {
             var idx = RowIds.IndexOf(sub.Id);
             <div class="cl-acts">
+                @if (OnMakeSubtask.HasDelegate)
+                {
+                    <button type="button" class="cl-mk" title="Make subtask" aria-label="Make @title a subtask" @onclick="() => OnMakeSubtask.InvokeAsync(sub.Id)"><i data-lucide="list-tree"></i><span>Make subtask</span></button>
+                }
                 @if (CanMove)
                 {
                     <button type="button" class="cl-more" title="Move item" aria-label="Move @title" aria-haspopup="menu" aria-expanded="@(menuId == sub.Id ? "true" : "false")" @onclick="() => ToggleMenu(sub.Id)"><i data-lucide="more-horizontal"></i></button>
@@ -73,6 +78,9 @@
     [Parameter] public EventCallback<Guid> OnDelete { get; set; }
     [Parameter] public EventCallback<(Guid Id, string Title)> OnRename { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorder { get; set; }
+    /// Set only by the light checklist (theme B2): adds a "Make subtask" button to every row.
+    [Parameter] public EventCallback<Guid> OnMakeSubtask { get; set; }
+    [Parameter] public int MaxLength { get; set; } = 200;
 
     private Guid? editingId, dragId, overId, menuId;
     private bool focusMenu;
