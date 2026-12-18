@@ -285,7 +285,8 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
             {
                 "Number" => decimal.TryParse(fv, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? n.ToString(CultureInfo.InvariantCulture) : null,
                 "Date" => DateTime.TryParseExact(fv, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ? fv : null,
-                "Dropdown" => (field.OptionsJson is { } oj && JsonSerializer.Deserialize<List<string>>(oj)!.Contains(fv)) ? fv : null,
+                "Dropdown" or "Label" => ProjectFieldOptions.Parse(field.OptionsJson).FirstOrDefault(o => o.Name == fv)?.Name,
+                "Checkbox" => fv is "true" or "1" ? "true" : null,
                 "Person" => null,
                 _ => fv.Length <= 2048 ? fv : fv[..2048]
             };

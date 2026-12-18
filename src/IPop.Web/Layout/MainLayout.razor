@@ -262,7 +262,7 @@
         </DesktopOnly>
 
         <CascadingValue Value="this">
-            <ErrorBoundary @ref="errorBoundary">
+            <RouteErrorBoundary @ref="errorBoundary">
                 <ChildContent>
                     @* Re-keyed by "Try again" so the page is rebuilt and loads its data afresh. *@
                     <div @key="bodyKey" style="display:contents">@Body</div>
@@ -282,7 +282,7 @@
                         </div>
                     </div>
                 </ErrorContent>
-            </ErrorBoundary>
+            </RouteErrorBoundary>
         </CascadingValue>
         </div>
         <CommandPalette />
@@ -328,7 +328,7 @@
 
     public static string PushBannerTitle(bool phone, bool windows)
         => !phone && windows ? "Turn on Windows notifications" : "Turn on notifications";
-    private ErrorBoundary? errorBoundary;
+    private RouteErrorBoundary? errorBoundary;
 
     private bool IsProjectsPage
     {

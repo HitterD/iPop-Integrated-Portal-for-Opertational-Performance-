@@ -1,10 +1,14 @@
 namespace IPop.Application.Projects;
 
-public record ProjectFieldDto(Guid Id, Guid ProjectId, string Name, string Type, IReadOnlyList<string> Options, int SortOrder);
+/// <summary>OptionColors runs parallel to Options (#rrggbb) for the Label type and is null for every other type.</summary>
+public record ProjectFieldDto(Guid Id, Guid ProjectId, string Name, string Type, IReadOnlyList<string> Options, int SortOrder,
+    IReadOnlyList<string>? OptionColors = null);
 public record ProjectFieldValueDto(Guid FieldId, string Value);
 public record ProjectTaskFieldValuesDto(Guid TaskId, IReadOnlyList<ProjectFieldValueDto> Values);
-public record CreateProjectFieldRequest(string? Name, string? Type, IReadOnlyList<string>? Options);
-public record UpdateProjectFieldRequest(string? Name, IReadOnlyList<string>? Options, int? SortOrder);
+public record CreateProjectFieldRequest(string? Name, string? Type, IReadOnlyList<string>? Options,
+    IReadOnlyList<string>? OptionColors = null);
+public record UpdateProjectFieldRequest(string? Name, IReadOnlyList<string>? Options, int? SortOrder,
+    IReadOnlyList<string>? OptionColors = null);
 public record SetProjectFieldValueRequest(string? Value);
 public record ProjectFieldResult<T>(T? Data, string? Error)
 {

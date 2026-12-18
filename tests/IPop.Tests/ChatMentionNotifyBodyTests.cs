@@ -38,17 +38,27 @@ public class ChatMentionNotifyBodyTests
         t.Db.SaveChanges();
         more?.Invoke(t, bea);
 
+        // TestDb is ONE SQLite connection and EF re-registers its SQLite functions on it for every new DbContext, which SQLite refuses
+        // (error 5) while another statement is active on the connection. So while the worker runs, this thread must not touch the
+        // database at all: it waits for the worker's own final save instead of polling with a second context.
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var services = new ServiceCollection();
-        services.AddScoped(_ => new IPopDbContext(t.Options));
+        services.AddScoped(_ =>
+        {
+            var ctx = new IPopDbContext(t.Options);
+            // The gateway saves on this same scoped context first (mention still un-notified); the worker's last save marks it notified.
+            ctx.SavedChanges += (_, _) =>
+            {
+                if (ctx.ChangeTracker.Entries<ChatMention>().Any(e => e.Entity.NotifiedAt != null)) done.TrySetResult();
+            };
+            return ctx;
+        });
         services.AddScoped<INotificationGateway>(sp => new NotificationGateway(NullLogger<NotificationGateway>.Instance, sp.GetRequiredService<IPopDbContext>(), new NoBroadcast()));
         await using var provider = services.BuildServiceProvider();
         var worker = new ChatMentionNotifyWorker(provider.GetRequiredService<IServiceScopeFactory>());
         await worker.StartAsync(default);
-        try
-        {
-            for (var i = 0; i < 200 && !t.Verify().ChatMentions.Any(m => m.NotifiedAt != null); i++) await Task.Delay(25);
-        }
-        finally { await worker.StopAsync(default); }
+        try { await done.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+        finally { await worker.StopAsync(default); }   // returns once the loop has exited, so the reads below have the connection to themselves
 
         var db = t.Verify();
         Assert.NotNull(db.ChatMentions.Single().NotifiedAt);

@@ -9,6 +9,12 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 
 const BASE = process.env.BASE || 'http://127.0.0.1:5173';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Waits for a condition on the wire instead of a fixed time; fails with `what` when it never comes true.
+const until = async (what, fn, timeout = 15000) => { for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) if (fn()) return; assert.fail(`timed out waiting for ${what}`); };
+// A page closing under a request that a route handler is still answering is not a test failure (that is how the test ends),
+// but any other error is. Playwright rethrows a handler's rejection as an unhandled one, which killed node after every assertion had passed.
+const closed = e => /Target page, context or browser has been closed|Target closed|has been closed/i.test(String(e && e.message));
 const API = process.env.CHAT_API;
 if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and pass its URL)'); process.exit(2); }
 
@@ -24,13 +30,13 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
     await ctx.addInitScript(() => { try { localStorage.setItem('ipop-theme', 'light'); localStorage.setItem('ipop.refresh', 'r'); } catch {} });
     const page = await ctx.newPage();
-    const wire = { rest: [], frames: [], sockets: [] };
+    const wire = { rest: [], frames: [], sockets: [], inflight: new Set() };
     page.on('pageerror', e => errors.push(`${user.nik}: ${e.message}`));
     const admin = user.nik === 'ADM-1';
     const me = { nik: user.nik, name: user.name, position: null, department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ', manager: null, email: user.email,
       extension: null, location: null, status: 'online', roles: admin ? ['Admin'] : ['Employee'], userId: user.id };
     await page.route(/\/appsettings[^/]*\.json/, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ApiBase: API }) }));
-    await page.route(API + '/**', async r => {
+    const handle = async r => {
       const req = r.request(), p = new URL(req.url()).pathname;
       const json = (body, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
       if (req.method() === 'OPTIONS') return r.fallback();
@@ -45,6 +51,11 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
       }
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
       return r.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+    };
+    await page.route(API + '/**', r => {
+      const run = handle(r).catch(e => { if (!closed(e)) errors.push(`${user.nik}: route ${r.request().url()}: ${e.message}`); });
+      wire.inflight.add(run); run.finally(() => wire.inflight.delete(run));
+      return run;
     });
     await page.routeWebSocket(/\/hubs\//, ws => {
       const hub = new URL(ws.url()).pathname;
@@ -76,7 +87,7 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
   await a.page.waitForSelector(`${dot}.on`, { timeout: 15000 });
   await a.page.click('.room-item:has-text("Ratna Wulandari")');        // the open conversation header follows too
   await a.page.waitForSelector('.conv-header .status-badge.on, .conv-header .status-dot.on', { timeout: 15000 });
-  for (let i = 0; i < 100 && !targets(adm, 'presenceChanged').length; i++) await adm.page.waitForTimeout(100);
+  await until('the admin tab to receive presenceChanged', () => targets(adm, 'presenceChanged').some(f => f.includes(RATNA.nik)));
 
   // Ordinary user: marked hub URL, the server's switch says id-only, the dot moved on presenceChangedById, and no NIK on /hubs/app.
   assert.ok(a.wire.sockets.some(u => u.includes('/hubs/app') && /[?&]idOnly=1(&|$)/.test(u)), `/hubs/app?idOnly=1 (saw ${a.wire.sockets.join(', ')})`);
@@ -91,9 +102,14 @@ if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and
   assert.ok(targets(adm, 'presenceChanged').some(f => f.includes(RATNA.nik)), 'the admin tab still got presenceChanged(nik, ..)');
 
   assert.deepEqual(errors, [], 'no page errors');
-  // Heartbeats may still be in a route callback: drop the routes first, or route.fetch throws on a closed context
-  // after every assertion has passed (CI flake on main and PR runs, 2026-12-18).
-  for (const s of [a, adm, r]) { await s.page.unrouteAll({ behavior: 'ignoreErrors' }); await s.ctx.close(); }
+  // Shut down in the order that leaves nothing in flight: let the pending REST answers finish (the open conversation fires pins/messages
+  // requests the test does not care about), drop the routes (ignoring handlers still running), then close the sockets and the contexts.
+  for (const s of [a, adm, r]) await until('in-flight requests to settle', () => s.wire.inflight.size === 0, 5000).catch(() => {});   // best effort: unrouteAll below is the guarantee
+  for (const s of [a, adm, r]) await s.page.unrouteAll({ behavior: 'ignoreErrors' });
+  for (const s of [a, adm, r]) await s.ctx.close();
   await browser.close();
+  assert.deepEqual(errors, [], 'no route errors while closing');
   console.log('ok   presence: ordinary tab live by user id with no NIK on /hubs/app; admin keeps the legacy event');
 })().catch(e => { console.error('FAIL', e.message); process.exit(1); });
+// A route handler that rejects after the page is gone must never be what ends the process; real failures are collected in `errors` above.
+process.on('unhandledRejection', e => { if (closed(e)) return; console.error('FAIL (unhandled)', e && e.message); process.exit(1); });

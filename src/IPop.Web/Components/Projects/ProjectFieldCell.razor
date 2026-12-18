@@ -1,15 +1,22 @@
 @using IPop.Application.Projects
 
-<div class="project-field-cell" @onclick:stopPropagation="true">
-    @if (editing && !ReadOnly)
+@* One custom-field value: shown by type (Label as a coloured pill, Checkbox as a tick box, Number right-aligned,
+   Person with an avatar, Link with an icon) and edited in place. Used by the Table and the task views. *@
+<div class="project-field-cell pf-@Field.Type.ToLowerInvariant()" @onclick:stopPropagation="true">
+    @if (Field.Type == "Checkbox")
     {
-        @if (Field.Type == "Dropdown")
+        <button type="button" class="pf-check @(Checked ? "on" : "")" role="checkbox" aria-checked="@(Checked ? "true" : "false")" aria-label="@Field.Name"
+                disabled="@ReadOnly" @onclick="Toggle"></button>
+    }
+    else if (editing && !ReadOnly)
+    {
+        @if (Field.Type is "Dropdown" or "Label")
         {
-            <AppSelect Value="@(current ?? "")" ValueChanged="Save" Options="DropdownOptions" Label="@Field.Name" Block="true" />
+            <AppSelect Value="@(current ?? "")" ValueChanged="Save" Options="DropdownOptions" Label="@Field.Name" Block="true" OpenOnShow="true" />
         }
         else if (Field.Type == "Person")
         {
-            <AppSelect Value="@(current ?? "")" ValueChanged="Save" Options="PersonOptions" Label="@Field.Name" Block="true" />
+            <AppSelect Value="@(current ?? "")" ValueChanged="Save" Options="PersonOptions" Label="@Field.Name" Block="true" OpenOnShow="true" />
         }
         else
         {
@@ -21,7 +28,14 @@
     }
     else
     {
-        <button type="button" disabled="@ReadOnly" class="project-field-value" title="Edit @Field.Name" @onclick="BeginEdit">@DisplayValue</button>
+        <button type="button" disabled="@ReadOnly" class="project-field-value @(LabelColor is null ? "" : "pf-pill")" style="@(LabelColor is null ? null : $"--c:{LabelColor}")" title="Edit @Field.Name" @onclick="BeginEdit">
+            @if (Field.Type == "Person" && PersonId is { } pid && PersonName is not null)
+            {
+                <PersonAvatar UserId="@pid" Name="@PersonName" Size="20" Class="pf-av" Decorative="true" />
+            }
+            else if (Field.Type == "Link" && !string.IsNullOrEmpty(Value)) { <i data-lucide="link"></i> }
+            @DisplayValue
+        </button>
     }
 </div>
 
@@ -33,9 +47,24 @@
     [Parameter] public EventCallback<string?> ValueChanged { get; set; }
     private bool editing;
     private string? current;
-    private string DisplayValue => Field.Type == "Person" && Guid.TryParse(Value, out var id)
-        ? Members.FirstOrDefault(m => m.UserId == id)?.Name ?? "—"
+    private bool Checked => Field.Type == "Checkbox" && Value is "true";
+    private Guid? PersonId => Field.Type == "Person" && Guid.TryParse(Value, out var id) ? id : null;
+    private string? PersonName => PersonId is { } id ? Members.FirstOrDefault(m => m.UserId == id)?.Name : null;
+    private string DisplayValue => Field.Type == "Person" && PersonId is not null
+        ? PersonName ?? "—"
         : string.IsNullOrEmpty(Value) ? "—" : Value;
+
+    /// The colour of the chosen Label option (palette hex), or null for every other type or an empty cell.
+    private string? LabelColor
+    {
+        get
+        {
+            if (Field.Type != "Label" || string.IsNullOrEmpty(Value)) return null;
+            var at = Field.Options.ToList().IndexOf(Value);
+            var c = at >= 0 && Field.OptionColors is { } colors && at < colors.Count ? colors[at] : null;
+            return ProjectStatusUi.SafeColor(c);
+        }
+    }
 
     private List<AppOption> DropdownOptions => [new("", "—"), .. Field.Options.Select(o => new AppOption(o, o))];
     private List<AppOption> PersonOptions => [new("", "—"), .. Members.Select(m => new AppOption(m.UserId.ToString(), m.Name))];
@@ -48,6 +77,13 @@
         editing = false;
         await ValueChanged.InvokeAsync(string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
+
+    private async Task Toggle()
+    {
+        if (ReadOnly) return;
+        await ValueChanged.InvokeAsync(Checked ? null : "true");
+    }
+
     private Task OnKeyDown(KeyboardEventArgs args)
     {
         if (args.Key == "Escape") Cancel();
