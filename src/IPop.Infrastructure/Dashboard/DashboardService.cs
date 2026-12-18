@@ -115,7 +115,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             var last = lastMsgs.FirstOrDefault(m => m.RoomId == r.Id);
             var peer = r.Type == "dm" ? dmPeers.FirstOrDefault(p => p.RoomId == r.Id) : null;
             var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : r.Name ?? "Group";
-            var text = last is null ? null : last.IsDeleted ? "Message deleted" : Snip(last.Content, 80);
+            var text = last is null ? null : last.IsDeleted ? "Message deleted" : ChatSnip(last.Content, 80);
             return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor,
                 peer is null ? null : PeopleViewer.Nik(isAdmin, peer.Nik), peer?.UserId);
         }).ToList();
@@ -243,7 +243,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Take(3)
             .Select(x => new DashboardAttentionItem("mention",
                 x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {x.Room}" : $"{FirstName(x.Sender)} mentioned you",
-                Snip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}")));
+                ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}")));
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
         var noteNotes = await db.NotificationDeliveries.AsNoTracking()
@@ -385,6 +385,22 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
     private static string? Snip(string? s, int max) =>
         s is null ? null : s.Length <= max ? s : s[..max].TrimEnd() + "…";
+
+    /// Chat message text for a Dashboard snippet. A poll message is "[poll]{json}" and its Votes hold voter keys (NIKs in old
+    /// rows), so it is never shown raw: "Poll: <question>", or just "Poll" when there is no readable question.
+    private static string? ChatSnip(string? content, int max)
+    {
+        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(content, max);
+        string? question = null;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(content![IPop.Application.Chat.PollVotes.Prefix.Length..]) is System.Text.Json.Nodes.JsonObject poll
+                && poll["Question"] is System.Text.Json.Nodes.JsonValue q && q.TryGetValue<string>(out var text))
+                question = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch (Exception) { /* not valid JSON, or too deep: fall back to plain "Poll" */ }
+        return string.IsNullOrEmpty(question) ? "Poll" : Snip("Poll: " + question, max);
+    }
 
     private static string LocalLabel(DateTime utc, TimeZoneInfo tz, DateTime localToday)
     {
