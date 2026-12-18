@@ -107,6 +107,7 @@
         var sig = string.Join(',', Items.Select(i => i.Id));
         if (sig != lastSig) { localOrder = null; lastSig = sig; }
         if (editingId is { } id && Items.All(i => i.Id != id)) editingId = null;
+        if (menuId is { } open && Items.All(i => i.Id != open)) CloseMenu();   // its item was deleted elsewhere: release the overlay layer
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -232,10 +233,16 @@
         await Apply(order);
     }
 
+    // One reorder at a time: a second Move (or drop) while the first call is still running is ignored,
+    // so two quick taps cannot send two lists built from the same old order.
+    private bool reordering;
+
     private async Task Apply(List<Guid> order)
     {
+        if (reordering) return;
+        reordering = true;
         localOrder = order;
         try { await OnReorder.InvokeAsync(order); }
-        finally { localOrder = null; }
+        finally { localOrder = null; reordering = false; }
     }
 }

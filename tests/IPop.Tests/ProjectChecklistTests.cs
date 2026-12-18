@@ -438,6 +438,46 @@ public class ProjectChecklistRowsTests
         Assert.False(stack.Any);
     }
 
+    [Fact]
+    public async Task Overlay_layer_is_released_when_the_open_menus_item_disappears()
+    {
+        using var ctx = NewCtx();
+        var stack = ctx.Services.GetRequiredService<IPop.Web.Services.OverlayStack>();
+        var a = Item("A"); var b = Item("B"); var c = Item("C");
+        var cut = Render(ctx, "page", [a, b, c], new Spy());
+        cut.FindAll("button.cl-more")[1].Click();
+        Assert.True(stack.Any);
+        cut.Render(p => p.Add(x => x.Items, (IReadOnlyList<ProjectTaskDto>)[a, c]));   // B was deleted by someone else
+        Assert.Empty(cut.FindAll(".cl-menu"));
+        Assert.False(stack.Any);                                                         // Esc now reaches the sheet, not a dead menu
+        Assert.False(await stack.CloseTopAsync());
+    }
+
+    [Fact]
+    public async Task A_second_Move_while_the_first_call_is_running_is_ignored()
+    {
+        using var ctx = NewCtx();
+        var a = Item("A"); var b = Item("B"); var c = Item("C");
+        var gate = new TaskCompletionSource();
+        var orders = new List<IReadOnlyList<Guid>>();
+        var cut = ctx.Render<ProjectChecklist>(p => p
+            .Add(x => x.Variant, "drawer").Add(x => x.Items, (IReadOnlyList<ProjectTaskDto>)[a, b, c])
+            .Add(x => x.OnReorder, async (IReadOnlyList<Guid> ids) => { orders.Add(ids); await gate.Task; }));
+
+        cut.FindAll("button.cl-more")[0].Click();
+        cut.Find(".cl-menu [data-move=down]").Click();                  // first call starts and waits
+        cut.FindAll("button.cl-more")[1].Click();
+        cut.Find(".cl-menu [data-move=down]").Click();                  // second tap while the first is in flight
+        Assert.Single(orders);
+        Assert.Equal([b.Id, a.Id, c.Id], orders[0]);
+
+        gate.SetResult();
+        await cut.InvokeAsync(() => Task.Delay(20));
+        cut.FindAll("button.cl-more")[1].Click();
+        cut.Find(".cl-menu [data-move=down]").Click();                  // free again
+        Assert.Equal(2, orders.Count);
+    }
+
     [Theory]
     [InlineData("page")]
     [InlineData("panel")]
