@@ -207,11 +207,7 @@
                             @if (!ReadOnly)
                             {
                                 <div class="td-sub-add"><i data-lucide="plus"></i><input placeholder="Add a subtask and press Enter" aria-label="Add a subtask" @bind="newSubtaskTitle" @onkeydown="@(async e => { if (e.Key == "Enter") await HandleAddSubtask(); })" /><button type="button" aria-label="Add subtask" @onclick="HandleAddSubtask"><i data-lucide="arrow-up"></i></button></div>
-                            }
-                            @if (Task is { ParentTaskId: null } lightHost)
-                            {
-                                <ProjectLightChecklist Variant="drawer" TaskId="lightHost.Id" ProjectId="lightHost.ProjectId" ReadOnly="ReadOnly" OnSubtaskMade="OnSubtaskMade" />
-                            }
+                            } @if (Task is { ParentTaskId: null } lightHost) { <ProjectLightChecklist Variant="drawer" TaskId="lightHost.Id" ProjectId="lightHost.ProjectId" ReadOnly="ReadOnly" OnSubtaskMade="OnSubtaskMade" /> }
                             @if (Fields.Count > 0)
                             {
                                 <div class="td-fields">
@@ -433,9 +429,7 @@
     [Parameter] public EventCallback<ProjectTaskDto> OnToggleSubtask { get; set; }
     [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
     [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
-    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
-    /// "Make subtask" in the light Checklist created a subtask: the page reloads the Subtasks.
-    [Parameter] public EventCallback OnSubtaskMade { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; } [Parameter] public EventCallback OnSubtaskMade { get; set; }   // OnSubtaskMade: the light Checklist made a subtask, reload Subtasks
     /// The current view's filtered task order; drives the "n / N" pager (Alt+Left/Right).
     [Parameter] public List<ProjectTaskDto> NavTasks { get; set; } = [];
     [Parameter] public EventCallback<ProjectTaskDto> OnNavigate { get; set; }
