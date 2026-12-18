@@ -182,17 +182,22 @@
                     </div>
 
                     <div class="tp-sec tp-card tp-rv" style="--d:4">
-                        <div class="tp-sec-h"><h3><span class="tp-ic c-green"><i data-lucide="list-checks"></i></span>Checklist</h3><small class="pv2-num">@done of @Subtasks.Count</small></div>
+                        <div class="tp-sec-h"><h3><span class="tp-ic c-blue"><i data-lucide="list-tree"></i></span>Subtasks</h3><small class="pv2-num">@done of @Subtasks.Count</small></div>
                         @if (Subtasks.Count > 0) { <div class="tp-meter" role="img" aria-label="@done of @Subtasks.Count done"><i style="width:@(100 * done / Subtasks.Count)%"></i></div> }
                         <div class="tp-cl">
                             <ProjectChecklist Variant="page" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="OnToggleSubtask" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
                             @if (!ReadOnly)
                             {
-                                <label class="tp-li add"><i data-lucide="plus"></i><input type="text" maxlength="200" placeholder="Add an item and press Enter" aria-label="Add a checklist item" @bind="newItem" @bind:event="oninput" @onkeydown="AddItemKey" /></label>
+                                <label class="tp-li add"><i data-lucide="plus"></i><input type="text" maxlength="200" placeholder="Add a subtask and press Enter" aria-label="Add a subtask" @bind="newItem" @bind:event="oninput" @onkeydown="AddItemKey" /></label>
                             }
-                            else if (Subtasks.Count == 0) { <div class="tp-muted" style="padding:6px 10px">No checklist yet.</div> }
+                            else if (Subtasks.Count == 0) { <div class="tp-muted" style="padding:6px 10px">No subtasks yet.</div> }
                         </div>
                     </div>
+
+                    @if (t.ParentTaskId is null)
+                    {
+                        <ProjectLightChecklist Variant="page" TaskId="t.Id" ProjectId="t.ProjectId" ReadOnly="ReadOnly" OnSubtaskMade="OnSubtaskMade" />
+                    }
 
                     <div class="tp-sec tp-card tp-rv" style="--d:5">
                         <div class="tp-sec-h"><h3><span class="tp-ic c-violet"><i data-lucide="paperclip"></i></span>Evidence &amp; files</h3><small class="pv2-num">@files.Count</small></div>
@@ -348,6 +353,8 @@
     [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
     [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
+    /// "Make subtask" in the light Checklist created a subtask: the page reloads the Subtasks.
+    [Parameter] public EventCallback OnSubtaskMade { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, string? Priority)> OnPriority { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Due)> OnDue { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Start)> OnStart { get; set; }

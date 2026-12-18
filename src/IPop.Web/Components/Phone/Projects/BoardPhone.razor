@@ -32,8 +32,8 @@
                     </span>
                     @if (task.SubtaskCount > 0)
                     {
-                        <span class="pa-mbar" role="img" aria-label="@task.SubtaskDoneCount of @task.SubtaskCount checklist items done"><i style="width:@(task.SubtaskDoneCount * 100 / task.SubtaskCount)%"></i></span>
-                        <span class="pa-mchk">@task.SubtaskDoneCount / @task.SubtaskCount checklist</span>
+                        <span class="pa-mbar" role="img" aria-label="@task.SubtaskDoneCount of @task.SubtaskCount subtasks done"><i style="width:@(task.SubtaskDoneCount * 100 / task.SubtaskCount)%"></i></span>
+                        <span class="pa-mchk">@task.SubtaskDoneCount / @task.SubtaskCount subtasks</span>
                     }
                     @if (task.Assignees.Count > 0)
                     {

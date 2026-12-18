@@ -251,7 +251,7 @@ public class ProjectStatusSetUiTests
         Assert.Contains("late", card.QuerySelector(".pa-mdue")!.TextContent);
         Assert.Equal("2", card.QuerySelector(".pa-mcnt")!.TextContent.Trim());
         Assert.Contains("width:25%", card.QuerySelector(".pa-mbar > i")!.GetAttribute("style"));
-        Assert.Contains("1 / 4 checklist", card.TextContent);
+        Assert.Contains("1 / 4 subtasks", card.TextContent);
         Assert.Contains("Jane Doe", card.QuerySelector(".pa-mpeople")!.GetAttribute("aria-label"));
         Assert.DoesNotContain("99999", card.InnerHtml);
     }

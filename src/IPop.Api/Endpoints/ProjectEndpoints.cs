@@ -1375,7 +1375,7 @@ public static class ProjectEndpoints
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
-        // POST /api/projects/{projectId}/tasks/bulk — status|assign|unassign|due|group|priority|delete
+        // POST /api/projects/{projectId}/tasks/bulk — status|assign|unassign|due|group|priority|duplicate|delete
         g.MapPost("/{projectId:guid}/tasks/bulk", async (Guid projectId, BulkTaskRequest req,
             HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {

@@ -8,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Api.Endpoints;
 
 /// Checklist items are subtasks: add / rename / tick / delete go through the task endpoints in
-/// ProjectEndpoints. Only the order of a checklist has its own route.
+/// ProjectEndpoints. Only the order of a checklist has its own route. The light checklist (theme B2) is in
+/// ProjectLightChecklistEndpoints.
 public static class ProjectChecklistEndpoints
 {
     public static IEndpointRouteBuilder MapProjectChecklist(this IEndpointRouteBuilder app)
@@ -49,6 +50,8 @@ public static class ProjectChecklistEndpoints
             }
             return Results.Ok(result);
         }).RequirePermission("projects.write");
+
+        ProjectLightChecklistEndpoints.Map(g);   // theme B2: the light checklist of a task
 
         return app;
     }

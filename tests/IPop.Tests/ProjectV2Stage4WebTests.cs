@@ -261,7 +261,7 @@ public class ProjectV2Stage4WebTests
         var subs = new[] { MakeTask("Export items", "todo"), MakeTask("Check items", "done") };
         ProjectTaskDto? ticked = null;
         var cut = RenderPanel(ctx, MakeTask("Parent"), subs, onToggle: EventCallback.Factory.Create<ProjectTaskDto>(this, s => ticked = s));
-        var boxes = cut.FindAll("[data-sec=checklist] .pv2-cb");
+        var boxes = cut.FindAll("[data-sec=subtasks] .pv2-cb");
         Assert.Equal(2, boxes.Count);
         boxes[0].Click();
         Assert.Equal(subs[0].Id, ticked!.Id);
@@ -295,7 +295,7 @@ public class ProjectV2Stage4WebTests
         Assert.Empty(cut.FindAll("[data-act=add-owner]"));
         Assert.Empty(cut.FindAll("[data-act=add-dep]"));
         Assert.Empty(cut.FindAll(".pv2p-add"));
-        Assert.True(cut.Find("[data-sec=checklist] .pv2-cb").HasAttribute("disabled"));
+        Assert.True(cut.Find("[data-sec=subtasks] .pv2-cb").HasAttribute("disabled"));
     }
 
     // ───────── Automations ─────────

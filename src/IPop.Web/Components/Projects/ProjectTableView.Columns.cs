@@ -38,7 +38,16 @@ public partial class ProjectTableView
         loadedPrefKey = PrefKey;
         prefs = new TableColumnPrefs();
         if (string.IsNullOrEmpty(PrefKey)) return;
-        try { prefs = ProjectTableColumns.Parse(await JS.InvokeAsync<string?>("ipop.prefGet", PrefKey)); }
+        try
+        {
+            var raw = await JS.InvokeAsync<string?>("ipop.prefGet", PrefKey);
+            if (raw is null && !string.IsNullOrEmpty(LegacyPrefKey))
+            {
+                raw = await JS.InvokeAsync<string?>("ipop.prefGet", LegacyPrefKey);
+                if (raw is not null) await JS.InvokeVoidAsync("ipop.prefSet", PrefKey, raw);   // moved to the user-id key
+            }
+            prefs = ProjectTableColumns.Parse(raw);
+        }
         catch { /* corrupt or unavailable storage: fall back to defaults */ }
     }
 

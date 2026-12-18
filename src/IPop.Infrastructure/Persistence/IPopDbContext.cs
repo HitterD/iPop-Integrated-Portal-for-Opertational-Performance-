@@ -113,6 +113,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<ProjectTaskDependency> ProjectTaskDependencies => Set<ProjectTaskDependency>();
     public DbSet<ProjectStatusOption> ProjectStatusOptions => Set<ProjectStatusOption>();
     public DbSet<ProjectStatusSet> ProjectStatusSets => Set<ProjectStatusSet>();
+    public DbSet<ProjectTaskChecklistItem> ProjectTaskChecklistItems => Set<ProjectTaskChecklistItem>();
     public DbSet<ProjectSavedView> ProjectSavedViews => Set<ProjectSavedView>();
     public DbSet<TaskTimeEntry> TaskTimeEntries => Set<TaskTimeEntry>();
     public DbSet<ProjectRoom> ProjectRooms => Set<ProjectRoom>();
@@ -771,6 +772,13 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => x.DepartmentId);
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Department).WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
+        });
+        b.Entity<ProjectTaskChecklistItem>(e =>
+        {
+            e.Property(x => x.Text).HasMaxLength(300);
+            e.HasIndex(x => new { x.TaskId, x.SortOrder });
+            e.HasOne(x => x.Task).WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<ProjectTemplate>(e =>
         {

@@ -130,15 +130,20 @@
                     <span class="pv2p-muted"><i data-lucide="repeat"></i> @(t.IsRecurring ? "Repeats" : "Does not repeat")</span>
                 </div>
 
-                <div class="pv2p-sec" data-sec="checklist">
-                    <h4>Checklist <em class="pv2-num @(clFlash ? "flash" : "")" id="pv2p-clc">@Subtasks.Count(s => s.Status == "done")/@Subtasks.Count</em></h4>
+                <div class="pv2p-sec" data-sec="subtasks">
+                    <h4>Subtasks <em class="pv2-num @(clFlash ? "flash" : "")" id="pv2p-clc">@Subtasks.Count(s => s.Status == "done")/@Subtasks.Count</em></h4>
                     <ProjectChecklist Variant="panel" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="ToggleSub" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
-                    @if (Subtasks.Count == 0) { <div class="pv2p-muted">No checklist yet.</div> }
+                    @if (Subtasks.Count == 0) { <div class="pv2p-muted">No subtasks yet.</div> }
                     @if (!ReadOnly)
                     {
-                        <label class="pv2p-add"><i data-lucide="plus"></i><input type="text" maxlength="200" placeholder="Add a checklist item" aria-label="Add a checklist item" @bind="newItem" @bind:event="oninput" @onkeydown="AddItemKey" /></label>
+                        <label class="pv2p-add"><i data-lucide="plus"></i><input type="text" maxlength="200" placeholder="Add a subtask" aria-label="Add a subtask" @bind="newItem" @bind:event="oninput" @onkeydown="AddItemKey" /></label>
                     }
                 </div>
+
+                @if (t.ParentTaskId is null)
+                {
+                    <ProjectLightChecklist Variant="panel" TaskId="t.Id" ProjectId="t.ProjectId" ReadOnly="ReadOnly" OnSubtaskMade="OnSubtaskMade" />
+                }
 
                 <div class="pv2p-sec" data-sec="dependencies">
                     <h4>Dependencies</h4>
@@ -246,6 +251,8 @@
     [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
     [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
+    /// "Make subtask" in the light Checklist created a subtask: the page reloads the Subtasks.
+    [Parameter] public EventCallback OnSubtaskMade { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, string? Priority)> OnPriority { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Due)> OnDue { get; set; }
     [Parameter] public EventCallback<(ProjectTaskDto Task, DateTime? Start)> OnStart { get; set; }

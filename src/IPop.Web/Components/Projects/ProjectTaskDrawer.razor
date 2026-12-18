@@ -125,7 +125,7 @@
                             <ol>
                                 <li class="@(Task.Assignees.Count > 0 ? "done" : "")"><span class="ck">@if (Task.Assignees.Count > 0) { <i data-lucide="check"></i> }</span>Assign someone</li>
                                 <li class="@(editDue is not null ? "done" : "")"><span class="ck">@if (editDue is not null) { <i data-lucide="check"></i> }</span>Set a due date</li>
-                                <li class="@(HasDetails ? "done" : "")"><span class="ck">@if (HasDetails) { <i data-lucide="check"></i> }</span>Add details (description or checklist)</li>
+                                <li class="@(HasDetails ? "done" : "")"><span class="ck">@if (HasDetails) { <i data-lucide="check"></i> }</span>Add details (description or subtasks)</li>
                             </ol>
                         </div>
                     }
@@ -201,13 +201,13 @@
                         <div class="td-group-head"><span class="td-group-ic det"><i data-lucide="align-left"></i></span><span class="td-group-t"><b>Details</b><small>What needs to be done</small></span></div>
                         <div class="td-group-body">
                             <textarea disabled="@ReadOnly" rows="3" @bind="editDesc" @bind:after="SaveSoon" placeholder="Describe the task: what, where, and anything the team should know…"></textarea>
-                            <div class="td-section-head td-sub-head"><span>Checklist</span><span>@Subtasks.Count(s => s.Status == "done") of @Subtasks.Count</span></div>
+                            <div class="td-section-head td-sub-head"><span>Subtasks</span><span>@Subtasks.Count(s => s.Status == "done") of @Subtasks.Count</span></div>
                             @if (Subtasks.Count > 0) { <div class="td-progress"><div style="width:@(100 * Subtasks.Count(s => s.Status == "done") / Subtasks.Count)%"></div></div> }
                             <ProjectChecklist Variant="drawer" Items="Subtasks" ReadOnly="ReadOnly" OnToggle="OnToggleSubtask" OnDelete="OnDeleteSubtask" OnRename="OnRenameSubtask" OnReorder="OnReorderSubtasks" />
                             @if (!ReadOnly)
                             {
-                                <div class="td-sub-add"><i data-lucide="plus"></i><input placeholder="Add a step and press Enter" @bind="newSubtaskTitle" @onkeydown="@(async e => { if (e.Key == "Enter") await HandleAddSubtask(); })" /><button type="button" aria-label="Add step" @onclick="HandleAddSubtask"><i data-lucide="arrow-up"></i></button></div>
-                            }
+                                <div class="td-sub-add"><i data-lucide="plus"></i><input placeholder="Add a subtask and press Enter" aria-label="Add a subtask" @bind="newSubtaskTitle" @onkeydown="@(async e => { if (e.Key == "Enter") await HandleAddSubtask(); })" /><button type="button" aria-label="Add subtask" @onclick="HandleAddSubtask"><i data-lucide="arrow-up"></i></button></div>
+                            } @if (Task is { ParentTaskId: null } lightHost) { <ProjectLightChecklist Variant="drawer" TaskId="lightHost.Id" ProjectId="lightHost.ProjectId" ReadOnly="ReadOnly" OnSubtaskMade="OnSubtaskMade" /> }
                             @if (Fields.Count > 0)
                             {
                                 <div class="td-fields">
@@ -429,7 +429,7 @@
     [Parameter] public EventCallback<ProjectTaskDto> OnToggleSubtask { get; set; }
     [Parameter] public EventCallback<Guid> OnDeleteSubtask { get; set; }
     [Parameter] public EventCallback<(Guid Id, string Title)> OnRenameSubtask { get; set; }
-    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<Guid>> OnReorderSubtasks { get; set; } [Parameter] public EventCallback OnSubtaskMade { get; set; }   // OnSubtaskMade: the light Checklist made a subtask, reload Subtasks
     /// The current view's filtered task order; drives the "n / N" pager (Alt+Left/Right).
     [Parameter] public List<ProjectTaskDto> NavTasks { get; set; } = [];
     [Parameter] public EventCallback<ProjectTaskDto> OnNavigate { get; set; }
