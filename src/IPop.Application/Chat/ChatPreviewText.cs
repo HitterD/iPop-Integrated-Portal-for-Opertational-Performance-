@@ -11,6 +11,14 @@ public static class ChatPreviewText
     private const string ForwardedPrefix = "[forwarded]";
     private const string NotePrefix = "[note]";
 
+    /// True for a poll or a note card (also a poll wearing the old "[forwarded]" prefix): content that is JSON, not text, and must be summarised.
+    public static bool IsCard(string? content)
+    {
+        if (string.IsNullOrEmpty(content)) return false;
+        var body = StripForwarded(content);
+        return PollVotes.IsPoll(body) || body.StartsWith(NotePrefix, StringComparison.Ordinal);
+    }
+
     /// "Poll: &lt;question&gt;" for a poll (just "Poll" when the question cannot be read), "Note: &lt;title&gt;" for a note card, else the plain text.
     /// A question that mentions people reads as "@Name". Cut to <paramref name="max"/> characters with an ellipsis.
     public static string Notification(string? content, int max = DefaultMax)
