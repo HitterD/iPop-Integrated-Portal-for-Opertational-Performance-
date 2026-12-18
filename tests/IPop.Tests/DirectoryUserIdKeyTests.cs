@@ -31,14 +31,14 @@ public class DirectoryUserIdKeyTests
         using var t = new TestDb();
         var (boss, rep1, _) = Team(t);
 
-        var byId = await DirectoryPeople.RelationsCore(t.Db, rep1.Id.ToString(), null, default);
-        var byNik = await DirectoryPeople.RelationsCore(t.Db, rep1.Nik, null, default);
+        var byId = await DirectoryPeople.RelationsCore(t.Db, rep1.Id.ToString(), null, admin: true, callerNik: null, default);
+        var byNik = await DirectoryPeople.RelationsCore(t.Db, rep1.Nik, null, admin: true, callerNik: null, default);
 
         Assert.NotNull(byId);
         Assert.Equal(boss.Id, byId!.Manager!.UserId);
         Assert.Equal(byNik!.Manager!.UserId, byId.Manager.UserId);
 
-        var team = await DirectoryPeople.RelationsCore(t.Db, boss.Id.ToString(), null, default);
+        var team = await DirectoryPeople.RelationsCore(t.Db, boss.Id.ToString(), null, admin: true, callerNik: null, default);
         Assert.Equal(2, team!.Reports.Count);
         Assert.All(team.Reports, r => { Assert.NotNull(r.UserId); Assert.Equal(boss.Id, r.ManagerId); });
     }
@@ -49,8 +49,8 @@ public class DirectoryUserIdKeyTests
         using var t = new TestDb();
         var gone = t.AddUser("GONE1", active: false);
 
-        Assert.Null(await DirectoryPeople.RelationsCore(t.Db, Guid.NewGuid().ToString(), null, default));
-        Assert.Null(await DirectoryPeople.RelationsCore(t.Db, gone.Id.ToString(), null, default));
+        Assert.Null(await DirectoryPeople.RelationsCore(t.Db, Guid.NewGuid().ToString(), null, admin: true, callerNik: null, default));
+        Assert.Null(await DirectoryPeople.RelationsCore(t.Db, gone.Id.ToString(), null, admin: true, callerNik: null, default));
     }
 
     [Fact]
@@ -60,16 +60,16 @@ public class DirectoryUserIdKeyTests
         var (boss, _, _) = Team(t);
 
         var byId = await DirectoryEndpoints.EmployeesCore(null, null, null, null, null, boss.Id.ToString(), null, null,
-            null, null, null, t.Db, default);
+            null, null, null, t.Db, default, admin: true);
         var byNik = await DirectoryEndpoints.EmployeesCore(null, null, null, null, null, boss.Nik, null, null,
-            null, null, null, t.Db, default);
+            null, null, null, t.Db, default, admin: true);
 
         Assert.Equal(["REP01", "REP02"], byId.Items.Select(e => e.Nik).Order().ToArray());
         Assert.Equal(byNik.Items.Select(e => e.UserId).Order(), byId.Items.Select(e => e.UserId).Order());
         // The manager is outside the filtered set, yet its id is still resolved.
         Assert.All(byId.Items, e => Assert.Equal(boss.Id, e.ManagerId));
         Assert.Empty((await DirectoryEndpoints.EmployeesCore(null, null, null, null, null, Guid.NewGuid().ToString(), null, null,
-            null, null, null, t.Db, default)).Items);
+            null, null, null, t.Db, default, admin: true)).Items);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class DirectoryUserIdKeyTests
         var (boss, rep1, _) = Team(t);
 
         var page = await DirectoryEndpoints.EmployeesCore(null, null, null, null, null, null, null, null,
-            null, null, null, t.Db, default);
+            null, null, null, t.Db, default, admin: true);
 
         Assert.Equal(boss.Id, page.Items.Single(e => e.UserId == rep1.Id).ManagerId);
         Assert.Null(page.Items.Single(e => e.UserId == boss.Id).ManagerId);
@@ -93,16 +93,16 @@ public class DirectoryUserIdKeyTests
         var friend = t.AddUser("FRND1");
         var other = t.AddUser("OTHR1");
 
-        var put = await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, friend.Id.ToString(), true, default);
+        var put = await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, friend.Id.ToString(), true, admin: true, default);
         Assert.Equal(200, put.Status);
-        Assert.Equal(200, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, other.Nik, true, default)).Status);
+        Assert.Equal(200, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, other.Nik, true, admin: true, default)).Status);
 
         // Stored by ContactNik as before, so the legacy list (and every unmigrated client) keeps working.
         Assert.Contains("FRND1", await DirectoryPeople.FavoritesCore(t.Db, me.Nik, byId: false, default));
         var ids = await DirectoryPeople.FavoritesCore(t.Db, me.Nik, byId: true, default);
         Assert.Equal(new[] { other.Id.ToString(), friend.Id.ToString() }.Order(), ids.Order());
 
-        var del = await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, friend.Id.ToString(), false, default);
+        var del = await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, friend.Id.ToString(), false, admin: true, default);
         Assert.Equal(200, del.Status);
         Assert.Equal([other.Id.ToString()], await DirectoryPeople.FavoritesCore(t.Db, me.Nik, byId: true, default));
     }
@@ -114,12 +114,12 @@ public class DirectoryUserIdKeyTests
         var me = t.AddUser("ME002");
         var gone = t.AddUser("GONE2", active: false);
 
-        Assert.Equal(422, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, me.Id.ToString(), true, default)).Status);
-        Assert.Equal(404, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, Guid.NewGuid().ToString(), true, default)).Status);
-        Assert.Equal(404, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, gone.Id.ToString(), true, default)).Status);
-        Assert.Equal(422, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, new string('9', 33), true, default)).Status);
+        Assert.Equal(422, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, me.Id.ToString(), true, admin: true, default)).Status);
+        Assert.Equal(404, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, Guid.NewGuid().ToString(), true, admin: true, default)).Status);
+        Assert.Equal(404, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, gone.Id.ToString(), true, admin: true, default)).Status);
+        Assert.Equal(422, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, new string('9', 33), true, admin: true, default)).Status);
         // Removing an unknown id is idempotent.
-        Assert.Equal(200, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, Guid.NewGuid().ToString(), false, default)).Status);
+        Assert.Equal(200, (await DirectoryPeople.SetFavoriteCore(t.Db, me.Nik, Guid.NewGuid().ToString(), false, admin: true, default)).Status);
     }
 
     [Fact]
@@ -147,7 +147,7 @@ public class DirectoryUserIdKeyTests
     }
 
     [Fact]
-    public async Task Photo_map_by_id_has_no_nik_and_the_default_keeps_both_keys()
+    public async Task Photo_map_by_id_has_no_nik_and_only_an_admins_default_keeps_both_keys()
     {
         using var t = new TestDb();
         var withPhoto = t.AddUser("PHOTO1"); withPhoto.PhotoPath = "abc";
@@ -155,11 +155,13 @@ public class DirectoryUserIdKeyTests
         var inactive = t.AddUser("PHOTO2", active: false); inactive.PhotoPath = "def";
         t.Db.SaveChanges();
 
-        var byId = await DirectoryPeople.PhotoMapCore(t.Db, byId: true, default);
-        var byNik = await DirectoryPeople.PhotoMapCore(t.Db, byId: false, default);
+        var byId = await DirectoryPeople.PhotoMapCore(t.Db, byId: true, admin: true, default);
+        var adminDefault = await DirectoryPeople.PhotoMapCore(t.Db, byId: false, admin: true, default);
+        var userDefault = await DirectoryPeople.PhotoMapCore(t.Db, byId: false, admin: false, default);
 
         Assert.Equal(new Dictionary<string, string> { [withPhoto.Id.ToString()] = "abc" }, byId);
-        Assert.Equal(new Dictionary<string, string> { ["PHOTO1"] = "abc", [withPhoto.Id.ToString()] = "abc" }, byNik);   // #96: legacy map has both keys
+        Assert.Equal(new Dictionary<string, string> { ["PHOTO1"] = "abc", [withPhoto.Id.ToString()] = "abc" }, adminDefault);   // #96: an admin's legacy map has both keys
+        Assert.Equal(byId, userDefault);   // item 277: a normal user's default map is the user id map
     }
 
     [Fact]
@@ -167,9 +169,9 @@ public class DirectoryUserIdKeyTests
     {
         using var t = new TestDb();
         var u = t.AddUser("RES01");
-        Assert.Equal("RES01", await DirectoryPeople.ResolveNikAsync(t.Db, " RES01 ", true, default));
-        Assert.Equal("RES01", await DirectoryPeople.ResolveNikAsync(t.Db, u.Id.ToString(), true, default));
-        Assert.Null(await DirectoryPeople.ResolveNikAsync(t.Db, "", true, default));
+        Assert.Equal("RES01", await DirectoryPeople.ResolveNikAsync(t.Db, " RES01 ", true, admin: true, callerNik: null, default));
+        Assert.Equal("RES01", await DirectoryPeople.ResolveNikAsync(t.Db, u.Id.ToString(), true, admin: true, callerNik: null, default));
+        Assert.Null(await DirectoryPeople.ResolveNikAsync(t.Db, "", true, admin: true, callerNik: null, default));
     }
 
     // ── Pickers: Department · Site always, email only where two results share a name ──

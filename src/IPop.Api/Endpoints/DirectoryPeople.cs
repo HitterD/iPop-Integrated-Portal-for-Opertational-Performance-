@@ -59,25 +59,25 @@ public static class DirectoryPeople
 
     /// The NIK behind a key: a Guid is looked up as the user id, anything else is taken as the NIK.
     /// Null when the Guid matches nobody (or no active user, with activeOnly).
-    /// <paramref name="nonAdminCaller"/> = the caller's own NIK when the caller is not an Admin (item 230 step C2): then a
-    /// key that is not a Guid only counts when it is that NIK, anything else is "not found", so a NIK guessed by a normal
-    /// user tells them nothing (no NIK oracle on relations, ?manager= or favorites).
-    internal static async Task<string?> ResolveNikAsync(IPopDbContext db, string? key, bool activeOnly, CancellationToken ct,
-        string? nonAdminCaller = null)
+    /// <paramref name="admin"/> and <paramref name="callerNik"/> are required (item 277, fail-closed: a new caller has to say
+    /// who it serves). For a non-admin a key that is not a Guid only counts when it is the caller's own NIK, anything else is
+    /// "not found", so a NIK guessed by a normal user tells them nothing (no NIK oracle on relations, ?manager= or favorites).
+    internal static async Task<string?> ResolveNikAsync(IPopDbContext db, string? key, bool activeOnly, bool admin, string? callerNik,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
         key = key.Trim();
         if (!Guid.TryParse(key, out var id))
-            return nonAdminCaller is null || string.Equals(key, nonAdminCaller, StringComparison.OrdinalIgnoreCase) ? key : null;
+            return admin || string.Equals(key, callerNik, StringComparison.OrdinalIgnoreCase) ? key : null;
         return await db.Users.AsNoTracking().Where(u => u.Id == id && (!activeOnly || u.IsActive))
             .Select(u => u.Nik).FirstOrDefaultAsync(ct);
     }
 
     /// GET /api/directory/employees/{key}/relations: direct manager + direct reports of an active employee; null when not found.
-    internal static async Task<Relations?> RelationsCore(IPopDbContext db, string key, ICalendarLeaveService? leave, CancellationToken ct,
-        string? nonAdminCaller = null)
+    internal static async Task<Relations?> RelationsCore(IPopDbContext db, string key, ICalendarLeaveService? leave, bool admin,
+        string? callerNik, CancellationToken ct)
     {
-        var nik = await ResolveNikAsync(db, key, activeOnly: true, ct, nonAdminCaller);
+        var nik = await ResolveNikAsync(db, key, activeOnly: true, admin, callerNik, ct);
         if (nik is null) return null;
         var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Nik == nik && x.IsActive, ct);
         if (u is null) return null;
@@ -124,7 +124,7 @@ public static class DirectoryPeople
     /// The answer names the contact's NIK to an Admin only; a non-admin addresses people by user id (or their own NIK),
     /// and any other key is "contact_not_found" for both verbs, whatever its format (no NIK oracle, item 230 step C2).
     internal static async Task<(int Status, object Body)> SetFavoriteCore(IPopDbContext db, string callerNik, string key,
-        bool favorite, CancellationToken ct, bool admin = true)
+        bool favorite, bool admin, CancellationToken ct)
     {
         var notFound = (404, (object)new { code = "contact_not_found", message = "Employee not found." });
         var isGuid = Guid.TryParse(key, out _);
@@ -134,7 +134,7 @@ public static class DirectoryPeople
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == callerNik, ct);
         if (user is null) return (401, new { code = "unauthorized" });
         // Removing also works for an account that has since been deactivated.
-        var contactNik = await ResolveNikAsync(db, key, activeOnly: favorite, ct, admin ? null : callerNik);
+        var contactNik = await ResolveNikAsync(db, key, activeOnly: favorite, admin, callerNik, ct);
         var contactId = contactNik is null ? (Guid?)null
             : await db.Users.AsNoTracking().Where(u => u.Nik == contactNik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
 
@@ -207,17 +207,15 @@ public static class DirectoryPeople
                 u.PhotoPath)).ToArrayAsync(ct);
     }
 
-    /// GET /api/photos: which people have a photo. Default (legacy) = NIK keys, plus user id keys when
-    /// withIdsInLegacy (admins only: one map holding both keys with the same photo id pairs every NIK with
-    /// its user id, the map must not hand that to a normal user). byId = user id keys only, no NIK.
-    internal static async Task<Dictionary<string, string>> PhotoMapCore(IPopDbContext db, bool byId, CancellationToken ct,
-        bool withIdsInLegacy = true)
+    /// GET /api/photos: which people have a photo, as user id → photo id. Only an Admin's default map (not byId) also holds
+    /// the NIK keys: one map with both keys and the same photo id would pair every NIK with its user id, so a normal user
+    /// never gets it (item 277). <paramref name="admin"/> has no default: a new caller must say who it serves.
+    internal static async Task<Dictionary<string, string>> PhotoMapCore(IPopDbContext db, bool byId, bool admin, CancellationToken ct)
     {
         var rows = await db.Users.AsNoTracking().Where(u => u.PhotoPath != null && u.IsActive)
             .Select(u => new { u.Id, u.Nik, u.PhotoPath }).ToListAsync(ct);
-        var map = byId ? [] : rows.ToDictionary(u => u.Nik, u => u.PhotoPath!);
-        if (byId || withIdsInLegacy)
-            foreach (var u in rows) map[u.Id.ToString()] = u.PhotoPath!;
+        var map = byId || !admin ? [] : rows.ToDictionary(u => u.Nik, u => u.PhotoPath!);
+        foreach (var u in rows) map[u.Id.ToString()] = u.PhotoPath!;
         return map;
     }
 }

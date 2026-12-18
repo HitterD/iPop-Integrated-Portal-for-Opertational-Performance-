@@ -83,7 +83,7 @@ public static class DirectoryEndpoints
             if (string.IsNullOrEmpty(callerNik)) return Results.Unauthorized();
             // A normal user addresses people by user id (or their own NIK): another NIK is "not found" (no NIK oracle).
             var admin = await DirectoryPeople.CanSeeNikAsync(http, db, ct);
-            var rel = await DirectoryPeople.RelationsCore(db, key, leave, ct, admin ? null : callerNik);
+            var rel = await DirectoryPeople.RelationsCore(db, key, leave, admin, callerNik, ct);
             if (rel is null) return Results.Json(new { code = "user_not_found", message = "User not found." }, statusCode: 404);
             return Results.Ok(new
             {
@@ -221,7 +221,7 @@ public static class DirectoryEndpoints
     {
         var nik = http.User.FindFirst("nik")?.Value;
         if (string.IsNullOrEmpty(nik)) return Results.Unauthorized();
-        var (status, body) = await DirectoryPeople.SetFavoriteCore(db, nik, key, favorite, ct, await DirectoryPeople.CanSeeNikAsync(http, db, ct));
+        var (status, body) = await DirectoryPeople.SetFavoriteCore(db, nik, key, favorite, await DirectoryPeople.CanSeeNikAsync(http, db, ct), ct);
         return status == 401 ? Results.Unauthorized() : Results.Json(body, statusCode: status);
     }
 
@@ -231,7 +231,7 @@ public static class DirectoryEndpoints
     internal static async Task<DirectoryPage> EmployeesCore(string? q, string? departmentCode, string? siteCode,
         string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page, int? pageSize,
         string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
-        ICalendarLeaveService? leave = null, bool admin = true)
+        ICalendarLeaveService? leave = null, bool admin = false)
     {
         var p = Math.Max(1, page ?? 1);
         var size = Math.Clamp(pageSize ?? 120, 1, 5000);
@@ -297,7 +297,7 @@ public static class DirectoryEndpoints
     internal static async Task<DirectoryEmployee[]> FilteredEmployeesCore(string? q, string? departmentCode,
         string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc,
         string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
-        ICalendarLeaveService? leave = null, bool admin = true)
+        ICalendarLeaveService? leave = null, bool admin = false)
     {
         var query = db.Users.Include(u => u.Department).Include(u => u.Site)
             .Include(u => u.Division).ThenInclude(d => d!.Site)
@@ -333,7 +333,7 @@ public static class DirectoryEndpoints
         // Admin (a normal user's own NIK too): any other NIK gives an empty list, never a NIK oracle (item 230 step C2).
         if (!string.IsNullOrWhiteSpace(manager))
         {
-            var managerNik = await DirectoryPeople.ResolveNikAsync(db, manager, activeOnly: false, ct, admin ? null : callerNik ?? "");
+            var managerNik = await DirectoryPeople.ResolveNikAsync(db, manager, activeOnly: false, admin, callerNik, ct);
             query = managerNik is null ? query.Where(_ => false) : query.Where(u => u.ManagerNik == managerNik);
         }
 
