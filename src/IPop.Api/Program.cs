@@ -107,6 +107,8 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy(IPop.Api.Endpoints.MailTagEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+    // Browser error reports (js/client-error.js): anonymous, 30 per client address per minute.
+    IPop.Api.Endpoints.ClientErrorEndpoints.AddRateLimit(o);
     o.AddPolicy("auth-reset", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));
@@ -627,6 +629,7 @@ app.UseRateLimiter();
 app.UseMiddleware<IPop.Api.Diagnostics.UploadAdmissionMiddleware>();
 
 app.MapAuth();
+app.MapClientErrors();
 app.MapDeviceLink();
 app.MapHris();
 app.MapAdmin();
