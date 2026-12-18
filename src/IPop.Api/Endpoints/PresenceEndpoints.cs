@@ -116,6 +116,11 @@ public static class PresenceEndpoints
         app.MapGet("/api/presence/people", async (string? ids, IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
             Results.Ok(await PeopleAsync(db, leave, ParseIds(ids), DateTime.UtcNow, ct))).RequireAuthorization();
 
+        // Item 261: the Web reads Presence:ClientIdOnly here before it connects to /hubs/app, so a rollback is a
+        // server setting (no Web rebuild). Same answer for everyone; the hub itself keeps admins in the legacy group.
+        app.MapGet("/api/presence/config", (IConfiguration config) =>
+            Results.Ok(new { idOnly = IPop.Api.Realtime.PresenceLegacyPolicy.ClientIdOnly(config) })).RequireAuthorization();
+
         return app;
     }
 

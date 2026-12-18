@@ -72,9 +72,8 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   const auditWire = (s) => {
     if (!s.ordinary) return;
     const foreign = users.filter(u => u.nik !== s.user.nik).map(u => u.nik);
-    const seen = [...s.wire.rest.map(r => ({ where: `REST ${r.path}`, text: r.body })), // The app presence hub (/hubs/app) is Platform's: it still sends the legacy presenceChanged(nik, ..) to a tab until PresenceClient.IdOnly is switched on
-      // (item 230 step C, reported separately; every Chat consumer already reads presenceChangedById). Chat's own hub and REST are audited here.
-      ...s.wire.frames.filter(f => f.hub === '/hubs/chat').map(f => ({ where: `hub ${f.hub}`, text: f.data }))];
+    const seen = [...s.wire.rest.map(r => ({ where: `REST ${r.path}`, text: r.body })), // since item 261 the app hub sends an ordinary user no presenceChanged(nik, ..) either
+      ...s.wire.frames.filter(f => f.hub === '/hubs/chat' || f.hub === '/hubs/app').map(f => ({ where: `hub ${f.hub}`, text: f.data }))];
     for (const { where, text } of seen) for (const nik of foreign) assert.ok(!text.includes(nik), `${s.user.name} (ordinary) received the NIK ${nik} in ${where}: ${text.slice(Math.max(0, text.indexOf(nik) - 80), text.indexOf(nik) + 40)}`);
     assert.ok(seen.length > 3, 'the audit saw traffic');
   };

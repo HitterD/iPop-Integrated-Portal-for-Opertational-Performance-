@@ -4,13 +4,11 @@ namespace IPop.Application.Realtime;
 /// server cannot drift. Keep it dependency-free.
 public static class RealtimeEvents
 {
-    // Compat (item 230 step B): sent next to PresenceChangedById until every Web consumer reads the id event;
-    // remove in step C (it puts every user's NIK on every client).
+    // Legacy (NIK): only to the PresenceLegacyGroup, i.e. admins by default (item 261, Api PresenceLegacyPolicy).
     public const string PresenceChanged = "presenceChanged";   // (nik, status)
-    public const string PresenceChangedById = "presenceChangedById"; // (userId, status) — no NIK
-    // Item 230 step C (opt-out): legacy presenceChanged(nik, ..) goes only to this group. Every /hubs/app connection
-    // joins it on connect; a client whose presence consumers all read PresenceChangedById calls the hub method
-    // PresenceIdOnly after every (re)connect to leave it. Admins always stay (NIK is visible to admins).
+    public const string PresenceChangedById = "presenceChangedById"; // (userId, status) — no NIK, to everyone
+    // Non-admin connections join this group only under Presence:ClientIdOnly=false (rollback) or, when unmarked
+    // (no ?idOnly=1 on the hub URL), Presence:LegacyForUnmarkedClients=true. PresenceIdOnly leaves it (backup).
     public const string PresenceLegacyGroup = "presence-legacy";
     public const string PresenceIdOnlyMethod = "PresenceIdOnly";
     public const string DirectoryChanged = "directoryChanged"; // ()

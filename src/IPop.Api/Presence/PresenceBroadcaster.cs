@@ -21,15 +21,13 @@ public class PresenceBroadcaster(IRealtime realtime)
         }
     }
 
-    /// Legacy only: presenceChanged(nik, status). Prefer the overload with the user id. Goes to the legacy group
-    /// (every connection that has not called PresenceIdOnly, plus every admin), not to all (item 230 step C).
+    /// Legacy only: presenceChanged(nik, status). Prefer the overload with the user id. Goes to the legacy group only:
+    /// admins, plus non-admins only while a rollback/transition switch is on (item 261, see PresenceLegacyPolicy).
     public Task BroadcastAsync(string nik, string status, CancellationToken ct = default) =>
         realtime.ToGroupAsync(RealtimeEvents.PresenceLegacyGroup, RealtimeEvents.PresenceChanged, new RealtimeArgs(nik, status), ct);
 
-    /// Item 230 step B: presenceChangedById(userId, status) carries no NIK; the legacy presenceChanged(nik, status)
-    /// still goes out next to it for consumers that key presence by NIK (ChatState, Directory, Dashboard,
-    /// EmployeeProfile, NewChatPanel, MainLayout). Additive: a client without a handler ignores the new event.
-    /// Step C drops the legacy send once those consumers read the id event.
+    /// presenceChangedById(userId, status) carries no NIK and goes to everyone; every Web consumer reads it. The
+    /// legacy presenceChanged(nik, status) goes next to it to the legacy group (admins by default; item 261).
     public async Task BroadcastAsync(string nik, Guid? userId, string status, CancellationToken ct = default)
     {
         if (userId is { } id)
