@@ -59,19 +59,25 @@ public static class DirectoryPeople
 
     /// The NIK behind a key: a Guid is looked up as the user id, anything else is taken as the NIK.
     /// Null when the Guid matches nobody (or no active user, with activeOnly).
-    internal static async Task<string?> ResolveNikAsync(IPopDbContext db, string? key, bool activeOnly, CancellationToken ct)
+    /// <paramref name="nonAdminCaller"/> = the caller's own NIK when the caller is not an Admin (item 230 step C2): then a
+    /// key that is not a Guid only counts when it is that NIK, anything else is "not found", so a NIK guessed by a normal
+    /// user tells them nothing (no NIK oracle on relations, ?manager= or favorites).
+    internal static async Task<string?> ResolveNikAsync(IPopDbContext db, string? key, bool activeOnly, CancellationToken ct,
+        string? nonAdminCaller = null)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
         key = key.Trim();
-        if (!Guid.TryParse(key, out var id)) return key;
+        if (!Guid.TryParse(key, out var id))
+            return nonAdminCaller is null || string.Equals(key, nonAdminCaller, StringComparison.OrdinalIgnoreCase) ? key : null;
         return await db.Users.AsNoTracking().Where(u => u.Id == id && (!activeOnly || u.IsActive))
             .Select(u => u.Nik).FirstOrDefaultAsync(ct);
     }
 
     /// GET /api/directory/employees/{key}/relations: direct manager + direct reports of an active employee; null when not found.
-    internal static async Task<Relations?> RelationsCore(IPopDbContext db, string key, ICalendarLeaveService? leave, CancellationToken ct)
+    internal static async Task<Relations?> RelationsCore(IPopDbContext db, string key, ICalendarLeaveService? leave, CancellationToken ct,
+        string? nonAdminCaller = null)
     {
-        var nik = await ResolveNikAsync(db, key, activeOnly: true, ct);
+        var nik = await ResolveNikAsync(db, key, activeOnly: true, ct, nonAdminCaller);
         if (nik is null) return null;
         var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Nik == nik && x.IsActive, ct);
         if (u is null) return null;
@@ -115,15 +121,20 @@ public static class DirectoryPeople
     }
 
     /// PUT/DELETE /api/directory/favorites/{key}: (status, body). Rows are still stored by ContactNik.
+    /// The answer names the contact's NIK to an Admin only; a non-admin addresses people by user id (or their own NIK),
+    /// and any other key is "contact_not_found" for both verbs, whatever its format (no NIK oracle, item 230 step C2).
     internal static async Task<(int Status, object Body)> SetFavoriteCore(IPopDbContext db, string callerNik, string key,
-        bool favorite, CancellationToken ct)
+        bool favorite, CancellationToken ct, bool admin = true)
     {
-        if (string.IsNullOrWhiteSpace(key) || (!Guid.TryParse(key, out _) && key.Trim().Length > 32))
+        var notFound = (404, (object)new { code = "contact_not_found", message = "Employee not found." });
+        var isGuid = Guid.TryParse(key, out _);
+        if (!admin && !isGuid && !string.Equals(key?.Trim(), callerNik, StringComparison.OrdinalIgnoreCase)) return notFound;
+        if (string.IsNullOrWhiteSpace(key) || (!isGuid && key.Trim().Length > 32))
             return (422, new { code = "invalid_nik", message = "Invalid contact." });
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == callerNik, ct);
         if (user is null) return (401, new { code = "unauthorized" });
         // Removing also works for an account that has since been deactivated.
-        var contactNik = await ResolveNikAsync(db, key, activeOnly: favorite, ct);
+        var contactNik = await ResolveNikAsync(db, key, activeOnly: favorite, ct, admin ? null : callerNik);
         var contactId = contactNik is null ? (Guid?)null
             : await db.Users.AsNoTracking().Where(u => u.Nik == contactNik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync(ct);
 
@@ -131,10 +142,10 @@ public static class DirectoryPeople
         {
             if (contactNik is not null)
                 await db.UserFavoriteContacts.Where(f => f.UserId == user.Id && f.ContactNik == contactNik).ExecuteDeleteAsync(ct);
-            return (200, new { nik = contactNik ?? key, userId = contactId, favorite = false });
+            return (200, new { nik = admin ? contactNik ?? key : null, userId = contactId, favorite = false });
         }
 
-        if (contactNik is null) return (404, new { code = "contact_not_found", message = "Employee not found." });
+        if (contactNik is null) return notFound;
         if (string.Equals(callerNik, contactNik, StringComparison.OrdinalIgnoreCase))
             return (422, new { code = "cannot_favorite_self", message = "Cannot favorite yourself." });
         // Kontak harus pegawai aktif yang ada di direktori.
@@ -149,7 +160,7 @@ public static class DirectoryPeople
             });
             await db.SaveChangesAsync(ct);
         }
-        return (200, new { nik = contactNik, userId = contactId, favorite = true });
+        return (200, new { nik = admin ? contactNik : null, userId = contactId, favorite = true });
     }
 
     /// The member-search row: Email and Site tell two people with the same name apart; NIK only when <paramref name="nik"/>

@@ -33,7 +33,11 @@ public class DirectoryNikContractUiTests : IDisposable
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             Requests.Add($"{request.Method} {request.RequestUri!.PathAndQuery} {body}".Trim());
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(request.Method == HttpMethod.Get ? "[]" : "{}") };
+            var path = request.RequestUri!.AbsolutePath;
+            var reply = path.StartsWith("/api/chat/users/")
+                ? $"{{\"nik\":\"\",\"name\":\"Jane\",\"email\":\"\",\"status\":\"on\",\"userId\":\"{Jane}\"}}"
+                : request.Method == HttpMethod.Get ? "[]" : "{}";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) };
         }
     }
 
@@ -87,6 +91,19 @@ public class DirectoryNikContractUiTests : IDisposable
         card = ctx.Render<ContactCard>(p => p.Add(x => x.Person, NoNik()));
         var meeting = card.FindAll("a").Select(a => a.GetAttribute("href") ?? "").Single(h => h.StartsWith("/calendar?new=1"));
         Assert.Equal([Jane], links.UserIds(Query("https://x" + meeting, "people")));
+    }
+
+    [Fact]
+    public async Task Contact_card_from_a_chat_nik_favorites_by_the_resolved_user_id()
+    {
+        // Review C2 #2: the server no longer takes another person's NIK from a normal user, so the card looks the id up.
+        var (ctx, server) = Context();
+        using var _ctx = ctx;
+        var chatPerson = NoNik() with { Nik = "OTHER-NIK", UserId = null, ManagerId = null };
+        var card = ctx.Render<ContactCard>(p => p.Add(x => x.Person, chatPerson));
+        await card.InvokeAsync(() => card.Find("button.inset-action-row").Click());
+        Assert.Contains($"PUT /api/directory/favorites/{Jane:D}", server.Requests);
+        Assert.DoesNotContain(server.Requests, r => r.Contains("/api/directory/favorites/OTHER-NIK"));
     }
 
     [Fact]

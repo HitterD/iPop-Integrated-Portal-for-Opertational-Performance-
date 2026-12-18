@@ -182,6 +182,108 @@ public class DirectoryNikContractTests
         finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
     }
 
+    private static async Task<(HttpStatusCode Status, string Body)> Send(HttpClient c, HttpMethod method, string path, string nik, object? json = null)
+    {
+        var req = new HttpRequestMessage(method, path);
+        req.Headers.Add("X-Test-Nik", nik);
+        if (json is not null) req.Content = System.Net.Http.Json.JsonContent.Create(json);
+        var res = await c.SendAsync(req);
+        return (res.StatusCode, await res.Content.ReadAsStringAsync());
+    }
+
+    /// Review #8: every /api/directory/* route a normal user can call, read and write, and the NIK-keyed forms of the
+    /// person routes. No body may carry another person's NIK, and another person's NIK is never a working key.
+    [Fact]
+    public async Task Sweep_every_directory_route_as_a_normal_user_leaks_no_nik_and_answers_no_nik_key()
+    {
+        var w = Seed();
+        using var _t = w.T;
+        var group = new DirGroup { Id = Guid.NewGuid(), Name = "Secret group" };
+        group.Members.Add(new UserDirGroup { UserId = w.Rep.Id, DirGroupId = group.Id });
+        var node = new OrgNode { Id = Guid.NewGuid(), Name = "Node" };
+        node.Members.Add(new UserOrgNode { UserId = w.Boss.Id, OrgNodeId = node.Id });
+        w.T.Db.AddRange(group, node);
+        w.T.Db.SaveChanges();
+        var (app, c) = await StartAsync(w.T);
+        try
+        {
+            var me = w.Viewer.Nik;
+            var calls = new List<(HttpMethod Method, string Path, object? Body)>
+            {
+                (HttpMethod.Get, "/api/directory/departments", null),
+                (HttpMethod.Get, "/api/directory/sites", null),
+                (HttpMethod.Get, "/api/directory/me", null),
+                (HttpMethod.Get, "/api/me/permissions", null),
+                (HttpMethod.Get, "/api/directory/structure", null),
+                (HttpMethod.Get, "/api/directory/presence-counts", null),
+                (HttpMethod.Get, "/api/directory/divisions", null),
+                (HttpMethod.Get, "/api/directory/member-search?q=R&full=true", null),   // ILIKE body: MemberSearchCore tests below
+                (HttpMethod.Get, "/api/directory/dir-groups", null),
+                (HttpMethod.Get, "/api/directory/org-tree", null),
+                (HttpMethod.Get, "/api/directory/employees/export.csv", null),
+                (HttpMethod.Get, $"/api/directory/employees/export.csv?manager={w.Boss.Id}", null),
+                (HttpMethod.Post, "/api/directory/member-lookup", new { niks = new[] { RepNik, BossNik }, userIds = new[] { w.Rep.Id, w.Boss.Id } }),
+                (HttpMethod.Put, $"/api/directory/favorites/{w.Boss.Id}", null),
+                (HttpMethod.Delete, $"/api/directory/favorites/{w.Boss.Id}", null),
+            };
+            calls.AddRange(PeoplePaths(w).Select(p => (HttpMethod.Get, p, (object?)null)));
+            foreach (var (method, path, body) in calls)
+            {
+                var (status, text) = await Send(c, method, path, me, body);
+                Assert.True(status == HttpStatusCode.OK, $"{method} {path}: {(int)status} {text}");
+                Assert.DoesNotContain("SECRET-", text);
+            }
+            // member-lookup by NIK finds nobody for a normal user; by user id it does, without the NIK.
+            var lookup = (await Send(c, HttpMethod.Post, "/api/directory/member-lookup", me, new { niks = new[] { RepNik } })).Body;
+            Assert.Equal("[]", lookup);
+            Assert.Contains(w.Rep.Id.ToString(), (await Send(c, HttpMethod.Post, "/api/directory/member-lookup", me, new { userIds = new[] { w.Rep.Id } })).Body);
+            // The favorite answer names the contact by user id only.
+            var put = (await Send(c, HttpMethod.Put, $"/api/directory/favorites/{w.Boss.Id}", me)).Body;
+            Assert.Contains("\"nik\":null", put);
+            Assert.Contains(w.Boss.Id.ToString(), put);
+
+            // No NIK oracle: another person's NIK (or any non-id key) is "not found", whatever its shape.
+            foreach (var key in new[] { RepNik, BossNik, "NO-SUCH-NIK", new string('9', 40) })
+            {
+                var k = Uri.EscapeDataString(key);
+                Assert.Equal(HttpStatusCode.NotFound, (await Send(c, HttpMethod.Get, $"/api/directory/employees/{k}/relations", me)).Status);
+                foreach (var verb in new[] { HttpMethod.Put, HttpMethod.Delete })
+                {
+                    var (status, text) = await Send(c, verb, $"/api/directory/favorites/{k}", me);
+                    Assert.Equal(HttpStatusCode.NotFound, status);
+                    Assert.Contains("contact_not_found", text);
+                }
+                Assert.Contains("\"items\":[]", await Body(c, $"/api/directory/employees?manager={k}", me));
+                Assert.Contains("\"total\":0", await Body(c, $"/api/directory/employees?manager={k}", me));
+            }
+            // The rows behind the boss's NIK are reachable by the boss's user id.
+            Assert.Contains(w.Rep.Id.ToString(), await Body(c, $"/api/directory/employees?manager={w.Boss.Id}", me));
+            // A normal user's own NIK still works as their key.
+            Assert.Equal(HttpStatusCode.OK, (await Send(c, HttpMethod.Get, $"/api/directory/employees/{me}/relations", me)).Status);
+        }
+        finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task An_admin_may_still_key_people_by_nik_and_sees_it_in_the_favorite_answer()
+    {
+        var w = Seed();
+        using var _t = w.T;
+        var (app, c) = await StartAsync(w.T);
+        try
+        {
+            var admin = w.Admin.Nik;
+            Assert.Contains(BossNik, await Body(c, $"/api/directory/employees/{RepNik}/relations", admin));
+            Assert.Contains(RepNik, await Body(c, $"/api/directory/employees?manager={BossNik}", admin));
+            var (status, put) = await Send(c, HttpMethod.Put, $"/api/directory/favorites/{BossNik}", admin);
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Contains($"\"nik\":\"{BossNik}\"", put);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Send(c, HttpMethod.Put, $"/api/directory/favorites/{new string('9', 40)}", admin)).Status);
+            Assert.Contains(RepNik, (await Send(c, HttpMethod.Post, "/api/directory/member-lookup", admin, new { niks = new[] { RepNik } })).Body);
+        }
+        finally { c.Dispose(); await app.StopAsync(); await app.DisposeAsync(); }
+    }
+
     // ---- member-search (EF ILIKE is Npgsql-only, so the core runs with a LIKE-free matcher on SQLite) ----
 
     private static HttpContext Caller(User u) =>

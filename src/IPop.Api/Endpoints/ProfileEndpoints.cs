@@ -69,9 +69,11 @@ public static class ProfileEndpoints
         // With ?by=id: user id → photo id only, no NIK, for everyone. A normal user never gets one map with both keys:
         // the shared photo id would pair every NIK with its user id. The client caches it and renders avatars from it,
         // so no list DTO has to carry photo fields.
+        // Admin = the DB role (PeopleViewer), like every other Directory read. The legacy NIK keys stay until Chat B2 (#120)
+        // is live: Chat on main still draws avatars by SenderNik through this map.
         app.MapGet("/api/photos", async (string? by, HttpContext http, IPopDbContext db, CancellationToken ct) =>
             await DirectoryPeople.PhotoMapCore(db, string.Equals(by, "id", StringComparison.OrdinalIgnoreCase), ct,
-                withIdsInLegacy: http.User.IsInRole("Admin")))
+                withIdsInLegacy: await DirectoryPeople.CanSeeNikAsync(http, db, ct)))
             .RequireAuthorization();
 
         // Anonymous on purpose: <img> cannot send a bearer token. The id is a random GUID that
