@@ -7,7 +7,7 @@ public static class MentionPlainText
     public static string Project(string content, int maxLength)
     {
         // A poll's Content is JSON with its voter list: never project it as text (pins, saved, previews).
-        if (PollVotes.IsPoll(content)) return "📊 Poll";
+        if (PollVotes.IsPollLike(content)) return "📊 Poll";
         var segs = MentionParser.Parse(content);
         var sb = new System.Text.StringBuilder();
         foreach (var s in segs)

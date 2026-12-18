@@ -19,7 +19,7 @@ public static partial class ChatEndpoints
 {
     public static IEndpointRouteBuilder MapChat(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/chat").RequireAuthorization().RequirePermission("chat.read");
+        var g = app.MapGroup("/api/chat").RequireAuthorization().RequirePermission("chat.read").AddEndpointFilter<ChatNikFilter>();   // office rule: no NIK of others for an ordinary user
 
         // ──────────────────────────────────────────────────────────────────────
         // Rooms

@@ -41,7 +41,7 @@ public sealed partial class ChatService
         // Only plain text is editable: system lines ("X removed Y"), stickers, polls and note
         // cards must not be rewritten into arbitrary text by their sender.
         if (message.Type != "text"
-            || message.Content.StartsWith("[poll]", StringComparison.Ordinal)
+            || PollVotes.IsPollLike(message.Content)
             || message.Content.StartsWith("[note]", StringComparison.Ordinal))
             return new MessageResultDto(false, null, "not_editable");
         // Someone who left (or was removed from) the room no longer changes what its members read.

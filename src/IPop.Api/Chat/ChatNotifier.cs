@@ -11,9 +11,15 @@ namespace IPop.Api.Chat;
 /// Cross-node delivery is handled by the Redis backplane configured on the SignalR pipeline.
 /// </summary>
 public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
-    IPop.Infrastructure.Notifications.Push.PushQueue? push = null, ILogger<ChatNotifier>? log = null) : IChatNotifier
+    IPop.Infrastructure.Notifications.Push.PushQueue? push = null, ILogger<ChatNotifier>? log = null,
+    Microsoft.Extensions.Options.IOptions<ChatPrivacyOptions>? privacy = null) : IChatNotifier
 {
     private static string Group(Guid roomId) => $"chat:{roomId}";
+
+    // One payload goes to every member of a room, so it can hold nobody's NIK (the same office rule as the REST filter; there is no "caller").
+    // Chat:HideNik=false is the emergency way back for an older client that still reads them.
+    private bool Hide => privacy?.Value.HideNik ?? true;
+    private MessageDto Safe(MessageDto m) => Hide ? IPop.Api.Endpoints.ChatNikRedaction.ForBroadcast(m) : m;
 
     public async Task NotifyNewMessageAsync(Guid roomId, MessageDto message, CancellationToken ct)
     {
@@ -40,7 +46,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         var evt = message.ThreadParentId is null ? "newMessage" : "threadReply";
         // A backplane (Redis) hiccup must not report a saved message as failed either; clients
         // that missed the fan-out catch up on reconnect/refresh.
-        try { await hub.Clients.Group(Group(roomId)).SendAsync(evt, message, CancellationToken.None); }
+        try { await hub.Clients.Group(Group(roomId)).SendAsync(evt, Safe(message), CancellationToken.None); }
         catch (Exception ex)
         {
             log?.LogError("Realtime fan-out of message {MessageId} failed ({Error}).", message.Id, ex.GetType().Name);
@@ -48,7 +54,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
     }
 
     public Task NotifyMessageEditedAsync(Guid roomId, MessageDto message, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("messageEdited", message, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("messageEdited", Safe(message), ct);
 
     public Task NotifyMessageDeletedAsync(Guid roomId, Guid messageId, string replacement, CancellationToken ct)
         => hub.Clients.Group(Group(roomId)).SendAsync("messageDeleted", new DeletedDto(messageId, replacement), ct);
@@ -74,7 +80,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
             : hub.Clients.GroupExcept(Group(roomId), excludingConnectionId);
         return clients.SendAsync(
             isTyping ? "typingStarted" : "typingStopped",
-            new TypingDto(roomId, userNik, displayName, isTyping, userId),
+            new TypingDto(roomId, Hide ? "" : userNik, displayName, isTyping, userId),
             ct);
     }
 
@@ -82,7 +88,7 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         => hub.Clients.Group(Group(roomId)).SendAsync("memberChanged", change, ct);
 
     public Task NotifyPinnedChangeAsync(Guid roomId, PinnedChangeDto change, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("pinnedChanged", change, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("pinnedChanged", change.SystemMessage is null ? change : change with { SystemMessage = Safe(change.SystemMessage) }, ct);
 
     public Task NotifyDeliveryAsync(Guid userId, Guid messageId, CancellationToken ct)
         => hub.Clients.User(userId.ToString()).SendAsync("deliveryUpdate", messageId, ct);
@@ -108,5 +114,5 @@ public sealed class ChatNotifier(IHubContext<ChatHub> hub, IPopDbContext db,
         => hub.Clients.Group(Group(roomId)).SendAsync("roomUpdated", update, ct);
 
     public Task NotifyThreadReplyAsync(Guid roomId, MessageDto reply, CancellationToken ct)
-        => hub.Clients.Group(Group(roomId)).SendAsync("threadReply", reply, ct);
+        => hub.Clients.Group(Group(roomId)).SendAsync("threadReply", Safe(reply), ct);
 }
