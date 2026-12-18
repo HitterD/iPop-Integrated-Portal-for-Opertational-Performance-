@@ -53,12 +53,19 @@
     return true;
   }
 
-  /// Not remembered as the person's choice (that stays what they picked by hand in the Audio menu).
-  function speakerForVideo() {
+  /// Not remembered as the person's choice (that stays what they picked by hand in the Audio menu). At most once per call,
+  /// and never over a route the person picked by hand in this call (turning the camera off and on must not undo it).
+  let movedFor = null;
+  function speakerForVideo(callId) {
+    if (callId && movedFor === callId) return false;
     const r = window.ipopAudioRoute;
     if (!r || !r.supported || !r.supported()) return false;
+    const d = window.ipopCallDevices;
+    if (d && d.routePicked && d.routePicked()) return false;
     const id = speakerRoute(r.list());
-    return id ? r.set(id) : false;
+    if (!id || !r.set(id)) return false;
+    movedFor = callId || null;
+    return true;
   }
 
   window.ipopCallVideoDevices = { list, preview, speakerForVideo, facingOf, speakerRoute };

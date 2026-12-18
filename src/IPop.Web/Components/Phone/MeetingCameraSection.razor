@@ -64,7 +64,7 @@
     private bool Allowed => Call ? CallSvc.ShowVideoUi : Rooms.VideoAllowed;
     private bool CamOn => Call ? CallSvc.CameraOn : Rooms.CamOn;
     private bool CanFlip => Call ? CallSvc.CanFlip : Rooms.CanFlip;
-    private int CameraCount => Call ? (CallSvc.CanFlip ? 2 : 1) : Rooms.CameraCount;
+    private int CameraCount => Call ? CallSvc.CameraCount : Rooms.CameraCount;
 
     public const string PreviewId = "mx-prev-video";
 

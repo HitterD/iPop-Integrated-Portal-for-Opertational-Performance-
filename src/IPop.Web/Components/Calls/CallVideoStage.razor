@@ -37,7 +37,6 @@
     [Parameter] public bool Phone { get; set; }
     [Parameter] public string PeerName { get; set; } = "";
     [Parameter] public Guid? PeerId { get; set; }
-    [Parameter] public string? PeerNik { get; set; }
     [Parameter] public string Elapsed { get; set; } = "";
 
     private ElementReference root;
@@ -50,7 +49,7 @@
             @if (!peerCam)
             {
                 <div class="vx-avbig">
-                    <PersonAvatar UserId="@PeerId" Nik="@PeerNik" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
+                    <PersonAvatar UserId="@PeerId" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
                     <span class="vx-off"><i data-lucide="video-off"></i>@first's camera is off</span>
                 </div>
             }

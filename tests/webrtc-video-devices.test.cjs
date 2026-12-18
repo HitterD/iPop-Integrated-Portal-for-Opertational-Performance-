@@ -35,9 +35,10 @@ test('camera on: Bluetooth or a wired headset in use stays; already on speaker =
   assert.equal(pure.speakerRoute([{ id: 'earpiece', type: 'earpiece', active: true }]), null);   // no loudspeaker listed
 });
 
-function browser({ bridge, devices = [], track = null }) {
+function browser({ bridge, devices = [], track = null, picked = false }) {
   const set = [];
   const window = {
+    ipopCallDevices: { routePicked: () => picked },
     ipopAudioRoute: bridge === undefined ? undefined : {
       supported: () => !!bridge, list: () => bridge, set: id => { set.push(id); return true; },
     },
@@ -79,4 +80,15 @@ test('preview shows the live camera track, muted; no camera = empty', () => {
   assert.equal(b.els.p.muted, true);
   assert.equal(b.els.p.srcObject.t[0], track);
   assert.equal(b.api.preview('missing'), false);
+});
+
+test('speakerForVideo moves at most once per call, and never over a route picked by hand', () => {
+  const phone = browser({ bridge: routes('earpiece') });
+  assert.equal(phone.api.speakerForVideo('call-1'), true);
+  assert.equal(phone.api.speakerForVideo('call-1'), false, 'camera off and on again in the same call: no second move');
+  assert.equal(phone.api.speakerForVideo('call-2'), true, 'a new call may move again');
+  assert.deepEqual(phone.set, ['speaker', 'speaker']);
+  const picked = browser({ bridge: routes('earpiece'), picked: true });
+  assert.equal(picked.api.speakerForVideo('call-1'), false);
+  assert.deepEqual(picked.set, []);
 });

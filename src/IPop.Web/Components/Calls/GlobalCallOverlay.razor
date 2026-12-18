@@ -98,7 +98,7 @@ else if (CallSvc.IsInGroupCall)
                         var speaking = inCall && media?.Speaking == true && !pMuted;
                         <li class="callx-tile @(inCall ? "" : "pending") @(speaking ? "is-speaking" : "")" data-uid="@p.UserId">
                             <span class="callx-tile-av">
-                                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(p)" Nik="@IPop.Web.Services.CallState.AvatarNik(p.Nik)" Name="@p.Name" Size="48" Class="@($"callx-avatar {(speaking ? "speaking" : "")}")" Decorative="true" />
+                                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(p)" Name="@p.Name" Size="48" Class="@($"callx-avatar {(speaking ? "speaking" : "")}")" Decorative="true" />
                                 @if (inCall && pMuted) { <span class="callx-muted-badge" title="Microphone off"><i data-lucide="mic-off"></i></span> }
                             </span>
                             <span class="callx-tile-name">@(isMe ? "You" : FirstName(p.Name))</span>
@@ -143,11 +143,10 @@ else if (CallSvc.IsInGroupCall)
 else if (CallSvc.IsIncomingRing)
 {
     var caller = CallSvc.RemotePeer?.Name ?? "Colleague";
-    var callerNik = IPop.Web.Services.CallState.AvatarNik(CallSvc.RemotePeer?.Nik);
     var callerId = IPop.Web.Services.CallState.AvatarId(CallSvc.RemotePeer);
     <div class="callx-incoming @(busy ? "" : "mi-ringing-call")" role="alertdialog" aria-live="assertive" aria-label="Incoming call from @caller">
         <div class="callx-incoming-main">
-            <PersonAvatar UserId="@callerId" Nik="@callerNik" Name="@caller" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
+            <PersonAvatar UserId="@callerId" Name="@caller" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
             <div class="callx-incoming-text">
                 <strong>@caller</strong>
                 <span><i data-lucide="phone-incoming"></i> Incoming voice call…</span>
@@ -181,7 +180,6 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
 {
     var isOutgoing = CallSvc.IsOutgoingRing;
     var peerName = CallSvc.RemotePeer?.Name ?? "Colleague";
-    var peerNik = IPop.Web.Services.CallState.AvatarNik(CallSvc.RemotePeer?.Nik);
     var peerId = IPop.Web.Services.CallState.AvatarId(CallSvc.RemotePeer);
     var muted = CallSvc.ActiveMe?.IsMuted == true;
     var (stateLabel, stateClass) = ConnectionBadge(isOutgoing);
@@ -193,11 +191,11 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
             <button type="button" class="callx-pill-open" @onclick="() => isMinimized = false" title="Open call window">
                 @if (CallSvc.ShowVideoUi && CallSvc.PeerCameraOn)
                 {
-                    <span class="vx-avwrap"><PersonAvatar UserId="@peerId" Nik="@peerNik" Name="@peerName" Size="34" Class="callx-avatar sm avatar-remote-speaker" Decorative="true" /><span class="vx-avb" title="Their camera is on"><i data-lucide="video"></i></span></span>
+                    <span class="vx-avwrap"><PersonAvatar UserId="@peerId" Name="@peerName" Size="34" Class="callx-avatar sm avatar-remote-speaker" Decorative="true" /><span class="vx-avb" title="Their camera is on"><i data-lucide="video"></i></span></span>
                 }
                 else
                 {
-                    <PersonAvatar UserId="@peerId" Nik="@peerNik" Name="@peerName" Size="34" Class="@($"callx-avatar sm avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
+                    <PersonAvatar UserId="@peerId" Name="@peerName" Size="34" Class="@($"callx-avatar sm avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
                 }
                 <span class="callx-pill-text">
                     <strong>@peerName</strong>
@@ -221,13 +219,13 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
 
             @if (hasVideo)
             {
-                <CallVideoStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" PeerNik="@peerNik" Elapsed="@FormattedElapsed" />
+                <CallVideoStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" />
                 <div class="vx-notes">@CallNotes()</div>
             }
             else
             {
             <div class="callx-body">
-                <PersonAvatar UserId="@peerId" Nik="@peerNik" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
+                <PersonAvatar UserId="@peerId" Name="@peerName" Size="96" Class="@($"callx-avatar lg avatar-remote-speaker {(isOutgoing ? "callx-ring" : "")}")" Decorative="true" />
                 <h2>@peerName</h2>
                 <div class="callx-timer" aria-live="off">
                     @if (isOutgoing) { <span>Calling… @RingCountdown</span> }
@@ -513,7 +511,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         var caller = w.Participants.FirstOrDefault(p => p.UserId == w.CreatorId);
         var name = caller?.Name ?? "Someone";
         <div class="callx-waiting @(floating ? "floating" : "")" role="alertdialog" aria-live="assertive" aria-label="@name is calling">
-            <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(caller)" Nik="@IPop.Web.Services.CallState.AvatarNik(caller?.Nik)" Name="@name" Size="34" Class="callx-avatar sm callx-ring" Decorative="true" />
+            <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(caller)" Name="@name" Size="34" Class="callx-avatar sm callx-ring" Decorative="true" />
             <span class="callx-waiting-text"><strong>@name</strong><small>is calling you</small></span>
             <button type="button" class="callx-btn callx-decline sm" disabled="@busy" @onclick="DeclineWaiting" title="Decline: @FirstName(name) will see you're on another call"><i data-lucide="phone-off"></i> Decline</button>
             <button type="button" class="callx-btn callx-accept sm" disabled="@busy" @onclick="EndAndAnswer" title="End this call and answer"><i data-lucide="phone"></i> End &amp; answer</button>
@@ -590,7 +588,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
                 ? room.Participants.FirstOrDefault(p => p.UserId == id) : null;
             if (by is not null)
             {
-                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(by)" Nik="@IPop.Web.Services.CallState.AvatarNik(by.Nik)" Name="@by.Name" Size="52" Class="@($"callx-avatar {extra}")" Decorative="true" />
+                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(by)" Name="@by.Name" Size="52" Class="@($"callx-avatar {extra}")" Decorative="true" />
             }
             else
             {

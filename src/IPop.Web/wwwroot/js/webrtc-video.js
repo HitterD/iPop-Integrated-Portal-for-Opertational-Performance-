@@ -259,7 +259,7 @@
     tell(); changed();
     countCameras();
     const dev = window.ipopCallVideoDevices;
-    if (dev && dev.speakerForVideo) { try { dev.speakerForVideo(); } catch { } }   // phone: video calls play on the loudspeaker
+    if (dev && dev.speakerForVideo) { try { dev.speakerForVideo(callId); } catch { } }   // phone: video calls play on the loudspeaker
     return { ok: true };
   }
 

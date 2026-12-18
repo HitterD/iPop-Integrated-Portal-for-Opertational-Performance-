@@ -43,7 +43,7 @@
 
 /* ---------- Audio panel: gear -> Meeting settings (pair 05) ---------- */
 .vx-pop-h { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 0 10px; font-size: 13px; font-weight: 700; color: var(--ink); }
-.vx-gear { width: 34px; height: 34px; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: var(--ink-2); cursor: pointer; }
+.vx-gear { width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: var(--ink-2); cursor: pointer; }
 .vx-gear:hover { background: var(--surface-3); }
 .vx-gear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vx-gear svg.lucide { width: 18px; height: 18px; }

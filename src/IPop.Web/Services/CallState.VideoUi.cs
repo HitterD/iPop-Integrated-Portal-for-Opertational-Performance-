@@ -20,6 +20,9 @@ public partial class CallState
     /// Something to show on the video stage: my camera or the other person's.
     public bool HasVideo => CameraOn || PeerCameraOn;
 
+    /// Cameras on this device (known once the camera permission was given).
+    public int CameraCount => ShowVideoUi ? _video.Cameras : 0;
+
     /// Flip is offered only when there is another camera to flip to.
     public bool CanFlip => CameraOn && _video.Cameras > 1;
 
