@@ -5,10 +5,13 @@
 //
 // The clock is pinned to 10:00 in Asia/Jakarta (inside the 08:00-17:00 working day) before the app boots. The hour grid opens at
 // the working day, or one hour before "now" outside it, which is 0 at 00:00-01:00: a real clock made `scrollTop > 0` fail then.
+// Everything the mock hands out (token expiry, feed dates) is derived from that pinned clock, never from Node's real one.
+// Every mocked body must also have the shape the app reads: a wrong one throws inside whichever page is open (the Dashboard
+// after `goto('/')`), and a throw that lands after the sidebar click replaces the Calendar with the layout's error card.
 //
 // Needs the Web app served somewhere: BASE=http://127.0.0.1:5173 (dotnet run --project src/IPop.WebHost --urls ...).
 // SHOT_DIR=<dir> also saves screenshots. Run: node tests/calendar-page-scroll.browser.cjs   (needs the `playwright` package;
-// PW_CHROMIUM=<path to chrome.exe> to use an already-installed browser)
+// PW_CHROMIUM=<path to chrome.exe> to use an already-installed browser; CPU_SLOWDOWN=4 to run with a throttled CPU)
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,37 +24,54 @@ const ME = { nik: '0001', name: 'Demo User', position: 'Engineer', department: '
   manager: null, email: 'demo@example.test', extension: null, location: null, status: 'online', roles: [] };
 const DICTS = ['/api/photos', '/api/me/badges', '/api/me/tutorials', '/api/calendar/settings', '/api/calls/config'];
 
-function feed() {
-  const d = new Date(); d.setHours(0, 0, 0, 0);
+const TZ = 'Asia/Jakarta';
+// Today's date in TZ at 10:00 there (fixed offset +07:00, Jakarta has no DST). This is the browser's pinned "now".
+const workingHours = () => new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date())}T10:00:00+07:00`);
+
+// Six one-hour events from the day before yesterday to the day after tomorrow, at 09:00..14:00 Jakarta time.
+function feed(now) {
   return [0, 1, 2, 3, 4, 5].map(i => {
-    const s = new Date(d); s.setDate(s.getDate() + i - 2); s.setHours(9 + i, 0);
+    const s = new Date(now.getTime() + (i - 2) * 24 * 3600e3 + (9 + i - 10) * 3600e3);
     return { id: 'e' + i, source: 'event', kind: 'event', title: 'Event ' + i, startAt: s.toISOString(), endAt: new Date(s.getTime() + 3600e3).toISOString(),
       allDay: false, url: null, subtitle: null, eventId: `00000000-0000-4000-8000-00000000000${i}`, meetingId: null, rsvp: null, canEdit: true,
       location: null, link: null, visibility: 'busy', ownerNik: '0001' };
   });
 }
 
-const TZ = 'Asia/Jakarta';
-// Today's date in TZ at 10:00 there (fixed offset +07:00, Jakarta has no DST).
-const workingHours = () => new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date())}T10:00:00+07:00`);
-
 async function newPage(browser, viewport) {
   const ctx = await browser.newContext({ viewport, timezoneId: TZ });
-  await ctx.clock.setFixedTime(workingHours());   // Date.now() / new Date() only; timers keep running
+  const now = workingHours();
+  await ctx.clock.setFixedTime(now);   // Date.now() / new Date() only; timers keep running
   await ctx.addInitScript(() => { try { localStorage.setItem('ipop-theme', 'light'); localStorage.setItem('ipop.refresh', 'r'); localStorage.setItem('ipop.onboarding', '1'); } catch {} });
   const page = await ctx.newPage();
+  // CPU_SLOWDOWN=4 makes this machine as slow as a busy CI runner, where the click below used to land mid-load.
+  if (+process.env.CPU_SLOWDOWN > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: +process.env.CPU_SLOWDOWN });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && /ErrorBoundary/.test(m.text())) errors.push(m.text().split('\n').slice(0, 2).join(' ')); });
   await page.route('**/api/**', r => {
     const p = new URL(r.request().url()).pathname;
     const json = body => r.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
-    if (p === '/api/auth/refresh') return json({ accessToken: 'x.y.z', refreshToken: 'r', accessTokenExpiresAt: new Date(Date.now() + 3600e3).toISOString(), mustChangePassword: false });
+    // A day past the pinned clock: the app refreshes a token that expires within a minute of "now", so a lifetime counted from
+    // Node's real clock (an hour from 00:30 UTC is before the pinned 03:00 UTC) would mean a refresh before every request.
+    if (p === '/api/auth/refresh') return json({ accessToken: 'x.y.z', refreshToken: 'r', accessTokenExpiresAt: new Date(now.getTime() + 24 * 3600e3).toISOString(), mustChangePassword: false });
     if (p === '/api/directory/me') return json(ME);
-    if (p === '/api/calendar/feed') return json(feed());
-    if (DICTS.includes(p) || p.startsWith('/api/me/ui-prefs/')) return json({});
+    if (p === '/api/calendar/feed') return json(feed(now));
+    // Nothing stored / nothing to show, as the API answers an account with no saved prefs: the app reads `dash-order` and `tabs` as
+    // string[], `notif-card` and `xmas` as strings, and /api/dashboard as a DashboardDto; `{}` or `[]` is the wrong shape for all of them.
+    if (p.startsWith('/api/me/ui-prefs/')) return r.fulfill({ status: 204, body: '' });
+    if (p === '/api/dashboard' || p === '/api/dashboard/online') return r.fulfill({ status: 404, body: '' });
+    if (DICTS.includes(p)) return json({});
     return json([]);
   });
   return { page, errors };
+}
+
+// The hour grid, or a failure that names its cause: if the layout's error card replaced the page the grid will never come.
+async function gridShown(page, timeout) {
+  const first = page.locator('#cal-grid-scroll, :text("An error occurred in this view")').first();
+  await first.waitFor({ timeout });
+  assert.equal(await page.locator('#cal-grid-scroll').count(), 1, 'the layout shows its error card instead of the calendar');
 }
 
 // Waits on what the page really shows, never on a fixed delay (CI runners are slow).
@@ -97,7 +117,7 @@ async function assertPageStill(page, label, { grid = false } = {}) {
       const { page, errors } = await newPage(browser, { width: w, height: h });
       const tag = `${name} ${w}x${h}`;
       await page.goto(`${BASE}/calendar`);
-      await page.waitForSelector('#cal-grid-scroll', { timeout: 60000 });
+      await gridShown(page, 60000);
       await page.waitForFunction(() => document.getElementById('cal-grid-scroll').scrollTop > 0, null, { timeout: 15000 });
       await assertPageStill(page, `${tag} open`, { grid: true });
       await shot(page, `${name}-1-open`);
@@ -137,7 +157,7 @@ async function assertPageStill(page, label, { grid = false } = {}) {
       await page.goto(`${BASE}/`);
       await page.waitForSelector('.sidebar a[href="calendar"], .sidebar a[href="/calendar"]', { timeout: 60000 });
       await page.locator('.sidebar a[href="calendar"], .sidebar a[href="/calendar"]').first().click();
-      await page.waitForSelector('#cal-grid-scroll', { timeout: 30000 });
+      await gridShown(page, 30000);
       await page.waitForFunction(() => document.getElementById('cal-grid-scroll').scrollTop > 0, null, { timeout: 15000 });
       await assertPageStill(page, `${tag} via sidebar`, { grid: true });
       await page.setViewportSize({ width: w, height: h - 60 });   // resize
