@@ -13,7 +13,7 @@
             <span class="avatar" style="background:@(Value.AvatarColor);width:28px;height:28px;font-size:11px;font-weight:700">@(Value.Initials)</span>
             <span style="font-size:13px;font-weight:600;flex:1;color:var(--ink)">
                 @Value.Name
-                @if (AdminMode) { <span style="font-size:11.5px;font-weight:400;color:var(--ink-3);margin-left:4px">(@Value.Nik)</span> }
+                @if (AdminMode && !string.IsNullOrEmpty(Value.Nik)) { <span style="font-size:11.5px;font-weight:400;color:var(--ink-3);margin-left:4px">(@Value.Nik)</span> }
             </span>
             <button type="button" class="comp-btn" style="padding:4px;background:transparent;border:none;cursor:pointer;color:var(--ink-3);display:flex;align-items:center" @onclick="Clear" title="Clear selection">
                 <i data-lucide="x" style="width:14px;height:14px"></i>
@@ -69,7 +69,8 @@
 
 @code {
     [Parameter] public string? Placeholder { get; set; }
-    /// /admin pickers only: search and show NIK + position (the API honours it for admins only).
+    /// /admin pickers only (full=true): search and show NIK + position. The API decides: an Admin gets both, HC staff with
+    /// approval.manage or directory.manage get the NIK only (Approval and Org, owner 2026-12-18), anyone else neither.
     [Parameter] public bool AdminMode { get; set; }
     /// Mail recipients: photo, department, and site / email only to tell two people with one name apart (decision d).
     [Parameter] public bool Detailed { get; set; }

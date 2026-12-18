@@ -26,7 +26,7 @@
     @if (person is not null)
     {
         <PersonPhone Person="@PhonePerson" Favorite="isFav" OnFavorite="ToggleFavorite" OnBack='() => Nav.NavigateTo("/directory")'
-            OnChat="OpenChat" OnCall="OpenCall" OnMail="OpenMail" CalendarUrl="@CalendarUrl" MeetingUrl="@CalLinks.NewMeeting(niks: [person.Nik], from: $"Meeting with {person.Name}")">
+            OnChat="OpenChat" OnCall="OpenCall" OnMail="OpenMail" CalendarUrl="@CalendarUrl" MeetingUrl="@MeetingUrl(null)">
             <Organization>
                 @if (manager is not null) { <button type="button" @onclick="() => OpenPerson(manager)">View @IPop.Application.PersonName.Display(manager.Name)</button> }
                 <h3 class="m-directory-section">Direct reports · @reports.Count</h3>
@@ -173,7 +173,7 @@ else
                     <header class="dw-ch"><span class="ic"><i data-lucide="contact"></i></span><h3>Contact</h3></header>
                     <div class="ep-group">
                         <div class="ep-row"><span class="k">Email</span>
-                            <a class="v link" href="@PLinks.Mail(person.Nik)" title="Write in iPop Mail">@person.Email</a>
+                            <a class="v link" href="@PLinks.Mail(LinkKey)" title="Write in iPop Mail">@person.Email</a>
                             <button type="button" class="ep-cp" title="Copy email" aria-label="Copy email" @onclick='() => Copy(person.Email, "Email")'><i data-lucide="copy"></i></button></div>
                         @if (!string.IsNullOrWhiteSpace(person.Extension))
                         {
@@ -234,7 +234,7 @@ else
 }
 
 @code {
-    private Employee PhonePerson => new(person!.Name, "", person.Nik, person.Extension ?? "", person.Location ?? "", person.Department ?? "", null, person.Site ?? "", null, manager?.Name ?? person.Manager ?? "", person.Email, person.Status, "#123528", person.PhotoPath, manager?.Nik, LastSeenAt: person.LastSeenAt,
+    private Employee PhonePerson => new(person!.Name, "", person.Nik, person.Extension ?? "", person.Location ?? "", person.Department ?? "", null, person.Site ?? "", null, manager?.Name ?? person.Manager ?? "", person.Email, person.Status, "#123528", person.PhotoPath, string.IsNullOrEmpty(manager?.Nik) ? null : manager.Nik, LastSeenAt: person.LastSeenAt,
         UserId: person.UserId, ManagerId: manager?.UserId);
     private void PhoneChanged() => _ = InvokeAsync(StateHasChanged);
     [CascadingParameter] public MainLayout Layout { get; set; } = default!;
@@ -408,7 +408,9 @@ else
         {
             var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?departmentCode={Uri.EscapeDataString(departmentCode)}&pageSize=1000&sort=name");
             if (page is null || version != loadVersion) return;
-            bool IsSelf(DirectoryEmployeeDto e) => userId is { } id ? e.UserId == id : string.Equals(e.Nik, nik, StringComparison.OrdinalIgnoreCase);
+            // By user id: a non-admin gets every row with an empty Nik, so a NIK match would hide the whole unit.
+            bool IsSelf(DirectoryEmployeeDto e) => userId is { } id ? e.UserId == id
+                : !string.IsNullOrEmpty(nik) && string.Equals(e.Nik, nik, StringComparison.OrdinalIgnoreCase);
             var self = page.Items.FirstOrDefault(IsSelf);
             var key = self?.UnitKey;
             unitName = self?.UnitName;
@@ -442,7 +444,13 @@ else
         : "Busy " + string.Join(", ", dayBlocks.Select(b => $"{Hm(b.Start)}–{Hm(b.End)}"));
 
     private string MeetingUrl(DateTime? start) => person is null ? "/calendar" :
-        CalLinks.NewMeeting(niks: [person.Nik], start: start, minutes: start is null ? null : 30, from: $"Meeting with {person.Name}");
+        person.UserId is { } id
+            ? CalLinks.NewMeeting(userIds: [id], start: start, minutes: start is null ? null : 30, from: $"Meeting with {person.Name}")
+            : CalLinks.NewMeeting(niks: [person.Nik], start: start, minutes: start is null ? null : 30, from: $"Meeting with {person.Name}");
+
+    /// How the person travels in links to Chat, Mail and Calls (all take a user id): the user id, else the NIK of an old link.
+    /// The server sends a non-admin no NIK (item 230 step C), so person.Nik is only the requested key (WithKey).
+    private string LinkKey => person?.UserId?.ToString("D") ?? person?.Nik ?? "";
 
     /// presenceChangedById (item 230 step B): matched on the user id. The event carries no back-on day,
     /// so a fresh "leave" keeps the day already loaded and any other status drops it.
@@ -472,8 +480,8 @@ else
         catch { Toasts.Show("Could not copy to the clipboard.", ToastKind.Error); }
     }
 
-    private void OpenChat() { if (person is not null) Nav.NavigateTo(PLinks.Chat(person.Nik)); }
-    private void OpenMail() { if (person is not null) Nav.NavigateTo(PLinks.Mail(person.Nik)); }
+    private void OpenChat() { if (person is not null) Nav.NavigateTo(PLinks.Chat(LinkKey)); }
+    private void OpenMail() { if (person is not null) Nav.NavigateTo(PLinks.Mail(LinkKey)); }
     private void OpenPerson(ReportRow row) => Nav.NavigateTo(ProfileUrl(row.UserId, row.Nik));
     private string CalendarUrl => person?.UserId is { } calId ? PLinks.Calendar(calId) : PLinks.Calendar(person?.Nik ?? "");
     private string ProfileUrl(Guid? userId, string nik) => userId is { } id ? PLinks.Profile(id) : PLinks.Profile(nik);
@@ -486,7 +494,7 @@ else
     private async Task OpenCall()
     {
         if (person is null) return;
-        var room = await CallSvc.CreateAsync(person.Nik);
+        var room = await CallSvc.CreateAsync(LinkKey);
         if (room is null) Toasts.Show("Unable to start a call with this colleague.", ToastKind.Error);
     }
 

@@ -50,12 +50,12 @@
                 var idx = i;
                 var r = results[i];
                 <button type="button" class="member-picker-opt @(activeIdx == idx ? "active" : "")" role="option"
-                        aria-selected="@((Multi ? Selected.Any(s => s.Nik == r.Nik) : activeIdx == idx) ? "true" : "false")"
+                        aria-selected="@((Multi ? Selected.Any(s => s.Is(r)) : activeIdx == idx) ? "true" : "false")"
                         @onmousemove="() => activeIdx = idx" @onmousedown="() => PickAsync(r)">
                     <span class="avatar" style="background:@(r.AvatarColor)">@(r.Initials)</span>
                     <span class="txt"><span class="n">@r.Name</span><span class="s">@r.PlacementLabel</span>@if (twins.Contains(r.Name.Trim()) && !string.IsNullOrWhiteSpace(r.Email))
                     {<span class="s mp-email">@r.Email</span>}</span>
-                    @if (Multi && Selected.Any(s => s.Nik == r.Nik))
+                    @if (Multi && Selected.Any(s => s.Is(r)))
                     {
                         <i data-lucide="check" class="pp-check"></i>
                     }
@@ -144,7 +144,7 @@
     {
         if (Multi)
         {
-            var existing = Selected.FirstOrDefault(s => s.Nik == r.Nik);
+            var existing = Selected.FirstOrDefault(s => s.Is(r));
             if (existing is not null) Selected.Remove(existing); else Selected.Add(r);
             await SelectionChanged.InvokeAsync(Selected);
         }
@@ -159,7 +159,7 @@
 
     private async Task RemoveAsync(MemberSearchRow r)
     {
-        Selected.RemoveAll(s => s.Nik == r.Nik);
+        Selected.RemoveAll(s => s.Is(r));
         await SelectionChanged.InvokeAsync(Selected);
         StateHasChanged();
     }

@@ -3,6 +3,9 @@
 // scroll clip and stretched the viewport's scrollable area; focusing one (click, Tab) scrolled the viewport.
 // Real Chromium on the real Web app, API mocked in the browser (nothing real is touched), so CI can run it.
 //
+// The clock is pinned to 10:00 in Asia/Jakarta (inside the 08:00-17:00 working day) before the app boots. The hour grid opens at
+// the working day, or one hour before "now" outside it, which is 0 at 00:00-01:00: a real clock made `scrollTop > 0` fail then.
+//
 // Needs the Web app served somewhere: BASE=http://127.0.0.1:5173 (dotnet run --project src/IPop.WebHost --urls ...).
 // SHOT_DIR=<dir> also saves screenshots. Run: node tests/calendar-page-scroll.browser.cjs   (needs the `playwright` package;
 // PW_CHROMIUM=<path to chrome.exe> to use an already-installed browser)
@@ -28,8 +31,13 @@ function feed() {
   });
 }
 
+const TZ = 'Asia/Jakarta';
+// Today's date in TZ at 10:00 there (fixed offset +07:00, Jakarta has no DST).
+const workingHours = () => new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date())}T10:00:00+07:00`);
+
 async function newPage(browser, viewport) {
-  const ctx = await browser.newContext({ viewport });
+  const ctx = await browser.newContext({ viewport, timezoneId: TZ });
+  await ctx.clock.setFixedTime(workingHours());   // Date.now() / new Date() only; timers keep running
   await ctx.addInitScript(() => { try { localStorage.setItem('ipop-theme', 'light'); localStorage.setItem('ipop.refresh', 'r'); localStorage.setItem('ipop.onboarding', '1'); } catch {} });
   const page = await ctx.newPage();
   const errors = [];
