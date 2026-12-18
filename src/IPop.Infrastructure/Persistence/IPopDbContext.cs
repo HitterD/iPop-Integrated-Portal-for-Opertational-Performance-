@@ -112,6 +112,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<ProjectTaskFieldValue> ProjectTaskFieldValues => Set<ProjectTaskFieldValue>();
     public DbSet<ProjectTaskDependency> ProjectTaskDependencies => Set<ProjectTaskDependency>();
     public DbSet<ProjectStatusOption> ProjectStatusOptions => Set<ProjectStatusOption>();
+    public DbSet<ProjectStatusSet> ProjectStatusSets => Set<ProjectStatusSet>();
     public DbSet<ProjectSavedView> ProjectSavedViews => Set<ProjectSavedView>();
     public DbSet<TaskTimeEntry> TaskTimeEntries => Set<TaskTimeEntry>();
     public DbSet<ProjectRoom> ProjectRooms => Set<ProjectRoom>();
@@ -762,6 +763,15 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         });
 
         // Rencana & Laporan (Fase 4)
+        b.Entity<ProjectStatusSet>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.StatusesJson).HasMaxLength(4000);
+            e.HasIndex(x => x.OwnerId);
+            e.HasIndex(x => x.DepartmentId);
+            e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne(x => x.Department).WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
+        });
         b.Entity<ProjectTemplate>(e =>
         {
             e.HasIndex(x => new { x.IsActive, x.Name });

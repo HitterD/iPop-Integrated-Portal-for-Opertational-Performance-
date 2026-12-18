@@ -13,7 +13,7 @@ public class PhoneProjectsTests
     public void Project_cards_use_real_counts_and_open_the_project()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack());
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState());
         var id = Guid.NewGuid(); Guid? opened = null;
         var project = new ProjectListDto(id, "Launch", 2026, "Jane", "active", 40, DateTime.Today.AddDays(-1), 3, 10, true);
         var cut = ctx.Render<ProjectListPhone>(p => p.Add(x => x.Projects, new[] { project }).Add(x => x.OnOpen, value => opened = value.Id));
@@ -26,7 +26,7 @@ public class PhoneProjectsTests
     public void Board_shows_one_column_and_viewers_cannot_move_tasks()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack());
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState());
         var task = Task("Private task", "doing");
         var cut = ctx.Render<BoardPhone>(p => p.Add(x => x.Tasks, new[] { task }).Add(x => x.ReadOnly, true));
         Assert.DoesNotContain("Private task", cut.Markup);
@@ -41,12 +41,12 @@ public class PhoneProjectsTests
     public void Move_sheet_delegates_to_existing_evidence_handler()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack());
-        var task = Task("Check", "todo"); (Guid TaskId, string TargetStatus)? moved = null;
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState());
+        var task = Task("Check", "todo"); (Guid TaskId, string TargetStatus, Guid? StatusOptionId)? moved = null;
         var cut = ctx.Render<BoardPhone>(p => p.Add(x => x.Tasks, new[] { task }).Add(x => x.OnMove, value => moved = value));
         cut.Find("button[aria-label='Move task']").Click();
         cut.Find("button[data-move='review']").Click();
-        Assert.Equal((task.Id, "review"), moved);
+        Assert.Equal((task.Id, "review", (Guid?)null), moved);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class PhoneProjectsTests
     public void New_task_sheet_submits_title_and_cannot_submit_blank()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack());
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState());
         string? title = null;
         var cut = ctx.Render<NewTaskSheet>(p => p.Add(x => x.Open, true).Add(x => x.OnCreate, value => title = value));
         Assert.True(cut.Find("button[type='submit']").HasAttribute("disabled"));
@@ -78,7 +78,7 @@ public class PhoneProjectsTests
     public void Phone_properties_are_sheets_and_readonly_cannot_open_mutation()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack()); string? status = null;
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState()); string? status = null;
         var cut = ctx.Render<TaskPropertiesPhone>(p => p.Add(x => x.Status, "todo").Add(x => x.OnStatus, value => status = value));
         cut.Find("button[data-property='status']").Click();
         cut.Find("button[data-value='review']").Click(); Assert.Equal("review", status);
@@ -101,7 +101,7 @@ public class PhoneProjectsTests
     public async Task Long_press_opens_move_sheet_without_opening_task()
     {
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        ctx.Services.AddSingleton(new OverlayStack());
+        ctx.Services.AddSingleton(new OverlayStack()); ctx.Services.AddSingleton(new IPop.Web.Services.PhotoViewerState());
         var cut = ctx.Render<BoardPhone>(p => p.Add(x => x.Tasks, new[] { Task("Lift", "todo") }));
         await cut.Find(".m-project-task-open").TriggerEventAsync("onpointerdown", new Microsoft.AspNetCore.Components.Web.PointerEventArgs { PointerType = "touch" });
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("button[data-move='doing']")), TimeSpan.FromSeconds(2));

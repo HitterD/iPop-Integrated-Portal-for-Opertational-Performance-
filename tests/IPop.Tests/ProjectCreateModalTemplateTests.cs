@@ -21,6 +21,7 @@ public class ProjectCreateModalTemplateTests
     private sealed class Api : HttpMessageHandler
     {
         public List<string> Calls { get; } = [];
+        public bool SetsDown;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -31,6 +32,7 @@ public class ProjectCreateModalTemplateTests
             if (path == "/api/projects/templates") return Task.FromResult(Ok(Rows));
             if (path == "/api/projects/templates/categories")
                 return Task.FromResult(Ok(new[] { new ProjectTemplateCategoryDto("ICT", 1), new ProjectTemplateCategoryDto("Events", 1), new ProjectTemplateCategoryDto("My templates", 1) }));
+            if (path == "/api/projects/status-sets") return Task.FromResult(SetsDown ? new HttpResponseMessage(HttpStatusCode.InternalServerError) : Ok(StatusSets));
             if (path == "/api/projects/templates/scope") return Task.FromResult(Ok(new ProjectTemplateScopeDto(Guid.NewGuid(), "ICT")));
             if (path == $"/api/projects/templates/{Ict.Id}") return Task.FromResult(Ok(IctDetail));
             if (path == $"/api/projects/templates/{Event.Id}") return Task.FromResult(Ok(EventDetail));
@@ -42,6 +44,14 @@ public class ProjectCreateModalTemplateTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
     }
+
+    private static readonly Guid TeamSetId = Guid.NewGuid();
+    private static readonly ProjectStatusSetDto[] StatusSets =
+    [
+        .. ProjectStatusSetCatalog.All.Select(b => new ProjectStatusSetDto(b.Id, b.Name, true, false, null, null, null, b.Statuses)),
+        new(TeamSetId, "ICT standard", false, false, Guid.NewGuid(), "Sari", "ICT",
+            [new("Not started", "#c4c4c4", "todo"), new("Waiting vendor", "#a25ddc", "doing"), new("Done", "#00c875", "done")]),
+    ];
 
     private static readonly ProjectTemplateDto Ict = new(Guid.NewGuid(), "ICT implementation", "Plan, build, test and go live", 22, null,
         4, 2, 14, true, "everyone", null, null, "zap", "inf", false, null, "ICT", 10);
@@ -225,6 +235,66 @@ public class ProjectCreateModalTemplateTests
         Assert.Null(submitted!.TemplateId);
         Assert.Null(submitted.RoleAssignments);
         Assert.Equal("Attendance digitization", submitted.Name);
+    }
+
+    [Fact]
+    public async Task Blank_project_offers_the_status_sets_with_Standard_chosen_and_submits_none_for_it()
+    {
+        ProjectCreateModal.CreateProjectModel? submitted = null;
+        using var ctx = NewContext(new Api());
+        var cut = Open(ctx, m => submitted = m);
+        await cut.InvokeAsync(() => cut.FindAll(".pv2n-tcard")[0].Click());
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+
+        var cards = cut.FindAll(".pa-setc");
+        Assert.Equal(["Simple", "Standard", "Approval", "ICT standard"], cards.Select(c => c.QuerySelector(".pa-setn")!.FirstChild!.TextContent.Trim()));
+        Assert.Contains("Today's default", cards[1].TextContent);
+        Assert.Contains("Saved by ICT", cards[3].TextContent);
+        Assert.Equal("true", cards[1].GetAttribute("aria-checked"));
+        Assert.Equal(["Not started", "Working on it", "Stuck", "Ready to check", "Done"], cards[1].QuerySelectorAll(".pa-setp span").Select(x => x.TextContent));
+        Assert.Single(cut.FindAll(".pa-setc.on"));
+
+        await cut.InvokeAsync(() => cut.Find("#pv2n-name").Input("Attendance digitization"));
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+        Assert.Null(submitted!.StatusSetId);   // Standard = what a blank project always got, so nothing is sent
+    }
+
+    [Fact]
+    public async Task Choosing_a_set_marks_it_and_submits_its_id()
+    {
+        ProjectCreateModal.CreateProjectModel? submitted = null;
+        using var ctx = NewContext(new Api());
+        var cut = Open(ctx, m => submitted = m);
+        await cut.InvokeAsync(() => cut.FindAll(".pv2n-tcard")[0].Click());
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+
+        await cut.InvokeAsync(() => cut.FindAll(".pa-setc")[3].Click());
+        Assert.Equal("true", cut.FindAll(".pa-setc")[3].GetAttribute("aria-checked"));
+        Assert.Equal("false", cut.FindAll(".pa-setc")[1].GetAttribute("aria-checked"));
+        await cut.InvokeAsync(() => cut.Find("#pv2n-name").Input("Warehouse relayout"));
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+        Assert.Equal(TeamSetId, submitted!.StatusSetId);
+    }
+
+    [Fact]
+    public async Task A_template_project_shows_no_status_set_picker_and_submits_no_set()
+    {
+        ProjectCreateModal.CreateProjectModel? submitted = null;
+        using var ctx = NewContext(new Api());
+        var cut = await ToStep2(ctx, m => submitted = m);
+        Assert.Empty(cut.FindAll(".pa-setc"));
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+        Assert.Null(submitted!.StatusSetId);
+    }
+
+    [Fact]
+    public async Task Blank_project_without_loadable_sets_hides_the_picker()
+    {
+        using var ctx = NewContext(new Api { SetsDown = true });
+        var cut = Open(ctx);
+        await cut.InvokeAsync(() => cut.FindAll(".pv2n-tcard")[0].Click());
+        await cut.InvokeAsync(() => cut.Find(".pv2-mf .pv2-btn.pri").Click());
+        Assert.Empty(cut.FindAll(".pa-sets"));
     }
 
     [Fact]

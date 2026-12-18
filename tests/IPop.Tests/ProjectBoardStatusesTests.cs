@@ -161,6 +161,57 @@ public class ProjectBoardStatusesTests
     }
 
     [Fact]
+    public void A_deep_link_to_a_task_inside_the_folded_Done_opens_Done_without_saving_that_as_the_users_choice()
+    {
+        using var ctx = NewContext(new Api());
+        var linked = Task("Shipped", "done", Done.Id);
+        var cut = ctx.Render<ProjectKanbanBoard>(p => p
+            .Add(x => x.Kanban, Board(linked, Task("Shipped 2", "done", Done.Id))).Add(x => x.StatusOptions, Options).Add(x => x.ProjectId, Project)
+            .Add(x => x.CurrentUserId, Me).Add(x => x.HighlightTaskId, linked.Id));
+        Assert.Empty(cut.FindAll(".pa-folded"));
+        Assert.Equal(2, cut.FindAll(".kanban-task-card").Count);
+        Assert.Contains("task-highlight", cut.Find($"#task-card-{linked.Id}").ClassList);
+        Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier == "ipop.prefSet");
+
+        // A link to a card that is not in Done leaves it folded.
+        using var ctx2 = NewContext(new Api());
+        var open = Task("Fix scanner", "doing", Working.Id);
+        var cut2 = ctx2.Render<ProjectKanbanBoard>(p => p
+            .Add(x => x.Kanban, Board(open, Task("Shipped", "done", Done.Id))).Add(x => x.StatusOptions, Options).Add(x => x.ProjectId, Project)
+            .Add(x => x.CurrentUserId, Me).Add(x => x.HighlightTaskId, open.Id));
+        Assert.Single(cut2.FindAll(".pa-folded"));
+    }
+
+    [Fact]
+    public void The_saved_Done_choice_is_read_before_the_first_render_when_the_browser_allows_it()
+    {
+        var js = new InProcessJs { Pref = "1" };
+        using var ctx = NewContext(new Api());
+        ctx.Services.AddSingleton<Microsoft.JSInterop.IJSRuntime>(js);
+        var cut = RenderBoard(ctx, Board(Task("Shipped", "done", Done.Id)));
+        Assert.Empty(cut.FindAll(".pa-folded"));
+        Assert.Equal(1, cut.RenderCount);   // no folded-then-open flash: nothing re-rendered after the first paint
+        Assert.Equal($"projects.doneOpen.{Me}.{Project}", js.AskedKey);
+
+        var folded = new InProcessJs { Pref = null };
+        using var ctx2 = NewContext(new Api());
+        ctx2.Services.AddSingleton<Microsoft.JSInterop.IJSRuntime>(folded);
+        Assert.Single(RenderBoard(ctx2, Board(Task("Shipped", "done", Done.Id))).FindAll(".pa-folded"));
+    }
+
+    private sealed class InProcessJs : Microsoft.JSInterop.IJSInProcessRuntime
+    {
+        public string? Pref; public string? AskedKey;
+        public TValue Invoke<TValue>(string identifier, params object?[]? args)
+        {
+            if (identifier == "ipop.prefGet") AskedKey = args?[0] as string;
+            return identifier == "ipop.prefGet" ? (TValue)(object?)Pref! : default!;
+        }
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => new(Invoke<TValue>(identifier, args));
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => new(Invoke<TValue>(identifier, args));
+    }
+
+    [Fact]
     public void Dropping_a_card_on_the_Done_strip_moves_it_to_Done()
     {
         using var ctx = NewContext(new Api());
@@ -313,7 +364,7 @@ public class ProjectBoardStatusesTests
         cut.FindAll(".pa-cat")[1].Drop();
         Assert.Single(cut.FindAll(".pa-cat")[2].QuerySelectorAll(".pv2-sel"));
         Assert.Contains("at least one", cut.Find(".pv2-err").TextContent);
-        Assert.Empty(api.Calls);
+        Assert.DoesNotContain(api.Calls, c => c.Method != HttpMethod.Get);   // nothing was saved (the set bar only reads the sets)
     }
 
     [Fact]

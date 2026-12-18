@@ -3,7 +3,9 @@ namespace IPop.Application.Projects;
 // Project DTOs
 public record CreateProjectRequest(string Name, string? Description, int Year, Guid OwnerId,
     DateTime? StartDate, DateTime? Deadline, string? Risk, string? Obstacle, string? OwnerNik = null, string? Color = null,
-    string? Goal = null);
+    string? Goal = null,
+    /// Blank projects only: start from this status set (a built-in, or a team set the creator may use). null = Standard.
+    Guid? StatusSetId = null);
 
 public record UpdateProjectRequest(string? Name, string? Description, int? Year, Guid? OwnerId,
     DateTime? StartDate, DateTime? Deadline, string? Status, string? Risk, string? Obstacle, string? OwnerNik = null, string? Color = null,

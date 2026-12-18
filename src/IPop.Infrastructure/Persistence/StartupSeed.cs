@@ -15,6 +15,7 @@ public static class StartupSeed
         await ReferenceSeed.EnsureAsync(db, ct);
         await AdminBootstrap.EnsureAsync(db, hasher, adminPassword, logger, ct);
         await BuiltInProjectTemplates.EnsureSeededAsync(db, ct);   // idempotent, by fixed id
+        await ProjectStatusSetService.EnsureSeededAsync(db, ct);   // Simple / Standard / Approval, idempotent, by fixed id
         if (isDevelopment) await DevSeed.EnsureSeededAsync(db, isDevelopment, ct);
     }
 }

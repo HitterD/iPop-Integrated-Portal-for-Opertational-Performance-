@@ -16,6 +16,7 @@ public static class ProjectEndpoints
         // NIK and position are admin-only: every response here is masked for everyone else.
         g.AddEndpointFilter(ProjectNikPrivacy.Filter);
         ProjectNikPrivacy.MapMeetingInvitees(g);
+        ProjectStatusSetEndpoints.Map(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // Projects
@@ -64,12 +65,16 @@ public static class ProjectEndpoints
 
         // POST /api/projects — create
         g.MapPost("", async (CreateProjectRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, IChatNotifier chat, CancellationToken ct) =>
+            HttpContext http, IProjectService svc, IProjectStatusSetService sets, IPopDbContext db, IRealtime realtime, IChatNotifier chat, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
 
+            // A status set the creator may not use is refused before anything is created.
+            if (req.StatusSetId is { } setId && await sets.GetVisibleAsync(userId.Value, setId, ct) is null)
+                return Results.Json(new { code = "status_set_not_found", message = "status_set_not_found" }, statusCode: 404);
             var result = await svc.CreateProjectAsync(userId.Value, req, ct);
+            if (result.Success && req.StatusSetId is { } chosen) await sets.ApplyAsync(userId.Value, result.Project!.Id, chosen, ct);
             if (!result.Success)
             {
                 var statusCode = result.Error switch
@@ -1873,7 +1878,7 @@ public static class ProjectEndpoints
     // Helpers (mirrors ChatEndpoints pattern)
     // ──────────────────────────────────────────────────────────────────────────
 
-    private static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db)
+    internal static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db)
     {
         // The access token already carries the user id (sub); only tokens without it fall back to the NIK lookup.
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;
@@ -1907,7 +1912,7 @@ public static class ProjectEndpoints
         catch { /* membership is saved; clients resync on reconnect */ }
     }
 
-    private static async Task PushProjectChangedAsync(IRealtime realtime, Guid? projectId)
+    internal static async Task PushProjectChangedAsync(IRealtime realtime, Guid? projectId)
     {
         if (projectId is not { } id) return;
         try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, id); }
@@ -1917,7 +1922,7 @@ public static class ProjectEndpoints
     private static Task<Guid?> TaskProjectIdAsync(IPopDbContext db, Guid taskId, CancellationToken ct) =>
         db.ProjectTasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
 
-    private static async Task Audit(HttpContext http, IPopDbContext db, string action, string entityId, CancellationToken ct)
+    internal static async Task Audit(HttpContext http, IPopDbContext db, string action, string entityId, CancellationToken ct)
     {
         db.AuditLogs.Add(new AuditLog
         {
