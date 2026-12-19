@@ -260,10 +260,10 @@ public static class MediaStreamEndpoints
         _ => ChatEndpoints.ResolveMime(name, null),
     };
 
-    private static async Task<bool> StillAllowedAsync(MediaRef m, IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, CancellationToken ct)
+    internal static async Task<bool> StillAllowedAsync(MediaRef m, IPopDbContext db, IEnumerable<IAttachmentAccessPolicy> policies, CancellationToken ct)
     {
         var user = await db.Users.AsNoTracking().Where(u => u.Id == m.UserId).Select(u => new { u.IsActive, u.LockedUntil }).FirstOrDefaultAsync(ct);
-        if (user is null || !user.IsActive || user.LockedUntil > DateTime.UtcNow) return false;
+        if (user is null || !IPop.Infrastructure.Auth.AccessTokenGuard.AccountUsable(user.IsActive, user.LockedUntil, DateTime.UtcNow)) return false;
         return m.Source switch
         {
             "chat" => Guid.TryParseExact(m.Key, "N", out var id) && await db.ChatAttachments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct) is { } a

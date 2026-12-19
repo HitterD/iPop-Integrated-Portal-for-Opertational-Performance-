@@ -7,28 +7,41 @@ namespace IPop.Infrastructure.Auth;
 
 /// Implements spec §3: local auth, null-hash default-password mechanism,
 /// 5-attempt lockout, refresh rotation, global invalidation on password change.
-public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenService tokens, HashGate? hashGate = null) : IAuthWorkflow
+public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenService tokens, HashGate? hashGate = null,
+    ClientLoginAttempts? clientAttempts = null) : IAuthWorkflow
 {
     private readonly HashGate gate = hashGate ?? HashGate.Shared;
+    private readonly ClientLoginAttempts appAttempts = clientAttempts ?? ClientLoginAttempts.Shared;
     internal static readonly AuthError Busy = new("busy", "Many people are signing in right now. Please try again in a moment.");
 
     private const string DefaultPassword = "1234";
     private const int MaxFailedAttempts = 5;
     private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(15);
+    /// Wrong passwords further apart than this start a new count (the lock still needs 5 in a row).
+    internal static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
     // Sliding: every refresh issues a fresh 90 days, so a PC used weekly never signs out.
     private static readonly TimeSpan RefreshLifetime = TimeSpan.FromDays(90);
+    /// A token rotated this recently may be presented again while its session is alive (see RefreshAsync).
+    internal static readonly TimeSpan RotationGrace = TimeSpan.FromSeconds(30);
 
-    public async Task<(LoginResponse?, AuthError?, int)> LoginAsync(LoginRequest req, string? ip, CancellationToken ct)
+    public Task<(LoginResponse?, AuthError?, int)> LoginAsync(LoginRequest req, string? ip, CancellationToken ct)
+        => LoginCoreAsync(req, null, ip, ct);
+
+    /// NIK + iPop password typed into a registered app (/connect/token). Its wrong passwords count per (app, account)
+    /// in ClientLoginAttempts and never lock the account itself; an account lock still refuses the app.
+    public Task<(LoginResponse?, AuthError?, int)> PasswordGrantAsync(LoginRequest req, string clientId, string? ip, CancellationToken ct)
+        => LoginCoreAsync(req with { DeviceFingerprint = "oidc:" + clientId }, clientId, ip, ct);
+
+    private async Task<(LoginResponse?, AuthError?, int)> LoginCoreAsync(LoginRequest req, string? app, string? ip, CancellationToken ct)
     {
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == req.Nik, ct);
 
         if (user is not null && user.LockedUntil > DateTime.UtcNow)
-        {
-            var mins = (int)Math.Ceiling((user.LockedUntil.Value - DateTime.UtcNow).TotalMinutes);
-            return (null, new AuthError("locked", $"Too many attempts. Try again in {mins} min."), 423);
-        }
-        if (user is null || !user.IsActive)
+            return (null, LockedError(user.LockedUntil.Value), 423);
+        if (user is null)
             return (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        if (app is not null && appAttempts.IsBlocked(app, user.Nik))
+            return (null, AppLockedError, 423);
 
         // Null hash → only the default password is accepted (spec §3.3).
         bool ok;
@@ -41,22 +54,45 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             ok = verified;
         }
 
+        // A deactivated account is only named as such to someone who knows its password; anyone else gets the
+        // generic answer, and no attempt is counted. "Incorrect password" for the right password made people
+        // (and admins) reset passwords that were never the problem.
+        if (!user.IsActive)
+            return ok ? (null, new AuthError("deactivated", "This account is not active. Contact ICT to reactivate it."), 403)
+                      : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+
+        if (!ok && app is not null)
+        {
+            appAttempts.RecordFailure(app, user.Nik);
+            var blocked = appAttempts.IsBlocked(app, user.Nik);
+            await Audit(user.Nik, "auth.login_failed", "User", user.Nik, ip, ct, ClientDetail(req.DeviceFingerprint, null));
+            return blocked ? (null, AppLockedError, 423) : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        }
+        if (app is not null) appAttempts.RecordSuccess(app, user.Nik);
+
         if (!ok)
         {
             // Atomic in SQL: parallel wrong guesses each count (a read-modify-write lost increments, so
             // guessing in parallel never reached the lockout). The row the lockout writes is then re-read.
+            // Sliding window: a failure only adds to the previous ones if they are recent, so a typo today and
+            // four from last month are one failure, not a lockout.
             var userId = user.Id;
-            await db.Users.Where(u => u.Id == userId)
-                .ExecuteUpdateAsync(s => s.SetProperty(u => u.FailedLoginCount, u => u.FailedLoginCount + 1), ct);
+            var now = DateTime.UtcNow;
+            var windowStart = now - FailureWindow;
+            await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s
+                .SetProperty(u => u.FailedLoginCount, u => u.LastFailedLoginAt != null && u.LastFailedLoginAt > windowStart ? u.FailedLoginCount + 1 : 1)
+                .SetProperty(u => u.LastFailedLoginAt, now), ct);
             var failures = await db.Users.Where(u => u.Id == userId).Select(u => u.FailedLoginCount).SingleAsync(ct);
+            await Audit(user.Nik, "auth.login_failed", "User", user.Nik, ip, ct, ClientDetail(req.DeviceFingerprint, failures));
             if (failures >= MaxFailedAttempts)
             {
-                var lockUntil = DateTime.UtcNow.Add(LockDuration);
+                var lockUntil = now.Add(LockDuration);
                 await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s
                     .SetProperty(u => u.LockedUntil, lockUntil)
                     .SetProperty(u => u.FailedLoginCount, 0), ct);
-                await Audit(user.Nik, "auth.locked", "User", user.Nik, ip, ct);
-                return (null, new AuthError("locked", "Too many attempts. This account is locked for 15 minutes."), 423);
+                await Audit(user.Nik, "auth.locked", "User", user.Nik, ip, ct, ClientDetail(req.DeviceFingerprint, failures));
+                return (null, new AuthError("locked",
+                    $"This account is temporarily locked after {MaxFailedAttempts} wrong passwords. Try again in {(int)LockDuration.TotalMinutes} minutes."), 423);
             }
             var left = MaxFailedAttempts - failures;
             return (null, new AuthError("invalid_credentials",
@@ -68,6 +104,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         var okId = user.Id;
         await db.Users.Where(u => u.Id == okId).ExecuteUpdateAsync(s => s
             .SetProperty(u => u.FailedLoginCount, 0)
+            .SetProperty(u => u.LastFailedLoginAt, (DateTime?)null)
             .SetProperty(u => u.LockedUntil, (DateTime?)null), ct);
         user.FailedLoginCount = 0;
         user.LockedUntil = null;
@@ -161,7 +198,9 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             .FirstOrDefaultAsync(s => s.RefreshTokenHash == hash, ct);
 
         // Spec §3.2: invalid/revoked → 401; valid token but deactivated user → revoke + 401.
-        if (session is null || session.RevokedAt is not null || session.ExpiresAt < DateTime.UtcNow)
+        var now = DateTime.UtcNow;
+        if (session is null || session.ExpiresAt < now
+            || (session.RevokedAt is { } revokedAt && !await RotatedMomentsAgoAsync(session, revokedAt, now, ct)))
             return (null, new AuthError("invalid_session", "Session expired. Please sign in again."), 401);
         if (!session.User.IsActive)
         {
@@ -170,8 +209,9 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             return (null, new AuthError("deactivated", "Account deactivated."), 401);
         }
 
-        // Rotate: revoke current, issue new. First request wins; reuse of old token gets 401.
-        session.RevokedAt = DateTime.UtcNow;
+        // Rotate: revoke current, issue new. Reuse of an old token gets 401, except within RotationGrace while
+        // the session lives on (RotatedMomentsAgoAsync): then the caller gets its own successor in the family.
+        session.RevokedAt ??= now;
         var roles = await db.UserRoles.Where(ur => ur.UserId == session.UserId)
             .Select(ur => ur.Role.Name).ToListAsync(ct);
         // Pre-family rows start a family on their first rotation.
@@ -191,6 +231,18 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         await db.SaveChangesAsync(ct);
 
         return (new RefreshResponse(access, refresh, exp, session.User.MustChangePassword), null, 200);
+    }
+
+    /// The token was spent by a rotation seconds ago and its successor is still live: the answer to that refresh
+    /// was lost (proxy 502 or a restart after the commit, Wi-Fi dropping) or a second tab holds the same token.
+    /// Logout, password change, reset, lock and "sign out this device" revoke the successor too, so they still
+    /// end the session; a replay after the window is refused as before.
+    private async Task<bool> RotatedMomentsAgoAsync(AuthSession spent, DateTime revokedAt, DateTime now, CancellationToken ct)
+    {
+        if (spent.FamilyId is not { } family || now - revokedAt > RotationGrace) return false;
+        var from = revokedAt.AddSeconds(-2);
+        return await db.AuthSessions.AnyAsync(s => s.FamilyId == family && s.UserId == spent.UserId
+            && s.RevokedAt == null && s.ExpiresAt > now && s.CreatedAt >= from, ct);
     }
 
     public async Task LogoutAsync(LogoutRequest req, CancellationToken ct)
@@ -219,12 +271,33 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         return fields;
     }
 
-    private async Task Audit(string? actor, string action, string entity, string? entityId, string? ip, CancellationToken ct)
+    private static readonly AuthError AppLockedError = new("locked",
+        $"Too many wrong passwords from this app. Try again in {(int)ClientLoginAttempts.Window.TotalMinutes} minutes, or use Sign in with iPop.");
+
+    /// Admin lock (far future) vs the wrong-password lock: only the latter has a "try again in".
+    private static AuthError LockedError(DateTime lockedUntil)
+    {
+        var left = lockedUntil - DateTime.UtcNow;
+        if (left > TimeSpan.FromDays(1))
+            return new AuthError("locked", "This account is locked. Contact ICT to unlock it.");
+        var mins = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
+        return new AuthError("locked",
+            $"This account is temporarily locked after too many wrong passwords. Try again in {mins} minute{(mins == 1 ? "" : "s")}.");
+    }
+
+    /// Which client sent the attempt (browser fingerprint, "notifier:PC", "oidc:app"), never the password.
+    private static string ClientDetail(string? fingerprint, int? failures) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        client = fingerprint is { Length: > 120 } f ? f[..120] : fingerprint,
+        failures,
+    });
+
+    private async Task Audit(string? actor, string action, string entity, string? entityId, string? ip, CancellationToken ct, string? detail = null)
     {
         db.AuditLogs.Add(new AuditLog
         {
             ActorNik = actor, Action = action, Entity = entity, EntityId = entityId,
-            IpAddress = ip, CreatedAt = DateTime.UtcNow,
+            IpAddress = ip, CreatedAt = DateTime.UtcNow, DetailJson = detail,
         });
         await db.SaveChangesAsync(ct);
     }

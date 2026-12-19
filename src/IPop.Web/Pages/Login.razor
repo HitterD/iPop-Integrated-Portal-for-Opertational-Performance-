@@ -22,17 +22,17 @@
             <form @onsubmit="TryLogin" @onsubmit:preventDefault>
                 <div class="field">
                     <label for="nik">Employee ID</label>
-                    <input id="nik" type="text" placeholder="e.g. 20140312" autocomplete="username" @bind="nik" disabled="@(locked || busy)" />
+                    <input id="nik" type="text" placeholder="e.g. 20140312" autocomplete="username" @bind="nik" disabled="@busy" />
                 </div>
                 <div class="field">
                     <label for="pwd">Password</label>
-                    <PasswordInput id="pwd" placeholder="Your password" autocomplete="current-password" @bind-Value="password" CommitOnChange="true" disabled="@(locked || busy)" />
+                    <PasswordInput id="pwd" placeholder="Your password" autocomplete="current-password" @bind-Value="password" CommitOnChange="true" disabled="@busy" />
                 </div>
                 <div class="auth-options">
                     <label class="auth-remember"><input type="checkbox" @bind="keepSignedIn" /> Keep me signed in</label>
                     <a class="auth-link" href="/forgot-password">Forgot password?</a>
                 </div>
-                <button class="btn" type="submit" disabled="@(locked || busy)">@(success ? "Signed in" : busy ? "Signing in…" : "Sign in") <span class="orb" @key="success"><i data-lucide="@(success ? "check" : "arrow-right")"></i></span></button>
+                <button class="btn" type="submit" disabled="@busy">@(success ? "Signed in" : busy ? "Signing in…" : "Sign in") <span class="orb" @key="success"><i data-lucide="@(success ? "check" : "arrow-right")"></i></span></button>
             </form>
             <div class="note @(isError ? "err" : isSuccess ? "ok" : "")" @key="noteIcon">
                 <i data-lucide="@noteIcon"></i>
@@ -61,7 +61,7 @@
     private string nik = "", password = "";
     private string noteText = "First time? Sign in with the default password 1234, then set your own.";
     private string noteIcon = "info";
-    private bool isError, isSuccess, locked, busy, success;
+    private bool isError, isSuccess, busy, success;
     private bool keepSignedIn = true;
     private ElementReference cardRef;
 
@@ -78,7 +78,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender) { await Phone.StartAsync(); IsDark = await JS.InvokeAsync<string>("ipop.theme") == "dark"; }
+        if (firstRender)
+        {
+            await Phone.StartAsync(); IsDark = await JS.InvokeAsync<string>("ipop.theme") == "dark";
+            _ = ReconnectAsync();
+        }
         await JS.InvokeVoidAsync("ipop.icons");
     }
 
@@ -91,11 +95,56 @@
 
     private bool IsDark { get; set; }
     private void PhoneChanged() => _ = InvokeAsync(StateHasChanged);
-    public void Dispose() => Phone.Changed -= PhoneChanged;
+    public void Dispose() { Phone.Changed -= PhoneChanged; gone.Cancel(); }
+
+    // ── Still signed in, API unreachable ──
+    // The boot refresh gives up after ~90 s of 5xx/no answer but keeps the stored token (AuthState.RefreshCoreAsync),
+    // and the router then lands here. Say so and keep trying, instead of a sign-in form that reads as "you were
+    // signed out" (a refused token is deleted, so a token still stored means the session is alive).
+    private readonly CancellationTokenSource gone = new();
+    private bool reconnecting;
+
+    private async Task ReconnectAsync()
+    {
+        while (!gone.IsCancellationRequested && !Auth.IsAuthenticated && await StoredSessionAsync())
+        {
+            if (!reconnecting)
+            {
+                reconnecting = true; isError = false; isSuccess = false; noteIcon = "wifi-off";
+                noteText = "Can't reach iPop right now. You're still signed in; reconnecting…";
+                await InvokeAsync(StateHasChanged);
+            }
+            if (!busy && await Auth.TryRestoreAsync())
+            {
+                if (!gone.IsCancellationRequested)
+                    Nav.NavigateTo(Auth.MustChangePassword ? "/set-password" : App.SafeReturn(ReturnUrl) ?? "/dashboard");
+                return;
+            }
+            try { await Task.Delay(ReconnectEvery, gone.Token); } catch (OperationCanceledException) { return; }
+        }
+        if (reconnecting && !busy && !isError)
+        {
+            reconnecting = false; noteIcon = "info";
+            noteText = "Your session has ended. Please sign in again.";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    internal static TimeSpan ReconnectEvery = TimeSpan.FromSeconds(15);
+
+    private async Task<bool> StoredSessionAsync()
+    {
+        try
+        {
+            return !string.IsNullOrEmpty(await JS.InvokeAsync<string?>("localStorage.getItem", "ipop.refresh"))
+                || !string.IsNullOrEmpty(await JS.InvokeAsync<string?>("sessionStorage.getItem", "ipop.refresh"));
+        }
+        catch { return false; }
+    }
 
     private async Task TryLogin()
     {
-        if (locked || busy) return;
+        if (busy) return;
 
         async Task Fail(string icon, string msg)
         {
@@ -117,7 +166,8 @@
 
             if (!ok)
             {
-                locked = isLocked;
+                // The form stays usable: a lock ends by itself, and a latched-off form until reload made
+                // people think only an admin password reset could get them back in.
                 await Fail(isLocked ? "lock" : "alert-circle", error!);
                 return;
             }

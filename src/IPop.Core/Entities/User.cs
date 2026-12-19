@@ -29,6 +29,9 @@ public class User
 
     public bool IsActive { get; set; } = true;
     public int FailedLoginCount { get; set; }
+    /// When the last wrong password arrived. Failures older than AuthWorkflow.FailureWindow no longer count,
+    /// so typos weeks apart never add up to a lockout. Null (rows from before the column) = stale.
+    public DateTime? LastFailedLoginAt { get; set; }
     public DateTime? LockedUntil { get; set; }
 
     /// Zona waktu pengguna (mis. "SE Asia Standard Time" untuk WIB). Null = gunakan default server.
