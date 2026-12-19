@@ -63,6 +63,7 @@ public class ProjectSavedViewsDTests
         var r = doc.RootElement;
         Assert.False(r.TryGetProperty("evil", out _));
         Assert.Equal("Month", r.GetProperty("zoom").GetString());
+        Assert.Equal("3f2504e0-4f89-11d3-9a0c-0305e82c3301", r.GetProperty("status").GetString());   // a status option id (36 characters) is kept
         Assert.Equal(["task", "f-3f2504e0-4f89-11d3-9a0c-0305e82c3301"], r.GetProperty("cols").GetProperty("order").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["due"], r.GetProperty("cols").GetProperty("hidden").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(600, r.GetProperty("cols").GetProperty("widths").GetProperty("due").GetInt32());
@@ -71,6 +72,41 @@ public class ProjectSavedViewsDTests
         Assert.Equal(["22222222-2222-2222-2222-222222222222"], r.GetProperty("collapsed").GetProperty("gantt").EnumerateArray().Select(x => x.GetString()));
         Assert.True(r.GetProperty("collapsed").GetProperty("done").GetBoolean());
         Assert.False(r.GetProperty("collapsed").TryGetProperty("table", out _));
+    }
+
+    [Theory]
+    [InlineData("3F2504E0-4F89-11D3-9A0C-0305E82C3301", "3f2504e0-4f89-11d3-9a0c-0305e82c3301")]   // an option id is normalised
+    [InlineData("doing", "doing")]                                                                 // a stage word stays
+    public void The_status_filter_keeps_an_option_id_or_a_stage_word(string sent, string kept)
+    {
+        var (state, _) = ProjectViewStateRules.Clean($"{{\"tab\":\"1\",\"status\":\"{sent}\"}}");
+        Assert.Equal(kept, JsonDocument.Parse(state!).RootElement.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData("not a status")]
+    [InlineData("a-very-long-word-that-is-no-guid")]
+    [InlineData("")]
+    public void Anything_else_in_the_status_filter_is_dropped(string sent)
+    {
+        var (state, error) = ProjectViewStateRules.Clean($"{{\"tab\":\"1\",\"status\":\"{sent}\"}}");
+        Assert.Null(error);
+        Assert.False(JsonDocument.Parse(state!).RootElement.TryGetProperty("status", out _));
+    }
+
+    [Fact]
+    public async Task The_status_filter_survives_save_list_and_apply_over_the_endpoints()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var optionId = Guid.NewGuid();
+        var made = await h.Send(h.Member, HttpMethod.Post, $"/api/projects/{h.P}/views", new { name = "Stuck", stateJson = $"{{\"tab\":\"1\",\"status\":\"{optionId}\",\"overdue\":true}}" });
+        Assert.Equal(HttpStatusCode.OK, made.StatusCode);
+        Assert.Contains(optionId.ToString(), (await h.Json<ProjectSavedViewDto>(made)).StateJson);
+        var listed = await h.Json<List<ProjectSavedViewDto>>(await h.Send(h.Member, HttpMethod.Get, $"/api/projects/{h.P}/views"));
+        var applied = IPop.Web.Components.Projects.ProjectViewState.Parse(listed.Single().StateJson)!;   // what the page reads when it applies the view
+        Assert.Equal(optionId.ToString(), applied.Status);
+        Assert.True(applied.Overdue);
+        Assert.Contains("status", applied.ToJson(), StringComparison.Ordinal);
     }
 
     [Theory]

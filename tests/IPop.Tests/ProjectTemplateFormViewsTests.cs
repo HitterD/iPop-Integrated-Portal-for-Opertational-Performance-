@@ -149,6 +149,31 @@ public sealed class ProjectTemplateFormViewsTests
     }
 
     [Fact]
+    public async Task A_template_drops_a_status_option_id_from_a_shared_view_but_keeps_a_stage_word()
+    {
+        using var e = new Env();
+        e.AddView("By option", true, $"{{\"tab\":\"1\",\"status\":\"{Guid.NewGuid()}\",\"overdue\":true}}");
+        e.AddView("By stage", true, "{\"tab\":\"1\",\"status\":\"doing\"}");
+        var tpl = await e.SaveTemplateAsync(Req(e.P));
+        var saved = JsonDocument.Parse(tpl.ViewsJson!).RootElement.EnumerateArray().ToDictionary(v => v.GetProperty("name").GetString()!, v => JsonDocument.Parse(v.GetProperty("state").GetString()!).RootElement);
+        Assert.False(saved["By option"].TryGetProperty("status", out _));
+        Assert.True(saved["By option"].GetProperty("overdue").GetBoolean());
+        Assert.Equal("doing", saved["By stage"].GetProperty("status").GetString());
+
+        // an older template that still carries an option id loses it when the project is made
+        using (var db = e.T.Verify())
+        {
+            var row = await db.ProjectTemplates.SingleAsync(t => t.Id == tpl.Id);
+            row.ViewsJson = $"[{{\"name\":\"Old\",\"state\":\"{{\\\"tab\\\":\\\"1\\\",\\\"status\\\":\\\"{Guid.NewGuid()}\\\"}}\"}}]";
+            await db.SaveChangesAsync();
+        }
+        var made = await e.Svc().CreateProjectAsync(e.Owner.Id, new CreateProjectFromTemplateRequest(tpl.Id, "Copy", null, 2027, e.Owner.Id, new DateTime(2027, 1, 4), null), default);
+        Assert.True(made.Error is null, made.Error);
+        var view = await e.T.Verify().ProjectSavedViews.SingleAsync(v => v.ProjectId == made.Value!.Id);
+        Assert.DoesNotContain("status", view.StateJson);
+    }
+
+    [Fact]
     public async Task A_broken_or_old_template_still_makes_a_project()
     {
         using var e = new Env();

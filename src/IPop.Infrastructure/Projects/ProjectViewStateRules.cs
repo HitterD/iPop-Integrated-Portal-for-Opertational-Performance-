@@ -34,7 +34,13 @@ internal static partial class ProjectViewStateRules
             {
                 switch (p.Name)
                 {
-                    case "tab" or "priority" or "status" when p.Value.ValueKind == JsonValueKind.String:
+                    case "status" when p.Value.ValueKind == JsonValueKind.String:
+                        // The page sends the id of a status option (a Guid) or a stage word (todo, doing, review, done).
+                        var st = p.Value.GetString()!.Trim();
+                        if (Guid.TryParse(st, out var statusId)) clean[p.Name] = statusId.ToString();
+                        else if (st.Length is > 0 and <= 20 && st.All(char.IsAsciiLetterOrDigit)) clean[p.Name] = st;
+                        break;
+                    case "tab" or "priority" when p.Value.ValueKind == JsonValueKind.String:
                         var s = p.Value.GetString()!.Trim();
                         if (s.Length is > 0 and <= 20 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) clean[p.Name] = s;
                         break;
