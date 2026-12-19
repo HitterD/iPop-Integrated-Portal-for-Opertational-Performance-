@@ -15,8 +15,11 @@ public class ProjectForm
     public string AudienceScope { get; set; } = "project";
     /// Null = the project owner.
     public Guid? AssigneeId { get; set; }
+    /// The group new requests land in (null = the "Intake" group, created when the form opens).
     public Guid? IntakeGroupId { get; set; }
-    /// JSON [{key,label,type,required,options,mapsTo}], at most 12 questions.
+    /// The status new requests start in (a todo/doing/review option of the project); null = the first "todo" status.
+    public Guid? InitialStatusOptionId { get; set; }
+    /// JSON [{key,label,type,required,options,mapsTo}], at most 12 questions. Types: text, longtext, choice, date, number, yesno, person.
     public string QuestionsJson { get; set; } = "[]";
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

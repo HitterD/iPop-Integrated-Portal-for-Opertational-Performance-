@@ -28,7 +28,7 @@
         <div class="pv2fm-sent" role="status" data-state="sent">
             <span class="pv2fm-okc"><i data-lucide="check"></i></span>
             <h3>Request sent</h3>
-            <p>@(sentTitle is { Length: > 0 } ? "It is now the task " : "It is now a task ")@if (sentTitle is { Length: > 0 }) { <b>@sentTitle</b> } in Intake.<br />You'll get a notification when its status changes.</p>
+            <p>@(sentTitle is { Length: > 0 } ? "It is now the task " : "It is now a task ")@if (sentTitle is { Length: > 0 }) { <b>@sentTitle</b> }.<br />You'll get a notification when its status changes.</p>
             <button type="button" class="pv2-btn" data-act="send-another" @onclick="Reset">Send another</button>
         </div>
     }
@@ -49,10 +49,39 @@
                         case "longtext":
                             <textarea id="@id" class="pv2fm-in ta" rows="3" maxlength="2000" value="@Get(qq.Key)" @oninput="e => Set(qq.Key, e.Value?.ToString())"></textarea>
                             break;
+                        case "choice" when ProjectFormUi.AsButtons(qq):
+                            <div id="@id" class="pv2fm-tiles" role="radiogroup" aria-label="@qq.Label">
+                                @foreach (var o in qq.Options!)
+                                {
+                                    var opt = o;
+                                    <button type="button" role="radio" class="pv2fm-tile @(Get(qq.Key) == opt ? "on" : "")" aria-checked="@(Get(qq.Key) == opt ? "true" : "false")" data-opt="@opt"
+                                            @onclick="() => Toggle(qq.Key, opt)">@opt</button>
+                                }
+                            </div>
+                            break;
                         case "choice":
                             <select id="@id" class="pv2fm-in" value="@Get(qq.Key)" @onchange="e => Set(qq.Key, e.Value?.ToString())">
                                 <option value="">Choose…</option>
                                 @foreach (var o in qq.Options ?? []) { <option value="@o">@o</option> }
+                            </select>
+                            break;
+                        case "number":
+                            <input id="@id" type="number" step="any" inputmode="decimal" class="pv2fm-in" value="@Get(qq.Key)" @oninput="e => Set(qq.Key, e.Value?.ToString())" />
+                            break;
+                        case "yesno":
+                            <div id="@id" class="pv2fm-tiles two" role="radiogroup" aria-label="@qq.Label">
+                                @foreach (var (val, label) in YesNo)
+                                {
+                                    var v = val;
+                                    <button type="button" role="radio" class="pv2fm-tile @(Get(qq.Key) == v ? "on" : "")" aria-checked="@(Get(qq.Key) == v ? "true" : "false")" data-opt="@v"
+                                            @onclick="() => Toggle(qq.Key, v)">@label</button>
+                                }
+                            </div>
+                            break;
+                        case "person":
+                            <select id="@id" class="pv2fm-in" value="@Get(qq.Key)" @onchange="e => Set(qq.Key, e.Value?.ToString())">
+                                <option value="">Choose a person…</option>
+                                @foreach (var p in form.People ?? []) { <option value="@p.Id">@p.Name@(string.IsNullOrEmpty(p.Detail) ? "" : " · " + p.Detail)</option> }
                             </select>
                             break;
                         case "date":
@@ -78,6 +107,8 @@
     /// Builder preview: no requests are made and nothing is created.
     [Parameter] public bool Preview { get; set; }
     [Parameter] public PublicFormDto? PreviewData { get; set; }
+
+    private static readonly (string, string)[] YesNo = [("yes", "Yes"), ("no", "No")];
 
     private State state = State.Loading;
     private PublicFormDto? form;
@@ -121,6 +152,9 @@
 
     private string Get(string key) => answers.TryGetValue(key, out var v) ? v : "";
     private void Set(string key, string? v) { answers[key] = v ?? ""; missing.Remove(key); }
+
+    /// Tile buttons: a second click on the chosen one clears the answer.
+    private void Toggle(string key, string value) => Set(key, Get(key) == value ? "" : value);
 
     private void Reset() { sent = false; sentTitle = null; answers.Clear(); missing.Clear(); error = null; }
 

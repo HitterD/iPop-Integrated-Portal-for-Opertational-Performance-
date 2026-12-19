@@ -17,6 +17,7 @@ public static class ProjectEndpoints
         g.AddEndpointFilter(ProjectNikPrivacy.Filter);
         ProjectNikPrivacy.MapMeetingInvitees(g);
         ProjectStatusSetEndpoints.Map(g);
+        ProjectTemplatePreviewEndpoints.Map(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // Projects

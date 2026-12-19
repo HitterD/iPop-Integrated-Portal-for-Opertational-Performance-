@@ -31,9 +31,20 @@ public record ProjectTemplateDetailDto(Guid Id, string Name, string? Description
 /// Save as template. Tasks (top-level) are always copied when SourceProjectId is set; the
 /// Include* flags add sections, milestones (dates relative to the project start) and assignees
 /// (stored by NIK). Comments and files are never copied. Visibility: private | department | everyone.
+/// IncludeStatuses / IncludeColumns / IncludeAutomations / IncludeForm / IncludeViews (all on by default) let the saver leave a part out;
+/// the request form (copied switched off, no submissions) and the shared views (no person filter) are new.
 public record CreateProjectTemplateRequest(string? Name, string? Description, Guid? SourceProjectId,
     bool IncludeSections = true, bool IncludeMilestones = true, bool IncludeAssignees = false,
-    string? Visibility = null, string? Icon = null, string? Color = null);
+    string? Visibility = null, string? Icon = null, string? Color = null,
+    bool IncludeStatuses = true, bool IncludeColumns = true, bool IncludeAutomations = true, bool IncludeForm = true, bool IncludeViews = true);
+
+/// What "Save as template" would copy from a project, for the dialog's Include list.
+public record TemplatePreviewGroupDto(string Name, string Color);
+public record TemplatePreviewColumnDto(string Name, string Type);
+public record TemplatePreviewFormDto(string Title, int QuestionCount);
+public record TemplateSourcePreviewDto(int TaskCount, int MilestoneCount, IReadOnlyList<TemplatePreviewGroupDto> Groups,
+    IReadOnlyList<ProjectTemplateStatusDto> Statuses, IReadOnlyList<TemplatePreviewColumnDto> Columns,
+    IReadOnlyList<string> Automations, TemplatePreviewFormDto? Form, IReadOnlyList<string> SharedViews);
 
 public record CreateProjectFromTemplateRequest(Guid TemplateId, string? Name, string? Description, int? Year, Guid? OwnerId,
     DateTime? StartDate, DateTime? Deadline, string? OwnerNik = null, string? Color = null,
@@ -56,6 +67,8 @@ public interface IProjectTemplateService
     Task<IReadOnlyList<ProjectTemplateCategoryDto>> CategoriesAsync(Guid actorId, CancellationToken ct);
     Task<TemplateResult<ProjectTemplateDetailDto>> GetAsync(Guid actorId, Guid templateId, CancellationToken ct);
     Task<ProjectTemplateScopeDto> ScopeAsync(Guid actorId, CancellationToken ct);
+    /// What the project holds that a template can carry (members only; "forbidden" / "not_found").
+    Task<TemplateResult<TemplateSourcePreviewDto>> PreviewAsync(Guid actorId, Guid projectId, CancellationToken ct);
     Task<TemplateResult<ProjectTemplateDto>> CreateAsync(Guid actorId, CreateProjectTemplateRequest req, CancellationToken ct);
     /// Creates the project, its sections, tasks (due = start + offset), milestones and
     /// assignees (existing users only), then bumps UsedCount.

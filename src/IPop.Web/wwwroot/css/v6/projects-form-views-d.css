@@ -1,0 +1,42 @@
+/* Projects theme D: Form builder (answer types, choice chips, landing group/status, tile answers), Save as template Include list.
+   Same palette and tokens as projects-v2-stage4b.css (pv2fm-*) and projects-reports.css (rep-*). */
+
+/* ── Form builder ─────────────────────────────────────────── */
+.pv2fm-target { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.pv2fm-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.pv2fm-type { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 12.5px; transition: background .15s, border-color .15s, color .15s, transform .14s var(--pv2-ease); }
+.pv2fm-type:hover { background: var(--surface-3, var(--fill)); }
+.pv2fm-type:active { transform: scale(.96); }
+.pv2fm-type.on { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 650; }
+.pv2fm-type .lucide { width: 14px; height: 14px; }
+.pv2fm-type em { font-style: normal; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); }
+.pv2fm-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pv2fm-chip-o { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; }
+.pv2fm-chip-o button { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 6px; background: none; color: var(--ink-3); padding: 0; }
+.pv2fm-chip-o button:hover { background: var(--surface-3, var(--fill)); color: var(--ink); }
+.pv2fm-chip-o .lucide { width: 12px; height: 12px; }
+.pv2fm-chip-in { height: 28px; min-width: 150px; border-radius: 8px; border: 1px dashed var(--line-2, var(--line)); background: transparent; color: var(--ink); padding: 0 10px; font-size: 12.5px; outline: 0; font-family: inherit; }
+.pv2fm-chip-in:focus { border-style: solid; border-color: var(--accent); }
+
+/* what the requester sees: button answers for Choice (up to 4) and Yes / no */
+.pv2fm-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.pv2fm-tile { height: 38px; border-radius: 10px; border: 1px solid var(--line-2, var(--line)); background: var(--surface); color: var(--ink); font-size: 13.5px; font-family: inherit; transition: background .15s, border-color .15s, transform .14s var(--pv2-ease); }
+.pv2fm-tile:hover { background: var(--surface-3, var(--fill)); }
+.pv2fm-tile:active { transform: scale(.97); }
+.pv2fm-tile.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 650; }
+
+/* ── Save as template: Include list ───────────────────────── */
+.rep-sheet.tpl-wide { width: 760px; }
+.tpl-includes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
+.tpl-includes > label { align-items: flex-start; }
+.tpl-includes > label > span { min-width: 0; }
+.tpl-includes > label[data-inc="statuses"], .tpl-includes > label[data-inc="automations"], .tpl-includes > label[data-inc="views"] { grid-column: auto; }
+.tpl-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.tpl-chip { font-style: normal; font-size: 11.5px; font-weight: 650; line-height: 1; padding: 4px 8px; border-radius: 6px; }
+.tpl-chip.plain { background: var(--surface-3, var(--fill)); color: var(--ink-2); font-weight: 600; }
+
+@media (max-width: 760px) {
+  .pv2fm-target, .tpl-includes { grid-template-columns: 1fr; }
+  .rep-sheet.tpl-wide { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .pv2fm-type, .pv2fm-tile { transition-duration: .001ms !important; } }

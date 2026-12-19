@@ -10,7 +10,7 @@ namespace IPop.Infrastructure.Projects;
 /// dates relative to its start, optionally assignees by NIK) and create new projects from it.
 /// Who may use a template: built-ins and "everyone" for all, "private" for its creator,
 /// "department" for users of that department. Delete: creator or Admin, never a built-in.
-public sealed class ProjectTemplateService(IPopDbContext db, IProjectService projects) : IProjectTemplateService
+public sealed partial class ProjectTemplateService(IPopDbContext db, IProjectService projects) : IProjectTemplateService
 {
     public const int MaxName = 200;
     public const int MaxDescription = 1000;
@@ -117,18 +117,29 @@ public sealed class ProjectTemplateService(IPopDbContext db, IProjectService pro
 
             // The project's own setup travels with it: statuses, tabs, custom field columns and automation settings
             // (Close project promises "groups, statuses, columns, automations and lessons").
-            var srcStatuses = await db.ProjectStatusOptions.AsNoTracking().Where(o => o.ProjectId == source.Id)
-                .OrderBy(o => o.SortOrder).ThenBy(o => o.CreatedAt)
-                .Select(o => new ProjectTemplateStatusDto(o.Label, o.Color, o.Stage)).ToListAsync(ct);
-            if (srcStatuses.Count > 0) tpl.StatusesJson = Json(srcStatuses);
+            if (req.IncludeStatuses)
+            {
+                var srcStatuses = await db.ProjectStatusOptions.AsNoTracking().Where(o => o.ProjectId == source.Id)
+                    .OrderBy(o => o.SortOrder).ThenBy(o => o.CreatedAt)
+                    .Select(o => new ProjectTemplateStatusDto(o.Label, o.Color, o.Stage)).ToListAsync(ct);
+                if (srcStatuses.Count > 0) tpl.StatusesJson = Json(srcStatuses);
+            }
             tpl.TabsJson = string.IsNullOrWhiteSpace(source.TabsJson) ? null : source.TabsJson;
-            var srcFields = await db.ProjectFields.AsNoTracking().Where(f => f.ProjectId == source.Id)
-                .OrderBy(f => f.SortOrder).ThenBy(f => f.CreatedAt)
-                .Select(f => new TemplateField(f.Name, f.Type, f.OptionsJson)).ToListAsync(ct);
-            if (srcFields.Count > 0) tpl.FieldsJson = Json(srcFields);
-            var srcRules = await db.ProjectAutomations.AsNoTracking().Where(a => a.ProjectId == source.Id)
-                .Select(a => new TemplateRule(a.Kind, a.IsEnabled, a.ConfigJson)).ToListAsync(ct);
-            if (srcRules.Count > 0) tpl.RulesJson = Json(srcRules);
+            if (req.IncludeColumns)
+            {
+                var srcFields = await db.ProjectFields.AsNoTracking().Where(f => f.ProjectId == source.Id)
+                    .OrderBy(f => f.SortOrder).ThenBy(f => f.CreatedAt)
+                    .Select(f => new TemplateField(f.Name, f.Type, f.OptionsJson)).ToListAsync(ct);
+                if (srcFields.Count > 0) tpl.FieldsJson = Json(srcFields);
+            }
+            if (req.IncludeAutomations)
+            {
+                var srcRules = await db.ProjectAutomations.AsNoTracking().Where(a => a.ProjectId == source.Id)
+                    .Select(a => new TemplateRule(a.Kind, a.IsEnabled, a.ConfigJson)).ToListAsync(ct);
+                if (srcRules.Count > 0) tpl.RulesJson = Json(srcRules);
+            }
+            if (req.IncludeForm) tpl.FormJson = await ProjectTemplateExtras.SnapshotFormAsync(db, source.Id, ct);
+            if (req.IncludeViews) tpl.ViewsJson = await ProjectTemplateExtras.SnapshotViewsAsync(db, source.Id, ct);
             if (tpl.StatusesJson is { Length: > 2000 }) tpl.StatusesJson = null;
             if (tpl.TabsJson is { Length: > 1000 }) tpl.TabsJson = null;
             if (tpl.FieldsJson is { Length: > 8000 }) tpl.FieldsJson = null;
@@ -345,6 +356,7 @@ public sealed class ProjectTemplateService(IPopDbContext db, IProjectService pro
         foreach (var uid in users.Values.Concat(roleUsers.Values.SelectMany(x => x)).Distinct().Except(existingMembers))
             db.ProjectMembers.Add(new ProjectMember { ProjectId = projectId, UserId = uid, Role = "member", JoinedAt = now });
         await db.SaveChangesAsync(ct);
+        await ProjectTemplateExtras.CloneAsync(db, tpl, projectId, actorId, now, ct);   // request form (switched off) + shared views
 
         await new ProjectService(db).RecalculateProgressAsync(projectId, ct);
         await db.ProjectTemplates.Where(t => t.Id == tpl.Id)
