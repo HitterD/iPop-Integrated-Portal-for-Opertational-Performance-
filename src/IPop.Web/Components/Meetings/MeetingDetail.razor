@@ -89,9 +89,9 @@
         {
             <a class="act open" href="@ext" target="_blank" rel="noopener noreferrer"><i><i data-lucide="external-link"></i></i>Open link</a>
         }
-        @if (!m.OrganizerIsMe && (m.OrganizerId is not null || !string.IsNullOrEmpty(m.OrganizerKey)))
+        @if (!m.OrganizerIsMe && m.OrganizerId is { } hostId)
         {
-            <a class="act host" href="@HostChat(m)"><i><i data-lucide="message-circle"></i></i>Message host</a>
+            <a class="act host" href="@PLinks.Chat(hostId)"><i><i data-lucide="message-circle"></i></i>Message host</a>
         }
         @if (OnOpenCalendar.HasDelegate)
         {
@@ -111,7 +111,7 @@
     </div>
     @if (m.ShowsRoleNote)
     {
-        <div class="note-s"><i data-lucide="info" aria-hidden="true"></i><span>Only <b>@m.OrganizerFirstName</b> can change or cancel this. @if (m.OrganizerId is not null || !string.IsNullOrEmpty(m.OrganizerKey)) { <a href="@HostChat(m)">Message host</a><text> to ask.</text> }</span></div>
+        <div class="note-s"><i data-lucide="info" aria-hidden="true"></i><span>Only <b>@m.OrganizerFirstName</b> can change or cancel this. @if (m.OrganizerId is { } noteHostId) { <a href="@PLinks.Chat(noteHostId)">Message host</a><text> to ask.</text> }</span></div>
     }
 
     <div class="d-body">
@@ -168,7 +168,7 @@
                 </div>
             }
             <div class="ir organizer">
-                <PersonAvatar UserId="@m.OrganizerId" Nik="@(m.OrganizerId is null ? m.OrganizerKey : null)" Name="@m.OrganizerName" Size="30" Decorative="true" />
+                <PersonAvatar UserId="@m.OrganizerId" Name="@m.OrganizerName" Size="30" Decorative="true" />
                 <span class="t"><b>@m.OrganizerName@(m.OrganizerIsMe ? " (you)" : "")</b><span>Organizer</span></span>
             </div>
             @if (!string.IsNullOrWhiteSpace(m.ChatGroupName))
@@ -238,8 +238,7 @@
 </article>
 
 @code {
-    /// "Message host": by the organizer's user id; the NIK key only when the id is unknown.
-    private string HostChat(MeetingDetailModel m) => m.OrganizerId is { } id ? PLinks.Chat(id) : PLinks.Chat(m.OrganizerKey ?? "");
+    // "Message host" goes by the organizer's user id; without one (a Calendar row with no owner id) there is no link.
 
     [Parameter, EditorRequired] public MeetingDetailModel Model { get; set; } = default!;
     /// UTC now (defaults to DateTime.UtcNow); the host re-renders on its own clock.
@@ -266,7 +265,7 @@
             @foreach (var p in people)
             {
                 <div class="@(state == "no" ? "prow dim" : "prow")">
-                    <PersonAvatar UserId="@p.UserId" Nik="@(p.UserId is null ? p.Key : null)" Name="@p.Name" Size="30" Decorative="true" />
+                    <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="30" Decorative="true" />
                     <span class="n"><b>@p.Name@(p.IsMe ? " (you)" : "")</b><span>@PersonNote(p)</span></span>
                     <span class="st @state" aria-hidden="true"><i data-lucide="@(state switch { "yes" => "check", "no" => "x", _ => "ellipsis" })"></i></span>
                 </div>

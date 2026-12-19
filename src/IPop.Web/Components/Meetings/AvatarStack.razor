@@ -9,7 +9,7 @@
     <span class="mk-stack" style="--s:@(Size)px" title="@string.Join(", ", (People ?? []).Select(p => p.Name))">
         @foreach (var p in shown)
         {
-            <PersonAvatar UserId="@p.UserId" Nik="@(p.UserId is null ? p.Key : null)" Name="@p.Name" Size="Size" Decorative="true" />
+            <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="Size" Decorative="true" />
         }
         @if (more > 0) { <span class="more">+@more</span> }
     </span>
