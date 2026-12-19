@@ -145,4 +145,25 @@ public class AuthLockoutTests
         for (var i = 0; i < 5; i++) await Wf(t).LoginAsync(Req("bad", "oidc:idesk"), null, default);
         Assert.NotNull((await t.Verify().Users.SingleAsync()).LockedUntil);
     }
+
+    [Theory]
+    [InlineData("20140312", "20******")]
+    [InlineData("\nfail: forged", "?f********")]
+    [InlineData("ab", "**")]
+    public void The_block_log_masks_the_employee_ID(string nik, string masked)
+        => Assert.Equal(masked, AuthWorkflow.MaskNik(nik));
+
+    [Fact]
+    public async Task A_multi_megabyte_username_from_an_app_counts_and_blocks_like_any_other()
+    {
+        using var t = new TestDb();
+        var attempts = new ClientLoginAttempts();
+        var huge = new string('7', 1024 * 1024);
+        AuthWorkflow W() => new(t.Verify(), Hasher, Tokens, null, attempts);
+        for (var i = 0; i < 4; i++)
+            Assert.Equal(401, (await W().PasswordGrantAsync(new LoginRequest(huge, "x", null), "idesk", null, default)).Item3);
+        Assert.Equal(4, attempts.Failures("idesk", huge));
+        var fifth = await W().PasswordGrantAsync(new LoginRequest(huge, "x", null), "idesk", null, default);
+        Assert.Equal("app_locked", fifth.Item2!.Code);
+    }
 }

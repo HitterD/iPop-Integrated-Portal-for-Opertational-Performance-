@@ -13,9 +13,21 @@ public sealed class LoginThrottle(int failuresPerWindow, TimeSpan window, TimePr
 
     public int Tracked { get { lock (gate) return entries.Count; } }
 
+    /// Failures counted for a key in the current window (0 when unknown or expired).
+    public int Failures(string? address)
+    {
+        if (string.IsNullOrEmpty(address)) return 0;
+        address = Bound(address);
+        lock (gate) return entries.TryGetValue(address, out var e) && time.GetUtcNow() - e.Start < window ? e.Count : 0;
+    }
+
+    /// Longest key held as is; longer keys are stored as a hash so a huge value cannot use much memory.
+    public const int MaxKeyLength = 128;
+
     public bool IsBlocked(string? address)
     {
         if (string.IsNullOrEmpty(address)) return false;
+        address = Bound(address);
         lock (gate)
         {
             if (!entries.TryGetValue(address, out var e)) return false;
@@ -27,6 +39,7 @@ public sealed class LoginThrottle(int failuresPerWindow, TimeSpan window, TimePr
     public void RecordFailure(string? address)
     {
         if (string.IsNullOrEmpty(address)) return;
+        address = Bound(address);
         lock (gate)
         {
             var now = time.GetUtcNow();
@@ -42,16 +55,24 @@ public sealed class LoginThrottle(int failuresPerWindow, TimeSpan window, TimePr
     public void RecordSuccess(string? address)
     {
         if (string.IsNullOrEmpty(address)) return;
+        address = Bound(address);
         lock (gate) entries.Remove(address);
     }
+
+    /// Short keys unchanged; a longer one becomes "#" + SHA-256 hex (65 chars), still one entry per distinct value.
+    internal static string Bound(string key) => key.Length <= MaxKeyLength ? key
+        : "#" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
 
     private void Trim(DateTimeOffset now)
     {
         foreach (var k in entries.Where(p => now - p.Value.Start >= window).Select(p => p.Key).ToList()) entries.Remove(k);
         if (entries.Count < maxTracked) return;
-        // Blocked keys go last: otherwise a flood of one-off failures (cheap unknown IDs) would evict a block and buy
-        // the attacker a fresh set of guesses against the account they are after.
-        foreach (var k in entries.OrderBy(p => p.Value.Count >= limit).ThenBy(p => p.Value.Start)
+        // Lowest counts go first and blocks last: otherwise a flood of one-off failures (cheap unknown IDs) would evict
+        // the entry of the account under attack (a block, or 4 of 5 guesses used) and buy a fresh set of guesses.
+        // Limit: a flood can still push out other low-count entries (a person's single typo is forgotten, harmless),
+        // and a flood of entries with as many failures as the target's, older-first, can still evict it; that costs the
+        // attacker that many failures per entry times maxTracked.
+        foreach (var k in entries.OrderBy(p => p.Value.Count >= limit).ThenBy(p => p.Value.Count).ThenBy(p => p.Value.Start)
                      .Take(Math.Max(1, maxTracked / 10)).Select(p => p.Key).ToList()) entries.Remove(k);
     }
 }

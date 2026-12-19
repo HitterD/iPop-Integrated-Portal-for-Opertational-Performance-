@@ -2,13 +2,14 @@ using IPop.Application.Auth;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Auth;
 
 /// Implements spec §3: local auth, null-hash default-password mechanism,
 /// 5-attempt lockout, refresh rotation, global invalidation on password change.
 public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenService tokens, HashGate? hashGate = null,
-    ClientLoginAttempts? clientAttempts = null) : IAuthWorkflow
+    ClientLoginAttempts? clientAttempts = null, ILogger<AuthWorkflow>? log = null) : IAuthWorkflow
 {
     private readonly HashGate gate = hashGate ?? HashGate.Shared;
     private readonly ClientLoginAttempts appAttempts = clientAttempts ?? ClientLoginAttempts.Shared;
@@ -282,10 +283,19 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
     private (LoginResponse?, AuthError?, int) AppFailure(string app, string nik)
     {
         appAttempts.RecordFailure(app, nik);
-        return appAttempts.IsBlocked(app, nik)
-            ? (null, AppLockedError, 423)
-            : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        if (!appAttempts.IsBlocked(app, nik))
+            return (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+        // Once per block (the failure that reaches the limit; later attempts are refused before counting), so ops can
+        // see guessing through an app. Never the full employee ID: a masked prefix and its length.
+        log?.LogWarning(
+                "Password grant blocked for app {App}: {Failures} wrong passwords for employee ID {NikMasked} (length {NikLength}) in {Minutes} minutes",
+                app, ClientLoginAttempts.MaxFailures, MaskNik(nik), nik.Length, ClientLoginAttempts.WindowMinutes);
+        return (null, AppLockedError, 423);
     }
+
+    /// Two leading characters (letters/digits only, so nothing can forge a log line) and stars; the length is logged apart.
+    internal static string MaskNik(string nik) => nik.Length <= 3 ? new string('*', nik.Length)
+        : string.Concat(nik[..2].Select(c => char.IsAsciiLetterOrDigit(c) ? c : '?')) + new string('*', Math.Min(nik.Length - 2, 8));
 
     /// Admin lock (far future) vs the wrong-password lock: only the latter has a "try again in".
     private static AuthError LockedError(DateTime lockedUntil)

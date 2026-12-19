@@ -21,7 +21,9 @@ public sealed class ClientLoginAttempts(TimeProvider? clock = null)
     private readonly LoginThrottle inner = new(MaxFailures, Window, clock);
 
     /// Keyed by the employee ID as sent, whether or not such an account exists, so the answer is the same for both.
+    /// LoginThrottle stores an over-long key (a multi-MB username) as a hash, so it costs one small entry.
     private static string Key(string client, string nik) => client + "\n" + nik;
+    public int Failures(string client, string nik) => inner.Failures(Key(client, nik));
     public bool IsBlocked(string client, string nik) => inner.IsBlocked(Key(client, nik));
     public void RecordFailure(string client, string nik) => inner.RecordFailure(Key(client, nik));
     public void RecordSuccess(string client, string nik) => inner.RecordSuccess(Key(client, nik));
