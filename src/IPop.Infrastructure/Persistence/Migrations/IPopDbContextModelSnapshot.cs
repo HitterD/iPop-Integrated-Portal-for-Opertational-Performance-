@@ -5181,6 +5181,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("InitialStatusOptionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("IntakeGroupId")
                         .HasColumnType("uuid");
 
@@ -5959,6 +5962,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(8000)
                         .HasColumnType("character varying(8000)");
 
+                    b.Property<string>("FormJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Icon")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -5998,6 +6004,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("UsedCount")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ViewsJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("Visibility")
                         .IsRequired()

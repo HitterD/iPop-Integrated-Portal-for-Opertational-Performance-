@@ -330,6 +330,7 @@ public sealed class ProjectStage4Tests
         public Task<IReadOnlyList<ProjectTemplateCategoryDto>> CategoriesAsync(Guid actorId, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<ProjectTemplateDetailDto>> GetAsync(Guid actorId, Guid templateId, CancellationToken ct) => throw new NotImplementedException();
         public Task<ProjectTemplateScopeDto> ScopeAsync(Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<TemplateResult<TemplateSourcePreviewDto>> PreviewAsync(Guid actorId, Guid projectId, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<ProjectDto>> CreateProjectAsync(Guid actorId, CreateProjectFromTemplateRequest req, CancellationToken ct) => throw new NotImplementedException();
         public Task<TemplateResult<bool>> DeleteAsync(Guid actorId, Guid templateId, bool isAdmin, CancellationToken ct) => throw new NotImplementedException();
     }

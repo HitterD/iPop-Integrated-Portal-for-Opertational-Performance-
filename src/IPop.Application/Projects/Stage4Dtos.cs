@@ -29,11 +29,17 @@ public interface IMyWorkService
 public record FormQuestionDto(string Key, string Label, string Type, bool Required, IReadOnlyList<string>? Options, string MapsTo);
 /// AudienceScope: project | department | everyone (signed-in iPop users only; there is no anonymous access).
 public record ProjectFormDto(Guid ProjectId, bool IsOpen, string Title, string Intro, string AudienceScope,
-    Guid? AssigneeId, string? AssigneeName, Guid? IntakeGroupId, IReadOnlyList<FormQuestionDto> Questions, int SubmissionCount);
+    Guid? AssigneeId, string? AssigneeName, Guid? IntakeGroupId, IReadOnlyList<FormQuestionDto> Questions, int SubmissionCount,
+    Guid? InitialStatusOptionId = null);
+/// IntakeGroupId null = keep the current group (Intake by default); InitialStatusOptionId null = the first "Not started" status.
 public record SaveProjectFormRequest(bool IsOpen, string Title, string Intro, string AudienceScope, Guid? AssigneeId,
-    IReadOnlyList<FormQuestionDto> Questions);
+    IReadOnlyList<FormQuestionDto> Questions, Guid? IntakeGroupId = null, Guid? InitialStatusOptionId = null);
+/// A person a requester may pick in a Person question: user id + name, with the department only to tell equal names apart
+/// (the email when even that is not enough). Never a NIK or a position.
+public record FormPersonDto(Guid Id, string Name, string? Detail);
+/// People is filled only when the form has a Person question.
 public record PublicFormDto(Guid ProjectId, string ProjectName, string ProjectColor, string Title, string Intro,
-    IReadOnlyList<FormQuestionDto> Questions);
+    IReadOnlyList<FormQuestionDto> Questions, IReadOnlyList<FormPersonDto>? People = null);
 public record SubmitFormRequest(Dictionary<string, string>? Answers);
 public record SubmitFormResultDto(Guid TaskId, string Title);
 

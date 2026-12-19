@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
@@ -15,15 +14,12 @@ namespace IPop.Infrastructure.Projects;
 /// anonymous or public link. The "file" question type is not supported in this stage.
 public sealed partial class ProjectFormService(IPopDbContext db, INotificationGatewayService? gateway = null) : IProjectFormService
 {
-    public const int MaxQuestions = 12;
+    public const int MaxQuestions = ProjectFormRules.MaxQuestions;
     public const int MaxSubmissionsPerHour = 10;
     public const int MaxAnswerLength = 2000;
     public static readonly string[] Scopes = ["project", "department", "everyone"];
-    public static readonly string[] QuestionTypes = ["text", "longtext", "choice", "date"];
+    public static readonly string[] QuestionTypes = ProjectFormRules.QuestionTypes;
     public const string IntakeGroupName = "Intake";
-
-    [GeneratedRegex("^[a-z0-9_]{1,40}$")]
-    private static partial Regex KeyPattern();
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -34,7 +30,7 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
         new("due", "When do you need it?", "date", false, null, "dueDate"),
     ];
 
-    private static IReadOnlyList<FormQuestionDto> Parse(string json)
+    internal static IReadOnlyList<FormQuestionDto> Parse(string json)
     {
         try { return JsonSerializer.Deserialize<List<FormQuestionDto>>(json, Json) ?? []; }
         catch (JsonException) { return []; }
@@ -82,36 +78,17 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
             && (m.Role == "owner" || m.Role == "manager" || m.Role == "member") && m.User.IsActive, ct))
             return Fail<ProjectFormDto>("invalid_assignee");
 
-        var questions = request.Questions ?? [];
-        if (questions.Count > MaxQuestions) return Fail<ProjectFormDto>("too_many_questions");
-        var fieldIds = await db.ProjectFields.AsNoTracking().Where(f => f.ProjectId == projectId).Select(f => f.Id).ToListAsync(ct);
-        var clean = new List<FormQuestionDto>();
-        foreach (var q in questions)
+        var fields = await db.ProjectFields.AsNoTracking().Where(f => f.ProjectId == projectId).ToDictionaryAsync(f => f.Id, f => f.Type, ct);
+        var (clean, questionError) = ProjectFormRules.CleanQuestions(request.Questions, fields);
+        if (clean is null) return Fail<ProjectFormDto>(questionError!);
+        if (request.IntakeGroupId is { } gid && !await db.ProjectGroups.AnyAsync(g => g.Id == gid && g.ProjectId == projectId, ct))
+            return Fail<ProjectFormDto>("invalid_group");
+        if (request.InitialStatusOptionId is { } sid)
         {
-            var key = q?.Key?.Trim() ?? "";
-            if (!KeyPattern().IsMatch(key) || clean.Any(c => c.Key == key)) return Fail<ProjectFormDto>("invalid_key");
-            var label = q!.Label?.Trim() ?? "";
-            if (label.Length is 0 or > 120) return Fail<ProjectFormDto>("invalid_label");
-            var type = q.Type?.Trim().ToLowerInvariant() ?? "";
-            if (!QuestionTypes.Contains(type)) return Fail<ProjectFormDto>("invalid_type");
-            List<string>? options = null;
-            if (type == "choice")
-            {
-                options = (q.Options ?? []).Select(o => o?.Trim() ?? "").Where(o => o.Length > 0).Distinct().ToList();
-                if (options.Count is 0 or > 20 || options.Any(o => o.Length > 100)) return Fail<ProjectFormDto>("invalid_options");
-            }
-            var maps = q.MapsTo?.Trim() ?? "none";
-            if (maps.StartsWith("field:", StringComparison.Ordinal))
-            {
-                if (!Guid.TryParse(maps[6..], out var fid) || !fieldIds.Contains(fid)) return Fail<ProjectFormDto>("invalid_mapping");
-            }
-            else if (maps is not ("title" or "description" or "dueDate" or "none")) return Fail<ProjectFormDto>("invalid_mapping");
-            if (maps == "title" && type is not ("text" or "longtext")) return Fail<ProjectFormDto>("invalid_mapping");
-            if (maps == "dueDate" && type != "date") return Fail<ProjectFormDto>("invalid_mapping");
-            if (maps is "title" or "description" or "dueDate" && clean.Any(c => c.MapsTo == maps)) return Fail<ProjectFormDto>("duplicate_mapping");
-            clean.Add(new FormQuestionDto(key, label, type, maps == "title" || q.Required, options, maps));
+            await ProjectStatusService.EnsureStatusesAsync(db, projectId, ct);
+            if (!await db.ProjectStatusOptions.AnyAsync(o => o.Id == sid && o.ProjectId == projectId && o.Stage != "done", ct))
+                return Fail<ProjectFormDto>("invalid_status");
         }
-        if (clean.Count(c => c.MapsTo == "title") != 1) return Fail<ProjectFormDto>("title_mapping_required");
         var json = JsonSerializer.Serialize(clean, Json);
         if (json.Length > 4000) return Fail<ProjectFormDto>("form_too_large");
 
@@ -127,6 +104,8 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
         form.Intro = intro;
         form.AudienceScope = scope;
         form.AssigneeId = request.AssigneeId;
+        if (request.IntakeGroupId is { } chosenGroup) form.IntakeGroupId = chosenGroup;
+        form.InitialStatusOptionId = request.InitialStatusOptionId;
         form.QuestionsJson = json;
         form.UpdatedAt = now;
         if (form.IsOpen) await EnsureIntakeGroupAsync(form, now, ct);
@@ -178,7 +157,7 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
         if (assigneeId is { } a) assigneeName = await db.Users.AsNoTracking().Where(u => u.Id == a).Select(u => u.Name).FirstOrDefaultAsync(ct);
         var count = await db.ProjectFormSubmissions.CountAsync(s => s.FormId == form.Id, ct);
         return new ProjectFormDto(form.ProjectId, form.IsOpen, form.Title, form.Intro, form.AudienceScope, form.AssigneeId,
-            assigneeName, form.IntakeGroupId, Parse(form.QuestionsJson), count);
+            assigneeName, form.IntakeGroupId, Parse(form.QuestionsJson), count, form.InitialStatusOptionId);
     }
 
     private async Task<bool> MayUseAsync(ProjectForm form, Guid userId, CancellationToken ct)
@@ -200,118 +179,8 @@ public sealed partial class ProjectFormService(IPopDbContext db, INotificationGa
         if (form is null) return Fail<PublicFormDto>("form_not_found");
         if (!await MayUseAsync(form, userId, ct)) return Fail<PublicFormDto>("forbidden");
         var project = await db.Projects.AsNoTracking().Where(p => p.Id == projectId).Select(p => new { p.Name, p.Color }).FirstAsync(ct);
-        return Ok(new PublicFormDto(projectId, project.Name, project.Color, form.Title, form.Intro, Parse(form.QuestionsJson)));
-    }
-
-    public async Task<ProjectOpResult<SubmitFormResultDto>> SubmitAsync(Guid projectId, Guid userId, SubmitFormRequest request, CancellationToken ct)
-    {
-        var form = await db.ProjectForms.FirstOrDefaultAsync(f => f.ProjectId == projectId && f.IsOpen
-            && f.Project.IsActive && f.Project.Status != "completed" && f.Project.Status != "cancelled", ct);
-        if (form is null) return Fail<SubmitFormResultDto>("form_not_found");
-        if (!await MayUseAsync(form, userId, ct)) return Fail<SubmitFormResultDto>("forbidden");
-
-        var since = DateTime.UtcNow.AddHours(-1);
-        if (await db.ProjectFormSubmissions.CountAsync(s => s.FormId == form.Id && s.SubmitterId == userId && s.CreatedAt > since, ct) >= MaxSubmissionsPerHour)
-            return Fail<SubmitFormResultDto>("rate_limited");
-
         var questions = Parse(form.QuestionsJson);
-        var answers = request?.Answers ?? [];
-        var values = new Dictionary<string, string>();
-        foreach (var q in questions)
-        {
-            var raw = answers.TryGetValue(q.Key, out var v) ? v?.Trim() ?? "" : "";
-            if (raw.Length == 0)
-            {
-                if (q.Required) return Fail<SubmitFormResultDto>("required_missing");
-                continue;
-            }
-            if (raw.Length > MaxAnswerLength) return Fail<SubmitFormResultDto>("answer_too_long");
-            if (q.Type == "choice" && !(q.Options ?? []).Contains(raw)) return Fail<SubmitFormResultDto>("invalid_choice");
-            if (q.Type == "date")
-            {
-                if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return Fail<SubmitFormResultDto>("invalid_date");
-                raw = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            }
-            values[q.Key] = raw;
-        }
-
-        var titleQ = questions.First(q => q.MapsTo == "title");
-        var title = values.GetValueOrDefault(titleQ.Key) ?? "";
-        if (title.Length == 0) return Fail<SubmitFormResultDto>("required_missing");
-        if (title.Length > 200) title = title[..200];
-
-        DateTime? due = null;
-        if (questions.FirstOrDefault(q => q.MapsTo == "dueDate") is { } dueQ && values.TryGetValue(dueQ.Key, out var dueText))
-            due = DateTime.SpecifyKind(DateTime.ParseExact(dueText, "yyyy-MM-dd", CultureInfo.InvariantCulture), DateTimeKind.Utc);
-
-        var sb = new StringBuilder();
-        if (questions.FirstOrDefault(q => q.MapsTo == "description") is { } descQ && values.TryGetValue(descQ.Key, out var body)) sb.Append(body);
-        foreach (var q in questions.Where(q => q.MapsTo is "none"))
-            if (values.TryGetValue(q.Key, out var val))
-            {
-                if (sb.Length > 0) sb.Append("\n\n");
-                sb.Append(q.Label).Append(": ").Append(val);
-            }
-        var description = sb.Length == 0 ? null : sb.ToString();
-        if (description is { Length: > 4000 }) description = description[..4000];
-
-        await ProjectStatusService.EnsureStatusesAsync(db, projectId, ct);
-        var todoOption = await db.ProjectStatusOptions.AsNoTracking().Where(o => o.ProjectId == projectId && o.Stage == "todo")
-            .OrderBy(o => o.SortOrder).ThenBy(o => o.CreatedAt).Select(o => (Guid?)o.Id).FirstOrDefaultAsync(ct);
-        await EnsureIntakeGroupAsync(form, DateTime.UtcNow, ct);
-        var groupId = form.IntakeGroupId!.Value;
-
-        var project = await db.Projects.AsNoTracking().Where(p => p.Id == projectId).Select(p => new { p.OwnerId, p.Name }).FirstAsync(ct);
-        var assigneeId = form.AssigneeId ?? project.OwnerId;
-        var now = DateTime.UtcNow;
-        var maxSort = await db.ProjectTasks.Where(t => t.ProjectId == projectId && t.Status == "todo" && t.ParentTaskId == null)
-            .Select(t => (int?)t.SortOrder).MaxAsync(ct) ?? 0;
-        var task = new ProjectTask
-        {
-            Id = Guid.NewGuid(), ProjectId = projectId, GroupId = groupId, Title = title, Description = description,
-            Status = "todo", StatusOptionId = todoOption, DueDate = due, SortOrder = maxSort + 100,
-            CreatedById = userId, CreatedAt = now, UpdatedAt = now
-        };
-        db.ProjectTasks.Add(task);
-        if (await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == assigneeId, ct))
-            db.ProjectTaskAssignees.Add(new ProjectTaskAssignee { TaskId = task.Id, UserId = assigneeId, AssignedAt = now });
-
-        foreach (var q in questions.Where(q => q.MapsTo.StartsWith("field:", StringComparison.Ordinal)))
-        {
-            if (!values.TryGetValue(q.Key, out var fv) || !Guid.TryParse(q.MapsTo[6..], out var fieldId)) continue;
-            var field = await db.ProjectFields.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fieldId && f.ProjectId == projectId, ct);
-            if (field is null) continue;
-            var stored = field.Type switch
-            {
-                "Number" => decimal.TryParse(fv, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? n.ToString(CultureInfo.InvariantCulture) : null,
-                "Date" => DateTime.TryParseExact(fv, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ? fv : null,
-                "Dropdown" or "Label" => ProjectFieldOptions.Parse(field.OptionsJson).FirstOrDefault(o => o.Name == fv)?.Name,
-                "Checkbox" => fv is "true" or "1" ? "true" : null,
-                "Person" => null,
-                _ => fv.Length <= 2048 ? fv : fv[..2048]
-            };
-            if (stored is not null)
-                db.ProjectTaskFieldValues.Add(new ProjectTaskFieldValue { Id = Guid.NewGuid(), ProjectTaskId = task.Id, ProjectFieldId = fieldId, Value = stored, UpdatedAt = now });
-        }
-
-        db.ProjectFormSubmissions.Add(new ProjectFormSubmission
-            { Id = Guid.NewGuid(), ProjectId = projectId, FormId = form.Id, SubmitterId = userId, TaskId = task.Id, CreatedAt = now });
-        var submitterName = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Name).FirstOrDefaultAsync(ct) ?? userId.ToString();
-        db.ProjectTaskActivities.Add(new ProjectTaskActivity
-            { Id = Guid.NewGuid(), TaskId = task.Id, ActorId = userId, Action = "form_request", NewValue = submitterName, CreatedAt = now });
-        await db.SaveChangesAsync(ct);
-        await new ProjectService(db).RecalculateProgressAsync(projectId, ct);
-
-        if (gateway is not null && assigneeId != userId)
-        {
-            try
-            {
-                await gateway.PublishInternalAsync("projects", "project.form_request", $"New request: {title}",
-                    $"{submitterName} sent a request in {project.Name}: \"{title}\".",
-                    new NotificationTarget(UserId: assigneeId), "normal", $"/projects/{projectId}?task={task.Id}", ct);
-            }
-            catch (Exception) { /* the request is saved; the notice is advisory */ }
-        }
-        return Ok(new SubmitFormResultDto(task.Id, title));
+        var people = questions.Any(q => q.Type == "person") ? await ProjectFormPeople.LoadAsync(db, projectId, ct) : null;
+        return Ok(new PublicFormDto(projectId, project.Name, project.Color, form.Title, form.Intro, questions, people));
     }
 }

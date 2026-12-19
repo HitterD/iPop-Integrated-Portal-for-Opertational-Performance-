@@ -1,0 +1,171 @@
+@using IPop.Application.Projects
+@using System.Net.Http.Json
+@inject IPop.Web.Services.AuthState Auth
+@inject IPop.Web.Services.ToastService Toasts
+@inject IJSRuntime JS
+
+@* "Save as template" (theme D): lists what the project would hand to the template, each part with a tick box, so nothing travels
+   silently. Opened from the project's ⋯ menu. Nothing in the project changes. *@
+<div class="rep-scrim" @onclick="Close">
+    <div class="rep-sheet tpl-wide" role="dialog" aria-modal="true" aria-labelledby="ph-tpl-title" @onclick:stopPropagation="true">
+        <header>
+            <span class="hi c-acc"><i data-lucide="layout-template"></i></span>
+            <div>
+                <h3 id="ph-tpl-title">Save as template</h3>
+                <p>Reuse this project's structure for new projects. Nothing in "@Project.Name" changes.</p>
+            </div>
+        </header>
+        <div class="bdy">
+            <div class="fld @(shake > 0 ? "mi-shake" : "")" @key="@($"tn{shake}")">
+                <label for="ph-tpl-name">Template name</label>
+                <input id="ph-tpl-name" class="inp @(nameErr ? "err" : "")" maxlength="200" value="@name"
+                       @oninput="e => { name = e.Value?.ToString() ?? string.Empty; nameErr = false; }" />
+            </div>
+            <div class="fld">
+                <label for="ph-tpl-desc">Description <span>(optional)</span></label>
+                <textarea id="ph-tpl-desc" class="inp" rows="2" maxlength="1000" placeholder="What is this template for?"
+                          @oninput="e => desc = e.Value?.ToString() ?? string.Empty">@desc</textarea>
+            </div>
+            <div class="fld">
+                <label>Include</label>
+                <div class="rep-checks tpl-includes" data-tpl-include>
+                    <label class="on-always"><input type="checkbox" checked disabled /><span>Tasks<small>@(Plural(preview?.TaskCount, "task")) · titles, descriptions and priorities · due dates become relative to the new start date</small></span></label>
+                    <label data-inc="groups"><input type="checkbox" checked="@(inc["groups"])" disabled="@(Count("groups") == 0)" @onchange='e => Tick("groups", e)' /><span>Groups<small>@Plural(preview?.Groups.Count, "group")</small>
+                        @if (preview is { Groups.Count: > 0 }) { <span class="tpl-chips">@foreach (var g in preview.Groups) { <i class="tpl-chip" style="background:@ProjectStatusUi.SafeColor(g.Color);color:#fff">@g.Name</i> }</span> }</span></label>
+                    <label data-inc="statuses"><input type="checkbox" checked="@(inc["statuses"])" disabled="@(Count("statuses") == 0)" @onchange='e => Tick("statuses", e)' /><span>Statuses<small>@Plural(preview?.Statuses.Count, "status", "statuses")</small>
+                        @if (preview is { Statuses.Count: > 0 }) { <span class="tpl-chips">@foreach (var st in preview.Statuses) { <i class="tpl-chip" style="background:@ProjectStatusUi.SafeColor(st.Color);color:#fff">@st.Label</i> }</span> }</span></label>
+                    <label data-inc="columns"><input type="checkbox" checked="@(inc["columns"])" disabled="@(Count("columns") == 0)" @onchange='e => Tick("columns", e)' /><span>Columns<small>@(Count("columns") == 0 ? "No custom columns yet" : Plural(preview?.Columns.Count, "column"))</small>
+                        @if (preview is { Columns.Count: > 0 }) { <span class="tpl-chips">@foreach (var c in preview.Columns) { <i class="tpl-chip plain">@c.Name · @c.Type</i> }</span> }</span></label>
+                    <label data-inc="automations"><input type="checkbox" checked="@(inc["automations"])" disabled="@(Count("automations") == 0)" @onchange='e => Tick("automations", e)' /><span>Automations<small>@(Count("automations") == 0 ? "No rules switched on" : $"{Plural(preview?.Automations.Count, "rule")}: {string.Join(", ", preview!.Automations)}")</small></span></label>
+                    <label data-inc="form"><input type="checkbox" checked="@(inc["form"])" disabled="@(Count("form") == 0)" @onchange='e => Tick("form", e)' /><span>Request form<small>@(preview?.Form is { } f ? $"{f.Title} · {Plural(f.QuestionCount, "question")} (starts switched off, no requests copied)" : "No request form yet")</small></span></label>
+                    <label data-inc="views"><input type="checkbox" checked="@(inc["views"])" disabled="@(Count("views") == 0)" @onchange='e => Tick("views", e)' /><span>Shared views<small>@(Count("views") == 0 ? "No shared views yet" : $"{Plural(preview?.SharedViews.Count, "view")}: {string.Join(", ", preview!.SharedViews.Select(v => $"\"{v}\""))} (without a person filter)")</small></span></label>
+                    <label data-inc="milestones"><input type="checkbox" checked="@(inc["milestones"])" disabled="@(Count("milestones") == 0)" @onchange='e => Tick("milestones", e)' /><span>Milestones<small>@(Count("milestones") == 0 ? "No milestones yet" : "Dates become relative to the new start date")</small></span></label>
+                    <label data-inc="assignees"><input type="checkbox" checked="@(inc["assignees"])" @onchange='e => Tick("assignees", e)' /><span>Assignees<small>Otherwise tasks start unassigned</small></span></label>
+                    <label class="off"><input type="checkbox" disabled /><span>Comments &amp; attachments<small>Not copied — they belong to this project's history</small></span></label>
+                </div>
+            </div>
+            <div class="fld">
+                <label>Who can use it</label>
+                <div class="rep-seg" role="radiogroup" aria-label="Who can use it">
+                    <button type="button" role="radio" aria-checked="@(who == "private" ? "true" : "false")" class="@(who == "private" ? "on" : "")" @onclick="@(() => who = "private")">Only me</button>
+                    <button type="button" role="radio" aria-checked="@(who == "department" ? "true" : "false")" class="@(who == "department" ? "on" : "")"
+                            disabled="@(scope is not null && scope.DepartmentId is null)" title="@(scope is not null && scope.DepartmentId is null ? "You are not in a department" : null)"
+                            @onclick="@(() => who = "department")">@DepartmentLabel</button>
+                    <button type="button" role="radio" aria-checked="@(who == "everyone" ? "true" : "false")" class="@(who == "everyone" ? "on" : "")" @onclick="@(() => who = "everyone")">Everyone</button>
+                </div>
+            </div>
+        </div>
+        <footer>
+            <button type="button" class="rep-btn" @onclick="Close">Cancel</button>
+            <button type="button" class="rep-btn pri" disabled="@saving" @onclick="SaveAsync"><i data-lucide="layout-template"></i>@(saving ? "Saving…" : "Save template")</button>
+        </footer>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ProjectDto Project { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// GET /api/projects/templates/scope: the caller's department for "Who can use it".
+    public sealed record TemplateScope(Guid? DepartmentId, string? DepartmentName);
+
+    private string name = "", desc = "", who = "department";
+    private bool saving, nameErr;
+    private int shake;
+    private TemplateScope? scope;
+    private TemplateSourcePreviewDto? preview;
+    private readonly Dictionary<string, bool> inc = new()
+    {
+        ["groups"] = true, ["statuses"] = true, ["columns"] = true, ["automations"] = true, ["form"] = true, ["views"] = true, ["milestones"] = true, ["assignees"] = false,
+    };
+
+    private string DepartmentLabel => scope?.DepartmentName is { Length: > 0 } d
+        ? (d.Contains("department", StringComparison.OrdinalIgnoreCase) ? d : $"{d} department")
+        : "My department";
+
+    protected override async Task OnInitializedAsync()
+    {
+        name = Project.Name;
+        desc = string.IsNullOrWhiteSpace(Project.Description) ? "" : Project.Description!;
+        var scopeTask = LoadScopeAsync();
+        var previewTask = LoadPreviewAsync();
+        await Task.WhenAll(scopeTask, previewTask);
+    }
+
+    private async Task LoadScopeAsync()
+    {
+        try { scope = await Auth.GetAsync<TemplateScope>("/api/projects/templates/scope"); }
+        catch { scope = null; }
+        who = scope is not null && scope.DepartmentId is null ? "private" : "department";
+    }
+
+    private async Task LoadPreviewAsync()
+    {
+        try { preview = await Auth.GetAsync<TemplateSourcePreviewDto>($"/api/projects/{Project.Id}/template-preview"); }
+        catch { preview = null; }
+        // A part the project does not have cannot be ticked.
+        foreach (var key in inc.Keys.ToList()) if (key != "assignees" && preview is not null && Count(key) == 0) inc[key] = false;
+    }
+
+    /// How many things of that part the project holds (all parts show as available while the list is still loading).
+    private int Count(string key) => preview is null ? 1 : key switch
+    {
+        "groups" => preview.Groups.Count, "statuses" => preview.Statuses.Count, "columns" => preview.Columns.Count,
+        "automations" => preview.Automations.Count, "form" => preview.Form is null ? 0 : 1, "views" => preview.SharedViews.Count,
+        "milestones" => preview.MilestoneCount, _ => 1,
+    };
+
+    private static string Plural(int? n, string one, string? many = null) => n is null ? "" : $"{n} {(n == 1 ? one : many ?? one + "s")}";
+
+    private void Tick(string key, ChangeEventArgs e) => inc[key] = e.Value is true;
+
+    private Task Close() => saving ? Task.CompletedTask : OnClose.InvokeAsync();
+
+    private async Task SaveAsync()
+    {
+        if (saving) return;
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0) { nameErr = true; shake++; return; }
+        saving = true;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Post, "/api/projects/templates",
+                new CreateProjectTemplateRequest(trimmed, string.IsNullOrWhiteSpace(desc) ? null : desc.Trim(), Project.Id,
+                    inc["groups"], inc["milestones"], inc["assignees"], who, null, null,
+                    inc["statuses"], inc["columns"], inc["automations"], inc["form"], inc["views"]));
+            if (res.IsSuccessStatusCode)
+            {
+                Toasts.Show($"Template \"{trimmed}\" saved — find it in New project.", ToastKind.Success);
+                saving = false;
+                await OnClose.InvokeAsync();
+                return;
+            }
+            var why = res.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Forbidden => "you don't have permission.",
+                System.Net.HttpStatusCode.UnprocessableEntity => await ErrorAsync(res),
+                _ => $"request failed ({(int)res.StatusCode}).",
+            };
+            Toasts.Show($"Couldn't save the template: {why}", ToastKind.Error);
+        }
+        catch { Toasts.Show("Couldn't save the template. Check your connection.", ToastKind.Error); }
+        finally { saving = false; }
+    }
+
+    private static async Task<string> ErrorAsync(HttpResponseMessage res)
+    {
+        string? code = null;
+        try { code = (await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("code").GetString(); } catch { }
+        return code switch
+        {
+            "no_department" => "you are not in a department — choose Only me or Everyone.",
+            "invalid_visibility" => "choose who can use it.",
+            _ => "a name is required (max 200 characters).",
+        };
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch { }
+    }
+}

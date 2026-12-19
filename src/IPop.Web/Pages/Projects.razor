@@ -194,7 +194,7 @@ else
                 @if (tab == -1 && viewKey == "form")
                 {
                     <ProjectFormBuilder ProjectId="selectedProjectId" CanManage="CanManageMembers" ProjectName="@selectedProject.Name" ProjectColor="@selectedProject.Color"
-                                        Members="projectMembers" Fields="projectFields" OnSaved="LoadAutomations" />
+                                        Members="projectMembers" Fields="projectFields" Groups="projectGroups" StatusOptions="statusOptions" OnSaved="LoadAutomations" />
                 }
                 else if (tab == -1)
                 {
