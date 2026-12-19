@@ -254,7 +254,7 @@ public class ProjectFormDServiceTests
 
         var json = JsonSerializer.Serialize(form, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.DoesNotContain("nik", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("FD_O", json);   // the NIK text
+        Assert.DoesNotContain("\"" + e.Owner.Nik + "\"", json);   // the NIK as a value (the name only contains it as a word)
         Assert.DoesNotContain("position", json, StringComparison.OrdinalIgnoreCase);
     }
 

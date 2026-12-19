@@ -4,7 +4,7 @@ namespace IPop.Web.Components.Projects;
 
 /// Pure rules of the Form builder (theme D): the answer types, what each may fill, and how a question changes when its type or
 /// "Fills" changes. The server re-checks everything on save and on submit (FormQuestionRules); this only offers what it accepts.
-internal static class ProjectFormUi
+public static class ProjectFormUi
 {
     public static readonly (string Key, string Label, string Icon, bool IsNew)[] Types =
     [

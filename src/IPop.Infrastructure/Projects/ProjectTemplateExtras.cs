@@ -107,7 +107,7 @@ internal static class ProjectTemplateExtras
         foreach (var v in views.Take(MaxViews))
         {
             var name = v.Name?.Trim() ?? "";
-            if (name.Length is 0 or > 40 || JsonNode.Parse(string.IsNullOrWhiteSpace(v.State) ? "{}" : v.State) is not JsonObject state) continue;
+            if (name.Length is 0 or > 40 || ParseObject(v.State) is not { } state) continue;
             foreach (var k in IdKeys) state.Remove(k);
             if (GroupIdByName(groups, v.GroupName) is { } gid) state["groupId"] = gid.ToString();
             if (ProjectService.SanitizeViewState(state.ToJsonString()) is not { } clean) continue;
@@ -115,6 +115,12 @@ internal static class ProjectTemplateExtras
                 { Id = Guid.NewGuid(), ProjectId = projectId, OwnerId = actorId, Name = name, IsShared = true, StateJson = clean, SortOrder = (++sort) * 100, CreatedAt = now });
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    private static JsonObject? ParseObject(string? json)
+    {
+        try { return JsonNode.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json) as JsonObject; }
+        catch (JsonException) { return null; }
     }
 
     private static T? Deserialize<T>(string? json) where T : class

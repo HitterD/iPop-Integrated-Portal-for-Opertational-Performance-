@@ -9,8 +9,8 @@ public sealed partial class ProjectTemplateService
     public async Task<TemplateResult<TemplateSourcePreviewDto>> PreviewAsync(Guid actorId, Guid projectId, CancellationToken ct)
     {
         // Same gate as saving: copying a project exposes its task list, so only its members may look.
-        if (!await db.ProjectMembers.AnyAsync(pm => pm.ProjectId == projectId && pm.UserId == actorId, ct)) return Fail<TemplateSourcePreviewDto>("forbidden");
         if (!await db.Projects.AnyAsync(p => p.Id == projectId, ct)) return Fail<TemplateSourcePreviewDto>("not_found");
+        if (!await db.ProjectMembers.AnyAsync(pm => pm.ProjectId == projectId && pm.UserId == actorId, ct)) return Fail<TemplateSourcePreviewDto>("forbidden");
         var tasks = await db.ProjectTasks.CountAsync(t => t.ProjectId == projectId && t.ParentTaskId == null, ct);
         var milestones = await db.ProjectMilestones.CountAsync(m => m.ProjectId == projectId, ct);
         var groups = await db.ProjectGroups.AsNoTracking().Where(g => g.ProjectId == projectId).OrderBy(g => g.SortOrder)
