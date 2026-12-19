@@ -21,6 +21,7 @@
     <string name="remind_title">Telepon balik %1$s</string>
     <string name="remind_body">Anda meminta diingatkan 5 menit lalu.</string>
     <string name="ongoing_title">Sedang menelepon</string>
+    <string name="ongoing_title_video">Panggilan video</string>
     <string name="ongoing_body">%1$s · ketuk untuk kembali</string>
     <string name="ongoing_hangup">Tutup</string>
     <string name="ongoing_mute">Bisukan</string>

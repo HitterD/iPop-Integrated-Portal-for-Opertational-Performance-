@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private var cameraUri: Uri? = null
     private var pendingMedia: PermissionRequest? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastMetered: Boolean? = null
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -394,6 +395,13 @@ class MainActivity : Activity() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 main.post { if (mainFrameFailed || offline?.visibility == View.VISIBLE) retry() }
+            }
+            // Wi-Fi <-> mobile data: the page's video quality (webrtc-quality.js) asks isMetered() again. Only on a change.
+            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
+                val now = Net.isMetered(this@MainActivity)
+                if (now == lastMetered) return
+                lastMetered = now
+                main.post { if (Ipop.isIpop(currentUrl)) web.evaluateJavascript("window.ipopCallQuality&&window.ipopCallQuality.recheck&&window.ipopCallQuality.recheck()", null) }
             }
         }
         try { cm.registerDefaultNetworkCallback(cb); netCallback = cb } catch (_: Exception) { }

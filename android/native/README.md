@@ -1,10 +1,10 @@
-# iPop native Android app (2.1.1)
+# iPop native Android app (2.2.0)
 
 Native Kotlin shell that replaces the TWA. Kotlin owns notifications, calls, ringtone, CA trust and
 updates; every page is the existing Blazor app in an in-app WebView from `https://ipop.santos.co.id`.
 Visual spec: `docs/mockups/android-native-app.html` (frames 1–6).
 
-Package `id.co.santos.ipop`, versionCode 5 (2.1.1), signed with the TWA key, so it installs over the TWA.
+Package `id.co.santos.ipop`, versionCode 6 (2.2.0), signed with the TWA key, so it installs over the TWA.
 The launcher component keeps the TWA's name (`.LauncherActivity`, an alias), so existing home-screen
 icons and the pinned Chat/Mail/Calendar shortcuts keep working.
 
@@ -107,6 +107,9 @@ Exposed only to pages on `https://ipop.santos.co.id` (every method re-checks the
 | `getAudioRoutes()` | JSON string | 2.1.0. `[{"id","type","label","active"}]`, `type` = `earpiece` \| `speaker` \| `bluetooth` \| `headset` (wired / USB). Only what the phone has now: no earpiece on a tablet, Bluetooth / headset only while connected. `id` is `earpiece`, `speaker` or `bluetooth:<n>` / `headset:<n>` |
 | `setAudioRoute(typeOrId)` | boolean | 2.1.0. Route id from the list, or a bare type (first device of that type). `false` = not available or the OS refused. Puts `AudioManager.mode` in `MODE_IN_COMMUNICATION` on first use |
 | `resetAudioRoute()` | – | 2.1.0. Back to the system route and the previous audio mode. `callEnded()`, `onSignedOut()` and closing the app do this too |
+| `supportsVideo()` | boolean | 2.2.0. `true` = this app can hold the camera in a call. `webrtc-video.js` turns 1:1 video on for it without the `ipop.call.video` localStorage switch; older apps (no method) and browsers keep the switch |
+| `cameraStarted()` / `cameraStopped()` | – | 2.2.0. The page's 1:1 camera went on / off. The ongoing-call service is restarted as `microphone\|camera` (title "Panggilan video") so the camera keeps working with the app in the background; back to `microphone` on `cameraStopped`, `callEnded`, sign-out or closing the app. Camera type only when the CAMERA permission is granted (else microphone only, never a crash) |
+| `isMetered()` | boolean | 2.2.0. Active network is metered (`NET_CAPABILITY_NOT_METERED` / `TEMPORARILY_NOT_METERED` absent; falls back to `isActiveNetworkMetered`). `webrtc-quality.js` uses it for "Low data"; on a Wi-Fi ↔ mobile change the app calls `window.ipopCallQuality.recheck()` |
 | `sendTestNotification()` | – | POST /api/push/test with the page token; toast + `ipop-native` event `{action:'test', status}` |
 | `saveBase64(name, mime, b64)` | – | internal: used by the injected download shim |
 
@@ -156,7 +159,11 @@ Navigation from a notification: if the page is loaded, native calls `Blazor.navi
   by 60 s so the blob is still readable.
 - **Uploads:** `onShowFileChooser` → chooser with camera capture (FileProvider) + documents/gallery,
   multiple when the input allows it.
-- **Mic/camera:** WebView `onPermissionRequest` from the iPop origin → runtime permission → grant.
+- **Mic/camera:** WebView `onPermissionRequest` from the iPop origin → runtime permission → grant (only the granted
+  resources; nothing granted = `deny()`, the page then says "Open Android Settings > Apps > iPop > Permissions > Camera").
+  2.2.0: the camera is used only in a call, and while it is on the ongoing-call service carries the `camera` type
+  (`FOREGROUND_SERVICE_CAMERA`, see `cameraStarted`). Screen share from the app is not supported yet (no MediaProjection):
+  the page keeps its "Share your screen from a computer." message (share support `native`).
 - **Links:** other hosts open in a Custom Tab; `tel:`/`mailto:`/`intent:` go to the system.
 - **Channels:** chat, mail, calls (`calls_v3`: the default ringtone, see Calls), meetings, tickets, news, system, ongoing_call.
 - **Chat notifications:** one MessagingStyle notification per `tag`, last 6 messages kept, Balas (RemoteInput)
@@ -230,7 +237,8 @@ or a missing file fails the run).
 
 `.\gradlew.bat :checks:callChecks` (2.1.1, also part of `check`): `CallRing.kt` rules (app ringer only on a
 technical notify failure, ringer mode → sound / vibration, volume-key stream) and its AudioManager constants
-against `platforms/android-36/android.jar` from `sdk.dir`.
+against `platforms/android-36/android.jar` from `sdk.dir`. 2.2.0 adds `CallMedia.kt`: the service type for
+camera on/off × permission × API level, the metered rule, and the `ServiceInfo` type constants against android.jar.
 
 ## Delivery receipts (2.0.1)
 

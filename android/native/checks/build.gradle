@@ -6,7 +6,7 @@ plugins {
     id 'org.jetbrains.kotlin.jvm'
 }
 
-def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt', 'CallRing.kt']
+def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt', 'CallRing.kt', 'CallMedia.kt']
 
 sourceSets {
     main {
@@ -42,7 +42,7 @@ def sdkDir = {
 }
 def callChecks = tasks.register('callChecks', JavaExec) {
     group = 'verification'
-    description = 'Runs the incoming-call ring / call volume rule checks (CallRing) on the JVM.'
+    description = 'Runs the incoming-call ring / call volume (CallRing) and video-call service / metered (CallMedia) checks on the JVM.'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'id.co.santos.ipop.checks.CallRingChecksKt'
     args new File(sdkDir(), 'platforms/android-36/android.jar').absolutePath
