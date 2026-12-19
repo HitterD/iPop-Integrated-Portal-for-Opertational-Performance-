@@ -18,6 +18,7 @@ public static class ProjectEndpoints
         ProjectNikPrivacy.MapMeetingInvitees(g);
         ProjectStatusSetEndpoints.Map(g);
         ProjectTemplatePreviewEndpoints.Map(g);
+        ProjectSavedViewEndpoints.Map(g);
 
         // ──────────────────────────────────────────────────────────────────────
         // Projects
@@ -1426,52 +1427,6 @@ public static class ProjectEndpoints
             await Audit(http, db, "projects.tabs.save", id.ToString(), ct);
             await PushProjectChangedAsync(realtime, id);
             return Results.Ok(result.Data);
-        }).RequirePermission("projects.write");
-
-        // GET /api/projects/{id}/views — own + shared saved views
-        g.MapGet("/{id:guid}/views", async (Guid id, HttpContext http, IProjectService svc, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var views = await svc.GetSavedViewsAsync(id, userId.Value, ct);
-            return views is not null ? Results.Ok(views) : Phase2Error("project_not_found");
-        });
-
-        g.MapPost("/{id:guid}/views", async (Guid id, SaveProjectViewRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var result = await svc.CreateSavedViewAsync(userId.Value, id, req, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.create", result.View!.Id.ToString(), ct);
-            if (result.View.IsShared) await PushProjectChangedAsync(realtime, id);
-            return Results.Ok(result.View);
-        }).RequirePermission("projects.write");
-
-        g.MapPut("/views/{viewId:guid}", async (Guid viewId, SaveProjectViewRequest req,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var result = await svc.UpdateSavedViewAsync(userId.Value, viewId, req, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.update", viewId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.View!.ProjectId);
-            return Results.Ok(result.View);
-        }).RequirePermission("projects.write");
-
-        g.MapDelete("/views/{viewId:guid}", async (Guid viewId,
-            HttpContext http, IProjectService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db);
-            if (userId is null) return Results.Unauthorized();
-            var projectId = await svc.SavedViewProjectIdAsync(viewId, ct);
-            var result = await svc.DeleteSavedViewAsync(userId.Value, viewId, ct);
-            if (!result.Success) return Phase2Error(result.Error);
-            await Audit(http, db, "projects.view.delete", viewId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
-            return Results.Ok(result);
         }).RequirePermission("projects.write");
 
         // GET /api/projects/{id}/calendar?from=2026-10-01&to=2026-11-01&groupId=

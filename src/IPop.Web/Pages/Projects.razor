@@ -214,8 +214,8 @@ else
                         <div class="proj-canvas-split-main">
                             @if (tab == 0)
                             {
-                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, highlightTaskId, CanWriteTasks))">
-                                <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)"
+                                <ProjectViewGate RenderKey="@((kanban, statusOptions, projectMembers, projectGroups, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, highlightTaskId, CanWriteTasks, viewUi))">
+                                <ProjectKanbanBoard ReadOnly="@(!CanWriteTasks)" ViewUi="viewUi"
                                     ProjectId="selectedProjectId"
                                     CanManage="CanManageMembers"
                                     OnStatusesSaved="HandleStatusesSaved"
@@ -240,8 +240,8 @@ else
                             }
                             else if (tab == 1)
                             {
-                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers))">
-                                <ProjectTableView @ref="tableView" ReadOnly="@(!CanWriteTasks)"
+                                <ProjectViewGate RenderKey="@((taskList, statusOptions, projectMembers, projectGroups, projectFields, taskFieldValues, taskSearchQuery, myTasksOnly, overdueOnly, priorityFilter, currentUserId, listStatusFilter, selectedTaskIds, CanWriteTasks, CanManageMembers, viewUi))">
+                                <ProjectTableView @ref="tableView" ViewUi="viewUi" ReadOnly="@(!CanWriteTasks)"
                                     StatusOptions="statusOptions"
                                     CanEditStatuses="CanManageMembers"
                                     OnEditStatuses="OpenStatusModal"
@@ -302,7 +302,7 @@ else
                             }
                             else if (tab == 7)
                             {
-                                <ProjectGanttView ProjectId="selectedProjectId"
+                                <ProjectGanttView ProjectId="selectedProjectId" ViewUi="viewUi"
                                     ReadOnly="@(!CanWriteTasks)"
                                     CanManage="CanManageMembers"
                                     GroupId="selectedGroupId"
@@ -741,21 +741,9 @@ else
                 </div>
             }
             <span class="pv2-sp"></span>
-            <div class="pv2-tbw right">
-                <button type="button" class="pv2-chip @(ActiveSavedViewId is not null ? "on" : "")" aria-haspopup="true" aria-expanded="@(openTb == "views" ? "true" : "false")" @onclick='() => ToggleTb("views")'>
-                    <i data-lucide="save"></i>Save view
-                    @if (savedViews.Count > 0) { <span class="pv2-n">@savedViews.Count</span> }
-                </button>
-                @if (openTb == "views")
-                {
-                    <div class="pv2-tbback" @onclick="CloseTb"></div>
-                    <div class="pv2-tbpop views" role="dialog" aria-label="Saved views">
-                        <ProjectSavedViewsBar Views="savedViews" ActiveViewId="ActiveSavedViewId" CanSave="true"
-                                              CanManage="CanManageMembers" OnApply="ApplySavedView" OnSave="SaveCurrentView"
-                                              OnRename="RenameSavedView" OnShare="ToggleShareSavedView" OnDelete="DeleteSavedView" />
-                    </div>
-                }
-            </div>
+            <ProjectViewsMenu Views="savedViews" ActiveViewId="ActiveSavedViewId" Surface="@ViewSurface" CanSave="CanWriteTasks" CanShare="CanManageMembers"
+                              Context="ViewContext" FilterHints="ViewFilterHints" OnApply="ApplySavedView" OnSave="SaveViewAsync" OnRename="RenameSavedView"
+                              OnShare="ToggleShareSavedView" OnDelete="DeleteSavedView" OnDefault="SetDefaultView" />
             @if (addingField && CanManageMembers && tab == 1)
             {
                 <div class="pv2-tbback" @onclick="() => addingField = false"></div>
@@ -1161,6 +1149,7 @@ else
                     _ = Notifs.MarkReadByTargetAsync("project", proj.Id);
                     await LoadProjectViewsAsync();
                     await LoadSavedViews();
+                    await ApplyDefaultViewOnOpenAsync();
                     StateHasChanged();
                 }
                 else
@@ -1358,6 +1347,7 @@ else
         await LoadProjectViewsAsync();
         if (tab == 3) await LoadWorkloadData();
         await LoadSavedViews();
+        await ApplyDefaultViewOnOpenAsync();
 
         StateHasChanged();
     }
@@ -2251,147 +2241,6 @@ else
         }
         await InvokeAsync(StateHasChanged);
         await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    // ---- Fase 2c: saved views ----
-    private List<ProjectSavedViewDto> savedViews = [];
-
-    private async Task LoadSavedViews()
-    {
-        if (selectedProjectId == Guid.Empty) { savedViews = []; return; }
-        var projectId = selectedProjectId;
-        var list = await Auth.GetAsync<List<ProjectSavedViewDto>>($"/api/projects/{projectId}/views");
-        if (projectId == selectedProjectId) savedViews = list ?? [];
-    }
-
-    private Dictionary<string, object> CurrentViewState()
-    {
-        var state = new Dictionary<string, object> { ["tab"] = tab.ToString() };
-        if (!string.IsNullOrWhiteSpace(priorityFilter)) state["priority"] = priorityFilter;
-        if (!string.IsNullOrWhiteSpace(taskSearchQuery)) state["search"] = taskSearchQuery.Trim();
-        if (myTasksOnly) state["myTasks"] = true;
-        if (overdueOnly) state["overdue"] = true;
-        if (selectedGroupId is { } g) state["groupId"] = g.ToString();
-        if (tab == 1 && listAssigneeId is { } a) state["assigneeId"] = a.ToString();
-        return state;
-    }
-
-    private static string StateKey(IDictionary<string, object> state) =>
-        string.Join("|", state.Where(kv => kv.Key != "tab").OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}={kv.Value}".ToLowerInvariant()));
-
-    private bool FiltersDifferFromDefault => CurrentViewState().Count > 1;
-
-    private Guid? ActiveSavedViewId
-    {
-        get
-        {
-            var key = StateKey(CurrentViewState());
-            if (key.Length == 0) return null;
-            return savedViews.FirstOrDefault(v => ParseViewState(v.StateJson) is { } st && StateKey(st) == key
-                && (!st.TryGetValue("tab", out var t) || t.ToString() == tab.ToString()))?.Id;
-        }
-    }
-
-    private static Dictionary<string, object>? ParseViewState(string json)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object)(p.Value.ValueKind switch
-            {
-                System.Text.Json.JsonValueKind.True => true,
-                System.Text.Json.JsonValueKind.False => false,
-                _ => p.Value.ToString(),
-            }));
-        }
-        catch { return null; }
-    }
-
-    private async Task ApplySavedView(ProjectSavedViewDto view)
-    {
-        if (ParseViewState(view.StateJson) is not { } st) return;
-        string Str(string k) => st.TryGetValue(k, out var v) ? v.ToString() ?? "" : "";
-        bool Flag(string k) => st.TryGetValue(k, out var v) && v is true;
-        Guid? Id(string k) => Guid.TryParse(Str(k), out var g) ? g : null;
-
-        priorityFilter = Str("priority");
-        taskSearchQuery = Str("search");
-        myTasksOnly = Flag("myTasks");
-        overdueOnly = Flag("overdue");
-        selectedGroupId = Id("groupId") is { } gid && projectGroups.Any(g => g.Id == gid) ? gid : null;
-        listUnassignedOnly = false;
-        listAssigneeId = Id("assigneeId") is { } aid && projectMembers.Any(m => m.UserId == aid) ? aid : null;
-        selectedTaskIds = new HashSet<Guid>();
-        if (int.TryParse(Str("tab"), out var t) && t is >= 0 and <= 7) { tab = t; viewKey = null; }
-        await LoadKanban();
-        await LoadTaskList();
-        await LoadTimeline();
-        if (tab == 3) await LoadWorkloadData();
-        await ReloadCalendar();
-        StateHasChanged();
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    private static string SavedViewError(string? code) => code switch
-    {
-        "invalid_name" => "View name is required (max. 40 characters).",
-        "too_many_views" => "A project can have at most 20 views.",
-        "forbidden" => "You don't have access to change this view.",
-        "view_not_found" => "This view no longer exists.",
-        _ => "Couldn't save the view.",
-    };
-
-    /// The API answers 200 with the view itself, or 4xx with { code } (Phase2Error).
-    private async Task<ProjectSavedViewDto?> SendSavedView(HttpMethod method, string url, SaveProjectViewRequest req)
-    {
-        var res = await Auth.SendAsync(method, url, req);
-        if (!res.IsSuccessStatusCode)
-        {
-            string? code = null;
-            try { code = (await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("code").GetString(); } catch { }
-            Toasts.Show(SavedViewError(code), ToastKind.Error);
-            return null;
-        }
-        ProjectSavedViewDto? view = null;
-        try { view = await res.Content.ReadFromJsonAsync<ProjectSavedViewDto>(); } catch { }
-        await LoadSavedViews();
-        StateHasChanged();
-        await JS.InvokeVoidAsync("ipop.icons");
-        return view ?? savedViews.FirstOrDefault(v => v.Name == req.Name);
-    }
-
-    private async Task SaveCurrentView(string name)
-    {
-        if (selectedProjectId == Guid.Empty) return;
-        var json = System.Text.Json.JsonSerializer.Serialize(CurrentViewState());
-        if (await SendSavedView(HttpMethod.Post, $"/api/projects/{selectedProjectId}/views", new SaveProjectViewRequest(name, json)) is not null)
-            Toasts.Show($"View \"{name}\" saved.", ToastKind.Success);
-    }
-
-    private Task RenameSavedView((ProjectSavedViewDto View, string Name) arg) =>
-        SendSavedView(HttpMethod.Put, $"/api/projects/views/{arg.View.Id}", new SaveProjectViewRequest(arg.Name, arg.View.StateJson, arg.View.IsShared));
-
-    private async Task ToggleShareSavedView(ProjectSavedViewDto view)
-    {
-        if (await SendSavedView(HttpMethod.Put, $"/api/projects/views/{view.Id}", new SaveProjectViewRequest(view.Name, view.StateJson, !view.IsShared)) is not null)
-            Toasts.Show(view.IsShared ? "View is now private." : "View shared with project members.", ToastKind.Success);
-    }
-
-    private async Task DeleteSavedView(ProjectSavedViewDto view)
-    {
-        var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/projects/views/{view.Id}", null);
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't delete the view.", ToastKind.Error); return; }
-        await LoadSavedViews();
-        StateHasChanged();
-        var projectId = view.ProjectId;
-        // Undo re-creates it (new id); only the owner's views can be restored this way.
-        if (view.IsMine)
-            Toasts.ShowUndo($"View \"{view.Name}\" deleted.", async () =>
-            {
-                await SendSavedView(HttpMethod.Post, $"/api/projects/{projectId}/views", new SaveProjectViewRequest(view.Name, view.StateJson, view.IsShared));
-            }, "Undo", 8000);
-        else
-            Toasts.Show($"View \"{view.Name}\" deleted.", ToastKind.Success);
     }
 
     // Drawer saved dependencies/recurrence itself: show the fresh task and refresh the views

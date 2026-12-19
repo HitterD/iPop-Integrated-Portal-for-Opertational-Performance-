@@ -1,0 +1,166 @@
+@using IPop.Application.Projects
+@inject IJSRuntime JS
+
+@* The toolbar's "Views" button and its popover (theme D2): My views and Shared with project, each view with its type icon, its
+   summary and a Default badge; and "Save what you see now" with what to keep (Filters, Columns, Collapsed groups), Share and
+   Open by default. Who may do what is checked on the server; this only hides what would be refused (Viewers do not save). *@
+<div class="pv2-tbw right pvm" data-pvm>
+    <button type="button" class="pv2-chip @(ActiveViewId is not null ? "on" : "")" aria-haspopup="true" aria-expanded="@(open ? "true" : "false")" data-act="views-open" @onclick="Toggle">
+        <i data-lucide="bookmark"></i>@(Active is { } a ? $"Views: {a.Name}" : "Views")
+        @if (Views.Count > 0) { <span class="pv2-n">@Views.Count</span> }
+    </button>
+    @if (open)
+    {
+        <div class="pv2-tbback" @onclick="Close"></div>
+        <div class="pv2-tbpop pvm-pop" role="dialog" aria-label="Saved views">
+            @if (Views.Count == 0 && !CanSave)
+            {
+                <p class="pvm-empty">No saved views yet.</p>
+            }
+            @foreach (var (heading, list) in Sections())
+            {
+                <div class="pvm-h" data-section="@heading">@heading</div>
+                @foreach (var v in list)
+                {
+                    var view = v;
+                    var state = ProjectViewState.Parse(view.StateJson);
+                    var kind = state is null ? ProjectViewCatalog.Get("table") : ProjectViewSummary.ViewOf(state);
+                    <div class="pvm-row @(view.Id == ActiveViewId ? "on" : "")" data-view-id="@view.Id" @key="view.Id">
+                        @if (renamingId == view.Id)
+                        {
+                            <input class="pview-input pvm-rename" aria-label="View name" maxlength="40" @bind="draftName" @bind:event="oninput"
+                                   @onkeydown="e => OnRenameKey(e, view)" @onblur="() => renamingId = null" autofocus />
+                        }
+                        else
+                        {
+                            <button type="button" class="pvm-apply" aria-pressed="@(view.Id == ActiveViewId ? "true" : "false")" data-act="apply" @onclick="() => Apply(view)">
+                                <i data-lucide="@kind.Icon"></i>
+                                <span class="pvm-t"><b>@view.Name</b><small>@ProjectViewSummary.Summary(view, Context)</small></span>
+                            </button>
+                            @if (view.IsDefault) { <span class="pvm-def" data-badge="default">Default</span> }
+                            <button type="button" class="pvm-more" aria-label="Options for @view.Name" aria-haspopup="menu" aria-expanded="@(menuId == view.Id ? "true" : "false")"
+                                    data-act="more" @onclick="() => menuId = menuId == view.Id ? null : view.Id"><i data-lucide="ellipsis"></i></button>
+                        }
+                        @if (menuId == view.Id)
+                        {
+                            <div class="pvm-menu" role="menu">
+                                <button type="button" role="menuitem" data-act="default" @onclick="() => Default(view)"><i data-lucide="@(view.IsDefault ? "star-off" : "star")"></i>@(view.IsDefault ? "Remove as default" : "Open by default")</button>
+                                @if (view.IsMine && CanSave)
+                                {
+                                    <button type="button" role="menuitem" data-act="rename" @onclick="() => StartRename(view)"><i data-lucide="pencil"></i>Rename</button>
+                                    @if (CanShare)
+                                    {
+                                        <button type="button" role="menuitem" data-act="share" @onclick="() => Share(view)"><i data-lucide="@(view.IsShared ? "user" : "users")"></i>@(view.IsShared ? "Make private" : "Share with project")</button>
+                                    }
+                                }
+                                @if (view.IsMine && CanSave || view.IsShared && CanShare)
+                                {
+                                    <button type="button" role="menuitem" class="danger" data-act="delete" @onclick="() => Delete(view)"><i data-lucide="trash-2"></i>Delete</button>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+            @if (CanSave)
+            {
+                <div class="pvm-h">Save what you see now</div>
+                <div class="pvm-save">
+                    <input class="pv2-nm pv2f-in" aria-label="View name" placeholder="Name this view" maxlength="40" data-field="name" value="@name" @oninput="e => { name = e.Value?.ToString() ?? string.Empty; nameError = false; }" @onkeydown="OnNameKey" />
+                    @if (nameError) { <small class="pv2fm-err" role="alert">Give the view a name (up to 40 characters).</small> }
+                    <label class="pvm-chk"><input type="checkbox" data-part="filters" checked="@keepFilters" @onchange="e => keepFilters = e.Value is true" /><span>Filters<small>@(FilterHints.Count == 0 ? "none right now" : string.Join(", ", FilterHints))</small></span></label>
+                    @if (Surface == "table")
+                    {
+                        <label class="pvm-chk"><input type="checkbox" data-part="columns" checked="@keepColumns" @onchange="e => keepColumns = e.Value is true" /><span>Columns<small>order, width, hidden</small></span></label>
+                    }
+                    @if (Surface is "table" or "gantt" or "board")
+                    {
+                        <label class="pvm-chk"><input type="checkbox" data-part="folded" checked="@keepFolded" @onchange="e => keepFolded = e.Value is true" /><span>@(Surface == "board" ? "Done column" : Surface == "gantt" ? "Collapsed groups and zoom" : "Collapsed groups")<small>@(Surface == "board" ? "open or folded" : "which groups are folded")</small></span></label>
+                    }
+                    <div class="pvm-foot">
+                        @if (CanShare)
+                        {
+                            <label class="pvm-sw"><input type="checkbox" role="switch" data-part="share" checked="@shared" @onchange="e => shared = e.Value is true" /><i></i>Share with project</label>
+                        }
+                        <label class="pvm-sw sm"><input type="checkbox" data-part="default" checked="@makeDefault" @onchange="e => makeDefault = e.Value is true" />Open by default</label>
+                        <button type="button" class="pv2-btn pri" data-act="save" disabled="@busy" @onclick="SaveAsync">Save view</button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public List<ProjectSavedViewDto> Views { get; set; } = [];
+    [Parameter] public Guid? ActiveViewId { get; set; }
+    /// The key of the view being looked at (table, board, gantt…): decides which parts can be kept.
+    [Parameter] public string Surface { get; set; } = "table";
+    /// Members who can edit tasks save views; Viewers use them.
+    [Parameter] public bool CanSave { get; set; }
+    /// Project owner or manager: may share and delete shared views.
+    [Parameter] public bool CanShare { get; set; }
+    [Parameter] public ProjectViewSummary.Context Context { get; set; } = new([], [], [], [], null);
+    /// The filters that are on right now, in words (for the Filters tick box).
+    [Parameter] public IReadOnlyList<string> FilterHints { get; set; } = [];
+    [Parameter] public EventCallback<ProjectSavedViewDto> OnApply { get; set; }
+    [Parameter] public EventCallback<ProjectViewSaveArgs> OnSave { get; set; }
+    [Parameter] public EventCallback<(ProjectSavedViewDto View, string Name)> OnRename { get; set; }
+    [Parameter] public EventCallback<ProjectSavedViewDto> OnShare { get; set; }
+    [Parameter] public EventCallback<ProjectSavedViewDto> OnDelete { get; set; }
+    [Parameter] public EventCallback<(ProjectSavedViewDto View, bool On)> OnDefault { get; set; }
+
+    private bool open, busy, nameError, keepFilters = true, keepColumns = true, keepFolded = true, shared, makeDefault;
+    private string name = "", draftName = "";
+    private Guid? menuId, renamingId;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (open) { try { await JS.InvokeVoidAsync("ipop.icons"); } catch { } }
+    }
+
+    private ProjectSavedViewDto? Active => ActiveViewId is { } id ? Views.FirstOrDefault(v => v.Id == id) : null;
+
+    private IEnumerable<(string Heading, List<ProjectSavedViewDto> List)> Sections()
+    {
+        var mine = Views.Where(v => v.IsMine).ToList();
+        var theirs = Views.Where(v => !v.IsMine).ToList();
+        if (mine.Count > 0) yield return ("My views", mine);
+        if (theirs.Count > 0) yield return ("Shared with project", theirs);
+    }
+
+    private void Toggle() { open = !open; menuId = null; renamingId = null; }
+    private void Close() { open = false; menuId = null; renamingId = null; }
+
+    private async Task Apply(ProjectSavedViewDto v) { Close(); await OnApply.InvokeAsync(v); }
+    private async Task Default(ProjectSavedViewDto v) { menuId = null; await OnDefault.InvokeAsync((v, !v.IsDefault)); }
+    private async Task Share(ProjectSavedViewDto v) { menuId = null; await OnShare.InvokeAsync(v); }
+    private async Task Delete(ProjectSavedViewDto v) { menuId = null; await OnDelete.InvokeAsync(v); }
+    private void StartRename(ProjectSavedViewDto v) { menuId = null; renamingId = v.Id; draftName = v.Name; }
+
+    private async Task OnRenameKey(KeyboardEventArgs e, ProjectSavedViewDto v)
+    {
+        if (e.Key == "Escape") { renamingId = null; return; }
+        if (e.Key != "Enter" || string.IsNullOrWhiteSpace(draftName)) return;
+        var next = draftName.Trim();
+        renamingId = null;
+        if (next != v.Name) await OnRename.InvokeAsync((v, next));
+    }
+
+    private Task OnNameKey(KeyboardEventArgs e) => e.Key == "Enter" ? SaveAsync() : Task.CompletedTask;
+
+    private async Task SaveAsync()
+    {
+        if (busy) return;
+        var trimmed = name.Trim();
+        if (trimmed.Length is 0 or > 40) { nameError = true; return; }
+        busy = true;
+        try
+        {
+            await OnSave.InvokeAsync(new ProjectViewSaveArgs(trimmed, keepFilters, Surface == "table" && keepColumns, Surface is "table" or "gantt" or "board" && keepFolded, CanShare && shared, makeDefault));
+            name = ""; shared = false; makeDefault = false;
+            Close();
+        }
+        finally { busy = false; }
+    }
+}

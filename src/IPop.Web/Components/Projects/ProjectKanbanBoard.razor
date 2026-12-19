@@ -57,9 +57,14 @@
     // HTML drag feedback is handled by the existing JS follower. Starting/ending a drag
     // changes no card data and must not diff every lane.
     private bool suppressDragRender;
+    /// A saved view that was just applied (theme D2): Done opens or folds as the view says (the page wrote the preference first).
+    [Parameter] public ProjectViewUi? ViewUi { get; set; }
+    private int appliedViewUi;
+
     protected override void OnParametersSet()
     {
         suppressDragRender = false;
+        if (ViewUi is { } ui && ui.Version != appliedViewUi) { appliedViewUi = ui.Version; doneLoadedKey = null; }
         var key = (Kanban, StatusOptions);
         if (Equals(laneKey, key)) { ReadDonePrefEarly(); return; }
         lanes = AllKanbanTasks.GroupBy(t => ProjectStatusUi.Resolve(t, Opts)).ToDictionary(g => g.Key, g => g.ToList());

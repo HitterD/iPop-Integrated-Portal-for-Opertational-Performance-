@@ -40,3 +40,37 @@
   .rep-sheet.tpl-wide { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .pv2fm-type, .pv2fm-tile { transition-duration: .001ms !important; } }
+
+/* ── Saved views (theme D2): the Views button and its popover ─────────── */
+.pv2-tbpop.pvm-pop { width: 400px; max-height: min(620px, calc(100vh - 160px)); padding: 8px; }
+.pvm-empty { margin: 8px 10px; color: var(--ink-3); font-size: 12.5px; }
+.pvm-h { margin: 8px 8px 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.pvm-row { position: relative; display: flex; align-items: center; gap: 6px; padding: 2px; border-radius: 10px; transition: background .15s; }
+.pvm-row:hover { background: var(--surface-3, var(--fill)); }
+.pvm-row.on { background: var(--accent-soft); }
+.pvm-apply { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 8px; border: 0; background: none; border-radius: 8px; text-align: left; color: var(--ink); font: inherit; cursor: pointer; }
+.pvm-apply > i, .pvm-apply > svg { flex: none; width: 17px; min-width: 17px; height: 17px; color: var(--ink-3); }
+.pvm-t { min-width: 0; display: grid; gap: 1px; }
+.pvm-t b { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvm-t small { font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvm-def { flex: none; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--surface-3, var(--fill)); color: var(--ink-2); }
+.pvm-row.on .pvm-def { background: var(--surface); }
+.pvm-more { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--ink-3); padding: 0; cursor: pointer; }
+.pvm-more:hover { background: var(--surface); color: var(--ink); }
+.pvm-more .lucide, .pvm-more svg { width: 16px; height: 16px; }
+.pvm-menu { position: absolute; right: 4px; top: 38px; z-index: 5; min-width: 190px; padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--sh-pop); }
+.pvm-menu button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.pvm-menu button:hover { background: var(--surface-3, var(--fill)); }
+.pvm-menu button.danger { color: var(--danger, #c0392b); }
+.pvm-menu .lucide, .pvm-menu svg { width: 14px; height: 14px; }
+.pvm-rename { flex: 1; margin: 4px 6px; }
+.pvm-save { display: grid; gap: 8px; padding: 4px 8px 6px; }
+.pvm-save .pv2f-in { width: 100%; }
+.pvm-chk { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.pvm-chk input { margin-top: 2px; accent-color: var(--accent); }
+.pvm-chk small { display: block; font-size: 11.5px; color: var(--ink-3); }
+.pvm-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 2px; }
+.pvm-foot .pv2-btn { margin-left: auto; }
+.pvm-sw { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.pvm-sw input { accent-color: var(--accent); }
+@media (max-width: 760px) { .pv2-tbpop.pvm-pop { width: min(400px, calc(100vw - 24px)); } }

@@ -44,6 +44,7 @@ public interface IProjectService
     Task<SavedViewResultDto> CreateSavedViewAsync(Guid actorId, Guid projectId, SaveProjectViewRequest req, CancellationToken ct);
     Task<SavedViewResultDto> UpdateSavedViewAsync(Guid actorId, Guid viewId, SaveProjectViewRequest req, CancellationToken ct);
     Task<MemberResultDto> DeleteSavedViewAsync(Guid actorId, Guid viewId, CancellationToken ct);
+    Task<MemberResultDto> SetDefaultSavedViewAsync(Guid actorId, Guid projectId, Guid? viewId, CancellationToken ct);
     Task<Guid?> SavedViewProjectIdAsync(Guid viewId, CancellationToken ct);
     Task<ProjectCalendarDto?> GetProjectCalendarAsync(Guid projectId, Guid userId, DateTime from, DateTime to, Guid? groupId, CancellationToken ct);
 

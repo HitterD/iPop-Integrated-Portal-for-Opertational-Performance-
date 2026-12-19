@@ -226,8 +226,10 @@ public record BulkSkippedDto(Guid Id, string Reason);
 public record BulkTaskResultDto(bool Success, int Updated, IReadOnlyList<BulkSkippedDto> Skipped, Guid? BatchId, string? Error);
 
 public record ProjectSavedViewDto(Guid Id, Guid ProjectId, Guid OwnerId, string OwnerName, string Name,
-    bool IsShared, string StateJson, int SortOrder, bool IsMine);
-public record SaveProjectViewRequest(string Name, string StateJson, bool IsShared = false);
+    bool IsShared, string StateJson, int SortOrder, bool IsMine, bool IsDefault = false);
+/// MakeDefault: true = this becomes the caller's default view of the project, false = it stops being, null = unchanged.
+public record SaveProjectViewRequest(string Name, string StateJson, bool IsShared = false, bool? MakeDefault = null);
+public record SetDefaultViewRequest(Guid? ViewId);
 public record SavedViewResultDto(bool Success, ProjectSavedViewDto? View, string? Error);
 
 public record CalendarTaskDto(Guid Id, Guid? ParentTaskId, string Title, string Status, string? Priority,

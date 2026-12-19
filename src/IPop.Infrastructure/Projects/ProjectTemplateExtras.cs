@@ -22,6 +22,14 @@ internal static class ProjectTemplateExtras
     /// View-state keys that point at ids of the source project or at people: they never travel in a template.
     private static readonly string[] IdKeys = ["assigneeId", "groupId", "collapsed", "cols"];
 
+    /// A view in a template carries no id of the source project: no person, group or column, and no status option id
+    /// (a stage word such as "doing" is not an id and stays).
+    private static void StripIds(JsonObject state)
+    {
+        foreach (var k in IdKeys) state.Remove(k);
+        if (state["status"] is JsonValue v && v.TryGetValue<string>(out var status) && Guid.TryParse(status, out _)) state.Remove("status");
+    }
+
     public static async Task<string?> SnapshotFormAsync(IPopDbContext db, Guid projectId, CancellationToken ct)
     {
         var form = await db.ProjectForms.AsNoTracking().FirstOrDefaultAsync(f => f.ProjectId == projectId, ct);
@@ -57,7 +65,7 @@ internal static class ProjectTemplateExtras
         {
             if (ProjectService.SanitizeViewState(v.StateJson) is not { } clean || JsonNode.Parse(clean) is not JsonObject state) continue;
             string? groupName = state["groupId"]?.GetValue<string>() is { } g && groups.TryGetValue(g, out var gn) ? gn : null;
-            foreach (var k in IdKeys) state.Remove(k);
+            StripIds(state);
             list.Add(new TplView(v.Name, state.ToJsonString(), groupName));
         }
         if (list.Count == 0) return null;
@@ -70,8 +78,16 @@ internal static class ProjectTemplateExtras
     {
         if (string.IsNullOrWhiteSpace(tpl.FormJson) && string.IsNullOrWhiteSpace(tpl.ViewsJson)) return;
         var groups = await db.ProjectGroups.AsNoTracking().Where(g => g.ProjectId == projectId).OrderBy(g => g.SortOrder).ToListAsync(ct);
-        await CloneFormAsync(db, tpl.FormJson, projectId, groups, now, ct);
-        await CloneViewsAsync(db, tpl.ViewsJson, projectId, actorId, groups, now, ct);
+        // Best effort: the project is already saved, so a form or view that cannot be recreated must not fail the whole creation.
+        try
+        {
+            await CloneFormAsync(db, tpl.FormJson, projectId, groups, now, ct);
+            await CloneViewsAsync(db, tpl.ViewsJson, projectId, actorId, groups, now, ct);
+        }
+        catch (Exception e) when (e is DbUpdateException or InvalidOperationException or JsonException)
+        {
+            foreach (var entry in db.ChangeTracker.Entries().Where(x => x.State == EntityState.Added).ToList()) entry.State = EntityState.Detached;
+        }
     }
 
     private static Guid? GroupIdByName(IReadOnlyList<ProjectGroup> groups, string? name) =>
@@ -108,7 +124,7 @@ internal static class ProjectTemplateExtras
         {
             var name = v.Name?.Trim() ?? "";
             if (name.Length is 0 or > 40 || ParseObject(v.State) is not { } state) continue;
-            foreach (var k in IdKeys) state.Remove(k);
+            StripIds(state);
             if (GroupIdByName(groups, v.GroupName) is { } gid) state["groupId"] = gid.ToString();
             if (ProjectService.SanitizeViewState(state.ToJsonString()) is not { } clean) continue;
             db.ProjectSavedViews.Add(new ProjectSavedView
