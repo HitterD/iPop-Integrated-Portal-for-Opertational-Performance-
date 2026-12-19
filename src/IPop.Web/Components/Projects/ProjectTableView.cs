@@ -130,6 +130,7 @@ public partial class ProjectTableView
     {
         if (ReadOnly) { CloseAllPopovers(); CancelLongPress(); suppressNextClick = false; dragTaskId = null; addingGroup = false; editingGroupId = null; }
         TrackFreshRows();
+        ApplyViewUi();
         await LoadPrefsAsync();
     }
 

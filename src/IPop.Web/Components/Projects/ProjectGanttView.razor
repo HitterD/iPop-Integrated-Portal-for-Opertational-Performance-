@@ -429,6 +429,7 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        await ApplyViewUiAsync();
         var sig = $"{SearchQuery}|{MyTasksOnly}|{OverdueOnly}|{PriorityFilter}|{CurrentUserId}";
         var filterChanged = sig != filterSig;
         filterSig = sig;

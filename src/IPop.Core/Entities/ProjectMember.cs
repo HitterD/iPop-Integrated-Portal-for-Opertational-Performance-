@@ -13,6 +13,9 @@ public class ProjectMember
 
     public DateTime JoinedAt { get; set; }
 
+    /// The saved view that opens by itself when this member opens the project (theme D2); null = none. Not a foreign key: a view that is gone or no longer visible is simply ignored.
+    public Guid? DefaultViewId { get; set; }
+
     public Project Project { get; set; } = default!;
     public User User { get; set; } = default!;
 }

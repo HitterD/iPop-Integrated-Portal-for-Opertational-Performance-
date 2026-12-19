@@ -8,12 +8,11 @@ using static IPop.Application.UtcDates;
 namespace IPop.Infrastructure.Projects;
 
 /// Phase 2 of the work-management spec: dependencies (table-backed), recurring completion,
-/// soft delete with undo, bulk actions, saved views and the calendar feed.
+/// soft delete with undo, bulk actions and the calendar feed (saved views: ProjectService.SavedViews.cs).
 public sealed partial class ProjectService
 {
     private const int MaxDependencies = 20;
     private const int MaxBulkTasks = 200;
-    private const int MaxSavedViewsPerUser = 20;
     private const int MaxCalendarDays = 62;
     private const int MaxCalendarTasks = 500;
     private static readonly TimeSpan RestoreWindow = TimeSpan.FromHours(24);
@@ -528,117 +527,6 @@ public sealed partial class ProjectService
         await transaction.CommitAsync(ct);
         await RecalculateProgressAsync(projectId, ct);
         return new(true, updated, skipped, batchId, null);
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // Saved views
-    // ──────────────────────────────────────────────────────────────────────────
-
-    public async Task<IReadOnlyList<ProjectSavedViewDto>?> GetSavedViewsAsync(Guid projectId, Guid userId, CancellationToken ct)
-    {
-        if (!await CanViewAsync(projectId, userId, ct)) return null;
-        return await db.ProjectSavedViews.AsNoTracking()
-            .Where(v => v.ProjectId == projectId && (v.OwnerId == userId || v.IsShared))
-            .OrderBy(v => v.OwnerId == userId ? 0 : 1).ThenBy(v => v.SortOrder).ThenBy(v => v.CreatedAt)
-            .Select(v => new ProjectSavedViewDto(v.Id, v.ProjectId, v.OwnerId, v.Owner.Name, v.Name, v.IsShared,
-                v.StateJson, v.SortOrder, v.OwnerId == userId))
-            .ToListAsync(ct);
-    }
-
-    public async Task<SavedViewResultDto> CreateSavedViewAsync(Guid actorId, Guid projectId, SaveProjectViewRequest req, CancellationToken ct)
-    {
-        if (!await CanMutateTasksAsync(actorId, projectId, ct)) return new(false, null, "forbidden");
-        var name = req.Name?.Trim();
-        if (string.IsNullOrEmpty(name) || name.Length > 40) return new(false, null, "invalid_name");
-        if (SanitizeViewState(req.StateJson) is not { } state) return new(false, null, "invalid_state");
-        if (req.IsShared && !await CanManageGroupsAsync(actorId, projectId, ct)) return new(false, null, "forbidden");
-        var mine = await db.ProjectSavedViews.Where(v => v.ProjectId == projectId && v.OwnerId == actorId).CountAsync(ct);
-        if (mine >= MaxSavedViewsPerUser) return new(false, null, "too_many_views");
-        var maxSort = await db.ProjectSavedViews.Where(v => v.ProjectId == projectId && v.OwnerId == actorId)
-            .Select(v => (int?)v.SortOrder).MaxAsync(ct) ?? 0;
-        var view = new ProjectSavedView
-        {
-            Id = Guid.NewGuid(), ProjectId = projectId, OwnerId = actorId, Name = name, IsShared = req.IsShared,
-            StateJson = state, SortOrder = maxSort + 100, CreatedAt = DateTime.UtcNow
-        };
-        db.ProjectSavedViews.Add(view);
-        await db.SaveChangesAsync(ct);
-        return new(true, await MapSavedViewAsync(view.Id, actorId, ct), null);
-    }
-
-    public async Task<SavedViewResultDto> UpdateSavedViewAsync(Guid actorId, Guid viewId, SaveProjectViewRequest req, CancellationToken ct)
-    {
-        var view = await db.ProjectSavedViews.FirstOrDefaultAsync(v => v.Id == viewId, ct);
-        if (view is null) return new(false, null, "view_not_found");
-        if (!await CanMutateTasksAsync(actorId, view.ProjectId, ct)) return new(false, null, "forbidden");
-        if (view.OwnerId != actorId) return new(false, null, "forbidden");
-        var name = req.Name?.Trim();
-        if (string.IsNullOrEmpty(name) || name.Length > 40) return new(false, null, "invalid_name");
-        if (SanitizeViewState(req.StateJson) is not { } state) return new(false, null, "invalid_state");
-        if (req.IsShared != view.IsShared && !await CanManageGroupsAsync(actorId, view.ProjectId, ct))
-            return new(false, null, "forbidden");
-        view.Name = name;
-        view.StateJson = state;
-        view.IsShared = req.IsShared;
-        await db.SaveChangesAsync(ct);
-        return new(true, await MapSavedViewAsync(view.Id, actorId, ct), null);
-    }
-
-    public async Task<MemberResultDto> DeleteSavedViewAsync(Guid actorId, Guid viewId, CancellationToken ct)
-    {
-        var view = await db.ProjectSavedViews.FirstOrDefaultAsync(v => v.Id == viewId, ct);
-        if (view is null) return new(false, "view_not_found");
-        if (!await CanMutateTasksAsync(actorId, view.ProjectId, ct)) return new(false, "forbidden");
-        if (view.OwnerId != actorId && !(view.IsShared && await CanManageGroupsAsync(actorId, view.ProjectId, ct)))
-            return new(false, "forbidden");
-        db.ProjectSavedViews.Remove(view);
-        await db.SaveChangesAsync(ct);
-        return new(true, null);
-    }
-
-    public async Task<Guid?> SavedViewProjectIdAsync(Guid viewId, CancellationToken ct) =>
-        await db.ProjectSavedViews.Where(v => v.Id == viewId).Select(v => (Guid?)v.ProjectId).FirstOrDefaultAsync(ct);
-
-    private Task<ProjectSavedViewDto> MapSavedViewAsync(Guid viewId, Guid userId, CancellationToken ct) =>
-        db.ProjectSavedViews.AsNoTracking().Where(v => v.Id == viewId)
-            .Select(v => new ProjectSavedViewDto(v.Id, v.ProjectId, v.OwnerId, v.Owner.Name, v.Name, v.IsShared,
-                v.StateJson, v.SortOrder, v.OwnerId == userId))
-            .FirstAsync(ct);
-
-    /// Keeps only the filter keys the Projects page understands, with sane types and lengths.
-    /// Returns null when the input is not a JSON object.
-    public static string? SanitizeViewState(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json) || json.Length > 2000) return null;
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(json); }
-        catch (JsonException) { return null; }
-        using (doc)
-        {
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-            var clean = new Dictionary<string, object?>();
-            foreach (var p in doc.RootElement.EnumerateObject())
-            {
-                switch (p.Name)
-                {
-                    case "tab" or "priority" when p.Value.ValueKind == JsonValueKind.String:
-                        var s = p.Value.GetString()!.Trim();
-                        if (s.Length is > 0 and <= 20 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) clean[p.Name] = s;
-                        break;
-                    case "search" when p.Value.ValueKind == JsonValueKind.String:
-                        var q = p.Value.GetString()!.Trim();
-                        if (q.Length > 0) clean[p.Name] = q.Length > 100 ? q[..100] : q;
-                        break;
-                    case "myTasks" or "overdue" when p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
-                        clean[p.Name] = p.Value.GetBoolean();
-                        break;
-                    case "groupId" or "assigneeId" when p.Value.ValueKind == JsonValueKind.String && Guid.TryParse(p.Value.GetString(), out var g):
-                        clean[p.Name] = g.ToString();
-                        break;
-                }
-            }
-            return JsonSerializer.Serialize(clean);
-        }
     }
 
     // ──────────────────────────────────────────────────────────────────────────
