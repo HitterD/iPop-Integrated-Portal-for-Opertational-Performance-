@@ -37,6 +37,14 @@ public static class ClientAddress
         return peer.ToString();
     }
 
+    /// One of Notifier:TrustedProxies (default NPM + this host); for SsoAuditAddress, which walks the same chain.
+    public static bool IsTrustedProxy(IPAddress ip, IConfiguration cfg)
+    {
+        var proxies = cfg.GetSection("Notifier:TrustedProxies").Get<string[]>() is { Length: > 0 } p ? p : DefaultProxies;
+        var n = Normalize(ip);
+        return proxies.Any(x => IsProxy(x, n));
+    }
+
     private static IPAddress Normalize(IPAddress ip) => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 
     private static bool IsProxy(string entry, IPAddress peer) =>
