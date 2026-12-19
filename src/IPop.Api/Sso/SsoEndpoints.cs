@@ -99,10 +99,13 @@ public static class SsoEndpoints
                 var (ok, err, _) = await auth.PasswordGrantAsync(new LoginRequest(request.Username ?? "", request.Password ?? "", null),
                     request.ClientId ?? "unknown", SsoAuditAddress.Of(http, http.RequestServices.GetRequiredService<IConfiguration>()),
                     http.RequestAborted);
-                // One generic message for the app: no attempt counts or lock timing leave iPop (lockout still applies).
+                // invalid_grant either way; no attempt counts or account lock timing leave iPop. The app block is
+                // named as such (iDesk shows it instead of "wrong password", smoke 333) and is answered for unknown
+                // employee IDs too, so it does not tell which IDs exist.
                 if (ok is null) return Forbid(Errors.InvalidGrant, err?.Code switch
                 {
-                    "locked" => "Too many attempts. Try again later or use Sign in with iPop.",
+                    "app_locked" => err.Message,
+                    "locked" => "This account is locked. Try again later, or use Sign in with iPop.",
                     "deactivated" => "This account can't sign in.",
                     _ => "Wrong employee ID or password.",
                 });
