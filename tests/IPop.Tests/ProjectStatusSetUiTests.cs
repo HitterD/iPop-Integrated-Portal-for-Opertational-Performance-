@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Bunit;
+using Bunit.Rendering;
 using IPop.Application.Projects;
 using IPop.Web.Components.Phone.Projects;
 using IPop.Web.Components.Projects;
@@ -76,7 +77,23 @@ public class ProjectStatusSetUiTests
     private static void ChooseSet(IRenderedComponent<ProjectStatusesModal> cut, string name)
     {
         cut.Find(".pa-set .app-select-trigger").Click();
-        cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDown();
+        // AppSelect opens in two renders: one on the click, and one when its click handler ends after a 30 ms wait that
+        // anchors the list. That second render gives the options new event handler ids, so an option looked up just
+        // before it can carry a stale id (CI on Dec 19 failed twice on this). bUnit refuses a stale id before any
+        // handler runs, so nothing is picked twice: look the option up again and pick it then.
+        var deadline = DateTime.UtcNow + BunitContext.DefaultWaitTimeout;
+        while (true)
+        {
+            try
+            {
+                cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDown();
+                return;
+            }
+            catch (UnknownEventHandlerIdException) when (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     // ---------- Statuses modal: Status set row ----------
