@@ -1,5 +1,6 @@
 package id.co.santos.ipop.checks
 
+import id.co.santos.ipop.CallMedia
 import id.co.santos.ipop.CallRing
 import java.io.File
 import java.net.URLClassLoader
@@ -50,6 +51,36 @@ fun main(args: Array<String>) {
         eq(real("STREAM_VOICE_CALL"), CallRing.STREAM_VOICE_CALL)
         eq(real("STREAM_RING"), CallRing.STREAM_RING)
         eq(real("USE_DEFAULT_STREAM_TYPE"), CallRing.USE_DEFAULT_STREAM_TYPE)
+    }
+    t("video call service: microphone always, camera only while the camera is on and granted") {
+        val mic = CallMedia.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val cam = CallMedia.FOREGROUND_SERVICE_TYPE_CAMERA
+        eq(mic, CallMedia.fgsType(34, cameraOn = false, cameraGranted = true))   // voice call: never declares camera
+        eq(mic or cam, CallMedia.fgsType(34, cameraOn = true, cameraGranted = true))
+        eq(mic, CallMedia.fgsType(34, cameraOn = true, cameraGranted = false))   // Android 14 would refuse camera
+        eq(mic or cam, CallMedia.fgsType(30, cameraOn = true, cameraGranted = true))
+        eq(0, CallMedia.fgsType(29, cameraOn = true, cameraGranted = true))      // no such types before Android 11
+    }
+    t("failed camera on/off restart of a running service: keeps it, no second notification") {
+        val running = CallMedia.onStartFailed(serviceRunning = true)
+        eq(false, running.stopService)              // stopSelf would end the healthy mic service (background mic muted)
+        eq(false, running.postPlainNotification)    // the service's own (untagged) notification stays the only one
+        val first = CallMedia.onStartFailed(serviceRunning = false)
+        eq(true, first.postPlainNotification)       // first start (e.g. mic not granted): plain "on a call" notification
+        eq(true, first.stopService)
+    }
+    t("metered: not-metered (or temporarily) wins; without capabilities the system's answer") {
+        eq(false, CallMedia.metered(hasCaps = true, notMetered = true, temporarilyNotMetered = false, fallback = true))
+        eq(false, CallMedia.metered(hasCaps = true, notMetered = false, temporarilyNotMetered = true, fallback = true))
+        eq(true, CallMedia.metered(hasCaps = true, notMetered = false, temporarilyNotMetered = false, fallback = false))
+        eq(true, CallMedia.metered(hasCaps = false, notMetered = true, temporarilyNotMetered = true, fallback = true))
+        eq(false, CallMedia.metered(hasCaps = false, notMetered = false, temporarilyNotMetered = false, fallback = false))
+    }
+    t("CallMedia constants equal android.content.pm.ServiceInfo in the SDK's android.jar") {
+        val jar = File(args.firstOrNull() ?: throw AssertionError("android.jar path missing"))
+        val cls = URLClassLoader(arrayOf(jar.toURI().toURL()), null).loadClass("android.content.pm.ServiceInfo")
+        eq(cls.getField("FOREGROUND_SERVICE_TYPE_CAMERA").getInt(null), CallMedia.FOREGROUND_SERVICE_TYPE_CAMERA)
+        eq(cls.getField("FOREGROUND_SERVICE_TYPE_MICROPHONE").getInt(null), CallMedia.FOREGROUND_SERVICE_TYPE_MICROPHONE)
     }
     println("\n$passed passed, ${failures.size} failed")
     if (failures.isNotEmpty()) exitProcess(1)

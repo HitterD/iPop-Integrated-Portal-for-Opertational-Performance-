@@ -55,6 +55,12 @@
     return !(race && winsTies);
   }
 
+  /// The iPop Android app 2.2.0+ (iPopAndroid.supportsVideo): 1:1 video is on there without the localStorage switch.
+  /// An older app has no such method and keeps video off (its ongoing-call service cannot hold the camera).
+  function nativeVideo(bridge) {
+    try { return !!bridge && typeof bridge.supportsVideo === 'function' && bridge.supportsVideo() === true; } catch { return false; }
+  }
+
   /// Flip: the next camera in the list (wraps), or null when there is nothing to flip to.
   function nextCameraId(cameras, currentId) {
     if (!Array.isArray(cameras) || cameras.length < 2) return null;
@@ -62,11 +68,14 @@
     return cameras[(i + 1) % cameras.length].deviceId;
   }
 
-  function cameraError(err) {
+  /// native: the iPop Android app, where the camera is an app permission (Android Settings), not a site setting.
+  function cameraError(err, native) {
     switch (err && err.name) {
       case 'NotAllowedError':
       case 'SecurityError':
-        return { code: 'denied', message: 'Camera permission was denied. Allow the camera for this site, then try again.' };
+        return { code: 'denied', message: native
+          ? 'iPop is not allowed to use the camera. Open Android Settings > Apps > iPop > Permissions > Camera, allow it, then try again.'
+          : 'Camera permission was denied. Allow the camera for this site, then try again.' };
       case 'NotFoundError':
       case 'OverconstrainedError':
         return { code: 'no-device', message: 'No camera found on this device.' };
@@ -78,14 +87,25 @@
   }
 
   if (typeof module !== 'undefined' && typeof window === 'undefined') {
-    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, nextCameraId, cameraError, shareYields };
+    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, nextCameraId, cameraError, shareYields, nativeVideo };
     return;
   }
 
   const FLAG = 'ipop.call.video';
   /// Video for 1:1 calls is on in this browser (QA override; the default flips to on in a later release).
   function enabled() {
+    if (nativeVideo(window.iPopAndroid)) return true;   // the Android app 2.2.0+: video on for its pilot users
     try { return window.localStorage.getItem(FLAG) === '1'; } catch { return false; }
+  }
+
+  /// The Android app keeps the camera through a camera-type call service only while the camera is on.
+  let nativeCam = false;
+  function tellNative() {
+    const on = !!camera;
+    if (on === nativeCam) return;
+    nativeCam = on;
+    const b = window.iPopAndroid;
+    try { if (b) { if (on && typeof b.cameraStarted === 'function') b.cameraStarted(); else if (!on && typeof b.cameraStopped === 'function') b.cameraStopped(); } } catch { }
   }
 
   // ---------- state ----------
@@ -174,7 +194,7 @@
   }
 
   function changed() {
-    report(); paint();
+    report(); paint(); tellNative();
     if (canVideo && !!quality().videoPaused !== toldPaused) tell();   // Video paused started / ended: tell the other side
     const q = window.ipopCallQuality;
     if (q && q.apply) q.apply();   // camera on/off, a share starting or ending: the face profile follows
@@ -304,7 +324,7 @@
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return { ok: false, code: 'unsupported', message: 'This browser can\'t use the camera.' };
     let track;
     try { track = await openCamera(cameraConstraints(null)); }
-    catch (e) { return { ok: false, ...cameraError(e) }; }
+    catch (e) { return { ok: false, ...cameraError(e, !!window.iPopAndroid) }; }
     if (mine !== generation || !canVideo) {   // turned off, flipped or hung up while the prompt was open
       track.stop();
       return { ok: false, code: 'ended', message: null };

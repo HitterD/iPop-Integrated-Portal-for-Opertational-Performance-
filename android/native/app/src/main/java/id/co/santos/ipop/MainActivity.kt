@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     private var cameraUri: Uri? = null
     private var pendingMedia: PermissionRequest? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastMetered: Boolean? = null
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -154,6 +155,9 @@ class MainActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 currentUrl = url
                 mainFrameFailed = false
+                // A new page load: the old page's camera is gone with it (it never sends cameraStopped), so a stale
+                // camera flag must not give the next voice call a camera-type service.
+                OngoingCallService.setCamera(this@MainActivity, false)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -394,6 +398,13 @@ class MainActivity : Activity() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 main.post { if (mainFrameFailed || offline?.visibility == View.VISIBLE) retry() }
+            }
+            // Wi-Fi <-> mobile data: the page's video quality (webrtc-quality.js) asks isMetered() again. Only on a change.
+            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
+                val now = Net.isMetered(this@MainActivity)
+                if (now == lastMetered) return
+                lastMetered = now
+                main.post { if (Ipop.isIpop(currentUrl)) web.evaluateJavascript("window.ipopCallQuality&&window.ipopCallQuality.recheck&&window.ipopCallQuality.recheck()", null) }
             }
         }
         try { cm.registerDefaultNetworkCallback(cb); netCallback = cb } catch (_: Exception) { }
