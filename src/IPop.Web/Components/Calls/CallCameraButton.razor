@@ -28,7 +28,9 @@
 
     private void OnState() => _ = InvokeAsync(StateHasChanged);
 
-    private void OnToast(string message) => _ = InvokeAsync(() => Toasts.ShowDetailed(null, message, ToastKind.Info, "video"));
+    // Title only ("Rina turned on the camera") or title + detail ("Rina started sharing" / "Your screen share stopped…").
+    private void OnToast(string title, string? detail, string icon) =>
+        _ = InvokeAsync(() => Toasts.ShowDetailed(detail is null ? null : title, detail ?? title, ToastKind.Info, icon));
 
     private async Task ToggleAsync()
     {

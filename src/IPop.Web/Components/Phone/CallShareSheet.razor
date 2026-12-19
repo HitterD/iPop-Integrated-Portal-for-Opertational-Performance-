@@ -1,0 +1,34 @@
+@* Why this phone cannot share its screen (mockup call-video-share 06 B / 07): a phone browser has no screen capture; the
+   Android app's WebView neither (share from a computer). Lives in Components/Phone with the other kit sheets
+   (tests/phone-kit-scope.test.cjs). Opened by the call's Share control (CallShareButton). *@
+@if (Open)
+{
+    <BottomSheet Open="true" OpenChanged="Changed" Title="Share screen" Class="callx-audio-sheet vx-share-sheet">
+        <Trailing><button type="button" class="ph-txtb b" @onclick="Close">OK</button></Trailing>
+        <ChildContent>
+            <div class="vx-na-card">
+                <span class="ic"><i data-lucide="monitor-off"></i></span>
+                @if (Native)
+                {
+                    <b>Share your screen from a computer</b>
+                    <p>The iPop app can't share this phone's screen yet. Join the call from iPop on a computer to share. You can still see a screen someone shares with you here.</p>
+                }
+                else
+                {
+                    <b>This device can't share its screen</b>
+                    <p>Phone browsers don't allow screen sharing. Use a computer: any current browser works. You can still see a screen someone shares with you.</p>
+                }
+            </div>
+        </ChildContent>
+    </BottomSheet>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    /// The Android app (else a phone browser).
+    [Parameter] public bool Native { get; set; }
+
+    private Task Close() => OpenChanged.InvokeAsync(false);
+    private Task Changed(bool open) => open ? Task.CompletedTask : Close();
+}

@@ -78,7 +78,7 @@ public class CallVideoUiTests
         var cam = cut.Find(".vx-cam");
         Assert.True(cam.HasAttribute("disabled"));
         Assert.Equal("Camera off", cam.GetAttribute("aria-label"));
-        Assert.Equal(["Mute", "Camera", "Audio", "End"], cut.FindAll(".callx-controls > button").Select(b => b.TextContent.Trim()).Where(l => l != "Add person"));
+        Assert.Equal(["Mute", "Camera", "Share", "Audio", "End"], cut.FindAll(".callx-controls > button").Select(b => b.TextContent.Trim()).Where(l => l != "Add person"));
 
         calls.OnConnectionStateChanged("connected");   // connected, but the other side's iPop has no video
         cut.WaitForAssertion(() => Assert.Equal("Camera unavailable: this person needs to update iPop", cut.Find(".vx-cam").GetAttribute("aria-label")));
@@ -207,8 +207,8 @@ public class CallVideoUiTests
 
     // ---------- helpers ----------
 
-    private static void VideoOn(CallState calls) =>
-        typeof(CallState).GetProperty(nameof(CallState.Support))!.SetValue(calls, new CallSupport(true, true, true, true, Video: true));
+    internal static void VideoOn(CallState calls, string share = "yes") =>
+        typeof(CallState).GetProperty(nameof(CallState.Support))!.SetValue(calls, new CallSupport(true, true, true, true, Video: true, Share: share));
 
     private static ChatRoomDto Dm() => new(Guid.NewGuid(), "dm", null, null, 2, 1,
         [new MemberDto(Guid.NewGuid(), "1", "Me", "member", "on"), new MemberDto(Guid.NewGuid(), "2", "Jane Kurniawan", "member", "on")], "member", []);
@@ -216,7 +216,7 @@ public class CallVideoUiTests
     private static Employee Person() => new Employee("Jane Kurniawan", "", "", "", "Office", "ICT", "ict", "Sepanjang", "sja", "",
         "jane@example.invalid", "on", "#123528") with { UserId = Guid.NewGuid() };
 
-    private static IRenderedComponent<GlobalCallOverlay> Rendered(BunitContext ctx, CallState calls)
+    internal static IRenderedComponent<GlobalCallOverlay> Rendered(BunitContext ctx, CallState calls)
     {
         var cut = ctx.Render<GlobalCallOverlay>();
         calls.OnDevicesChanged();
@@ -224,7 +224,7 @@ public class CallVideoUiTests
         return cut;
     }
 
-    private static CallRoomDto ActiveCall() => new(
+    internal static CallRoomDto ActiveCall() => new(
         Guid.NewGuid(), CallKind.User, CallStatus.Active, null, Guid.NewGuid(),
         DateTime.UtcNow, DateTime.UtcNow, null, null,
         [
@@ -232,15 +232,15 @@ public class CallVideoUiTests
             new CallParticipantDto(Guid.NewGuid(), "200", "Budi Santoso", CallParticipantStatus.Accepted, false, false, null),
         ]);
 
-    private static void SetCurrent(CallState calls, CallRoomDto room) =>
+    internal static void SetCurrent(CallState calls, CallRoomDto room) =>
         typeof(CallState).GetProperty(nameof(CallState.Current))!.SetValue(calls, room);
 
-    private static BunitContext Context(bool phone, out CallState calls)
+    internal static BunitContext Context(bool phone, out CallState calls, HttpMessageHandler? handler = null)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.JSInterop.Setup<AudioPanel>("ipopCallDevices.describe").SetResult(Panel);
-        var http = new HttpClient(new NotFound()) { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(handler ?? new NotFound()) { BaseAddress = new Uri("http://localhost/") };
         var js = ctx.JSInterop.JSRuntime;
         var auth = new AuthState(http, js);
         calls = new CallState(auth, http, js);

@@ -1,0 +1,29 @@
+@implements IDisposable
+@inject CallState CallSvc
+
+@* "You are sharing your screen" (mockup call-video-share 06 A2/A3): always on the call window while I share, with Stop.
+   The browser's own "Stop sharing" bar and the Stop share control end it too. *@
+@if (CallSvc.Sharing)
+{
+    var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
+    <div class="vx-banner@(Phone ? " ph" : "")" role="status">
+        <span class="ic" aria-hidden="true"><i data-lucide="monitor-up"></i></span>
+        <div class="t"><b>You are sharing your screen</b><small>@first can see everything on it.</small></div>
+        <button type="button" class="vx-stop" @onclick="StopAsync" aria-label="Stop sharing your screen"><i data-lucide="square"></i>Stop</button>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public string PeerName { get; set; } = "";
+
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task StopAsync()
+    {
+        if (CallSvc.Sharing) await CallSvc.ToggleShareAsync();
+    }
+
+    public void Dispose() => CallSvc.StateChanged -= OnState;
+}

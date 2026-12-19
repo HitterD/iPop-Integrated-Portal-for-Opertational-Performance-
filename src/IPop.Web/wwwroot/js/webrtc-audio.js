@@ -84,7 +84,8 @@
             mediaDevices: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
             webRtc: typeof RTCPeerConnection !== 'undefined',
             outputSelect: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype,
-            video: video().enabled ? !!video().enabled() : false   // 1:1 video switched on in this browser (webrtc-video.js flag)
+            video: video().enabled ? !!video().enabled() : false,   // 1:1 video switched on in this browser (webrtc-video.js flag)
+            share: window.ipopCallShare ? window.ipopCallShare.support() : 'no'   // 'yes' | 'native' (Android app) | 'no'
         };
     }
 

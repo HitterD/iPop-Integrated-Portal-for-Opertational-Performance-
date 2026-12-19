@@ -47,6 +47,11 @@
     } catch { return { cam: false, screen: false }; }
   }
 
+  /// One screen at a time: the other side just started sharing while I share -> mine stops (the last one to start wins).
+  function shareYields(peerWasSharing, peerSharesNow, iShare) {
+    return !!iShare && !!peerSharesNow && !peerWasSharing;
+  }
+
   /// Flip: the next camera in the list (wraps), or null when there is nothing to flip to.
   function nextCameraId(cameras, currentId) {
     if (!Array.isArray(cameras) || cameras.length < 2) return null;
@@ -70,7 +75,7 @@
   }
 
   if (typeof module !== 'undefined' && typeof window === 'undefined') {
-    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, nextCameraId, cameraError };
+    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, nextCameraId, cameraError, shareYields };
     return;
   }
 
@@ -92,6 +97,8 @@
   let facing = 'user';
   let chosen = null;           // camera picked in Meeting settings (device id), used whenever the camera opens
   let cameraCount = 0;         // cameras on this device, known once the camera permission was given
+  let screen = null;           // local screen-share track (webrtc-share.js opens it; it rides the second video slot)
+  let shareEpoch = 0;          // bumped when a share must not start any more (call over, Add person, the other side shares)
   // Bumped by every camera request and by the end of the call: a camera prompt that resolves after the call
   // ended, or after a newer on/off, is stopped instead of being left on.
   let generation = 0;
@@ -103,13 +110,13 @@
 
   function report() {
     notify('OnVideoState', {
-      enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false,
+      enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen,
       peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount,
     });
   }
 
   function tell() {
-    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: false }));
+    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: !!screen }));
   }
 
   // ---------- painting: any <video data-call-video="local-camera|remote-camera"> shows its stream ----------
@@ -120,6 +127,7 @@
     return {
       'local-camera': camera ? new MediaStream([camera]) : null,
       'remote-camera': canVideo && peer.cam && slots.camera ? remote.get(slots.camera) || null : null,
+      'remote-screen': canVideo && peer.screen && slots.screen ? remote.get(slots.screen) || null : null,
     };
   }
   function paint() {
@@ -153,6 +161,14 @@
 
   async function attachLocal() {
     if (slots.camera) { try { await slots.camera.sender.replaceTrack(camera); } catch (e) { console.warn('[IPop Video] camera attach failed', e); } }
+    await attachScreen();
+  }
+
+  async function attachScreen() {
+    if (!slots.screen) return;
+    try { await slots.screen.sender.replaceTrack(screen); } catch (e) { console.warn('[IPop Video] screen attach failed', e); }
+    const share = window.ipopCallShare;
+    if (screen && share && share.tune) await share.tune(slots.screen.sender);   // text stays sharp: resolution over frame rate
   }
 
   // ---------- hooks called by webrtc-audio.js ----------
@@ -166,7 +182,7 @@
     if (flagOn && isCaller && pc.addTransceiver) {
       slots.camera = pc.addTransceiver('video', { direction: 'sendrecv' });
       slots.screen = pc.addTransceiver('video', { direction: 'sendrecv' });
-      if (camera) attachLocal();
+      if (camera || screen) attachLocal();
     }
     changed();
   }
@@ -177,7 +193,7 @@
     if (connection !== pc || !flagOn) return;   // off: the offered video stays recvonly, so the caller sees no video either
     slots = pickSlots(pc.getTransceivers(), videoMids(pc.remoteDescription && pc.remoteDescription.sdp));
     for (const t of [slots.camera, slots.screen]) if (t && t.direction !== 'sendrecv') t.direction = 'sendrecv';
-    if (camera) await attachLocal();
+    if (camera || screen) await attachLocal();
   }
 
   /// Offer/answer finished (either side): can the peer do video? Tell it our state once per connection.
@@ -208,12 +224,19 @@
     if (!keep) {
       generation++;
       stopCamera();
+      stopScreen();
       callId = null;
     }
     changed();
   }
 
   // ---------- API for .NET ----------
+
+  function stopScreen() {
+    shareEpoch++;
+    if (screen) { try { screen.stop(); } catch { } }
+    screen = null;
+  }
 
   function stopCamera() {
     if (camera) { try { camera.stop(); } catch { } }
@@ -325,24 +348,48 @@
   function peerMedia(id, payload) {
     if (!callId || id !== callId) return;
     const m = parseMedia(payload);
+    const replaced = shareYields(peer.screen, m.screen, !!screen);
     peer.cam = m.cam; peer.screen = m.screen;
+    if (replaced) {   // one screen at a time: the one who started last is shown, my share stops
+      stopScreen();
+      if (slots.screen) slots.screen.sender.replaceTrack(null).catch(() => { });
+      tell();
+      notify('OnShareReplaced');
+    }
     changed();
   }
 
   /// Add person: the call moves to LiveKit audio. Video stops for good on this call.
   function stopAll() {
-    const was = !!camera;
+    const was = !!camera || !!screen;
     generation++;
     stopCamera();
+    stopScreen();
     changed();
     return was;
   }
 
   function state() {
-    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: false, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount };
+    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount };
+  }
+
+  // ---------- for webrtc-share.js ----------
+  /// Put a screen track on the second video slot (no renegotiation) and tell the other side.
+  async function setScreen(track) {
+    if (screen && screen !== track) { try { screen.stop(); } catch { } }
+    screen = track;
+    await attachScreen();
+    tell(); changed();
+  }
+  /// The share ended (Stop, the browser's own "Stop sharing" bar): only the given track, if one is passed.
+  async function clearScreen(track) {
+    if (track && screen !== track) return;
+    stopScreen();
+    if (slots.screen) { try { await slots.screen.sender.replaceTrack(null); } catch { } }
+    tell(); changed();
   }
 
   const localTrack = () => camera;
   const chosenCamera = () => chosen;
-  window.ipopCallVideo = { enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
+  window.ipopCallVideo = { setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
 })();

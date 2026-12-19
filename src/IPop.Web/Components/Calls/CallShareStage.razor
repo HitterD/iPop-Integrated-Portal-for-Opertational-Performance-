@@ -1,0 +1,92 @@
+@implements IAsyncDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* The other person's shared screen (mockup call-video-share 08): it fills the area, faces become small thumbnails in the
+   corner (theirs: video or avatar; mine when my camera is on). Desktop: "X is sharing" chip + timer and a full-screen
+   button (Esc leaves). Phone: the screen fits the width; pinch to zoom, drag to move, double-tap to fit, with a mini-map
+   while zoomed (js/webrtc-share.js). Every <video> here is muted: the call's sound stays on #ipop-remote-audio. *@
+@{
+    var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
+}
+@if (Phone)
+{
+    <div class="vx-layer vx-share-layer" @ref="root">
+        <div class="vx-bg is-share">
+            <div class="vx-pan" data-share-pan>
+                <video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted aria-label="@($"{PeerName}'s screen")"></video>
+            </div>
+        </div>
+        @Thumbs(first)
+        <span class="vx-zoom" aria-live="polite"><i data-lucide="move-diagonal"></i><span data-share-zoom>Pinch to zoom</span></span>
+        <span class="vx-mini" data-share-mini aria-hidden="true"><video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted></video><i></i></span>
+    </div>
+}
+else
+{
+    <div class="vx-stage is-share" @ref="root">
+        <div class="vx-shotwrap"><video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted aria-label="@($"{PeerName}'s screen")"></video></div>
+        <span class="vx-tag"><i data-lucide="monitor-up"></i>@first is sharing<small>@Elapsed</small></span>
+        @Thumbs(first)
+        <button type="button" class="vx-fs" @onclick="FullscreenAsync" aria-label="Full screen" title="Full screen (Esc to leave)"><i data-lucide="maximize"></i></button>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Phone { get; set; }
+    [Parameter] public string PeerName { get; set; } = "";
+    [Parameter] public Guid? PeerId { get; set; }
+    [Parameter] public string Elapsed { get; set; } = "";
+
+    private ElementReference root;
+    private bool watched;
+
+    private RenderFragment Thumbs(string first) => __builder =>
+    {
+        <div class="vx-thumbs">
+            <div class="vx-th">
+                @if (CallSvc.PeerCameraOn)
+                {
+                    <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted aria-label="@($"{PeerName}'s camera")"></video>
+                }
+                else
+                {
+                    <span class="av"><PersonAvatar UserId="@PeerId" Name="@PeerName" Size="40" Class="callx-avatar" Decorative="true" /></span>
+                }
+                <span class="vx-nm sm">@first</span>
+            </div>
+            @if (CallSvc.CameraOn)
+            {
+                <div class="vx-th"><video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted aria-label="Your camera"></video><span class="vx-nm sm">You</span></div>
+            }
+        </div>
+    };
+
+    private async Task FullscreenAsync()
+    {
+        try { await JS.InvokeAsync<bool>("ipopCallShare.fullscreen", root); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (!watched) { watched = true; await JS.InvokeVoidAsync("ipopCallVideo.watch", root); }
+            else await JS.InvokeVoidAsync("ipopCallVideo.paint");
+            if (Phone) await JS.InvokeVoidAsync("ipopCallShare.zoom", root);
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        CallSvc.StateChanged -= OnState;
+        try { await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

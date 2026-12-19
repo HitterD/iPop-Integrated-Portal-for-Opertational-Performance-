@@ -213,13 +213,17 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
     {
         var videoUi = CallSvc.ShowVideoUi;
         var hasVideo = videoUi && CallSvc.HasVideo;
-        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(videoUi ? (Phone.IsPhone ? " vx-on" : " vx-win") : "")}{(hasVideo ? " vx-vid" : "")}")" role="dialog" aria-label="@(hasVideo ? "Video" : "Voice") call with @peerName">
-            @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"{(hasVideo ? "Video" : "Voice")} call · {FormattedElapsed}", hasVideo && CallSvc.PeerCameraOn)
+        var theirScreen = hasVideo && CallSvc.PeerSharing;
+        var kind = theirScreen ? "Screen share" : hasVideo ? "Video call" : "Voice call";
+        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(videoUi ? (Phone.IsPhone ? " vx-on" : " vx-win") : "")}{(hasVideo ? " vx-vid" : "")}{(theirScreen ? " vx-recv" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" role="dialog" aria-label="@(hasVideo ? "Video" : "Voice") call with @peerName">
+            @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"{kind} · {FormattedElapsed}", theirScreen ? "monitor-up" : hasVideo && CallSvc.PeerCameraOn ? "video" : null)
             @WaitingBanner()
+            @if (videoUi) { <CallShareBanner Phone="Phone.IsPhone" PeerName="@peerName" /> }
 
             @if (hasVideo)
             {
-                <CallVideoStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" />
+                @if (theirScreen) { <CallShareStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" /> }
+                else { <CallVideoStage Phone="Phone.IsPhone" PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" /> }
                 <div class="vx-notes">@CallNotes()</div>
             }
             else
@@ -253,7 +257,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                     <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
                         <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
                     </button>
-                    @if (CallSvc.ShowVideoUi) { <CallCameraButton /> }
+                    @if (CallSvc.ShowVideoUi) { <CallCameraButton /><CallShareButton /> }
                 }
                 @if (CanAddPerson)
                 {
@@ -311,13 +315,14 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         }
     };
 
-    private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub, bool peerCamera = false) => __builder =>
+    /// ind: a small Lucide icon after the subtitle (their camera "video" / their screen "monitor-up"), null = none.
+    private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub, string? ind = null) => __builder =>
     {
         if (Phone.IsPhone)
         {
             <div class="m-call-top">
                 <button type="button" class="callx-icon" @onclick="() => isMinimized = true" aria-label="Minimise call"><i data-lucide="minimize-2"></i></button>
-                <span class="m-call-tt"><b>@title</b><small>@sub@if (peerCamera) { <span class="vx-ind" title="Their camera is on"><i data-lucide="video"></i></span> }</small></span>
+                <span class="m-call-tt"><b>@title</b><small>@sub@if (ind is not null) { <span class="vx-ind" title="@(ind == "video" ? "Their camera is on" : "They are sharing their screen")"><i data-lucide="@ind"></i></span> }</small></span>
                 <span class="callx-badge @stateClass" title="@stateLabel"><span class="callx-dot"></span></span>
             </div>
         }
