@@ -1,0 +1,30 @@
+/* 1:1 call: minimized floating window, phone pill thumbnail, "Low data" chip and "Video paused" (mockup call-video-share
+   10 + 11; prefix vx-). Only reached while 1:1 video is switched on: the flag off never renders these classes. */
+
+/* ---------- "Low data" (mobile data / Data Saver): a quiet chip, never a dialog ---------- */
+.vx-hl { display: flex; align-items: center; gap: 8px; }
+.vx-low { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.vx-low svg.lucide { width: 13px; height: 13px; }
+
+/* ---------- "Video paused" on a poor link: their picture freezes and blurs, the voice goes on ---------- */
+.vx-remote.frozen .vx-feed { filter: blur(9px) saturate(.7) brightness(.7); transform: scale(1.08); }
+.vx-pause { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.vx-pause svg.lucide { width: 15px; height: 15px; }
+
+/* ---------- minimized 1:1 call: the Meeting Room floating window (meeting-float.css) in the call colour ---------- */
+.mx-float.vx-call-float { --a: var(--accent); }
+.vx-call-float .fav .ring { display: grid; place-items: center; }
+.vx-call-float .fv.scr video { object-fit: contain; background: #000; }
+.vx-fface { position: absolute; right: 8px; top: 44px; z-index: 2; width: 64px; height: 44px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); pointer-events: none; }
+
+/* ---------- phone pill: 52 x 40 thumbnail of their screen / camera instead of the avatar ---------- */
+.vx-pthumb { position: relative; display: inline-flex; flex: none; width: 52px; height: 40px; border-radius: 8px; overflow: visible; background: #000; }
+.vx-pthumb video { width: 100%; height: 100%; border-radius: 8px; object-fit: cover; }
+.vx-pthumb video.vx-shot { object-fit: contain; }
+.vx-pthumb .vx-avb { box-shadow: 0 0 0 2px #1d3a2e; }
+.vx-avb.share { background: #1a523a; }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .callx-window.m-call-full .vx-low { background: rgba(255,255,255,.16); color: #fff; height: 26px; margin-right: 4px; }
+  .callx-window.m-call-full .vx-pause { top: 44%; }
+}

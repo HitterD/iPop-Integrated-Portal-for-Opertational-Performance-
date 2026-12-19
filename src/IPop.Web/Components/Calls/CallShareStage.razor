@@ -13,12 +13,13 @@
 {
     <div class="vx-layer vx-share-layer" @ref="root">
         <div class="vx-bg is-share">
-            <div class="vx-pan" data-share-pan>
+            <div class="vx-pan" data-share-pan tabindex="0" role="img" aria-label="@($"{PeerName}'s screen. Pinch or press plus and minus to zoom, arrow keys to move, 0 to fit.")" aria-keyshortcuts="+ - 0 ArrowLeft ArrowRight ArrowUp ArrowDown">
                 <video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted aria-label="@($"{PeerName}'s screen")"></video>
             </div>
         </div>
         @Thumbs(first)
-        <span class="vx-zoom" aria-live="polite"><i data-lucide="move-diagonal"></i><span data-share-zoom>Pinch to zoom</span></span>
+        <span class="vx-zoom" aria-hidden="true"><i data-lucide="move-diagonal"></i><span data-share-zoom>Pinch to zoom</span></span>
+        <span class="visually-hidden" aria-live="polite" data-share-say></span>
         <span class="vx-mini" data-share-mini aria-hidden="true"><video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted></video><i></i></span>
     </div>
 }
@@ -86,7 +87,11 @@ else
     public async ValueTask DisposeAsync()
     {
         CallSvc.StateChanged -= OnState;
-        try { await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null); }
+        try
+        {
+            if (Phone) await JS.InvokeVoidAsync("ipopCallShare.unzoom", root);   // drop its window resize listener
+            await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
+        }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
 }

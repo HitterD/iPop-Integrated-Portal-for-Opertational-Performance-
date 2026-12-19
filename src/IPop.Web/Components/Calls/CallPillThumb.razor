@@ -1,0 +1,46 @@
+@implements IAsyncDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* The phone's call pill with video (mockup call-video-share 10 D/E): a 52 x 40 thumbnail of their shared screen (else
+   their camera) in place of the avatar, with the camera / screen badge. Painted by js/webrtc-video.js like the stage. *@
+<span class="vx-pthumb" @ref="root" aria-hidden="true">
+    @if (CallSvc.PeerSharing)
+    {
+        <video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted></video>
+        <span class="vx-avb share"><i data-lucide="monitor-up"></i></span>
+    }
+    else
+    {
+        <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted></video>
+        <span class="vx-avb"><i data-lucide="video"></i></span>
+    }
+</span>
+
+@code {
+    [Parameter] public string PeerName { get; set; } = "";
+
+    private ElementReference root;
+    private bool watched;
+
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (!watched) { watched = true; await JS.InvokeVoidAsync("ipopCallVideo.watch", root); }
+            else await JS.InvokeVoidAsync("ipopCallVideo.paint");
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        CallSvc.StateChanged -= OnState;
+        try { await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

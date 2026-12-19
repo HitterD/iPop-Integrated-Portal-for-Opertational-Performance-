@@ -187,9 +187,19 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
     @if (isMinimized)
     {
         @WaitingBanner(floating: true)
+        @if (FloatShown)
+        {
+            <CallFloatWindow PeerName="@peerName" PeerId="peerId" Elapsed="@FormattedElapsed" OnRestore="() => isMinimized = false" OnLeave="EndCall" />
+        }
+        else
+        {
         <div @ref="dragEl" class="@PillClass" role="region" aria-label="Call with @peerName">
             <button type="button" class="callx-pill-open" @onclick="() => isMinimized = false" title="Open call window">
-                @if (CallSvc.ShowVideoUi && CallSvc.PeerCameraOn)
+                @if (CallSvc.ShowVideoUi && Phone.IsPhone && (CallSvc.PeerSharing || CallSvc.PeerCameraOn))
+                {
+                    <CallPillThumb PeerName="@peerName" />
+                }
+                else if (CallSvc.ShowVideoUi && CallSvc.PeerCameraOn)
                 {
                     <span class="vx-avwrap"><PersonAvatar UserId="@peerId" Name="@peerName" Size="34" Class="callx-avatar sm avatar-remote-speaker" Decorative="true" /><span class="vx-avb" title="Their camera is on"><i data-lucide="video"></i></span></span>
                 }
@@ -199,7 +209,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                 }
                 <span class="callx-pill-text">
                     <strong>@peerName</strong>
-                    <small class="callx-state-text @stateClass">@(isOutgoing ? "Calling…" : FormattedElapsed)@(Phone.IsPhone ? " · tap to return" : "")</small>
+                    <small class="callx-state-text @stateClass">@(isOutgoing ? "Calling…" : FormattedElapsed)@(CallSvc.ShowVideoUi && CallSvc.PeerSharing ? " · sharing" : CallSvc.ShowVideoUi && CallSvc.PeerCameraOn ? " · video" : "")@(Phone.IsPhone ? " · tap to return" : "")</small>
                 </span>
             </button>
             @if (CallSvc.IsActiveCall)
@@ -208,6 +218,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
             }
             <button type="button" class="callx-round hangup" @onclick="EndCall" title="@(isOutgoing ? "Cancel" : "End call")" aria-label="@(Phone.IsPhone ? (isOutgoing ? "Cancel call" : "End call") : null)"><i data-lucide="phone-off"></i></button>
         </div>
+        }
     }
     else
     {
@@ -307,13 +318,25 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         }
         else if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "connected" && CallSvc.Quality is "poor" or "fair")
         {
-            <p class="callx-weak @(CallSvc.Quality)" role="status"><i data-lucide="@(CallSvc.Quality == "poor" ? "wifi-off" : "wifi")"></i> @(CallSvc.Quality == "poor" ? "Weak connection. The other person may sound choppy." : "Connection is a little unstable.")</p>
+            <p class="callx-weak @(CallSvc.Quality)" role="status"><i data-lucide="@(CallSvc.Quality == "poor" ? "wifi-off" : "wifi")"></i> @(CallSvc.VideoPaused ? "Weak connection. Video is paused so you can still hear each other." : CallSvc.Quality == "poor" ? "Weak connection. The other person may sound choppy." : "Connection is a little unstable.")</p>
         }
         @if (CallSvc.IsActiveCall && CallSvc.WebRtcState == "failed")
         {
             <button type="button" class="callx-reconnect" disabled="@busy" @onclick="ReconnectAudio"><i data-lucide="refresh-cw"></i> Reconnect audio</button>
         }
     };
+
+    /// "Low data" (mockup 11 B1): only on mobile data / Data Saver, a quiet chip, never a dialog or a switch.
+    private RenderFragment LowDataChip() => __builder =>
+    {
+        if (CallSvc.LowData)
+        {
+            <span class="vx-low" role="status" title="On mobile data: video is sent at a lower quality"><i data-lucide="signal-low"></i>Low data</span>
+        }
+    };
+
+    /// 1:1 call minimized on a computer with video or a shared screen: the floating window (meeting-float.js) replaces the pill.
+    private bool FloatShown => isMinimized && !Phone.IsPhone && CallSvc.ShowVideoUi && CallSvc.HasVideo;
 
     /// ind: a small Lucide icon after the subtitle (their camera "video" / their screen "monitor-up"), null = none.
     private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub, string? ind = null) => __builder =>
@@ -323,6 +346,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
             <div class="m-call-top">
                 <button type="button" class="callx-icon" @onclick="() => isMinimized = true" aria-label="Minimise call"><i data-lucide="minimize-2"></i></button>
                 <span class="m-call-tt"><b>@title</b><small>@sub@if (ind is not null) { <span class="vx-ind" title="@(ind == "video" ? "Their camera is on" : "They are sharing their screen")"><i data-lucide="@ind"></i></span> }</small></span>
+                @LowDataChip()
                 <span class="callx-badge @stateClass" title="@stateLabel"><span class="callx-dot"></span></span>
             </div>
         }
@@ -330,7 +354,8 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         {
             <span class="callx-resize" aria-hidden="true" title="Drag to resize"></span>
             <div class="callx-head callx-drag-handle" title="Drag to move">
-                <span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span>
+                @if (CallSvc.LowData) { <span class="vx-hl"><span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span>@LowDataChip()</span> }
+                else { <span class="callx-badge @stateClass"><span class="callx-dot"></span>@stateLabel</span> }
                 <button type="button" class="callx-icon" @onclick="() => isMinimized = true" title="Minimize" aria-label="Minimize call window"><i data-lucide="minimize-2"></i></button>
             </div>
         }
@@ -357,7 +382,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         : CallSvc.IsIncomingRing && CallSvc.IsGroup ? null
         : CallSvc.IsInGroupCall ? (isMinimized ? "pill" : "window")
         : CallSvc.IsIncomingRing ? null
-        : CallSvc.IsOutgoingRing || CallSvc.IsActiveCall ? (isMinimized ? "pill" : "window")
+        : CallSvc.IsOutgoingRing || CallSvc.IsActiveCall ? (isMinimized ? (FloatShown ? null : "pill") : "window")   // the floating window drags itself (meeting-float.js)
         : null;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

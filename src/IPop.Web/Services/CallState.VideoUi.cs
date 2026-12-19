@@ -23,6 +23,12 @@ public partial class CallState
     /// Cameras on this device (known once the camera permission was given).
     public int CameraCount => ShowVideoUi ? _video.Cameras : 0;
 
+    /// On mobile data (or Data Saver): video is sent at a lower quality and a small "Low data" chip says so (no switch).
+    public bool LowData => ShowVideoUi && _video.LowData;
+
+    /// The link is poor: my camera video is paused so the voice keeps going ("Video paused").
+    public bool VideoPaused => ShowVideoUi && _video.VideoPaused;
+
     /// Flip is offered only when there is another camera to flip to.
     public bool CanFlip => CameraOn && _video.Cameras > 1;
 

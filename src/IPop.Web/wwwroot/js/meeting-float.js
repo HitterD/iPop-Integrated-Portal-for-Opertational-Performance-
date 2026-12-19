@@ -86,6 +86,12 @@
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let el = null, probe = null, state = null, cleanup = [], suppressClick = false, video = null;
   let endDrag = null;       // releases the window listeners of a drag in progress
+  // Where the window's video comes from: fn(identity, source) -> a track with attach(el) / detach(el), or null.
+  // Meeting Rooms use meeting-rooms.js (the default); a minimized 1:1 call injects its own (webrtc-video.js).
+  let trackSource = null;
+  const defaultSource = (identity, source) => window.ipopRooms?.floatTrack?.(identity, source) || null;
+  /// fn = null: back to the Meeting Room source. Returns the previous one.
+  function setTrackSource(fn) { const prev = trackSource; trackSource = typeof fn === 'function' ? fn : null; return prev; }
 
   const load = () => { try { return validState(JSON.parse(localStorage.getItem(KEY))); } catch { return validState(null); } };
   const save = s => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } };
@@ -239,7 +245,7 @@
   /// Called by meeting-rooms.js after every render: tracks come and go (subscribe, mute, unpublish).
   function refresh() {
     if (!el || !video) return;
-    const track = video.source ? window.ipopRooms?.floatTrack?.(video.identity, video.source) || null : null;
+    const track = video.source ? (trackSource || defaultSource)(video.identity, video.source) || null : null;
     const cur = video.slots[video.on];
     if (cur.track === track) return;
     if (!track) {                       // no video: Blazor shows the initials; free the elements
@@ -263,5 +269,5 @@
     else { next.el.addEventListener('loadeddata', swap, { once: true }); setTimeout(swap, 900); }
   }
 
-  window.ipopMeetingFloat = { attach, detach, show, refresh, ...api };
+  window.ipopMeetingFloat = { attach, detach, show, refresh, setTrackSource, ...api };
 })();

@@ -48,8 +48,11 @@
   }
 
   /// One screen at a time: the other side just started sharing while I share -> mine stops (the last one to start wins).
-  function shareYields(peerWasSharing, peerSharesNow, iShare) {
-    return !!iShare && !!peerSharesNow && !peerWasSharing;
+  /// race = both started within a few seconds of each other: then the side that wins ties keeps sharing (the other one
+  /// stops), so exactly one screen stays and only the side that stopped is told.
+  function shareYields(peerWasSharing, peerSharesNow, iShare, race, winsTies) {
+    if (!iShare || !peerSharesNow || peerWasSharing) return false;
+    return !(race && winsTies);
   }
 
   /// Flip: the next camera in the list (wraps), or null when there is nothing to flip to.
@@ -99,6 +102,9 @@
   let cameraCount = 0;         // cameras on this device, known once the camera permission was given
   let screen = null;           // local screen-share track (webrtc-share.js opens it; it rides the second video slot)
   let shareEpoch = 0;          // bumped when a share must not start any more (call over, Add person, the other side shares)
+  let shareSince = 0;          // when my current share started (a "race" with the other side's share = within RACE_MS)
+  let winsTies = false;        // set by .NET per call: the smaller user id keeps sharing when both start at once
+  const RACE_MS = 3000;
   // Bumped by every camera request and by the end of the call: a camera prompt that resolves after the call
   // ended, or after a newer on/off, is stopped instead of being left on.
   let generation = 0;
@@ -112,7 +118,14 @@
     notify('OnVideoState', {
       enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen,
       peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount,
+      ...quality(),
     });
+  }
+
+  /// Low data / Video paused from webrtc-quality.js (absent = neither).
+  function quality() {
+    const q = window.ipopCallQuality;
+    return q && q.flags ? q.flags() : { lowData: false, videoPaused: false };
   }
 
   function tell() {
@@ -157,11 +170,18 @@
     paint();
   }
 
-  function changed() { report(); paint(); }
+  function changed() {
+    report(); paint();
+    const q = window.ipopCallQuality;
+    if (q && q.apply) q.apply();   // camera on/off, a share starting or ending: the face profile follows
+    if (floating && window.ipopMeetingFloat) window.ipopMeetingFloat.refresh();   // a track came or went under the minimized window
+  }
 
   async function attachLocal() {
     if (slots.camera) { try { await slots.camera.sender.replaceTrack(camera); } catch (e) { console.warn('[IPop Video] camera attach failed', e); } }
     await attachScreen();
+    const q = window.ipopCallQuality;
+    if (q && q.apply) await q.apply();   // a new camera track starts at the browser's defaults
   }
 
   async function attachScreen() {
@@ -205,6 +225,11 @@
     const was = canVideo;
     canVideo = peerCanVideo(slots);
     if (canVideo && sentFor !== pc) { sentFor = pc; tell(); }
+    // A new offer/answer may reset sender parameters: tune the screen and the camera again.
+    const share = window.ipopCallShare;
+    if (screen && slots.screen && share && share.tune) share.tune(slots.screen.sender);
+    const q = window.ipopCallQuality;
+    if (q && q.apply) q.apply();
     if (was !== canVideo) changed();
   }
 
@@ -214,6 +239,7 @@
     if (!event.transceiver) return;
     remote.set(event.transceiver, (event.streams && event.streams[0]) || new MediaStream([event.track]));
     paint();
+    if (floating && window.ipopMeetingFloat) window.ipopMeetingFloat.refresh();
   }
 
   /// The call's media is closing. keep = the same call carries on (rejoin, ICE rebuild, 1:1 -> LiveKit upgrade):
@@ -348,7 +374,7 @@
   function peerMedia(id, payload) {
     if (!callId || id !== callId) return;
     const m = parseMedia(payload);
-    const replaced = shareYields(peer.screen, m.screen, !!screen);
+    const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies);
     peer.cam = m.cam; peer.screen = m.screen;
     if (replaced) {   // one screen at a time: the one who started last is shown, my share stops
       stopScreen();
@@ -378,6 +404,7 @@
   async function setScreen(track) {
     if (screen && screen !== track) { try { screen.stop(); } catch { } }
     screen = track;
+    shareSince = Date.now();
     await attachScreen();
     tell(); changed();
   }
@@ -389,7 +416,34 @@
     tell(); changed();
   }
 
+  // ---------- for the minimized call window (meeting-float.js) and webrtc-quality.js ----------
+  // A track-like adapter per remote stream: meeting-float.js compares tracks by identity and calls attach/detach.
+  const adapters = new WeakMap();
+  function adapter(stream) {
+    if (!stream) return null;
+    let a = adapters.get(stream);
+    if (!a) {
+      a = { attach(el) { el.muted = true; el.playsInline = true; el.srcObject = stream; el.play && el.play().catch(() => { }); }, detach(el) { if (el.srcObject === stream) el.srcObject = null; } };
+      adapters.set(stream, a);
+    }
+    return a;
+  }
+  /// source: 'screen' (their shared screen) or 'camera' (their camera); null when it is not on.
+  function floatTrack(source) {
+    const now = streams();
+    return adapter(source === 'screen' ? now['remote-screen'] : source === 'camera' ? now['remote-camera'] : null);
+  }
+  /// The minimized 1:1 call window borrows meeting-float.js: its video comes from here while it is up.
+  let floating = false;
+  function useFloat(on) {
+    const f = window.ipopMeetingFloat;
+    floating = !!on;
+    if (f && f.setTrackSource) f.setTrackSource(floating ? (identity, source) => floatTrack(source) : null);
+  }
+
+  const senders = () => ({ camera: slots.camera ? slots.camera.sender : null, screen: slots.screen ? slots.screen.sender : null, cameraTrack: camera, sharing: !!screen || (canVideo && peer.screen) });
+
   const localTrack = () => camera;
   const chosenCamera = () => chosen;
-  window.ipopCallVideo = { setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
+  window.ipopCallVideo = { floatTrack, useFloat, senders, peerConnection: () => pc, refresh: changed, setShareRank: w => { winsTies = !!w; }, setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
 })();

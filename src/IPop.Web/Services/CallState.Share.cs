@@ -25,7 +25,9 @@ public partial class CallState
         var stop = Sharing;
         if (!stop && !CanShare) return false;
         VideoResult? res;
-        try { res = await _js.InvokeAsync<VideoResult>(stop ? "ipopCallShare.stop" : "ipopCallShare.start"); }
+        // Both sides pressing Share at the same moment: the smaller user id keeps sharing (deterministic on both sides).
+        var winsTies = ActiveMe is { } me && RemotePeer is { } peer && me.UserId.CompareTo(peer.UserId) < 0;
+        try { res = stop ? await _js.InvokeAsync<VideoResult>("ipopCallShare.stop") : await _js.InvokeAsync<VideoResult>("ipopCallShare.start", winsTies); }
         catch (JSException) { return false; }
         if (res is { Ok: false, Message.Length: > 0 }) LastError = res.Message;
         else if (res is { Ok: true }) LastError = null;
