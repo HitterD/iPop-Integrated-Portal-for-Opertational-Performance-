@@ -1,4 +1,5 @@
 @using IPop.Application.Projects
+@inject IJSRuntime JS
 
 @* The toolbar's "Views" button and its popover (theme D2): My views and Shared with project, each view with its type icon, its
    summary and a Default badge; and "Save what you see now" with what to keep (Filters, Columns, Collapsed groups), Share and
@@ -113,6 +114,11 @@
     private string name = "", draftName = "";
     private Guid? menuId, renamingId;
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (open) { try { await JS.InvokeVoidAsync("ipop.icons"); } catch { } }
+    }
+
     private ProjectSavedViewDto? Active => ActiveViewId is { } id ? Views.FirstOrDefault(v => v.Id == id) : null;
 
     private IEnumerable<(string Heading, List<ProjectSavedViewDto> List)> Sections()
@@ -153,6 +159,7 @@
         {
             await OnSave.InvokeAsync(new ProjectViewSaveArgs(trimmed, keepFilters, Surface == "table" && keepColumns, Surface is "table" or "gantt" or "board" && keepFolded, CanShare && shared, makeDefault));
             name = ""; shared = false; makeDefault = false;
+            Close();
         }
         finally { busy = false; }
     }
