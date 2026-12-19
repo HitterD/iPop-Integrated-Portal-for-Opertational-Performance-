@@ -17,8 +17,8 @@ public partial class CallState
     /// The camera controls and the wider window belong on screen: a live 1:1 call with video switched on.
     public bool ShowVideoUi => IsVideoCall && (_video.Enabled || VideoFeature);
 
-    /// Something to show on the video stage: my camera or the other person's.
-    public bool HasVideo => CameraOn || PeerCameraOn;
+    /// Something to show on the video stage: my camera, the other person's, or their screen.
+    public bool HasVideo => CameraOn || PeerCameraOn || PeerSharing;
 
     /// Cameras on this device (known once the camera permission was given).
     public int CameraCount => ShowVideoUi ? _video.Cameras : 0;
@@ -27,7 +27,8 @@ public partial class CallState
     public bool CanFlip => CameraOn && _video.Cameras > 1;
 
     /// "Rina turned on the camera": shown by the call window as a neutral toast (it asks nothing of you).
-    public event Action<string>? VideoToast;
+    /// Arguments: title, optional detail line, Lucide icon.
+    public event Action<string, string?, string>? VideoToast;
 
     // A "Video call" I placed: the camera turns on once the call connects and both sides can do video.
     private Guid? _startCameraFor;
@@ -48,7 +49,8 @@ public partial class CallState
     private void AfterVideoState(VideoState was)
     {
         if (_video.PeerCameraOn && !was.PeerCameraOn && CanVideo)
-            VideoToast?.Invoke($"{FirstNameOf(RemotePeer?.Name ?? "They")} turned on the camera");
+            VideoToast?.Invoke($"{FirstNameOf(RemotePeer?.Name ?? "They")} turned on the camera", null, "video");
+        if (_video.Sharing != was.Sharing && IsVideoCall) _ = RecordSharingAsync(_video.Sharing);
         if (_video.CanVideo && !was.CanVideo) _ = StartPendingCameraAsync();
     }
 

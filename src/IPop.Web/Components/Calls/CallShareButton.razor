@@ -1,0 +1,52 @@
+@implements IDisposable
+@inject CallState CallSvc
+@inject PhoneState Phone
+@inject ToastService Toasts
+
+@* The Share control of a 1:1 call (mockup call-video-share 06/07): "Share" opens the browser's own screen picker; while
+   sharing it reads "Stop share" in green. A phone browser cannot share: the control stays visible but faded
+   (aria-disabled, still focusable) and explains why; in the Android app it says to share from a computer (the app can
+   still SHOW a screen someone shares). Rendered only while 1:1 video is switched on. *@
+@{
+    var support = CallSvc.ShareSupport;
+    var on = CallSvc.Sharing;
+    var waiting = support == "yes" && !CallSvc.CanVideo && !on;
+    var faded = support != "yes" || waiting;
+    var title = on ? "Stop sharing your screen"
+        : support == "native" ? "Share your screen from a computer"
+        : support == "no" ? "This device can't share its screen. Use a computer."
+        : CallSvc.PeerNeedsUpdate ? "This person needs to update iPop"
+        : waiting ? "Screen share is available once the call connects" : "Share your screen";
+}
+<button type="button" class="@($"callx-ctrl vx-share{(on ? " vx-live" : "")}{(faded ? " vx-na" : "")}")" @onclick="ClickAsync"
+        aria-pressed="@(on ? "true" : "false")" aria-disabled="@(faded ? "true" : null)" aria-label="@(on ? "Stop share" : faded ? $"Share screen unavailable: {title}" : "Share screen")" title="@title">
+    <span><i data-lucide="@(on ? "monitor-off" : "monitor-up")"></i></span>@(on ? "Stop share" : "Share")
+</button>
+@if (Phone.IsPhone)
+{
+    <IPop.Web.Components.Phone.CallShareSheet Open="explain" OpenChanged="v => explain = v" Native="@(support == "native")" />
+}
+
+@code {
+    private bool explain;
+    private bool busy;
+
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task ClickAsync()
+    {
+        if (CallSvc.ShareSupport != "yes")
+        {
+            if (Phone.IsPhone) { explain = true; return; }
+            Toasts.ShowDetailed(null, CallSvc.ShareSupport == "native" ? "Share your screen from a computer." : "This browser can't share its screen. Use a current desktop browser.", ToastKind.Info, "monitor-off");
+            return;
+        }
+        if (busy || (!CallSvc.Sharing && !CallSvc.CanShare)) return;
+        busy = true;
+        try { await CallSvc.ToggleShareAsync(); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() => CallSvc.StateChanged -= OnState;
+}
