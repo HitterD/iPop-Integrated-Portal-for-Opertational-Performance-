@@ -18,10 +18,13 @@ public class ProjectFormTemplateWebTests
     {
         public readonly List<(HttpMethod Method, string Path, string Body)> Calls = [];
         public Func<HttpRequestMessage, string, HttpResponseMessage?>? Override;
+        /// While set, the template preview waits for it (so a test can look at the dialog before the list arrives).
+        public Task? PreviewGate;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
         {
             var body = r.Content is null ? "" : await r.Content.ReadAsStringAsync(ct);
             lock (Calls) Calls.Add((r.Method, r.RequestUri!.AbsolutePath, body));
+            if (PreviewGate is { } gate && r.RequestUri!.AbsolutePath.EndsWith("/template-preview")) await gate;
             return Override?.Invoke(r, body) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
         }
         public int Count(HttpMethod m, string suffix) { lock (Calls) return Calls.Count(c => c.Method == m && c.Path.EndsWith(suffix)); }
@@ -312,5 +315,19 @@ public class ProjectFormTemplateWebTests
         cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".rep-btn.pri")));
         cut.Find(".rep-btn.pri").Click();
         cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message.Contains("permission")));
+    }
+
+    [Fact]
+    public void Dialog_renders_while_the_preview_is_still_loading()
+    {
+        var gate = new TaskCompletionSource();
+        var (ctx, api, _) = NewContext((r, b) => TemplateApi(r, b));
+        using var _c = ctx;
+        api.PreviewGate = gate.Task;
+        var cut = ctx.Render<ProjectSaveTemplateDialog>(p => p.Add(x => x.Project, Project()));
+        Assert.Contains("Request form", cut.Find("[data-inc=form]").TextContent);   // no NullReferenceException before the list arrives
+        Assert.Contains("Automations", cut.Find("[data-inc=automations]").TextContent);
+        gate.SetResult();
+        cut.WaitForAssertion(() => Assert.Contains("12 tasks", cut.Find("[data-tpl-include]").TextContent));
     }
 }
