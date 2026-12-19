@@ -36,6 +36,10 @@ public static class AccessTokenGuard
     /// Admin lock = far-future LockedUntil (AdminEndpoints /lock); the wrong-password lock lasts minutes.
     public static bool IsAdminLock(DateTime? lockedUntil, DateTime now) => lockedUntil > now.AddDays(1);
 
+    /// Same rule for ticket-based reads (file/media/recording tickets) that run without the JWT: an active account
+    /// that is not admin-locked. The wrong-password lock only guards the password prompt.
+    public static bool AccountUsable(bool isActive, DateTime? lockedUntil, DateTime now) => isActive && !IsAdminLock(lockedUntil, now);
+
     /// While a password change is pending only the auth endpoints answer; everything else
     /// (APIs and hubs) is refused, so the /set-password redirect is not just a client nicety.
     public static bool AllowedDuringPasswordChange(string path)

@@ -343,9 +343,10 @@ public static class MeetingRoomEndpoints
         if (!string.IsNullOrEmpty(ticket))
         {
             if (tickets.Verify(recordingId, ticket) is not { } userId) return null;
-            var now = DateTime.UtcNow;
+            // Admin lock only (AccessTokenGuard.IsAdminLock): the wrong-password lock does not stop signed-in viewing.
+            var adminLockFrom = DateTime.UtcNow.AddDays(1);
             if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.IsActive && !u.MustChangePassword
-                    && (u.LockedUntil == null || u.LockedUntil <= now), ct)) return null;
+                    && (u.LockedUntil == null || u.LockedUntil <= adminLockFrom), ct)) return null;
             if (!await permissions.IsAllowedAsync(userId, "calls.use", null, ct)) return null;
             var admin = await db.UserRoles.AsNoTracking().AnyAsync(r => r.UserId == userId && r.Role.Name == "Admin", ct);
             return new FileViewer(userId, admin);

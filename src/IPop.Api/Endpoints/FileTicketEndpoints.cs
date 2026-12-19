@@ -106,8 +106,7 @@ public static class FileTicketEndpoints
             BulkZipStore zips, IDataProtectionProvider dp, CancellationToken ct) =>
         {
             if (Unprotect(dp, t) is not { } grant) return Results.Unauthorized();
-            var user = await db.Users.AsNoTracking().Where(u => u.Id == grant.UserId).Select(u => new { u.IsActive, u.LockedUntil }).FirstOrDefaultAsync(ct);
-            if (user is null || !user.IsActive || user.LockedUntil > DateTime.UtcNow) return Results.Unauthorized();
+            if (!await TicketUserAllowedAsync(db, grant.UserId, ct)) return Results.Unauthorized();
 
             if (grant.Kind == 'z')
             {
@@ -234,5 +233,12 @@ public static class FileTicketEndpoints
             return new Grant(p[0][0], uid, p[2], p[5], size, mtime);
         }
         catch (CryptographicException) { return null; }
+    }
+
+    /// The ticket's user may still read: active and not admin-locked (a wrong-password lock keeps signed-in work going).
+    internal static async Task<bool> TicketUserAllowedAsync(IPopDbContext db, Guid userId, CancellationToken ct)
+    {
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.IsActive, u.LockedUntil }).FirstOrDefaultAsync(ct);
+        return user is not null && IPop.Infrastructure.Auth.AccessTokenGuard.AccountUsable(user.IsActive, user.LockedUntil, DateTime.UtcNow);
     }
 }

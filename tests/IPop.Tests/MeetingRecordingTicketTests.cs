@@ -134,6 +134,18 @@ public class MeetingRecordingTicketTests : IDisposable
     }
 
     [Fact]
+    public async Task Wrong_password_lock_keeps_the_ticket_working_and_an_admin_lock_refuses_it()
+    {
+        // PR #142 review: the 15-minute lock after wrong passwords must not break a signed-in person's recordings.
+        var w = Setup(); using var t = w.T;
+        var ticket = new RecordingTicketSigner(Secret).Create(w.RecordingId, w.Viewer.Id);
+        using (var db = w.T.Verify()) { db.Users.Single(u => u.Id == w.Viewer.Id).LockedUntil = DateTime.UtcNow.AddMinutes(15); db.SaveChanges(); }
+        Assert.Equal(200, Status(await FileAsync(w, w.RecordingId, ticket)));
+        using (var db = w.T.Verify()) { db.Users.Single(u => u.Id == w.Viewer.Id).LockedUntil = new DateTime(9999, 1, 1, 0, 0, 0, DateTimeKind.Utc); db.SaveChanges(); }
+        Assert.Equal(401, Status(await FileAsync(w, w.RecordingId, ticket)));
+    }
+
+    [Fact]
     public async Task Ticket_of_a_deactivated_account_is_refused()
     {
         var w = Setup(); using var t = w.T;
