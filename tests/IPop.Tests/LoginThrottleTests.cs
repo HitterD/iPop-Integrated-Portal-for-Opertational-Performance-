@@ -53,4 +53,22 @@ public class LoginThrottleTests
         for (var i = 0; i < 1000; i++) t.RecordFailure($"ip-{i}");
         Assert.True(t.Tracked <= 100);
     }
+
+    [Fact]
+    public void A_flood_of_one_off_failures_does_not_evict_a_block()
+    {
+        var clock = new Clock();
+        var t = new LoginThrottle(5, TimeSpan.FromMinutes(15), clock, maxTracked: 100);
+        for (var i = 0; i < 5; i++) t.RecordFailure("target");
+        for (var i = 0; i < 1000; i++) t.RecordFailure($"spray-{i}");
+        Assert.True(t.IsBlocked("target"));
+        Assert.True(t.Tracked <= 100);
+    }
+
+    [Fact]
+    public void A_zero_window_or_limit_is_refused_instead_of_silently_never_blocking()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LoginThrottle(5, TimeSpan.Zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LoginThrottle(0, TimeSpan.FromMinutes(15)));
+    }
 }

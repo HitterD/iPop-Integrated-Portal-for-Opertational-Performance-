@@ -34,14 +34,17 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
 
     private async Task<(LoginResponse?, AuthError?, int)> LoginCoreAsync(LoginRequest req, string? app, string? ip, CancellationToken ct)
     {
+        // An app that sent too many wrong passwords for this employee ID is refused first, before anything about the
+        // account (exists, locked, deactivated) or the password is looked at: the right password gets no token either.
+        if (app is not null && appAttempts.IsBlocked(app, req.Nik))
+            return (null, AppLockedError, 423);
+
         var user = await db.Users.FirstOrDefaultAsync(u => u.Nik == req.Nik, ct);
 
         if (user is not null && user.LockedUntil > DateTime.UtcNow)
             return (null, LockedError(user.LockedUntil.Value), 423);
         if (user is null)
-            return (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
-        if (app is not null && appAttempts.IsBlocked(app, user.Nik))
-            return (null, AppLockedError, 423);
+            return app is null ? (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401) : AppFailure(app, req.Nik);
 
         // Null hash → only the default password is accepted (spec §3.3).
         bool ok;
@@ -59,16 +62,15 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         // (and admins) reset passwords that were never the problem.
         if (!user.IsActive)
             return ok ? (null, new AuthError("deactivated", "This account is not active. Contact ICT to reactivate it."), 403)
-                      : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+                 : app is null ? (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401)
+                 : AppFailure(app, req.Nik);
 
         if (!ok && app is not null)
         {
-            appAttempts.RecordFailure(app, user.Nik);
-            var blocked = appAttempts.IsBlocked(app, user.Nik);
             await Audit(user.Nik, "auth.login_failed", "User", user.Nik, ip, ct, ClientDetail(req.DeviceFingerprint, null));
-            return blocked ? (null, AppLockedError, 423) : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+            return AppFailure(app, req.Nik);
         }
-        if (app is not null) appAttempts.RecordSuccess(app, user.Nik);
+        if (app is not null) appAttempts.RecordSuccess(app, req.Nik);
 
         if (!ok)
         {
@@ -271,8 +273,19 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         return fields;
     }
 
-    private static readonly AuthError AppLockedError = new("locked",
-        $"Too many wrong passwords from this app. Try again in {(int)ClientLoginAttempts.Window.TotalMinutes} minutes, or use Sign in with iPop.");
+    /// Its own code: "locked" means the account itself is locked, this only blocks one app for one employee ID.
+    internal static readonly AuthError AppLockedError = new("app_locked",
+        $"Too many wrong passwords from this app. Try again in {ClientLoginAttempts.WindowMinutes} minutes, or use Sign in with iPop.");
+
+    /// A wrong password (or unknown / deactivated ID) from an app: counted per (app, employee ID as sent), never on the
+    /// account. The attempt that reaches the limit already answers with the block.
+    private (LoginResponse?, AuthError?, int) AppFailure(string app, string nik)
+    {
+        appAttempts.RecordFailure(app, nik);
+        return appAttempts.IsBlocked(app, nik)
+            ? (null, AppLockedError, 423)
+            : (null, new AuthError("invalid_credentials", "Incorrect ID or password."), 401);
+    }
 
     /// Admin lock (far future) vs the wrong-password lock: only the latter has a "try again in".
     private static AuthError LockedError(DateTime lockedUntil)
