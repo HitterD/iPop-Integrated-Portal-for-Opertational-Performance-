@@ -44,7 +44,7 @@
 
     private RenderFragment Remote(string first, bool peerCam, int avatar) => __builder =>
     {
-        <div class="vx-remote@(peerCam ? "" : " nocam")">
+        <div class="@($"vx-remote{(peerCam ? "" : " nocam")}{(peerCam && (CallSvc.VideoPaused || CallSvc.PeerVideoPaused) ? " frozen" : "")}")">
             <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted hidden="@(!peerCam)" aria-label="@($"{PeerName}'s camera")"></video>
             @if (!peerCam)
             {
@@ -52,6 +52,10 @@
                     <PersonAvatar UserId="@PeerId" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
                     <span class="vx-off"><i data-lucide="video-off"></i>@first's camera is off</span>
                 </div>
+            }
+            @if (peerCam && (CallSvc.VideoPaused || CallSvc.PeerVideoPaused))
+            {
+                <span class="vx-pause" role="status" title="@(CallSvc.VideoPaused ? "Your connection is weak" : $"{first}'s connection is weak")"><i data-lucide="wifi-off"></i>Video paused</span>
             }
             <span class="vx-nm avatar-remote-speaker"><i class="sp" aria-hidden="true"></i>@PeerName<small>@Elapsed</small></span>
         </div>

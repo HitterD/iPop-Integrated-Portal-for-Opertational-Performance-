@@ -114,7 +114,7 @@ test('share: screen track on the second slot (no renegotiation), tuned, "media" 
   assert.equal(t.contentHint, 'detail');
   assert.equal(h.screen.sender.params.degradationPreference, 'maintain-resolution');
   assert.equal(h.screen.sender.params.encodings[0].maxBitrate, 2500000);
-  assert.equal(h.signals().pop(), '{"cam":false,"screen":true}');
+  assert.equal(h.signals().pop(), '{"cam":false,"screen":true,"paused":false}');
   assert.equal(h.v.state().sharing, true);
   assert.equal(h.pc.list[1].sender.track, null, 'the camera slot is untouched');
 });
@@ -135,7 +135,7 @@ test('the browser\'s own "Stop sharing" bar (track ended) clears the share and t
   assert.equal(h.v.state().sharing, false);
   assert.equal(h.screen.sender.track, null);
   assert.equal(t.stopped, true);
-  assert.equal(h.signals().pop(), '{"cam":false,"screen":false}');
+  assert.equal(h.signals().pop(), '{"cam":false,"screen":false,"paused":false}');
 });
 
 test('hanging up while the picker is open never leaves the screen shared', async () => {
@@ -153,13 +153,13 @@ test('the other side starts sharing while I share: mine stops and the call scree
   const started = h.s.start();
   const t = await h.answer();
   await started;
-  h.v.peerMedia('c1', '{"cam":false,"screen":true}');
+  h.v.peerMedia('c1', '{"cam":false,"screen":true,"paused":false}');
   await new Promise(r => setImmediate(r));
   assert.equal(t.stopped, true);
   assert.equal(h.v.state().sharing, false);
   assert.equal(h.v.state().peerSharing, true);
   assert.ok(h.calls.some(c => c[0] === 'OnShareReplaced'));
-  assert.equal(h.signals().pop(), '{"cam":false,"screen":false}');
+  assert.equal(h.signals().pop(), '{"cam":false,"screen":false,"paused":false}');
 });
 
 test('rejoin / ICE rebuild keeps the share and puts it on the new connection; a real hang-up stops it', async () => {

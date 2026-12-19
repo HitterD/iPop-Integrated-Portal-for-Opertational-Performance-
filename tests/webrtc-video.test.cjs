@@ -36,11 +36,12 @@ test('old peer: recvonly answer (we see sendonly) or no video m-line means no vi
   assert.equal(pure.peerCanVideo({ camera: null, screen: null }), false);
 });
 
-test('"media" signal: two booleans only; junk reads as nothing on', () => {
-  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false}'), { cam: true, screen: false });
-  assert.deepEqual(pure.parseMedia('{"cam":"yes","screen":1,"name":"x"}'), { cam: false, screen: false });
-  assert.deepEqual(pure.parseMedia('not json'), { cam: false, screen: false });
-  assert.deepEqual(pure.parseMedia(null), { cam: false, screen: false });
+test('"media" signal: booleans only (cam, screen, paused); junk reads as nothing on', () => {
+  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false}'), { cam: true, screen: false, paused: false }, 'an older client sends no paused');
+  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false,"paused":true}'), { cam: true, screen: false, paused: true });
+  assert.deepEqual(pure.parseMedia('{"cam":"yes","screen":1,"name":"x","paused":"y"}'), { cam: false, screen: false, paused: false });
+  assert.deepEqual(pure.parseMedia('not json'), { cam: false, screen: false, paused: false });
+  assert.deepEqual(pure.parseMedia(null), { cam: false, screen: false, paused: false });
 });
 
 test('flip goes to the next camera and wraps; one camera = nothing to flip to', () => {
@@ -125,7 +126,7 @@ test('capability: a new peer unlocks video and gets our state once; an old peer 
   pc.negotiated('sendrecv');
   h.v.onNegotiated(pc);
   assert.equal(h.last('OnVideoState')[1].canVideo, true);
-  assert.deepEqual(h.calls.filter(c => c[0] === 'OnVideoSignal'), [['OnVideoSignal', 'c1', '{"cam":false,"screen":false}']]);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'OnVideoSignal'), [['OnVideoSignal', 'c1', '{"cam":false,"screen":false,"paused":false}']]);
   h.v.onNegotiated(pc);   // ICE restart round: no second "media"
   assert.equal(h.calls.filter(c => c[0] === 'OnVideoSignal').length, 1);
 
@@ -153,14 +154,14 @@ test('camera on = replaceTrack on the camera sender (no renegotiation) + "media"
   await h.answerCamera();
   assert.deepEqual(plain(await on), { ok: true });
   assert.ok(cam.sender.track, 'camera track on the sender');
-  assert.equal(h.last('OnVideoSignal')[2], '{"cam":true,"screen":false}');
+  assert.equal(h.last('OnVideoSignal')[2], '{"cam":true,"screen":false,"paused":false}');
   assert.equal(h.v.state().cameraOn, true);
   const track1 = cam.sender.track;
 
   await h.v.setCamera(false);
   assert.equal(cam.sender.track, null);
   assert.equal(track1.stopped, true);
-  assert.equal(h.last('OnVideoSignal')[2], '{"cam":false,"screen":false}');
+  assert.equal(h.last('OnVideoSignal')[2], '{"cam":false,"screen":false,"paused":false}');
 });
 
 test('generation: hanging up while the camera prompt is open never leaves the camera on', async () => {
@@ -206,7 +207,7 @@ test('peer media: only for this call; the peer camera shows only when video is p
   const { h } = await connected();
   h.v.peerMedia('other-call', '{"cam":true}');
   assert.equal(h.v.state().peerCameraOn, false);
-  h.v.peerMedia('c1', '{"cam":true,"screen":false}');
+  h.v.peerMedia('c1', '{"cam":true,"screen":false,"paused":false}');
   assert.equal(h.v.state().peerCameraOn, true);
   h.v.onEnd(true);   // reconnecting: the peer tells us again after the new negotiation
   assert.equal(h.v.state().peerCameraOn, false);

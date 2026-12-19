@@ -20,9 +20,26 @@
   }
 
   /// Sender parameters for a screen: every encoding capped, resolution kept when the link is tight.
-  function tuneParams(params) {
+  /// bitrate: webrtc-quality.js lowers it on mobile data (1.2 Mbps); the resolution is kept either way.
+  function tuneParams(params, bitrate) {
     const enc = params && Array.isArray(params.encodings) && params.encodings.length ? params.encodings : [{}];
-    return { ...(params || {}), encodings: enc.map(e => ({ ...e, maxBitrate: SCREEN.maxBitrate, maxFramerate: SCREEN.fps })), degradationPreference: 'maintain-resolution' };
+    const bps = bitrate || SCREEN.maxBitrate;
+    return { ...(params || {}), encodings: enc.map(e => ({ ...e, maxBitrate: bps, maxFramerate: SCREEN.fps })), degradationPreference: 'maintain-resolution' };
+  }
+
+  /// Keyboard zoom / move for the shared screen (+ / - zoom around the middle, arrows move 40 px, 0 fits). null = not ours.
+  function keyView(v, key, w, h) {
+    const zoomAt = s => { const cx = w / 2, cy = h / 2; return clampPan(s, cx - (cx - v.x) * s / v.scale, cy - (cy - v.y) * s / v.scale, w, h); };
+    switch (key) {
+      case '+': case '=': return zoomAt(v.scale * 1.25);
+      case '-': case '_': return zoomAt(v.scale / 1.25);
+      case '0': return { scale: 1, x: 0, y: 0 };
+      case 'ArrowLeft': return clampPan(v.scale, v.x + 40, v.y, w, h);
+      case 'ArrowRight': return clampPan(v.scale, v.x - 40, v.y, w, h);
+      case 'ArrowUp': return clampPan(v.scale, v.x, v.y + 40, w, h);
+      case 'ArrowDown': return clampPan(v.scale, v.x, v.y - 40, w, h);
+      default: return null;
+    }
   }
 
   /// Can this browser share? Phones and tablets cannot (Chrome Android has no getDisplayMedia; iOS only from version 27 and
@@ -47,7 +64,7 @@
   }
 
   if (typeof module !== 'undefined' && typeof window === 'undefined') {
-    module.exports = { SCREEN, displayConstraints, tuneParams, support, clampPan, miniRect };
+    module.exports = { SCREEN, displayConstraints, tuneParams, support, clampPan, miniRect, keyView };
     return;
   }
 
@@ -66,8 +83,10 @@
     };
   }
 
-  async function start() {
+  /// winsTies: this side keeps sharing when both sides start at the same moment (.NET: the smaller user id).
+  async function start(winsTies) {
     const v = video();
+    if (v && v.setShareRank) v.setShareRank(!!winsTies);
     if (!v || !v.state().canVideo) return { ok: false, code: 'unsupported', message: 'This person needs to update iPop.' };
     if (support(env()) !== 'yes') return { ok: false, code: 'unsupported', message: null };
     if (v.screenTrack()) return { ok: true };
@@ -101,7 +120,8 @@
 
   async function tune(sender) {
     if (!sender || !sender.getParameters || !sender.setParameters) return;
-    const tuned = tuneParams(sender.getParameters());
+    const q = window.ipopCallQuality;
+    const tuned = tuneParams(sender.getParameters(), q && q.screenBitrate ? q.screenBitrate() : SCREEN.maxBitrate);
     try { await sender.setParameters(tuned); }
     catch {
       // Older engines refuse degradationPreference on the sender: keep the caps without it.
@@ -110,13 +130,13 @@
   }
 
   // ---------- viewer: pinch-zoom (phone) ----------
-  const zoomed = new WeakSet();
+  const zoomed = new WeakMap();   // pan element -> cleanup
   function zoom(root) {
     const pan = root && root.querySelector('[data-share-pan]');
     if (!pan || zoomed.has(pan)) return;
-    zoomed.add(pan);
     const pic = pan.querySelector('video');
     const label = root.querySelector('[data-share-zoom]');
+    const say = root.querySelector('[data-share-say]');   // the screen-reader line: only when a gesture or key ends
     const mini = root.querySelector('[data-share-mini] i');
     let view = { scale: 1, x: 0, y: 0 };
     const pts = new Map();
@@ -127,7 +147,8 @@
       view = clampPan(view.scale, view.x, view.y, r.width, r.height);
       if (pic) { pic.style.transformOrigin = '0 0'; pic.style.transform = view.scale > 1 ? `translate(${view.x}px, ${view.y}px) scale(${view.scale})` : ''; }
       pan.classList.toggle('zoomed', view.scale > 1);
-      if (label) label.textContent = view.scale > 1 ? `${view.scale.toFixed(1)}× · Double-tap to fit` : 'Pinch to zoom';
+      const text = view.scale > 1 ? `${view.scale.toFixed(1)}× · Double-tap to fit` : 'Pinch to zoom';
+      if (label && label.textContent !== text) label.textContent = text;
       if (mini) { const m = miniRect(view, r.width, r.height); Object.assign(mini.style, { left: m.left + '%', top: m.top + '%', width: m.width + '%', height: m.height + '%' }); }
       root.classList.toggle('vx-zoomed', view.scale > 1);
     }
@@ -154,8 +175,11 @@
         apply();
       }
     });
+    const announce = () => { if (say) say.textContent = view.scale > 1 ? `Zoomed ${view.scale.toFixed(1)} times` : 'Fit to screen'; };
     const up = e => {
+      const was = view.scale;
       pts.delete(e.pointerId);
+      if (pts.size === 0 && view.scale !== was) announce();
       if (pts.size < 2) pinch = null;
       if (pts.size === 0) {
         const moved = drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 10;
@@ -165,7 +189,7 @@
           if (now - lastTap < 320) {   // double-tap: back to fit, or 2.4x around the tapped point
             const r = pan.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
             view = view.scale > 1 ? { scale: 1, x: 0, y: 0 } : { scale: 2.4, x: cx - cx * 2.4, y: cy - cy * 2.4 };
-            apply(); lastTap = 0;
+            apply(); announce(); lastTap = 0;
           }
           else lastTap = now;
         }
@@ -173,8 +197,24 @@
     };
     pan.addEventListener('pointerup', up);
     pan.addEventListener('pointercancel', up);
-    window.addEventListener('resize', () => { if (pan.isConnected) apply(); });   // rotation: stay inside the new box
+    pan.addEventListener('keydown', e => {
+      const r = pan.getBoundingClientRect();
+      const next = keyView(view, e.key, r.width, r.height);
+      if (!next) return;
+      e.preventDefault();
+      view = next; apply(); announce();
+    });
+    const onResize = () => { if (pan.isConnected) apply(); else unzoom(root); };   // rotation: stay inside the new box
+    window.addEventListener('resize', onResize);
+    zoomed.set(pan, () => window.removeEventListener('resize', onResize));
     apply();
+  }
+
+  /// The share stage went away: drop its window listener.
+  function unzoom(root) {
+    const pan = root && root.querySelector && root.querySelector('[data-share-pan]');
+    const done = pan && zoomed.get(pan);
+    if (done) { done(); zoomed.delete(pan); }
   }
 
   // ---------- viewer: full screen (desktop) ----------
@@ -186,5 +226,5 @@
     return false;
   }
 
-  window.ipopCallShare = { support: () => support(env()), start, stop, tune, zoom, fullscreen };
+  window.ipopCallShare = { support: () => support(env()), start, stop, tune, zoom, unzoom, fullscreen };
 })();

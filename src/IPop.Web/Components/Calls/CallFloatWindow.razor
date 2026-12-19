@@ -1,0 +1,101 @@
+@implements IAsyncDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* A minimized 1:1 call with video or a shared screen (mockup call-video-share 10 B/C): the same floating window as a
+   minimized Meeting Room (js/meeting-float.js: drag, snap to the four corners, edge tab, arrow keys, stays over every
+   iPop page, under dialogs). It shows their shared screen, else their camera, else their initials, with Mute, Camera,
+   End and Back to call. js/webrtc-video.js lends meeting-float.js its video (setTrackSource) while this window is up.
+   A voice-only call keeps the small pill. *@
+@{
+    var src = CallSvc.PeerSharing ? "screen" : CallSvc.PeerCameraOn ? "camera" : null;
+    var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
+    var muted = CallSvc.ActiveMe?.IsMuted == true;
+}
+<div class="mx-float vx-call-float" id="mx-float" role="region" aria-label="Call with @PeerName, minimized" @ref="box">
+    <div class="fv @(src is null ? "" : "has-v") @(src == "screen" ? "scr" : "")" aria-hidden="true" @onclick="OnRestore">
+        <video class="mxf-v" autoplay playsinline muted></video>
+        <video class="mxf-v" autoplay playsinline muted></video>
+    </div>
+    @if (src is null)
+    {
+        <div class="fav" aria-hidden="true" @onclick="OnRestore"><span class="ring"><PersonAvatar UserId="@PeerId" Name="@PeerName" Size="56" Class="callx-avatar avatar-remote-speaker" Decorative="true" /></span></div>
+    }
+    @if (src == "screen" && CallSvc.PeerCameraOn)
+    {
+        <span class="vx-fface" aria-hidden="true"><video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted></video></span>
+    }
+    <div class="fgrad" aria-hidden="true"></div>
+    <div class="ftop">
+        <button type="button" class="grip" aria-label="Move call window" title="Drag to move, or use the arrow keys"
+                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"></button>
+        <span class="who avatar-remote-speaker"><span class="dot" aria-hidden="true"></span>@(src == "screen" ? $"{first} is sharing" : PeerName)
+            @if (src == "screen") { <i data-lucide="monitor-up" aria-label="sharing their screen"></i> }
+        </span>
+        <button type="button" class="fx" aria-label="Back to call" title="Back to call" @onclick="OnRestore"><i data-lucide="maximize-2"></i></button>
+    </div>
+    <div class="fbar">
+        <div class="fmeta"><b>@PeerName</b><span>@Elapsed@(CallSvc.LowData ? " · Low data" : "")</span></div>
+        <button type="button" class="fb mxf-mic @(muted ? "off" : "")" aria-label="@(muted ? "Unmute" : "Mute")" title="@(muted ? "Unmute" : "Mute")" @onclick="CallSvc.ToggleMuteAudioAsync">
+            <i data-lucide="@(muted ? "mic-off" : "mic")"></i>
+        </button>
+        <button type="button" class="fb mxf-cam" disabled="@(!CallSvc.CanVideo && !CallSvc.CameraOn)"
+                aria-label="@(CallSvc.CameraOn ? "Stop video" : "Start video")" title="@(CallSvc.CameraOn ? "Stop video" : "Start video")" @onclick="CallSvc.ToggleCameraAsync">
+            <i data-lucide="@(CallSvc.CameraOn ? "video" : "video-off")"></i>
+        </button>
+        <button type="button" class="fb leave" aria-label="End call" title="End call" @onclick="OnLeave"><i data-lucide="phone-off"></i></button>
+    </div>
+    <button type="button" class="pk" aria-label="Show call window with @PeerName">
+        <span class="dot" aria-hidden="true"></span><i data-lucide="chevron-left"></i>
+    </button>
+</div>
+
+@code {
+    [Parameter] public string PeerName { get; set; } = "";
+    [Parameter] public Guid? PeerId { get; set; }
+    [Parameter] public string Elapsed { get; set; } = "";
+    [Parameter] public EventCallback OnRestore { get; set; }
+    [Parameter] public EventCallback OnLeave { get; set; }
+
+    private ElementReference box;
+    private bool attached;
+    private string? shown;
+
+    protected override void OnInitialized() => CallSvc.StateChanged += OnState;
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var src = CallSvc.PeerSharing ? "screen" : CallSvc.PeerCameraOn ? "camera" : "";
+        try
+        {
+            if (!attached)
+            {
+                attached = true;
+                await JS.InvokeVoidAsync("ipopCallVideo.useFloat", true);
+                await JS.InvokeVoidAsync("ipopMeetingFloat.attach", box, true);
+            }
+            if (src != shown)
+            {
+                shown = src;
+                await JS.InvokeVoidAsync("ipopMeetingFloat.show", "peer", src == "" ? null : src, false);
+            }
+            else await JS.InvokeVoidAsync("ipopMeetingFloat.refresh");
+            await JS.InvokeVoidAsync("ipopCallVideo.paint");
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        CallSvc.StateChanged -= OnState;
+        if (!attached) return;
+        try
+        {
+            await JS.InvokeVoidAsync("ipopMeetingFloat.detach");
+            await JS.InvokeVoidAsync("ipopCallVideo.useFloat", false);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}
