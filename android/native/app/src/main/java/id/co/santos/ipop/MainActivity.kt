@@ -155,6 +155,9 @@ class MainActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 currentUrl = url
                 mainFrameFailed = false
+                // A new page load: the old page's camera is gone with it (it never sends cameraStopped), so a stale
+                // camera flag must not give the next voice call a camera-type service.
+                OngoingCallService.setCamera(this@MainActivity, false)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {

@@ -42,8 +42,10 @@ class OngoingCallService : Service() {
                 if (!Perms.granted(c, Manifest.permission.RECORD_AUDIO)) throw IllegalStateException("mic not granted")
                 c.startForegroundService(i)
             } catch (e: Exception) {
-                Log.w(Ipop.TAG, "ongoing call FGS unavailable: ${e.message}")
-                try { c.getSystemService(NotificationManager::class.java).notify(TAG, ID, build(c, name)) } catch (_: SecurityException) { }
+                Log.w(Ipop.TAG, "ongoing call FGS unavailable (running=$active): ${e.message}")
+                if (CallMedia.onStartFailed(active).postPlainNotification) {
+                    try { c.getSystemService(NotificationManager::class.java).notify(TAG, ID, build(c, name)) } catch (_: SecurityException) { }
+                }
             }
         }
 
@@ -101,9 +103,13 @@ class OngoingCallService : Service() {
             }
             active = true
         } catch (e: Exception) {
-            Log.w(Ipop.TAG, "startForeground failed: ${e.message}")
-            try { getSystemService(NotificationManager::class.java).notify(TAG, ID, n) } catch (_: SecurityException) { }
-            stopSelf()
+            // A failed camera on/off restart keeps the running microphone service as it is (CallMedia.onStartFailed).
+            Log.w(Ipop.TAG, "startForeground failed (running=$active, type=$type): ${e.message}")
+            val f = CallMedia.onStartFailed(active)
+            if (f.postPlainNotification) {
+                try { getSystemService(NotificationManager::class.java).notify(TAG, ID, n) } catch (_: SecurityException) { }
+            }
+            if (f.stopService) stopSelf()
         }
         return START_NOT_STICKY
     }

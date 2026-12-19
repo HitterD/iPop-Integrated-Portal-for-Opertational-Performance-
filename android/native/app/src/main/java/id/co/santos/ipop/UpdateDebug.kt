@@ -12,7 +12,7 @@ internal object UpdateDebug {
         val st = i.getStringExtra("debug_state") ?: "offer"
         if (st == "success") { UpdateUi.showSuccess(a, BuildConfig.VERSION_NAME, notes); return }
         var m: Manifest? = Manifest(UpdateManifest.PACKAGE, if (i.getBooleanExtra("debug_pilot", false)) "pilot" else "stable",
-            BuildConfig.VERSION_CODE + 1, "2.1.1", "0".repeat(64), 4_200_000, "/download/android/ipop-0.apk",
+            BuildConfig.VERSION_CODE + 1, "2.2.1", "0".repeat(64), 4_200_000, "/download/android/ipop-0.apk",
             i.getBooleanExtra("debug_mandatory", false), 0, notes, Long.MAX_VALUE)
         var state = when (st) {
             "permission" -> State.Permission

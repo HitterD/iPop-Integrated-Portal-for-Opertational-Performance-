@@ -61,6 +61,14 @@ fun main(args: Array<String>) {
         eq(mic or cam, CallMedia.fgsType(30, cameraOn = true, cameraGranted = true))
         eq(0, CallMedia.fgsType(29, cameraOn = true, cameraGranted = true))      // no such types before Android 11
     }
+    t("failed camera on/off restart of a running service: keeps it, no second notification") {
+        val running = CallMedia.onStartFailed(serviceRunning = true)
+        eq(false, running.stopService)              // stopSelf would end the healthy mic service (background mic muted)
+        eq(false, running.postPlainNotification)    // the service's own (untagged) notification stays the only one
+        val first = CallMedia.onStartFailed(serviceRunning = false)
+        eq(true, first.postPlainNotification)       // first start (e.g. mic not granted): plain "on a call" notification
+        eq(true, first.stopService)
+    }
     t("metered: not-metered (or temporarily) wins; without capabilities the system's answer") {
         eq(false, CallMedia.metered(hasCaps = true, notMetered = true, temporarilyNotMetered = false, fallback = true))
         eq(false, CallMedia.metered(hasCaps = true, notMetered = false, temporarilyNotMetered = true, fallback = true))
