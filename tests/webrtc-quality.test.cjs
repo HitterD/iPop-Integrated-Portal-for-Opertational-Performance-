@@ -113,10 +113,55 @@ test('webrtc-video.js floatTrack: one adapter per stream (the window compares tr
   const v = window.ipopCallVideo;
   assert.equal(v.floatTrack('camera'), null);
   assert.equal(v.floatTrack('screen'), null);
-  let lent = null;
-  window.ipopMeetingFloat = { setTrackSource: fn => { lent = fn; }, refresh() { } };
+  const meetingSource = () => 'meeting';
+  let lent = meetingSource;
+  window.ipopMeetingFloat = { setTrackSource: fn => { const prev = lent; lent = fn; return prev; }, refresh() { } };
   v.useFloat(true);
   assert.equal(typeof lent, 'function');
+  assert.notEqual(lent, meetingSource);
   v.useFloat(false);
-  assert.equal(lent, null);
+  assert.equal(lent, meetingSource, 'the source from before is given back, not null');
+});
+
+function qualityBrowser(enabled) {
+  const timers = [], cleared = [], listeners = [];
+  let statsCalls = 0;
+  const pc = { getStats: async () => { statsCalls++; return new Map(); } };
+  const window = { ipopCallVideo: { state: () => ({ enabled: enabled.value }), peerConnection: () => pc, senders: () => ({}), refresh() { } } };
+  const navigator = { connection: { type: 'cellular', addEventListener: (t, f) => listeners.push(t), removeEventListener() { } } };
+  vm.runInNewContext(fs.readFileSync(js('webrtc-quality.js'), 'utf8'), {
+    window, navigator, console,
+    setInterval: (f, ms) => { timers.push(ms); return timers.length; }, clearInterval: id => cleared.push(id),
+  });
+  return { q: window.ipopCallQuality, timers, cleared, listeners, stats: () => statsCalls };
+}
+
+test('flag OFF: loading the script and every hook is a no-op (no timer, no getStats, no network listener, no Low data)', async () => {
+  const enabled = { value: false };
+  const b = qualityBrowser(enabled);
+  assert.deepEqual(b.timers, [], 'nothing runs at load');
+  b.q.start();
+  assert.deepEqual(b.timers, []);
+  assert.deepEqual(b.listeners, []);
+  assert.equal(b.q.active(), false);
+  await b.q.sample();
+  b.q.recheck();
+  assert.equal(b.stats(), 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(b.q.flags())), { lowData: false, videoPaused: false }, 'even on mobile data');
+});
+
+test('flag ON: a call starts the 5 s sampling and the network listener; the end of the call stops them', async () => {
+  const enabled = { value: true };
+  const b = qualityBrowser(enabled);
+  assert.deepEqual(b.timers, [], 'still nothing at load: webrtc-video.js starts it per call');
+  b.q.start();
+  assert.deepEqual(b.timers, [5000]);
+  assert.deepEqual(b.listeners, ['change']);
+  assert.equal(b.q.flags().lowData, true);
+  await b.q.sample();
+  assert.equal(b.stats(), 1);
+  b.q.stop();
+  assert.equal(b.q.active(), false);
+  assert.equal(b.cleared.length, 1);
+  assert.equal(b.q.flags().lowData, false);
 });

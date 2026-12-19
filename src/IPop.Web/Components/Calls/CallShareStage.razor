@@ -13,7 +13,7 @@
 {
     <div class="vx-layer vx-share-layer" @ref="root">
         <div class="vx-bg is-share">
-            <div class="vx-pan" data-share-pan tabindex="0" role="img" aria-label="@($"{PeerName}'s screen. Pinch or press plus and minus to zoom, arrow keys to move, 0 to fit.")" aria-keyshortcuts="+ - 0 ArrowLeft ArrowRight ArrowUp ArrowDown">
+            <div class="vx-pan" data-share-pan tabindex="0" role="application" aria-roledescription="zoomable shared screen" aria-label="@($"{PeerName}'s screen. Pinch or press plus and minus to zoom, arrow keys to move, 0 to fit.")" aria-keyshortcuts="+ - 0 ArrowLeft ArrowRight ArrowUp ArrowDown">
                 <video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted aria-label="@($"{PeerName}'s screen")"></video>
             </div>
         </div>

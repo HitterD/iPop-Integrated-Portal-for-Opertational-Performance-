@@ -129,4 +129,17 @@ public class CallFloatUiTests
         Assert.Contains("Video paused", cut.Find(".vx-pause").TextContent);
         Assert.Contains("Video is paused so you can still hear each other", cut.Find(".callx-weak").TextContent);
     }
+
+    [Fact]
+    public void Their_paused_camera_says_Video_paused_instead_of_a_frozen_picture()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { PeerCameraOn = true, PeerVideoPaused = true });
+        var cut = Rendered(ctx, calls);
+        Assert.Contains("frozen", cut.Find(".vx-remote").ClassName);
+        Assert.Contains("connection is weak", cut.Find(".vx-pause").GetAttribute("title"));
+        Assert.Empty(cut.FindAll(".callx-weak"));   // my own link is fine: no note about mine
+    }
 }

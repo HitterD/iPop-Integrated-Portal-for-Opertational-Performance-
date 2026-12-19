@@ -43,8 +43,8 @@
   function parseMedia(payload) {
     try {
       const o = typeof payload === 'string' ? JSON.parse(payload) : payload;
-      return { cam: o?.cam === true, screen: o?.screen === true };
-    } catch { return { cam: false, screen: false }; }
+      return { cam: o?.cam === true, screen: o?.screen === true, paused: o?.paused === true };
+    } catch { return { cam: false, screen: false, paused: false }; }
   }
 
   /// One screen at a time: the other side just started sharing while I share -> mine stops (the last one to start wins).
@@ -108,7 +108,8 @@
   // Bumped by every camera request and by the end of the call: a camera prompt that resolves after the call
   // ended, or after a newer on/off, is stopped instead of being left on.
   let generation = 0;
-  const peer = { cam: false, screen: false };
+  const peer = { cam: false, screen: false, paused: false };   // paused: their poor link paused their camera
+  let toldPaused = false;
   // Remote video per receiving transceiver: the callee's ontrack fires before the slots are known.
   let remote = new Map();
 
@@ -118,7 +119,7 @@
     notify('OnVideoState', {
       enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen,
       peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount,
-      ...quality(),
+      ...quality(), peerVideoPaused: canVideo && peer.cam && peer.paused,
     });
   }
 
@@ -129,7 +130,9 @@
   }
 
   function tell() {
-    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: !!screen }));
+    // paused: my camera is paused for a poor link, so the other side says "Video paused" instead of showing a frozen picture.
+    toldPaused = !!quality().videoPaused;
+    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: !!screen, paused: toldPaused }));
   }
 
   // ---------- painting: any <video data-call-video="local-camera|remote-camera"> shows its stream ----------
@@ -172,6 +175,7 @@
 
   function changed() {
     report(); paint();
+    if (canVideo && !!quality().videoPaused !== toldPaused) tell();   // Video paused started / ended: tell the other side
     const q = window.ipopCallQuality;
     if (q && q.apply) q.apply();   // camera on/off, a share starting or ending: the face profile follows
     if (floating && window.ipopMeetingFloat) window.ipopMeetingFloat.refresh();   // a track came or went under the minimized window
@@ -197,7 +201,9 @@
   function onPeer(connection, id, isCaller, notifier) {
     pc = connection; callId = id; notifyFn = notifier || notifyFn;
     flagOn = enabled();
-    canVideo = false; sentFor = null; peer.cam = false; peer.screen = false; remote = new Map();
+    canVideo = false; sentFor = null; peer.cam = false; peer.screen = false; peer.paused = false; remote = new Map();
+    const q = window.ipopCallQuality;
+    if (flagOn && q && q.start) q.start();   // adaptive quality only runs for calls with video switched on
     slots = { camera: null, screen: null };
     if (flagOn && isCaller && pc.addTransceiver) {
       slots.camera = pc.addTransceiver('video', { direction: 'sendrecv' });
@@ -246,12 +252,14 @@
   /// the camera stays open to be put on the next connection. Otherwise it is stopped.
   function onEnd(keep) {
     pc = null; slots = { camera: null, screen: null }; canVideo = false; sentFor = null;
-    peer.cam = false; peer.screen = false; remote = new Map();
+    peer.cam = false; peer.screen = false; peer.paused = false; remote = new Map();
     if (!keep) {
       generation++;
       stopCamera();
       stopScreen();
       callId = null;
+      const q = window.ipopCallQuality;
+      if (q && q.stop) q.stop();
     }
     changed();
   }
@@ -375,7 +383,7 @@
     if (!callId || id !== callId) return;
     const m = parseMedia(payload);
     const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies);
-    peer.cam = m.cam; peer.screen = m.screen;
+    peer.cam = m.cam; peer.screen = m.screen; peer.paused = m.paused;
     if (replaced) {   // one screen at a time: the one who started last is shown, my share stops
       stopScreen();
       if (slots.screen) slots.screen.sender.replaceTrack(null).catch(() => { });
@@ -396,7 +404,7 @@
   }
 
   function state() {
-    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount };
+    return { enabled: flagOn, canVideo, cameraOn: !!camera, sharing: !!screen, peerCameraOn: canVideo && peer.cam, peerSharing: canVideo && peer.screen, facing, cameras: cameraCount, peerVideoPaused: canVideo && peer.cam && peer.paused };
   }
 
   // ---------- for webrtc-share.js ----------
@@ -435,15 +443,18 @@
   }
   /// The minimized 1:1 call window borrows meeting-float.js: its video comes from here while it is up.
   let floating = false;
+  let floatPrev = null;   // the source meeting-float.js had before (given back when the call window closes)
   function useFloat(on) {
     const f = window.ipopMeetingFloat;
+    if (!f || !f.setTrackSource || !!on === floating) { floating = !!on; return; }
     floating = !!on;
-    if (f && f.setTrackSource) f.setTrackSource(floating ? (identity, source) => floatTrack(source) : null);
+    if (floating) floatPrev = f.setTrackSource((identity, source) => floatTrack(source));
+    else { f.setTrackSource(floatPrev); floatPrev = null; }
   }
 
   const senders = () => ({ camera: slots.camera ? slots.camera.sender : null, screen: slots.screen ? slots.screen.sender : null, cameraTrack: camera, sharing: !!screen || (canVideo && peer.screen) });
 
   const localTrack = () => camera;
   const chosenCamera = () => chosen;
-  window.ipopCallVideo = { floatTrack, useFloat, senders, peerConnection: () => pc, refresh: changed, setShareRank: w => { winsTies = !!w; }, setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
+  window.ipopCallVideo = { floatTrack, useFloat, senders, peerConnection: () => (flagOn ? pc : null), refresh: changed, setShareRank: w => { winsTies = !!w; }, setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
 })();

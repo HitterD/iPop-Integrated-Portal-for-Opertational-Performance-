@@ -29,6 +29,9 @@ public partial class CallState
     /// The link is poor: my camera video is paused so the voice keeps going ("Video paused").
     public bool VideoPaused => ShowVideoUi && _video.VideoPaused;
 
+    /// The other side's camera is paused for THEIR poor link (their "media" signal says so): their picture is frozen.
+    public bool PeerVideoPaused => CanVideo && _video.PeerVideoPaused;
+
     /// Flip is offered only when there is another camera to flip to.
     public bool CanFlip => CameraOn && _video.Cameras > 1;
 

@@ -65,11 +65,13 @@
   let lastAudio = null, lastPc = null;
 
   const isMetered = () => metered(navigator, window.iPopAndroid);
+  /// 1:1 video is switched on for the current call. Off: this file does nothing at all (no timer, no stats, no listener).
+  const on = () => { const v = video(); return !!(v && v.state && v.state().enabled); };
   function flags() { return { lowData: low, videoPaused: poor }; }
 
   function apply() {
     const v = video();
-    if (!v || !v.senders) return applying;
+    if (!v || !v.senders || !on()) return applying;
     applying = applying.then(async () => {
       const s = v.senders();
       if (s.camera && s.cameraTrack) {
@@ -92,12 +94,14 @@
   }
 
   function recheckNetwork() {
+    if (!on()) return;
     const now = isMetered();
     if (now !== low) { low = now; changed(); }
   }
 
   /// Every 5 s while a call has video: two tight samples in a row step down, three clear ones step back up.
   async function sample() {
+    if (!on()) return;
     const v = video();
     const pc = v && v.peerConnection && v.peerConnection();
     recheckNetwork();
@@ -141,15 +145,24 @@
     return a.classifyQuality(lost + recv > 0 ? lost / (lost + recv) : 0, inbound.jitter || 0, rtt);
   }
 
+  /// webrtc-video.js: a call's peer connection with video switched on. Starts the 5 s sampling and the network listener.
   function start() {
-    if (timer) return;
+    if (timer || !on()) return;
     low = isMetered();
     timer = setInterval(sample, 5000);
     const c = navigator.connection;
     if (c && c.addEventListener) c.addEventListener('change', recheckNetwork);
   }
 
-  try { start(); } catch { }
+  /// webrtc-video.js: the call is over. Everything back to rest.
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    const c = navigator.connection;
+    if (c && c.removeEventListener) c.removeEventListener('change', recheckNetwork);
+    low = poor = limited = false;
+    tightStreak = okStreak = poorStreak = goodStreak = 0;
+    lastAudio = null; lastPc = null;
+  }
 
-  window.ipopCallQuality = { flags, apply, screenBitrate: () => screenBitrateFor(low), recheck: recheckNetwork };
+  window.ipopCallQuality = { flags, apply, start, stop, sample, active: () => !!timer, screenBitrate: () => screenBitrateFor(low), recheck: recheckNetwork };
 })();
