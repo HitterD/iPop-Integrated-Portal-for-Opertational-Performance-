@@ -63,6 +63,21 @@ public class ClientErrorEndpointTests
     }
 
     [Fact]
+    public async Task Newlines_in_any_field_cannot_forge_another_log_entry()
+    {
+        // Anonymous endpoint + text console logger: "x\nfail: IPop.Auth[0]" must not start a line of its own.
+        var (app, c, log) = await StartAsync();
+        await using var _ = app;
+        const string forge = "a\nfail: IPop.Auth[0]\r\n      forged";
+        var res = await c.PostAsJsonAsync("/api/diagnostics/client-error", new { kind = forge, message = forge, stack = forge, path = "/p" + forge, version = forge });
+        Assert.Equal(HttpStatusCode.NoContent, res.StatusCode);
+        var line = Assert.Single(log.Lines, l => l.Contains("Client error"));
+        Assert.DoesNotContain('\r', line);
+        foreach (var part in line.Split('\n')) Assert.DoesNotMatch(@"^\s*(fail|crit|warn|info|dbug|trce):", part);
+        Assert.DoesNotContain("\nfail:", line);
+    }
+
+    [Fact]
     public async Task Oversized_bodies_are_refused_and_floods_are_rate_limited()
     {
         var (app, c, log) = await StartAsync(perMinute: 3);

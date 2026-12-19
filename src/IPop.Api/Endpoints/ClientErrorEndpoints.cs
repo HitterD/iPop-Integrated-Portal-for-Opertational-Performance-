@@ -40,7 +40,7 @@ public static partial class ClientErrorEndpoints
             if (r is null) return Results.BadRequest();
 
             logs.CreateLogger("IPop.ClientErrors").LogWarning(
-                "Client error {Kind} on {Path} (version {Version}): {Message}\n{Stack}",
+                "Client error {Kind} on {Path} (version {Version}): {Message} | stack: {Stack}",
                 Clean(r.Kind, 20), Clean(PathOnly(r.Path), 200), Clean(r.Version, 64), Clean(r.Message, 500), Clean(r.Stack, 2000));
             return Results.NoContent();
         }).AllowAnonymous().RequireRateLimiting(RateLimitPolicy);
@@ -57,12 +57,16 @@ public static partial class ClientErrorEndpoints
         s = Email().Replace(s, "[email]");
         s = Digits().Replace(s, "[n]");
         s = Query().Replace(s, "?[q]");
-        s = new string(s.Select(c => char.IsControl(c) && c != '\n' ? ' ' : c).ToArray());
+        // One log entry, always: CR/LF (stack lines included) become " | ", so an anonymous report cannot start a
+        // forged "fail: ..." line in the text console log; other control characters become spaces.
+        s = NewLine().Replace(s, " | ");
+        s = new string(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
         return s.Length > max ? s[..max] : s;
     }
 
     [GeneratedRegex(@"eyJ[\w-]+\.[\w-]+\.[\w-]*")] private static partial Regex Jwt();
     [GeneratedRegex(@"[\w.+-]+@[\w-]+(\.[\w-]+)+")] private static partial Regex Email();
+    [GeneratedRegex(@"\r\n|\r|\n|\u2028|\u2029")] private static partial Regex NewLine();
     [GeneratedRegex(@"\d{6,}")] private static partial Regex Digits();
     [GeneratedRegex(@"\?[^\s""')]+")] private static partial Regex Query();
 }
