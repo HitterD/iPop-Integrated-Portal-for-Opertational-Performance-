@@ -95,15 +95,7 @@ public class CallVideoScreenTests
         calls.OnVideoState(Capable with { PeerCameraOn = true });
         var cut = Rendered(ctx, calls);
 
-        cut.Find(".vx-full .callx-audio").Click();
-        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.NotEmpty(cut.FindAll(".vx-full"));   // the menu was open: Esc is its
-
-        cut.Find(".vx-full .callx-audio").Click();   // close it
-        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.NotEmpty(cut.FindAll(".vx-full"));   // the same key press that closed the menu never also minimizes
-        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".vx-full .callx-audio-pop")));   // closed and rendered (slow CI)
-        Thread.Sleep(900);                          // a later, separate Esc (past the 400 ms window) does
+        // Esc on the screen (no menu open) minimizes to the floating window
         cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".mx-float.vx-call-float")));
         Assert.Empty(cut.FindAll(".vx-full"));
@@ -112,6 +104,16 @@ public class CallVideoScreenTests
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full")));
         cut.Find(".vx-top .vx-min").Click();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".mx-float.vx-call-float")));
+        cut.Find(".mx-float .fx[aria-label='Back to call']").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full")));
+
+        // the Audio menu is open: Esc is the menu's; the same key press that closed it never also minimizes
+        cut.Find(".vx-full .callx-audio").Click();
+        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.NotEmpty(cut.FindAll(".vx-full"));
+        cut.Find(".vx-full .callx-audio").Click();   // closed
+        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.NotEmpty(cut.FindAll(".vx-full"));   // (a later, separate Esc minimizes again: real-browser run)
     }
 
     [Fact]
