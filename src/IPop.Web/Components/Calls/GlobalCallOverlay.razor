@@ -144,12 +144,13 @@ else if (CallSvc.IsIncomingRing)
 {
     var caller = CallSvc.RemotePeer?.Name ?? "Colleague";
     var callerId = IPop.Web.Services.CallState.AvatarId(CallSvc.RemotePeer);
-    <div class="callx-incoming @(busy ? "" : "mi-ringing-call")" role="alertdialog" aria-live="assertive" aria-label="Incoming call from @caller">
+    var ring = DarkRing;
+    <div class="callx-incoming@(ring ? " vx-ring" : "") @(busy ? "" : "mi-ringing-call")" role="alertdialog" aria-live="assertive" aria-label="Incoming call from @caller">
         <div class="callx-incoming-main">
             <PersonAvatar UserId="@callerId" Name="@caller" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
             <div class="callx-incoming-text">
                 <strong>@caller</strong>
-                <span><i data-lucide="phone-incoming"></i> Incoming voice call…</span>
+                <span><i data-lucide="phone-incoming"></i> @(ring ? "Incoming call…" : "Incoming voice call…")</span>
             </div>
         </div>
         @if (CallSvc.NeedsHttps)
@@ -171,8 +172,17 @@ else if (CallSvc.IsIncomingRing)
         }
         <div class="callx-incoming-actions">
             <button type="button" class="callx-btn callx-decline" disabled="@busy" @onclick="DeclineCall"><i data-lucide="phone-off"></i> Decline</button>
-            <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="() => showReplies = !showReplies"><i data-lucide="message-square-text"></i> Message</button>
-            <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
+            @if (ring)
+            {
+                @* dark card: Decline | Accept on one row, the message button under them (DOM order = visual order for Tab) *@
+                <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
+                <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="ToggleReplies"><i data-lucide="message-square-text"></i> Decline with a message</button>
+            }
+            else
+            {
+                <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="ToggleReplies"><i data-lucide="message-square-text"></i> Message</button>
+                <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
+            }
         </div>
     </div>
 }
@@ -226,7 +236,8 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
         var hasVideo = videoUi && CallSvc.HasVideo;
         var theirScreen = hasVideo && CallSvc.PeerSharing;
         var kind = theirScreen ? "Screen share" : hasVideo ? "Video call" : "Voice call";
-        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(videoUi ? (Phone.IsPhone ? " vx-on" : " vx-win") : "")}{(hasVideo ? " vx-vid" : "")}{(theirScreen ? " vx-recv" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" role="dialog" aria-label="@(hasVideo ? "Video" : "Voice") call with @peerName">
+        var dark = !Phone.IsPhone && (videoUi || (isOutgoing && CallSvc.VideoFeature));
+        <div @ref="dragEl" class="@($"callx-window{(Phone.IsPhone ? " m-call-full" : AudioPopOpen ? " has-audio-pop" : "")}{(videoUi ? (Phone.IsPhone ? " vx-on" : " vx-win") : "")}{(dark ? " vx-dark" : "")}{(hasVideo ? " vx-vid" : "")}{(theirScreen ? " vx-recv" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" role="dialog" aria-label="@(hasVideo ? "Video" : "Voice") call with @peerName">
             @PhoneHeadOrDesktop(stateLabel, stateClass, peerName, isOutgoing ? "Voice call · calling" : $"{kind} · {FormattedElapsed}", theirScreen ? "monitor-up" : hasVideo && CallSvc.PeerCameraOn ? "video" : null)
             @WaitingBanner()
             @if (videoUi) { <CallShareBanner Phone="Phone.IsPhone" PeerName="@peerName" /> }
@@ -265,7 +276,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
             <div class="callx-controls">
                 @if (CallSvc.IsActiveCall)
                 {
-                    <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")">
+                    <button type="button" class="callx-ctrl @(muted ? "on" : "")" @onclick="ToggleMute" aria-pressed="@(muted ? "true" : "false")" data-tip="@(muted ? "Unmute" : "Mute")">
                         <span><i data-lucide="@(muted ? "mic-off" : "mic")"></i></span>@(muted ? "Unmute" : "Mute")
                     </button>
                     @if (CallSvc.ShowVideoUi) { <CallCameraButton /><CallShareButton /> }
@@ -275,7 +286,7 @@ else if (CallSvc.IsOutgoingRing || CallSvc.IsActiveCall)
                     @AddPersonButton()
                 }
                 <CallAudioButton Open="showAudio" OnClick="ToggleAudio" />
-                <button type="button" class="callx-ctrl hangup" @onclick="EndCall">
+                <button type="button" class="callx-ctrl hangup" @onclick="EndCall" data-tip="@(isOutgoing ? "Cancel" : "End call")">
                     <span><i data-lucide="phone-off"></i></span>@(isOutgoing ? "Cancel" : "End")
                 </button>
                 <CallAudioPanel Open="showAudio" OpenChanged="SetAudioOpen" />
@@ -335,6 +346,9 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         }
     };
 
+    /// The dark 1:1 ring card (css/v6/call-screen.css): a computer with 1:1 video switched on. Phone, group and flag-off keep theirs.
+    private bool DarkRing => !Phone.IsPhone && CallSvc.VideoFeature;
+
     /// 1:1 call minimized on a computer with video or a shared screen: the floating window (meeting-float.js) replaces the pill.
     private bool FloatShown => isMinimized && !Phone.IsPhone && CallSvc.ShowVideoUi && CallSvc.HasVideo;
 
@@ -361,6 +375,8 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         }
     };
     private bool showReplies;
+    private bool iconsPending;
+    private void ToggleReplies() { showReplies = !showReplies; iconsPending = showReplies; }
     private bool showAudio;
     private bool showAddPerson;
     private bool busy;
@@ -390,6 +406,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
         try
         {
             if (firstRender) await CallSvc.WatchDeviceSwitchesAsync();
+            if (iconsPending) { iconsPending = false; await JS.InvokeVoidAsync("ipop.icons"); }   // the quick replies' Send glyph
             if (renderedDragKind is null)
             {
                 if (attachedDragId is null) return;
@@ -596,7 +613,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private RenderFragment AddPersonButton() => __builder =>
     {
         <button type="button" class="callx-ctrl callx-add-person @(showAddPerson ? "on" : "")" @onclick="ToggleAddPerson"
-                aria-expanded="@(showAddPerson ? "true" : "false")" title="Add person to the call">
+                aria-expanded="@(showAddPerson ? "true" : "false")" title="Add person to the call" data-tip="Add person">
             <span><i data-lucide="user-plus"></i></span>Add person
         </button>
     };
