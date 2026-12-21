@@ -335,7 +335,7 @@
   function stopScreen() {
     shareEpoch++;
     if (screen) { try { screen.stop(); } catch { } }
-    screen = null;
+    screen = null; shareOver = false;   // a finished share is never a "replace" again
   }
 
   function stopCamera() {

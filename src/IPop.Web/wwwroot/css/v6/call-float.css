@@ -13,9 +13,62 @@
 
 /* ---------- minimized 1:1 call: the Meeting Room floating window (meeting-float.css) in the call colour ---------- */
 .mx-float.vx-call-float { --a: var(--accent); }
-.vx-call-float .fav .ring { display: grid; place-items: center; }
+.vx-call-float .fav .ring { display: grid; place-items: center; overflow: hidden; }
 .vx-call-float .fv.scr video { object-fit: contain; background: #000; }
 .vx-fface { position: absolute; right: 8px; top: 44px; z-index: 2; width: 64px; height: 44px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); pointer-events: none; }
+
+/* ---------- the floating window, polish PR 5 (mockup call-video-ui-polish G): the call screen's dark language, sized by the
+   same --u as call-screen.css (bigger on big / zoomed-out screens, never below a usable minimum on small windows); their
+   mic-off and a network dot in the name chip; while I share a green frame + "You are sharing" + Stop share. Desktop only
+   (the phone keeps its pill); meeting-float.js reads the size on attach / resize. No backdrop-filter. ---------- */
+.mx-float.vx-call-float {
+  --u-zoom: 0px;
+  --u: max(clamp(.8px, min(calc(.35px + 100vw * .00045), calc(.35px + 100vh * .00072)), 1.6px), var(--u-zoom));
+  width: max(288px, calc(336 * var(--u))); height: max(180px, calc(210 * var(--u))); --mxf-gap: max(14px, calc(20 * var(--u)));
+  border-radius: calc(20 * var(--u)); background: #0b1410; border-color: rgba(255,255,255,.16); color: #fff;
+}
+@media (max-resolution: .95dppx) { .mx-float.vx-call-float { --u-zoom: 1.1px; } }
+@media (max-resolution: .85dppx) { .mx-float.vx-call-float { --u-zoom: 1.25px; } }
+@media (max-resolution: .72dppx) { .mx-float.vx-call-float { --u-zoom: 1.5px; } }
+@media (max-resolution: .55dppx) { .mx-float.vx-call-float { --u-zoom: 2px; } }
+.mx-float.vx-call-float[data-peek] { width: 44px; height: 84px; }
+.mx-float.vx-call-float .fav { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(8 * var(--u)); box-sizing: border-box; padding: calc(30 * var(--u)) 8px calc(58 * var(--u)); background: radial-gradient(110% 100% at 30% 0%, #24493a, #0b1410 80%); }
+.mx-float.vx-call-float .fav .ring { flex: none; width: calc(64 * var(--u)); height: calc(64 * var(--u)); border-radius: calc(21 * var(--u)); font-size: calc(27 * var(--u)); box-shadow: 0 0 0 calc(4 * var(--u)) rgba(255,255,255,.07); }
+.mx-float.vx-call-float .fav .ring .callx-avatar { width: 100% !important; height: 100% !important; font-size: inherit !important; }
+.mx-float.vx-call-float .fav .cam-off { position: static; max-width: 100%; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: max(11.5px, calc(12 * var(--u))); color: rgba(255,255,255,.85); white-space: nowrap; overflow: hidden; }
+.mx-float.vx-call-float .fav .cam-off svg.lucide { flex: none; width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+.mx-float.vx-call-float .fgrad { height: calc(96 * var(--u)); background: linear-gradient(transparent, rgba(0,0,0,.78)); }
+.mx-float.vx-call-float .ftop { height: calc(48 * var(--u)); padding: calc(9 * var(--u)) calc(9 * var(--u)) 0 calc(11 * var(--u)); }
+.mx-float.vx-call-float .who { height: max(24px, calc(26 * var(--u))); font-size: max(12px, calc(12.5 * var(--u))); gap: calc(7 * var(--u)); padding: 0 calc(10 * var(--u)) 0 calc(8 * var(--u)); max-width: 72%; background: rgba(11,20,16,.78); }
+.mx-float.vx-call-float .who .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-float.vx-call-float .who .net { flex: none; width: calc(8 * var(--u)); height: calc(8 * var(--u)); min-width: 7px; min-height: 7px; border-radius: 50%; background: #4cd787; }
+.mx-float.vx-call-float .who .net.fair { background: #fbbf24; }
+.mx-float.vx-call-float .who .net.poor { background: #f87171; }
+.mx-float.vx-call-float .who .mi { flex: none; width: max(16px, calc(18 * var(--u))); height: max(16px, calc(18 * var(--u))); border-radius: 50%; display: grid; place-items: center; background: #dc2626; }
+.mx-float.vx-call-float .who .mi svg.lucide { width: calc(11 * var(--u)); height: calc(11 * var(--u)); }
+.mx-float.vx-call-float .fx { width: max(30px, calc(32 * var(--u))); height: max(30px, calc(32 * var(--u))); }
+.mx-float.vx-call-float .fx::after { content: ""; position: absolute; inset: calc(-1 * max(7px, 7 * var(--u))); border-radius: 50%; }   /* >= 44 px hit area, also zoomed out */
+.mx-float.vx-call-float .fx svg.lucide { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.mx-float.vx-call-float .fbar { left: calc(12 * var(--u)); right: calc(12 * var(--u)); bottom: calc(10 * var(--u)); gap: calc(8 * var(--u)); }
+.mx-float.vx-call-float .fmeta { overflow: hidden; }
+.mx-float.vx-call-float .fmeta b, .mx-float.vx-call-float .fmeta span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-float.vx-call-float .fmeta b { font-size: max(12.5px, calc(13.5 * var(--u))); }
+.mx-float.vx-call-float .fmeta span { font-size: max(11.5px, calc(12 * var(--u))); color: rgba(255,255,255,.8); }
+.mx-float.vx-call-float .fb { width: max(38px, calc(42 * var(--u))); height: max(38px, calc(42 * var(--u))); background: rgba(255,255,255,.18); color: #fff; }
+.mx-float.vx-call-float .fb::after { inset: calc(-1 * max(4px, 4 * var(--u))); }   /* >= 46 px hit area, also zoomed out */
+.mx-float.vx-call-float .fb svg.lucide { width: calc(19 * var(--u)); height: calc(19 * var(--u)); }
+.mx-float.vx-call-float .fb:hover { background: rgba(255,255,255,.3); }
+.mx-float.vx-call-float .fb.off { background: #fff; color: #10201a; }
+.mx-float.vx-call-float .fb.off:hover { background: #e3ebe5; }
+.mx-float.vx-call-float .fb.stop { background: #228055; }
+.mx-float.vx-call-float .fb.stop:hover { background: #1c6b47; }
+.mx-float.vx-call-float .fb.leave { width: max(50px, calc(58 * var(--u))); border-radius: 999px; background: #dc2626; }
+.mx-float.vx-call-float .fb.leave:hover { background: #c11f1f; }
+.mx-float.vx-call-float button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.mx-float.vx-call-float .vx-fface { right: calc(10 * var(--u)); top: calc(52 * var(--u)); width: calc(84 * var(--u)); height: calc(56 * var(--u)); border-radius: calc(10 * var(--u)); box-shadow: 0 0 0 1.5px rgba(255,255,255,.7), 0 6px 14px rgba(0,0,0,.4); }
+.mx-float.vx-call-float .vx-pause.sm { top: 42%; padding: 6px 12px; font-size: 12px; gap: 6px; background: rgba(11,20,16,.84); }
+.mx-float.vx-call-float .vx-pause.sm svg.lucide { width: 14px; height: 14px; }
+.mx-float.vx-call-float.is-sharing { box-shadow: 0 0 0 calc(3 * var(--u)) #4cd787, 0 18px 44px rgba(0,0,0,.5); }
 
 /* ---------- phone pill: 52 x 40 thumbnail of their screen / camera instead of the avatar ---------- */
 .vx-pthumb { position: relative; display: inline-flex; flex: none; width: 52px; height: 40px; border-radius: 8px; overflow: visible; background: #000; }

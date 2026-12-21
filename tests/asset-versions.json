@@ -101,7 +101,7 @@
   "css/v6/calendar-settings.css": ["20261217-hol1","3a0991c2671e813b"],
   "css/v6/calendar.css": ["20261217-cal203","4c95c6945e9e3db9"],
   "css/v6/call-audio.css": ["20261216-cam3","f568f130ed54f719"],
-  "css/v6/call-float.css": ["20261219-float3","dfd5efb22005d19a"],
+  "css/v6/call-float.css": ["20261221-float8","034d9e319c3d456e"],
   "css/v6/call-fullscreen.css": ["20261221-share3","fb88647ff8ca5215"],
   "css/v6/call-screen.css": ["20261221-polish3","8b45d4dbdcc5a6d4"],
   "css/v6/call-share.css": ["20261218-share3","71fe638444b49ad5"],
@@ -231,7 +231,7 @@
   "js/webrtc-quality.js": ["20261219-float3","636692a16824b679"],
   "js/webrtc-share.js": ["20261219-float3","632790c15de965c6"],
   "js/webrtc-video-devices.js": ["20261218-vxui6","b171b0fffd2df6cd"],
-  "js/webrtc-video.js": ["20261221-share1","6457dd52f949daf6"],
+  "js/webrtc-video.js": ["20261221-float5","9b01947f9c6dfd93"],
   "js/xls-preview.js": ["20261216-speed","7803b5fc637112dd"],
   "lib/qrcode/qrcode.js": ["2.0.4","79ec86f82856005b"]
 }
