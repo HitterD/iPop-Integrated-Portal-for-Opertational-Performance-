@@ -173,34 +173,15 @@ public partial class CallState : IAsyncDisposable
             {
                 if (_peerCallId != signal.CallId) { _peerCallId = signal.CallId; _peerConnection = null; }
                 _selfRef ??= DotNetObjectReference.Create(this);
-                if (signal.Type == "rejoin")
-                {
-                    // The peer reloaded or reconnected: whatever tab it is now is the peer, and
-                    // our old peer connection is dead. Rebuild ours and answer its next offer.
-                    // Both sides came back at once (an API restart): both sent "rejoin" and both
-                    // would wait for an offer. The tab with the lower id offers, the other answers.
-                    _peerConnection = signal.From;
-                    WebRtcState = "reconnecting";
-                    StateChanged?.Invoke();
-                    if (_rejoinSentFor == signal.CallId && string.CompareOrdinal(_tabId, StripTab(signal.From)) < 0)
-                    {
-                        _rejoinSentFor = null;
-                        await _js.InvokeVoidAsync("ipopAudio.endCall", true);   // same call: keep the devices
-                        await _js.InvokeVoidAsync("ipopAudio.initCall", signal.CallId, true, _selfRef, _iceServers);
-                        if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                        return;
-                    }
-                    _rejoinSentFor = null;
-                    await _js.InvokeVoidAsync("ipopAudio.resetPeer", signal.CallId);
-                    if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                    return;
-                }
+                if (signal.Type == "rejoin") { await OnPeerRejoinAsync(signal); return; }
                 if (signal.From is not null)
                 {
                     if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
                     else if (_peerConnection is not null && _peerConnection != signal.From) return;
                 }
-                await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload).AsTask());
+                // The peer took our rejoin offer: a "rejoin" of theirs from now on is their own reload, not one crossing ours.
+                if (signal.Type == "answer" && _rejoinSentFor == signal.CallId) _rejoinSentFor = null;
+                await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload, PoliteTo(_tabId, signal.From)).AsTask());
             }
         });
 
@@ -321,8 +302,6 @@ public partial class CallState : IAsyncDisposable
         if (DateTime.UtcNow - _configLoadedAt < ConfigMaxAge) return;
         await LoadConfigAsync();
     }
-
-    private static string? StripTab(string? from) => from is { } f && f.StartsWith("tab:", StringComparison.Ordinal) ? f[4..] : from;
 
     /// The call I'm in and the ringing one are different: the new one waits (banner), never replaces.
     private bool IsWaitingCandidate(CallRoomDto room)
