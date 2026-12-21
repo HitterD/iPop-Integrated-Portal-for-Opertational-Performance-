@@ -192,6 +192,17 @@ test('replace, not race: I share after seeing theirs -> "over"; the tie winner s
   assert.ok(a.calls.some(c => c[0] === 'OnShareReplaced'));
 });
 
+test('"over" ends with the share: a later share after theirs stopped is not a replace', async () => {
+  const b = harness();
+  b.v.peerMedia('c1', '{"cam":false,"screen":true,"paused":false}');
+  let started = b.s.start(); const t = await b.answer(); await started;
+  assert.match(b.signals().pop(), /"over":true/);
+  await b.v.clearScreen(t);                                            // I stop
+  b.v.peerMedia('c1', '{"cam":false,"screen":false,"paused":false}');   // they stop too
+  started = b.s.start(); await b.answer(); await started;
+  assert.equal(b.signals().pop(), '{"cam":false,"screen":true,"paused":false}');
+});
+
 test('rejoin / ICE rebuild keeps the share and puts it on the new connection; a real hang-up stops it', async () => {
   const h = harness();
   const started = h.s.start();

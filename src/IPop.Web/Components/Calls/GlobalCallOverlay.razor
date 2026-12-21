@@ -300,7 +300,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     private DateTime lastVideoAt = DateTime.MinValue;
 
     /// 1:1 call minimized on a computer with video or a shared screen: the floating window (meeting-float.js) replaces the pill.
-    private bool FloatShown => isMinimized && !Phone.IsPhone && CallSvc.ShowVideoUi && CallSvc.HasVideo;
+    private bool FloatShown => isMinimized && !Phone.IsPhone && CallSvc.ShowVideoUi && (CallSvc.HasVideo || CallSvc.Sharing);   // my share alone too (Stop share + green frame)
 
     /// ind: a small Lucide icon after the subtitle (their camera "video" / their screen "monitor-up"), null = none.
     private RenderFragment PhoneHeadOrDesktop(string stateLabel, string stateClass, string title, string sub, string? ind = null) => __builder =>
