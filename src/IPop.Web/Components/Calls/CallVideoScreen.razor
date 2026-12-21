@@ -101,18 +101,18 @@
 
     // The Audio menu closes itself on Esc before this handler runs (same key press): a menu that was open a moment ago
     // means this Esc was the menu's, not a request to minimize.
-    private DateTime menuClosedAt = DateTime.MinValue;
+    private long menuClosedAt = long.MinValue / 2;   // Environment.TickCount64: a monotonic interval (CI fakes the wall clock)
     private bool menuWasOpen;
     protected override void OnParametersSet()
     {
         var open = AudioOpen || !CanEscape;
-        if (menuWasOpen && !open) menuClosedAt = DateTime.UtcNow;
+        if (menuWasOpen && !open) menuClosedAt = Environment.TickCount64;
         menuWasOpen = open;
     }
 
     private async Task OnKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape" && CanEscape && DateTime.UtcNow - menuClosedAt > TimeSpan.FromMilliseconds(400)) await OnMinimize.InvokeAsync();
+        if (e.Key == "Escape" && CanEscape && Environment.TickCount64 - menuClosedAt > 400) await OnMinimize.InvokeAsync();
     }
 
     private async Task ToggleFullscreen()
