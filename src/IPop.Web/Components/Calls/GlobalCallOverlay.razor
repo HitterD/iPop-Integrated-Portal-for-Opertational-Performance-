@@ -291,11 +291,11 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
                       OnAudioOpenChanged="SetAudioOpen" OnToggleAddPerson="ToggleAddPerson" OnCloseAddPerson="CloseAddPerson" OnEnd="EndCall" />
     };
 
-    /// Computer, 1:1 video on, either camera on (their shared screen keeps its window until PR 4): the full video screen.
-    /// When the last camera goes off it stays 1.5 s (VideoGrace) before the small card comes back, so a camera
-    /// flicker or a quick off/on never makes the screen jump.
-    private bool FullShown => !Phone.IsPhone && !isMinimized && CallSvc.ShowVideoUi && !CallSvc.PeerSharing
-        && (CallSvc.CameraOn || CallSvc.PeerCameraOn || DateTime.UtcNow - lastVideoAt < VideoGrace);
+    /// Computer, 1:1 video on, any picture (either camera, their shared screen, or mine): the full video screen; the
+    /// screen share is a stage inside it (CallShareStage), so starting / stopping a share never swaps the screen.
+    /// When the last picture goes it stays 1.5 s (VideoGrace) before the small card comes back (no jump on a flicker).
+    private bool FullShown => !Phone.IsPhone && !isMinimized && CallSvc.ShowVideoUi && (AnyPicture || DateTime.UtcNow - lastVideoAt < VideoGrace);
+    private bool AnyPicture => CallSvc.CameraOn || CallSvc.PeerCameraOn || CallSvc.PeerSharing || CallSvc.Sharing;
     internal static readonly TimeSpan VideoGrace = TimeSpan.FromSeconds(1.5);
     private DateTime lastVideoAt = DateTime.MinValue;
 
@@ -446,7 +446,7 @@ else if (!string.IsNullOrEmpty(CallSvc.LastEndReason))
     /// Remembers when a camera was last on in this call; when the last one goes off, one repaint after the grace.
     private void TrackVideo()
     {
-        var on = CallSvc.ShowVideoUi && (CallSvc.CameraOn || CallSvc.PeerCameraOn);
+        var on = CallSvc.ShowVideoUi && AnyPicture;
         if (on) { videoOn = true; return; }
         if (!videoOn) return;
         videoOn = false;

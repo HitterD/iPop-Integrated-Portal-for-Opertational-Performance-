@@ -21,23 +21,29 @@
   }
   const valid = c => CORNERS.includes(c);
   const NAMES = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' };
-  const api = { nearest, keyCorner, valid, KEY };
+  const SHARE_KEY = 'ipop.call.shareCorner.v1';
+  const api = { nearest, keyCorner, valid, KEY, SHARE_KEY };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---------- DOM ----------
-  let el = null, off = null;
-  const load = () => { try { const c = localStorage.getItem(KEY); return valid(c) ? c : 'br'; } catch { return 'br'; } };
+  // One movable thing at a time: my view on the camera screen, or the camera group on a shared screen (its own
+  // saved corner: opts { key, def, what }). detach(node) only lets go of that node, so a stage that goes away after
+  // the next one attached cannot undo it.
+  let el = null, off = null, key = KEY, what = 'Your view';
+  const load = def => { try { const c = localStorage.getItem(key); return valid(c) ? c : def; } catch { return def; } };
   function place(c, save) {
     el.dataset.corner = c;
-    el.title = 'Your view: ' + NAMES[c];
-    if (save) { try { localStorage.setItem(KEY, c); } catch { /* private mode */ } }
+    el.title = what + ': ' + NAMES[c];
+    if (save) { try { localStorage.setItem(key, c); } catch { /* private mode */ } }
   }
 
-  function attach(node) {
+  function attach(node, opts) {
     detach();
     if (!node) return;
     el = node;
-    place(load(), false);
+    key = (opts && opts.key) || KEY;
+    what = (opts && opts.what) || 'Your view';
+    place(load((opts && opts.def) || 'br'), false);
     let drag = null;
     const onDown = e => {
       if (e.button !== 0 || e.target.closest('button')) return;
@@ -91,7 +97,14 @@
     };
   }
 
-  function detach() {
+  function detach(node) {
+    if (node && node !== el) return;
+    // The stage that held focus (the camera group, my view) is going away while the screen stays (their share
+    // stopped / started): keep focus in the screen instead of dropping it on <body>.
+    if (node) setTimeout(() => {
+      const at = document.activeElement, s = document.querySelector('.callx-window.vx-full');
+      if (s && (!at || at === document.body || !document.contains(at))) s.focus({ preventScroll: true });
+    }, 0);
     if (off) off();
     off = null; el = null;
   }

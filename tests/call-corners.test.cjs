@@ -27,4 +27,5 @@ test('only the four corners are valid saved values', () => {
   for (const c of ['tl', 'tr', 'bl', 'br']) assert.ok(C.valid(c));
   for (const c of [null, '', 'tm', 'BR', '{"x":1}']) assert.ok(!C.valid(c));
   assert.equal(C.KEY, 'ipop.call.selfCorner.v1');
+  assert.equal(C.SHARE_KEY, 'ipop.call.shareCorner.v1');   // the camera group on a shared screen keeps its own corner
 });

@@ -15,14 +15,14 @@
     var state = CallSvc.WebRtcState;
 }
 <div class="@($"callx-window vx-dark vx-win vx-vid vx-full{(AudioOpen ? " has-audio-pop" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" @ref="root"
-     role="dialog" aria-modal="true" aria-label="Video call with @PeerName" tabindex="-1" @onkeydown="OnKey">
+     role="dialog" aria-modal="true" aria-label="@(CallSvc.PeerSharing ? "Screen share" : "Video call") with @PeerName" tabindex="-1" @onkeydown="OnKey">
     <div class="callx-head vx-top">
         <div class="vx-id">
             <span class="vx-who avatar-remote-speaker"><i class="sp" aria-hidden="true"></i><span class="vx-name">@PeerName</span>@if (peerMuted)
                 {
                     <span class="vx-mic" role="img" aria-label="@first's microphone is off" title="@first's microphone is off"><i data-lucide="mic-off"></i></span>
                 }</span>
-            <span class="vx-sub" aria-live="off">Video call · @Elapsed</span>
+            <span class="vx-sub" aria-live="off">@(CallSvc.PeerSharing ? $"{first} is sharing their screen" : "Video call") · @Elapsed</span>
         </div>
         <div class="vx-tools">
             @if (CallSvc.LowData)
@@ -36,7 +36,15 @@
     </div>
     @Waiting
     <CallShareBanner PeerName="@PeerName" />
-    <CallVideoStage Full="true" PeerName="@PeerName" PeerId="PeerId" Elapsed="@Elapsed" />
+    @* One screen for camera and share: only the stage swaps when they start / stop sharing, so nothing jumps. *@
+    @if (CallSvc.PeerSharing)
+    {
+        <CallShareStage PeerName="@PeerName" PeerId="PeerId" Elapsed="@Elapsed" />
+    }
+    else
+    {
+        <CallVideoStage Full="true" PeerName="@PeerName" PeerId="PeerId" Elapsed="@Elapsed" />
+    }
     @if (CallSvc.IsActiveCall && state is "reconnecting" or "failed")
     {
         <div class="vx-overlay" role="status">
@@ -93,18 +101,18 @@
 
     // The Audio menu closes itself on Esc before this handler runs (same key press): a menu that was open a moment ago
     // means this Esc was the menu's, not a request to minimize.
-    private DateTime menuClosedAt = DateTime.MinValue;
+    private long menuClosedAt = long.MinValue / 2;   // Environment.TickCount64: a monotonic interval (CI fakes the wall clock)
     private bool menuWasOpen;
     protected override void OnParametersSet()
     {
         var open = AudioOpen || !CanEscape;
-        if (menuWasOpen && !open) menuClosedAt = DateTime.UtcNow;
+        if (menuWasOpen && !open) menuClosedAt = Environment.TickCount64;
         menuWasOpen = open;
     }
 
     private async Task OnKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape" && CanEscape && DateTime.UtcNow - menuClosedAt > TimeSpan.FromMilliseconds(400)) await OnMinimize.InvokeAsync();
+        if (e.Key == "Escape" && CanEscape && Environment.TickCount64 - menuClosedAt > 400) await OnMinimize.InvokeAsync();
     }
 
     private async Task ToggleFullscreen()

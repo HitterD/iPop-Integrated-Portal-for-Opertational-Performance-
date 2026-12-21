@@ -54,15 +54,18 @@
   function parseMedia(payload) {
     try {
       const o = typeof payload === 'string' ? JSON.parse(payload) : payload;
-      return { cam: o?.cam === true, screen: o?.screen === true, paused: o?.paused === true };
-    } catch { return { cam: false, screen: false, paused: false }; }
+      return { cam: o?.cam === true, screen: o?.screen === true, paused: o?.paused === true, over: o?.over === true };
+    } catch { return { cam: false, screen: false, paused: false, over: false }; }
   }
 
   /// One screen at a time: the other side just started sharing while I share -> mine stops (the last one to start wins).
   /// race = both started within a few seconds of each other: then the side that wins ties keeps sharing (the other one
-  /// stops), so exactly one screen stays and only the side that stopped is told.
-  function shareYields(peerWasSharing, peerSharesNow, iShare, race, winsTies) {
+  /// stops), so exactly one screen stays and only the side that stopped is told. over = they started while they already
+  /// saw MY screen (a replace, not a race): mine stops even inside the race window. Without it, a share started 1-3 s after
+  /// seeing the other's left both sharing (the starter never yields to a screen it saw first). Old clients send no over.
+  function shareYields(peerWasSharing, peerSharesNow, iShare, race, winsTies, over = false) {
     if (!iShare || !peerSharesNow || peerWasSharing) return false;
+    if (over) return true;
     return !(race && winsTies);
   }
 
@@ -143,6 +146,7 @@
   let cameraCount = 0;         // cameras on this device, known once the camera permission was given
   let screen = null;           // local screen-share track (webrtc-share.js opens it; it rides the second video slot)
   let shareEpoch = 0;          // bumped when a share must not start any more (call over, Add person, the other side shares)
+  let shareOver = false;       // my current share started while theirs was showing (sent as "over": a replace, not a race)
   let shareSince = 0;          // when my current share started (a "race" with the other side's share = within RACE_MS)
   let winsTies = false;        // set by .NET per call: the smaller user id keeps sharing when both start at once
   const RACE_MS = 3000;
@@ -177,7 +181,9 @@
   function tell() {
     // paused: my camera is paused for a poor link, so the other side says "Video paused" instead of showing a frozen picture.
     toldPaused = !!quality().videoPaused;
-    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: !!screen, paused: toldPaused }));
+    const m = { cam: !!camera, screen: !!screen, paused: toldPaused };
+    if (screen && shareOver) m.over = true;   // I started this share while theirs was on screen: it replaces theirs
+    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify(m));
   }
 
   // ---------- painting: any <video data-call-video="local-camera|remote-camera"> shows its stream ----------
@@ -443,7 +449,7 @@
     if (!callId || id !== callId) return;
     if (isCap(payload)) { wantsVideo = true; addVideo(); return; }
     const m = parseMedia(payload);
-    const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies);
+    const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies, m.over);
     peer.cam = m.cam; peer.screen = m.screen; peer.paused = m.paused;
     if (replaced) {   // one screen at a time: the one who started last is shown, my share stops
       stopScreen();
@@ -474,6 +480,7 @@
     if (screen && screen !== track) { try { screen.stop(); } catch { } }
     screen = track;
     shareSince = Date.now();
+    shareOver = !!peer.screen;
     await attachScreen();
     tell(); changed();
   }

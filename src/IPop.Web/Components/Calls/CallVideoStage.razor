@@ -129,7 +129,7 @@
         CallSvc.StateChanged -= OnState;
         try
         {
-            if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach");
+            if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach", self);
             await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }

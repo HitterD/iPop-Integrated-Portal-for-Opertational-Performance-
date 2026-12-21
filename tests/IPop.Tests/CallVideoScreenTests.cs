@@ -95,14 +95,7 @@ public class CallVideoScreenTests
         calls.OnVideoState(Capable with { PeerCameraOn = true });
         var cut = Rendered(ctx, calls);
 
-        cut.Find(".vx-full .callx-audio").Click();
-        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.NotEmpty(cut.FindAll(".vx-full"));   // the menu was open: Esc is its
-
-        cut.Find(".vx-full .callx-audio").Click();   // close it
-        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
-        Assert.NotEmpty(cut.FindAll(".vx-full"));   // the same key press that closed the menu never also minimizes
-        Thread.Sleep(450);                          // a later, separate Esc does
+        // Esc on the screen (no menu open) minimizes to the floating window
         cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".mx-float.vx-call-float")));
         Assert.Empty(cut.FindAll(".vx-full"));
@@ -111,6 +104,16 @@ public class CallVideoScreenTests
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full")));
         cut.Find(".vx-top .vx-min").Click();
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".mx-float.vx-call-float")));
+        cut.Find(".mx-float .fx[aria-label='Back to call']").Click();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full")));
+
+        // the Audio menu is open: Esc is the menu's; the same key press that closed it never also minimizes
+        cut.Find(".vx-full .callx-audio").Click();
+        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.NotEmpty(cut.FindAll(".vx-full"));
+        cut.Find(".vx-full .callx-audio").Click();   // closed
+        cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
+        Assert.NotEmpty(cut.FindAll(".vx-full"));   // (a later, separate Esc minimizes again: real-browser run)
     }
 
     [Fact]
@@ -166,11 +169,46 @@ public class CallVideoScreenTests
         Assert.Contains("a little unstable", cut.Find(".vx-notes .callx-weak").TextContent);
     }
 
+    [Fact]
+    public void Their_share_starting_and_stopping_only_swaps_the_stage_never_the_screen()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { PeerCameraOn = true });
+        var cut = Rendered(ctx, calls);
+        Assert.NotNull(cut.Find(".vx-full .vx-stage.is-full:not(.is-share)"));
+
+        calls.OnVideoState(Capable with { PeerCameraOn = true, PeerSharing = true });
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full .vx-stage.is-share")));
+        Assert.NotNull(cut.Find(".vx-thumbs .vx-th video[data-call-video=remote-camera]"));
+        calls.OnVideoState(Capable with { PeerCameraOn = true });
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".vx-full .vx-stage.is-full:not(.is-share)")));
+        // the same screen all along: opened (focus trap) once, never closed in between
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallScreen.trap"]);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopCallScreen.release"]);
+    }
+
+    [Fact]
+    public void Their_share_with_both_cameras_off_is_the_big_screen_with_small_avatars_then_the_card_after_it_stops()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { PeerSharing = true });
+        var cut = Rendered(ctx, calls);
+
+        Assert.NotNull(cut.Find(".vx-full .is-share video[data-call-video=remote-screen]"));
+        Assert.Equal(2, cut.FindAll(".vx-thumbs .vx-th.off .callx-avatar").Count);
+        calls.OnVideoState(Capable);
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".vx-full")), TimeSpan.FromSeconds(4));
+        Assert.Contains("vx-dark", cut.Find(".callx-window").ClassList);
+    }
+
     [Theory]
     [InlineData(true, true, false)]    // phone: its own full-bleed screen (m-call-full), not this one
     [InlineData(false, false, false)]  // flag off: no video at all
-    [InlineData(false, true, true)]    // their shared screen: the share window until PR 4
-    public void Phone_flag_off_and_their_screen_never_open_it(bool phone, bool video, bool share)
+    public void Phone_and_flag_off_never_open_it(bool phone, bool video, bool share)
     {
         using var ctx = Context(phone, out var calls);
         if (video) VideoOn(calls);
