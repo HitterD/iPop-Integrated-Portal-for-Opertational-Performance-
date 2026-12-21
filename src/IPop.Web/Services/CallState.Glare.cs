@@ -54,6 +54,27 @@ public partial class CallState
     private Guid? _rejoining;
     private readonly List<WebRtcSignalDto> _heldSignals = new();
     private const int MaxHeldSignals = 500;   // ICE candidates of a few seconds; more is junk
+    private int _holdGeneration;
+    private bool _releasing;
+
+    /// The longest the peer's signals wait for my rejoin. initCall can hang on an unanswered microphone prompt: after this
+    /// the held signals are handled anyway (in order) and new ones go straight through.
+    internal TimeSpan HoldLimit { get; set; } = TimeSpan.FromSeconds(15);
+
+    private void BeginHold(Guid callId)
+    {
+        _rejoining = callId;
+        var generation = ++_holdGeneration;
+        _ = ForceReleaseAsync(generation);
+    }
+
+    private async Task ForceReleaseAsync(int generation)
+    {
+        await Task.Delay(HoldLimit);
+        if (generation != _holdGeneration || _rejoining is null) return;   // released normally (or a newer hold)
+        Console.WriteLine("[IPop Calls] rejoin still setting up after " + HoldLimit.TotalSeconds + " s: releasing the held call signals");
+        await ReleaseHeldSignalsAsync();
+    }
 
     private Task OnWebRtcSignalAsync(WebRtcSignalDto signal)
     {
@@ -62,9 +83,12 @@ public partial class CallState
         return Task.CompletedTask;
     }
 
-    /// My rejoin is set up (or failed): the held signals in arrival order; newer ones keep queueing behind them until done.
+    /// My rejoin is set up (or failed, or took too long): the held signals in arrival order; newer ones keep queueing
+    /// behind them until done. One that fails is logged and the rest still run. Only one release runs at a time.
     private async Task ReleaseHeldSignalsAsync()
     {
+        if (_releasing) return;
+        _releasing = true;
         try
         {
             while (_heldSignals.Count > 0)
@@ -72,13 +96,15 @@ public partial class CallState
                 var next = _heldSignals[0];
                 _heldSignals.RemoveAt(0);
                 try { await HandleWebRtcSignalAsync(next); }
-                catch (JSException) { }
+                catch (Exception ex) { Console.WriteLine($"[IPop Calls] held call signal ({next.Type}) failed: {ex.Message}"); }
             }
         }
         finally
         {
             _heldSignals.Clear();
             _rejoining = null;
+            _holdGeneration++;
+            _releasing = false;
         }
     }
 

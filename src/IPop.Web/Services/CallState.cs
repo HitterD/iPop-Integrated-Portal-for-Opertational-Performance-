@@ -517,7 +517,7 @@ public partial class CallState : IAsyncDisposable
         LastEndReason = null;
         WebRtcState = "reconnecting";
         StateChanged?.Invoke();
-        _rejoining = room.Id;   // the peer's signals wait until my connection and offer exist (CallState.Glare.cs)
+        BeginHold(room.Id);   // the peer's signals wait until my connection and offer exist (CallState.Glare.cs)
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");

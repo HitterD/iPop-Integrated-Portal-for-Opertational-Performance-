@@ -87,4 +87,56 @@ public class CallGlareTests
         await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));
         Assert.Equal(2, ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Count);
     }
+
+    [Fact]
+    public async Task A_held_signal_that_throws_is_logged_and_the_rest_still_run()
+    {
+        using var ctx = InCall(out var calls, out var id);
+        ctx.JSInterop.SetupVoid("ipopAudio.handleSignal", i => (string?)i.Arguments[1] == "answer")
+            .SetException(new InvalidOperationException("hub went away"));
+        Set(calls, "_rejoining", (Guid?)id);
+        await Signal(calls, new WebRtcSignalDto(id, "offer", "{}", From: "tab:z"));
+        await Signal(calls, new WebRtcSignalDto(id, "answer", "{}", From: "tab:z"));
+        await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));
+
+        await Release(calls);   // must not throw out of RejoinAsync's finally
+
+        Assert.Equal(["offer", "answer", "candidate"],
+            ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Select(i => (string)i.Arguments[1]!).ToArray());
+        Assert.Null(typeof(CallState).GetField("_rejoining", Private)!.GetValue(calls));
+    }
+
+    [Fact]
+    public async Task A_rejoin_that_hangs_releases_the_held_signals_after_the_limit()
+    {
+        using var ctx = InCall(out var calls, out var id);
+        calls.HoldLimit = TimeSpan.FromMilliseconds(50);   // 15 s in the app (an unanswered microphone prompt)
+        typeof(CallState).GetMethod("BeginHold", Private)!.Invoke(calls, [id]);
+        await Signal(calls, new WebRtcSignalDto(id, "offer", "{}", From: "tab:z"));
+        Assert.Empty(ctx.JSInterop.Invocations["ipopAudio.handleSignal"]);
+
+        for (var i = 0; i < 100 && ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Count == 0; i++) await Task.Delay(20);
+
+        Assert.Single(ctx.JSInterop.Invocations["ipopAudio.handleSignal"]);
+        Assert.Null(typeof(CallState).GetField("_rejoining", Private)!.GetValue(calls));
+        await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));   // not held any more
+        Assert.Equal(2, ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Count);
+        await Release(calls);   // the rejoin finishing later is a no-op
+        Assert.Equal(2, ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Count);
+    }
+
+    [Fact]
+    public async Task A_rejoin_that_finishes_in_time_is_not_released_again_by_the_timer()
+    {
+        using var ctx = InCall(out var calls, out var id);
+        calls.HoldLimit = TimeSpan.FromMilliseconds(50);
+        typeof(CallState).GetMethod("BeginHold", Private)!.Invoke(calls, [id]);
+        await Release(calls);
+        calls.HoldLimit = TimeSpan.FromSeconds(30);
+        typeof(CallState).GetMethod("BeginHold", Private)!.Invoke(calls, [id]);   // a newer rejoin holds again
+        await Task.Delay(200);   // the first timer fires: it belongs to the finished hold, so the new hold stays
+        Assert.Equal((Guid?)id, (Guid?)typeof(CallState).GetField("_rejoining", Private)!.GetValue(calls));
+        await Release(calls);
+    }
 }
+
