@@ -51,7 +51,8 @@ public class CallShareUiTests
         var banner = cut.Find(".vx-banner");
         Assert.Contains("You are sharing your screen", banner.TextContent);
         Assert.Contains("can see everything on it", banner.TextContent);
-        Assert.NotNull(cut.Find(".callx-body"));   // my own share alone: the call window stays the voice layout + banner
+        Assert.NotNull(cut.Find(".callx-window.vx-full.vx-ban"));   // PR 4: sharing = the full screen, green frame + banner
+        Assert.Contains("Stop sharing", cut.Find(".vx-banner .vx-stop").TextContent);
         cut.Find(".vx-banner .vx-stop").Click();
         Assert.Single(ctx.JSInterop.Invocations["ipopCallShare.stop"]);
     }
@@ -90,7 +91,7 @@ public class CallShareUiTests
     }
 
     [Fact]
-    public void Their_screen_desktop_760_window_fills_the_stage_with_faces_as_thumbnails_and_full_screen()
+    public void Their_screen_desktop_is_the_full_screen_with_the_cameras_as_one_movable_group()
     {
         using var ctx = Context(false, out var calls);
         VideoOn(calls);
@@ -98,13 +99,18 @@ public class CallShareUiTests
         calls.OnVideoState(Capable with { PeerSharing = true, CameraOn = true });
         var cut = Rendered(ctx, calls);
 
-        Assert.Contains("vx-recv", cut.Find(".callx-window").ClassList);
-        Assert.NotNull(cut.Find(".vx-stage.is-share video.vx-shot[data-call-video=remote-screen][muted]"));
-        Assert.Contains("is sharing", cut.Find(".vx-tag").TextContent);
-        Assert.Equal(2, cut.FindAll(".vx-thumbs .vx-th").Count);   // their avatar (camera off) + my camera
-        Assert.NotNull(cut.Find(".vx-th video[data-call-video=local-camera]"));
-        cut.Find(".vx-fs[aria-label='Full screen']").Click();
-        Assert.Single(ctx.JSInterop.Invocations["ipopCallShare.fullscreen"]);
+        var screen = cut.Find(".callx-window.vx-full");   // PR 4: the share is a stage of the full screen (no 760 px window)
+        Assert.StartsWith("Screen share with", screen.GetAttribute("aria-label"));
+        Assert.Contains("is sharing their screen", cut.Find(".vx-top .vx-sub").TextContent);
+        Assert.NotNull(cut.Find(".vx-stage.is-share.is-full video.vx-shot[data-call-video=remote-screen][muted]"));
+        var group = cut.Find(".vx-thumbs");
+        Assert.Equal("movable", group.GetAttribute("aria-roledescription"));
+        Assert.Equal(2, group.QuerySelectorAll(".vx-th").Length);   // their avatar (camera off) + my camera
+        Assert.Contains("off", group.QuerySelectorAll(".vx-th")[0].ClassList);
+        Assert.NotNull(group.QuerySelector(".vx-th video[data-call-video=local-camera]"));
+        Assert.Empty(cut.FindAll(".vx-tag, .vx-fs"));   // the name/timer and Full screen live in the top bar
+        var attach = ctx.JSInterop.Invocations["ipopCallCorners.attach"].Last();
+        Assert.Contains("shareCorner", System.Text.Json.JsonSerializer.Serialize(attach.Arguments[1]));
     }
 
     [Fact]

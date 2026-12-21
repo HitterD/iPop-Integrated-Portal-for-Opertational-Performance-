@@ -37,11 +37,12 @@ test('old peer: recvonly answer (we see sendonly) or no video m-line means no vi
 });
 
 test('"media" signal: booleans only (cam, screen, paused); junk reads as nothing on', () => {
-  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false}'), { cam: true, screen: false, paused: false }, 'an older client sends no paused');
-  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false,"paused":true}'), { cam: true, screen: false, paused: true });
-  assert.deepEqual(pure.parseMedia('{"cam":"yes","screen":1,"name":"x","paused":"y"}'), { cam: false, screen: false, paused: false });
-  assert.deepEqual(pure.parseMedia('not json'), { cam: false, screen: false, paused: false });
-  assert.deepEqual(pure.parseMedia(null), { cam: false, screen: false, paused: false });
+  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false}'), { cam: true, screen: false, paused: false, over: false }, 'an older client sends no paused / over');
+  assert.deepEqual(pure.parseMedia('{"cam":true,"screen":false,"paused":true}'), { cam: true, screen: false, paused: true, over: false });
+  assert.deepEqual(pure.parseMedia('{"cam":false,"screen":true,"over":true}'), { cam: false, screen: true, paused: false, over: true });
+  assert.deepEqual(pure.parseMedia('{"cam":"yes","screen":1,"name":"x","paused":"y","over":1}'), { cam: false, screen: false, paused: false, over: false });
+  assert.deepEqual(pure.parseMedia('not json'), { cam: false, screen: false, paused: false, over: false });
+  assert.deepEqual(pure.parseMedia(null), { cam: false, screen: false, paused: false, over: false });
 });
 
 test('flip goes to the next camera and wraps; one camera = nothing to flip to', () => {
