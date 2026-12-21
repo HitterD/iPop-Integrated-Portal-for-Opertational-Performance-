@@ -1,0 +1,141 @@
+@implements IAsyncDisposable
+@inject CallState CallSvc
+@inject IJSRuntime JS
+
+@* The full-screen 1:1 video call on a computer (mockup call-video-ui-polish A, C, H; owner: full screen like a Meeting
+   Room, not a big draggable window). Shown by GlobalCallOverlay while either side's camera is on (not for their shared
+   screen yet: that is PR 4). Top bar: who + mic-off + timer, network chip, Low data, browser Full screen, Minimize (Esc)
+   to the existing floating window. The stage is CallVideoStage Full (their camera fills the screen, my view snaps to a
+   corner); the button row is the overlay's CallControls. Never dragged by call-drag.js (no saved size, no 720 px cap).
+   Styles: css/v6/call-fullscreen.css. *@
+@{
+    var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
+    var peerMuted = CallSvc.RemotePeer?.IsMuted == true;
+    var net = Net();
+    var state = CallSvc.WebRtcState;
+}
+<div class="@($"callx-window vx-dark vx-win vx-vid vx-full{(AudioOpen ? " has-audio-pop" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" @ref="root"
+     role="dialog" aria-modal="true" aria-label="Video call with @PeerName" tabindex="-1" @onkeydown="OnKey">
+    <div class="callx-head vx-top">
+        <div class="vx-id">
+            <span class="vx-who avatar-remote-speaker"><i class="sp" aria-hidden="true"></i><span class="vx-name">@PeerName</span>@if (peerMuted)
+                {
+                    <span class="vx-mic" role="img" aria-label="@first's microphone is off" title="@first's microphone is off"><i data-lucide="mic-off"></i></span>
+                }</span>
+            <span class="vx-sub" aria-live="off">Video call · @Elapsed</span>
+        </div>
+        <div class="vx-tools">
+            @if (CallSvc.LowData)
+            {
+                <span class="vx-low" role="status" title="On mobile data: video is sent at a lower quality"><i data-lucide="signal-low"></i>Low data</span>
+            }
+            <span class="vx-net @net.Css" aria-live="polite" aria-label="@net.Label" title="@net.Label"><i data-lucide="@net.Icon" class="@(net.Spin ? "spin" : "")"></i>@if (net.Text is not null) { <span>@net.Text</span> }</span>
+            <button type="button" class="vx-ib" @onclick="ToggleFullscreen" aria-label="Full screen" title="Full screen (Esc to leave)"><i data-lucide="maximize"></i></button>
+            <button type="button" class="vx-ib vx-min" @onclick="() => OnMinimize.InvokeAsync()" title="Minimize to a small window (Esc)"><i data-lucide="minimize-2"></i><span>Minimize</span></button>
+        </div>
+    </div>
+    @Waiting
+    <CallShareBanner PeerName="@PeerName" />
+    <CallVideoStage Full="true" PeerName="@PeerName" PeerId="PeerId" Elapsed="@Elapsed" />
+    @if (CallSvc.IsActiveCall && state is "reconnecting" or "failed")
+    {
+        <div class="vx-overlay" role="status">
+            @if (state == "failed")
+            {
+                <span class="big bad" aria-hidden="true"><i data-lucide="wifi-off"></i></span>
+                <h3>Audio couldn't connect</h3>
+                <p>Check your network, then try again. The call stays open.</p>
+                <button type="button" class="callx-reconnect" disabled="@busy" @onclick="ReconnectAsync"><i data-lucide="refresh-cw"></i> Reconnect</button>
+            }
+            else
+            {
+                <span class="spinner" aria-hidden="true"></span>
+                <h3>Reconnecting…</h3>
+                <p>The picture comes back with the connection. You can still end the call.</p>
+            }
+        </div>
+    }
+    <div class="vx-notes">@Notes</div>
+    @Controls
+</div>
+
+@code {
+    [Parameter] public string PeerName { get; set; } = "";
+    [Parameter] public Guid? PeerId { get; set; }
+    [Parameter] public string Elapsed { get; set; } = "";
+    /// The Audio menu or Add person is open: Esc closes that first instead of minimizing.
+    [Parameter] public bool AudioOpen { get; set; }
+    [Parameter] public bool CanEscape { get; set; } = true;
+    [Parameter] public EventCallback OnMinimize { get; set; }
+    [Parameter] public RenderFragment? Notes { get; set; }
+    [Parameter] public RenderFragment? Controls { get; set; }
+    [Parameter] public RenderFragment? Waiting { get; set; }
+
+    private ElementReference root;
+    private bool focused;
+    private bool busy;
+
+    private record NetChip(string Css, string Icon, string Label, string? Text, bool Spin = false);
+
+    /// The network chip: quiet (icon only) while the link is good, a word when it is not. Colour is never the only sign.
+    private NetChip Net() => CallSvc.WebRtcState switch
+    {
+        "reconnecting" => new("warn", "loader-circle", "Reconnecting…", "Reconnecting…", true),
+        "failed" => new("bad", "wifi-off", "Audio failed to connect", "No connection"),
+        "connected" => CallSvc.Quality switch
+        {
+            "poor" => new("poor", "wifi-off", "Weak connection", "Weak connection"),
+            "fair" => new("fair", "wifi", "Connection is a little unstable", "Unstable"),
+            _ => new("ok", "wifi", "Good connection", null),
+        },
+        _ => new("warn", "loader-circle", "Connecting audio…", "Connecting…", true),
+    };
+
+    // The Audio menu closes itself on Esc before this handler runs (same key press): a menu that was open a moment ago
+    // means this Esc was the menu's, not a request to minimize.
+    private DateTime menuClosedAt = DateTime.MinValue;
+    private bool menuWasOpen;
+    protected override void OnParametersSet()
+    {
+        var open = AudioOpen || !CanEscape;
+        if (menuWasOpen && !open) menuClosedAt = DateTime.UtcNow;
+        menuWasOpen = open;
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && CanEscape && DateTime.UtcNow - menuClosedAt > TimeSpan.FromMilliseconds(400)) await OnMinimize.InvokeAsync();
+    }
+
+    private async Task ToggleFullscreen()
+    {
+        try { await JS.InvokeAsync<bool>("ipopCallShare.fullscreen", root); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private async Task ReconnectAsync()
+    {
+        busy = true;
+        try { await CallSvc.ReconnectAudioAsync(); }
+        finally { busy = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            // Once per opening: remember where focus was, keep Tab inside the screen (it covers the app: aria-modal),
+            // and move focus in. Icons are drawn by CallVideoStage / the overlay (one ipop.icons per render).
+            if (!focused) { focused = true; await JS.InvokeVoidAsync("ipopCallScreen.trap", root); }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Give the browser full screen back, release the Tab trap and put focus on what comes next: the floating
+        // window's "Back to call" (minimized), the small card's first control, or where focus was before it opened.
+        try { await JS.InvokeVoidAsync("ipopCallScreen.release"); }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+}

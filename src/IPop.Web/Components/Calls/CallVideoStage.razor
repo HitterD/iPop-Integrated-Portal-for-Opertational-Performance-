@@ -11,16 +11,20 @@
     var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
     var peerCam = CallSvc.PeerCameraOn;
 }
-<div class="@(Phone ? "vx-layer" : "vx-stage")" @ref="root">
+<div class="@(Phone ? "vx-layer" : Full ? "vx-stage is-full" : "vx-stage")" @ref="root">
     @if (Phone)
     {
         <div class="vx-bg">@Remote(first, peerCam, 120)</div>
     }
     else
     {
-        @Remote(first, peerCam, 96)
+        @Remote(first, peerCam, Full ? 148 : 96)
     }
-    @if (CallSvc.CameraOn)
+    @if (Full)
+    {
+        @SelfTile()
+    }
+    else if (CallSvc.CameraOn)
     {
         <div class="vx-self@(Phone ? " ph" : "")">
             <video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted aria-label="Your camera"></video>
@@ -39,8 +43,39 @@
     [Parameter] public Guid? PeerId { get; set; }
     [Parameter] public string Elapsed { get; set; } = "";
 
+    /// The full 1:1 video screen (CallVideoScreen): no name chip (the top bar has it), their mic-off badge, and my tile
+    /// is always there (my avatar while my camera is off, so nothing jumps when it turns on) and snaps to a corner.
+    [Parameter] public bool Full { get; set; }
+
     private ElementReference root;
+    private ElementReference self;
     private bool watched;
+    private bool cornered;
+
+    private bool PeerMuted => CallSvc.RemotePeer?.IsMuted == true;
+
+    private RenderFragment SelfTile() => __builder =>
+    {
+        var me = CallSvc.ActiveMe;
+        <div class="@($"vx-self{(CallSvc.CameraOn ? "" : " off")}")" @ref="self" tabindex="0" role="group" aria-roledescription="movable"
+             aria-label="Your camera@(CallSvc.CameraOn ? "" : " (off)"). Drag it, or use the arrow keys, to move it to another corner." aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">
+            @if (CallSvc.CameraOn)
+            {
+                <video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted aria-label="Your camera"></video>
+            }
+            else
+            {
+                <PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(me)" Name="@(me?.Name ?? "You")" Size="60" Class="callx-avatar" Decorative="true" />
+                <span class="vx-cam-off" aria-hidden="true"><i data-lucide="video-off"></i></span>
+            }
+            <span class="vx-grip" aria-hidden="true"><i data-lucide="grip-horizontal"></i></span>
+            <span class="vx-nm sm" aria-hidden="true">You</span>
+            @if (CallSvc.CanFlip)
+            {
+                <button type="button" class="vx-flip" @onclick="FlipAsync" aria-label="Flip camera" title="Flip camera"><i data-lucide="switch-camera"></i></button>
+            }
+        </div>
+    };
 
     private RenderFragment Remote(string first, bool peerCam, int avatar) => __builder =>
     {
@@ -49,15 +84,25 @@
             @if (!peerCam)
             {
                 <div class="vx-avbig">
-                    <PersonAvatar UserId="@PeerId" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
+                    <span class="vx-avwrap2">
+                        <PersonAvatar UserId="@PeerId" Name="@PeerName" Size="@avatar" Class="callx-avatar lg" Decorative="true" />
+                        @if (Full && PeerMuted) { <span class="vx-avmute" role="img" aria-label="@first's microphone is off"><i data-lucide="mic-off"></i></span> }
+                    </span>
                     <span class="vx-off"><i data-lucide="video-off"></i>@first's camera is off</span>
                 </div>
+            }
+            else if (Full && PeerMuted)
+            {
+                <span class="vx-chip" aria-live="polite"><span class="mi" aria-hidden="true"><i data-lucide="mic-off"></i></span>@first is muted</span>
             }
             @if (peerCam && (CallSvc.VideoPaused || CallSvc.PeerVideoPaused))
             {
                 <span class="vx-pause" role="status" title="@(CallSvc.VideoPaused ? "Your connection is weak" : $"{first}'s connection is weak")"><i data-lucide="wifi-off"></i>Video paused</span>
             }
-            <span class="vx-nm avatar-remote-speaker"><i class="sp" aria-hidden="true"></i>@PeerName<small>@Elapsed</small></span>
+            @if (!Full)
+            {
+                <span class="vx-nm avatar-remote-speaker"><i class="sp" aria-hidden="true"></i>@PeerName<small>@Elapsed</small></span>
+            }
         </div>
     };
 
@@ -72,6 +117,7 @@
         try
         {
             if (!watched) { watched = true; await JS.InvokeVoidAsync("ipopCallVideo.watch", root); }
+            if (Full && !cornered) { cornered = true; await JS.InvokeVoidAsync("ipopCallCorners.attach", self); }
             else await JS.InvokeVoidAsync("ipopCallVideo.paint");
             await JS.InvokeVoidAsync("ipop.icons");
         }
@@ -81,7 +127,11 @@
     public async ValueTask DisposeAsync()
     {
         CallSvc.StateChanged -= OnState;
-        try { await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null); }
+        try
+        {
+            if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach");
+            await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
+        }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
 }

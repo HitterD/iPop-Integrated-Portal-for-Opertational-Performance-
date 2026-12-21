@@ -2,6 +2,7 @@ using Bunit;
 using IPop.Application.Calls;
 using IPop.Web.Components.Calls;
 using IPop.Web.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static IPop.Tests.CallVideoUiTests;
 
@@ -50,6 +51,23 @@ public class CallScreenPolishTests
         Assert.DoesNotContain("vx-ring", card.ClassList);
         Assert.Contains("Incoming voice call…", card.TextContent);
         Assert.Equal(["Decline", "Message", "Accept"], cut.FindAll(".callx-incoming-actions > button").Select(b => b.TextContent.Trim()));
+    }
+
+    [Fact]
+    public void Ring_card_follows_the_call_state_without_any_parameter_change()
+    {
+        using var ctx = Context(false, out var calls);
+        Ring(calls);
+        var cut = ctx.Render<GlobalCallOverlay>();
+        Assert.DoesNotContain("vx-ring", cut.Find(".callx-incoming").ClassList);
+
+        VideoOn(calls);                              // the call config (video switch) arrives while it rings
+        calls.OnConnectionStateChanged("connecting");   // any StateChanged
+        cut.WaitForAssertion(() => Assert.Contains("vx-ring", cut.Find(".callx-incoming").ClassList));
+        Assert.Contains("Incoming call…", cut.Find(".callx-incoming").TextContent);
+
+        ctx.Services.GetRequiredService<PhoneState>().OnPhoneChanged(true);   // the window narrows to phone size
+        cut.WaitForAssertion(() => Assert.DoesNotContain("vx-ring", cut.Find(".callx-incoming").ClassList));
     }
 
     // ---------- the 1:1 window ----------

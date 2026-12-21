@@ -15,7 +15,7 @@ public class CallFloatUiTests
     private static readonly VideoState Capable = new(true, true, false, false, false, false, "user");
 
     private static void Minimize(IRenderedComponent<GlobalCallOverlay> cut, bool phone) =>
-        cut.Find(phone ? ".m-call-top .callx-icon" : ".callx-head .callx-icon").Click();
+        cut.Find(phone ? ".m-call-top .callx-icon" : ".callx-head .callx-icon, .vx-top .vx-min").Click();   // the full video screen minimizes from its top bar
 
     [Fact]
     public void Flag_off_minimized_call_is_the_pill_it_was()
