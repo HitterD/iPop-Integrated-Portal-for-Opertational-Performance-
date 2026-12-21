@@ -102,7 +102,8 @@ public class CallVideoScreenTests
         cut.Find(".vx-full .callx-audio").Click();   // close it
         cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         Assert.NotEmpty(cut.FindAll(".vx-full"));   // the same key press that closed the menu never also minimizes
-        Thread.Sleep(450);                          // a later, separate Esc does
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".vx-full .callx-audio-pop")));   // closed and rendered (slow CI)
+        Thread.Sleep(900);                          // a later, separate Esc (past the 400 ms window) does
         cut.Find(".vx-full").KeyDown(new KeyboardEventArgs { Key = "Escape" });
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".mx-float.vx-call-float")));
         Assert.Empty(cut.FindAll(".vx-full"));
