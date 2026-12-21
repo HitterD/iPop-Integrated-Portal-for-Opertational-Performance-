@@ -19,7 +19,7 @@
         : waiting ? "Screen share is available once the call connects" : "Share your screen";
 }
 <button type="button" class="@($"callx-ctrl vx-share{(on ? " vx-live" : "")}{(faded ? " vx-na" : "")}")" @onclick="ClickAsync"
-        aria-pressed="@(on ? "true" : "false")" aria-disabled="@(faded ? "true" : null)" aria-label="@(on ? "Stop share" : faded ? $"Share screen unavailable: {title}" : "Share screen")" title="@title">
+        aria-pressed="@(on ? "true" : "false")" aria-disabled="@(faded ? "true" : null)" aria-label="@(on ? "Stop share" : faded ? $"Share screen unavailable: {title}" : "Share screen")" title="@title" data-tip="@(on ? "Stop share" : "Share")">
     <span><i data-lucide="@(on ? "monitor-off" : "monitor-up")"></i></span>@(on ? "Stop share" : "Share")
 </button>
 @if (Phone.IsPhone)

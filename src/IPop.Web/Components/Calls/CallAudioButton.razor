@@ -15,7 +15,7 @@
 else
 {
     <button type="button" id="@CallAudioPanel.ButtonId(false)" class="callx-ctrl callx-audio @(Open ? "on" : "")" @onclick="() => OnClick.InvokeAsync()"
-            aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label">
+            aria-haspopup="dialog" aria-expanded="@(Open ? "true" : "false")" aria-label="@Label" data-tip="Audio">
         <span><i data-lucide="@Icon"></i><i data-lucide="chevron-up" class="callx-audio-chev"></i></span>Audio
     </button>
 }
