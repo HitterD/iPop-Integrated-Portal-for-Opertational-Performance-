@@ -8,8 +8,11 @@
 // on its audio element, so a video m-line would silence the call for it. So the answerer says it can do video with a
 // "media" signal {"cap":true} once its connection is negotiated (an old iPop never sends it, and ignores it: its peer
 // connection already exists by then), and only then does the offerer add the two video transceivers (camera, screen)
-// and offer ONCE more on the same connection. Only the offerer ever offers, so no offer can collide (glare); turning
-// the camera on or off is sender.replaceTrack(). A peer that answers them recvonly (video off there): canVideo false.
+// and offer ONCE more on the same connection. Only the offerer adds video, so the only possible collision is with an
+// ICE restart offer from the other side (webrtc-audio.js: either side may restart ICE; both roll back and answer).
+// If that throws our video offer away, the slots are still there without a mid and are offered again once the
+// connection is stable. Turning the camera on or off is sender.replaceTrack(). A peer that answers them recvonly
+// (video off there): canVideo false.
 // Remote video plays in <video muted data-call-video="remote-camera">; the call's sound stays on #ipop-remote-audio.
 //
 // ON BY DEFAULT, with a server kill switch: Calls:Video:Enabled from /api/calls/config (configure()). Until that
@@ -282,7 +285,12 @@
     if (canVideo && sentFor !== pc) { sentFor = pc; tell(); }
     // Answerer of an audio-only offer: say we can do video (an old iPop never says it, so it never gets a video m-line).
     if (!offerer && !picked.camera && capSent !== pc && callId) { capSent = pc; notify('OnVideoSignal', callId, '{"cap":true}'); }
+    // Our video offer was rolled back (both sides offered at once: an ICE restart from the other side won): the slots
+    // exist but were never negotiated. Offer them again, once stable; a negotiated slot has a mid, so this stops there.
+    // Decided before addVideo(): a fresh addVideo() offer is still "stable" until its local description is set.
+    const lost = offerer && !!slots.camera && !slots.camera.mid && !!offerFn && (!pc.signalingState || pc.signalingState === 'stable');
     addVideo();
+    if (lost) offerFn(pc);
     // A new offer/answer may reset sender parameters: tune the screen and the camera again.
     const share = window.ipopCallShare;
     if (screen && slots.screen && share && share.tune) share.tune(slots.screen.sender);

@@ -41,10 +41,22 @@ public class CallVideoConfigTests
         Assert.True(j.GetProperty("ringTimeoutSeconds").GetInt32() > 0);
     }
 
+    // Whatever an operator types in an emergency: off for false / 0 / off / no (any case, spaces), on for the rest, and the
+    // endpoint (ICE servers for every call) never turns into a 500.
     [Theory]
     [InlineData("false", false)]
     [InlineData("False", false)]
+    [InlineData("FALSE", false)]
+    [InlineData(" false ", false)]
+    [InlineData("0", false)]
+    [InlineData("off", false)]
+    [InlineData("OFF", false)]
+    [InlineData("no", false)]
+    [InlineData("No", false)]
     [InlineData("true", true)]
+    [InlineData("1", true)]
+    [InlineData("", true)]
+    [InlineData("garbage", true)]
     public async Task The_server_switch_turns_it_off_without_a_deploy(string value, bool expected)
     {
         var j = await ConfigJsonAsync(new() { ["Calls:Video:Enabled"] = value });
@@ -63,6 +75,8 @@ public class CallVideoConfigTests
         var shipped = new ConfigurationBuilder().AddJsonFile(Path.Combine(RepoRoot(), "src", "IPop.Api", "appsettings.json")).Build();
         Assert.Equal("True", shipped["Calls:Video:Enabled"], ignoreCase: true);
         Assert.True(CallEndpoints.VideoEnabled(shipped));
+        var k8s = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "k8s", "apps", "ipop-base", "config.yaml"));
+        Assert.Contains("Calls__Video__Enabled: \"true\"", k8s);   // the lever is in the API ConfigMap, easy to find
     }
 
     private static string RepoRoot()

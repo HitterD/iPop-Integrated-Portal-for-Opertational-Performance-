@@ -262,7 +262,14 @@ public static class CallEndpoints
     }
 
     /// 1:1 video + screen share for every client; false = rollback without a deploy (running calls carry on).
-    internal static bool VideoEnabled(IConfiguration cfg) => cfg.GetValue("Calls:Video:Enabled", true);
+    /// Tolerant on purpose and never throws: an emergency "0" / "off" / "no" must not turn /api/calls/config (ICE servers
+    /// for every call) into a 500. "false"/"0"/"off"/"no" in any case = off; anything else, empty or missing = on.
+    internal static bool VideoEnabled(IConfiguration cfg)
+    {
+        var v = cfg["Calls:Video:Enabled"]?.Trim();
+        return !(v is not null && (v.Equals("false", StringComparison.OrdinalIgnoreCase) || v == "0"
+            || v.Equals("off", StringComparison.OrdinalIgnoreCase) || v.Equals("no", StringComparison.OrdinalIgnoreCase)));
+    }
 
     internal static List<IceServerDto> BuildIceServers(IConfiguration cfg, string user, DateTimeOffset now)
     {

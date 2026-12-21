@@ -104,6 +104,35 @@ public class CallVideoDefaultTests
         Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);
     }
 
+    [Fact]
+    public async Task A_slow_config_never_holds_up_the_call_the_last_values_stay()
+    {
+        var slow = new Slow();
+        using var ctx = CallVideoUiTests.Context(false, out var calls, slow);
+        ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await LoadConfigAsync(calls);
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < CallState.ConfigFetchTimeout + TimeSpan.FromSeconds(2), $"took {sw.Elapsed}");
+        Assert.True(slow.Cancelled, "the request was cancelled, not left hanging");
+        Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.configure"]);   // the switch keeps its last value
+        Assert.Empty(ctx.JSInterop.Invocations["ipopAudio.configure"]);       // and so do the ICE servers
+        Assert.NotNull(calls.Support);                                         // the browser checks still ran
+    }
+
+    /// An API that answers after 30 s (honours the request's cancellation).
+    private sealed class Slow : HttpMessageHandler
+    {
+        public bool Cancelled { get; private set; }
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            catch (OperationCanceledException) { Cancelled = true; throw; }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
     private static Task LoadConfigAsync(CallState calls) =>
         (Task)typeof(CallState).GetMethod("LoadConfigAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(calls, null)!;
 

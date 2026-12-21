@@ -150,6 +150,39 @@ test('"cap" while an offer is in flight: the slots wait for the next stable mome
   assert.equal(offers.length, 1);
 });
 
+test('our video offer lost to their ICE restart (both rolled back): the slots are offered once more, then never again', () => {
+  const h = harness();
+  const caller = fakePc({ caller: true });
+  const offers = [];
+  h.v.onPeer(caller, 'c1', true, h.notify, p => { offers.push(p); return true; });
+  caller.negotiated('sendrecv'); h.v.onNegotiated(caller);   // the audio-only round
+  h.v.peerMedia('c1', '{"cap":true}');
+  assert.equal(offers.length, 1, 'the video offer');
+  // Their ICE restart offer arrived at the same time: we rolled ours back and answered theirs (audio only, slots unmatched).
+  for (const t of caller.list.slice(1)) t.mid = null;
+  caller.currentLocalDescription = { sdp: 'v=0\r\nm=audio 9 x 111\r\na=mid:0\r\n' };
+  caller.signalingState = 'stable';
+  h.v.onNegotiated(caller);
+  assert.equal(offers.length, 2, 'the video slots are offered again');
+  assert.equal(caller.list.length, 3, 'no extra transceivers');
+  caller.negotiated('sendrecv'); h.v.onNegotiated(caller);   // that offer answered: slots have mids now
+  assert.equal(h.v.state().canVideo, true);
+  h.v.onNegotiated(caller);   // later ICE restart rounds
+  assert.equal(offers.length, 2, 'no more offers once negotiated');
+});
+
+test('a fresh video offer is not sent twice in the same round', () => {
+  const h = harness();
+  const caller = fakePc({ caller: true });
+  const offers = [];
+  h.v.onPeer(caller, 'c1', true, h.notify, p => { offers.push(p); return true; });
+  caller.signalingState = 'have-local-offer';
+  h.v.peerMedia('c1', '{"cap":true}');   // waits
+  caller.signalingState = 'stable';
+  h.v.onNegotiated(caller);              // adds the slots and offers (the state is still "stable" right after)
+  assert.equal(offers.length, 1);
+});
+
 test('video off here (server off / opt-out / no config): no "cap" sent, a "cap" received adds nothing', () => {
   for (const [server, stored] of [[false, null], [true, '0'], [null, null]]) {
     const h = harness(server, stored);
