@@ -105,31 +105,57 @@ public class CallVideoDefaultTests
     }
 
     [Fact]
-    public async Task A_slow_config_never_holds_up_the_call_the_last_values_stay()
+    public async Task A_slow_refresh_never_holds_up_the_call_the_last_values_stay()
     {
-        var slow = new Slow();
+        var slow = new Slow(TimeSpan.FromSeconds(30));
         using var ctx = CallVideoUiTests.Context(false, out var calls, slow);
         ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true));
+        StoredIceServers(calls);   // a config from earlier: this is the refresh before a call
         var sw = System.Diagnostics.Stopwatch.StartNew();
         await LoadConfigAsync(calls);
         sw.Stop();
 
         Assert.True(sw.Elapsed < CallState.ConfigFetchTimeout + TimeSpan.FromSeconds(2), $"took {sw.Elapsed}");
-        Assert.True(slow.Cancelled, "the request was cancelled, not left hanging");
+        Assert.True(slow.Cancelled, "the request was cancelled at the short timeout, not left hanging");
         Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.configure"]);   // the switch keeps its last value
         Assert.Empty(ctx.JSInterop.Invocations["ipopAudio.configure"]);       // and so do the ICE servers
         Assert.NotNull(calls.Support);                                         // the browser checks still ran
     }
 
-    /// An API that answers after 30 s (honours the request's cancellation).
-    private sealed class Slow : HttpMessageHandler
+    [Fact]
+    public async Task The_first_config_waits_past_the_short_timeout_on_a_slow_API()
     {
+        // Nothing stored yet (cold start / busy API): giving up at 3 s would leave the call without the API's STUN/TURN.
+        var slow = new Slow(CallState.ConfigFetchTimeout + TimeSpan.FromSeconds(2), "true");
+        using var ctx = CallVideoUiTests.Context(false, out var calls, slow);
+        ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true, Video: true));
+        await LoadConfigAsync(calls);
+
+        Assert.False(slow.Cancelled, "not cancelled at the 3 s refresh timeout");
+        Assert.True(CallState.FirstConfigFetchTimeout > slow.Delay);
+        Assert.Equal(true, (bool?)Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.configure"]).Arguments[0]);
+        Assert.Single(ctx.JSInterop.Invocations["ipopAudio.configure"]);     // the API's ICE servers reach the call
+        Assert.True(calls.VideoFeature);
+    }
+
+    private static void StoredIceServers(CallState calls) =>
+        typeof(CallState).GetField("_iceServers", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(calls, (System.Text.Json.JsonElement?)System.Text.Json.JsonDocument.Parse("[{\"urls\":\"stun:127.0.0.1:3478\"}]").RootElement.Clone());
+
+    /// An API that answers after <paramref name="delay"/> (honours the request's cancellation); with a config or a 404.
+    private sealed class Slow(TimeSpan delay, string? videoEnabled = null) : HttpMessageHandler
+    {
+        public TimeSpan Delay => delay;
         public bool Cancelled { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            try { await Task.Delay(TimeSpan.FromSeconds(30), ct); }
+            try { await Task.Delay(delay, ct); }
             catch (OperationCanceledException) { Cancelled = true; throw; }
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (videoEnabled is null || request.RequestUri?.AbsolutePath != "/api/calls/config") return new HttpResponseMessage(HttpStatusCode.NotFound);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"iceServers\":[{{\"urls\":\"stun:127.0.0.1:3478\"}}],\"ringTimeoutSeconds\":45,\"videoEnabled\":{videoEnabled}}}", Encoding.UTF8, "application/json"),
+            };
         }
     }
 

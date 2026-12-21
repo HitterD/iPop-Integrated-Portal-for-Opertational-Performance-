@@ -15,16 +15,19 @@ public partial class CallState
     /// Read with the browser checks when the call config is (re)loaded. The "Video call" buttons next to "Call" show only then.
     public bool VideoFeature => Support?.Video == true;
 
-    /// The config fetch before a call (EnsureFreshConfigAsync) must not hold up ringing / answering for a slow API.
+    /// A refresh before a call (EnsureFreshConfigAsync, a config is already stored) must not hold up ringing / answering
+    /// for a slow API: the last values do for this call.
     internal static readonly TimeSpan ConfigFetchTimeout = TimeSpan.FromSeconds(3);
+    /// The FIRST config (nothing stored: no ICE servers from the API, no TURN) is worth waiting for on a cold or busy API.
+    internal static readonly TimeSpan FirstConfigFetchTimeout = TimeSpan.FromSeconds(15);
 
     /// /api/calls/config, with its video switch handed to webrtc-video.js first (so checkSupport sees it). No config (failed,
-    /// or slower than <see cref="ConfigFetchTimeout"/>) = everything keeps its last value: ICE servers, and the switch
-    /// (off until the first config ever arrives); the next call tries again.
+    /// or slower than the timeout) = everything keeps its last value: ICE servers, and the switch (off until the first config
+    /// ever arrives); the next call tries again.
     private async Task<CallConfigDto?> FetchCallConfigAsync()
     {
         CallConfigDto? cfg = null;
-        using var timeout = new CancellationTokenSource(ConfigFetchTimeout);
+        using var timeout = new CancellationTokenSource(_iceServers is null ? FirstConfigFetchTimeout : ConfigFetchTimeout);
         try { cfg = await _auth.GetAsync<CallConfigDto>("/api/calls/config", timeout.Token); }
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException) { }
         if (cfg is not null)
