@@ -93,7 +93,7 @@
             }
             else if (Full && PeerMuted)
             {
-                <span class="vx-chip" role="status"><span class="mi" aria-hidden="true"><i data-lucide="mic-off"></i></span>@first is muted</span>
+                <span class="vx-chip" aria-live="polite"><span class="mi" aria-hidden="true"><i data-lucide="mic-off"></i></span>@first is muted</span>
             }
             @if (peerCam && (CallSvc.VideoPaused || CallSvc.PeerVideoPaused))
             {

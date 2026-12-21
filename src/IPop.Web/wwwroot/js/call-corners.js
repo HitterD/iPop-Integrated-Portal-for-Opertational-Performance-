@@ -1,7 +1,8 @@
 // My own camera on the full 1:1 video screen (CallVideoStage Full, mockup call-video-ui-polish A2): drag it and it snaps
 // to the nearest of the four corners of the stage (top corners under the top bar, bottom corners above the button row:
 // CSS places it from [data-corner]); arrow keys move it to the neighbouring corner. The corner is saved per browser.
-// Blazor never renders a style or data-corner on the tile, so this script owns both.
+// Blazor never renders a style or data-corner on the tile, so this script owns both. ipopCallScreen (bottom) is the
+// screen's focus handling.
 (function () {
   const KEY = 'ipop.call.selfCorner.v1';
   const CORNERS = ['tl', 'tr', 'bl', 'br'];
@@ -95,11 +96,54 @@
     off = null; el = null;
   }
 
-  /// The full video screen is going away while the browser shows it full screen: leave full screen.
-  function leaveFullscreen() {
-    const f = document.fullscreenElement;
-    if (f && f.classList.contains('vx-full')) document.exitFullscreen().catch(() => { });
+  window.ipopCallCorners = { attach, detach, ...api };
+
+  // ---------- the full screen itself (CallVideoScreen): aria-modal focus handling ----------
+  // trap(root): remember the focused element, mark <body> (vx-full-open: the toast offset without :has), move focus in,
+  // and wrap Tab / Shift+Tab inside the screen (it covers the app). release(): undo, leave browser full screen, and
+  // focus what comes next once Blazor has drawn it: the floating window's "Back to call", the small card's first
+  // control, else the element focused before the screen opened.
+  const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+  let screen = null, opener = null, onTab = null;
+  const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+
+  function trap(root) {
+    release(true);
+    if (!root) return;
+    screen = root;
+    opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    document.body.classList.add('vx-full-open');
+    onTab = e => {
+      if (e.key !== 'Tab') return;
+      const list = [...screen.querySelectorAll(FOCUSABLE)].filter(visible);
+      if (!list.length) { e.preventDefault(); return; }
+      const first = list[0], last = list[list.length - 1], at = document.activeElement;
+      if (e.shiftKey && (at === first || at === screen || !screen.contains(at))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (at === last || !screen.contains(at))) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onTab, true);
+    root.focus({ preventScroll: true });
   }
 
-  window.ipopCallCorners = { attach, detach, leaveFullscreen, ...api };
+  function release(quiet) {
+    if (onTab) document.removeEventListener('keydown', onTab, true);
+    const had = !!screen, back = opener;
+    onTab = null; screen = null; opener = null;
+    document.body.classList.remove('vx-full-open');
+    const f = document.fullscreenElement;
+    if (f && f.classList.contains('vx-full')) document.exitFullscreen().catch(() => { });
+    if (quiet || !had) return;
+    let tries = 0;
+    const next = () => {
+      const at = document.activeElement;
+      if (at && at !== document.body && document.contains(at)) return;   // something already took focus
+      const t = document.querySelector('.mx-float.vx-call-float .fx') || document.querySelector('.callx-window .callx-controls .callx-ctrl')
+        || (back && back.isConnected ? back : null);
+      if (t) t.focus({ preventScroll: true });
+      else if (++tries < 10) setTimeout(next, 50);
+    };
+    setTimeout(next, 0);
+  }
+
+  window.ipopCallScreen = { trap, release };
 })();

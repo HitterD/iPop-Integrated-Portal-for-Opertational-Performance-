@@ -1,3 +1,4 @@
+@implements IDisposable
 @inject CallState CallSvc
 @inject PhoneState Phone
 @inject ToastService Toasts
@@ -65,6 +66,20 @@
     private bool iconsPending;
     private bool busy;
     private string customReply = "";
+
+    // No parameters: the overlay re-rendering does not redraw this card, so it follows the call state itself (a call
+    // config arriving while it rings, the window crossing the phone breakpoint).
+    protected override void OnInitialized()
+    {
+        CallSvc.StateChanged += OnState;
+        Phone.Changed += OnState;
+    }
+    private void OnState() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose()
+    {
+        CallSvc.StateChanged -= OnState;
+        Phone.Changed -= OnState;
+    }
 
     private void ToggleReplies() { showReplies = !showReplies; iconsPending = showReplies; }
 

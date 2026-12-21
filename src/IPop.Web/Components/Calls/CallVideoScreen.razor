@@ -15,7 +15,7 @@
     var state = CallSvc.WebRtcState;
 }
 <div class="@($"callx-window vx-dark vx-win vx-vid vx-full{(AudioOpen ? " has-audio-pop" : "")}{(CallSvc.Sharing ? " vx-ban" : "")}")" @ref="root"
-     role="dialog" aria-label="Video call with @PeerName" tabindex="-1" @onkeydown="OnKey">
+     role="dialog" aria-modal="true" aria-label="Video call with @PeerName" tabindex="-1" @onkeydown="OnKey">
     <div class="callx-head vx-top">
         <div class="vx-id">
             <span class="vx-who avatar-remote-speaker"><i class="sp" aria-hidden="true"></i><span class="vx-name">@PeerName</span>@if (peerMuted)
@@ -29,7 +29,7 @@
             {
                 <span class="vx-low" role="status" title="On mobile data: video is sent at a lower quality"><i data-lucide="signal-low"></i>Low data</span>
             }
-            <span class="vx-net @net.Css" role="status" aria-label="@net.Label" title="@net.Label"><i data-lucide="@net.Icon" class="@(net.Spin ? "spin" : "")"></i>@if (net.Text is not null) { <span>@net.Text</span> }</span>
+            <span class="vx-net @net.Css" aria-live="polite" aria-label="@net.Label" title="@net.Label"><i data-lucide="@net.Icon" class="@(net.Spin ? "spin" : "")"></i>@if (net.Text is not null) { <span>@net.Text</span> }</span>
             <button type="button" class="vx-ib" @onclick="ToggleFullscreen" aria-label="Full screen" title="Full screen (Esc to leave)"><i data-lucide="maximize"></i></button>
             <button type="button" class="vx-ib vx-min" @onclick="() => OnMinimize.InvokeAsync()" title="Minimize to a small window (Esc)"><i data-lucide="minimize-2"></i><span>Minimize</span></button>
         </div>
@@ -124,17 +124,18 @@
     {
         try
         {
-            // Focus moves into the screen that now covers the app (so Tab and Esc work there), once per opening.
-            if (!focused) { focused = true; await root.FocusAsync(preventScroll: true); }
-            await JS.InvokeVoidAsync("ipop.icons");
+            // Once per opening: remember where focus was, keep Tab inside the screen (it covers the app: aria-modal),
+            // and move focus in. Icons are drawn by CallVideoStage / the overlay (one ipop.icons per render).
+            if (!focused) { focused = true; await JS.InvokeVoidAsync("ipopCallScreen.trap", root); }
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
 
     public async ValueTask DisposeAsync()
     {
-        // Leaving the screen while the browser shows it full screen: give the screen back.
-        try { await JS.InvokeVoidAsync("ipopCallCorners.leaveFullscreen"); }
+        // Give the browser full screen back, release the Tab trap and put focus on what comes next: the floating
+        // window's "Back to call" (minimized), the small card's first control, or where focus was before it opened.
+        try { await JS.InvokeVoidAsync("ipopCallScreen.release"); }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
 }

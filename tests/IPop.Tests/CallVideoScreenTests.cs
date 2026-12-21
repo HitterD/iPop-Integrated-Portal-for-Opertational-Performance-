@@ -41,6 +41,11 @@ public class CallVideoScreenTests
         // never handed to call-drag.js (no saved size, no 720 px cap); my tile snaps through call-corners.js
         Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier == "ipopCallDrag.attach");
         Assert.NotEmpty(ctx.JSInterop.Invocations["ipopCallCorners.attach"]);
+        // it covers the app: modal, Tab kept inside (js trap on the root), focus handed back when it closes
+        Assert.Equal("true", screen.GetAttribute("aria-modal"));
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallScreen.trap"]);
+        cut.Find(".vx-top .vx-min").Click();
+        cut.WaitForAssertion(() => Assert.Single(ctx.JSInterop.Invocations["ipopCallScreen.release"]));
     }
 
     [Fact]
@@ -187,7 +192,7 @@ public class CallVideoScreenTests
         Assert.DoesNotContain("m-call-full", css);
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(css, @"(?:^|\})\s*([^{}@]+)\{"))
             foreach (var sel in Split(m.Groups[1].Value))
-                Assert.True(sel.StartsWith(".callx-window.vx-full") || sel.StartsWith("body:has(.callx-window.vx-full)") || sel is "from" or "to", sel);
+                Assert.True(sel.StartsWith(".callx-window.vx-full") || sel.StartsWith("body:has(.callx-window.vx-full)") || sel.StartsWith("body.vx-full-open") || sel is "from" or "to", sel);
         var index = File.ReadAllText(Path.Combine(web, "index.html"));
         Assert.True(index.IndexOf("css/v6/call-fullscreen.css", StringComparison.Ordinal) > index.IndexOf("css/v6/call-screen.css", StringComparison.Ordinal));
         Assert.Contains("js/call-corners.js?v=", index);

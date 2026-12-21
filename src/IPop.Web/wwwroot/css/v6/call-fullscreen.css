@@ -122,8 +122,9 @@
 .callx-window.vx-full .vx-banner { position: absolute; z-index: 5; top: var(--top-h); left: 0; right: 0; margin: 0 auto; width: min(calc(640 * var(--u)), calc(100% - 48px)); box-sizing: border-box; background: rgba(14,60,40,.94); color: #fff; box-shadow: 0 0 0 1px rgba(110,231,160,.4); }
 .callx-window.vx-full .callx-waiting { position: absolute; z-index: 7; top: var(--top-h); right: var(--gap); margin: 0; width: min(440px, calc(100% - 32px)); box-sizing: border-box; background: var(--surface); color: #fff; }
 
-/* the app's toasts ("Switched to …", "Rina turned on the camera") stay under the top bar, not over Minimize */
-body:has(.callx-window.vx-full) .float-stack { top: calc(84 * clamp(.8px, min(calc(.35px + 100vw * .00045), calc(.35px + 100vh * .00072)), 1.6px)); }
+/* the app's toasts ("Switched to …", "Rina turned on the camera") stay under the top bar, not over Minimize
+   (body.vx-full-open is set by js/call-corners.js ipopCallScreen.trap for browsers without :has) */
+body.vx-full-open .float-stack, body:has(.callx-window.vx-full) .float-stack { top: calc(84 * clamp(.8px, min(calc(.35px + 100vw * .00045), calc(.35px + 100vh * .00072)), 1.6px)); }
 
 @media (prefers-reduced-motion: reduce) {
   .callx-window.vx-full, .callx-window.vx-full .vx-net .spin, .callx-window.vx-full .vx-overlay .spinner { animation: none; }
