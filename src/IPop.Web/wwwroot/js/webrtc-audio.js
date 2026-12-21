@@ -398,10 +398,23 @@
         }, CONNECT_TIMEOUT_MS);
     }
 
+    // Every offer carries an id ("n") and its answer says which offer it answers ("re"). An answer to an older offer (a
+    // resent copy answered twice, an offer of a connection that is gone) is dropped quietly instead of hitting the newer
+    // offer ("The order of m-lines in answer doesn't match"). Older clients ignore both fields; their answers must at least
+    // have our offer's m-line count.
+    let offerId = null;
+    const mLines = sdp => ((sdp || '').match(/^m=/gm) || []).length;
+    const offerJson = d => JSON.stringify({ type: d.type, sdp: d.sdp, n: offerId });
+    function staleAnswer(desc) {
+        const mine = peerConnection.localDescription;
+        return desc.re ? desc.re !== offerId : mLines(desc.sdp) !== mLines(mine && mine.sdp);
+    }
+
     async function sendOffer(options) {
         const offer = await peerConnection.createOffer(options);
         await peerConnection.setLocalDescription(offer);
-        notify('OnOfferGenerated', currentCallId, JSON.stringify(offer));
+        offerId = Math.random().toString(36).slice(2, 10);
+        notify('OnOfferGenerated', currentCallId, offerJson(offer));
     }
 
     /// Both sides came back at once and the other side may have missed our offer (it was still loading): the same offer
@@ -409,7 +422,7 @@
     async function resendOffer(callId) {
         if (initPromise) await initPromise;
         if (!peerConnection || currentCallId !== callId || peerConnection.signalingState !== 'have-local-offer') return false;
-        notify('OnOfferGenerated', callId, JSON.stringify(peerConnection.localDescription));
+        notify('OnOfferGenerated', callId, offerJson(peerConnection.localDescription));
         return true;
     }
 
@@ -521,6 +534,7 @@
 
                 if (peerConnection) { peerConnection.close(); peerConnection = null; }
                 peerConnection = new RTCPeerConnection(rtcConfig);
+                offerId = null;
 
                 if (localStream) {
                     localStream.getAudioTracks().forEach(track => peerConnection.addTrack(track, localStream));
@@ -596,18 +610,21 @@
                         if (!peerConnection || callId !== currentCallId) return;
                     }
                 }
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
+                const desc = JSON.parse(payload);
+                await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: desc.type, sdp: desc.sdp }));
                 await drainCandidateQueue();
                 await video().onRemoteOffer(peerConnection);
                 const answer = await peerConnection.createAnswer();
                 await peerConnection.setLocalDescription(answer);
-                notify('OnAnswerGenerated', callId, JSON.stringify(answer));
+                notify('OnAnswerGenerated', callId, JSON.stringify(desc.n ? { type: answer.type, sdp: answer.sdp, re: desc.n } : answer));
                 video().onNegotiated(peerConnection);
             } else if (type === 'answer') {
                 // Only an answer to our own pending offer applies; a late or duplicate
                 // answer (already "stable") is harmless and must not surface as an error.
                 if (peerConnection.signalingState !== 'have-local-offer') return;
-                await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
+                const desc = JSON.parse(payload);
+                if (staleAnswer(desc)) { console.debug('[IPop WebRTC] answer to an older offer dropped'); return; }
+                await peerConnection.setRemoteDescription(new RTCSessionDescription({ type: desc.type, sdp: desc.sdp }));
                 await drainCandidateQueue();
                 video().onNegotiated(peerConnection);
             } else if (type === 'candidate') {
@@ -620,7 +637,9 @@
             }
         } catch (err) {
             console.error('[IPop WebRTC] Error handling signal:', type, err);
-            reportError(`Couldn't process the call signal (${type}): ${err.message}`);
+            // A late answer or candidate of a connection that moved on is not the person's problem: the connect timer
+            // still says so if the call really does not connect. A broken offer stays visible.
+            if (type === 'offer') reportError(`Couldn't process the call signal (${type}): ${err.message}`);
         }
     }
 
