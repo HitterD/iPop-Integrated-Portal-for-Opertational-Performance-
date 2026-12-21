@@ -1,0 +1,131 @@
+/* Full-screen 1:1 video call on a computer (CallVideoScreen.razor; mockup call-video-ui-polish A, C, H; owner: full screen
+   like a Meeting Room). Every rule hangs off .callx-window.vx-full, which only exists on a computer with 1:1 video on and a
+   camera on: phone, group calls, Meeting Rooms, the voice card and the flag-off call are untouched. The scale unit --u and
+   the dark tokens come from call-screen.css (.vx-dark). No backdrop-filter over the video (weak laptops): solid glass. */
+
+.callx-window.vx-full {
+  --top-h: calc(76 * var(--u)); --gap: calc(18 * var(--u));
+  --bar-h: calc(var(--btn) + 46 * var(--u));
+  --dock: calc(var(--bar-h) + var(--gap) * 2);
+  --glass: rgba(11, 20, 16, .86);
+  position: fixed; inset: 0; z-index: 1200; width: auto; max-width: none; height: auto; display: block; overflow: hidden;
+  border: 0; border-radius: 0; box-shadow: none; background: var(--vx-bg); animation: vx-full-in .2s ease-out;
+}
+@keyframes vx-full-in { from { opacity: 0; } }
+@media (max-height: 740px), (max-width: 1000px) { .callx-window.vx-full { --bar-h: calc(var(--btn) + 26 * var(--u)); } }
+.callx-window.vx-full:focus { outline: none; }
+.callx-window.vx-full:fullscreen { width: 100vw; height: 100vh; }
+
+/* ---------- top bar: who + timer left, network / Low data / Full screen / Minimize right ---------- */
+.callx-window.vx-full .callx-head.vx-top {
+  position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: var(--top-h); box-sizing: border-box;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: calc(16 * var(--u));
+  padding: calc(16 * var(--u)) calc(22 * var(--u)) 0; pointer-events: none;
+  background: linear-gradient(rgba(0,0,0,.66), rgba(0,0,0,.34) 55%, rgba(0,0,0,0));
+}
+.callx-window.vx-full .vx-top > * { pointer-events: auto; }
+.callx-window.vx-full .vx-id { display: flex; flex-direction: column; gap: calc(2 * var(--u)); min-width: 0; text-shadow: 0 1px 8px rgba(0,0,0,.55); }
+.callx-window.vx-full .vx-who { display: inline-flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; font-size: max(15px, calc(18 * var(--u))); font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
+.callx-window.vx-full .vx-name { overflow: hidden; text-overflow: ellipsis; }
+.callx-window.vx-full .vx-who .sp { display: none; flex: none; width: calc(9 * var(--u)); height: calc(9 * var(--u)); border-radius: 50%; background: #4cd787; box-shadow: 0 0 0 calc(3 * var(--u)) rgba(76,215,135,.3); }
+.callx-window.vx-full .vx-who.speaking .sp { display: block; }   /* webrtc-audio.js marks .avatar-remote-speaker while they talk */
+.callx-window.vx-full .vx-sub { font-size: max(12.5px, calc(14 * var(--u))); color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; }
+.callx-window.vx-full .vx-mic { display: inline-grid; place-items: center; flex: none; width: calc(24 * var(--u)); height: calc(24 * var(--u)); border-radius: 50%; background: var(--vx-red); color: #fff; }
+.callx-window.vx-full .vx-mic svg.lucide { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+.callx-window.vx-full .vx-tools { display: flex; align-items: center; gap: calc(8 * var(--u)); flex: none; }
+.callx-window.vx-full :is(.vx-net, .vx-low, .vx-ib) {
+  height: max(36px, calc(40 * var(--u))); box-sizing: border-box; border: 0; border-radius: 999px; background: var(--glass); color: #fff;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.14); font: inherit; font-size: max(12.5px, calc(13 * var(--u))); font-weight: 600; white-space: nowrap;
+}
+.callx-window.vx-full .vx-net { display: inline-flex; align-items: center; gap: calc(7 * var(--u)); padding: 0 calc(12 * var(--u)); }
+.callx-window.vx-full .vx-net svg.lucide, .callx-window.vx-full .vx-low svg.lucide { width: calc(18 * var(--u)); height: calc(18 * var(--u)); flex: none; }
+.callx-window.vx-full .vx-net.ok svg.lucide { color: #4cd787; }
+.callx-window.vx-full .vx-net:is(.fair, .warn) { background: rgba(110,72,8,.9); color: #fff0c2; }
+.callx-window.vx-full .vx-net:is(.fair, .warn) svg.lucide { color: #fbbf24; }
+.callx-window.vx-full .vx-net:is(.poor, .bad) { background: rgba(127,29,29,.92); color: #ffe1e1; }
+.callx-window.vx-full .vx-net:is(.poor, .bad) svg.lucide { color: #fca5a5; }
+.callx-window.vx-full .vx-net .spin { animation: vx-spin 1s linear infinite; }
+@keyframes vx-spin { to { transform: rotate(360deg); } }
+.callx-window.vx-full .vx-low { display: inline-flex; align-items: center; gap: 6px; padding: 0 calc(12 * var(--u)); }
+.callx-window.vx-full .vx-ib { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: max(36px, calc(40 * var(--u))); padding: 0 calc(10 * var(--u)); cursor: pointer; }
+.callx-window.vx-full .vx-ib.vx-min { padding: 0 calc(16 * var(--u)) 0 calc(13 * var(--u)); }
+.callx-window.vx-full .vx-ib::after { content: ""; position: absolute; inset: -4px; border-radius: 999px; }   /* >= 44 px hit area */
+.callx-window.vx-full .vx-ib:hover { background: rgba(60,72,66,.95); }
+.callx-window.vx-full .vx-ib:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.callx-window.vx-full .vx-ib svg.lucide { width: calc(19 * var(--u)); height: calc(19 * var(--u)); }
+
+/* ---------- stage: their camera fills the screen (cover); their avatar when it is off ---------- */
+.callx-window.vx-full .vx-stage { position: absolute; inset: 0; z-index: 0; margin: 0; border-radius: 0; aspect-ratio: auto; background: var(--vx-bg); }
+.callx-window.vx-full .vx-remote .vx-feed { object-fit: cover; }
+.callx-window.vx-full .vx-remote.nocam { background: radial-gradient(90% 80% at 50% 40%, #24493a 0%, #12251c 55%, #0b1410 100%); }
+.callx-window.vx-full .vx-avbig { gap: calc(18 * var(--u)); margin-top: calc(-30 * var(--u)); }
+.callx-window.vx-full .vx-avbig .callx-avatar { width: calc(148 * var(--u)) !important; height: calc(148 * var(--u)) !important; font-size: calc(52 * var(--u)) !important; box-shadow: 0 0 0 calc(5 * var(--u)) rgba(255,255,255,.07), 0 20px 50px rgba(0,0,0,.4); }
+.callx-window.vx-full .vx-avwrap2 { position: relative; display: inline-flex; }
+.callx-window.vx-full .vx-avmute { position: absolute; right: calc(-10 * var(--u)); bottom: calc(-10 * var(--u)); width: calc(36 * var(--u)); height: calc(36 * var(--u)); border-radius: 50%; display: grid; place-items: center; background: var(--vx-red); color: #fff; box-shadow: 0 0 0 calc(4 * var(--u)) #12251c; }
+.callx-window.vx-full .vx-avmute svg.lucide { width: calc(19 * var(--u)); height: calc(19 * var(--u)); }
+.callx-window.vx-full .vx-off { gap: calc(8 * var(--u)); padding: calc(7 * var(--u)) calc(14 * var(--u)); border-radius: 999px; background: rgba(0,0,0,.34); color: #fff; font-size: max(13px, calc(15 * var(--u))); }
+.callx-window.vx-full .vx-off svg.lucide { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+.callx-window.vx-full .vx-chip { position: absolute; z-index: 3; left: var(--gap); bottom: var(--dock); display: inline-flex; align-items: center; gap: calc(8 * var(--u)); height: max(32px, calc(36 * var(--u))); padding: 0 calc(14 * var(--u)) 0 calc(6 * var(--u)); border-radius: 999px; background: var(--glass); box-shadow: 0 0 0 1px rgba(255,255,255,.14); color: #fff; font-size: max(12.5px, calc(14 * var(--u))); font-weight: 600; }
+.callx-window.vx-full .vx-chip .mi { width: calc(26 * var(--u)); height: calc(26 * var(--u)); border-radius: 50%; display: grid; place-items: center; background: var(--vx-red); }
+.callx-window.vx-full .vx-chip .mi svg.lucide { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
+.callx-window.vx-full .vx-remote.frozen .vx-feed { filter: blur(14px) saturate(.7) brightness(.62); }
+.callx-window.vx-full .vx-pause { top: 46%; padding: calc(10 * var(--u)) calc(18 * var(--u)); font-size: max(13.5px, calc(15 * var(--u))); gap: calc(9 * var(--u)); background: var(--glass); box-shadow: 0 0 0 1px rgba(255,255,255,.14); }
+
+/* ---------- my view: small, snaps to a corner (js/call-corners.js sets data-corner); stays as my avatar while my camera is off ---------- */
+.callx-window.vx-full .vx-self {
+  position: absolute; z-index: 4; width: calc(216 * var(--u)); height: auto; aspect-ratio: 16 / 10; border-radius: calc(16 * var(--u)); overflow: hidden;
+  background: #1a2c22; cursor: grab; touch-action: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.3), 0 12px 30px rgba(0,0,0,.5);
+  top: auto; left: auto; right: var(--gap); bottom: var(--dock);
+}
+.callx-window.vx-full .vx-self:is([data-corner="tl"], [data-corner="bl"]) { left: var(--gap); right: auto; }
+.callx-window.vx-full .vx-self:is([data-corner="tl"], [data-corner="tr"]) { top: var(--top-h); bottom: auto; }
+.callx-window.vx-full .vx-self.is-drag { cursor: grabbing; box-shadow: 0 0 0 2px #fff, 0 26px 60px rgba(0,0,0,.65); }
+.callx-window.vx-full .vx-self:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.callx-window.vx-full .vx-self .vx-nm.sm { left: calc(8 * var(--u)); bottom: calc(8 * var(--u)); height: max(20px, calc(22 * var(--u))); font-size: max(11px, calc(12 * var(--u))); }
+.callx-window.vx-full .vx-self .vx-flip { width: 44px; height: 44px; }
+.callx-window.vx-full .vx-self.off { display: grid; place-items: center; background: radial-gradient(120% 100% at 30% 0%, #2c5846, #12251c 78%); }
+.callx-window.vx-full .vx-self.off .callx-avatar { width: calc(60 * var(--u)) !important; height: calc(60 * var(--u)) !important; font-size: calc(22 * var(--u)) !important; }
+.callx-window.vx-full .vx-cam-off { position: absolute; right: calc(8 * var(--u)); bottom: calc(8 * var(--u)); width: calc(24 * var(--u)); height: calc(24 * var(--u)); border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.55); }
+.callx-window.vx-full .vx-cam-off svg.lucide { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+.callx-window.vx-full .vx-grip { position: absolute; left: 50%; top: calc(6 * var(--u)); margin-left: calc(-17 * var(--u)); width: calc(34 * var(--u)); height: calc(18 * var(--u)); border-radius: 999px; display: grid; place-items: center; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .15s; }
+.callx-window.vx-full .vx-grip svg.lucide { width: calc(15 * var(--u)); height: calc(15 * var(--u)); }
+.callx-window.vx-full .vx-self:is(:hover, :focus-visible, .is-drag) .vx-grip { opacity: 1; }
+.callx-window.vx-full .vx-snap { position: absolute; z-index: 2; width: calc(216 * var(--u)); aspect-ratio: 16 / 10; border-radius: calc(16 * var(--u)); border: 2px dashed rgba(255,255,255,.55); background: rgba(255,255,255,.07); pointer-events: none; }
+.callx-window.vx-full .vx-snap.hot { border-style: solid; border-color: #4cd787; background: rgba(76,215,135,.2); }
+.callx-window.vx-full .vx-snap.s-tl, .callx-window.vx-full .vx-snap.s-bl { left: var(--gap); }
+.callx-window.vx-full .vx-snap.s-tr, .callx-window.vx-full .vx-snap.s-br { right: var(--gap); }
+.callx-window.vx-full .vx-snap.s-tl, .callx-window.vx-full .vx-snap.s-tr { top: var(--top-h); }
+.callx-window.vx-full .vx-snap.s-bl, .callx-window.vx-full .vx-snap.s-br { bottom: var(--dock); }
+
+/* ---------- button row: a pill floating over the picture (no transform: the Audio menu's fixed scrim must stay full screen) ---------- */
+.callx-window.vx-full .callx-controls {
+  position: absolute; z-index: 6; left: 0; right: 0; bottom: var(--gap); margin: 0 auto; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box;
+  padding: calc(12 * var(--u)) calc(22 * var(--u)); border: 0; border-radius: calc(44 * var(--u)); background: var(--glass);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 18px 44px rgba(0,0,0,.5); gap: calc(14 * var(--u));
+}
+.callx-window.vx-full .callx-add { position: absolute; z-index: 7; left: 0; right: 0; bottom: calc(var(--dock) - var(--gap) + 8px); margin: 0 auto; width: min(calc(420 * var(--u)), calc(100% - 32px)); }
+.callx-window.vx-full .callx-audio-pop { left: 0; right: 0; margin: 0 auto; width: min(calc(420 * var(--u)), calc(100vw - 32px)); bottom: calc(100% + 12px); max-height: calc(100vh - var(--top-h) - var(--dock)); overflow-y: auto; box-sizing: border-box; }
+
+/* ---------- notes (weak link, error), the reconnecting / failed layer, banners ---------- */
+.callx-window.vx-full .vx-notes { position: absolute; z-index: 5; left: 0; right: 0; bottom: calc(var(--dock) + 4px); margin: 0 auto; width: min(calc(600 * var(--u)), calc(100% - 48px)); padding: 0; display: flex; justify-content: center; }
+.callx-window.vx-full .vx-notes > * { margin: 0; }
+.callx-window.vx-full :is(.callx-weak, .callx-warn, .callx-error) { padding: calc(11 * var(--u)) calc(16 * var(--u)); border-radius: calc(16 * var(--u)); font-size: max(13px, calc(14 * var(--u))); align-items: center; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 14px 34px rgba(0,0,0,.45); }
+.callx-window.vx-full :is(.callx-weak, .callx-warn) { background: rgba(110,72,8,.92); color: #fff0c2; }
+.callx-window.vx-full .callx-error { background: rgba(127,29,29,.94); color: #ffe1e1; }
+.callx-window.vx-full .vx-overlay { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; align-content: center; gap: calc(14 * var(--u)); padding: calc(24 * var(--u)); text-align: center; background: rgba(8,14,11,.92); }
+.callx-window.vx-full .vx-overlay .big { width: calc(76 * var(--u)); height: calc(76 * var(--u)); border-radius: 50%; display: grid; place-items: center; background: rgba(220,38,38,.3); color: #fecaca; }
+.callx-window.vx-full .vx-overlay .big svg.lucide { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
+.callx-window.vx-full .vx-overlay .spinner { width: calc(52 * var(--u)); height: calc(52 * var(--u)); box-sizing: border-box; border-radius: 50%; border: calc(4 * var(--u)) solid rgba(255,255,255,.2); border-top-color: #4cd787; animation: vx-spin .9s linear infinite; }
+.callx-window.vx-full .vx-overlay h3 { margin: 0; font-size: max(17px, calc(22 * var(--u))); font-weight: 650; }
+.callx-window.vx-full .vx-overlay p { margin: 0; max-width: calc(440 * var(--u)); font-size: max(13px, calc(15 * var(--u))); line-height: 1.45; color: rgba(255,255,255,.8); }
+.callx-window.vx-full .callx-reconnect { display: inline-flex; align-items: center; gap: 8px; min-height: max(44px, calc(46 * var(--u))); padding: 0 calc(20 * var(--u)); border: 0; border-radius: 999px; background: #fff; color: #10201a; font: inherit; font-size: max(13.5px, calc(15 * var(--u))); font-weight: 650; cursor: pointer; }
+.callx-window.vx-full .vx-banner { position: absolute; z-index: 5; top: var(--top-h); left: 0; right: 0; margin: 0 auto; width: min(calc(640 * var(--u)), calc(100% - 48px)); box-sizing: border-box; background: rgba(14,60,40,.94); color: #fff; box-shadow: 0 0 0 1px rgba(110,231,160,.4); }
+.callx-window.vx-full .callx-waiting { position: absolute; z-index: 7; top: var(--top-h); right: var(--gap); margin: 0; width: min(440px, calc(100% - 32px)); box-sizing: border-box; background: var(--surface); color: #fff; }
+
+/* the app's toasts ("Switched to …", "Rina turned on the camera") stay under the top bar, not over Minimize */
+body:has(.callx-window.vx-full) .float-stack { top: calc(84 * clamp(.8px, min(calc(.35px + 100vw * .00045), calc(.35px + 100vh * .00072)), 1.6px)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .callx-window.vx-full, .callx-window.vx-full .vx-net .spin, .callx-window.vx-full .vx-overlay .spinner { animation: none; }
+  .callx-window.vx-full .vx-grip { transition: none; }
+}

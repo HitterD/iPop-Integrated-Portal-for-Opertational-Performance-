@@ -1,0 +1,105 @@
+// My own camera on the full 1:1 video screen (CallVideoStage Full, mockup call-video-ui-polish A2): drag it and it snaps
+// to the nearest of the four corners of the stage (top corners under the top bar, bottom corners above the button row:
+// CSS places it from [data-corner]); arrow keys move it to the neighbouring corner. The corner is saved per browser.
+// Blazor never renders a style or data-corner on the tile, so this script owns both.
+(function () {
+  const KEY = 'ipop.call.selfCorner.v1';
+  const CORNERS = ['tl', 'tr', 'bl', 'br'];
+  const MOVE = 4;   // px before a press becomes a drag (a click on Flip stays a click)
+
+  // ---------- pure (tests/call-corners.test.cjs) ----------
+  /// The corner whose quarter of box b holds the point (cx, cy).
+  const nearest = (b, cx, cy) => (cy < (b.top + b.bottom) / 2 ? 't' : 'b') + (cx < (b.left + b.right) / 2 ? 'l' : 'r');
+  /// Arrow keys: Left/Right change the side, Up/Down the row; anything else keeps the corner.
+  function keyCorner(c, key) {
+    if (key === 'ArrowLeft') return c[0] + 'l';
+    if (key === 'ArrowRight') return c[0] + 'r';
+    if (key === 'ArrowUp') return 't' + c[1];
+    if (key === 'ArrowDown') return 'b' + c[1];
+    return c;
+  }
+  const valid = c => CORNERS.includes(c);
+  const NAMES = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' };
+  const api = { nearest, keyCorner, valid, KEY };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
+
+  // ---------- DOM ----------
+  let el = null, off = null;
+  const load = () => { try { const c = localStorage.getItem(KEY); return valid(c) ? c : 'br'; } catch { return 'br'; } };
+  function place(c, save) {
+    el.dataset.corner = c;
+    el.title = 'Your view: ' + NAMES[c];
+    if (save) { try { localStorage.setItem(KEY, c); } catch { /* private mode */ } }
+  }
+
+  function attach(node) {
+    detach();
+    if (!node) return;
+    el = node;
+    place(load(), false);
+    let drag = null;
+    const onDown = e => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const r = el.getBoundingClientRect();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, on: false, zones: [] };
+    };
+    const onMove = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.on) {
+        if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) < MOVE) return;
+        drag.on = true;
+        el.setPointerCapture(e.pointerId);
+        el.classList.add('is-drag');
+        for (const c of CORNERS) { const z = document.createElement('span'); z.className = 'vx-snap s-' + c; z.setAttribute('aria-hidden', 'true'); el.parentElement.appendChild(z); drag.zones.push(z); }
+      }
+      const p = el.parentElement.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+      const x = Math.max(0, Math.min(p.width - w, e.clientX - p.left - drag.dx));
+      const y = Math.max(0, Math.min(p.height - h, e.clientY - p.top - drag.dy));
+      Object.assign(el.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+      const hot = nearest({ left: 0, top: 0, right: p.width, bottom: p.height }, x + w / 2, y + h / 2);
+      drag.zones.forEach(z => z.classList.toggle('hot', z.classList.contains('s-' + hot)));
+      drag.hot = hot;
+    };
+    const onUp = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag; drag = null;
+      if (!d.on) return;
+      d.zones.forEach(z => z.remove());
+      el.classList.remove('is-drag');
+      el.removeAttribute('style');
+      place(d.hot || el.dataset.corner, true);
+    };
+    const onKey = e => {
+      if (e.target !== el) return;
+      const c = keyCorner(el.dataset.corner, e.key);
+      if (c === el.dataset.corner) return;
+      e.preventDefault();
+      place(c, true);
+    };
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+    el.addEventListener('keydown', onKey);
+    off = () => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      el.removeEventListener('keydown', onKey);
+    };
+  }
+
+  function detach() {
+    if (off) off();
+    off = null; el = null;
+  }
+
+  /// The full video screen is going away while the browser shows it full screen: leave full screen.
+  function leaveFullscreen() {
+    const f = document.fullscreenElement;
+    if (f && f.classList.contains('vx-full')) document.exitFullscreen().catch(() => { });
+  }
+
+  window.ipopCallCorners = { attach, detach, leaveFullscreen, ...api };
+})();

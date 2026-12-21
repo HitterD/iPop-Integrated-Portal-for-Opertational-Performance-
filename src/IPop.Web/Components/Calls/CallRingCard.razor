@@ -1,0 +1,109 @@
+@inject CallState CallSvc
+@inject PhoneState Phone
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+@* The 1:1 incoming ring (moved out of GlobalCallOverlay): Accept / Decline / Decline with a message. On a computer with
+   1:1 video switched on it is the dark card (vx-ring, css/v6/call-screen.css): "Incoming call…" (video is only
+   negotiated after answering), Decline | Accept, then the message button full width. Phone and flag off: as before.
+   The overlay gives it @key = the call id, so a new call starts with the replies closed. *@
+@{
+    var caller = CallSvc.RemotePeer?.Name ?? "Colleague";
+    var callerId = IPop.Web.Services.CallState.AvatarId(CallSvc.RemotePeer);
+    var ring = !Phone.IsPhone && CallSvc.VideoFeature;
+}
+<div class="callx-incoming@(ring ? " vx-ring" : "") @(busy ? "" : "mi-ringing-call")" role="alertdialog" aria-live="assertive" aria-label="Incoming call from @caller">
+    <div class="callx-incoming-main">
+        <PersonAvatar UserId="@callerId" Name="@caller" Size="52" Class="callx-avatar callx-ring" Decorative="true" />
+        <div class="callx-incoming-text">
+            <strong>@caller</strong>
+            <span><i data-lucide="phone-incoming"></i> @(ring ? "Incoming call…" : "Incoming voice call…")</span>
+        </div>
+    </div>
+    @if (CallSvc.NeedsHttps)
+    {
+        <p class="callx-warn"><i data-lucide="shield-alert"></i> This page is on http — your microphone can't be used. You can only listen.</p>
+    }
+    @if (showReplies)
+    {
+        <div class="callx-replies" role="group" aria-label="Decline and send a message">
+            @foreach (var reply in QuickReplies)
+            {
+                <button type="button" disabled="@busy" @onclick="() => DeclineWithMessage(reply)">@reply</button>
+            }
+            <form class="callx-reply-custom" @onsubmit="() => DeclineWithMessage(customReply)" @onsubmit:preventDefault="true">
+                <input aria-label="Other message" placeholder="Write another message…" maxlength="500" @bind="customReply" @bind:event="oninput" />
+                <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(customReply))" aria-label="Decline and send"><i data-lucide="send"></i></button>
+            </form>
+        </div>
+    }
+    <div class="callx-incoming-actions">
+        <button type="button" class="callx-btn callx-decline" disabled="@busy" @onclick="DeclineCall"><i data-lucide="phone-off"></i> Decline</button>
+        @if (ring)
+        {
+            @* dark card: Decline | Accept on one row, the message button under them (DOM order = visual order for Tab) *@
+            <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
+            <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="ToggleReplies"><i data-lucide="message-square-text"></i> Decline with a message</button>
+        }
+        else
+        {
+            <button type="button" class="callx-btn callx-ghost @(showReplies ? "on" : "")" aria-expanded="@(showReplies ? "true" : "false")" @onclick="ToggleReplies"><i data-lucide="message-square-text"></i> Message</button>
+            <button type="button" class="callx-btn callx-accept" disabled="@busy" @onclick="AcceptCall"><i data-lucide="phone"></i> Accept</button>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly string[] QuickReplies =
+    [
+        "In a meeting, I'll call you back.",
+        "I'll call you shortly.",
+        "Can we chat instead?",
+    ];
+
+    private bool showReplies;
+    private bool iconsPending;
+    private bool busy;
+    private string customReply = "";
+
+    private void ToggleReplies() { showReplies = !showReplies; iconsPending = showReplies; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender && !iconsPending) return;
+        iconsPending = false;
+        try { await JS.InvokeVoidAsync("ipop.icons"); }   // the card's glyphs, and the quick replies' Send glyph
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private async Task AcceptCall()
+    {
+        busy = true;
+        try
+        {
+            var room = await CallSvc.AcceptCurrentAsync();
+            if (room is null) Toasts.Show(CallSvc.LastError ?? "Couldn't accept the call.", ToastKind.Error);
+        }
+        finally { busy = false; }
+    }
+
+    private async Task DeclineCall()
+    {
+        busy = true;
+        try { await CallSvc.DeclineCurrentAsync(); }
+        finally { busy = false; }
+    }
+
+    private async Task DeclineWithMessage(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        busy = true;
+        try
+        {
+            var sent = await CallSvc.DeclineWithMessageAsync(text);
+            Toasts.Show(sent ? "Call declined, message sent." : "Call declined, but the message couldn't be sent.",
+                sent ? ToastKind.Success : ToastKind.Error);
+        }
+        finally { busy = false; }
+    }
+}
