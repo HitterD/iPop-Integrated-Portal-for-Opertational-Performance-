@@ -404,6 +404,15 @@
         notify('OnOfferGenerated', currentCallId, JSON.stringify(offer));
     }
 
+    /// Both sides came back at once and the other side may have missed our offer (it was still loading): the same offer
+    /// again on the same connection. An answer to either copy fits; a copy that arrives twice is just answered twice.
+    async function resendOffer(callId) {
+        if (initPromise) await initPromise;
+        if (!peerConnection || currentCallId !== callId || peerConnection.signalingState !== 'have-local-offer') return false;
+        notify('OnOfferGenerated', callId, JSON.stringify(peerConnection.localDescription));
+        return true;
+    }
+
     /// webrtc-video.js added its video slots (the answerer can do video): one more offer on the same connection.
     function offerVideo(pc) {
         if (pc !== peerConnection || pc.signalingState !== 'stable') return false;
@@ -553,7 +562,9 @@
         }
     }
 
-    async function handleSignal(callId, type, payload) {
+    /// polite (offers only): .NET's tie-break when two offers cross (CallState.Glare.cs). false = keep ours and drop theirs
+    /// (the other side answers ours); true or null (no tab id) = drop ours and answer theirs.
+    async function handleSignal(callId, type, payload, polite) {
         try {
             // Only SDP and ICE here: any other signal (a newer client's "media") must never start a peer connection.
             if (type !== 'offer' && type !== 'answer' && type !== 'candidate') return;
@@ -569,9 +580,21 @@
             if (!peerConnection || callId !== currentCallId) return;
 
             if (type === 'offer') {
-                // Both sides restarted ICE at once: roll ours back and take theirs.
+                // Both sides offered at once (both came back from a reload, two ICE restarts). Only one side may roll back:
+                // when both did, each dropped the other's answer and the call hung on "Connecting audio…".
                 if (peerConnection.signalingState === 'have-local-offer') {
-                    try { await peerConnection.setLocalDescription({ type: 'rollback' }); } catch { }
+                    if (polite === false) return;
+                    if (peerConnection.currentRemoteDescription) {
+                        try { await peerConnection.setLocalDescription({ type: 'rollback' }); } catch { }
+                    } else {
+                        // Our offer was this connection's first: answer theirs on a fresh connection, as the callee (video
+                        // then waits for our "cap"). Chromium gathered no ICE candidates for an answer after rolling back
+                        // a first offer, so a rolled-back connection never connected. Their queued candidates stay (same call).
+                        try { peerConnection.close(); } catch { }
+                        peerConnection = null;
+                        await initCall(callId, false, dotNetRef);
+                        if (!peerConnection || callId !== currentCallId) return;
+                    }
                 }
                 await peerConnection.setRemoteDescription(new RTCSessionDescription(JSON.parse(payload)));
                 await drainCandidateQueue();
@@ -703,6 +726,7 @@
         initCall,
         handleSignal,
         resetPeer,
+        resendOffer,
         setMute,
         endCall,
         getLevels,
