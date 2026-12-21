@@ -1,0 +1,123 @@
+using System.Net;
+using System.Reflection;
+using System.Text;
+using Bunit;
+using IPop.Web.Components.Calls;
+using IPop.Web.Services;
+using Xunit;
+
+namespace IPop.Tests;
+
+/// 1:1 video is on by default with a server kill switch: /api/calls/config's videoEnabled reaches webrtc-video.js
+/// (ipopCallVideo.configure) BEFORE ipopAudio.checkSupport reads the switch, so the "Video call" / Camera / Share controls
+/// follow the server. The JS side of the switch (no config = off, server false = off, localStorage '0' = off) is in
+/// tests/webrtc-video-native.test.cjs.
+[Collection("AvatarPhotos")]
+public class CallVideoDefaultTests
+{
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData(null, null)]   // an API from before the switch: the JS treats the missing field as "allowed"
+    public async Task Config_hands_the_server_switch_to_the_video_script_before_the_browser_checks(string? json, bool? expected)
+    {
+        using var ctx = CallVideoUiTests.Context(false, out var calls, new Config(json));
+        ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true, Video: expected != false, Share: "yes"));
+        await LoadConfigAsync(calls);
+
+        var names = ctx.JSInterop.Invocations.Select(i => i.Identifier).ToList();
+        var configure = Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.configure"]);
+        Assert.Equal(expected, (bool?)configure.Arguments[0]);
+        Assert.True(names.IndexOf("ipopCallVideo.configure") < names.IndexOf("ipopAudio.checkSupport"), string.Join(", ", names));
+        Assert.Equal(expected != false, calls.VideoFeature);
+    }
+
+    [Fact]
+    public async Task No_config_leaves_the_video_script_untouched()
+    {
+        using var ctx = CallVideoUiTests.Context(false, out var calls);   // /api/calls/config 404s
+        ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true));
+        await LoadConfigAsync(calls);
+        Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.configure"]);
+        Assert.False(calls.VideoFeature);
+        Assert.NotNull(calls.Support);   // the browser checks still ran
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Video_call_Camera_and_Share_follow_the_server_switch(bool on)
+    {
+        using var ctx = CallVideoUiTests.Context(false, out var calls, new Config(on ? "true" : "false"));
+        // What webrtc-video.js answers after configure(on) in a desktop browser.
+        ctx.JSInterop.Setup<CallSupport>("ipopAudio.checkSupport").SetResult(new CallSupport(true, true, true, true, Video: on, Share: "yes"));
+        await LoadConfigAsync(calls);
+
+        // As Calls.razor / Chat / Directory / profile pass it: a "Video call" handler only when VideoFeature.
+        var now = calls.VideoFeature
+            ? ctx.Render<CallNowPanel>(p => p.Add(x => x.OnCall, () => { }).Add(x => x.OnVideoCall, () => { }))
+            : ctx.Render<CallNowPanel>(p => p.Add(x => x.OnCall, () => { }));
+        Assert.Equal(on ? 1 : 0, now.FindAll(".vx-videobtn").Count);
+
+        CallVideoUiTests.SetCurrent(calls, CallVideoUiTests.ActiveCall());
+        var cut = CallVideoUiTests.Rendered(ctx, calls);
+        Assert.Equal(on ? 1 : 0, cut.FindAll(".vx-cam").Count);
+        Assert.Equal(on ? 1 : 0, cut.FindAll(".vx-share").Count);
+        var labels = cut.FindAll(".callx-controls > button").Select(b => b.TextContent.Trim()).Where(l => l != "Add person");
+        Assert.Equal(on ? ["Mute", "Camera", "Share", "Audio", "End"] : ["Mute", "Audio", "End"], labels);
+        if (!on) Assert.StartsWith("Voice call with", cut.Find(".callx-window").GetAttribute("aria-label"));   // the voice call it was
+    }
+
+    [Fact]
+    public void Video_call_camera_starts_even_when_video_became_possible_before_the_call_was_marked_active()
+    {
+        using var ctx = CallVideoUiTests.Context(false, out var calls);
+        CallVideoUiTests.VideoOn(calls);
+        var active = CallVideoUiTests.ActiveCall();
+        CallVideoUiTests.SetCurrent(calls, active with { Status = IPop.Application.Calls.CallStatus.Ringing });
+        typeof(CallState).GetField("_startCameraFor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(calls, active.Id);
+        var capable = new VideoState(true, true, false, false, false, false, "user");
+
+        calls.OnVideoState(capable);   // the capability round finished while this tab still shows the call ringing
+        Assert.Empty(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);
+
+        CallVideoUiTests.SetCurrent(calls, active);
+        calls.OnConnectionStateChanged("connected");   // no new capability transition: "connected" picks it up
+        Assert.Equal(true, Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]).Arguments[0]);
+        calls.OnVideoState(capable with { CameraOn = true });
+        calls.OnConnectionStateChanged("connected");
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);   // once per Video call
+    }
+
+    [Fact]
+    public void Video_call_camera_starts_on_a_later_state_too()
+    {
+        using var ctx = CallVideoUiTests.Context(false, out var calls);
+        CallVideoUiTests.VideoOn(calls);
+        var active = CallVideoUiTests.ActiveCall();
+        CallVideoUiTests.SetCurrent(calls, active with { Status = IPop.Application.Calls.CallStatus.Ringing });
+        typeof(CallState).GetField("_startCameraFor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(calls, active.Id);
+        var capable = new VideoState(true, true, false, false, false, false, "user");
+        calls.OnVideoState(capable);
+        CallVideoUiTests.SetCurrent(calls, active);
+        calls.OnVideoState(capable with { PeerCameraOn = false, Cameras = 1 });   // e.g. their first "media" signal
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallVideo.setCamera"]);
+    }
+
+    private static Task LoadConfigAsync(CallState calls) =>
+        (Task)typeof(CallState).GetMethod("LoadConfigAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(calls, null)!;
+
+    /// /api/calls/config with or without videoEnabled; everything else 404s.
+    private sealed class Config(string? videoEnabled) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != "/api/calls/config") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            var field = videoEnabled is null ? "" : $",\"videoEnabled\":{videoEnabled}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"iceServers\":[{{\"urls\":\"stun:127.0.0.1:3478\"}}],\"ringTimeoutSeconds\":45{field}}}", Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+}

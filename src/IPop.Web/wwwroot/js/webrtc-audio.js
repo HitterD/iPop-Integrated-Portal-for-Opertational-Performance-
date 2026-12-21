@@ -404,6 +404,13 @@
         notify('OnOfferGenerated', currentCallId, JSON.stringify(offer));
     }
 
+    /// webrtc-video.js added its video slots (the answerer can do video): one more offer on the same connection.
+    function offerVideo(pc) {
+        if (pc !== peerConnection || pc.signalingState !== 'stable') return false;
+        sendOffer().catch(e => console.warn('[IPop WebRTC] video offer failed:', e));
+        return true;
+    }
+
     function clearRestartTimer() {
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
     }
@@ -512,7 +519,7 @@
                     peerConnection.addTransceiver('audio', { direction: 'recvonly' });
                 }
 
-                video().onPeer(peerConnection, callId, isCaller, notify);
+                video().onPeer(peerConnection, callId, isCaller, notify, offerVideo);
                 peerConnection.ontrack = (event) => {
                     if (event.track && event.track.kind === 'video') { video().onTrack(event, peerConnection); return; }
                     const stream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);

@@ -181,12 +181,9 @@ public static class CallEndpoints
         g.MapPost("/history/{callId:guid}/seen", (Guid callId, HttpContext http, ICallService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct)
             => MarkSeenAsync(http, callId, svc, db, realtime, ct));
 
-        // ICE servers (STUN + the LAN TURN) for the browser's RTCPeerConnection.
-        g.MapGet("/config", (IConfiguration cfg, HttpContext http) =>
-        {
-            var iceServers = BuildIceServers(cfg, http.User.Identity?.Name ?? "user", DateTimeOffset.UtcNow);
-            return Results.Ok(new { iceServers, ringTimeoutSeconds = (int)IPop.Infrastructure.Calls.CallService.RingTimeout.TotalSeconds });
-        });
+        // ICE servers (STUN + the LAN TURN) for the browser's RTCPeerConnection, plus the 1:1 video kill switch:
+        // Calls:Video:Enabled (env Calls__Video__Enabled, default true). Clients read it before their next call.
+        g.MapGet("/config", Config);
 
         return app;
     }
@@ -257,6 +254,16 @@ public static class CallEndpoints
     /// short-lived TURN REST credential instead (coturn use-auth-secret: username
     /// "expiry:user", credential base64(HMAC-SHA1(secret, username))); one with only a static
     /// "credential" is reduced to its STUN urls. Group calls get TURN from LiveKit's own join.
+    internal static IResult Config(IConfiguration cfg, HttpContext http)
+    {
+        var iceServers = BuildIceServers(cfg, http.User.Identity?.Name ?? "user", DateTimeOffset.UtcNow);
+        return Results.Ok(new { iceServers, ringTimeoutSeconds = (int)IPop.Infrastructure.Calls.CallService.RingTimeout.TotalSeconds,
+            videoEnabled = VideoEnabled(cfg) });
+    }
+
+    /// 1:1 video + screen share for every client; false = rollback without a deploy (running calls carry on).
+    internal static bool VideoEnabled(IConfiguration cfg) => cfg.GetValue("Calls:Video:Enabled", true);
+
     internal static List<IceServerDto> BuildIceServers(IConfiguration cfg, string user, DateTimeOffset now)
     {
         // Read explicitly: binding to object[] yields empty objects, so TURN never reached the browser.

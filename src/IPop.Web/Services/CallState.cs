@@ -30,10 +30,10 @@ public partial class CallState : IAsyncDisposable
     private Guid? _elsewhereCallId;
     private readonly SemaphoreSlim _createGate = new(1, 1);
     private JsonElement? _iceServers;
-    // TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime): re-fetch before a call
-    // when the last fetch is older than this, so a tab left open overnight still connects via TURN.
+    // Re-fetched before a call when older than this: TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime)
+    // and the video kill switch (Calls:Video:Enabled) must reach open tabs by their next call.
     private DateTime _configLoadedAt = DateTime.MinValue;
-    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromHours(6);
+    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromMinutes(2);
 
     public CallState(AuthState auth, HttpClient http, IJSRuntime js)
     {
@@ -299,8 +299,8 @@ public partial class CallState : IAsyncDisposable
     {
         try
         {
+            var cfg = await FetchCallConfigAsync();   // its video switch reaches webrtc-video.js before checkSupport reads it
             Support = await _js.InvokeAsync<CallSupport>("ipopAudio.checkSupport");
-            var cfg = await _auth.GetAsync<CallConfigDto>("/api/calls/config");
             if (cfg is not null)
             {
                 _iceServers = cfg.IceServers;
@@ -378,7 +378,7 @@ public partial class CallState : IAsyncDisposable
         if (room.Status is CallStatus.Ended or CallStatus.Declined or CallStatus.Missed && Current?.Id != room.Id)
             return;
 
-        if (_elsewhereCallId == room.Id) return;
+        if (_elsewhereCallId == room.Id || IsStaleRinging(room)) return;
         var mine = room.Participants.FirstOrDefault(IsMe);
         bool mineIsCaller = mine is not null && room.CreatorId == mine.UserId;
         if (_ownedCallId != room.Id)
@@ -963,7 +963,7 @@ public partial class CallState : IAsyncDisposable
     {
         if (Current is null) return;
         WebRtcState = state;
-        if (state == "connected") LastError = null;
+        if (state == "connected") { LastError = null; _ = StartPendingCameraAsync(); }   // a "Video call" waiting for this
         StateChanged?.Invoke();
     }
 
@@ -1085,7 +1085,7 @@ public partial class CallState : IAsyncDisposable
 }
 
 public record CallApiError(string? Code, string? Message);
-public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds);
+public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds, bool? VideoEnabled = null);
 public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect, bool Video = false, string? Share = null);
 public record MicCheck(bool Ok, string? Code, string? Message, string? Label = null);
 public record AudioDevice(string Id, string Label);

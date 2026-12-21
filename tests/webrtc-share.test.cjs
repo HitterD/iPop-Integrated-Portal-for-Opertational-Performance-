@@ -95,9 +95,10 @@ function harness({ getDisplayMedia } = {}) {
   const ctx = { window, navigator, document: { querySelectorAll: () => [] }, console, MediaStream: class { constructor(t) { this.t = t; } getVideoTracks() { return this.t; } } };
   vm.runInNewContext(fs.readFileSync(videoFile, 'utf8'), ctx);
   vm.runInNewContext(fs.readFileSync(shareFile, 'utf8'), ctx);
+  window.ipopCallVideo.configure(true);   // /api/calls/config: video allowed
   const notify = (m, ...a) => calls.push([m, ...a.map(plain)]);
   const p = pc();
-  window.ipopCallVideo.onPeer(p, 'c1', true, notify);
+  window.ipopCallVideo.onPeer(p, 'c1', true, notify, () => true); window.ipopCallVideo.peerMedia('c1', '{"cap":true}');
   p.negotiated();
   window.ipopCallVideo.onNegotiated(p);
   const answer = async () => { const t = pending.shift().resolve(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); return t; };
@@ -170,7 +171,7 @@ test('rejoin / ICE rebuild keeps the share and puts it on the new connection; a 
   h.v.onEnd(true);
   assert.equal(h.v.state().sharing, true);
   const p2 = pc();
-  h.v.onPeer(p2, 'c1', true, () => { });
+  h.v.onPeer(p2, 'c1', true, () => { }, () => true); h.v.peerMedia('c1', '{"cap":true}');
   await new Promise(r => setImmediate(r));
   assert.equal(p2.list[2].sender.track, t);
   h.v.onEnd(false);
