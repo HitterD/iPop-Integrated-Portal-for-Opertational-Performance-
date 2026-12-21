@@ -165,25 +165,7 @@ public partial class CallState : IAsyncDisposable
             await HandleCallEndedAsync();
         });
 
-        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", async signal =>
-        {
-            // Only the device that owns the call negotiates media; the account's other
-            // tabs would otherwise answer the same offer and break the caller's session.
-            if (Current is not null && Current.Id == signal.CallId && _ownedCallId == signal.CallId)
-            {
-                if (_peerCallId != signal.CallId) { _peerCallId = signal.CallId; _peerConnection = null; }
-                _selfRef ??= DotNetObjectReference.Create(this);
-                if (signal.Type == "rejoin") { await OnPeerRejoinAsync(signal); return; }
-                if (signal.From is not null)
-                {
-                    if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
-                    else if (_peerConnection is not null && _peerConnection != signal.From) return;
-                }
-                // The peer took our rejoin offer: a "rejoin" of theirs from now on is their own reload, not one crossing ours.
-                if (signal.Type == "answer" && _rejoinSentFor == signal.CallId) _rejoinSentFor = null;
-                await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload, PoliteTo(_tabId, signal.From)).AsTask());
-            }
-        });
+        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", OnWebRtcSignalAsync);
 
         _hub.Reconnecting += ex =>
         {
@@ -535,6 +517,7 @@ public partial class CallState : IAsyncDisposable
         LastEndReason = null;
         WebRtcState = "reconnecting";
         StateChanged?.Invoke();
+        _rejoining = room.Id;   // the peer's signals wait until my connection and offer exist (CallState.Glare.cs)
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
@@ -558,6 +541,7 @@ public partial class CallState : IAsyncDisposable
             WebRtcState = "failed";
             LastError = "Couldn't reconnect the call: " + ex.Message;
         }
+        finally { await ReleaseHeldSignalsAsync(); }
         StateChanged?.Invoke();
     }
 

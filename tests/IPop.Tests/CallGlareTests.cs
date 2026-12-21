@@ -1,3 +1,6 @@
+using System.Reflection;
+using Bunit;
+using IPop.Application.Calls;
 using IPop.Web.Services;
 using Xunit;
 
@@ -5,6 +8,7 @@ namespace IPop.Tests;
 
 /// Crossing offers on a 1:1 call (both sides came back from a reload at once): exactly one side may roll back.
 /// CallState.PoliteTo is what each side passes to ipopAudio.handleSignal (tests/webrtc-glare.test.cjs runs the JS side).
+[Collection("AvatarPhotos")]
 public class CallGlareTests
 {
     [Theory]
@@ -37,5 +41,50 @@ public class CallGlareTests
         // The hub stamps the connection id when a client sends no tab id; the order is still one-sided,
         // and the older peer always rolls back, so either answer here settles on one connection.
         Assert.NotNull(CallState.PoliteTo("abc", "connXYZ"));
+    }
+
+    private static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static Task Signal(CallState calls, WebRtcSignalDto s) => (Task)typeof(CallState).GetMethod("OnWebRtcSignalAsync", Private)!.Invoke(calls, [s])!;
+    private static Task Release(CallState calls) => (Task)typeof(CallState).GetMethod("ReleaseHeldSignalsAsync", Private)!.Invoke(calls, [])!;
+    private static void Set(CallState calls, string field, object? value) => typeof(CallState).GetField(field, Private)!.SetValue(calls, value);
+
+    private static BunitContext InCall(out CallState calls, out Guid callId)
+    {
+        var ctx = CallVideoUiTests.Context(false, out calls);
+        var room = CallVideoUiTests.ActiveCall();
+        CallVideoUiTests.SetCurrent(calls, room);
+        callId = room.Id;
+        Set(calls, "_ownedCallId", (Guid?)room.Id);
+        Set(calls, "_tabId", "m");
+        return ctx;
+    }
+
+    [Fact]
+    public async Task While_my_rejoin_is_set_up_the_peers_signals_wait_then_run_in_order()
+    {
+        using var ctx = InCall(out var calls, out var id);
+        Set(calls, "_rejoining", (Guid?)id);
+        await Signal(calls, new WebRtcSignalDto(id, "offer", "{\"type\":\"offer\"}", From: "tab:z"));
+        await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));
+        Assert.Empty(ctx.JSInterop.Invocations["ipopAudio.handleSignal"]);   // nothing reached the media while held
+
+        await Release(calls);
+        var handled = ctx.JSInterop.Invocations["ipopAudio.handleSignal"];
+        Assert.Equal(["offer", "candidate"], handled.Select(i => (string)i.Arguments[1]!).ToArray());
+        Assert.Equal(false, handled[0].Arguments[3]);   // my tab "m" is the lower one: I keep my offer
+    }
+
+    [Fact]
+    public async Task Another_calls_signals_and_signals_after_the_rejoin_are_not_held()
+    {
+        using var ctx = InCall(out var calls, out var id);
+        Set(calls, "_rejoining", (Guid?)Guid.NewGuid());
+        await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));
+        Assert.Single(ctx.JSInterop.Invocations["ipopAudio.handleSignal"]);
+
+        Set(calls, "_rejoining", (Guid?)id);
+        await Release(calls);   // nothing held: just ends the hold
+        await Signal(calls, new WebRtcSignalDto(id, "candidate", "{}", From: "tab:z"));
+        Assert.Equal(2, ctx.JSInterop.Invocations["ipopAudio.handleSignal"].Count);
     }
 }

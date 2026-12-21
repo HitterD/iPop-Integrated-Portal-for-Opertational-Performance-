@@ -46,4 +46,57 @@ public partial class CallState
         }
         if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
     }
+
+    /// Set while my own rejoin builds its connection and offer. The peer's signals for that call wait meanwhile and are
+    /// handled right after, in order: one that slipped in between (an offer of the peer that came back at the same moment)
+    /// made me the answerer while my "rejoin" had already made the peer reset and wait for MY offer, which never came
+    /// ("Reconnecting…" on one side, "Audio failed" on the other). Afterwards both tie-breaks see the state they expect.
+    private Guid? _rejoining;
+    private readonly List<WebRtcSignalDto> _heldSignals = new();
+    private const int MaxHeldSignals = 500;   // ICE candidates of a few seconds; more is junk
+
+    private Task OnWebRtcSignalAsync(WebRtcSignalDto signal)
+    {
+        if (_rejoining != signal.CallId) return HandleWebRtcSignalAsync(signal);
+        if (_heldSignals.Count < MaxHeldSignals) _heldSignals.Add(signal);
+        return Task.CompletedTask;
+    }
+
+    /// My rejoin is set up (or failed): the held signals in arrival order; newer ones keep queueing behind them until done.
+    private async Task ReleaseHeldSignalsAsync()
+    {
+        try
+        {
+            while (_heldSignals.Count > 0)
+            {
+                var next = _heldSignals[0];
+                _heldSignals.RemoveAt(0);
+                try { await HandleWebRtcSignalAsync(next); }
+                catch (JSException) { }
+            }
+        }
+        finally
+        {
+            _heldSignals.Clear();
+            _rejoining = null;
+        }
+    }
+
+    private async Task HandleWebRtcSignalAsync(WebRtcSignalDto signal)
+    {
+        // Only the device that owns the call negotiates media; the account's other
+        // tabs would otherwise answer the same offer and break the caller's session.
+        if (Current is null || Current.Id != signal.CallId || _ownedCallId != signal.CallId) return;
+        if (_peerCallId != signal.CallId) { _peerCallId = signal.CallId; _peerConnection = null; }
+        _selfRef ??= DotNetObjectReference.Create(this);
+        if (signal.Type == "rejoin") { await OnPeerRejoinAsync(signal); return; }
+        if (signal.From is not null)
+        {
+            if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
+            else if (_peerConnection is not null && _peerConnection != signal.From) return;
+        }
+        // The peer took our rejoin offer: a "rejoin" of theirs from now on is their own reload, not one crossing ours.
+        if (signal.Type == "answer" && _rejoinSentFor == signal.CallId) _rejoinSentFor = null;
+        await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload, PoliteTo(_tabId, signal.From)).AsTask());
+    }
 }

@@ -227,7 +227,7 @@
   "js/tutorial.js": ["20261002-sounds","adb60871000fa474"],
   "js/user-store.js": ["20261006-polish","deedfbf8944c0677"],
   "js/version-check.js": ["20261218-err1","c8d0fba6bf938a46"],
-  "js/webrtc-audio.js": ["20261221-rejoin5","d0ed58575024af28"],
+  "js/webrtc-audio.js": ["20261222-mline1","d9e9031997dea5a1"],
   "js/webrtc-quality.js": ["20261219-float3","636692a16824b679"],
   "js/webrtc-share.js": ["20261219-float3","632790c15de965c6"],
   "js/webrtc-video-devices.js": ["20261218-vxui6","b171b0fffd2df6cd"],
