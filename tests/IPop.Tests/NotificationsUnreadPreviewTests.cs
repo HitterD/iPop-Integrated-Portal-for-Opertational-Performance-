@@ -32,6 +32,7 @@ public class NotificationsUnreadPreviewTests
         public List<ServerRow> Rows { get; } = [];
         public TaskCompletionSource<bool>? ReadGate { get; set; }
         public List<string> Calls { get; } = [];
+        public bool ExistingFails { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
@@ -91,6 +92,15 @@ public class NotificationsUnreadPreviewTests
                     unreadByCategory = byCat,
                     snoozedCount = 0
                 });
+            }
+
+            if (path == "/api/notifications/v1/inbox/existing")
+            {
+                if (ExistingFails) return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+                using var doc = System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+                var asked = doc.RootElement.GetProperty("requestIds").EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
+                if (asked.Count > 200) return new HttpResponseMessage(HttpStatusCode.BadRequest);   // the server's limit
+                return JsonOk(Rows.Where(r => asked.Contains(r.Id)).Select(r => r.Id));
             }
 
             if (req.Method == HttpMethod.Post && path.StartsWith("/api/notifications/v1/notifications/") && path.EndsWith("/read"))
@@ -289,6 +299,86 @@ public class NotificationsUnreadPreviewTests
         // Preview remains open on Currently Previewed
         Assert.Equal("Currently Previewed", cut.Find(".notifs-dt-title").TextContent);
         Assert.Equal("Body 2", cut.Find(".notifs-dt-text").TextContent);
+    }
+
+    /// Removed from a private Hub topic while the list is open: read rows and the open preview go too (BIGIS 376).
+    [Theory]
+    [InlineData("all")]
+    [InlineData("unread")]
+    public void Deleted_on_the_server_leaves_the_open_list_and_the_preview(string view)
+    {
+        var secret = MailRow("Secret open", "Secret body", 1);
+        var secretRead = TaskRow("Secret read", "Secret too", 2);
+        var keepRead = TaskRow("Keep read", "Mine", 3);
+        var keep = MailRow("Keep unread", "Mine too", 4);
+        var secretUnread = MailRow("Secret unread", "Secret three", 5);
+        var (ctx, api, notifs, badges) = CreateContext(secret, secretRead, keepRead, keep, secretUnread);
+        using var _ = ctx;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".notifs-row").Count));
+        if (view == "unread")
+        {
+            cut.Find(".notifs-nav-item.k-unread").Click();
+            cut.WaitForAssertion(() => Assert.Equal("Unread", cut.Find(".notifs-list-title b").TextContent));
+        }
+        foreach (var i in new[] { 1, 2, 0 })                     // read three of them; the first stays open
+        {
+            cut.FindAll(".notifs-row")[i].Click();
+            cut.WaitForAssertion(() => Assert.DoesNotContain("unread", cut.FindAll(".notifs-row")[i].ClassList));
+        }
+        cut.WaitForAssertion(() => Assert.Equal("Secret open", cut.Find(".notifs-dt-title").TextContent));
+        cut.WaitForAssertion(() => Assert.Equal(3, api.Rows.Count(r => r.IsRead)));
+
+        api.Rows.Remove(secret);
+        api.Rows.Remove(secretRead);
+        api.Rows.Remove(secretUnread);
+        cut.InvokeAsync(() => notifs.SetUnread(1));              // the bell re-read after "notificationsChanged"
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal(["Keep read", "Keep unread"], cut.FindAll(".notifs-row .notifs-row-title").Select(e => e.TextContent));
+            Assert.DoesNotContain("Secret", cut.Markup);
+        });
+        Assert.Equal(1, notifs.UnreadCount);
+        Assert.Equal(1, badges["notif"]);
+    }
+
+    [Fact]
+    public void A_long_list_asks_in_parts_the_server_accepts()
+    {
+        var gone = Enumerable.Range(1, 250).Select(i => MailRow($"Gone {i}", "x", i)).ToArray();
+        var (ctx, api, notifs, _) = CreateContext([MailRow("Stays", "y", 0), .. gone]);
+        using var _ = ctx;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.Equal(251, cut.FindAll(".notifs-row").Count));
+        cut.FindAll(".notifs-row")[1].Click();                   // an open row stays unless the server says it is gone
+        cut.WaitForAssertion(() => Assert.Equal("Gone 1", cut.Find(".notifs-dt-title").TextContent));
+
+        api.Rows.RemoveAll(r => r.Title.StartsWith("Gone"));
+        cut.InvokeAsync(() => notifs.SetUnread(1));
+
+        cut.WaitForAssertion(() => Assert.Equal(["Stays"], cut.FindAll(".notifs-row .notifs-row-title").Select(e => e.TextContent)));
+        Assert.Equal(2, api.Calls.Count(c => c.EndsWith("/inbox/existing")));
+    }
+
+    [Fact]
+    public void When_the_server_cannot_say_what_was_deleted_the_open_list_keeps_its_rows()
+    {
+        var first = MailRow("First", "Body 1", 1);
+        var second = TaskRow("Second", "Body 2", 5);
+        var (ctx, api, notifs, _) = CreateContext(first, second);
+        using var _ = ctx;
+        api.ExistingFails = true;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".notifs-row").Count));
+        cut.Find(".notifs-nav-item.k-unread").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Unread", cut.Find(".notifs-list-title b").TextContent));
+        cut.FindAll(".notifs-row")[0].Click();
+        cut.WaitForAssertion(() => Assert.True(first.IsRead));
+
+        api.Rows.Add(MailRow("Newest", "Body 3", 0));
+        cut.InvokeAsync(() => notifs.SetUnread(2));
+        cut.WaitForAssertion(() => Assert.Equal(["Newest", "First", "Second"], cut.FindAll(".notifs-row .notifs-row-title").Select(e => e.TextContent)));
     }
 
     [Fact]

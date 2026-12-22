@@ -3,6 +3,7 @@ using IPop.Application.Hub;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -56,17 +57,57 @@ public sealed class HubCore(IPopDbContext db, INotificationGatewayService gatewa
     public async Task NotifyAsync(List<Guid> to, string type, string title, string message, Guid? topicId, string priority, CancellationToken ct,
         string? idempotencyKey = null, Guid? postId = null)
     {
-        if (to.Count == 0) return;
         try
         {
+            // A topic is private: whoever was removed or left while this was being written gets nothing from it.
+            if (topicId is { } t) to = await StillMembersAsync(t, to, ct);
+            if (to.Count == 0) return;
             // ?p= only says where to scroll; reading the topic still needs membership.
             var url = topicId is not { } id ? "/hub" : postId is { } p ? $"/hub/{id}?p={p}" : $"/hub/{id}";
             var target = new NotificationTarget(UserIds: to);
             if (idempotencyKey is null) await gateway.PublishInternalAsync("hub", type, title, message, target, priority, url, ct);
             else await gateway.PublishInternalAsync("hub", type, title, message, target, idempotencyKey, priority, url, ct);
+            // Removed between the check above and the save: their copy goes again.
+            if (topicId is { } saved) await ClearNotificationsAsync(saved, to.Except(await StillMembersAsync(saved, to, ct)).ToList(), ct);
         }
-        catch (Exception ex) { log.LogWarning(ex, "Hub notification {Type} failed", type); }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Hub notification {Type} failed", type);
+            TargetNotifications.ForgetUnsaved(db);
+        }
         await PushBadgeAsync(to, ct);
+    }
+
+    private async Task<List<Guid>> StillMembersAsync(Guid topicId, List<Guid> people, CancellationToken ct)
+    {
+        var members = await MemberIdsAsync(topicId, ct);
+        return people.Where(members.Contains).ToList();
+    }
+
+    /// Stages the removal of everything this topic put in the person's inbox; the caller saves it with the lost membership.
+    public Task<int> StageClearNotificationsAsync(Guid topicId, Guid userId, CancellationToken ct) =>
+        TargetNotifications.StageRemoveForUserAsync(db, userId, "hub.", $"/hub/{topicId}", ct);
+
+    /// Clears what a notification sent at the same moment as the removal (or leaving) still left behind, and refreshes those inboxes.
+    /// <paramref name="refresh"/>: they already lost rows in the removal itself, so refresh even when nothing is left.
+    public async Task ClearNotificationsAsync(Guid topicId, List<Guid> people, CancellationToken ct, bool refresh = false)
+    {
+        try
+        {
+            foreach (var id in people)
+            {
+                var left = await StageClearNotificationsAsync(topicId, id, ct);
+                if (left > 0) await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+                if (left == 0 && !refresh) continue;
+                var nik = await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.Nik).FirstAsync(ct);
+                await realtime.ToUserAsync(nik, RealtimeEvents.NotificationsChanged, ct: ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Hub notification cleanup failed");
+            TargetNotifications.ForgetUnsaved(db);
+        }
     }
 
     /// "hubChanged" to the members, plus anyone who just lost access (removed, left) so their screen lets go.

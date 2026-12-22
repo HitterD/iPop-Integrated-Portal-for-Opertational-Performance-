@@ -521,6 +521,8 @@ public static partial class NotificationGatewayEndpoints
             return Results.Ok(IPop.Api.Notifications.InAppClient.Is(http) ? result : WithoutPasscodes(result));
         }).RequireAuthorization();
 
+        MapInboxExisting(v1);
+
         return app;
     }
 

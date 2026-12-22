@@ -1,6 +1,7 @@
 using IPop.Application;
 using IPop.Application.Hub;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -95,10 +96,11 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         if (topic is null) return HubCore.NotFound<bool>();
         if (topic.CreatedById == me) return HubCore.Fail<bool>("rule", "You started this topic, so you stay in it. Mark it as solved when it's done.");
         var now = DateTime.UtcNow;
-        await DropMemberAsync(topicId, me, ct);
+        var cleared = await DropMemberAsync(topicId, me, ct);
         core.AddSystem(topicId, "left", $"{await core.NameAsync(me, ct)} left the topic", now);
         topic.LastActivityAt = now;
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await core.ClearNotificationsAsync(topicId, [me], ct, refresh: cleared > 0);
         await core.PushChangedAsync(topicId, ct, me);
         await core.PushBadgeAsync([me], ct);
         return HubResult<bool>.Ok(true);
@@ -112,22 +114,25 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         if (userId == me) return HubCore.Fail<HubTopicDto>("invalid", "You started this topic, so you stay in it.");
         if (!await db.HubMembers.AnyAsync(m => m.TopicId == topicId && m.UserId == userId, ct)) return HubCore.Fail<HubTopicDto>("invalid", "That person isn't in this topic.");
         var now = DateTime.UtcNow;
-        await DropMemberAsync(topicId, userId, ct);
+        var cleared = await DropMemberAsync(topicId, userId, ct);
         core.AddSystem(topicId, "removed", $"{await core.NameAsync(me, ct)} removed {await core.NameAsync(userId, ct)}", now);
         topic.LastActivityAt = now;
         await core.TouchReadAsync(me, topicId, now, ct);
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await core.ClearNotificationsAsync(topicId, [userId], ct, refresh: cleared > 0);
         await core.PushChangedAsync(topicId, ct, userId);
         await core.PushBadgeAsync([userId], ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, now, ct));
     }
 
-    /// Takes away access at once: membership, open questions to them, their agreement.
-    private async Task DropMemberAsync(Guid topicId, Guid userId, CancellationToken ct)
+    /// Takes away access at once (removed or left): membership, open questions to them, their agreement, and this topic's
+    /// notifications in their inbox. Staged only: the caller's save commits it all together. Returns how many notifications go.
+    private async Task<int> DropMemberAsync(Guid topicId, Guid userId, CancellationToken ct)
     {
         db.HubMembers.RemoveRange(await db.HubMembers.Where(m => m.TopicId == topicId && m.UserId == userId).ToListAsync(ct));
         db.HubAsks.RemoveRange(await db.HubAsks.Where(a => a.TopicId == topicId && a.ToUserId == userId && a.AnsweredAt == null).ToListAsync(ct));
         db.HubAgreements.RemoveRange(await db.HubAgreements.Where(a => a.TopicId == topicId && a.UserId == userId).ToListAsync(ct));
+        return await core.StageClearNotificationsAsync(topicId, userId, ct);
     }
 
     // ── Shared link: gate and access requests ────────────────────────────

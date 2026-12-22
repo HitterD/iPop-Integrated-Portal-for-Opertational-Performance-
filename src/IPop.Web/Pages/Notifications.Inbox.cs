@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using IPop.Web.Services;
 
 namespace IPop.Web.Pages;
@@ -158,6 +159,21 @@ public partial class Notifications
             var fetched = await FetchUpToAsync(target, filterAtStart, searchAtStart);
             if (fetched is not { } f || seq != reloadSeq)
                 return;
+            var gone = await DeletedAsync(f.Items);
+            if (seq != reloadSeq) return;
+            var closePreview = false;
+            if (gone.Count > 0)
+            {
+                items.RemoveAll(x => gone.Contains(x.Id));
+                selectedIds.ExceptWith(gone);
+                if (selectedItem is not null && gone.Contains(selectedItem.Id))
+                {
+                    selectedItem = null;
+                    detail = null;
+                    detailSeq++;   // a preview still loading for it must not come back
+                    closePreview = !showPrefs;
+                }
+            }
 
             ApplyCounts(f.First, f.Items);
             items = MergeLiveItems(items, f.Items, categoryFilter, selectedItem?.Id, f.HasMore);
@@ -179,8 +195,28 @@ public partial class Notifications
                 selectedItem = items.FirstOrDefault(i => !IsSnoozed(i) || categoryFilter == "snoozed");
                 if (selectedItem is not null && detail is null) _ = LoadDetailAsync(selectedItem);
             }
+            if (closePreview) await BackToList();   // phone: the preview covers the whole screen
         }
         catch { }
+    }
+
+    /// Rows on screen that the server no longer returns: most are only read or further down, but some were deleted
+    /// (another tab, or removed from a private topic). Asks which; when that fails, nothing counts as deleted.
+    private async Task<HashSet<Guid>> DeletedAsync(List<NotificationItemDto> fresh)
+    {
+        var missing = items.Select(i => i.Id).Except(fresh.Select(f => f.Id)).ToHashSet();
+        if (missing.Count == 0) return missing;
+        try
+        {
+            foreach (var ids in missing.Chunk(200).ToList())   // the server answers for at most 200 at once
+            {
+                using var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/inbox/existing", new { requestIds = ids });
+                if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<List<Guid>>() is not { } existing) return [];
+                missing.ExceptWith(existing);
+            }
+            return missing;
+        }
+        catch { return []; }
     }
 
     internal static List<NotificationItemDto> MergeLiveItems(

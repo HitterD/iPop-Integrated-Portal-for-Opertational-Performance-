@@ -110,6 +110,20 @@ public class NotificationInboxTests
     }
 
     [Fact]
+    public async Task Existing_ReturnsOnlyWhatIsStillInMyInbox()
+    {
+        using var t = new TestDb();
+        var c = AddClient(t);
+        var me = t.AddUser("100");
+        var other = t.AddUser("200");
+        var mine = AddDelivery(t, c, me.Id, "mail.new", NotificationStatus.Read, "a", "a");
+        var theirs = AddDelivery(t, c, other.Id, "mail.new", NotificationStatus.Delivered, "b", "b");
+
+        Assert.Equal([mine.RequestId], await NotificationGatewayEndpoints.ExistingCoreAsync(t.Verify(), me.Id,
+            [mine.RequestId, theirs.RequestId, Guid.NewGuid()], default));
+    }
+
+    [Fact]
     public async Task ClassifyEventType_MapsModuleKinds()
     {
         Assert.Equal("chat", NotificationGatewayEndpoints.ClassifyEventType("chat.mention"));

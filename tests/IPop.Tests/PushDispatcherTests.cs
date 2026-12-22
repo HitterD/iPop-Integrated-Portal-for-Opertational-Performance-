@@ -458,7 +458,7 @@ public class PushDispatcherTests
 
     // ── Gateway notifications ──────────────────────────────────────────────────
 
-    private static NotificationRequest Request(TestDb t, string eventType, string body, string? url, string priority = "normal")
+    private static NotificationRequest Request(TestDb t, Guid userId, string eventType, string body, string? url, string priority = "normal")
     {
         var client = t.AddNotificationClient($"c{Guid.NewGuid():N}", "x");
         var r = new NotificationRequest
@@ -468,8 +468,39 @@ public class PushDispatcherTests
             AcceptedAt = DateTime.UtcNow, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
         };
         t.Db.NotificationRequests.Add(r);
+        t.Db.NotificationDeliveries.Add(new NotificationDelivery
+        {
+            Id = Guid.NewGuid(), RequestId = r.Id, UserId = userId, Status = "delivered", CreatedAt = r.CreatedAt, UpdatedAt = r.UpdatedAt,
+        });
         t.Db.SaveChanges();
         return r;
+    }
+
+    [Fact]
+    public async Task Request_DeletedFromTheInbox_StopsQueuedAndRetriedToasts_ForThatPersonOnly()
+    {
+        using var t = new TestDb();
+        var gone = t.AddUser("A"); var goneSub = Subscribe(t, gone.Id);
+        var stays = t.AddUser("B"); Subscribe(t, stays.Id);
+        var req = Request(t, gone.Id, "hub.reply", "secret", $"/hub/{Guid.NewGuid()}");
+        t.Db.NotificationDeliveries.Add(new NotificationDelivery
+        {
+            Id = Guid.NewGuid(), RequestId = req.Id, UserId = stays.Id, Status = "delivered", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+        });
+        t.Db.SaveChanges();
+        var tr = new RecordingTransport();
+        tr.Fail(goneSub.Endpoint, new PushSendOutcome(PushSendResult.Transient, "503"));
+        await Enqueue(t, "notif", req.Id, [gone.Id, stays.Id], "hub.reply", "normal");
+        await Run(t, tr);                                             // first try: theirs has to be retried
+        Assert.Contains(gone.Id, tr.Recipients);
+        await Enqueue(t, "notif", req.Id, [gone.Id, stays.Id], "hub.reply", "normal");
+        using (var db = t.Verify()) await db.NotificationDeliveries.Where(d => d.UserId == gone.Id).ExecuteDeleteAsync();
+        tr.Sent.Clear();
+
+        await Run(t, tr, DateTime.UtcNow.AddMinutes(10));             // the retry and the job that was still waiting
+
+        Assert.Equal([stays.Id], tr.Recipients);
+        Assert.Contains(Deliveries(t), d => d.UserId == gone.Id && d.Status == "suppressed");
     }
 
     [Fact]
@@ -478,7 +509,7 @@ public class PushDispatcherTests
         using var t = new TestDb();
         var u = t.AddUser("A"); Subscribe(t, u.Id);
         var room = t.AddRoom("group", "G"); t.AddMember(room.Id, u.Id);
-        var req = Request(t, "chat.mention", "cek ini", $"/chat/{room.Id}?jump={Guid.NewGuid()}", "high");
+        var req = Request(t, u.Id, "chat.mention", "cek ini", $"/chat/{room.Id}?jump={Guid.NewGuid()}", "high");
 
         var tr = await Push(t, "notif", req.Id, [u.Id], "chat.mention", "high", "Budi mentioned you · G");
 
@@ -494,7 +525,7 @@ public class PushDispatcherTests
         using var t = new TestDb();
         var u = t.AddUser("A"); Subscribe(t, u.Id);
         Prefs(t, u.Id, p => p.MutedTypes = "news");
-        var req = Request(t, "news.published", "Berita", "/news/1");
+        var req = Request(t, u.Id, "news.published", "Berita", "/news/1");
 
         var tr = await Push(t, "notif", req.Id, [u.Id], "news.published", "normal");
 

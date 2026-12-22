@@ -98,6 +98,8 @@ builder.Services.AddRateLimiter(o =>
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
     // Browser error reports (js/client-error.js): anonymous, 30 per client address per minute.
     IPop.Api.Endpoints.ClientErrorEndpoints.AddRateLimit(o);
+    // An open /notifications list asking which of its rows still exist: 120 per signed-in user per minute.
+    IPop.Api.Endpoints.NotificationGatewayEndpoints.AddExistingRateLimit(o);
     o.AddPolicy("auth-reset", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));
