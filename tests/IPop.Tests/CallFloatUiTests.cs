@@ -15,7 +15,7 @@ public class CallFloatUiTests
     private static readonly VideoState Capable = new(true, true, false, false, false, false, "user");
 
     private static void Minimize(IRenderedComponent<GlobalCallOverlay> cut, bool phone) =>
-        cut.Find(phone ? ".m-call-top .callx-icon" : ".callx-head .callx-icon").Click();
+        cut.Find(phone ? ".m-call-top .callx-icon" : ".callx-head .callx-icon, .vx-top .vx-min").Click();   // the full video screen minimizes from its top bar
 
     [Fact]
     public void Flag_off_minimized_call_is_the_pill_it_was()
@@ -141,5 +141,74 @@ public class CallFloatUiTests
         Assert.Contains("frozen", cut.Find(".vx-remote").ClassName);
         Assert.Contains("connection is weak", cut.Find(".vx-pause").GetAttribute("title"));
         Assert.Empty(cut.FindAll(".callx-weak"));   // my own link is fine: no note about mine
+    }
+
+    // ---------- polish PR 5 (mockup call-video-ui-polish G) ----------
+
+    [Fact]
+    public void My_share_alone_minimizes_to_the_window_with_a_green_frame_and_Stop_share()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { Sharing = true });   // no camera on either side: before PR 5 this was the bare pill
+        var cut = Rendered(ctx, calls);
+        Minimize(cut, false);
+
+        var win = cut.Find(".mx-float.vx-call-float");
+        Assert.Contains("is-sharing", win.ClassList);
+        Assert.Contains("You are sharing your screen", win.GetAttribute("aria-label"));
+        Assert.Contains("You are sharing your screen", win.QuerySelector(".fav .cam-off")!.TextContent);
+        Assert.Equal("Sharing", win.QuerySelector(".fmeta b")!.TextContent);
+        Assert.Empty(cut.FindAll(".callx-pill"));
+        win.QuerySelector(".fb.stop[aria-label='Stop sharing your screen']")!.Click();
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallShare.stop"]);
+    }
+
+    [Fact]
+    public void Their_mic_off_and_the_network_dot_are_in_the_name_chip_and_not_colour_only()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        var room = ActiveCall();
+        SetCurrent(calls, room with { Participants = [room.Participants[0] with { IsMuted = true }, room.Participants[1]] });
+        calls.OnConnectionStateChanged("connected");
+        calls.OnQualityChanged("poor");
+        calls.OnVideoState(Capable with { PeerCameraOn = true });
+        var cut = Rendered(ctx, calls);
+        Minimize(cut, false);
+
+        var who = cut.Find(".mx-float .who");
+        Assert.EndsWith("'s microphone is off", who.QuerySelector(".mi")!.GetAttribute("aria-label"));
+        var net = who.QuerySelector(".net")!;
+        Assert.Contains("poor", net.ClassList);
+        Assert.Equal("Weak connection", net.GetAttribute("aria-label"));
+        Assert.Empty(cut.FindAll(".mx-float .fb.stop"));   // not sharing: no Stop share
+        Assert.DoesNotContain("is-sharing", cut.Find(".mx-float").ClassList);
+    }
+
+    [Fact]
+    public void Their_camera_off_says_so_under_their_avatar()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { CameraOn = true });
+        var cut = Rendered(ctx, calls);
+        Minimize(cut, false);
+        Assert.EndsWith("'s camera is off", cut.Find(".mx-float .fav .cam-off").TextContent.Trim());
+    }
+
+    [Fact]
+    public void Phone_still_minimizes_my_share_to_the_pill()
+    {
+        using var ctx = Context(true, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { Sharing = true });
+        var cut = Rendered(ctx, calls);
+        Minimize(cut, true);
+        Assert.NotNull(cut.Find(".callx-pill"));
+        Assert.Empty(cut.FindAll(".mx-float"));
     }
 }

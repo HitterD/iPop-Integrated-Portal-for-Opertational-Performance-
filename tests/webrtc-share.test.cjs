@@ -47,6 +47,14 @@ test('one screen at a time: only the other side STARTING a share while I share s
   assert.equal(video.shareYields(false, false, true), false);
 });
 
+test('a share started after seeing mine replaces mine even inside the race window (over)', () => {
+  // A (wins ties) started 2 s ago; B saw A's screen, then shared: B's signal says over, so A yields, not "tie, I keep it".
+  assert.equal(video.shareYields(false, true, true, true, true, true), true);
+  assert.equal(video.shareYields(false, true, true, true, true, false), false, 'a real race (neither saw the other): the tie winner keeps it');
+  assert.equal(video.shareYields(true, true, true, true, true, true), false, 'a repeat signal changes nothing');
+  assert.equal(video.shareYields(false, true, false, true, false, true), false, 'I am not sharing');
+});
+
 test('pinch / drag stays inside the picture; the mini-map box follows', () => {
   assert.deepEqual(pure.clampPan(0.5, 10, 10, 300, 200), { scale: 1, x: 0, y: 0 });
   assert.deepEqual(pure.clampPan(9, -5000, -5000, 300, 200), { scale: 4, x: -900, y: -600 });
@@ -95,9 +103,10 @@ function harness({ getDisplayMedia } = {}) {
   const ctx = { window, navigator, document: { querySelectorAll: () => [] }, console, MediaStream: class { constructor(t) { this.t = t; } getVideoTracks() { return this.t; } } };
   vm.runInNewContext(fs.readFileSync(videoFile, 'utf8'), ctx);
   vm.runInNewContext(fs.readFileSync(shareFile, 'utf8'), ctx);
+  window.ipopCallVideo.configure(true);   // /api/calls/config: video allowed
   const notify = (m, ...a) => calls.push([m, ...a.map(plain)]);
   const p = pc();
-  window.ipopCallVideo.onPeer(p, 'c1', true, notify);
+  window.ipopCallVideo.onPeer(p, 'c1', true, notify, () => true); window.ipopCallVideo.peerMedia('c1', '{"cap":true}');
   p.negotiated();
   window.ipopCallVideo.onNegotiated(p);
   const answer = async () => { const t = pending.shift().resolve(); await new Promise(r => setImmediate(r)); await new Promise(r => setImmediate(r)); return t; };
@@ -162,6 +171,38 @@ test('the other side starts sharing while I share: mine stops and the call scree
   assert.equal(h.signals().pop(), '{"cam":false,"screen":false,"paused":false}');
 });
 
+test('replace, not race: I share after seeing theirs -> "over"; the tie winner still yields to an "over" share', async () => {
+  // B's side: A's screen is on, then B shares: B's signal says over:true.
+  const b = harness();
+  b.v.peerMedia('c1', '{"cam":false,"screen":true,"paused":false}');
+  const started = b.s.start();
+  await b.answer();
+  await started;
+  assert.equal(b.signals().pop(), '{"cam":false,"screen":true,"paused":false,"over":true}');
+  // A's side: A wins ties and started a moment ago; B's over share still replaces A's (reproduced live: both kept sharing).
+  const a = harness();
+  a.v.setShareRank(true);
+  const s2 = a.s.start();
+  const t = await a.answer();
+  await s2;
+  a.v.peerMedia('c1', '{"cam":false,"screen":true,"paused":false,"over":true}');
+  await new Promise(r => setImmediate(r));
+  assert.equal(t.stopped, true);
+  assert.equal(a.v.state().sharing, false);
+  assert.ok(a.calls.some(c => c[0] === 'OnShareReplaced'));
+});
+
+test('"over" ends with the share: a later share after theirs stopped is not a replace', async () => {
+  const b = harness();
+  b.v.peerMedia('c1', '{"cam":false,"screen":true,"paused":false}');
+  let started = b.s.start(); const t = await b.answer(); await started;
+  assert.match(b.signals().pop(), /"over":true/);
+  await b.v.clearScreen(t);                                            // I stop
+  b.v.peerMedia('c1', '{"cam":false,"screen":false,"paused":false}');   // they stop too
+  started = b.s.start(); await b.answer(); await started;
+  assert.equal(b.signals().pop(), '{"cam":false,"screen":true,"paused":false}');
+});
+
 test('rejoin / ICE rebuild keeps the share and puts it on the new connection; a real hang-up stops it', async () => {
   const h = harness();
   const started = h.s.start();
@@ -170,7 +211,7 @@ test('rejoin / ICE rebuild keeps the share and puts it on the new connection; a 
   h.v.onEnd(true);
   assert.equal(h.v.state().sharing, true);
   const p2 = pc();
-  h.v.onPeer(p2, 'c1', true, () => { });
+  h.v.onPeer(p2, 'c1', true, () => { }, () => true); h.v.peerMedia('c1', '{"cap":true}');
   await new Promise(r => setImmediate(r));
   assert.equal(p2.list[2].sender.track, t);
   h.v.onEnd(false);

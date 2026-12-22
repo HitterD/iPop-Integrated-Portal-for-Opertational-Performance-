@@ -15,7 +15,8 @@ using Xunit;
 namespace IPop.Tests;
 
 /// 1:1 video UI (mockup call-video-share 01-05, 10): the call window, the video stage, the Camera control, the gear to
-/// Meeting settings and the "Video call" buttons next to Call. With the webrtc-video.js flag off (the default) none of it
+/// Meeting settings and the "Video call" buttons next to Call. With video off (server switch Calls:Video:Enabled=false, the
+/// localStorage opt-out '0', or no call config yet) none of it
 /// exists and the call window is exactly the voice call it was.
 [Collection("AvatarPhotos")]
 public class CallVideoUiTests

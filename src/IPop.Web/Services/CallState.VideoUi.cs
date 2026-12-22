@@ -6,13 +6,36 @@ namespace IPop.Web.Services;
 /// <summary>
 /// The screen side of 1:1 video (mockup call-video-share, pairs 01-05): the "Video call" buttons, the camera that turns on
 /// by itself once a video call connects, the "Rina turned on the camera" toast, Flip, and the camera list of Meeting
-/// settings. Everything here is off while the webrtc-video.js flag is off (<see cref="VideoFeature"/>): no button, no toast.
+/// settings. On by default; everything here is off while video is off (<see cref="VideoFeature"/>: server switch, opt-out, old
+/// Android app): no button, no toast.
 /// </summary>
 public partial class CallState
 {
-    /// 1:1 video is switched on in this browser (read with the browser checks when the call hub connects). The "Video call"
-    /// buttons next to "Call" show only then.
+    /// 1:1 video is on in this browser: the server allows it (Calls:Video:Enabled), no opt-out, and (Android app) 2.2.0+.
+    /// Read with the browser checks when the call config is (re)loaded. The "Video call" buttons next to "Call" show only then.
     public bool VideoFeature => Support?.Video == true;
+
+    /// A refresh before a call (EnsureFreshConfigAsync, a config is already stored) must not hold up ringing / answering
+    /// for a slow API: the last values do for this call.
+    internal static readonly TimeSpan ConfigFetchTimeout = TimeSpan.FromSeconds(3);
+    /// The FIRST config (nothing stored: no ICE servers from the API, no TURN) is worth waiting for on a cold or busy API.
+    internal static readonly TimeSpan FirstConfigFetchTimeout = TimeSpan.FromSeconds(15);
+
+    /// /api/calls/config, with its video switch handed to webrtc-video.js first (so checkSupport sees it). No config (failed,
+    /// or slower than the timeout) = everything keeps its last value: ICE servers, and the switch (off until the first config
+    /// ever arrives); the next call tries again.
+    private async Task<CallConfigDto?> FetchCallConfigAsync()
+    {
+        CallConfigDto? cfg = null;
+        using var timeout = new CancellationTokenSource(_iceServers is null ? FirstConfigFetchTimeout : ConfigFetchTimeout);
+        try { cfg = await _auth.GetAsync<CallConfigDto>("/api/calls/config", timeout.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException) { }
+        if (cfg is not null)
+        {
+            try { await _js.InvokeVoidAsync("ipopCallVideo.configure", cfg.VideoEnabled); } catch (JSException) { }
+        }
+        return cfg;
+    }
 
     /// The camera controls and the wider window belong on screen: a live 1:1 call with video switched on.
     public bool ShowVideoUi => IsVideoCall && (_video.Enabled || VideoFeature);
@@ -60,7 +83,9 @@ public partial class CallState
         if (_video.PeerCameraOn && !was.PeerCameraOn && CanVideo)
             VideoToast?.Invoke($"{FirstNameOf(RemotePeer?.Name ?? "They")} turned on the camera", null, "video");
         if (_video.Sharing != was.Sharing && IsVideoCall) _ = RecordSharingAsync(_video.Sharing);
-        if (_video.CanVideo && !was.CanVideo) _ = StartPendingCameraAsync();
+        // Any state while a "Video call" waits (not only the moment video became possible): the call may not have been
+        // marked active yet at that moment, and the capability round can finish before or after it.
+        if (_startCameraFor is not null && _video.CanVideo) _ = StartPendingCameraAsync();
     }
 
     private async Task StartPendingCameraAsync()

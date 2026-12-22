@@ -13,7 +13,7 @@
 }
 <button type="button" class="@($"callx-ctrl vx-cam{(on ? " vx-live" : "")}{(blocked ? " vx-na" : "")}")" @onclick="ToggleAsync"
         aria-pressed="@(on ? "true" : "false")" aria-label="@(CallSvc.PeerNeedsUpdate ? "Camera unavailable: this person needs to update iPop" : on ? "Camera on" : "Camera off")"
-        disabled="@blocked" title="@title">
+        disabled="@blocked" title="@title" data-tip="Camera">
     <span><i data-lucide="@(on ? "video" : "video-off")"></i></span>Camera
 </button>
 

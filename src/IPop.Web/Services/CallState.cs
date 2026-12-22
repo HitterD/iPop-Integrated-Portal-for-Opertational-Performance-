@@ -30,10 +30,10 @@ public partial class CallState : IAsyncDisposable
     private Guid? _elsewhereCallId;
     private readonly SemaphoreSlim _createGate = new(1, 1);
     private JsonElement? _iceServers;
-    // TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime): re-fetch before a call
-    // when the last fetch is older than this, so a tab left open overnight still connects via TURN.
+    // Re-fetched before a call when older than this: TURN credentials expire (12 h, CallEndpoints.TurnCredentialLifetime)
+    // and the video kill switch (Calls:Video:Enabled) must reach open tabs by their next call.
     private DateTime _configLoadedAt = DateTime.MinValue;
-    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromHours(6);
+    private static readonly TimeSpan ConfigMaxAge = TimeSpan.FromMinutes(2);
 
     public CallState(AuthState auth, HttpClient http, IJSRuntime js)
     {
@@ -165,44 +165,7 @@ public partial class CallState : IAsyncDisposable
             await HandleCallEndedAsync();
         });
 
-        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", async signal =>
-        {
-            // Only the device that owns the call negotiates media; the account's other
-            // tabs would otherwise answer the same offer and break the caller's session.
-            if (Current is not null && Current.Id == signal.CallId && _ownedCallId == signal.CallId)
-            {
-                if (_peerCallId != signal.CallId) { _peerCallId = signal.CallId; _peerConnection = null; }
-                _selfRef ??= DotNetObjectReference.Create(this);
-                if (signal.Type == "rejoin")
-                {
-                    // The peer reloaded or reconnected: whatever tab it is now is the peer, and
-                    // our old peer connection is dead. Rebuild ours and answer its next offer.
-                    // Both sides came back at once (an API restart): both sent "rejoin" and both
-                    // would wait for an offer. The tab with the lower id offers, the other answers.
-                    _peerConnection = signal.From;
-                    WebRtcState = "reconnecting";
-                    StateChanged?.Invoke();
-                    if (_rejoinSentFor == signal.CallId && string.CompareOrdinal(_tabId, StripTab(signal.From)) < 0)
-                    {
-                        _rejoinSentFor = null;
-                        await _js.InvokeVoidAsync("ipopAudio.endCall", true);   // same call: keep the devices
-                        await _js.InvokeVoidAsync("ipopAudio.initCall", signal.CallId, true, _selfRef, _iceServers);
-                        if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                        return;
-                    }
-                    _rejoinSentFor = null;
-                    await _js.InvokeVoidAsync("ipopAudio.resetPeer", signal.CallId);
-                    if (ActiveMe?.IsMuted == true) await _js.InvokeVoidAsync("ipopAudio.setMute", true);
-                    return;
-                }
-                if (signal.From is not null)
-                {
-                    if (_peerConnection is null && signal.Type is "offer" or "answer") _peerConnection = signal.From;
-                    else if (_peerConnection is not null && _peerConnection != signal.From) return;
-                }
-                await (signal.Type == "media" ? OnPeerMediaAsync(signal) : _js.InvokeVoidAsync("ipopAudio.handleSignal", signal.CallId, signal.Type, signal.Payload).AsTask());
-            }
-        });
+        _hub.On<WebRtcSignalDto>("webrtcSignalReceived", OnWebRtcSignalAsync);
 
         _hub.Reconnecting += ex =>
         {
@@ -299,8 +262,8 @@ public partial class CallState : IAsyncDisposable
     {
         try
         {
+            var cfg = await FetchCallConfigAsync();   // its video switch reaches webrtc-video.js before checkSupport reads it
             Support = await _js.InvokeAsync<CallSupport>("ipopAudio.checkSupport");
-            var cfg = await _auth.GetAsync<CallConfigDto>("/api/calls/config");
             if (cfg is not null)
             {
                 _iceServers = cfg.IceServers;
@@ -321,8 +284,6 @@ public partial class CallState : IAsyncDisposable
         if (DateTime.UtcNow - _configLoadedAt < ConfigMaxAge) return;
         await LoadConfigAsync();
     }
-
-    private static string? StripTab(string? from) => from is { } f && f.StartsWith("tab:", StringComparison.Ordinal) ? f[4..] : from;
 
     /// The call I'm in and the ringing one are different: the new one waits (banner), never replaces.
     private bool IsWaitingCandidate(CallRoomDto room)
@@ -378,7 +339,7 @@ public partial class CallState : IAsyncDisposable
         if (room.Status is CallStatus.Ended or CallStatus.Declined or CallStatus.Missed && Current?.Id != room.Id)
             return;
 
-        if (_elsewhereCallId == room.Id) return;
+        if (_elsewhereCallId == room.Id || IsStaleRinging(room)) return;
         var mine = room.Participants.FirstOrDefault(IsMe);
         bool mineIsCaller = mine is not null && room.CreatorId == mine.UserId;
         if (_ownedCallId != room.Id)
@@ -556,6 +517,7 @@ public partial class CallState : IAsyncDisposable
         LastEndReason = null;
         WebRtcState = "reconnecting";
         StateChanged?.Invoke();
+        BeginHold(room.Id);   // the peer's signals wait until my connection and offer exist (CallState.Glare.cs)
         try
         {
             await _js.InvokeVoidAsync("ipopAudio.stopAudioTones");
@@ -579,6 +541,7 @@ public partial class CallState : IAsyncDisposable
             WebRtcState = "failed";
             LastError = "Couldn't reconnect the call: " + ex.Message;
         }
+        finally { await ReleaseHeldSignalsAsync(); }
         StateChanged?.Invoke();
     }
 
@@ -963,7 +926,7 @@ public partial class CallState : IAsyncDisposable
     {
         if (Current is null) return;
         WebRtcState = state;
-        if (state == "connected") LastError = null;
+        if (state == "connected") { LastError = null; _ = StartPendingCameraAsync(); }   // a "Video call" waiting for this
         StateChanged?.Invoke();
     }
 
@@ -1085,7 +1048,7 @@ public partial class CallState : IAsyncDisposable
 }
 
 public record CallApiError(string? Code, string? Message);
-public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds);
+public record CallConfigDto(JsonElement IceServers, int RingTimeoutSeconds, bool? VideoEnabled = null);
 public record CallSupport(bool Secure, bool MediaDevices, bool WebRtc, bool OutputSelect, bool Video = false, string? Share = null);
 public record MicCheck(bool Ok, string? Code, string? Message, string? Label = null);
 public record AudioDevice(string Id, string Label);

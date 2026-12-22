@@ -3,8 +3,7 @@
 @inject IJSRuntime JS
 
 @* The other person's shared screen (mockup call-video-share 08): it fills the area, faces become small thumbnails in the
-   corner (theirs: video or avatar; mine when my camera is on). Desktop: "X is sharing" chip + timer and a full-screen
-   button (Esc leaves). Phone: the screen fits the width; pinch to zoom, drag to move, double-tap to fit, with a mini-map
+   corner (theirs: video or avatar; mine when my camera is on). Desktop: see the desktop branch below. Phone: the screen fits the width; pinch to zoom, drag to move, double-tap to fit, with a mini-map
    while zoomed (js/webrtc-share.js). Every <video> here is muted: the call's sound stays on #ipop-remote-audio. *@
 @{
     var first = IPop.Application.PersonName.Short(PeerName) is { Length: > 0 } s ? s : PeerName;
@@ -25,11 +24,39 @@
 }
 else
 {
-    <div class="vx-stage is-share" @ref="root">
+    @* Desktop (inside CallVideoScreen, mockup call-video-ui-polish E): their screen whole (contain) between the top bar
+       and the button row; both cameras are ONE group that drags and snaps to a corner (js/call-corners.js, own saved
+       corner); their camera off = their small avatar. Browser full screen is the top bar's button. *@
+    <div class="vx-stage is-share is-full" @ref="root">
         <div class="vx-shotwrap"><video class="vx-shot" data-call-video="remote-screen" autoplay playsinline muted aria-label="@($"{PeerName}'s screen")"></video></div>
-        <span class="vx-tag"><i data-lucide="monitor-up"></i>@first is sharing<small>@Elapsed</small></span>
-        @Thumbs(first)
-        <button type="button" class="vx-fs" @onclick="FullscreenAsync" aria-label="Full screen" title="Full screen (Esc to leave)"><i data-lucide="maximize"></i></button>
+        <div class="vx-thumbs" @ref="group" tabindex="0" role="group" aria-roledescription="movable"
+             aria-label="Cameras. Drag them, or use the arrow keys, to move them to another corner." aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">
+            <div class="vx-th@(CallSvc.PeerCameraOn ? "" : " off")">
+                @if (CallSvc.PeerCameraOn)
+                {
+                    <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted aria-label="@($"{PeerName}'s camera")"></video>
+                }
+                else
+                {
+                    <span class="av"><PersonAvatar UserId="@PeerId" Name="@PeerName" Size="48" Class="callx-avatar" Decorative="true" /></span>
+                }
+                <span class="vx-nm sm">@first</span>
+                @if (CallSvc.RemotePeer?.IsMuted == true) { <span class="vx-thmute" role="img" aria-label="@first's microphone is off"><i data-lucide="mic-off"></i></span> }
+            </div>
+            <div class="vx-th@(CallSvc.CameraOn ? "" : " off")">
+                @if (CallSvc.CameraOn)
+                {
+                    <video class="vx-feed@(CallSvc.CameraFacing == "user" ? " mirror" : "")" data-call-video="local-camera" autoplay playsinline muted aria-label="Your camera"></video>
+                }
+                else
+                {
+                    var me = CallSvc.ActiveMe;
+                    <span class="av"><PersonAvatar UserId="@IPop.Web.Services.CallState.AvatarId(me)" Name="@(me?.Name ?? "You")" Size="48" Class="callx-avatar" Decorative="true" /></span>
+                }
+                <span class="vx-nm sm">You</span>
+            </div>
+            <span class="vx-grip" aria-hidden="true"><i data-lucide="grip-horizontal"></i></span>
+        </div>
     </div>
 }
 
@@ -40,7 +67,9 @@ else
     [Parameter] public string Elapsed { get; set; } = "";
 
     private ElementReference root;
+    private ElementReference group;
     private bool watched;
+    private bool cornered;
 
     private RenderFragment Thumbs(string first) => __builder =>
     {
@@ -63,12 +92,6 @@ else
         </div>
     };
 
-    private async Task FullscreenAsync()
-    {
-        try { await JS.InvokeAsync<bool>("ipopCallShare.fullscreen", root); }
-        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
-    }
-
     protected override void OnInitialized() => CallSvc.StateChanged += OnState;
     private void OnState() => _ = InvokeAsync(StateHasChanged);
 
@@ -79,6 +102,7 @@ else
             if (!watched) { watched = true; await JS.InvokeVoidAsync("ipopCallVideo.watch", root); }
             else await JS.InvokeVoidAsync("ipopCallVideo.paint");
             if (Phone) await JS.InvokeVoidAsync("ipopCallShare.zoom", root);
+            else if (!cornered) { cornered = true; await JS.InvokeVoidAsync("ipopCallCorners.attach", group, new { key = "ipop.call.shareCorner.v1", def = "br", what = "Cameras" }); }
             await JS.InvokeVoidAsync("ipop.icons");
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
@@ -90,6 +114,7 @@ else
         try
         {
             if (Phone) await JS.InvokeVoidAsync("ipopCallShare.unzoom", root);   // drop its window resize listener
+            else if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach", group);
             await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }

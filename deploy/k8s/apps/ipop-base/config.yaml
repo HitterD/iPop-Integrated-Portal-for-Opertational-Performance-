@@ -76,6 +76,7 @@ data:
   Calls__IceServers__0__urls__0: "stun:192.168.2.88:3478"
   Calls__IceServers__1__urls__0: "stun:192.168.2.112:3478"
   Calls__IceServers__2__urls: "stun:stun.l.google.com:19302"
+  Calls__Video__Enabled: "true"   # 1:1 video + share kill switch: "false" + restart the API pods = off from the next call
   MeetingRooms__DeploymentMode: "Production"
   MeetingRooms__TemplateUrl: "http://ipop-web.ipop.svc/recording/index.html"
   MeetingRooms__EgressOutDir: "/out"

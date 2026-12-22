@@ -4,15 +4,21 @@
 //   OnVideoState({ canVideo, cameraOn, sharing, peerCameraOn, peerSharing, facing })
 //   OnVideoSignal(callId, payload)   our {cam, screen} for the other side, relayed as hub signal "media"
 //
-// No renegotiation, ever: the caller's offer already carries two video transceivers (camera, screen), the callee
-// answers them sendrecv, and turning the camera on or off is sender.replaceTrack(). So no offer can collide with
-// another one (glare). A peer on an older iPop answers them recvonly (or offers none): canVideo stays false.
+// The first offer is audio only. An iPop from before the ontrack kind filter (#136) plays the LAST track it receives
+// on its audio element, so a video m-line would silence the call for it. So the answerer says it can do video with a
+// "media" signal {"cap":true} once its connection is negotiated (an old iPop never sends it, and ignores it: its peer
+// connection already exists by then), and only then does the offerer add the two video transceivers (camera, screen)
+// and offer ONCE more on the same connection. Only the offerer adds video, so the only possible collision is with an
+// ICE restart offer from the other side (webrtc-audio.js: either side may restart ICE; both roll back and answer).
+// If that throws our video offer away, the slots are still there without a mid and are offered again once the
+// connection is stable. Turning the camera on or off is sender.replaceTrack(). A peer that answers them recvonly
+// (video off there): canVideo false.
 // Remote video plays in <video muted data-call-video="remote-camera">; the call's sound stays on #ipop-remote-audio.
 //
-// OFF BY DEFAULT until every client has the ontrack kind filter: an iPop from before it plays the LAST track it
-// receives on its audio element, so a video m-line in our offer would silence the call for it. While off, no video
-// transceiver is created or accepted, no "media" signal is sent and the call UI shows no camera. QA turns it on per
-// browser with localStorage['ipop.call.video'] = '1' (read when each call's peer connection is built).
+// ON BY DEFAULT, with a server kill switch: Calls:Video:Enabled from /api/calls/config (configure()). Until that
+// config arrives, or while the server says false, or with localStorage['ipop.call.video'] = '0' (a user / QA
+// opt-out), no video transceiver is created or accepted, no "media" signal is sent and the call UI shows no camera.
+// Read when each call's peer connection is built, so a switch never cuts a running call.
 (function () {
   // ---------- pure helpers (unit-tested in tests/webrtc-video.test.cjs) ----------
 
@@ -40,25 +46,39 @@
   }
 
   /// The "media" signal: two booleans, nothing else (no names, no ids). Junk reads as "nothing on".
+  /// The answerer's "I can do video" ({"cap":true}): the offerer adds the video slots and offers once more.
+  function isCap(payload) {
+    try { const o = typeof payload === 'string' ? JSON.parse(payload) : payload; return o?.cap === true; } catch { return false; }
+  }
+
   function parseMedia(payload) {
     try {
       const o = typeof payload === 'string' ? JSON.parse(payload) : payload;
-      return { cam: o?.cam === true, screen: o?.screen === true, paused: o?.paused === true };
-    } catch { return { cam: false, screen: false, paused: false }; }
+      return { cam: o?.cam === true, screen: o?.screen === true, paused: o?.paused === true, over: o?.over === true };
+    } catch { return { cam: false, screen: false, paused: false, over: false }; }
   }
 
   /// One screen at a time: the other side just started sharing while I share -> mine stops (the last one to start wins).
   /// race = both started within a few seconds of each other: then the side that wins ties keeps sharing (the other one
-  /// stops), so exactly one screen stays and only the side that stopped is told.
-  function shareYields(peerWasSharing, peerSharesNow, iShare, race, winsTies) {
+  /// stops), so exactly one screen stays and only the side that stopped is told. over = they started while they already
+  /// saw MY screen (a replace, not a race): mine stops even inside the race window. Without it, a share started 1-3 s after
+  /// seeing the other's left both sharing (the starter never yields to a screen it saw first). Old clients send no over.
+  function shareYields(peerWasSharing, peerSharesNow, iShare, race, winsTies, over = false) {
     if (!iShare || !peerSharesNow || peerWasSharing) return false;
+    if (over) return true;
     return !(race && winsTies);
   }
 
-  /// The iPop Android app 2.2.0+ (iPopAndroid.supportsVideo): 1:1 video is on there without the localStorage switch.
-  /// An older app has no such method and keeps video off (its ongoing-call service cannot hold the camera).
+  /// The iPop Android app 2.2.0+ (iPopAndroid.supportsVideo). An older app has no such method: video stays off there
+  /// (its ongoing-call service cannot hold the camera in the background).
   function nativeVideo(bridge) {
     try { return !!bridge && typeof bridge.supportsVideo === 'function' && bridge.supportsVideo() === true; } catch { return false; }
+  }
+
+  /// Video for this client: the server allows it (Calls:Video:Enabled; null = config not loaded yet = off), no opt-out
+  /// (localStorage 'ipop.call.video' = '0'), and in the Android app only from 2.2.0.
+  function allowed(server, stored, bridge) {
+    return server === true && stored !== '0' && (!bridge || nativeVideo(bridge));
   }
 
   /// Flip: the next camera in the list (wraps), or null when there is nothing to flip to.
@@ -87,15 +107,19 @@
   }
 
   if (typeof module !== 'undefined' && typeof window === 'undefined') {
-    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, nextCameraId, cameraError, shareYields, nativeVideo };
+    module.exports = { videoMids, pickSlots, peerCanVideo, parseMedia, isCap, nextCameraId, cameraError, shareYields, nativeVideo, allowed };
     return;
   }
 
   const FLAG = 'ipop.call.video';
-  /// Video for 1:1 calls is on in this browser (QA override; the default flips to on in a later release).
+  let server = null;   // Calls:Video:Enabled from /api/calls/config; null until it is loaded (= off)
+  /// .NET hands over the call config's videoEnabled on every (re)load; anything but false (an older API) allows video.
+  function configure(videoEnabled) { server = videoEnabled !== false; }
+  /// Video for 1:1 calls is on in this browser (read when a call's peer connection is built).
   function enabled() {
-    if (nativeVideo(window.iPopAndroid)) return true;   // the Android app 2.2.0+: video on for its pilot users
-    try { return window.localStorage.getItem(FLAG) === '1'; } catch { return false; }
+    let stored = null;
+    try { stored = window.localStorage.getItem(FLAG); } catch { }
+    return allowed(server, stored, window.iPopAndroid);
   }
 
   /// The Android app keeps the camera through a camera-type call service only while the camera is on.
@@ -122,6 +146,7 @@
   let cameraCount = 0;         // cameras on this device, known once the camera permission was given
   let screen = null;           // local screen-share track (webrtc-share.js opens it; it rides the second video slot)
   let shareEpoch = 0;          // bumped when a share must not start any more (call over, Add person, the other side shares)
+  let shareOver = false;       // my current share started while theirs was showing (sent as "over": a replace, not a race)
   let shareSince = 0;          // when my current share started (a "race" with the other side's share = within RACE_MS)
   let winsTies = false;        // set by .NET per call: the smaller user id keeps sharing when both start at once
   const RACE_MS = 3000;
@@ -130,6 +155,10 @@
   let generation = 0;
   const peer = { cam: false, screen: false, paused: false };   // paused: their poor link paused their camera
   let toldPaused = false;
+  let offerer = false;         // this side made the connection's offer: it adds the video slots once the answerer can
+  let offerFn = null;          // webrtc-audio.js: one more offer on this connection (false when it is not stable)
+  let wantsVideo = false;      // the answerer said {"cap":true}; the slots are added at the next stable moment
+  let capSent = null;          // the connection we already said {"cap":true} on
   // Remote video per receiving transceiver: the callee's ontrack fires before the slots are known.
   let remote = new Map();
 
@@ -152,7 +181,9 @@
   function tell() {
     // paused: my camera is paused for a poor link, so the other side says "Video paused" instead of showing a frozen picture.
     toldPaused = !!quality().videoPaused;
-    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify({ cam: !!camera, screen: !!screen, paused: toldPaused }));
+    const m = { cam: !!camera, screen: !!screen, paused: toldPaused };
+    if (screen && shareOver) m.over = true;   // I started this share while theirs was on screen: it replaces theirs
+    if (callId && canVideo) notify('OnVideoSignal', callId, JSON.stringify(m));
   }
 
   // ---------- painting: any <video data-call-video="local-camera|remote-camera"> shows its stream ----------
@@ -217,20 +248,27 @@
 
   // ---------- hooks called by webrtc-audio.js ----------
 
-  /// A new peer connection for this call. The caller adds the two video transceivers before its first offer.
-  function onPeer(connection, id, isCaller, notifier) {
+  /// A new peer connection for this call. Its first offer is audio only (see the top of this file).
+  function onPeer(connection, id, isCaller, notifier, offer) {
     pc = connection; callId = id; notifyFn = notifier || notifyFn;
     flagOn = enabled();
     canVideo = false; sentFor = null; peer.cam = false; peer.screen = false; peer.paused = false; remote = new Map();
+    offerer = !!isCaller; offerFn = offer || null; wantsVideo = false; capSent = null;
     const q = window.ipopCallQuality;
     if (flagOn && q && q.start) q.start();   // adaptive quality only runs for calls with video switched on
     slots = { camera: null, screen: null };
-    if (flagOn && isCaller && pc.addTransceiver) {
-      slots.camera = pc.addTransceiver('video', { direction: 'sendrecv' });
-      slots.screen = pc.addTransceiver('video', { direction: 'sendrecv' });
-      if (camera || screen) attachLocal();
-    }
     changed();
+  }
+
+  /// Offerer: the answerer can do video -> the two video transceivers (camera, screen) and one more offer.
+  function addVideo() {
+    if (!wantsVideo || !flagOn || !pc || !offerer || slots.camera || !pc.addTransceiver || !offerFn) return;
+    if (pc.signalingState && pc.signalingState !== 'stable') return;   // an offer is in flight: onNegotiated retries
+    wantsVideo = false;
+    slots.camera = pc.addTransceiver('video', { direction: 'sendrecv' });
+    slots.screen = pc.addTransceiver('video', { direction: 'sendrecv' });
+    if (camera || screen) attachLocal();
+    offerFn(pc);
   }
 
   /// Callee side, after setRemoteDescription(offer) and before createAnswer: take the offered video slots
@@ -251,6 +289,14 @@
     const was = canVideo;
     canVideo = peerCanVideo(slots);
     if (canVideo && sentFor !== pc) { sentFor = pc; tell(); }
+    // Answerer of an audio-only offer: say we can do video (an old iPop never says it, so it never gets a video m-line).
+    if (!offerer && !picked.camera && capSent !== pc && callId) { capSent = pc; notify('OnVideoSignal', callId, '{"cap":true}'); }
+    // Our video offer was rolled back (both sides offered at once: an ICE restart from the other side won): the slots
+    // exist but were never negotiated. Offer them again, once stable; a negotiated slot has a mid, so this stops there.
+    // Decided before addVideo(): a fresh addVideo() offer is still "stable" until its local description is set.
+    const lost = offerer && !!slots.camera && !slots.camera.mid && !!offerFn && (!pc.signalingState || pc.signalingState === 'stable');
+    addVideo();
+    if (lost) offerFn(pc);
     // A new offer/answer may reset sender parameters: tune the screen and the camera again.
     const share = window.ipopCallShare;
     if (screen && slots.screen && share && share.tune) share.tune(slots.screen.sender);
@@ -289,7 +335,7 @@
   function stopScreen() {
     shareEpoch++;
     if (screen) { try { screen.stop(); } catch { } }
-    screen = null;
+    screen = null; shareOver = false;   // a finished share is never a "replace" again
   }
 
   function stopCamera() {
@@ -401,8 +447,9 @@
   /// The other side's {cam, screen}, relayed by .NET from the hub.
   function peerMedia(id, payload) {
     if (!callId || id !== callId) return;
+    if (isCap(payload)) { wantsVideo = true; addVideo(); return; }
     const m = parseMedia(payload);
-    const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies);
+    const replaced = shareYields(peer.screen, m.screen, !!screen, Date.now() - shareSince < RACE_MS, winsTies, m.over);
     peer.cam = m.cam; peer.screen = m.screen; peer.paused = m.paused;
     if (replaced) {   // one screen at a time: the one who started last is shown, my share stops
       stopScreen();
@@ -433,6 +480,7 @@
     if (screen && screen !== track) { try { screen.stop(); } catch { } }
     screen = track;
     shareSince = Date.now();
+    shareOver = !!peer.screen;
     await attachScreen();
     tell(); changed();
   }
@@ -476,5 +524,5 @@
 
   const localTrack = () => camera;
   const chosenCamera = () => chosen;
-  window.ipopCallVideo = { floatTrack, useFloat, senders, peerConnection: () => (flagOn ? pc : null), refresh: changed, setShareRank: w => { winsTies = !!w; }, setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
+  window.ipopCallVideo = { configure, floatTrack, useFloat, senders, peerConnection: () => (flagOn ? pc : null), refresh: changed, setShareRank: w => { winsTies = !!w; }, setScreen, clearScreen, screenTrack: () => screen, shareEpoch: () => shareEpoch, enabled, onPeer, onRemoteOffer, onNegotiated, onTrack, onEnd, setCamera, flipCamera, selectCamera, peerMedia, stopAll, state, paint, watch, localTrack, chosenCamera };
 })();
