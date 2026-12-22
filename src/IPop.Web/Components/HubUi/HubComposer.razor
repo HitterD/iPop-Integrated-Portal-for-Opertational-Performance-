@@ -16,7 +16,7 @@
             <div class="hb-grow"><b>Invite @HubText.Names(invite.Select(p => p.Name).ToList()) to this topic?</b>
                 <div class="hb-sub">@(invite.Count == 1 ? $"{HubText.First(invite[0].Name)}{Dept(invite[0])} isn’t in this topic yet, so the mention won’t reach them." : "They aren’t in this topic yet, so the mention won’t reach them.") If you invite them, they can read the whole topic and reply.</div>
                 <div class="hb-row-btns"><button type="button" class="hb-btn sm pri" @onclick="InviteAndPostAsync"><i data-lucide="user-plus" class="s14"></i>Invite and post</button>
-                    <button type="button" class="hb-btn sm ghost" @onclick="() => PostAsync(skipInvite: true)">Post without inviting</button></div></div>
+                    <button type="button" class="hb-btn sm ghost" @onclick="PostWithoutInvitingAsync">Post without inviting</button></div></div>
         </div>
     }
     <div class="hb-in">
@@ -57,7 +57,7 @@
                     }
                 </span>
                 <span class="hb-sp"></span>
-                <button type="button" class="hb-btn pri @(sending ? "busy" : "")" disabled="@(!CanPost)" @onclick="() => PostAsync(false)">@(uploads.Busy ? "Uploading…" : "Post")</button>
+                <button type="button" class="hb-btn pri @(sending ? "busy" : "")" disabled="@(!CanPost)" @onclick="PostAsync">@(uploads.Busy ? "Uploading…" : "Post")</button>
             </div>
         </div>
     </div>

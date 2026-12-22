@@ -87,10 +87,7 @@
         <div class="hb-endline">@(S.Solved ? "Solved. You can still read everything here." : "You’re up to date")</div>
     </div>
 </div>
-@if (S.NewReplies().Count is var fresh && fresh > 0)
-{
-    <div class="hb2-newwrap"><button type="button" class="hb2-new" @onclick="S.JumpToNew"><i data-lucide="arrow-down" class="s14"></i>@HubText.Plural(fresh, "new reply", "new replies")</button></div>
-}
+<HubNewReplies />
 </div>
 @for (var i = 0; i < S.FocusStack.Count; i++)
 {

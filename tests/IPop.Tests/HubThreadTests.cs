@@ -135,6 +135,11 @@ public class HubThreadTests
         Assert.Contains(w.Rt.Events, e => e.Evt == HubEvents.Changed && e.To.Contains(w.Rina.Nik));
         var reload = (await w.Hub.GetAsync(w.Rina.Id, topic.Id, false, default)).Value!;
         Assert.DoesNotContain(reload.Posts, p => p.IsNew);
+
+        // …so the Web keeps the mark across the reload.
+        var web = new IPop.Web.Components.HubUi.HubSession(null!, null!, null!, null!, null!, null!) { Topic = first };
+        web.Topic = reload;
+        Assert.Equal(first.Posts.Where(p => p.IsNew).Select(p => p.Id), web.NewReplies().Select(p => p.Id));
     }
 
 }

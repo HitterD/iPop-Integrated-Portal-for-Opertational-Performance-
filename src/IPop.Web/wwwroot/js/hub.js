@@ -51,6 +51,8 @@ window.ipopHub = (() => {
       }
     }
     if (box && e.key === 'Escape') return;   // only the popup closes (the composer does it)
+    // An edit box closes itself on Esc; passing it on would also step back a view.
+    if (e.key === 'Escape' && e.target && e.target.matches && e.target.matches('.hb-edit-post textarea, .hb-pt.editing textarea')) return;
     const viewer = document.querySelector('.hb-viewer');
     if (viewer && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target && e.target.matches && e.target.matches('input,textarea'))) {
       const b = viewer.querySelector(e.key === 'ArrowLeft' ? '.hb-nav-a.l' : '.hb-nav-a.r');

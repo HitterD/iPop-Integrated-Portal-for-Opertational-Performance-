@@ -1,10 +1,10 @@
 @inherits ComponentBase
 @* Files on their way: a thumbnail (or type tag), name, "Pasted · 1.2 of 1.9 MB", a progress bar, or the reason it
    can't be sent ("148 MB, over the 100 MB limit"). *@
-@if (Uploads.Items.Count > 0)
+@if (Uploads.Current.Any())
 {
     <div class="hb-upl">
-        @foreach (var f in Uploads.Items)
+        @foreach (var f in Uploads.Current)
         {
             <div class="hb-uf @(f.Error is not null ? "err" : "")" @key="f.Key" title="@f.Name">
                 @if (f.Thumb is not null) { <span class="hb-th" style="background-image:url('@f.Thumb')"></span> }

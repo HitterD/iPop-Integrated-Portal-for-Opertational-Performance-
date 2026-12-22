@@ -21,12 +21,14 @@ public sealed partial class HubSession
     /// Every post that was "New" since the topic was opened: reading it reloads the topic without the flag.
     public HashSet<Guid> NewIds { get; } = [];
     private readonly HashSet<Guid> jumped = [];
+    /// Unsaved text of my own posts being edited: Back closes the box, Edit brings the text back.
+    public Dictionary<Guid, string> EditDrafts { get; } = [];
     /// The post a link or notification pointed at.
     public Guid? Highlight { get; private set; }
 
     public void ResetThread()
     {
-        focus.Clear(); OpenGroups.Clear(); NewIds.Clear(); jumped.Clear();
+        focus.Clear(); OpenGroups.Clear(); NewIds.Clear(); jumped.Clear(); EditDrafts.Clear();
         Highlight = null; ShowEarlier = false;
     }
 
@@ -86,14 +88,15 @@ public sealed partial class HubSession
         return true;
     }
 
-    /// Replies that arrived since the topic was opened and haven't been jumped to, oldest first.
-    public IReadOnlyList<HubPostDto> NewReplies() =>
-        (Topic?.Posts ?? []).Where(p => p.Kind == "reply" && !p.Deleted && NewIds.Contains(p.Id) && !jumped.Contains(p.Id))
-            .OrderBy(p => p.CreatedAt).ToList();
+    /// Replies that arrived since the topic was opened and haven't been jumped to, oldest first; in a focused view
+    /// only the ones under its reply.
+    public IReadOnlyList<HubPostDto> NewReplies(Guid? under = null) =>
+        (Topic?.Posts ?? []).Where(p => p.Kind == "reply" && !p.Deleted && NewIds.Contains(p.Id) && !jumped.Contains(p.Id)
+            && (under is null || Tree.HeadOf(p.Id, under) is not null)).OrderBy(p => p.CreatedAt).ToList();
 
-    public void JumpToNew()
+    public void JumpToNew(Guid? under = null)
     {
-        var waiting = NewReplies();
+        var waiting = NewReplies(under);
         if (waiting.Count == 0) return;
         foreach (var p in waiting) jumped.Add(p.Id);
         Reveal(waiting[0].Id);

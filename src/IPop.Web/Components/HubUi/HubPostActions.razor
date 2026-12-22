@@ -6,7 +6,7 @@
     var mine = p.Author?.Id == S.Me;
     var id = p.Id;
     var replies = S.Tree.Count(id);
-    var label = Op || S.Focus == id ? "Reply" : "Open replies";
+    var label = !Op && S.Focus != id ? "Open replies" : S.Solved ? "Replies" : "Reply";
 }
 <div class="hb-acts">
     <button type="button" class="hb-act hb2-replies" data-tip="@label" aria-label="@label" @onclick="Reply"><i data-lucide="message-circle"></i>@(replies > 0 ? replies.ToString() : "")</button>
@@ -78,13 +78,15 @@
     [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
     [Parameter] public bool Op { get; set; }
 
-    /// The opening post scrolls to the replies; a reply opens its own view (on it, the icon goes to the composer).
+    /// The opening post scrolls to the replies; a reply opens its own view. On that view's own post the icon goes to
+    /// the composer — or, solved and so without one, to the replies.
     private void Reply()
     {
         S.Menu = null;
-        if (Op && S.Tree.Count(null) > 0) { S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.toReplies").AsTask(); }
-        else if (Op || S.Focus == Post.Id) { S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
-        else S.OpenFocus(Post.Id);
+        if (!Op && S.Focus != Post.Id) { S.OpenFocus(Post.Id); return; }
+        S.Notify();
+        if (S.Solved || (Op && S.Tree.Count(null) > 0)) _ = S.JS.InvokeVoidAsync("ipopHub.toReplies").AsTask();
+        else _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask();
     }
 
     private void Quote() { S.Menu = null; S.Quote = Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }

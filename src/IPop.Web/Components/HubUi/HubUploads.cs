@@ -15,6 +15,7 @@ public sealed class HubUploads(IJSRuntime js, string zoneId) : IAsyncDisposable
         public string Type { get; init; } = "";
         public string? Thumb { get; init; }
         public string How { get; init; } = "picked";
+        public Guid Target { get; init; }
         public long Loaded { get; set; }
         public HubUploadDto? Done { get; set; }
         public string? Error { get; set; }
@@ -26,12 +27,15 @@ public sealed class HubUploads(IJSRuntime js, string zoneId) : IAsyncDisposable
 
     private DotNetObjectReference<HubUploads>? self;
     public List<Item> Items { get; } = [];
+    /// The view files are being added for (the focused reply; empty = the topic): each keeps its own.
+    public Guid Target { get; set; }
+    public IEnumerable<Item> Current => Items.Where(i => i.Target == Target);
     public event Action? Changed;
     public string ZoneId => zoneId;
 
-    public bool Busy => Items.Any(i => i.Done is null && i.Error is null);
-    public IReadOnlyList<Guid> Ids => Items.Where(i => i.Done is not null).Select(i => i.Done!.Id).ToList();
-    public bool HasErrors => Items.Any(i => i.Error is not null);
+    public bool Busy => Current.Any(i => i.Done is null && i.Error is null);
+    public IReadOnlyList<Guid> Ids => Current.Where(i => i.Done is not null).Select(i => i.Done!.Id).ToList();
+    public bool HasErrors => Current.Any(i => i.Error is not null);
 
     public async Task RegisterAsync(string url, string? token)
     {
@@ -51,17 +55,19 @@ public sealed class HubUploads(IJSRuntime js, string zoneId) : IAsyncDisposable
         Changed?.Invoke();
     }
 
-    public async Task ClearAsync()
+    /// Forgets the given files (the ones just sent), or all of them.
+    public async Task ClearAsync(IReadOnlyList<Item>? only = null)
     {
-        foreach (var i in Items.Where(i => i.Thumb is not null).ToList()) await js.InvokeVoidAsync("ipopHubUpload.revoke", i.Thumb);
-        Items.Clear();
+        var gone = only ?? Items.ToList();
+        foreach (var i in gone.Where(i => i.Thumb is not null)) await js.InvokeVoidAsync("ipopHubUpload.revoke", i.Thumb);
+        Items.RemoveAll(gone.Contains);
         Changed?.Invoke();
     }
 
     [JSInvokable]
     public void OnFileAdded(Added a)
     {
-        Items.Add(new Item { Key = a.Key, Name = a.Name, Size = a.Size, Type = a.Type, Thumb = a.Thumb, How = a.How, Error = a.Error });
+        Items.Add(new Item { Key = a.Key, Name = a.Name, Size = a.Size, Type = a.Type, Thumb = a.Thumb, How = a.How, Error = a.Error, Target = Target });
         Changed?.Invoke();
     }
 
@@ -81,7 +87,7 @@ public sealed class HubUploads(IJSRuntime js, string zoneId) : IAsyncDisposable
     [JSInvokable]
     public void OnFileFailedAll(string message)
     {
-        Items.Add(new Item { Key = "x" + Guid.NewGuid().ToString("N")[..8], Name = "Couldn’t add the files", Error = message });
+        Items.Add(new Item { Key = "x" + Guid.NewGuid().ToString("N")[..8], Name = "Couldn’t add the files", Error = message, Target = Target });
         Changed?.Invoke();
     }
 

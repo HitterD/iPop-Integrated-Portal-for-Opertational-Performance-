@@ -32,6 +32,7 @@ public partial class Hub
     private DotNetObjectReference<Hub>? self;
     private Guid? loadedId, linked;
     private bool attentive, mounted, disposed, linkRetried;
+    private string? linkParam;
     /// The focused view hides the phone's bars and owns one Back entry.
     private bool focusChrome;
 
@@ -52,9 +53,14 @@ public partial class Hub
 
     protected override async Task OnParametersSetAsync()
     {
-        // Before the "same topic" return: the same topic can be opened again at another post.
-        if (Guid.TryParse(PostParam, out var post)) { linked = post; linkRetried = false; }
-        else if (loadedId != Id) linked = null;
+        // Before the "same topic" return: the same topic can be opened again at another post. Only a changed link
+        // counts: parameters are also set again when the layout re-renders.
+        if (PostParam != linkParam || loadedId != Id)
+        {
+            linkParam = PostParam;
+            linked = Guid.TryParse(PostParam, out var post) ? post : null;
+            linkRetried = false;
+        }
         if (Id is null) { await LeaveFocusChromeAsync(); session.ResetThread(); session.Topic = null; session.Gate = null; session.TopicError = null; loadedId = null; return; }
         if (loadedId == Id) return;
         loadedId = Id;
@@ -119,6 +125,7 @@ public partial class Hub
         {
             // Not in this topic (a shared link): the gate says only who started it and how many are in it.
             session.Topic = null;
+            session.ResetThread();
             var g = await Api.GateAsync(id);
             session.Gate = g.Ok ? g.Value : null;
             session.TopicError = g.Ok ? null : g.Message;
@@ -193,7 +200,15 @@ public partial class Hub
         if (!session.ShowLinked(post))
         {
             // A notification can arrive before the live reload that brings its post: read the topic once more.
-            if (!linkRetried) { linkRetried = true; linked = post; await LoadTopicAsync(Id!.Value, peek: true); return; }
+            if (!linkRetried)
+            {
+                linkRetried = true;
+                var (topicId, asked) = (Id!.Value, linkParam);
+                await LoadTopicAsync(topicId, peek: true);
+                // Only now try again: a render while it was loading would still see the old topic.
+                if (Id == topicId && linkParam == asked) { linked = post; session.Notify(); }
+                return;
+            }
             Toasts.Show("That reply isn't there any more.", ToastKind.Info);
         }
         // Drop ?p= so the same notification works again.
