@@ -57,3 +57,27 @@ public static class RoomPasswords
             System.Text.Encoding.ASCII.GetBytes(stored), System.Text.Encoding.ASCII.GetBytes(clean));
     }
 }
+
+/// The 9-digit Meeting ID of a hall-room booking (Meeting rooms 10). Not a secret on its own: the passcode is.
+public static class MeetingCodes
+{
+    public const int Length = 9;
+
+    /// 100 000 000 – 999 999 999 (no leading zero, so it never loses a digit in a spreadsheet or a phone keypad).
+    public static string New() => System.Security.Cryptography.RandomNumberGenerator.GetInt32(100_000_000, 1_000_000_000).ToString();
+
+    /// "482 193 706".
+    public static string Format(string code) => code is { Length: Length } ? $"{code[..3]} {code[3..6]} {code[6..]}" : code;
+
+    /// The 9 digits of a typed ID ("482 193 706", "482-193-706"), or null.
+    public static string? Normalize(string? typed)
+    {
+        if (typed is null) return null;
+        var clean = new string(typed.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+        return clean.Length == Length && clean.All(char.IsAsciiDigit) && clean[0] != '0' ? clean : null;
+    }
+
+    /// The link path of a booking. The passcode goes only in the fragment (#p=…), which browsers never send to a server,
+    /// put in a Referer, or keep in proxy logs; the page moves it to sessionStorage and strips it from the address bar.
+    public static string LinkPath(string code) => $"/calls/j/{code}";
+}

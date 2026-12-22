@@ -2895,6 +2895,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("Location")
                         .HasColumnType("text");
 
+                    b.Property<string>("MeetingCode")
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");
 
@@ -2904,7 +2908,17 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("RoomId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("RoomLockedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RoomLockedById")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("RoomPassword")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<string>("RoomPasswordPrevious")
                         .HasMaxLength(6)
                         .HasColumnType("character varying(6)");
 
@@ -2939,6 +2953,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasDefaultValue("busy");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MeetingCode")
+                        .IsUnique();
 
                     b.HasIndex("OrganizerId");
 

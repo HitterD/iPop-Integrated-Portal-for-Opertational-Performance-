@@ -135,6 +135,8 @@ public static class MeetingRoomEndpoints
             RecordingFileCache cache, CancellationToken ct) => FileAsync(id, t, download, http, db, recs, tickets, permissions, cache, ct))
             .AllowAnonymous();
 
+        g.MapMeetingLinks();
+
         var a = app.MapGroup("/api/admin/meeting-rooms").RequireAuthorization("AdminOnly");
         a.MapRoomDetails();
 
@@ -231,9 +233,10 @@ public static class MeetingRoomEndpoints
         "unknown_room" => Results.Json(new { code = r.Error, message = "That room does not exist." }, statusCode: 404),
         "room_full" => Results.Json(new { code = r.Error, message = "This room is full (20 people).", suggestions = r.Suggestions }, statusCode: 409),
         "no_booking" => Results.Json(new { code = r.Error, message = "Book a room to use it." }, statusCode: 409),
-        "password_required" => Results.Json(new { code = r.Error, message = "Enter the 6-digit password from the iPop meeting invite." }, statusCode: 403),
+        "password_required" => Results.Json(new { code = r.Error, message = "Enter the 6-digit passcode from the iPop meeting invite." }, statusCode: 403),
         // Generic: never says whether the booking or the user exists.
-        "wrong_password" => Results.Json(new { code = r.Error, message = "That password is not right." }, statusCode: 403),
+        "wrong_password" => Results.Json(new { code = r.Error, message = "That passcode is not right." }, statusCode: 403),
+        "room_locked" => Results.Json(new { code = r.Error, message = "The room is locked. Nobody new can join for now." }, statusCode: 409),
         "too_many_attempts" => Results.Json(new { code = r.Error, message = "Too many tries. Wait 5 minutes and try again." }, statusCode: 429),
         _ => Results.Json(new { code = "media_unavailable", message = "The meeting server is not reachable right now." }, statusCode: 503),
     };
@@ -366,7 +369,7 @@ public static class MeetingRoomEndpoints
         catch (System.Text.Json.JsonException) { return null; }
     }
 
-    private static async Task<Guid?> UserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
+    internal static async Task<Guid?> UserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
     {
         // The access token already carries the user id (sub); only tokens without it fall back to the NIK lookup.
         if (IPop.Api.Auth.CurrentUser.IdFromToken(http.User) is { } fromToken) return fromToken;

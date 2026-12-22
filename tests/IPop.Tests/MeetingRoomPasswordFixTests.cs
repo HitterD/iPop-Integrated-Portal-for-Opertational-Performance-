@@ -67,7 +67,7 @@ public class MeetingRoomPasswordFixTests
         var call = Assert.Single(gw.Calls);
         Assert.Equal("meeting.invited", call.EventType);
         Assert.Equal([a.Id], call.Target.UserIds);
-        Assert.Contains($"Room password: {dto.RoomPassword![..3]} {dto.RoomPassword[3..]}", call.Message);
+        Assert.Contains($"Passcode: {dto.RoomPassword![..3]} {dto.RoomPassword[3..]}", call.Message);
     }
 
     [Fact]

@@ -153,7 +153,10 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
                 p.Attributes.TryGetValue("rec", out var rec) && rec == "pc");
         }).ToList();
 
-    public async Task<MeetingRoomJoinResult> JoinAsync(Guid userId, string key, string? password, CancellationToken ct)
+    public Task<MeetingRoomJoinResult> JoinAsync(Guid userId, string key, string? password, CancellationToken ct) =>
+        JoinAsync(userId, key, password, null, ct);
+
+    public async Task<MeetingRoomJoinResult> JoinAsync(Guid userId, string key, string? password, Guid? verifiedMeetingId, CancellationToken ct)
     {
         var room = await db.HallRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Key == key, ct);
         if (room is null) return new(null, "unknown_room", []);
@@ -168,7 +171,13 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
             if (admitted is null) return new(null, "no_booking", []);
             if (!await RecordingBoundary.EndPreviousAsync(db, egress, media, key, admitted.MeetingId, DateTime.UtcNow, ct))
                 return new(null, "media_unavailable", []);
-            if (await AdmitAsync(userId, key, occupancy.Observe(key, people.Count > 0, DateTime.UtcNow), password, ct) is { } refused) return new(null, refused, []);
+            if (verifiedMeetingId is { } wanted && wanted != admitted.MeetingId) return new(null, "no_booking", []);
+            // Lock room: nobody new, invited people included; the organizer and whoever is inside now (a reconnect) pass.
+            if (admitted.OrganizerId != userId && people.All(p => p.Identity != me)
+                && await db.Meetings.AsNoTracking().AnyAsync(m => m.Id == admitted.MeetingId && m.RoomLockedAt != null, ct))
+                return new(null, "room_locked", []);
+            if (await AdmitAsync(userId, key, occupancy.Observe(key, people.Count > 0, DateTime.UtcNow), password, verifiedMeetingId, ct) is { } refused)
+                return new(null, refused, []);
             var others = people.Count(p => p.Identity != me);
             if (others >= room.Capacity)
             {
@@ -195,17 +204,23 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
         return new(new MeetingRoomJoinDto(room.Key, room.Name, lkRoom, tokens.PublicUrl!, token, video, me, retention), null, []);
     }
 
-    /// Null = may enter. The password is only looked at for outsiders; the right one admits a guest for this booking.
-    private async Task<string?> AdmitAsync(Guid userId, string key, RoomOccupancy occupied, string? password, CancellationToken ct)
+    /// Null = may enter. The passcode is only looked at for outsiders; the right one admits a guest for this booking.
+    /// <paramref name="verifiedMeetingId"/>: the Meeting ID + passcode were already checked (MeetingLinkService) for it.
+    private async Task<string?> AdmitAsync(Guid userId, string key, RoomOccupancy occupied, string? password, Guid? verifiedMeetingId,
+        CancellationToken ct)
     {
         var access = await RoomAccess.ForAsync(db, key, userId, DateTime.UtcNow, occupied, ct);
         if (access.Current is not { } booking) return "no_booking";
         if (RoomAccess.MayEnter(access.Role)) return null;
-        if (string.IsNullOrWhiteSpace(password)) return "password_required";
-        // Reserve the attempt before comparing (atomic); give it back only when the password was right.
-        if (!passwordLimiter.TryConsume(userId, booking.MeetingId)) return "too_many_attempts";
-        if (!RoomPasswords.Matches(booking.Password, password)) return "wrong_password";
-        passwordLimiter.Refund(userId, booking.MeetingId);
+        if (verifiedMeetingId != booking.MeetingId)
+        {
+            if (string.IsNullOrWhiteSpace(password)) return "password_required";
+            // Reserve the attempt before comparing (atomic); give it back only when the passcode was right. One bucket per
+            // user for every passcode check (RoomPasswordLimiter.AnyMeeting).
+            if (!passwordLimiter.TryConsume(userId, RoomPasswordLimiter.AnyMeeting)) return "too_many_attempts";
+            if (!RoomPasswords.Matches(booking.Password, password)) return "wrong_password";
+            passwordLimiter.Refund(userId, RoomPasswordLimiter.AnyMeeting);
+        }
         db.MeetingRoomGuests.Add(new MeetingRoomGuest { MeetingId = booking.MeetingId, UserId = userId, AdmittedAt = DateTime.UtcNow });
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException) { db.ChangeTracker.Clear(); }   // a parallel join admitted the same guest first

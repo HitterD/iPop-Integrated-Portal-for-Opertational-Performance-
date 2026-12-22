@@ -28,6 +28,15 @@ public class Meeting
     /// 6-digit password for people who are not invited to a hall-room booking (Location "SJA Hall · …"); null for
     /// other meetings. Shown only to the organizer and non-declined attendees, never logged.
     public string? RoomPassword { get; set; }
+    /// The passcode before the organizer last changed it: only to tell an old link apart ("This link no longer works").
+    /// Never admits anyone.
+    public string? RoomPasswordPrevious { get; set; }
+    /// The 9-digit Meeting ID of a hall-room booking (Meeting rooms 10): new for every booking, unique, kept when the
+    /// booking is moved in time or to another room, dropped when it leaves the hall rooms. Link: /calls/j/{MeetingCode}.
+    public string? MeetingCode { get; set; }
+    /// Lock room (organizer, only while the booking holds the room): nobody new may join, people inside stay.
+    public DateTime? RoomLockedAt { get; set; }
+    public Guid? RoomLockedById { get; set; }
     /// <see cref="MeetingKind"/>: voice | room | inperson; null = a plain event with no meeting semantics (v3 §1).
     /// For room meetings the room itself still comes from Location ("SJA Hall · {Name}").
     public string? Kind { get; set; }
