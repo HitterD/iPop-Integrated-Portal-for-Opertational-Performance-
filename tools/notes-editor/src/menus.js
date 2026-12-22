@@ -207,6 +207,15 @@ export function listPopup(renderItem, emptyText, host) {
   };
 }
 
+// A scheme, "www.", a host.tld or an IP address at the start of a path.
+const ADDRESS = /https?:|:\/\/|www\.|[a-z0-9-]\.[a-z]{2,}(:\d+)?(\/|$)|(\d{1,3}\.){3}\d{1,3}(:\d+)?(\/|$)/i;
+/// True when the "/" at `from` continues a web address (pasted or being typed), so it is text, not a command.
+function inAddress(state, from) {
+  const $from = state.doc.resolve(from);
+  const word = /\S*$/.exec($from.parent.textBetween(0, $from.parentOffset, null, ' '))[0];
+  return ADDRESS.test(word);
+}
+
 export const SlashMenu = Extension.create({
   name: 'slashMenu',
   addOptions() { return { host: null }; },
@@ -217,10 +226,7 @@ export const SlashMenu = Extension.create({
       pluginKey: new PluginKey('slash'),
       char: '/',
       allowedPrefixes: null,
-      allow: ({ state, range }) => {
-        const $from = state.doc.resolve(range.from);
-        return $from.parent.type.name !== 'codeBlock';
-      },
+      allow: ({ state, range }) => state.doc.resolve(range.from).parent.type.name !== 'codeBlock' && !inAddress(state, range.from),
       // Keep category metadata during search; the picker searches across every category.
       items: ({ query }) => filterSlash(cmds, query),
       command: ({ editor, range, props }) => props.run({ editor, range }),
