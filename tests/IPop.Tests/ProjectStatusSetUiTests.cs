@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Bunit;
+using Bunit.Rendering;
 using IPop.Application.Projects;
 using IPop.Web.Components.Phone.Projects;
 using IPop.Web.Components.Projects;
@@ -76,7 +77,23 @@ public class ProjectStatusSetUiTests
     private static void ChooseSet(IRenderedComponent<ProjectStatusesModal> cut, string name)
     {
         cut.Find(".pa-set .app-select-trigger").Click();
-        cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDown();
+        // AppSelect opens in two renders: one on the click, and one when its click handler ends after a 30 ms wait that
+        // anchors the list. That second render gives the options new event handler ids, so an option looked up just
+        // before it can carry a stale id (CI on Dec 19 failed twice on this). bUnit refuses a stale id before any
+        // handler runs, so nothing is picked twice: look the option up again and pick it then.
+        var deadline = DateTime.UtcNow + BunitContext.DefaultWaitTimeout;
+        while (true)
+        {
+            try
+            {
+                cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDown();
+                return;
+            }
+            catch (UnknownEventHandlerIdException) when (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     // ---------- Statuses modal: Status set row ----------
@@ -110,6 +127,7 @@ public class ProjectStatusSetUiTests
         var cut = RenderModal(ctx, saved: l => saved = l);
 
         ChooseSet(cut, "Approval");
+        cut.WaitForAssertion(() => Assert.Contains("Apply “Approval”?", cut.Find(".pa-setpanel").TextContent));
         var panel = cut.Find(".pa-setpanel");
         Assert.Contains("Apply “Approval”?", panel.TextContent);
         Assert.Contains("5 tasks will show a different status", panel.TextContent);   // Stuck (1, moved) + Ready to check (4, renamed)
@@ -135,12 +153,14 @@ public class ProjectStatusSetUiTests
         var cut = RenderModal(ctx);
 
         ChooseSet(cut, "Simple");
+        cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Cancel").Click();
-        Assert.Empty(cut.FindAll(".pa-setpanel"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pa-setpanel")));
         Assert.DoesNotContain(api.Calls, c => c.Url.EndsWith("/statuses/apply"));
         Assert.Equal(5, cut.FindAll(".pa-sel").Count);
 
         ChooseSet(cut, "Simple");
+        cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         cut.Find(".pa-setpanel .pv2-btn.pri").Click();
         cut.WaitForAssertion(() => Assert.Contains("Only the project owner or a manager", cut.Find(".pa-setbar .pv2-err").TextContent));
         Assert.Equal(5, cut.FindAll(".pa-sel").Count);
@@ -190,12 +210,15 @@ public class ProjectStatusSetUiTests
         var cut = RenderModal(ctx);
 
         ChooseSet(cut, "Simple");
+        cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         Assert.DoesNotContain(cut.FindAll(".pa-setpanel .pv2-btn"), b => b.TextContent == "Delete set");
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Cancel").Click();
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pa-setpanel")));
 
         ChooseSet(cut, "ICT standard");
+        cut.WaitForAssertion(() => Assert.Contains("Apply “ICT standard”?", cut.Find(".pa-setpanel").TextContent));
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Delete set").Click();
-        Assert.Contains("Projects that already use it keep their statuses", cut.Find(".pa-setpanel").TextContent);
+        cut.WaitForAssertion(() => Assert.Contains("Projects that already use it keep their statuses", cut.Find(".pa-setpanel").TextContent));
         cut.Find(".pa-setpanel .pv2-btn.danger").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pa-setpanel")));
         Assert.Contains(api.Calls, c => c.Method == HttpMethod.Delete && c.Url == $"/api/projects/status-sets/{MyId}");
