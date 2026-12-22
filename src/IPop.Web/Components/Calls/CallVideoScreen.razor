@@ -25,6 +25,8 @@
             <span class="vx-sub" aria-live="off">@(CallSvc.PeerSharing ? $"{first} is sharing their screen" : "Video call") · @Elapsed</span>
         </div>
         <div class="vx-tools">
+            @* shown by js/call-fit.js only while their picture is a box because its resolution really is low *@
+            <span class="vx-lowq" data-fit-chip role="status" hidden title="Their video is low resolution, so it is shown smaller to stay sharp"><i data-lucide="image-down"></i>Low video quality</span>
             @if (CallSvc.LowData)
             {
                 <span class="vx-low" role="status" title="On mobile data: video is sent at a lower quality"><i data-lucide="signal-low"></i>Low data</span>

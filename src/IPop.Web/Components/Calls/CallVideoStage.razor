@@ -51,6 +51,7 @@
     private ElementReference self;
     private bool watched;
     private bool cornered;
+    private bool fitted;
 
     private bool PeerMuted => CallSvc.RemotePeer?.IsMuted == true;
 
@@ -80,6 +81,11 @@
     private RenderFragment Remote(string first, bool peerCam, int avatar) => __builder =>
     {
         <div class="@($"vx-remote{(peerCam ? "" : " nocam")}{(peerCam && (CallSvc.VideoPaused || CallSvc.PeerVideoPaused) ? " frozen" : "")}")">
+            @if (Full)
+            {
+                @* blurred copy of their picture behind a low-resolution box (js/call-fit.js draws it; hidden while the picture fills the screen) *@
+                <canvas class="vx-fitbg" aria-hidden="true"></canvas>
+            }
             <video class="vx-feed" data-call-video="remote-camera" autoplay playsinline muted hidden="@(!peerCam)" aria-label="@($"{PeerName}'s camera")"></video>
             @if (!peerCam)
             {
@@ -122,6 +128,10 @@
             await JS.InvokeVoidAsync("ipop.icons");
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
+        // Their picture as a sharp box on a blur when it is low resolution (js/call-fit.js). Apart from the block above:
+        // a missing script must not cost the icons.
+        try { if (Full && !fitted) { fitted = true; await JS.InvokeVoidAsync("ipopCallFit.attach", root); } }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }
     }
 
     public async ValueTask DisposeAsync()
@@ -129,6 +139,7 @@
         CallSvc.StateChanged -= OnState;
         try
         {
+            if (fitted) await JS.InvokeVoidAsync("ipopCallFit.detach", root);
             if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach", self);
             await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
         }
