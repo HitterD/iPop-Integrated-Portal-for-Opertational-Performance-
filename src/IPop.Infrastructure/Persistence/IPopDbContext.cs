@@ -1148,6 +1148,10 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.TimeZone).HasMaxLength(64);
             e.Property(x => x.Agenda).HasMaxLength(4000);
             e.Property(x => x.RoomPassword).HasMaxLength(6);
+            e.Property(x => x.RoomPasswordPrevious).HasMaxLength(6);
+            e.Property(x => x.MeetingCode).HasMaxLength(9);
+            // NULLs never clash (PostgreSQL and SQLite), so only hall-room bookings take part.
+            e.HasIndex(x => x.MeetingCode).IsUnique();
             e.Property(x => x.Kind).HasMaxLength(16);
             // Existing rows become Busy only, so no old title turns public on rollout.
             e.Property(x => x.Visibility).HasMaxLength(8).HasDefaultValue(CalendarVisibility.Busy);

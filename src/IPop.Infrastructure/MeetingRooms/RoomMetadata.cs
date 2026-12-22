@@ -16,7 +16,7 @@ namespace IPop.Infrastructure.MeetingRooms;
 /// <item><c>booking</c>: <c>{ meetingId, organizerId, endAt, nextStartAt?, takeoverAt?, leaving? }</c> — the current
 /// booking (RoomAccess). <c>takeoverAt</c> = the next booking's StartAt − 10 min: whoever is not allowed in that booking
 /// is removed then. From one minute before it, <c>leaving</c> lists those people's identities so exactly they get the
-/// "The next booking starts now" warning. Times are UTC ISO-8601.</item>
+/// "The next booking starts now" warning. <c>locked?: { at, by }</c> while the organizer has locked the room. Times are UTC ISO-8601.</item>
 /// </list>
 public static class RoomMetadata
 {
@@ -47,6 +47,10 @@ public static class RoomMetadata
                     if (!Guid.TryParse(identity, out var uid) || !RoomAccess.MayEnter(await RoomAccess.RoleAsync(db, next, uid, ct)))
                         leaving.Add(identity);
             }
+            var cid = current.MeetingId;
+            var lockRow = await db.Meetings.AsNoTracking().Where(m => m.Id == cid && m.RoomLockedAt != null)
+                .Select(m => new { m.RoomLockedAt, By = db.Users.Where(u => u.Id == m.RoomLockedById).Select(u => u.Name).FirstOrDefault() })
+                .FirstOrDefaultAsync(ct);
             doc["booking"] = new
             {
                 meetingId = current.MeetingId,
@@ -55,6 +59,8 @@ public static class RoomMetadata
                 nextStartAt = next is null ? (DateTime?)null : Utc(next.StartAt),
                 takeoverAt = next is null ? (DateTime?)null : Utc(RoomAccess.WindowStart(next)),
                 leaving,
+                // Lock room (Meeting rooms 10): set = nobody new can join; people inside show "Locked".
+                locked = lockRow is null ? null : new { at = Utc(lockRow.RoomLockedAt!.Value), by = lockRow.By ?? "" },
             };
         }
         return JsonSerializer.Serialize(doc, Json);

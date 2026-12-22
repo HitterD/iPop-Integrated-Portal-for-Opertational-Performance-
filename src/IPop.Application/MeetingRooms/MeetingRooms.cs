@@ -43,6 +43,10 @@ public interface IMeetingRoomService
     /// Errors: "unknown_room", "media_unavailable", "no_booking", "password_required", "wrong_password",
     /// "too_many_attempts", "room_full" (Suggestions = keys of rooms with space).
     Task<MeetingRoomJoinResult> JoinAsync(Guid userId, string key, string? password, CancellationToken ct);
+    /// Same, plus "room_locked" (the organizer locked it: only the organizer and people inside now get in).
+    /// <paramref name="verifiedMeetingId"/>: the caller already checked the Meeting ID + passcode of that booking; it is
+    /// admitted as a guest without a passcode, and any other current booking is "no_booking".
+    Task<MeetingRoomJoinResult> JoinAsync(Guid userId, string key, string? password, Guid? verifiedMeetingId, CancellationToken ct);
     /// Books a free room from this minute until <paramref name="endUtc"/> through the normal meeting create path (v3 limits:
     /// <see cref="RoomBookingRules"/>; never into the next booking's lock window).
     /// Errors: "unknown_room", a <see cref="RoomBookingRules"/> code ("too_short", "too_long", "different_day", "in_past",

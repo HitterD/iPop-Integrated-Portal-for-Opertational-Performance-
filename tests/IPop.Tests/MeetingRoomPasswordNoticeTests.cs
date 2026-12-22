@@ -8,7 +8,7 @@ using Xunit;
 namespace IPop.Tests;
 
 /// Meeting rooms v2 §1.4 (Task 8): the booking's password reaches the organizer and invitees in the invite and the
-/// reminder notification text ("Room password: 123 456"), only for SJA Hall room meetings, never in links.
+/// reminder notification text ("Passcode: 123 456"), only for SJA Hall room meetings, never in links.
 public class MeetingRoomPasswordNoticeTests
 {
     private sealed class CapturingGateway : INotificationGatewayService
@@ -56,7 +56,7 @@ public class MeetingRoomPasswordNoticeTests
 
         var call = Assert.Single(gateway.Calls);
         Assert.Equal([a.Id], call.Target.UserIds);
-        Assert.Contains($"Room password: {password[..3]} {password[3..]}", call.Message);
+        Assert.Contains($"Passcode: {password[..3]} {password[3..]}", call.Message);
         Assert.DoesNotContain(password, call.Url ?? "");
         Assert.DoesNotContain(password[..3], call.Title);
     }
@@ -83,7 +83,7 @@ public class MeetingRoomPasswordNoticeTests
     {
         var start = new DateTime(2026, 10, 12, 7, 0, 0, DateTimeKind.Utc);
         var hall = MeetingEndpoints.InviteMessage("Sari", "Sync", start, "SJA Hall · Kalosi", "123456");
-        Assert.EndsWith(" Room password: 123 456", hall);
+        Assert.EndsWith(" Passcode: 123 456", hall);
         Assert.StartsWith("Sari invited you to \"Sync\" on ", hall);
         // A stale password on a meeting that moved out of the hall, or no password at all: no line.
         Assert.DoesNotContain("password", MeetingEndpoints.InviteMessage("Sari", "Sync", start, "Lantai 3", "123456"));
@@ -110,7 +110,7 @@ public class MeetingRoomPasswordNoticeTests
         if (hallRoom)
         {
             Assert.NotNull(password);
-            Assert.Contains($"Room password: {RoomPasswords.Format(password!)}", call.Message);
+            Assert.Contains($"Passcode: {RoomPasswords.Format(password!)}", call.Message);
             Assert.DoesNotContain(password!, call.Url ?? "");
         }
         else
@@ -135,7 +135,7 @@ public class MeetingRoomPasswordNoticeTests
         await CalendarEndpoints.NotifyInvitedAsync(t.Db, gateway, ev!, me.Id, invited, null, default);
 
         var invite = gateway.Calls.Single(c => c.Target.UserIds?.Contains(guest.Id) == true);
-        Assert.Contains($"Room password: {RoomPasswords.Format(password)}", invite.Message);
+        Assert.Contains($"Passcode: {RoomPasswords.Format(password)}", invite.Message);
         Assert.DoesNotContain(password, invite.Url ?? "");
     }
 }

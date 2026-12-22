@@ -112,7 +112,7 @@ public sealed class MeetingReminderWorker(IServiceScopeFactory scopeFactory, ILo
                 // A hall-room booking adds its password (the recipient is the organizer or an invitee; never in the link).
                 message: $"Meeting \"{row.Meeting.Title}\" starts at {row.Meeting.StartAt.ToLocalTime():dd MMM yyyy HH:mm}."
                     + (IPop.Application.Hall.HallBooking.RoomKey(row.Meeting.Location) is not null && !string.IsNullOrEmpty(row.Meeting.RoomPassword)
-                        ? $" Room password: {IPop.Application.Hall.RoomPasswords.Format(row.Meeting.RoomPassword)}" : ""),
+                        ? $" Passcode: {IPop.Application.Hall.RoomPasswords.Format(row.Meeting.RoomPassword)}" : ""),
                 target: new NotificationTarget(UserId: row.UserId),
                 // Stable per reminder row: SentAt is saved once per batch, so a batch that fails half-way used to
                 // publish the already-sent reminders again every minute until the meeting started.

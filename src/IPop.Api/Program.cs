@@ -311,7 +311,9 @@ builder.Services.AddHostedService<IPop.Infrastructure.Projects.TimerAutoStopWork
 builder.Services.AddHostedService<IPop.Infrastructure.Meetings.MeetingReminderWorker>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRoomService, IPop.Infrastructure.MeetingRooms.MeetingRoomService>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IRoomBookingWriter, IPop.Api.MeetingRooms.RoomMeetingCreator>();
-// Wrong room-password counts (5 / 5 min per user and booking), in memory: one API instance, resets on restart.
+builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingLinkService, IPop.Infrastructure.MeetingRooms.MeetingLinkService>();
+// Wrong passcode counts (5 / 5 min per user, shared by links, Meeting ID form and room passcode sheet), in memory: one
+// API instance, resets on restart.
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomPasswordLimiter>();
 var meetingMedia = new IPop.Infrastructure.MeetingRooms.MeetingRoomMedia(builder.Configuration);
 // Explicit deployment identity, independent of ASP.NET environment (production also uses Development).

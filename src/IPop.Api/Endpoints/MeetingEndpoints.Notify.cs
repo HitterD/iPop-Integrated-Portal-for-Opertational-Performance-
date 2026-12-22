@@ -9,15 +9,15 @@ namespace IPop.Api.Endpoints;
 /// Meeting notifications and live-refresh helpers (split from MeetingEndpoints to keep each file small).
 public static partial class MeetingEndpoints
 {
-    /// The meeting.invited text. A meeting in an SJA Hall room adds its password ("Room password: 123 456"), so a guest
+    /// The meeting.invited text. A meeting in an SJA Hall room adds its passcode ("Passcode: 123 456"), so a guest
     /// the invitee forwards it to can get in; the recipients are the invitees themselves (v2 §1.4). Never in the link.
     public static string InviteMessage(string who, string title, DateTime startUtc, string? location, string? roomPassword) =>
         $"{who} invited you to \"{title}\" on {startUtc.ToLocalTime():dd MMM, HH:mm}." + RoomPasswordLine(location, roomPassword);
 
-    /// " Room password: 123 456" for a hall-room meeting with a password, else "".
+    /// " Passcode: 123 456" for a hall-room meeting with a passcode, else "".
     public static string RoomPasswordLine(string? location, string? roomPassword) =>
         IPop.Application.Hall.HallBooking.RoomKey(location) is not null && !string.IsNullOrEmpty(roomPassword)
-            ? $" Room password: {IPop.Application.Hall.RoomPasswords.Format(roomPassword)}"
+            ? $" Passcode: {IPop.Application.Hall.RoomPasswords.Format(roomPassword)}"
             : "";
 
     /// Notifications after a create. A mail invitation (SourceMailId) already told its recipients through mail.new, so only a
@@ -34,6 +34,32 @@ public static partial class MeetingEndpoints
         {
             await PublishInvitedAsync(notifs, dto, invited, ct, log);
         }
+    }
+
+    /// <see cref="SyncRoomPassword"/> plus a Meeting ID that no other meeting has (the unique index would turn the rare clash
+    /// of two random 9-digit IDs into a failed save).
+    public static async Task SyncRoomPasswordAsync(IPopDbContext db, Meeting m, CancellationToken ct)
+    {
+        SyncRoomPassword(m);
+        for (var i = 0; i < 5 && m.MeetingCode is { } code
+            && await db.Meetings.AsNoTracking().AnyAsync(x => x.MeetingCode == code && x.Id != m.Id, ct); i++)
+            m.MeetingCode = IPop.Application.Hall.MeetingCodes.New();
+    }
+
+    /// Change passcode (Meeting rooms 10): the invitees' iPop invitation is updated with the new passcode (people already
+    /// inside stay connected; the old link stops working). Delegates are not told: the passcode is for the invitees.
+    public static async Task PublishPasscodeChangedAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log, Guid meetingId,
+        CancellationToken ct)
+    {
+        if (notifs is null) return;
+        var m = await db.Meetings.AsNoTracking().Where(x => x.Id == meetingId)
+            .Select(x => new { x.Title, x.OrganizerId, x.RoomPassword, Organizer = x.Organizer.Name }).FirstOrDefaultAsync(ct);
+        if (m?.RoomPassword is null) return;
+        var invited = await db.MeetingAttendees.AsNoTracking()
+            .Where(a => a.MeetingId == meetingId && a.UserId != m.OrganizerId && a.RsvpStatus != "decline").Select(a => a.UserId).ToListAsync(ct);
+        await PublishBestEffortAsync(notifs, log, "meeting.updated", $"New passcode: {m.Title}",
+            $"{m.Organizer} changed the passcode of \"{m.Title}\". The old link no longer works. Passcode: {IPop.Application.Hall.RoomPasswords.Format(m.RoomPassword)}",
+            invited, "normal", $"/calls?tab=scheduled&meeting={meetingId}", m.OrganizerId);
     }
 
     /// meeting.invited to every invitee (not the organizer), deep-linked to the meeting.

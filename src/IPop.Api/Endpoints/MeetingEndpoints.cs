@@ -269,19 +269,23 @@ public static partial class MeetingEndpoints
         });
 
         // POST /api/meetings/{id}/room-password — organizer sets a new hall-room password (old one stops working).
-        g.MapPost("/{id:guid}/room-password", async (Guid id, HttpContext http, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
+        g.MapPost("/{id:guid}/room-password", async (Guid id, HttpContext http, IPopDbContext db, IRealtime realtime,
+            INotificationGatewayService? notifs, IPop.Application.MeetingRooms.IMeetingLinkService? links, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var (result, password) = await ApplyNewRoomPasswordAsync(db, id, userId.Value, ct);
+            // Guests admitted with the old passcode who are not inside now must use the new one (people inside stay).
+            if (result == RoomPasswordResult.Applied && links is not null) await links.ForgetGuestsOutsideAsync(id, ct);
             switch (result)
             {
                 case RoomPasswordResult.NotFound: return Results.NotFound();
-                case RoomPasswordResult.Forbidden: return Results.Json(new { code = "forbidden", message = "Only the organizer can set a new password." }, statusCode: 403);
+                case RoomPasswordResult.Forbidden: return Results.Json(new { code = "forbidden", message = "Only the organizer can change the passcode." }, statusCode: 403);
                 case RoomPasswordResult.Cancelled: return Results.Json(new { code = "cancelled", message = "This meeting was cancelled." }, statusCode: 409);
                 case RoomPasswordResult.NotHallRoom: return Results.Json(new { code = "not_hall_room", message = "This meeting is not in a meeting room." }, statusCode: 409);
             }
             await NotifyMeetingChangedAsync(db, realtime, id, [], ct);
+            await PublishPasscodeChangedAsync(db, notifs, NotifyLog(http), id, ct);
             return Results.Ok(new RoomPasswordDto(password!));
         });
 
@@ -392,7 +396,7 @@ public static partial class MeetingEndpoints
             var chips = new List<RecordingChipDto>();
             foreach (var r in recs.Where(r => r.Status == MeetingRecordingStatus.Ready && r.Viewers.Contains(userId)).OrderBy(r => r.StartedAt))
                 if (canView is null || await canView(r.Id)) chips.Add(new(r.Id, r.StartedAt, r.DurationSeconds));
-            items.Add(new(dto with { RoomPassword = null }, seen.Count, chips));
+            items.Add(new(dto with { RoomPassword = null, MeetingCode = null }, seen.Count, chips));
         }
         return new(items, total, hasMore);
     }
@@ -406,7 +410,8 @@ public static partial class MeetingEndpoints
         var rows = await query.AsNoTracking()
             .Select(m => new
             {
-                m.Id, m.Title, m.StartAt, m.EndAt, m.TimeZone, m.Location, m.Link, m.OrganizerId, m.RoomPassword, m.Kind,
+                m.Id, m.Title, m.StartAt, m.EndAt, m.TimeZone, m.Location, m.Link, m.OrganizerId, m.RoomPassword, m.Kind, m.MeetingCode,
+                Locked = m.RoomLockedAt != null,
                 OrganizerName = m.Organizer.Name, OrganizerNik = m.Organizer.Nik, m.Status, m.Agenda, m.RoomId, m.ReminderMinutes,
                 Attendees = m.Attendees.OrderBy(a => a.User.Name)
                     .Select(a => new MeetingAttendeeDto(a.UserId, a.User.Name, a.User.Nik, a.Required, a.RsvpStatus, a.Note)).ToList(),
@@ -424,7 +429,10 @@ public static partial class MeetingEndpoints
             m.Agenda, RoomNameFor(m.Id), m.RoomId, m.ReminderMinutes,
             // Room password: organizer and attendees who did not decline only (v2 §1).
             m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId && a.RsvpStatus != "decline") ? m.RoomPassword : null,
-            KindOf(m.Kind, m.Location, m.Attendees.Count > 0), RoomKeyOf(m.Kind, m.Location, m.Attendees.Count > 0))).ToList();
+            KindOf(m.Kind, m.Location, m.Attendees.Count > 0), RoomKeyOf(m.Kind, m.Location, m.Attendees.Count > 0),
+            // Meeting ID: same people as the passcode (the link needs both).
+            m.OrganizerId == viewerId || m.Attendees.Any(a => a.UserId == viewerId && a.RsvpStatus != "decline") ? m.MeetingCode : null,
+            m.Locked)).ToList();
     }
 
     /// The RSVP answer. A delegate answering for the invited owner (actedBy set) sees the meeting as the owner does, but
@@ -433,7 +441,7 @@ public static partial class MeetingEndpoints
     public static async Task<MeetingDto?> RsvpDtoAsync(IPopDbContext db, Guid id, Guid attendee, Guid? actedBy, CancellationToken ct)
     {
         var dto = await LoadMeetingDto(id, attendee, db, ct, actedBy ?? attendee);
-        return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null } : dto;
+        return dto is not null && actedBy is { } a && a != attendee ? dto with { RoomPassword = null, MeetingCode = null } : dto;
     }
 
     /// InvalidRoomRange: a room meeting outside the v3 booking limits (reason in the SaveIssue).
@@ -483,7 +491,7 @@ public static partial class MeetingEndpoints
             ReminderMinutes = reminder, CreatedAt = DateTime.UtcNow,
             Visibility = await CalendarSharingEndpoints.DefaultEventVisibilityAsync(db, userId, ct),
         };
-        SyncRoomPassword(meeting);
+        await SyncRoomPasswordAsync(db, meeting, ct);
         db.Meetings.Add(meeting);
 
         // Match Calendar's current group membership; explicit attendees are unioned below.
@@ -569,8 +577,14 @@ public static partial class MeetingEndpoints
     /// there or moved there, kept while it stays, and dropped when the meeting moves elsewhere.
     public static void SyncRoomPassword(Meeting m)
     {
-        if (IPop.Application.Hall.HallBooking.RoomKey(m.Location) is null) m.RoomPassword = null;
-        else m.RoomPassword ??= IPop.Application.Hall.RoomPasswords.New();
+        if (IPop.Application.Hall.HallBooking.RoomKey(m.Location) is null)
+            (m.RoomPassword, m.RoomPasswordPrevious, m.MeetingCode, m.RoomLockedAt, m.RoomLockedById) = (null, null, null, null, null);
+        else
+        {
+            m.RoomPassword ??= IPop.Application.Hall.RoomPasswords.New();
+            // Same Meeting ID after a reschedule or a move to another room (the link stays).
+            m.MeetingCode ??= IPop.Application.Hall.MeetingCodes.New();
+        }
     }
 
     public enum RoomPasswordResult { Applied, NotFound, Forbidden, Cancelled, NotHallRoom }
@@ -585,8 +599,10 @@ public static partial class MeetingEndpoints
         if (m.Status == MeetingStatus.Cancelled) return (RoomPasswordResult.Cancelled, null);
         if (IPop.Application.Hall.HallBooking.RoomKey(m.Location) is null) return (RoomPasswordResult.NotHallRoom, null);
         string next;
-        do next = IPop.Application.Hall.RoomPasswords.New(); while (next == m.RoomPassword);
-        m.RoomPassword = next;
+        do next = IPop.Application.Hall.RoomPasswords.New(); while (next == m.RoomPassword || next == m.RoomPasswordPrevious);
+        // The old passcode is kept only so its link can say "This link no longer works" (it admits nobody).
+        (m.RoomPasswordPrevious, m.RoomPassword) = (m.RoomPassword, next);
+        m.MeetingCode ??= IPop.Application.Hall.MeetingCodes.New();
         await db.SaveChangesAsync(ct);
         return (RoomPasswordResult.Applied, next);
     }
@@ -634,13 +650,16 @@ public static partial class MeetingEndpoints
             await IPop.Infrastructure.Hall.RoomAccess.BookingsAsync(db, originalRoom, DateTime.UtcNow,
                 IPop.Infrastructure.Hall.RoomOccupancy.Empty, ct);
         var timeChanged = AsUtc(req.StartAt) != m.StartAt || AsUtc(req.EndAt) != m.EndAt;
+        var startChanged = AsUtc(req.StartAt) != m.StartAt;
         m.Title = title;
         m.StartAt = AsUtc(req.StartAt);
         m.EndAt = AsUtc(req.EndAt);
         m.Location = location;
         m.Kind = kind;
         // Room: a password (kept while it stays a room); any other kind: none (v3 review focus 6).
-        SyncRoomPassword(m);
+        await SyncRoomPasswordAsync(db, m, ct);
+        // A lock belongs to the running meeting: a new start time starts unlocked (Extend 15 min only moves the end: stays locked).
+        if (startChanged) (m.RoomLockedAt, m.RoomLockedById) = (null, null);
         m.Link = link;
         m.Agenda = string.IsNullOrWhiteSpace(req.Agenda) ? null : req.Agenda.Trim();
         if (req.ReminderMinutes is not null) m.ReminderMinutes = req.ReminderMinutes > 0 ? req.ReminderMinutes : null;
@@ -751,7 +770,7 @@ public static partial class MeetingEndpoints
         Guid OrganizerId, string OrganizerName, string? OrganizerNik, string Status, IReadOnlyList<MeetingAttendeeDto> Attendees,
         int AcceptCount, int MaybeCount, int DeclineCount, int PendingCount, string MyResponse,
         string? Agenda = null, string? RoomName = null, Guid? RoomId = null, int? ReminderMinutes = null, string? RoomPassword = null,
-        string? Kind = null, string? RoomKey = null);
+        string? Kind = null, string? RoomKey = null, string? MeetingCode = null, bool RoomLocked = false);
     public record CalendarEventDto(Guid Id, string Title, DateTime StartAt, DateTime EndAt, string Type, Guid? MeetingId, Guid? RoomId);
     /// A recording of a past meeting the viewer may watch (Calls › Meeting Rooms ?recording={id} plays it).
     public record RecordingChipDto(Guid Id, DateTime StartedAt, int? DurationSeconds);
