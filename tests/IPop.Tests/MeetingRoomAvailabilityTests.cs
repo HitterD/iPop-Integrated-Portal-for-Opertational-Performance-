@@ -51,8 +51,8 @@ public class MeetingRoomAvailabilityTests
     [Fact]
     public void Validate_enforces_15_minutes_to_8_hours_same_day_not_past_and_60_days()
     {
-        var now = DateTime.UtcNow;
         var d = Day(3);
+        var now = At(Day(0), 12);   // fixed noon: near midnight the same-day rule answers before in_past
         Assert.Equal("too_short", RoomBookingRules.Validate(At(d, 10), At(d, 10, 14), now, Wib));
         Assert.Null(RoomBookingRules.Validate(At(d, 10), At(d, 10, 15), now, Wib));
         Assert.Null(RoomBookingRules.Validate(At(d, 9), At(d, 17), now, Wib));                        // exactly 8 h
@@ -62,7 +62,7 @@ public class MeetingRoomAvailabilityTests
         Assert.Equal("in_past", RoomBookingRules.Validate(now.AddMinutes(-2), now.AddMinutes(30), now, Wib));
         // This minute (Use now floors to the minute) is not the past.
         var minute = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc);
-        if (RoomBookingRules.Local(now, Wib).Hour < 23) Assert.Null(RoomBookingRules.Validate(minute, minute.AddMinutes(30), now, Wib));
+        Assert.Null(RoomBookingRules.Validate(minute, minute.AddMinutes(30), now, Wib));
         Assert.Equal("too_far", RoomBookingRules.Validate(At(Day(61), 10), At(Day(61), 11), now, Wib));
         Assert.Null(RoomBookingRules.Validate(At(Day(60), 10), At(Day(60), 11), now, Wib));
         Assert.Equal((15, 480, 60), (RoomBookingRules.Limits.MinMinutes, RoomBookingRules.Limits.MaxMinutes, RoomBookingRules.Limits.MaxDaysAhead));
@@ -219,6 +219,7 @@ public class MeetingRoomAvailabilityTests
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
         // Review focus 2: next booking in 40 min → its lock window opens in 30, so 45 is refused with maxMinutes ≤ 30.
+        SafeBookingTime.BookFromMidday(t, me.Id);
         var next = DateTime.UtcNow.AddMinutes(40);
         using (var db = t.Verify())
         {
@@ -279,6 +280,7 @@ public class MeetingRoomAvailabilityTests
     public async Task Editing_a_room_meeting_that_already_started_keeps_working_without_moving_its_start()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, org.Id);
         var start = DateTime.UtcNow.AddMinutes(-20);
         start = new DateTime(start.Ticks - start.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc);
         var id = Guid.NewGuid();

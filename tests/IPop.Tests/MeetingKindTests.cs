@@ -200,6 +200,7 @@ public class MeetingKindTests
     public async Task Use_now_booking_is_a_room_meeting()
     {
         using var t = new TestDb(); var me = t.AddUser("U1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         var svc = new MeetingRoomService(t.Db, new FakeRoomAdmin(), new FakeTokens(), new DbSettings(t.Db), new RoomPasswordLimiter(),
             new RoomMeetingCreator(t.Db), new RoomOccupancyTracker(DateTime.MinValue, TimeSpan.MaxValue));
         var r = await svc.UseNowAsync(me.Id, "kalosi", 60, null, [], default);

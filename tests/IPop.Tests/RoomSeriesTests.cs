@@ -81,7 +81,7 @@ public class RoomSeriesTests
         Assert.Equal("unknown_room", (await PreviewRoomSeriesAsync(t.Db, me.Id, new("gayo", first, first.AddHours(1), "W:1;C:3"), default)).Error);
         Assert.Equal("invalid_recurrence", (await PreviewRoomSeriesAsync(t.Db, me.Id, new("kalosi", first, first.AddHours(1), "X"), default)).Error);
         Assert.Equal("too_long", (await PreviewRoomSeriesAsync(t.Db, me.Id, new("kalosi", first, first.AddHours(9), "W:1;C:3"), default)).Error);
-        var past = DateTime.UtcNow.AddDays(-7);
+        var past = first.AddDays(-14);   // 10:00 WIB: an hour later is still the same day
         Assert.Equal("in_past", (await PreviewRoomSeriesAsync(t.Db, me.Id, new("kalosi", past, past.AddHours(1), "W:1;C:3"), default)).Error);
         var far = first.AddDays(70);
         Assert.Equal("too_far", (await PreviewRoomSeriesAsync(t.Db, me.Id, new("kalosi", far, far.AddHours(1), "W:1;C:3"), default)).Error);

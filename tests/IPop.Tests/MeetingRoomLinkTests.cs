@@ -250,6 +250,7 @@ public class MeetingRoomLinkTests
     public async Task Extend_15_minutes_keeps_the_room_locked()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, org.Id);
         var kit = Make(t);
         var m = Book(t, org.Id, Now.AddMinutes(-5), 30);
         Assert.Null(await kit.Links.SetLockAsync(org.Id, m.Id, true, default));

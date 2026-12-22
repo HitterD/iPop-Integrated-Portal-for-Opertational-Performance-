@@ -30,6 +30,7 @@ public class MeetingRoomBookingTests
     private static async Task<Guid> BookAsync(TestDb t, Guid organizer, DateTime start, int minutes, string room = "SJA Hall · Kalosi",
         params Guid[] attendees)
     {
+        SafeBookingTime.BookFromMidday(t, organizer);
         var (r, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Verify(), organizer,
             new("Weekly sync", start, start.AddMinutes(minutes), null, room, null, attendees, null, 15, null), default, nowUtc: start);
         Assert.Equal(MeetingEndpoints.CreateResult.Created, r);
@@ -109,7 +110,7 @@ public class MeetingRoomBookingTests
     public async Task Card_keeps_an_overrunning_booking_only_while_the_room_stays_occupied()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");
-        await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-40), 30);
+        await BookAsync(t, org.Id, SafeBookingTime.EndedToday(TimeSpan.FromMinutes(10)).AddMinutes(-30), 30);
         var lk = new FakeRoomAdmin();
         lk.Put("kalosi", org.Id.ToString());
         var card = (await Make(t, lk).ListAsync(org.Id, default)).Single(r => r.Key == "kalosi");
@@ -298,7 +299,7 @@ public class MeetingRoomBookingTests
     public async Task After_the_end_without_a_next_booking_people_may_stay_and_once_empty_nobody_can_rejoin()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var inv = t.AddUser("I1");
-        await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-40), 30, attendees: inv.Id);   // ended 10 min ago
+        await BookAsync(t, org.Id, SafeBookingTime.EndedToday(TimeSpan.FromMinutes(10)).AddMinutes(-30), 30, attendees: inv.Id);   // just ended
         var lk = new FakeRoomAdmin();
         lk.Put("kalosi", org.Id.ToString(), inv.Id.ToString());
 
@@ -359,7 +360,7 @@ public class MeetingRoomBookingTests
     public async Task Reconnect_with_a_valid_token_after_the_room_emptied_does_not_revive_the_ended_booking()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var inv = t.AddUser("I1");
-        var end = DateTime.UtcNow.AddMinutes(-5);
+        var end = SafeBookingTime.EndedToday(TimeSpan.FromMinutes(5));
         var id = await BookAsync(t, org.Id, end.AddMinutes(-30), 30, attendees: inv.Id);
         var lk = new FakeRoomAdmin();
         lk.PutIn(FakeRoomAdmin.Media("kalosi", id), org.Id.ToString(), inv.Id.ToString());
@@ -455,7 +456,7 @@ public class MeetingRoomBookingTests
     public async Task Organizer_can_extend_a_continuously_occupied_overrun_by_15_minutes_from_now()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");
-        var id = await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-40), 30);
+        var id = await BookAsync(t, org.Id, SafeBookingTime.EndedToday(TimeSpan.FromMinutes(10)).AddMinutes(-30), 30);
         var lk = new FakeRoomAdmin();
         lk.Put("kalosi", org.Id.ToString());
         var (meetingId, endAt, error) = await Make(t, lk).ExtendAsync(org.Id, "kalosi", default);
@@ -468,7 +469,7 @@ public class MeetingRoomBookingTests
     public async Task Extend_without_livekit_during_an_overrun_says_media_unavailable_not_no_booking()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");
-        await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-40), 30);
+        await BookAsync(t, org.Id, SafeBookingTime.EndedToday(TimeSpan.FromMinutes(10)).AddMinutes(-30), 30);
         var lk = new FakeRoomAdmin { Throws = true };
         Assert.Equal("media_unavailable", (await Make(t, lk).ExtendAsync(org.Id, "kalosi", default)).Error);
     }

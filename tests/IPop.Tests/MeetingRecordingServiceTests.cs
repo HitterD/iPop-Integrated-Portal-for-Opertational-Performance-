@@ -94,6 +94,7 @@ public class MeetingRecordingServiceTests
     public async Task Title_is_the_booking_running_now()
     {
         using var t = new TestDb(); var a = t.AddUser("A1");
+        SafeBookingTime.BookFromMidday(t, a.Id);
         await IPop.Api.Endpoints.MeetingEndpoints.ApplyCreateAsync(t.Db, a.Id,
             new("Production review", DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(55), null, "SJA Hall · Arabika", null, null, null, null, null), default, nowUtc: DateTime.UtcNow.AddMinutes(-6));
         var lk = new MeetingRoomServiceTests.FakeRoomAdmin();
@@ -109,6 +110,7 @@ public class MeetingRecordingServiceTests
     {
         using var t = new TestDb(); var a = t.AddUser("A1");
         const string title = "Review & planning #1 / <team> 日本";
+        SafeBookingTime.BookFromMidday(t, a.Id);
         await IPop.Api.Endpoints.MeetingEndpoints.ApplyCreateAsync(t.Db, a.Id,
             new(title, DateTime.UtcNow.AddMinutes(-5), DateTime.UtcNow.AddMinutes(55), null, "SJA Hall · Arabika", null, null, null, null, null), default, nowUtc: DateTime.UtcNow.AddMinutes(-6));
         var lk = new MeetingRoomServiceTests.FakeRoomAdmin();

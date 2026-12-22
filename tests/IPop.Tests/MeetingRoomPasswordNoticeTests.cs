@@ -46,7 +46,7 @@ public class MeetingRoomPasswordNoticeTests
         var org = t.AddUser("PWN_ORG");
         var a = t.AddUser("PWN_A");
         var (_, id, invited) = await MeetingEndpoints.ApplyCreateAsync(t.Db, org.Id,
-            Req(DateTime.UtcNow.AddDays(1), "SJA Hall · Toraja", 15, ["PWN_A"]), default);
+            Req(SafeBookingTime.Start, "SJA Hall · Toraja", 15, ["PWN_A"]), default);
         await using var v = t.Verify();
         var password = (await v.Meetings.SingleAsync(m => m.Id == id)).RoomPassword!;
         var dto = (await MeetingEndpoints.LoadUpcomingAsync(v, org.Id, DateTime.UtcNow, default)).Single();
@@ -97,6 +97,7 @@ public class MeetingRoomPasswordNoticeTests
     {
         using var t = new TestDb();
         var org = t.AddUser("PWR_ORG");
+        SafeBookingTime.BookFromMidday(t, org.Id);
         var (_, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Db, org.Id, Req(DateTime.UtcNow.AddMinutes(5), location, 1), default);
         var reminder = await t.Db.MeetingReminders.SingleAsync(r => r.MeetingId == id);
         reminder.SendAt = DateTime.UtcNow.AddMinutes(-1);

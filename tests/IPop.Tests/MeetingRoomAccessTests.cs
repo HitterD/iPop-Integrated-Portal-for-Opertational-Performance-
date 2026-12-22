@@ -26,34 +26,11 @@ public class MeetingRoomAccessTests
     private static async Task<Guid> BookAsync(TestDb t, Guid organizer, DateTime start, int minutes, string room = "SJA Hall · Kalosi",
         params Guid[] attendees)
     {
-        // Room bookings may not cross the organizer's local midnight. These tests book relative to "now" (join
-        // windows), so late in the evening WIB they would hit that rule; give the organizer a zone where it is midday.
-        await t.Verify().Users.Where(u => u.Id == organizer)
-            .ExecuteUpdateAsync(x => x.SetProperty(u => u.TimeZoneId, MiddayZoneId()));
+        SafeBookingTime.BookFromMidday(t, organizer);
         var (r, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Verify(), organizer,
             new("Weekly sync", start, start.AddMinutes(minutes), null, room, null, attendees, null, null, null), default, nowUtc: start);
         Assert.Equal(MeetingEndpoints.CreateResult.Created, r);
         return id!.Value;
-    }
-
-    /// A time zone where it is now 09–14 local (whole-hour offsets, no DST), so a "now + N" booking stays on one local day.
-    /// Fixed IANA ids that both Linux (CI) and Windows (.NET ICU) resolve; the system list differs between them.
-    private static string MiddayZoneId()
-    {
-        string[] zones = ["Pacific/Kiritimati", "Pacific/Tongatapu", "Pacific/Fiji", "Pacific/Noumea", "Australia/Brisbane",
-            "Asia/Tokyo", "Asia/Shanghai", "Asia/Jakarta", "Asia/Dhaka", "Asia/Karachi", "Asia/Dubai", "Europe/Moscow",
-            "Africa/Nairobi", "Africa/Johannesburg", "Africa/Lagos", "Atlantic/Reykjavik", "Atlantic/Cape_Verde",
-            "America/Noronha", "America/Sao_Paulo", "America/Puerto_Rico", "America/Panama", "America/Regina",
-            "America/Phoenix", "Pacific/Pitcairn", "America/Anchorage", "Pacific/Honolulu", "Pacific/Pago_Pago"];
-        var now = DateTime.UtcNow;
-        foreach (var id in zones)
-        {
-            TimeZoneInfo z;
-            try { z = TimeZoneInfo.FindSystemTimeZoneById(id); }
-            catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException) { continue; }
-            if (TimeZoneInfo.ConvertTimeFromUtc(now, z).Hour is >= 9 and <= 14) return id;
-        }
-        throw new InvalidOperationException("No midday time zone found for the room-booking tests.");
     }
 
     private static string PasswordOf(TestDb t, Guid meetingId) => t.Verify().Meetings.Single(m => m.Id == meetingId).RoomPassword!;
@@ -283,6 +260,7 @@ public class MeetingRoomAccessTests
     public async Task Use_now_books_the_room_from_this_minute_with_a_password_and_the_caller_can_join()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var friend = t.AddUser("F1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         var svc = Make(t);
         var before = DateTime.UtcNow;
         var r = await svc.UseNowAsync(me.Id, "kalosi", 60, null, ["F1"], default);
@@ -305,6 +283,7 @@ public class MeetingRoomAccessTests
     public async Task Use_now_never_overlaps_the_next_booking_window()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         var svc = Make(t);
         // Review Focus 4: next booking in 20 minutes → its window opens in 10, too short to offer.
         await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(20), 30);
@@ -331,6 +310,7 @@ public class MeetingRoomAccessTests
     public async Task Use_now_on_a_booked_or_unknown_room_is_refused()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-5), 60);
         var svc = Make(t);
         var r = await svc.UseNowAsync(me.Id, "kalosi", 30, null, [], default);
@@ -345,12 +325,12 @@ public class MeetingRoomAccessTests
     public async Task Use_now_takes_any_duration_of_at_least_15_that_fits_before_the_next_booking()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         await BookAsync(t, org.Id, DateTime.UtcNow.AddHours(3), 30);   // far away
         var svc = Make(t);
         Assert.Equal("too_short", (await svc.UseNowAsync(me.Id, "kalosi", 14, null, [], default)).Error);
         // v3: any length from 15 min (no longer only 30/60/90) when it fits before the next booking's lock window.
-        if (IPop.Application.MeetingRooms.RoomBookingRules.Local(DateTime.UtcNow, IPop.Application.MeetingRooms.RoomBookingRules.ResolveZone(null)).Hour < 23)
-            Assert.Null((await svc.UseNowAsync(me.Id, "kalosi", 45, null, [], default)).Error);
+        Assert.Null((await svc.UseNowAsync(me.Id, "kalosi", 45, null, [], default)).Error);
         await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(50), 30, "SJA Hall · Toraja");   // cap ≈ 39–40
         Assert.Null((await svc.UseNowAsync(me.Id, "toraja", 25, null, [], default)).Error);
     }
@@ -359,6 +339,7 @@ public class MeetingRoomAccessTests
     public async Task Use_now_right_after_a_booking_ended_this_minute_starts_at_its_end()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
+        SafeBookingTime.BookFromMidday(t, me.Id);
         var now = DateTime.UtcNow;
         var floored = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerMinute, DateTimeKind.Utc);
         var ended = now.AddMilliseconds(-1);
@@ -377,7 +358,8 @@ public class MeetingRoomAccessTests
     public async Task Use_now_after_an_overrunning_booking_waits_until_the_room_is_empty()
     {
         using var t = new TestDb(); var me = t.AddUser("U1"); var org = t.AddUser("O1");
-        await BookAsync(t, org.Id, DateTime.UtcNow.AddMinutes(-70), 60);
+        SafeBookingTime.BookFromMidday(t, me.Id);
+        await BookAsync(t, org.Id, SafeBookingTime.EndedToday(TimeSpan.FromMinutes(10)).AddMinutes(-60), 60);
         var lk = new FakeRoomAdmin(); lk.Fill("kalosi", 2);
         Assert.Equal("room_booked", (await Make(t, lk).UseNowAsync(me.Id, "kalosi", 30, null, [], default)).Error);
         lk.Fill("kalosi", 0);

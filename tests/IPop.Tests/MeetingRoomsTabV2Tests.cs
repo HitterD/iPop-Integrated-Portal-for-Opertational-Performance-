@@ -143,7 +143,7 @@ public class MeetingRoomsTabV2Tests
         var api = new Api { RoomList = Rooms() };
         api.UseNowAnswers.Enqueue((HttpStatusCode.OK, $$"""{"meetingId":"{{Guid.NewGuid()}}","join":null}"""));
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRoomsTab>(Morning);
         cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
 
         cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
@@ -171,7 +171,7 @@ public class MeetingRoomsTabV2Tests
         var api = new Api { RoomList = Rooms() };
         api.UseNowAnswers.Enqueue((HttpStatusCode.Conflict, """{"code":"room_booked","maxMinutes":25}"""));
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRoomsTab>(Morning);
         cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
@@ -188,7 +188,7 @@ public class MeetingRoomsTabV2Tests
         var api = new Api { RoomList = Rooms() };
         api.UseNowAnswers.Enqueue((HttpStatusCode.Conflict, """{"code":"room_booked","maxMinutes":null}"""));
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRoomsTab>(Morning);
         cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
@@ -518,7 +518,7 @@ public class MeetingRoomsTabV2Tests
         api.UseNowAnswers.Enqueue((HttpStatusCode.OK, $$"""{"meetingId":"{{Guid.NewGuid()}}","join":null}"""));
         api.JoinAnswers.Enqueue((HttpStatusCode.ServiceUnavailable, """{"code":"media_unavailable"}"""));
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRoomsTab>(Morning);
         cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         cut.FindAll(".mrt-room-row")[4].QuerySelector(".mrt-act")!.Click();
         cut.WaitForAssertion(() => Assert.False(cut.Find(".bs-go").HasAttribute("disabled")));
@@ -563,6 +563,13 @@ public class MeetingRoomsTabV2Tests
     // ---------------------------------------------------------------- harness
 
     private static void Slow(ComponentParameterCollectionBuilder<MeetingRoomsTab> p) => p.Add(c => c.PollInterval, TimeSpan.FromHours(1));
+
+    /// Slow + a clock fixed at 09:00 today: the booking sheet offers a length that stays on this day.
+    private static void Morning(ComponentParameterCollectionBuilder<MeetingRoomsTab> p)
+    {
+        Slow(p);
+        p.Add(c => c.Now, DateTime.Today.AddHours(9).ToUniversalTime());
+    }
 
     private static string JsonOrEmpty(string body) => string.IsNullOrWhiteSpace(body) ? "" : body;
 
