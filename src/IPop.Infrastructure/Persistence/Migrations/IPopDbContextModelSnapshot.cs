@@ -2087,6 +2087,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ParentId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("QuotedPostId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("ReplyToId")
                         .HasColumnType("uuid");
 

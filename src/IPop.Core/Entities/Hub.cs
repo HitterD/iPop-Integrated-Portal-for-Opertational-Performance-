@@ -54,6 +54,8 @@ public class HubPost
     public Guid? ParentId { get; set; }
     /// The exact post this reply answers ("Replying to @name" + a short quote); null for top-level replies.
     public Guid? ReplyToId { get; set; }
+    /// The post quoted as a card (same topic). Older quotes are plain "> …" text in Body and have none.
+    public Guid? QuotedPostId { get; set; }
     /// Text; mentions are @[Name](u:GUID) / @[Department](d:GUID) tokens (HubMentions).
     public required string Body { get; set; }
     /// op (the opening post) | reply | system

@@ -7,7 +7,7 @@ namespace IPop.Web.Components.HubUi;
 
 /// What the Hub page and its pieces share: the list, the open topic, which menu/dialog is open, and one way to run an
 /// API call (show the new topic, or a toast with the reason). Created per page; pieces get it as a cascading value.
-public sealed class HubSession(HubApi api, AuthState auth, ToastService toasts, NavigationManager nav, IJSRuntime js, HttpClient http)
+public sealed partial class HubSession(HubApi api, AuthState auth, ToastService toasts, NavigationManager nav, IJSRuntime js, HttpClient http)
 {
     public HubApi Api => api;
     public AuthState Auth => auth;
@@ -23,7 +23,17 @@ public sealed class HubSession(HubApi api, AuthState auth, ToastService toasts, 
     // ── data ──
     public HubListDto? List { get; set; }
     public string? ListError { get; set; }
-    public HubTopicDto? Topic { get; set; }
+    private HubTopicDto? topic;
+    public HubTopicDto? Topic
+    {
+        get => topic;
+        set
+        {
+            topic = value;
+            tree = null;
+            if (value is not null) NewIds.UnionWith(value.Posts.Where(x => x.IsNew).Select(x => x.Id));
+        }
+    }
     public HubGateDto? Gate { get; set; }
     public string? TopicError { get; set; }
     public bool LoadingTopic { get; set; }
@@ -33,9 +43,11 @@ public sealed class HubSession(HubApi api, AuthState auth, ToastService toasts, 
     public string? Menu { get; set; }
     /// invite | share | solve | reopen | files | new
     public string? Dialog { get; set; }
-    public HubPostDto? ReplyTo { get; set; }
+    /// The post being quoted in the composer.
     public HubPostDto? Quote { get; set; }
     public Guid? EditingPost { get; set; }
+    /// The view Edit was pressed in (0 = the topic, 1… = focused levels): the post is also mounted in the others.
+    public int EditingDepth { get; set; }
     public Guid? EditingPoint { get; set; }
     /// "Add to resolution" from a post: the new point editor starts from it.
     public HubPostDto? PointFrom { get; set; }
