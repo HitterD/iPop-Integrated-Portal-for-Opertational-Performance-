@@ -72,6 +72,10 @@ public class PushMeetingPasscodeTests
     [InlineData("see https://ipop.example/calls/j/482193706#p=48", "see Meeting link")]     // cut by the caller, inside the passcode
     [InlineData("see https://ipop.example/calls/j/482193706#p=48…", "see Meeting link…")]
     [InlineData("https://ipop.example/calls?tab=rooms and /notes#p=1", "https://ipop.example/calls?tab=rooms and /notes#p=1")]
+    [InlineData("open /login?returnUrl=%2Fcalls%2Fj%2F1%23p%3D483920 now", "open Meeting link now")]
+    [InlineData("(https://ipop.example/login?returnUrl=%2fcalls%2fj%2f482193706%23p%3d483920).", "(Meeting link).")]
+    [InlineData("/login?returnUrl=%252Fcalls%252Fj%252F1%2523p%253D48", "Meeting link")]                 // encoded twice, cut
+    [InlineData("/login?returnUrl=%2Fcalls%3Ftab%3Drooms and 50%2Fcalls", "/login?returnUrl=%2Fcalls%3Ftab%3Drooms and 50%2Fcalls")]
     [InlineData("Halo semua", "Halo semua")]
     [InlineData(null, "")]
     public void Hide_replaces_the_whole_meeting_link(string? text, string expected) => Assert.Equal(expected, MeetingLinkMask.Hide(text));

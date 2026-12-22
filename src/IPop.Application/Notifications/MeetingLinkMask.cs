@@ -15,7 +15,13 @@ public static partial class MeetingLinkMask
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Link();
 
+    // The same link encoded inside another address (/login?returnUrl=%2Fcalls%2Fj%2F…%23p%3D…, once or more): that whole address.
+    [GeneratedRegex(@"(?<![^\s(\[<""'])[^\s(\[<""']*?%(?:25)*2Fcalls%(?:25)*2Fj%(?:25)*2F\S+?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedLink();
+
     /// Call it before cutting a text to length.
     public static string Hide(string? text) =>
-        string.IsNullOrEmpty(text) ? "" : text.Contains("/calls/j/", StringComparison.OrdinalIgnoreCase) ? Link().Replace(text, Label) : text;
+        string.IsNullOrEmpty(text) ? ""
+        : text.Contains("calls", StringComparison.OrdinalIgnoreCase) ? EncodedLink().Replace(Link().Replace(text, Label), Label) : text;
 }

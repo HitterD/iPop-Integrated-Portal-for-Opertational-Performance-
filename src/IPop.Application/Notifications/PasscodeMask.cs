@@ -12,12 +12,23 @@ public static partial class PasscodeMask
     [GeneratedRegex(@"(?<=^|[.!?]\s)Passcode: [0-9]{3} [0-9]{3}\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex NoticeLine();
 
-    [GeneratedRegex(@"\b(pass(?:code|word))\b\s*(?:is\b|[:=·–-])?\s*[0-9]{3}[\s-]?[0-9]{3}(?![0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // As people type it: "passcode 483920", "*Passcode:* 483 920", "passcode (483920)", "passcode nya 483  920". Between the word
+    // and the digits only marks, blanks and one small word, so "passcode changed by 120 people" is left alone.
+    private const string Word = @"(?<![a-z0-9])[*_~`]{0,3}(pass(?:code|word))(?:nya)?(?![a-z0-9])" + Gap + @"(?:(?:is|nya|adalah)(?![a-z0-9])" + Gap + ")?";
+    private const string Gap = @"(?:[\s:=·–*_~`""'-]|(?<open>[(\[])){0,8}";
+    private const string End = @"[*_~`]{0,3}(?(open)[)\]]?)";
+
+    [GeneratedRegex(Word + @"[0-9]{3}[\s-]{0,3}[0-9]{3}(?![0-9])" + End, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Written();
 
     /// The same, cut short by whoever made the preview: some digits, then the end or an ellipsis.
-    [GeneratedRegex(@"\b(pass(?:code|word))\b\s*(?:is\b|[:=·–-])?\s*[0-9]{1,3}(?:[\s-]?[0-9]{1,2})?(?=…|\.\.\.|\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(Word + @"[0-9]{1,3}(?:[\s-]{0,3}[0-9]{1,2})?(?=…|\.\.\.|\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WrittenCut();
+
+    // The fragment of a meeting link, also when the link is encoded inside another address (?returnUrl=%2Fcalls%2Fj%2F…%23p%3D…).
+    [GeneratedRegex(@"(?<=(?:/|%(?:25)*2F)calls(?:/|%(?:25)*2F)j(?:/|%(?:25)*2F).*?)(?:#|%(?:25)*23).*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex LinkFragment();
 
     public static string Title(string? text) => Written().Replace(MeetingLinkMask.Hide(text), "$1 hidden");
 
@@ -26,7 +37,7 @@ public static partial class PasscodeMask
 
     /// A meeting link without its fragment, where the passcode is; any other address is unchanged.
     public static string? Url(string? url) =>
-        url is not null && url.Contains("/calls/j/", StringComparison.OrdinalIgnoreCase) ? url.Split('#', 2)[0] : url;
+        url is not null && url.Contains("calls", StringComparison.OrdinalIgnoreCase) ? LinkFragment().Replace(url, "") : url;
 
     public static NotificationDeliveryState Hide(NotificationDeliveryState d) => d with
     {
