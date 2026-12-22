@@ -101,7 +101,7 @@
                 }
                 @if (selectedPeople.Count > 0)
                 {
-                    <div class="m-directory-options"><b>@selectedPeople.Count selected</b><button type="button" @onclick="BulkMessage">Message</button><button type="button" @onclick="BulkCreateGroup">Create group</button><button type="button" @onclick="BulkEmail">Email</button><button type="button" @onclick="BulkFavorite">Favorite</button><button type="button" @onclick="BulkExport">Export selected</button><button type="button" @onclick="() => selectedPeople.Clear()">Clear selection</button></div>
+                    <div class="m-directory-options"><b>@selectedPeople.Count selected</b><button type="button" @onclick="BulkMessage">Message</button><button type="button" @onclick="BulkCreateGroup">Create group</button><button type="button" @onclick="BulkEmail">Email</button><button type="button" @onclick="BulkFavorite">Favorite</button><button type="button" @onclick="() => selectedPeople.Clear()">Clear selection</button></div>
                 }
                 @if (notice is not null) { <p class="m-directory-note" role="status">@notice</p> }
             </ChildContent>
@@ -110,7 +110,6 @@
             <div class="m-directory-options">
                 @foreach (var status in new[] { "", "on", "busy", "away", "off" }) { <button type="button" aria-pressed="@(presenceFilter == status ? "true" : "false")" @onclick="() => SetPhonePresence(status)">@(status == "" ? "All statuses" : PresenceFilterLabel(status))</button> }
                 <button type="button" aria-pressed="@(favOnly ? "true" : "false")" @onclick="ToggleFavOnly">Favorites only</button>
-                <button type="button" disabled="@exporting" @onclick="ExportCsv">Export CSV (current desktop filters)</button>
                 <button type="button" @onclick='() => { phoneOptions = false; Nav.NavigateTo("/chat?new=group"); }'>Create group</button>
                 <button type="button" @onclick="CollapseAll">Collapse departments</button>
             </div>
@@ -177,7 +176,10 @@ else
         <button type="button" class="ghost-btn @(favOnly ? "on" : "")" title="Show favorites only" aria-pressed="@(favOnly ? "true" : "false")" @onclick="ToggleFavOnly">
             <i data-lucide="star"></i>Favorites <span class="cnt">@FavoritePeople.Count</span>
         </button>
-        <button type="button" class="ghost-btn" title="Export search/filter results to CSV" disabled="@exporting" @onclick="ExportCsv"><i data-lucide="download"></i>@(exporting ? "Exporting…" : "Export")</button>
+        @if (Auth.IsAdmin)
+        {
+            <button type="button" class="ghost-btn" title="Export search/filter results to CSV" disabled="@exporting" @onclick="ExportCsv"><i data-lucide="download"></i>@(exporting ? "Exporting…" : "Export")</button>
+        }
     </div>
 </div>
 
@@ -285,7 +287,7 @@ else
                         <button type="button" class="dbb-btn" @onclick="BulkCreateGroup"><i data-lucide="users"></i>Create group</button>
                         <button type="button" class="dbb-btn" @onclick="BulkEmail"><i data-lucide="mail"></i>Email</button>
                         <button type="button" class="dbb-btn fav" @onclick="BulkFavorite"><i data-lucide="star"></i>Favorite</button>
-                        <button type="button" class="dbb-btn plain" @onclick="BulkExport"><i data-lucide="download"></i>Export</button>
+                        @if (Auth.IsAdmin) { <button type="button" class="dbb-btn plain" @onclick="BulkExport"><i data-lucide="download"></i>Export</button> }
                         <button type="button" class="dbb-clear" @onclick="() => selectedPeople.Clear()">Clear</button>
                     </div>
                 }
@@ -318,7 +320,7 @@ else
                         <div class="emp-grid">
                             @foreach (var p in DisplayedPeople)
                             {
-                                @if (selection is not null && IsGroupStart(p)) { <div class="dir-unit-heading">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></div> }
+                                @if (selection is not null && searchQ is null && IsGroupStart(p)) { <div class="dir-unit-heading">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></div> }
                                 var isFav = Favorites.IsFavorite(p.Key);
                                 var isChecked = selectedPeople.ContainsKey(p.Key);
                                 <div class="dir-card @(isFav ? "fav" : "") @(isChecked ? "checked" : "")" tabindex="0" @onkeydown="e => OnCardKey(e, p)" @onclick="() => selected = p">
@@ -391,7 +393,7 @@ else
                             {
                                 @foreach (var p in DisplayedPeople)
                                 {
-                                    @if (selection is not null && IsGroupStart(p)) { <tr class="dir-unit-row"><td colspan="6">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></td></tr> }
+                                    @if (selection is not null && searchQ is null && IsGroupStart(p)) { <tr class="dir-unit-row"><td colspan="6">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></td></tr> }
                                     var isFav = Favorites.IsFavorite(p.Key);
                                     var isSel = (selected?.Key ?? people.FirstOrDefault()?.Key) == p.Key;
                                     var isChecked = selectedPeople.ContainsKey(p.Key);
@@ -464,7 +466,7 @@ else
                 </div>
                 <div class="dir-foot">
                     <span>Showing @DisplayedPeople.Count.ToString("N0") of @total.ToString("N0") · @(string.IsNullOrEmpty(presenceFilter) ? "All statuses" : PresenceFilterLabel(presenceFilter))</span>
-                    <span>Sorted by @SortLabel(selectedSort)</span>
+                    <span>Sorted by @(searchQ is not null && selectedSort == "name-asc" ? "best match" : SortLabel(selectedSort))</span>
                 </div>
             </div>
         </div>

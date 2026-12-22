@@ -103,7 +103,8 @@ public static class DirectoryPeople
                 PresenceStatus.ComputeStatus(x.PresenceLastSeenAt, x.PresenceManualStatus, DateTime.UtcNow, x.PresenceIsIdle),
                 null, x.PhotoPath, false, null, x.Id))
             .ToListAsync(ct);
-        reports = reports.Select(r => DirectoryEndpoints.WithLeave(r, onLeave) with { ManagerId = u.Id }).ToList();
+        reports = reports.Where(r => IPop.Application.DirectoryAccounts.IsPerson(r.Name))
+            .Select(r => DirectoryEndpoints.WithLeave(r, onLeave) with { ManagerId = u.Id }).ToList();
         return new Relations(manager, reports);
     }
 

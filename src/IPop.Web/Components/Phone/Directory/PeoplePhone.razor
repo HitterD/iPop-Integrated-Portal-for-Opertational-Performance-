@@ -87,7 +87,7 @@
         if (ordered.Length == People.Count && SameOrder()) return;
         ordered = People.Select(p => (p.Key, p.Name)).ToArray();
         rows.Clear();
-        foreach (var group in People.Select((p, i) => (p.Name, Index: i)).OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).GroupBy(x => Letter(x.Name)))
+        foreach (var group in People.Select((p, i) => (p.Name, Index: i)).OrderBy(x => IPop.Application.PersonName.SortKey(x.Name), StringComparer.CurrentCultureIgnoreCase).GroupBy(x => Letter(x.Name)))
         {
             var first = true;
             foreach (var entry in group)
@@ -174,7 +174,7 @@
         }
     }
 
-    private static string Letter(string name) => name.Trim() is { Length: > 0 } n && char.IsLetter(n[0]) ? char.ToUpperInvariant(n[0]).ToString() : "#";
+    private static string Letter(string name) => IPop.Application.PersonName.SortKey(name) is { Length: > 0 } n && char.IsLetter(n[0]) ? char.ToUpperInvariant(n[0]).ToString() : "#";
     private RenderFragment Highlighted(string text) => builder => {
         var at = string.IsNullOrWhiteSpace(Query) ? -1 : text.IndexOf(Query, StringComparison.OrdinalIgnoreCase);
         if (at < 0) { builder.AddContent(0, text); return; }

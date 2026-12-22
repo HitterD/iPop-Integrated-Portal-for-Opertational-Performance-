@@ -83,7 +83,9 @@ public static class AvatarPhotos
     public static string Initials(string? name)
     {
         var letters = string.Concat((name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Where(w => char.IsLetterOrDigit(w[0])).Select(w => w[0]).Take(2)).ToUpperInvariant();
+            // "'IZZUDDIN" starts with I: a leading apostrophe is not a letter.
+            .Select(IPop.Application.PersonName.SortKey).Where(w => w.Length > 0 && char.IsLetterOrDigit(w[0]))
+            .Select(w => w[0]).Take(2)).ToUpperInvariant();
         return letters.Length > 0 ? letters : "?";
     }
 

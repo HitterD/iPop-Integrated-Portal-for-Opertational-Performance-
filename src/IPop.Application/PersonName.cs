@@ -24,6 +24,9 @@ public static class PersonName
         return string.Join(' ', words.Take(2));
     }
 
+    /// Where a name sorts and which letter it is filed under: a leading apostrophe ("'IZZUDDIN") is not a letter.
+    public static string SortKey(string? name) => (name ?? "").TrimStart('\'', '’', '`', '"', ' ');
+
     private static string TitleWord(string w)
     {
         // Vowel-less initials ("KD", "RM") stay as written.
