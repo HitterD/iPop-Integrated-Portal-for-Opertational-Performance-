@@ -1,5 +1,6 @@
 @inject AuthState Auth
 @inject NavigationManager Nav
+@inject PhoneState Phone
 
 @* Guard runs before the page renders: OnNavigateAsync is awaited by the Router.
    Restore happens once — after that the in-memory token answers. *@
@@ -45,12 +46,38 @@
     /// "?returnUrl=…" for a Calls return target, else "".
     public static string CallsReturnQuery(string? url) => CallsReturn(url) is { } r ? "returnUrl=" + Uri.EscapeDataString(r) : "";
 
+    /// Who is signed in and whether this is a phone, before the first page is built. The shell used to ask while the page was
+    /// already on screen, so a phone built the whole desktop page first, threw it away and built the phone one.
+    /// Phone comes strictly after Me: pages load their phone lists as soon as IsPhone is true and expect Me to be there.
+    /// A slow API does not hold the splash: after 3 s MainLayout asks for both itself, as before.
+    internal static async Task LoadShellFactsAsync(AuthState auth, PhoneState phone, TimeSpan limit)
+    {
+        if (!auth.IsAuthenticated || auth.MustChangePassword) return;
+        try
+        {
+            await Task.WhenAll(auth.LoadMeAsync(), auth.BeatOnceAsync()).WaitAsync(limit);
+            if (auth.Me is not null) await phone.StartAsync();
+        }
+        catch { /* timeout or no answer: MainLayout asks again and shows its own error */ }
+    }
+
+    /// MainLayout starts presence as soon as the shell knows who is signed in. This is for the pages without that layout
+    /// (Notes board window, file editor, sign-in for iDesk); StartPresenceAsync does nothing when it already runs.
+    private async Task StartPresenceLater()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        if (!Auth.MustChangePassword) try { await Auth.StartPresenceAsync(); } catch { /* best effort, as in MainLayout */ }
+    }
+
     private async Task Guard(NavigationContext ctx)
     {
         if (!restored)
         {
             restored = true;
-            await Auth.TryRestoreAsync();
+            // Presence (config, hub connect, first beat) is not awaited here: MainLayout starts it, see StartPresenceLater.
+            await Auth.TryRestoreAsync(startPresence: false);
+            await LoadShellFactsAsync(Auth, Phone, TimeSpan.FromSeconds(3));
+            _ = StartPresenceLater();
         }
 
         // NavigationContext.Path can carry the query string ("login?returnUrl=…"); match on the path alone.

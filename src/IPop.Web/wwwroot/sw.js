@@ -1,4 +1,5 @@
 // iPop service worker — Web Push (Windows toasts) + app-shell caching for the installed app.
+// A response is handed to the page first and stored afterwards (keep()): the page never waits for a cache write.
 // Caching rules (Wave 1): HTML network-first (4 s) -> cached shell -> offline.html; fingerprinted
 // _framework files cache-first; ?v= static files stale-while-revalidate; never /api, /hubs, auth,
 // uploads, media, cross-origin or no-store requests (version-check.js keeps seeing every deploy).
@@ -64,7 +65,7 @@ self.addEventListener("message", e => e.waitUntil((async () => {
 
 // ───────────────────────── App-shell cache ─────────────────────────
 // Bump SW_VERSION on every deploy that changes caching; activate deletes older ipop-shell-/ipop-fw- caches.
-const SW_VERSION = "w2-20261217public";
+const SW_VERSION = "w3-20261222boot";
 const SHELL = "ipop-shell-" + SW_VERSION;
 const FW = "ipop-fw-" + SW_VERSION;
 let NAV_TIMEOUT_MS = 4000;
@@ -104,6 +105,13 @@ async function put(cacheName, key, res) {
   try { const c = await caches.open(cacheName); await c.put(key, res); } catch { /* quota: just skip */ }
 }
 
+/** Stores a copy without holding up the page; the worker stays alive until it is written. */
+function keep(event, cacheName, key, res) {
+  const copy = put(cacheName, key, res.clone());
+  if (event && event.waitUntil) event.waitUntil(copy);
+  return copy;
+}
+
 async function trim(cacheName, limit) {
   try {
     const c = await caches.open(cacheName);
@@ -122,11 +130,11 @@ function withTimeout(promise, ms) {
 const shellKey = () => new URL("index.html", self.registration.scope).href;
 const offlineKey = () => new URL("offline.html", self.registration.scope).href;
 
-async function navigate(req) {
+async function navigate(req, event) {
   // Every route is the same SPA document; fetch it as index.html so one cache entry serves all.
   try {
     const res = await withTimeout(fetch(shellKey(), { cache: "no-cache", credentials: "same-origin" }), NAV_TIMEOUT_MS);
-    if (ok(res)) { await put(SHELL, shellKey(), res.clone()); return res; }
+    if (ok(res)) { keep(event, SHELL, shellKey(), res); return res; }
     if (res) return res;
   } catch { /* offline or slow: fall through to the cached shell */ }
   const c = await caches.open(SHELL);
@@ -135,19 +143,25 @@ async function navigate(req) {
                     { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
-async function cacheFirst(req) {
+let trimming = null;
+async function cacheFirst(req, event) {
   const c = await caches.open(FW);
   const hit = await c.match(req.url);
   if (hit) return hit;
   const res = await fetch(req);
-  if (ok(res)) { await put(FW, req.url, res.clone()); trim(FW, FW_LIMIT); }
+  if (ok(res)) {
+    const stored = keep(event, FW, req.url, res);
+    // One trim for a burst of files, not one per file.
+    trimming ??= stored.then(() => trim(FW, FW_LIMIT)).finally(() => { trimming = null; });
+    if (event && event.waitUntil) event.waitUntil(trimming);
+  }
   return res;
 }
 
-async function networkFirst(req) {
+async function networkFirst(req, event) {
   try {
     const res = await fetch(req);
-    if (ok(res)) await put(SHELL, req.url, res.clone());
+    if (ok(res)) keep(event, SHELL, req.url, res);
     return res;
   } catch (e) {
     const hit = await (await caches.open(SHELL)).match(req.url);
@@ -159,7 +173,10 @@ async function networkFirst(req) {
 async function staleWhileRevalidate(req, event) {
   const c = await caches.open(SHELL);
   const hit = await c.match(req.url);
-  const refresh = fetch(req).then(async res => { if (ok(res)) await put(SHELL, req.url, res.clone()); return res; });
+  // The server marks a file immutable only when its ?v= is the one its own index.html names (HostPipeline), so there is
+  // nothing to refresh. Refreshing all ~230 of them on every open competed with the app's own start.
+  if (hit && /immutable/i.test(hit.headers.get("cache-control") || "")) return hit;
+  const refresh = fetch(req).then(res => { if (ok(res)) keep(event, SHELL, req.url, res); return res; });
   if (hit) {
     const bg = refresh.catch(() => { });
     if (event && event.waitUntil) event.waitUntil(bg);
@@ -171,9 +188,9 @@ async function staleWhileRevalidate(req, event) {
 self.addEventListener("fetch", e => {
   const route = routeFor(e.request);
   if (route === "none") return;
-  if (route === "navigate") e.respondWith(navigate(e.request));
-  else if (route === "cache-first") e.respondWith(cacheFirst(e.request));
-  else if (route === "network-first") e.respondWith(networkFirst(e.request));
+  if (route === "navigate") e.respondWith(navigate(e.request, e));
+  else if (route === "cache-first") e.respondWith(cacheFirst(e.request, e));
+  else if (route === "network-first") e.respondWith(networkFirst(e.request, e));
   else e.respondWith(staleWhileRevalidate(e.request, e));
 });
 
