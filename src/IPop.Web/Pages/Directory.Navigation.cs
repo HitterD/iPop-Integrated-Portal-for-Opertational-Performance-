@@ -20,7 +20,7 @@ public partial class Directory
         if (navigationAccount == Auth.Me?.Nik) return;
         requestGeneration++; favoriteGeneration++; phoneGeneration++; phoneBulkGeneration++;
         phonePeople = []; phoneLoaded = phoneLoading = false; phoneQuery = ""; phoneDepartmentDetail = false;
-        people = []; favoritePeople = []; selected = null; selectedPeople.Clear();
+        people = []; favoritePeople = []; selected = null; selectedPeople.Clear(); phoneExpected = 0;
         navigation.Expanded.Clear(); navigation.SelectedKey = null; navigation.ShowEmpty = false; navigation.Search = "";
         selection = null; favOnly = false; searchQ = null; presenceFilter = ""; selectedSort = "name-asc";
         await CloseTree();

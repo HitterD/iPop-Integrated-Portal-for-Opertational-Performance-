@@ -128,6 +128,51 @@ public class PhoneDirectoryTests
     }
 
     [Fact]
+    public async Task A_failed_icon_pass_does_not_draw_everyone_and_the_watcher_stops_by_key()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.JSInterop.SetupVoid("ipop.icons", _ => true).SetException(new Microsoft.JSInterop.JSException("no icons"));
+        var module = ctx.JSInterop.SetupModule(invocation => invocation.Identifier == "import");
+        module.Mode = JSRuntimeMode.Loose;
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
+        Assert.Equal(48, cut.FindAll(".m-directory-row").Count);
+        var key = Assert.IsType<string>(module.Invocations["sync"].First().Arguments[0]);
+        await ctx.DisposeComponentsAsync();
+        Assert.Equal(key, module.Invocations["stop"].Single().Arguments[0]);
+    }
+
+    private static DirectoryPageDto Page(int total, params string[] names) => new(total, 1, 500,
+        names.Select(n => new DirectoryEmployeeDto(n, n, null, null, null, null, null, null, n + "@example.invalid", null, null, "off", null, null, false)).ToArray());
+
+    [Fact]
+    public async Task A_page_that_fails_is_asked_again_before_the_list_is_given_up()
+    {
+        var calls = new List<int>();
+        var all = await DirectoryMemberFetch.LoadAllAsync(page =>
+        {
+            calls.Add(page);
+            if (calls.Count == 2) return Task.FromResult<DirectoryPageDto?>(null);
+            if (calls.Count == 3) throw new HttpRequestException("dropped");
+            return Task.FromResult<DirectoryPageDto?>(Page(2, "P" + page));
+        }, () => true, TimeSpan.Zero);
+        Assert.Equal([1, 2, 2, 2], calls);
+        Assert.True(all!.Value.Complete);
+        Assert.Equal(2, all.Value.Items.Count);
+    }
+
+    [Fact]
+    public async Task A_page_that_keeps_failing_keeps_what_arrived_and_says_it_is_incomplete()
+    {
+        var calls = 0;
+        var all = await DirectoryMemberFetch.LoadAllAsync(
+            page => { calls++; return Task.FromResult(page == 1 ? Page(3, "P1") : null); }, () => true, TimeSpan.Zero);
+        Assert.Equal(4, calls); // page 1, then three tries of page 2
+        Assert.False(all!.Value.Complete);
+        Assert.Equal("P1", Assert.Single(all.Value.Items).Name);
+        Assert.Null(await DirectoryMemberFetch.LoadAllAsync(_ => Task.FromResult<DirectoryPageDto?>(null), () => false, TimeSpan.Zero));
+    }
+
+    [Fact]
     public void Departments_keep_site_occurrences_and_expand_separately_from_selection()
     {
         using var ctx = new BunitContext();

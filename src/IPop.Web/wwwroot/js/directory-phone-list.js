@@ -1,12 +1,12 @@
 // Phone people list (Components/Phone/Directory/PeoplePhone.razor): tells .NET which chunks of rows are near the screen.
-const lists = new WeakMap();
+const lists = new Map(); // by the component's key, so stop() works after the element has left the page
 const margin = '2500px 0px'; // about two and a half screens ahead, so a fling does not outrun the drawing
 // Safari before scroll anchoring: a chunk above the screen that turns out taller or shorter would move the reader.
 const anchors = () => window.CSS?.supports?.('overflow-anchor', 'auto');
 
-export function sync(root, dotnet, order) {
+export function sync(key, root, dotnet, order) {
     if (!root?.isConnected) return;
-    let list = lists.get(root);
+    let list = lists.get(key);
     if (!list) {
         const scroller = root.closest('.ph-scroll');
         list = { scroller, order: null, seen: new WeakSet(), pending: new Map() };
@@ -21,7 +21,7 @@ export function sync(root, dotnet, order) {
             });
             dotnet.invokeMethodAsync('OnChunks', changes).catch(() => { });
         }, { root: scroller, rootMargin: margin });
-        lists.set(root, list);
+        lists.set(key, list);
     }
     if (list.order !== order) {
         // Different people: observe again so every chunk reports where it is now.
@@ -36,7 +36,6 @@ export function sync(root, dotnet, order) {
         list.seen.add(chunk);
     }
     keepPlace(root, list);
-    window.ipop?.icons(root);
 }
 
 function keepPlace(root, list) {
@@ -51,7 +50,7 @@ function keepPlace(root, list) {
     }
 }
 
-export function stop(root) {
-    lists.get(root)?.io.disconnect();
-    lists.delete(root);
+export function stop(key) {
+    lists.get(key)?.io.disconnect();
+    lists.delete(key);
 }

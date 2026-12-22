@@ -72,6 +72,8 @@
     private bool showAll, firstDraw = true, disposed;
     private string? pendingJump;
     private ElementReference root;
+    // The watcher is stopped by this key: on the way out the root element is already gone from the page.
+    private readonly string watchKey = Guid.NewGuid().ToString("N");
     private IJSObjectReference? module;
     private DotNetObjectReference<PeoplePhone>? self;
 
@@ -151,15 +153,20 @@
         if (disposed) return;
         try
         {
-            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-phone-list.js?v=20261222-window");
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-phone-list.js?v=20261222-watch");
+            // Left the page while the module was loading: DisposeAsync has already run and saw no module.
+            if (disposed) { await module.DisposeAsync(); return; }
             self ??= DotNetObjectReference.Create(this);
-            await module.InvokeVoidAsync("sync", root, self, order);
+            await module.InvokeVoidAsync("sync", watchKey, root, self, order);
         }
         catch
         {
             // No watcher (offline module, tests): draw everyone rather than leave empty blocks.
             if (!showAll && !disposed) { showAll = true; StateHasChanged(); }
         }
+        // Apart from the watcher: rows without icons are no reason to draw everyone.
+        try { await JS.InvokeVoidAsync("ipop.icons", root); }
+        catch { /* the rows work without them */ }
         if (pendingJump is { } letter)
         {
             pendingJump = null;
@@ -179,7 +186,7 @@
         disposed = true;
         if (module is not null)
         {
-            try { await module.InvokeVoidAsync("stop", root); await module.DisposeAsync(); }
+            try { await module.InvokeVoidAsync("stop", watchKey); await module.DisposeAsync(); }
             catch { /* the page is going away */ }
         }
         self?.Dispose();
