@@ -1,12 +1,17 @@
-@* The action bar under a post: Reply · React (👍 ✅ 👀 ❓ + Noted) · Quote · Share · More (Pin as answer, Add to
-   resolution, Share to Chat, Copy link, Edit, Delete). *@
+@* The action bar under a post: Replies (count of everything under it) · React (👍 ✅ 👀 ❓ + Noted) · Quote · Share ·
+   More (Pin as answer, Add to resolution, Share to Chat, Copy link, Edit, Delete). A solved topic keeps only
+   opening the replies and sharing. *@
 @{
     var p = Post;
     var mine = p.Author?.Id == S.Me;
     var id = p.Id;
+    var replies = S.Tree.Count(id);
+    var label = Op || S.Focus == id ? "Reply" : "Open replies";
 }
 <div class="hb-acts">
-    <button type="button" class="hb-act" data-tip="Reply" aria-label="Reply" @onclick="Reply"><i data-lucide="message-circle"></i>@(Replies > 0 ? Replies.ToString() : "")</button>
+    <button type="button" class="hb-act hb2-replies" data-tip="@label" aria-label="@label" @onclick="Reply"><i data-lucide="message-circle"></i>@(replies > 0 ? replies.ToString() : "")</button>
+    @if (!S.Solved)
+    {
     <span class="hb-rel">
         <button type="button" class="hb-act @(S.Menu == $"react:{id}" ? "on" : "")" data-tip="React" aria-label="React" aria-expanded="@(S.Menu == $"react:{id}" ? "true" : "false")"
                 @onclick='() => S.Toggle($"react:{id}")' @onclick:stopPropagation="true"><i data-lucide="smile-plus"></i></button>
@@ -22,6 +27,7 @@
         }
     </span>
     <button type="button" class="hb-act" data-tip="Quote in a reply" aria-label="Quote in a reply" @onclick="Quote"><i data-lucide="quote"></i></button>
+    }
     <span class="hb-rel">
         <button type="button" class="hb-act @(S.Menu == $"share:{id}" ? "on" : "")" data-tip="Share" aria-label="Share" @onclick='() => S.Toggle($"share:{id}")' @onclick:stopPropagation="true"><i data-lucide="send"></i></button>
         @if (S.Menu == $"share:{id}")
@@ -32,6 +38,8 @@
             </div>
         }
     </span>
+    @if (!S.Solved)
+    {
     <span class="hb-rel hb-push">
         <button type="button" class="hb-act @(S.Menu?.EndsWith($":{id}") == true && S.Menu.StartsWith("more") ? "on" : "")" data-tip="More" aria-label="More"
                 @onclick='() => S.Toggle($"more:{id}")' @onclick:stopPropagation="true"><i data-lucide="ellipsis"></i></button>
@@ -63,22 +71,33 @@
             </div>
         }
     </span>
+    }
 </div>
 
 @code {
     [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
     [Parameter] public bool Op { get; set; }
-    [Parameter] public int Replies { get; set; }
 
-    private void Reply() { S.Menu = null; S.Quote = null; S.ReplyTo = Op ? null : Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
+    /// The opening post scrolls to the replies; a reply opens its own view (on it, the icon goes to the composer).
+    private void Reply()
+    {
+        S.Menu = null;
+        if (Op && S.Tree.Count(null) > 0) { S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.toReplies").AsTask(); }
+        else if (Op || S.Focus == Post.Id) { S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
+        else S.OpenFocus(Post.Id);
+    }
 
-    private void Quote() { S.Menu = null; S.ReplyTo = null; S.Quote = Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
+    private void Quote() { S.Menu = null; S.Quote = Post; S.Notify(); _ = S.JS.InvokeVoidAsync("ipopHub.focus", "hb-compose", true).AsTask(); }
 
-    private void Edit() { S.Menu = null; S.EditingPost = Post.Id; S.Notify(); }
+    [CascadingParameter(Name = "HubDepth")] public int Depth { get; set; }
+
+    private void Edit() { S.Menu = null; S.EditingPost = Post.Id; S.EditingDepth = Depth; S.Notify(); }
 
     private void AddToResolution()
     {
-        S.Menu = null; S.EditingPoint = null; S.PointFrom = Post; S.NewPointDraft = Guid.NewGuid(); S.Notify();
+        S.Menu = null; S.EditingPoint = null; S.PointFrom = Post; S.NewPointDraft = Guid.NewGuid();
+        S.LeaveFocus();      // the resolution lives in the topic view
+        S.Notify();
         _ = S.JS.InvokeVoidAsync("ipopHub.toTop").AsTask();
     }
 
@@ -101,7 +120,7 @@
         S.Menu = null;
         var ok = await S.RunAsync(() => S.Api.PinAsync(S.Topic!.Id, Post.Pinned ? null : Post.Id),
             Post.Pinned ? "Answer unpinned." : "Pinned as the answer. Add it to the resolution if it settles something.");
-        if (ok) S.FlashPost = Post.Id;
+        if (ok) S.Reveal(Post.Id);
     }
 
     private async Task DeleteAsync()

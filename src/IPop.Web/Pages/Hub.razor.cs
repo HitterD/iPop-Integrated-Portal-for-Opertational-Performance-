@@ -12,6 +12,8 @@ namespace IPop.Web.Pages;
 public partial class Hub
 {
     [Parameter] public Guid? Id { get; set; }
+    /// ?p={post}: the post a copied link or a notification points at. Only the scroll target — access is by topic.
+    [SupplyParameterFromQuery(Name = "p")] public string? PostParam { get; set; }
     [CascadingParameter] public IPop.Web.Layout.MainLayout? Layout { get; set; }
 
     [Inject] private AuthState Auth { get; set; } = default!;
@@ -28,8 +30,10 @@ public partial class Hub
     private ElementReference root;
     private readonly List<IDisposable> subs = [];
     private DotNetObjectReference<Hub>? self;
-    private Guid? loadedId;
-    private bool attentive, mounted, disposed;
+    private Guid? loadedId, linked;
+    private bool attentive, mounted, disposed, linkRetried;
+    /// The focused view hides the phone's bars and owns one Back entry.
+    private bool focusChrome;
 
     protected override async Task OnInitializedAsync()
     {
@@ -48,14 +52,22 @@ public partial class Hub
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Id is null) { session.Topic = null; session.Gate = null; session.TopicError = null; loadedId = null; return; }
+        // Before the "same topic" return: the same topic can be opened again at another post.
+        if (Guid.TryParse(PostParam, out var post)) { linked = post; linkRetried = false; }
+        else if (loadedId != Id) linked = null;
+        if (Id is null) { await LeaveFocusChromeAsync(); session.ResetThread(); session.Topic = null; session.Gate = null; session.TopicError = null; loadedId = null; return; }
         if (loadedId == Id) return;
         loadedId = Id;
-        session.ReplyTo = null; session.Quote = null; session.Menu = null; session.EditingPost = null; session.EditingPoint = null;
+        await LeaveFocusChromeAsync();
+        session.ResetThread();
+        session.Quote = null; session.Menu = null; session.EditingPost = null; session.EditingPoint = null;
         session.PointFrom = null; session.Viewer = null; session.OthersEditing.Clear(); session.Gate = null;
         if (session.Dialog is not "new") session.Dialog = null;
         if (session.Topic?.Id != Id) session.Topic = null;
-        await LoadTopicAsync(Id.Value, peek: !attentive);
+        var peek = !attentive;
+        await LoadTopicAsync(Id.Value, peek);
+        // Opened straight from a link: the page learned it is being looked at while the topic was still loading.
+        if (peek && attentive && Id is { } id && session.Topic?.Id == id) await MarkReadAsync(id);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -71,6 +83,8 @@ public partial class Hub
                 if (attentive && session.Topic is { } t && session.Topic.Posts.Any(p => p.IsNew)) await MarkReadAsync(t.Id);
             }
             else await JS.InvokeVoidAsync("ipopHub.token", Auth.AccessToken);
+            if (linked is { } l && session.Topic?.Id == Id) await ShowLinkedAsync(l);
+            await SyncFocusChromeAsync();
             if (session.FlashPost is { } f) { session.FlashPost = null; await JS.InvokeVoidAsync("ipopHub.after", f.ToString()); }
         }
         catch (JSDisconnectedException) { }
@@ -136,7 +150,7 @@ public partial class Hub
         // In the background (hidden tab or another window focused) it is only peeked: it stays unread for me.
         await LoadTopicAsync(id, peek: true);
         if (attentive && session.Topic is { } t && t.Posts.Any(p => !known.Contains(p.Id))) await MarkReadAsync(id);
-        session.FlashPost = session.Topic?.Posts.LastOrDefault(p => !known.Contains(p.Id) && p.Author?.Id != session.Me && p.Kind == "reply")?.Id;
+        // No jump: someone may be reading higher up. The "N new replies" button takes them there.
         session.Notify();
     }
 
@@ -163,10 +177,70 @@ public partial class Hub
         else if (session.Dialog is not null) session.Dialog = null;
         else if (session.Menu is not null) session.Menu = null;
         else if (session.EditingPoint is not null || session.NewPointDraft is not null) { session.EditingPoint = null; session.NewPointDraft = null; session.PointFrom = null; }
-        else if (session.ReplyTo is not null || session.Quote is not null) { session.ReplyTo = null; session.Quote = null; }
+        else if (session.EditingPost is not null) session.EditingPost = null;
+        else if (session.Quote is not null) session.Quote = null;
+        else if (session.Focus is not null) session.BackFocus();
         else return Task.CompletedTask;
         session.Notify();
         return Task.CompletedTask;
+    }
+
+    // ── The linked post (?p=) ──
+
+    private async Task ShowLinkedAsync(Guid post)
+    {
+        linked = null;
+        if (!session.ShowLinked(post))
+        {
+            // A notification can arrive before the live reload that brings its post: read the topic once more.
+            if (!linkRetried) { linkRetried = true; linked = post; await LoadTopicAsync(Id!.Value, peek: true); return; }
+            Toasts.Show("That reply isn't there any more.", ToastKind.Info);
+        }
+        // Drop ?p= so the same notification works again.
+        if (PostParam is not null) Nav.NavigateTo($"/hub/{Id}", replace: true);
+    }
+
+    // ── The focused view on a phone: full screen, and Back steps out of it ──
+
+    private async Task SyncFocusChromeAsync()
+    {
+        var focused = session.Focus is not null;
+        if (focused == focusChrome) return;
+        focusChrome = focused;
+        if (focused) await PushFocusBackAsync();
+        else
+        {
+            await JS.InvokeVoidAsync("ipop.mobile.popDetail");
+            await JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false);
+        }
+    }
+
+    private async Task PushFocusBackAsync()
+    {
+        if (await JS.InvokeAsync<bool>("ipop.mobile.pushDetail", self, nameof(OnFocusBack)))
+            await JS.InvokeVoidAsync("ipop.mobile.hideTabbar", true);
+    }
+
+    [JSInvokable]
+    public async Task OnFocusBack()
+    {
+        session.BackFocus();
+        // The browser used up our entry: take a new one while a level is still open.
+        if (session.Focus is not null) await PushFocusBackAsync();
+        else { focusChrome = false; await JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false); }
+    }
+
+    /// Navigating elsewhere: forget the Back entry (stepping back now would undo the navigation).
+    private async Task LeaveFocusChromeAsync()
+    {
+        if (!focusChrome) return;
+        focusChrome = false;
+        try
+        {
+            await JS.InvokeVoidAsync("ipop.mobile.clearDetail");
+            await JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false);
+        }
+        catch (JSDisconnectedException) { } catch (JSException) { } catch (InvalidOperationException) { }
     }
 
     private async Task OnPostedAsync(HubTopicDto t)
@@ -181,6 +255,7 @@ public partial class Hub
     {
         disposed = true;
         foreach (var s in subs) s.Dispose();
+        await LeaveFocusChromeAsync();
         try { await JS.InvokeVoidAsync("ipopHub.unmount"); } catch (JSDisconnectedException) { } catch (JSException) { } catch (InvalidOperationException) { }
         self?.Dispose();
     }

@@ -33,6 +33,6 @@
         saving = true;
         var ok = await S.RunAsync(() => S.Api.EditPostAsync(S.Topic!.Id, Post.Id, HubMentions.ToWire(text, picked)), "Saved. Everyone sees it marked as edited.");
         saving = false;
-        if (ok) { S.EditingPost = null; S.FlashPost = Post.Id; S.Notify(); }
+        if (ok) { S.EditingPost = null; S.Reveal(Post.Id); }
     }
 }

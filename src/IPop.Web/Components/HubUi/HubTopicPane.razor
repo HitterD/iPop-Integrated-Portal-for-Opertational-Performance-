@@ -1,11 +1,14 @@
-@* The open topic: header (title, Invite, Mark as solved / Reopen, Share, More), pills, the compact Resolution bar,
-   access requests, then the scrolling thread with the Resolution on top, and the composer stuck to the bottom. *@
+@* The open topic: header (title, Invite, Mark as solved / Reopen, Share, More), one quiet line about it, the compact
+   Resolution bar, access requests, then the scrolling thread with the Resolution on top. The focused view of a reply
+   lies over all of that; the composer stays at the bottom for both. *@
 @{
     var t = S.Topic!;
     var due = HubText.Due(t.Status, t.DueDate, t.SolvedAt);
     var notYet = t.Seen.NotYet.Count == 0 ? "Everyone has seen it" : $"Not yet: {string.Join(", ", t.Seen.NotYet.Select(HubText.First))}";
     var seenPeople = t.People.Where(p => t.Seen.SeenIds?.Contains(p.Id) == true).ToList();
 }
+<div class="hb2-stage">
+<div class="hb2-view @(S.Focus is null ? "on" : "")">
 <div class="hb-ph">
     <div class="hb-ph-r1">
         <button type="button" class="hb-iconbtn hb-back" aria-label="All topics" @onclick='() => S.Nav.NavigateTo("/hub")'><i data-lucide="arrow-left"></i></button>
@@ -48,11 +51,11 @@
             }
         </span>
     </div>
-    <div class="hb-meta">
+    <div class="hb2-meta">
         <span class="hb-pill @t.Status"><span class="d"></span>@HubText.StatusLabel(t.Status)</span>
-        <span class="hb-pill kindp"><i data-lucide="@HubText.KindIcon(t.Kind)"></i>@HubKinds.Label(t.Kind)</span>
-        <span class="hb-pill @due.Css"><i data-lucide="@due.Icon"></i>@due.Text</span>
-        <span class="hb-pill vis" data-tip="Only people in this topic can see it" tabindex="0"><i data-lucide="lock"></i>Private · @t.People.Count</span>
+        <span><i data-lucide="@HubText.KindIcon(t.Kind)"></i>@HubKinds.Label(t.Kind)</span>
+        <span class="@(due.Css == "late" ? "late" : "")"><i data-lucide="@due.Icon"></i>@due.Text</span>
+        <span data-tip="Only people in this topic can see it" tabindex="0"><i data-lucide="lock"></i>Private · @t.People.Count</span>
         <button type="button" class="hb-seen" data-tip="@notYet">@if (seenPeople.Count > 0) {<HubStack People="seenPeople" Size="18" Max="4" />}Seen by @t.Seen.Seen of @t.Seen.Total</button>
     </div>
 </div>
@@ -83,6 +86,16 @@
         <HubThread />
         <div class="hb-endline">@(S.Solved ? "Solved. You can still read everything here." : "You’re up to date")</div>
     </div>
+</div>
+@if (S.NewReplies().Count is var fresh && fresh > 0)
+{
+    <div class="hb2-newwrap"><button type="button" class="hb2-new" @onclick="S.JumpToNew"><i data-lucide="arrow-down" class="s14"></i>@HubText.Plural(fresh, "new reply", "new replies")</button></div>
+}
+</div>
+@for (var i = 0; i < S.FocusStack.Count; i++)
+{
+    <HubFocus Id="S.FocusStack[i]" Active="@(i == S.FocusStack.Count - 1)" Depth="i + 1" @key="(S.FocusStack[i], i)" />
+}
 </div>
 @if (S.Solved)
 {

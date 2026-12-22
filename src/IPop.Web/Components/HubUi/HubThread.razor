@@ -1,13 +1,24 @@
-@* The thread under the resolution: the opening post, then replies (one level, with a thread line to their answers)
-   and quiet timeline lines (added, let in, pinned, solved, reopened with its reason). *@
+@* The thread under the resolution: the opening post, "N replies · Oldest first", then each reply with what hangs
+   under it (HubGroup) and the quiet timeline lines (added, let in, pinned, solved, reopened with its reason). *@
 @{
     var t = S.Topic!;
+    var tree = S.Tree;
     var op = t.Posts.FirstOrDefault(p => p.Kind == "op") ?? Fallback(t);
-    var kids = t.Posts.Where(p => p.ParentId is not null && p.Kind == "reply").GroupBy(p => p.ParentId!.Value).ToDictionary(g => g.Key, g => g.ToList());
-    var tops = t.Posts.Where(p => p.ParentId is null && p.Kind is "reply" or "system").ToList();
+    var count = tree.Count(null);
+    // The current pin is told by the label on the pinned answer, not by a second line.
+    var pinLine = t.PinnedPostId is null ? null : t.Posts.LastOrDefault(p => p.Event == "pinned");
+    var rows = tree.Children(null).Concat(t.Posts.Where(p => p.Kind == "system" && p.Id != pinLine?.Id)).OrderBy(p => p.CreatedAt);
 }
-<div class="hb-thr"><HubPostView Post="op" Op="true" Replies="@tops.Count(p => p.Kind == "reply" && !p.Deleted)" /></div>
-@foreach (var p in tops)
+<div class="hb-thr"><HubPostView Post="op" Op="true" /></div>
+@if (count > 0)
+{
+    <div class="hb2-bar"><b>@HubText.Plural(count, "reply", "replies")</b><span>Oldest first</span></div>
+}
+else
+{
+    <div class="hb2-none"><i data-lucide="messages-square"></i><b>No replies yet</b><span>Replies to this topic show up here.</span></div>
+}
+@foreach (var p in rows)
 {
     if (p.Kind == "system")
     {
@@ -15,15 +26,7 @@
             <span>@SysText(p)@if (p.EventNote is { Length: > 0 } why) {<text>: </text><q>@why</q>} <span class="hb-t" title="@HubText.Full(p.CreatedAt)">@(" · " + HubText.Relative(p.CreatedAt, DateTime.UtcNow))</span></span></div>
         continue;
     }
-    var under = kids.TryGetValue(p.Id, out var k) ? k.Where(x => !x.Deleted).ToList() : [];
-    if (p.Deleted && under.Count == 0) continue;
-    <div class="hb-thr sep" @key="p.Id">
-        <HubPostView Post="p" HasKids="@(under.Count > 0)" Replies="under.Count" />
-        @for (var i = 0; i < under.Count; i++)
-        {
-            <HubPostView Post="under[i]" Kid="true" Last="@(i == under.Count - 1)" @key="under[i].Id" />
-        }
-    </div>
+    <HubGroup Head="p" @key="p.Id" />
 }
 
 @code {

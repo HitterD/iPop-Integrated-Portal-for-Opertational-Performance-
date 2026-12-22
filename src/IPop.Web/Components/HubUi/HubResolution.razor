@@ -9,13 +9,12 @@
 {
     <section class="hb-res empty" id="hb-res">
         <div class="hb-res-h"><span class="hb-ttl"><i data-lucide="list-checks"></i>Resolution</span><span class="hb-cnt">No points yet</span></div>
-        <div class="hb-res-empty">Write down the decision, who does what by when, or a note. Anyone in the topic can add and edit points, and the topic can be marked solved once there is at least one.</div>
         @if (S.CanWrite) { <div class="hb-res-f"><button type="button" class="hb-addpt" @onclick="Add"><i data-lucide="plus" class="s14"></i>Add point</button></div> }
     </section>
 }
 else
 {
-    <section class="hb-res @(collapsed ? "collapsed" : "")" id="hb-res">
+    <section class="hb-res hb2-res @(collapsed ? "collapsed" : "")" id="hb-res">
         <div class="hb-res-h">
             <span class="hb-ttl"><i data-lucide="list-checks"></i>Resolution</span><span class="hb-cnt">@HubText.Plural(res.Points.Count, "point", "points")</span>
             <span class="hb-sp"></span>

@@ -50,7 +50,7 @@
     </div>
     @if (post is not null)
     {
-        var kids = S.Topic?.Posts.Where(p => p.ParentId == post.Id && !p.Deleted).ToList() ?? [];
+        var kids = S.Tree.Under(post.Id).Where(p => !p.Deleted).ToList();
         <aside class="hb-vside">
             <div class="hb-vhead"><PersonAvatar Name="@(post.Author?.Name)" UserId="@(post.Author?.Id)" Size="36" Decorative="true" />
                 <div><b>@(post.Author?.Name)</b><div class="hb-sub">@post.Author?.Department · @HubText.Relative(post.CreatedAt, DateTime.UtcNow)</div></div></div>

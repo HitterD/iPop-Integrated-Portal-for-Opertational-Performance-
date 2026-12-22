@@ -1,10 +1,12 @@
-@* The composer stuck to the bottom of the topic: "Replying to @name" or a quote, text with @mentions, files (pick,
-   drag anywhere on the topic, or paste), "Ask someone", and Post. Mentioning someone outside the topic asks whether
-   to invite them first; a mention alone never gives access. *@
+@* The one composer at the bottom: it answers the post of the focused view, else the topic. A quote card, text with
+   @mentions, files (pick, drag anywhere on the topic, or paste), "Ask someone", and Post. Mentioning someone outside
+   the topic asks whether to invite them first; a mention alone never gives access. *@
 @implements IAsyncDisposable
 @{
+    SwitchTarget();
     var t = S.Topic!;
     var ask = askTo is { } a ? S.Person(a) : null;
+    var to = S.Focus is { } f ? S.Tree.Find(f) : null;
 }
 <div class="hb-comp">
     @if (invite.Count > 0)
@@ -20,18 +22,15 @@
     <div class="hb-in">
         <PersonAvatar Name="@(S.Auth.Me?.Name)" UserId="@(S.Auth.Me?.UserId)" Size="36" Decorative="true" />
         <div class="hb-min hb-relb">
-            @if (S.ReplyTo is { } rt)
+            @if (to is { Deleted: true })
             {
-                <div class="hb-rto"><i data-lucide="corner-down-right" class="s14"></i>Replying to <a @onclick="() => { S.FlashPost = rt.Id; S.Notify(); }">@("@" + (rt.Author?.Name ?? "them"))</a>
-                    <button type="button" class="hb-iconbtn x" aria-label="Stop replying" @onclick="() => { S.ReplyTo = null; S.Notify(); }"><i data-lucide="x" class="s14"></i></button></div>
+                <div class="hb-rto" role="status">That reply was deleted. Go back to reply to the topic.</div>
             }
-            else if (S.Quote is { } qp)
+            @if (S.Quote is { } qp)
             {
-                <div class="hb-rto"><i data-lucide="quote" class="s14"></i>Quoting <a>@("@" + (qp.Author?.Name ?? "them"))</a>
-                    <button type="button" class="hb-iconbtn x" aria-label="Remove the quote" @onclick="() => { S.Quote = null; S.Notify(); }"><i data-lucide="x" class="s14"></i></button></div>
-                <div class="hb-qt">@HubText.Clip(HubMentions.Plain(qp.Body), 160)</div>
+                <HubQuoteCard Id="qp.Id" OnRemove="() => { S.Quote = null; S.Notify(); }" />
             }
-            <textarea id="hb-compose" class="hb-box" rows="1" data-hb-mention placeholder="@(S.ReplyTo is not null ? "Write your reply…" : "Reply to everyone in this topic…")"
+            <textarea id="hb-compose" class="hb-box" rows="1" data-hb-mention placeholder="@(to?.Author is { } by ? $"Reply to {by.Name}…" : "Reply to everyone in this topic…")"
                       aria-label="Your reply" @bind="text" @bind:event="oninput" @bind:after="OnInputAsync" @onkeydown="OnKeyAsync" @onclick="DetectAsync"></textarea>
             @if (mention is not null)
             {
@@ -58,7 +57,6 @@
                     }
                 </span>
                 <span class="hb-sp"></span>
-                <span class="hb-kb">Ctrl+Enter</span>
                 <button type="button" class="hb-btn pri @(sending ? "busy" : "")" disabled="@(!CanPost)" @onclick="() => PostAsync(false)">@(uploads.Busy ? "Uploading…" : "Post")</button>
             </div>
         </div>
