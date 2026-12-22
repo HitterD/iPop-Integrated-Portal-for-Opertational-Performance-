@@ -1,4 +1,5 @@
 using IPop.Application.Chat;
+using Microsoft.AspNetCore.SignalR.Client;
 
 namespace IPop.Web.Services;
 
@@ -40,6 +41,102 @@ public partial class ChatState
     private int _roomsGen;
     /// Separate from _roomsGen: a search and a full-list load no longer write the same lists.
     private int _searchGen;
+
+    // ---- History pages ----
+
+    /// Page 1 requests are numbered: an open and a reload can be in flight together, and the older one's answer
+    /// (or failure) must not land on top of the newer one's.
+    private long _page1Requested, _page1Applied;
+
+    /// The list page 1 was last merged into. A list painted from the room cache is another instance: its rows have
+    /// not been read from the server in this visit, so page 1 replaces them.
+    private List<MessageDto>? _serverList;
+
+    /// A room opened before the hub was up (e.g. /chat/{room} straight from a push notification) has history older
+    /// than the hub subscription: subscribe, then read page 1 again, or a message sent in between never shows.
+    private async Task CatchUpOpenRoomAsync()
+    {
+        if (ActiveRoomId is not { } roomId) return;
+        await _hub!.InvokeAsync("JoinRoom", roomId);
+        await LoadMessagesAsync(1);
+    }
+
+    public Task LoadMessagesAsync(int page, CancellationToken ct = default)
+        => ActiveRoomId is { } roomId ? LoadMessagesCoreAsync(roomId, page, _roomGen, ct) : Task.CompletedTask;
+
+    private async Task LoadMessagesCoreAsync(Guid roomId, int page, int gen, CancellationToken ct)
+    {
+        var request = page == 1 ? ++_page1Requested : 0;
+        var heldAtRequest = page == 1 ? ActiveMessages.Select(m => m.Id).ToHashSet() : [];
+        GetResult<PagedResult<MessageDto>> res;
+        try { res = await _auth.GetResultAsync<PagedResult<MessageDto>>(MessagesUrl(roomId, page), ct); }
+        catch (OperationCanceledException) { return; }
+        if (ct.IsCancellationRequested || !IsCurrent(roomId, gen)) return;
+        if (res.IsGone) { HandleRoomGone(roomId, definitive: false); return; }
+        if (page == 1 && request < _page1Applied) return;
+        if (res is not { IsOk: true, Value: { Items: not null } result })
+        {
+            // History already on screen stays; MessagePage/HasOlder are untouched.
+            // Live messages now pile up after whatever this reload should have filled: older rows stop being trusted.
+            if (page == 1) _serverList = null;
+            SetPartFailed(details: false, failed: true);
+            IsLoadingMessages = false;
+            StateChanged?.Invoke();
+            return;
+        }
+        if (page == 1)
+        {
+            _page1Applied = request;
+            MergeLatestPage(roomId, result, heldAtRequest);
+        }
+        else
+        {
+            // Offset pages shift as messages arrive; never let a re-served row duplicate an @key.
+            var known = ActiveMessages.Select(m => m.Id).ToHashSet();
+            ActiveMessages.InsertRange(0, result.Items.Where(m => known.Add(m.Id)));
+            MessagePage = page;
+            HasOlderMessages = page * result.PageSize < result.TotalCount;
+        }
+        IsLoadingMessages = false;
+        SetPartFailed(details: false, failed: false);
+        StateChanged?.Invoke();
+        // Group bubbles show reader avatars; the page payload only carries counts.
+        // (OpenRoomAsync fetches the room alongside page 1 and refreshes once both land.)
+        if (ActiveRoom is { Type: "group" } && _openingRoomId != roomId) _ = RefreshGroupReadCountsAsync(roomId, immediate: true);
+    }
+
+    /// The server decides the rows inside page 1's range (edits, deletions). Kept besides them: rows that arrived
+    /// while the request was on its way, and older rows already loaded (scrolled up, ?jump=) as long as they still
+    /// join up with the page. Unconfirmed sends come back from the outbox, never silently dropped.
+    private void MergeLatestPage(Guid roomId, PagedResult<MessageDto> page, HashSet<Guid> heldAtRequest)
+    {
+        var items = page.Items.ToList();
+        var ids = items.Select(m => m.Id).ToHashSet();
+        var current = ActiveMessages.Where(m => !_outbox.ContainsKey(m.Id)).ToList();
+        for (var i = 0; i < items.Count; i++)
+            if (current.FirstOrDefault(m => m.Id == items[i].Id) is { } mine && IsAhead(mine, items[i])) items[i] = mine;
+
+        var first = items.MinBy(m => m.CreatedAt);
+        var oldest = first?.CreatedAt ?? DateTime.MinValue;
+        var arrived = current.Where(m => !heldAtRequest.Contains(m.Id) && !ids.Contains(m.Id) && m.CreatedAt > oldest).ToList();
+        // Older rows join up only if the page reaches back to a row already held. Sharing a newer one (a live message past
+        // a gap) is not enough: they would leave a hole "load older" cannot fill. And with nothing beyond this page on
+        // the server (history cleared), there is nothing older to keep.
+        var older = ReferenceEquals(ActiveMessages, _serverList) && page.TotalCount > items.Count
+            && first is not null && heldAtRequest.Contains(first.Id)
+            ? current.Where(m => m.CreatedAt <= oldest && !ids.Contains(m.Id)).ToList()
+            : [];
+
+        var latest = arrived.Count == 0 ? items : items.Concat(arrived).OrderBy(m => m.CreatedAt).ToList();
+        ActiveMessages = _serverList = ReconcileOptimisticHistory(roomId, [.. older, .. latest]);
+        if (older.Count > 0) return;   // the paging position stays where the older rows put it
+        MessagePage = 1;
+        HasOlderMessages = page.PageSize < page.TotalCount;
+    }
+
+    /// A delete or edit the hub delivered while the page was on its way beats the page's older copy of the row.
+    private static bool IsAhead(MessageDto mine, MessageDto server) =>
+        !server.IsDeleted && (mine.IsDeleted || (mine.EditedAt ?? default) > (server.EditedAt ?? default));
 
     public async Task RetryRoomsAsync()
     {

@@ -28,7 +28,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   const errors = [];
   const sessions = [];
   /** One signed-in browser context. ordinary: an ordinary user (not an admin): its wire is audited for foreign NIKs after the scenario. */
-  const open = async (user, { ordinary = false, width = 1440 } = {}) => {
+  const open = async (user, { ordinary = false, width = 1440, chatHubGate } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });   // the PWA service worker would answer appsettings.json before the route sees it
     await ctx.addInitScript(() => { try { localStorage.setItem('ipop-theme', 'light'); localStorage.setItem('ipop.refresh', 'r'); } catch {} });
     const page = await ctx.newPage();
@@ -57,7 +57,8 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     });
     await page.routeWebSocket(/\/hubs\//, ws => {
       const server = ws.connectToServer();
-      ws.onMessage(m => server.send(m));
+      const held = chatHubGate && new URL(ws.url()).pathname === '/hubs/chat';   // the client's handshake waits, so the hub stays "connecting"
+      ws.onMessage(m => held ? chatHubGate.then(() => server.send(m)) : server.send(m));
       server.onMessage(m => { if (typeof m === 'string') wire.frames.push({ hub: new URL(ws.url()).pathname, data: m }); ws.send(m); });
       ws.onClose((c, r) => server.close({ code: c, reason: r }));
       server.onClose((c, r) => ws.close({ code: c, reason: r }));
@@ -100,6 +101,10 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   const unique = () => Math.random().toString(36).slice(2, 8);
   const noNikInPage = async (s) => { if (s.ordinary) assert.equal(findNik(await s.page.evaluate(() => document.body.innerText)), undefined, 'no NIK text on screen'); };
   const readFrame = (s, ev) => s.wire.frames.filter(f => f.hub === '/hubs/chat').map(f => f.data).join('').split('\x1e').filter(f => f.includes(`"target":"${ev}"`));
+
+  // The chat page is connected to the hub (it shows the offline banner until then).
+  const online = s => s.page.waitForSelector('.offline-banner', { state: 'detached', timeout: 30000 });
+  const expectFrame = async (s, ev, text) => { for (let i = 0; i < 300 && !readFrame(s, ev).some(f => f.includes(text)); i++) await s.page.waitForTimeout(100); assert.ok(readFrame(s, ev).some(f => f.includes(text)), `${ev} with ${text} arrived`); };
 
   // ── 1. New chat → a click opens the DM by USER ID; people carry photo and tint ──
   await run('New chat (ordinary user, the server sends no NIK): photo and tint show, the DM is opened by user id', async () => {
@@ -168,12 +173,37 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true });
     await openChat(a, roomPath(seed.groupRoomId)); await openChat(b, roomPath(seed.groupRoomId));
     await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
+    // A typing event is never re-sent, so both ends must be on the chat hub before A types. `.msg` does not say that (history comes over REST):
+    // wait for the offline banner to go, then for one message from A to reach B (which also needs B to be in the room's group).
+    await online(a); await online(b);
+    const sync = 'sync-' + unique();
+    await sendText(a, sync);
+    await b.page.waitForSelector(`.msg:has-text("${sync}")`, { timeout: 30000 });
+    await b.page.waitForSelector('.typing-indicator', { state: 'detached' });   // the sync message's own typing is over, so what follows is new
     await composer(a).click();
     await a.page.keyboard.type('typing something', { delay: 40 });
     await b.page.waitForSelector('.typing-indicator:has-text("Demo User")', { timeout: 15000 });
     assert.equal(await a.page.locator('.typing-indicator').count(), 0, 'no echo to the typist');
     const frames = readFrame(b, 'typingStarted').join('');
     assert.ok(frames.includes(ME.id), 'the typing event carries the user id');
+  });
+
+  // ── 4b. A room painted before the chat hub is up catches up once it is ──
+  await run('Cold open: a message sent while B\'s chat hub is still connecting shows in B\'s open room (the server sends no NIK)', async () => {
+    let release;
+    const gate = new Promise(done => { release = done; });
+    const a = await open(ME, { ordinary: true }), b = await open(RATNA, { ordinary: true, chatHubGate: gate });
+    await openChat(a, roomPath(seed.groupRoomId)); await openChat(b, roomPath(seed.groupRoomId));
+    await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
+    await online(a);
+    assert.equal(await b.page.locator('.offline-banner').count(), 1, 'B has the history but no hub yet');
+    const t = 'early-' + unique();
+    await sendText(a, t);
+    await a.page.waitForSelector(`.msg.sent:has-text("${t}")`, { timeout: 30000 });
+    await expectFrame(a, 'newMessage', t);   // the server has committed and broadcast it; B was not subscribed
+    release();
+    await online(b);
+    await b.page.waitForSelector(`.msg:has-text("${t}")`, { timeout: 15000 });
   });
 
   // ── 5. Seen by ──
