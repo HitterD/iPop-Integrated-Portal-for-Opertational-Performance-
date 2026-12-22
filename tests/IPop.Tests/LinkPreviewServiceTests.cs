@@ -160,6 +160,21 @@ public class LinkPreviewServiceTests
         Assert.Null(await svc.GetAsync("not a url", Guid.NewGuid(), default));
     }
 
+    /// Old clients still send the whole link: the server answers nothing for a meeting link, on any host, and neither fetches nor caches it.
+    [Theory]
+    [InlineData("https://ipop.santos.co.id/calls/j/482193706#p=483920")]
+    [InlineData("https://other-ipop.example/Calls/J/482193706#p=483920")]
+    [InlineData("/calls/j/482193706#p=483920")]
+    public async Task Meeting_links_have_no_preview(string url)
+    {
+        using var t = new TestDb();
+        using var fetcher = new SafeHttpFetcher(new FakeDns(new() { ["other-ipop.example"] = ["93.184.216.34"] }),
+            new FakeTransport(_ => throw new InvalidOperationException("a meeting link must not be fetched")));
+        var cache = new LinkPreviewCache();
+        Assert.Null(await NewService(t, fetcher, cache).GetAsync(url, Guid.NewGuid(), default));
+        Assert.Equal(0, cache.Count);
+    }
+
     private static void GrantRead(TestDb t, Guid userId, params string[] codes)
     {
         var role = t.EnsureRole("Employee");
