@@ -77,6 +77,8 @@ public interface IChatService
 
     // Mute & Archive (return result for failure surfacing)
     Task<RoomSettingsResultDto> MuteRoomAsync(Guid userId, Guid roomId, MuteDuration duration, CancellationToken ct);
+    /// Mute with the resulting state. extendOnly never shortens a longer mute (one conditional UPDATE, so two devices cannot race it shorter).
+    Task<MuteResultDto> SetMuteAsync(Guid userId, Guid roomId, MuteDuration duration, bool extendOnly, CancellationToken ct);
     Task<RoomSettingsResultDto> UnmuteRoomAsync(Guid userId, Guid roomId, CancellationToken ct);
     Task<RoomSettingsResultDto> ArchiveRoomAsync(Guid userId, Guid roomId, CancellationToken ct);
     Task<RoomSettingsResultDto> UnarchiveRoomAsync(Guid userId, Guid roomId, CancellationToken ct);
