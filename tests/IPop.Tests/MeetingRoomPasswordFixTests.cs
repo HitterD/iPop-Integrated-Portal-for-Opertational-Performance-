@@ -29,7 +29,7 @@ public class MeetingRoomPasswordFixTests
     }
 
     private static MeetingEndpoints.CreateMeetingRequest Req(string location, IReadOnlyList<string> niks, Guid? mail = null) =>
-        new("Weekly ICT sync", DateTime.UtcNow.AddDays(1), DateTime.UtcNow.AddDays(1).AddHours(1), null, location, null, null, null, 15, null, niks, mail, null);
+        new("Weekly ICT sync", SafeBookingTime.Start, SafeBookingTime.Start.AddHours(1), null, location, null, null, null, 15, null, niks, mail, null);
 
     [Fact]
     public async Task Delegate_rsvp_answer_carries_no_room_password_but_the_owner_still_sees_it()
