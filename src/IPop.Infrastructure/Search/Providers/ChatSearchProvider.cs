@@ -1,4 +1,5 @@
 using IPop.Application.Chat;
+using IPop.Application.Links;
 using IPop.Application.Rbac;
 using IPop.Application.Search;
 
@@ -39,7 +40,8 @@ public sealed class ChatSearchProvider(IChatService chat, IPermissionEvaluator? 
     }
 
     /// The text a snippet is cut from. A poll or note card is JSON (a poll's voters, a note's excerpt): it is summarised as "Poll: <question>" /
-    /// "Note: <title>", the same line the @mention toast shows, never raw. Everything else keeps its text.
+    /// "Note: <title>", the same line the @mention toast shows, never raw. Everything else keeps its text, minus the
+    /// passcode of a meeting link.
     private static string Clean(string content) => ChatPreviewText.IsCard(content) ? ChatPreviewText.Notification(content, 160)
-        : content.StartsWith("[forwarded]", StringComparison.OrdinalIgnoreCase) ? content["[forwarded]".Length..] : content;
+        : LinkPrivacy.WithoutMeetingPasscodes(content.StartsWith("[forwarded]", StringComparison.OrdinalIgnoreCase) ? content["[forwarded]".Length..] : content);
 }

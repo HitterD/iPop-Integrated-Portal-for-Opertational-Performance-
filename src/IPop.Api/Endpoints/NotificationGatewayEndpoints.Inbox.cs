@@ -8,6 +8,12 @@ namespace IPop.Api.Endpoints;
 /// The recipient inbox query (GET /api/notifications/v1/inbox), split out of NotificationGatewayEndpoints.cs unchanged (file size).
 public static partial class NotificationGatewayEndpoints
 {
+    /// The list as the Notifier may show it: no meeting passcode.
+    internal static InboxListResult WithoutPasscodes(InboxListResult r) => r with
+    {
+        Items = r.Items.Select(i => i with { Title = PasscodeMask.Title(i.Title), Body = PasscodeMask.Body(i.Body), TargetUrl = PasscodeMask.Url(i.TargetUrl) }).ToList(),
+    };
+
     /// <summary>
     /// Per-user inbox query. The delivery's request carries the event metadata (title, body,
     /// priority, event type); the delivery row carries the per-user state (read/acknowledged,
@@ -135,8 +141,8 @@ public static partial class NotificationGatewayEndpoints
             return new InboxItemRow(
                 r.RequestId,
                 ClassifyEventType(r.EventType),
-                r.Title,
-                r.Body,
+                MeetingLinkMask.Hide(r.Title),   // rows stored before links were hidden; the Notifier shows this list
+                MeetingLinkMask.Hide(r.Body),
                 r.Source,
                 atUtc,
                 r.Status == NotificationStatus.Read || r.Status == NotificationStatus.Acknowledged,

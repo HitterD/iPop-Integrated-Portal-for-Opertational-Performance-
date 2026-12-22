@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using IPop.Application.Calls;
+using IPop.Application.Notifications;
 using IPop.Application.Notifier;
 using IPop.Core.Entities;
 using IPop.Core.Presence;
@@ -166,7 +167,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
             foreach (var uid in online.Keys)
                 if (audience.PayloadFor(uid) is { } payload)
                 {
-                    try { await desktop.SendAsync(uid, payload, ct); }
+                    try { await desktop.SendAsync(uid, HidePasscodes(payload), ct); }
                     catch (Exception ex) { log.LogWarning("Desktop toast for job {JobId} failed ({Error}).", job.Id, ex.GetType().Name); }
                 }
         return online;
@@ -267,7 +268,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
 
                 var payload = job.Kind == "call" ? CallPayload(call, row, now) : audience?.PayloadFor(row.UserId);
                 if (payload is null) { Finish(row, Status.Suppressed, job.Kind == "call" ? "stale-call" : "not-authorized"); continue; }
-                payload = payload with
+                payload = HidePasscodes(payload) with
                 {
                     ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId),
                 };
@@ -522,10 +523,17 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         if (IPop.Application.Chat.PollVotes.IsPollLike(content)) return "📊 Poll";
         if (content.StartsWith("[note]")) return "📝 Shared a note";
-        var text = IPop.Application.Chat.Mentions.MentionPlainText.Project(content, 120).Trim();
+        // Hide meeting links before the cut: no part of a passcode may be left at the end.
+        var text = MeetingLinkMask.Hide(IPop.Application.Chat.Mentions.MentionPlainText.Project(content));
+        text = (text.Length > 120 ? text[..120] : text).Trim();
         if (text.Length > 0) return text;
         return attachments switch { 0 => "New message", 1 => "📎 Attachment", _ => $"📎 {attachments} attachments" };
     }
+
+    /// Last step before Web Push, FCM and the Notifier: no meeting passcode in the text or the link.
+    /// The stored notification still has it for the invitee inside iPop.
+    private static PushPayload HidePasscodes(PushPayload p) =>
+        p with { Title = PasscodeMask.Title(p.Title), Body = PasscodeMask.Body(p.Body), Url = PasscodeMask.Url(p.Url) };
 
     internal static Guid? ChatRoomOf(string? url) =>
         url is not null && url.StartsWith("/chat/") && url.Length >= 42 && Guid.TryParse(url.AsSpan(6, 36), out var id) ? id : null;

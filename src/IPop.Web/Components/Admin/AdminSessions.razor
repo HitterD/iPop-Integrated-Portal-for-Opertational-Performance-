@@ -230,15 +230,9 @@
         if (!open.Remove(key)) open.Add(key);
     }
 
-    private async Task<string?> RefreshToken() => await JS.InvokeAsync<string?>("localStorage.getItem", "ipop.refresh");
-
     private async Task LoadSessions()
     {
-        var refresh = await RefreshToken();
-        var url = "/api/admin/users/sessions";
-        if (!string.IsNullOrWhiteSpace(refresh))
-            url += $"?refreshToken={Uri.EscapeDataString(refresh)}";
-        var rows = await Auth.GetAsync<List<AdminSessionRowDto>>(url);
+        var rows = await Auth.GetAsync<List<AdminSessionRowDto>>("/api/admin/users/sessions");
         loadError = rows is null;
         if (rows is not null) sessionList = rows;
     }
@@ -283,7 +277,7 @@
         busy = true;
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Post, url, new { currentRefreshToken = await RefreshToken() });
+            var res = await Auth.SendAsync(HttpMethod.Post, url, new { });
             if (!res.IsSuccessStatusCode)
             {
                 Toasts.Show("Could not sign those sessions out.", ToastKind.Error);

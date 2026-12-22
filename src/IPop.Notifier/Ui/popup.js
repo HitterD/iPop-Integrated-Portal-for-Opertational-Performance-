@@ -500,13 +500,18 @@
     return [
       ...(withFive ? [{ label: 'In 5 minutes', icon: 'clock-2', at: new Date(+now + 5 * 60000), say: () => 'Snoozed for 5 minutes' }] : []),
       { label: 'In 15 minutes', icon: 'clock-3', at: new Date(+now + 15 * 60000) },
-      { label: 'In 1 hour', icon: 'clock', at: new Date(+now + 3600000) },
+      { label: 'In 1 hour', icon: 'clock', at: new Date(+now + 3600000), hour: true },
       { label: 'Tomorrow 08:00', icon: 'sunrise', at: t, day: true },
     ].map(x => Object.assign(x, { text: x.say ? x.say() : 'Snoozed until ' + (x.day ? 'tomorrow 08:00' : hm(x.at)) }));
   }
   function snoozeMenu(btn, withFive) {
     document.querySelectorAll('.menu').forEach(m => m.remove());
-    const opts = snoozeTimes(withFive);
+    // A chat popup: Snooze mutes its room (popup-chat.js snoozeChat), 1 hour only.
+    const n = N, room = n.module === 'chat' ? window.popupChat.roomOfUrl(n.targetUrl) : null;
+    const opts = snoozeTimes(withFive).filter(o => !room || o.hour);
+    // A chat card doesn't close itself while the person is choosing (the menu sits outside the card: no hover there).
+    const held = ah, free = () => held?.release('menu', true);
+    if (held) held.hold('menu');
     const m = document.createElement('div'); m.className = 'menu snz';
     m.innerHTML = `<div class="mh">Snooze until</div>` + opts.map((o, i) => `<button data-sn="${i}">${IC(o.icon)}${esc(o.label)}</button>`).join('');
     document.body.appendChild(m);
@@ -517,15 +522,21 @@
       const b = e.target.closest('[data-sn]'); if (!b) return;
       e.stopPropagation(); m.remove();
       const o = opts[+b.dataset.sn];
-      const res = await api('POST', `api/notifications/v1/notifications/${N.id}/snooze`, { until: o.at.toISOString() });
-      if (res.ok) finish(o.text, 'snooze', o.at.toISOString()); else snack("Couldn't snooze. Try again.");
+      const until = o.at.toISOString();
+      const done = room ? await window.popupChat.snoozeChat(api, n, room, until) : (await onRow('snooze', { until })).ok && o;
+      if (done) finish(done.text, done.again === false ? 'done' : 'snooze', until); else { free(); snack("Couldn't snooze. Try again."); }
     };
-    setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }), 0);
+    setTimeout(() => document.addEventListener('click', () => { if (m.isConnected) { m.remove(); free(); } }, { once: true }), 0);
   }
   const snoozeTool = withFive => ({ label: IC('alarm-clock') + 'Snooze', run: async b => snoozeMenu(b, withFive) });
 
   const openIPop = path => post({ type: 'openIPop', path: path || '/notifications' });
-  const markRead = () => api('POST', `api/notifications/v1/notifications/${N.id}/read`);
+  // Snooze / read of this notification (a live chat card has a made-up id: popup-chat.js rowId finds the real one).
+  const onRow = async (action, body) => {
+    const id = await window.popupChat.rowId(api, N);
+    return id ? api('POST', `api/notifications/v1/notifications/${id}/${action}`, body) : { ok: false, status: 404 };
+  };
+  const markRead = () => onRow('read');
   // Footer (1.4.0): the tool with cls 'p' is row 1; the others are row 2 (≤3, else "More" — `more: true` goes there
   // first); cls 'r' = soft red. "Open in iPop" as the main action, "Open" in row 2. Always "Mark as read" in full.
   const openTool = (label, path, primary) => ({ label: IC('arrow-up-right') + label, cls: primary ? 'p' : '', run: async () => { openIPop(path || N.targetUrl); await markRead(); closeOut('open'); } });

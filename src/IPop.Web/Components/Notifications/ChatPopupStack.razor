@@ -1,0 +1,230 @@
+@using System.Globalization
+@using IPop.Web.Services
+@inject NotificationState Notifs
+@inject ChatState Chat
+@inject NavigationManager Nav
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (Notifs.CurrentEnableNotifications && Notifs.ActiveChatPopup is { } card)
+{
+    var others = Notifs.OtherChatPopups;
+    var otherUnread = Notifs.OtherChatUnreadTotal;
+    var isPaused = Notifs.IsChatPopupPaused;
+    var progressPct = (Notifs.ChatPopupProgress * 100.0).ToString("0.##", CultureInfo.InvariantCulture);
+    var remainingText = (Notifs.ChatPopupRemainingMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "s left";
+
+    <aside class="ncp-corner-stack"
+           aria-live="polite"
+           aria-label="Chat notifications"
+           @onmouseenter="() => Notifs.SetChatPopupHovered(true)"
+           @onmouseleave="() => Notifs.SetChatPopupHovered(false)">
+        <section class="ncp-card @(isPaused ? "is-paused" : "") @(card.IsEmergency ? "is-emergency" : "")"
+                 data-ncp-room="@card.RoomId"
+                 role="dialog"
+                 aria-label="@card.RoomName">
+            <header class="ncp-head">
+                <div class="ncp-ic" aria-hidden="true">
+                    <span class="ncp-ic-wrap" @key="@("hd-" + (card.IsEmergency ? "alert" : "msg"))">
+                        <i data-lucide="@(card.IsEmergency ? "triangle-alert" : "message-circle")"></i>
+                    </span>
+                </div>
+                <div class="ncp-head-main">
+                    <div class="ncp-badges">
+                        <span class="ncp-mod">Chat</span>
+                        @if (card.IsEmergency)
+                        {
+                            <span class="ncp-pill ncp-pill-urgent">Emergency</span>
+                        }
+                        else if (card.HasMention)
+                        {
+                            <span class="ncp-pill ncp-pill-mention">Mention</span>
+                        }
+                        <span class="ncp-unread-pill">@card.TotalUnreadCount unread</span>
+                    </div>
+                    <div class="ncp-title" title="@card.RoomName">@card.RoomName</div>
+                </div>
+                <div class="ncp-head-end">
+                    <span class="ncp-time">@FormatRelativeTime(card.LastActivityAt)</span>
+                    <button type="button"
+                            class="ncp-card-x"
+                            title="Dismiss"
+                            aria-label="Dismiss chat notification"
+                            @onclick="() => Notifs.DismissChatPopup(card.RoomId)">
+                        <span class="ncp-ic-wrap" @key="@("x-" + card.RoomId)">
+                            <i data-lucide="x"></i>
+                        </span>
+                    </button>
+                </div>
+            </header>
+
+            <div class="ncp-msg-list">
+                @foreach (var msg in card.VisibleMessages)
+                {
+                    <div class="ncp-msg-row" @key="msg.Id">
+                        <div class="ncp-msg-meta">
+                            <b>@msg.SenderName</b>
+                            <small>@msg.At.ToString("HH:mm", CultureInfo.InvariantCulture)</small>
+                        </div>
+                        <div class="ncp-msg-text">
+                            @(Notifs.CurrentShowPreview ? msg.Text : "New unread message")
+                        </div>
+                    </div>
+                }
+                @if (card.OverflowUnreadCount > 0)
+                {
+                    <div class="ncp-more-line">
+                        <span>+@card.OverflowUnreadCount more unread @(card.OverflowUnreadCount == 1 ? "message" : "messages")</span>
+                        <span class="ncp-unread-only-tag">Unread only</span>
+                    </div>
+                }
+            </div>
+
+            @if (_replyOpen && _replyRoomId == card.RoomId)
+            {
+                <div class="ncp-reply-box" @onfocusin="() => Notifs.SetChatPopupReplyActive(true)">
+                    <input @ref="_replyInputRef"
+                           type="text"
+                           class="ncp-reply-input"
+                           value="@_replyText"
+                           placeholder="Reply to @card.RoomName..."
+                           disabled="@_sending"
+                           aria-label="Reply message"
+                           @oninput="OnReplyInput"
+                           @onkeydown="OnReplyKeyDown" />
+                    <button type="button"
+                            class="ncp-reply-send"
+                            disabled="@(_sending || string.IsNullOrWhiteSpace(_replyText))"
+                            @onclick="() => SubmitReplyAsync(card.RoomId)">
+                        @(_sending ? "Sending..." : "Send")
+                    </button>
+                    <button type="button"
+                            class="ncp-reply-cancel"
+                            title="Cancel reply"
+                            aria-label="Cancel reply"
+                            disabled="@_sending"
+                            @onclick="CloseReply">
+                        <span class="ncp-ic-wrap" @key="@("rc-" + card.RoomId)">
+                            <i data-lucide="x"></i>
+                        </span>
+                    </button>
+                </div>
+                @if (!string.IsNullOrEmpty(_replyError))
+                {
+                    <div class="ncp-reply-err" role="alert">@_replyError</div>
+                }
+            }
+
+            <div class="ncp-acts">
+                <button type="button"
+                        class="ncp-act-btn ncp-primary"
+                        @onclick="() => ToggleReplyAsync(card.RoomId)">
+                    <span class="ncp-ic-wrap" @key="@("act-reply")"><i data-lucide="reply"></i></span>
+                    <span>Reply</span>
+                </button>
+                <button type="button"
+                        class="ncp-act-btn"
+                        @onclick="() => HandleOpenChatAsync(card.RoomId, card.TargetUrl)">
+                    <span class="ncp-ic-wrap" @key="@("act-open")"><i data-lucide="arrow-up-right"></i></span>
+                    <span>Open chat</span>
+                </button>
+                <button type="button"
+                        class="ncp-act-btn"
+                        @onclick="() => HandleMarkReadAsync(card.RoomId)">
+                    <span class="ncp-ic-wrap" @key="@("act-read")"><i data-lucide="check"></i></span>
+                    <span>Mark as read</span>
+                </button>
+                <button type="button"
+                        class="ncp-act-btn"
+                        @onclick="() => HandleSnoozeAsync(card.RoomId)">
+                    <span class="ncp-ic-wrap" @key="@("act-snz")"><i data-lucide="alarm-clock"></i></span>
+                    <span>Snooze</span>
+                </button>
+            </div>
+
+            @* Ticks ten times a second: kept out of the live region. *@
+            <div class="ncp-timer-row" aria-hidden="true">
+                <div class="ncp-timer-meta">
+                    <span class="ncp-timer-pill">
+                        <span class="ncp-ic-wrap" @key="@("tm-" + (isPaused ? "pause" : "clock"))">
+                            <i data-lucide="@(isPaused ? "pause" : "clock")"></i>
+                        </span>
+                        <span>@TimerStatusLabel()</span>
+                    </span>
+                    <span>@remainingText</span>
+                </div>
+                <div class="ncp-timer-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@((int)Math.Round(Notifs.ChatPopupProgress * 100))">
+                    <div class="ncp-timer-fill" style="width:@(progressPct)%"></div>
+                </div>
+            </div>
+        </section>
+
+        @if (others.Count > 0 && Notifs.IsChatPopupOthersExpanded)
+        {
+            <section class="ncp-other-drawer" aria-label="Other unread chats">
+                <div class="ncp-tray-top">
+                    <b>Other unread chats (@others.Count) · @otherUnread @(otherUnread == 1 ? "message" : "messages")</b>
+                    <button type="button" class="ncp-tray-collapse" @onclick="() => SetOthersExpanded(false)">
+                        <span>Collapse</span>
+                        <span class="ncp-ic-wrap" @key="@("col")"><i data-lucide="chevron-up"></i></span>
+                    </button>
+                </div>
+                <div class="ncp-tray-list">
+                    @foreach (var other in others)
+                    {
+                        var o = other;
+                        var preview = FormatDrawerPreview(o);
+                        <div class="ncp-tray-row" @key="o.RoomId">
+                            <button type="button"
+                                    class="ncp-tray-main-btn"
+                                    title="Focus @o.RoomName"
+                                    @onclick="() => PromoteOtherRoom(o.RoomId)">
+                                <span class="ncp-tray-av">@NotificationState.RoomInitials(o.RoomName)</span>
+                                <span class="ncp-tray-main">
+                                    <span class="ncp-tray-row-head">
+                                        <b>@o.RoomName</b>
+                                        <span class="ncp-tray-count" aria-label="@o.TotalUnreadCount unread">@o.TotalUnreadCount</span>
+                                        <small>@FormatRelativeTime(o.LastActivityAt)</small>
+                                    </span>
+                                    <span class="ncp-tray-preview">@preview</span>
+                                </span>
+                            </button>
+                            <div class="ncp-tray-actions">
+                                <button type="button" class="ncp-mini-btn" @onclick="() => HandleOpenChatAsync(o.RoomId, o.TargetUrl)">
+                                    <span class="ncp-ic-wrap" @key="@("to-" + o.RoomId)"><i data-lucide="arrow-up-right"></i></span>
+                                    <span>Open chat</span>
+                                </button>
+                                <button type="button" class="ncp-mini-btn" @onclick="() => HandleMarkReadAsync(o.RoomId)">
+                                    <span class="ncp-ic-wrap" @key="@("tr-" + o.RoomId)"><i data-lucide="check"></i></span>
+                                    <span>Mark as read</span>
+                                </button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        @if (others.Count > 0)
+        {
+            var namesSummary = string.Join(", ", others.Select(o => o.RoomName));
+            <button type="button"
+                    class="ncp-summary-bar"
+                    aria-expanded="@(Notifs.IsChatPopupOthersExpanded ? "true" : "false")"
+                    @onclick="ToggleOthersExpanded">
+                <span class="ncp-summary-ic" aria-hidden="true">
+                    <span class="ncp-ic-wrap" @key="@("sum-ic")"><i data-lucide="messages-square"></i></span>
+                </span>
+                <span class="ncp-summary-txt">
+                    <b>+@others.Count other @(others.Count == 1 ? "chat" : "chats")</b>
+                    <span>@namesSummary</span>
+                </span>
+                <span class="ncp-summary-right">
+                    <span class="ncp-unread-pill">@otherUnread unread</span>
+                    <span class="ncp-ic-wrap ncp-summary-chev" @key="@("sum-chev")"><i data-lucide="chevron-down"></i></span>
+                </span>
+            </button>
+        }
+    </aside>
+}

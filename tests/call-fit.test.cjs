@@ -49,34 +49,24 @@ test('a 16:9 picture that is sharp enough fills the screen; a low one is a box',
   assert.equal(F.layout(1920, 1080, 1280, 720, 'fill', INS.fhd).full, true);     // 1.5x
   assert.equal(F.layout(1920, 1080, 960, 540, 'fill', INS.fhd).full, true);      // 2x: still within the limit
   assert.equal(F.layout(1366, 768, 640, 360, 'fill', INS.hd).full, true);        // 2.13x: inside the dead band, stays filling
-  assert.equal(F.nextMode(null, 1920, 1080, 640, 360, 0).mode, 'box');          // 3x
-  assert.equal(F.nextMode(null, 1366, 768, 640, 360, 0).mode, 'box');            // 2.13x on a first look = over EXIT 2: box
-  assert.equal(F.nextMode(null, 1366, 768, 960, 540, 0).mode, 'fill');
-  assert.equal(F.nextMode(null, 1920, 1080, 1920, 1080, 0).mode, 'fill');
+  assert.equal(F.nextMode(null, 1920, 1080, 640, 360), 'box');          // 3x
+  assert.equal(F.nextMode(null, 1366, 768, 640, 360), 'box');            // 2.13x on a first look = over EXIT 2: box
+  assert.equal(F.nextMode(null, 1366, 768, 960, 540), 'fill');
+  assert.equal(F.nextMode(null, 1920, 1080, 1920, 1080), 'fill');
 });
 
-test('a cover that would cut more than 12% becomes a box (21:9 screen, 16:9 picture)', () => {
+test('a cover that would cut more than 16% becomes a box (21:9 screen, 16:9 picture)', () => {
   assert.equal(F.isCover(2560, 1080, 1280, 720), false);
-  assert.equal(F.nextMode({ mode: 'fill', since: null }, 2560, 1080, 1280, 720, 0).mode, 'box');
+  assert.equal(F.nextMode('fill', 2560, 1080, 1280, 720), 'box');
   assert.equal(F.isCover(1920, 1200, 1280, 720), true);    // 16:10 screen cuts 10%: still a fill
 });
 
-test('fill -> box needs 3 s above the upper threshold, box -> fill is at once at 2x or less', () => {
-  let m = { mode: 'fill', since: null };
-  m = F.nextMode(m, 1920, 1080, 640, 360, 1000);            // 3x
-  assert.equal(m.mode, 'fill');
-  m = F.nextMode(m, 1920, 1080, 640, 360, 3900);
-  assert.equal(m.mode, 'fill');
-  m = F.nextMode(m, 1920, 1080, 640, 360, 4000);
-  assert.equal(m.mode, 'box');
-  assert.equal(F.nextMode(m, 1920, 1080, 960, 540, 4100).mode, 'fill');   // exactly 2x
+test('fill -> box as soon as filling needs more than 2.3x, box -> fill only at 2x or less', () => {
+  assert.equal(F.nextMode('fill', 1920, 1080, 640, 360), 'box');        // 3x: at once
+  assert.equal(F.nextMode('box', 1920, 1080, 960, 540), 'fill');        // exactly 2x
   // between 2 and 2.3 the current state stays (no flapping)
-  assert.equal(F.nextMode({ mode: 'box', since: null }, 1366, 768, 640, 360, 9000).mode, 'box');
-  assert.equal(F.nextMode({ mode: 'fill', since: null }, 1366, 768, 640, 360, 9000).mode, 'fill');
-  // a dip back under the threshold resets the dwell
-  let d = F.nextMode({ mode: 'fill', since: null }, 1920, 1080, 640, 360, 0);
-  d = F.nextMode(d, 1920, 1080, 1280, 720, 2000);
-  assert.deepEqual(d, { mode: 'fill', since: null });
+  assert.equal(F.nextMode('box', 1366, 768, 640, 360), 'box');
+  assert.equal(F.nextMode('fill', 1366, 768, 640, 360), 'fill');
 });
 
 test('the received size: the median of a window, a dead band, 4 s to grow and 1.5 s to shrink', () => {
@@ -203,4 +193,209 @@ test('the dark fallback counts clock time, not calls: 500 ms ticks plus resize e
   assert.equal(s3.tier, 'blur');
   s3 = F.nextTier(s3, bad, 9500);
   assert.equal(s3.tier, 'dark');
+});
+
+// ---------- smoke BIGIS 346 on main 6eb033e1: four findings ----------
+
+// 900x600: scale unit 0.8: top bar 61, button row 88, my view 173x108 (+10 px of air round it)
+const SMALL = { W: 900, H: 600, ins: { top: 61, bottom: 88 } };
+const TILES = {
+  br: { x: 703, y: 393, w: 193, h: 128 }, bl: { x: 4, y: 393, w: 193, h: 128 },
+  tr: { x: 703, y: 51, w: 193, h: 128 }, tl: { x: 4, y: 51, w: 193, h: 128 },
+};
+const hits = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+test('900x600: my own view never covers the box, in any of the four corners', () => {
+  for (const [w, h] of [[480, 360], [320, 180], [360, 640], [720, 1280], [960, 720], [480, 270]]) {
+    const free = F.layout(SMALL.W, SMALL.H, w, h, 'box', SMALL.ins);
+    for (const [corner, tile] of Object.entries(TILES)) {
+      const l = F.layout(SMALL.W, SMALL.H, w, h, 'box', SMALL.ins, tile);
+      const at = `${w}x${h} ${corner} ${JSON.stringify(l)}`;
+      assert.ok(!hits(l, tile), 'covered: ' + at);
+      assert.ok(l.x >= 0 && l.x + l.w <= SMALL.W && l.y >= SMALL.ins.top - 1 && l.y + l.h <= SMALL.H - SMALL.ins.bottom + 1, 'outside: ' + at);
+      assert.ok(Math.abs(l.w / l.h - w / h) < 0.02 && l.k <= F.FIT.R_MAX + 1e-9, 'shape / limit: ' + at);
+      assert.ok(l.w >= free.w * 0.85, 'made room without shrinking it much: ' + at);
+    }
+  }
+});
+
+test('a box that is clear of my view stays exactly centred (large screens do not change)', () => {
+  const tile = { x: 1920 - 18 - 216 - 10, y: 1080 - 150 - 135 - 10, w: 236, h: 155 };
+  assert.deepEqual(F.layout(1920, 1080, 640, 360, 'box', INS.fhd, tile), F.layout(1920, 1080, 640, 360, 'box', INS.fhd));
+});
+
+test('900x600: a sharp 16:9 picture fills the screen, 4:3 and portrait are whole', () => {
+  assert.equal(F.nextMode(null, 900, 600, 1280, 720), 'fill');
+  assert.equal(F.nextMode('box', 900, 600, 1280, 720), 'fill');
+  for (const [w, h] of [[480, 360], [960, 720], [1280, 960], [360, 640], [720, 1280]]) {
+    assert.equal(F.nextMode('fill', 900, 600, w, h), 'box', `${w}x${h}`);
+    const l = F.layout(900, 600, w, h, 'fill', SMALL.ins);
+    assert.ok(!l.full && Math.abs(l.w / l.h - w / h) < 0.02, `${w}x${h} is never cut`);
+  }
+  // a window with the picture's own shape cuts nothing: filling is fine there
+  assert.equal(F.nextMode(null, 1200, 900, 1280, 960), 'fill');
+});
+
+// Drive the whole decision like the script does: a look every 500 ms at the picture arriving now.
+function run(stage, sizeAt, until, ins) {
+  let state = null, changes = 0, prev = null, worst = 0;
+  const log = [];
+  let last = null;
+  for (let now = 0; now <= until; now += 500) {
+    const [w, h] = sizeAt(now);
+    const r = F.step(state, { W: stage[0], H: stage[1], w, h, ins, now });
+    state = r.state;
+    const l = r.layout, shown = `${l.full ? 'fill' : 'box'} ${l.w}x${l.h}`;
+    worst = Math.max(worst, l.w / w, l.h / h);
+    if (prev && shown !== prev) { changes++; log.push([now, shown]); }
+    prev = shown;
+    last = r;
+  }
+  return { changes, worst, log, last };
+}
+const HD = [1280, 720], SD = [640, 360], TINY = [480, 270], FHD = [1920, 1080];
+
+test('a drop in quality never stretches the picture more than 2.3x, not even for a moment', () => {
+  const drop = to => run(FHD, t => (t < 10000 ? HD : to), 20000, INS.fhd);
+  const a = drop(SD);                                   // filling 1920 -> 3x before the fix
+  assert.ok(a.worst <= 2.3 + 1e-9, `worst ${a.worst}`);
+  assert.deepEqual(a.log, [[10000, 'box 1280x720']], 'one change, at once');
+  assert.equal(a.last.low, true);
+  const b = run(FHD, t => (t < 10000 ? SD : TINY), 20000, INS.fhd);   // box -> box was 2.67x
+  assert.ok(b.worst <= 2.3 + 1e-9, `worst ${b.worst}`);
+  assert.deepEqual(b.log, [[10000, 'box 960x540']]);
+});
+
+test('a forced shrink does not ease: a transition would still show more than 2.3x on the way down', () => {
+  let r = F.step(null, { W: 1920, H: 1080, w: 1280, h: 720, ins: INS.fhd, now: 0 });
+  r = F.step(r.state, { W: 1920, H: 1080, w: 640, h: 360, ins: INS.fhd, now: 40 });
+  assert.equal(r.snap, true);
+  r = F.step(r.state, { W: 1920, H: 1080, w: 640, h: 360, ins: INS.fhd, now: 540 });
+  assert.equal(r.snap, false);
+});
+
+test('a new shape (4:3 or portrait after 16:9) is followed at once, so it is never cut meanwhile', () => {
+  for (const [W, H] of [[900, 600], [1920, 1080]]) {
+    let r = F.step(null, { W, H, w: 1280, h: 720, ins: SMALL.ins, now: 0 });
+    assert.equal(r.layout.full, true);
+    for (const [w, h] of [[480, 360], [360, 640], [1280, 960]]) {
+      r = F.step(r.state, { W, H, w, h, ins: SMALL.ins, now: 100 });
+      assert.ok(!r.layout.full && Math.abs(r.layout.w / r.layout.h - w / h) < 0.02, `${w}x${h} on ${W}x${H}`);
+    }
+  }
+});
+
+test('a flickering link does not make the picture jump back and forth', () => {
+  for (const [lowFor, period] of [[500, 2000], [1000, 2000], [1000, 5000], [1000, 10000], [1000, 15000], [2500, 5000]]) {
+    const r = run(FHD, t => (t >= 10000 && (t - 10000) % period < lowFor ? SD : HD), 190000, INS.fhd);
+    assert.ok(r.worst <= 2.3 + 1e-9, `worst ${r.worst}`);
+    assert.ok(r.changes <= 5, `low ${lowFor} of ${period} ms: ${r.changes} changes in 3 minutes`);
+    const late = r.log.filter(([at]) => at > 100000);
+    assert.equal(late.length, 0, `low ${lowFor} of ${period} ms still moving: ${JSON.stringify(late)}`);
+  }
+});
+
+test('after a drop the picture grows back once the better size has held 4 s', () => {
+  const r = run(FHD, t => (t < 10000 || t >= 20000 ? HD : SD), 40000, INS.fhd);
+  assert.deepEqual(r.log.map(x => x[1]), ['box 1280x720', 'fill 1920x1080']);
+  assert.ok(r.log[1][0] >= 24000 && r.log[1][0] <= 27000, `back at ${r.log[1][0]}`);
+  assert.equal(r.last.low, false);
+});
+
+test('the chip does not stay on a sharp picture while the box still waits to grow (second drop: 8 s)', () => {
+  // drop, back, drop again soon after growing back: the box now waits 8 s, the chip only 4 s
+  const at = until => run(FHD, t => ((t >= 10000 && t < 20000) || (t >= 30000 && t < 35000) ? SD : HD), until, INS.fhd).last;
+  assert.equal(at(38000).low, true, 'sharp for 3 s only');
+  const r = at(40000);
+  assert.equal(r.layout.full, false, 'still the small box');
+  assert.equal(r.low, false);
+  assert.equal(at(45000).layout.full, true);
+});
+
+test('the chip does not blink on a link that flickers', () => {
+  for (const [lowFor, period] of [[1000, 2000], [1500, 3000], [2500, 5000]]) {
+    let state = null, toggles = 0, prev = null;
+    for (let now = 0; now <= 100000; now += 500) {
+      const [w, h] = now >= 10000 && (now - 10000) % period < lowFor ? SD : HD;
+      const r = F.step(state, { W: 1920, H: 1080, w, h, ins: INS.fhd, now }); state = r.state;
+      if (prev !== null && r.low !== prev) toggles++;
+      prev = r.low;
+    }
+    assert.equal(toggles, 1, `low ${lowFor} of ${period} ms`);
+  }
+});
+
+// ---------- the chip leaves on every way out (the DOM half, on a tiny fake page) ----------
+function fakePage() {
+  const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
+  const timers = new Map(); let id = 0, clock = 0;
+  const node = extra => ({ dataset: {}, hidden: false, style: { removeProperty(p) { delete this[p]; } }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 1920, bottom: 0, width: 0, height: 0 }), ...extra });
+  const chip = node({ hidden: true });
+  const win = { querySelector: s => (s === '[data-fit-chip]' ? chip : null) };
+  const stage = () => {
+    const video = node({ videoWidth: 640, videoHeight: 360, readyState: 0 });
+    const remote = node({ querySelector: s => (s.startsWith('video') ? video : null) });
+    const root = node({
+      isConnected: true, video,
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1920, bottom: 1080, width: 1920, height: 1080 }),
+      closest: () => (root.isConnected ? win : null),       // a removed element has no ancestors
+      querySelector: s => (s === '.vx-remote' ? remote : null),
+      addEventListener() { }, removeEventListener() { },
+    });
+    return root;
+  };
+  const window = { devicePixelRatio: 1 };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/IPop.Web/wwwroot/js/call-fit.js'), 'utf8'), {
+    window, document: { hidden: false, addEventListener() { }, removeEventListener() { } },
+    performance: { now: () => clock },
+    setInterval: fn => (timers.set(++id, fn), id), clearInterval: i => timers.delete(i),
+    setTimeout: () => 0, clearTimeout() { },
+  });
+  const tick = () => { clock += 500; [...timers.values()].forEach(f => f()); };
+  return { fit: window.ipopCallFit, chip, stage, tick, timers };
+}
+
+test('chip: they start sharing (the stage is gone and detach receives null)', () => {
+  const p = fakePage(), a = p.stage();
+  p.fit.attach(a);
+  assert.equal(p.chip.hidden, false, 'low picture: chip up');
+  a.isConnected = false;
+  p.fit.detach(null);
+  assert.equal(p.chip.hidden, true);
+  assert.equal(p.timers.size, 0, 'nothing keeps running');
+});
+
+test('chip: their camera goes off', () => {
+  const p = fakePage(), a = p.stage();
+  p.fit.attach(a);
+  a.video.hidden = true;
+  p.tick();
+  assert.equal(p.chip.hidden, true);
+});
+
+test('chip: a new stage without a picture never keeps an old chip', () => {
+  const p = fakePage(), b = p.stage();
+  b.video.hidden = true;
+  p.chip.hidden = false;
+  p.fit.attach(b);
+  assert.equal(p.chip.hidden, true);
+});
+
+test('chip: the stage disappears and nobody calls detach', () => {
+  const p = fakePage(), a = p.stage();
+  p.fit.attach(a);
+  a.isConnected = false;
+  p.tick();
+  assert.equal(p.chip.hidden, true);
+  assert.equal(p.timers.size, 0);
+});
+
+test('a late detach(null) of the old stage does not switch off the new one', () => {
+  const p = fakePage(), a = p.stage(), b = p.stage();
+  p.fit.attach(a);
+  a.isConnected = false;
+  p.fit.attach(b);
+  p.fit.detach(null);
+  assert.equal(p.chip.hidden, false, 'the new stage still shows its chip');
+  assert.ok(p.timers.size > 0);
 });

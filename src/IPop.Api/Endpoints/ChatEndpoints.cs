@@ -633,7 +633,7 @@ public static partial class ChatEndpoints
         // when the reader allows it, clears the badge on the reader's other devices and tells the sender.
         g.MapPost("/rooms/{roomId:guid}/read", MarkRoomReadAsync);
 
-        // POST /api/chat/rooms/{roomId}/mute — { duration }
+        // POST /api/chat/rooms/{roomId}/mute — { duration, extendOnly? } → { success, error, isMuted, muteExpiresAt, applied }
         g.MapPost("/rooms/{roomId:guid}/mute", async (Guid roomId, MuteRequest req,
             HttpContext http, IChatService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
         {
@@ -644,9 +644,10 @@ public static partial class ChatEndpoints
             if (duration is null)
                 return Results.Json(new { code = "invalid_duration", message = "Duration must be one of: 1h, 8h, 1w, forever" }, statusCode: 422);
 
-            var muteResult = await svc.MuteRoomAsync(userId.Value, roomId, duration.Value, ct);
+            var muteResult = await svc.SetMuteAsync(userId.Value, roomId, duration.Value, req.ExtendOnly, ct);
             if (!muteResult.Success) return Results.Json(new { code = muteResult.Error ?? "forbidden", message = muteResult.Error }, statusCode: 403);
-            await RoomsChangedAsync(http, realtime, ct);
+            // extendOnly that changed nothing tells no other device; without extendOnly Applied is always true (as before).
+            if (muteResult.Applied) await RoomsChangedAsync(http, realtime, ct);
             return Results.Ok(muteResult);
         });
 
@@ -1189,7 +1190,7 @@ public static partial class ChatEndpoints
     public record ForwardRequest(Guid TargetRoomId, Guid? IdempotencyKey = null);
     public record ReactRequest(string Emoji);
     public record PollVoteRequest(int OptionIndex);
-    public record MuteRequest(string Duration);
+    public record MuteRequest(string Duration, bool ExtendOnly = false);
     public record AddMemberRequest(Guid UserId);
     public record ChangeRoleRequest(string Role);
     public record EmergencyRequest(string Content);
