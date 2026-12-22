@@ -82,7 +82,7 @@
     if (b.machine) $('#pc').textContent = b.machine;
     if (b.user) $('#who').textContent = '· ' + b.user;
     if (b.remoteId) $('#rid').textContent = fmtId(b.remoteId);
-    const first = (b.user || '').split(' ')[0] || 'The user';
+    const first = firstName(b.user) || 'The user';
     const hhmm = iso => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     switch (b.code) {
       case 'offline':

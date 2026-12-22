@@ -74,7 +74,7 @@
   app.on('context', m => {
     const first = !loaded && !loading;
     ctx = Object.assign({ held: [], leaders: [], vips: [], tiers: {} }, m.ctx);
-    const who = ctx.name ? ctx.name.split(' ')[0] + ' · ' : '';
+    const who = ctx.name ? firstName(ctx.name) + ' · ' : '';
     $$('[data-unread-text]').forEach(el => el.textContent = who + (ctx.unread ? ctx.unread + ' unread' : 'All caught up'));
     popupsUi(!!ctx.popups);
     $$('[data-devices]').forEach(b => b.hidden = !ctx.ict);
@@ -578,7 +578,7 @@
     const readBtn = `<button class="btn" data-ra="read" aria-label="${t.unread ? 'Mark as read' : 'Mark as unread'}">${IC(t.unread ? 'check' : 'mail')}${t.unread ? 'Mark as read' : 'Mark as unread'}</button>`;
     const snz = `<button class="btn" data-ra="snooze" title="Snooze 1 hour" aria-label="Snooze 1 hour">${IC('alarm-clock')}Snooze</button>`;
     let html;
-    if (d.reply) html = `<div class="composer"><input id="rinp" placeholder="Reply to ${esc(String(d.reply.to).split(' ')[0])}…" aria-label="Reply"><button class="btn p" id="rsend" disabled>${IC('send')}Send</button></div><button class="btn" data-ra="open">${IC('arrow-up-right')}${esc(openLabel)}</button>${readBtn}${snz}`;
+    if (d.reply) html = `<div class="composer"><input id="rinp" placeholder="Reply to ${esc(firstName(d.reply.to))}…" aria-label="Reply"><button class="btn p" id="rsend" disabled>${IC('send')}Send</button></div><button class="btn" data-ra="open">${IC('arrow-up-right')}${esc(openLabel)}</button>${readBtn}${snz}`;
     else if (d.primary) html = `<button class="btn p" data-ra="primary">${IC(d.primary.icon)}${esc(d.primary.label)}</button><button class="btn" data-ra="open">${IC('arrow-up-right')}${esc(openLabel)}</button><span class="sp"></span>${readBtn}${snz}`;
     else html = `<button class="btn p" data-ra="open">${IC(t.approval ? 'external-link' : 'arrow-up-right')}${esc(t.approval ? 'Open to approve' : openLabel)}</button><span class="sp"></span>${readBtn}${snz}`;
     bar.innerHTML = html;
@@ -612,7 +612,7 @@
           const sc = $('#rpane .rscroll'); sc.scrollTo({ top: sc.scrollHeight, behavior: rm() ? 'auto' : 'smooth' });
         }
         const n = byKey(t.key) || t; if (n.unread) setRead(n, true, true);
-        F.snack(`${CHECK}<span>Sent to <b>${esc(String(d.reply.to).split(' ')[0])}</b></span>`);
+        F.snack(`${CHECK}<span>Sent to <b>${esc(firstName(d.reply.to))}</b></span>`);
         window.icons();
       };
       inp.oninput = () => send.disabled = !inp.value.trim();

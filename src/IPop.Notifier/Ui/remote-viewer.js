@@ -21,7 +21,7 @@
     if (window.viewerTools) viewerTools.start(m);
     if (m.problem) return viewerTools.problem(m.problem);
     if (m.status === 'active') return join();
-    $('#waitTxt').textContent = 'Waiting for ' + m.user.split(' ')[0] + ' to allow…';
+    $('#waitTxt').textContent = 'Waiting for ' + firstName(m.user) + ' to allow…';
     $('#waitSub').textContent = `They have ${m.askSeconds || 30} seconds to answer.`;
     // The answer also arrives over the hub; polling covers the case where it came before this page was ready.
     for (let i = 0; i < 40 && !joining && !ended; i++) {
@@ -300,7 +300,7 @@
     const t = document.createElement('small'); t.className = 'mt2'; t.textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     d.appendChild(t);
     $('#msgs').appendChild(d); d.scrollIntoView({ block: 'end' });
-    if (!me) { viewerPrefs.chatSound(); if (panel !== 'chat') { $('#chatDot').hidden = false; snack('Message from ' + (userName.split(' ')[0] || 'the user')); } }
+    if (!me) { viewerPrefs.chatSound(); if (panel !== 'chat') { $('#chatDot').hidden = false; snack('Message from ' + (firstName(userName) || 'the user')); } }
   }
   const sendChat = () => { const v = $('#chatIn').value.trim(); if (!v || !R.room) return; R.sendReliable({ text: v }, 'chat'); addMsg(v, true); $('#chatIn').value = ''; };
   $('#chatSend').onclick = sendChat;

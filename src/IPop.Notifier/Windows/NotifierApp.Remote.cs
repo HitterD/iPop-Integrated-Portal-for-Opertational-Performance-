@@ -158,7 +158,7 @@ public sealed partial class NotifierApp
             passwordWindow.Show();
         }
         passwordWindow.Present(body?["machine"]?.GetValue<string>(), body?["remoteId"]?.GetValue<string>(),
-            device.DisplayName is { } n ? $"{n.Split(' ')[0]} (ICT)" : null, body?["triesLeft"]?.GetValue<int>(), wrong, body?["lockMinutes"]?.GetValue<int>() ?? 15);
+            device.DisplayName is { } n ? $"{IPop.Application.PersonName.First(n)} (ICT)" : null, body?["triesLeft"]?.GetValue<int>(), wrong, body?["lockMinutes"]?.GetValue<int>() ?? 15);
         passwordWindow.Activate();
     }
 

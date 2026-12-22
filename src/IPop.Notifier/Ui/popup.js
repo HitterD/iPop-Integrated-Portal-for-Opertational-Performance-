@@ -333,7 +333,7 @@
     snooze: async b => snoozeMenu(b, N.module === 'calendar'),
     replyall: async b => {
       view.replyAll = !view.replyAll; b.classList.toggle('on', view.replyAll); b.setAttribute('aria-pressed', String(view.replyAll));
-      const i = b.closest('.factions').querySelector('[data-reply]'); if (i) { i.placeholder = view.replyAll ? 'Reply all…' : `Reply to ${(view.mail?.senderName || '').split(' ')[0] || 'the sender'}…`; i.focus(); }
+      const i = b.closest('.factions').querySelector('[data-reply]'); if (i) { i.placeholder = view.replyAll ? 'Reply all…' : `Reply to ${firstName(view.mail?.senderName) || 'the sender'}…`; i.focus(); }
     },
   }, { get: (base, k) => (view.fa && view.fa[k]) || base[k] });
 
@@ -584,7 +584,7 @@
       return failSnack(r.json?.message || "Couldn't save your decision. Try again.");
     }
     await markRead();
-    finish(`${how === 'approve' ? 'Approved' : 'Rejected'} · ${requester().split(' ')[0]} will be told`, how);
+    finish(`${how === 'approve' ? 'Approved' : 'Rejected'} · ${firstName(requester())} will be told`, how);
   }
   // Reject asks once — no reason field (owner decision). Focus starts on Cancel; Esc closes the question, not the window.
   function confirmReject(from) {

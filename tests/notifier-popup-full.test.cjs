@@ -10,6 +10,11 @@ const vm = require("node:vm");
 const ui = path.join(__dirname, "../src/IPop.Notifier/Ui");
 const win = {};
 vm.runInNewContext(fs.readFileSync(path.join(ui, "who.js"), "utf8"), { window: win }); // popup.html loads it right after bridge.js
+// The real name helper popup-full calls (bridge.js, with just enough browser around it).
+const bridgeWin = { addEventListener() {} };
+bridgeWin.window = bridgeWin;
+vm.runInNewContext(fs.readFileSync(path.join(ui, "bridge.js"), "utf8"), { window: bridgeWin, document: { addEventListener() {}, documentElement: {} }, MutationObserver: class { observe() {} }, IC: () => "" });
+win.firstName = bridgeWin.firstName;
 vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-full.js"), "utf8"), { window: win, URL, IC: n => `<i data-lucide="${n}"></i>`, initials: n => String(n || "?").slice(0, 2).toUpperCase(), avatarColor: () => "#555" });
 const F = win.popupFull;
 const plain = x => JSON.parse(JSON.stringify(x));

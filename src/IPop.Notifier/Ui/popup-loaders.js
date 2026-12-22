@@ -124,7 +124,7 @@
     const tkIcon = (type, s) => /^Reopened/.test(s) ? 'rotate-ccw' : ({ 'ticket.resolved': 'circle-check', 'ticket.closed': 'lock', 'ticket.assigned': 'user-round-check',
       'ticket.visit_changed': 'calendar', 'ticket.send_failed': 'circle-alert', 'ticket.sent': 'send' })[type] || 'circle-dot';
     const tkEvent = (type, s) => s ? `<div class="tk-ev">${IC(tkIcon(type, s))}<div>${esc(s)}</div></div>` : '';
-    const tkChat = (name, me, at, text) => `<div class="tk-ch ${me ? 'me' : ''}"><span class="av" style="background:${avatarColor(name)}">${esc(initials(name))}</span><div class="sel"><b>${esc(me ? 'You' : (name || 'ICT').split(' ')[0])}${at ? ' · ' + esc(timeShort(at)) : ''}</b>${esc(text)}</div></div>`;
+    const tkChat = (name, me, at, text) => `<div class="tk-ch ${me ? 'me' : ''}"><span class="av" style="background:${avatarColor(name)}">${esc(initials(name))}</span><div class="sel"><b>${esc(me ? 'You' : !name || name === 'ICT' ? 'ICT' : firstName(name))}${at ? ' · ' + esc(timeShort(at)) : ''}</b>${esc(text)}</div></div>`;
     const human = v => String(v || '').toLowerCase().replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
     const openIdesk = url => ({ label: IC('arrow-up-right') + 'Open in iDesk', run: async () => { if (url) post({ type: 'openUrl', url }); else openIPop(N.targetUrl); await markRead(); closeOut('open'); } });
     const readAll = { ...readTool, label: IC('check-check') + 'Mark as read' };

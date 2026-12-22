@@ -122,6 +122,20 @@ window.MOD = {
   news: { c: 'var(--news)', n: 'News & memos' }, projects: { c: 'var(--proj)', n: 'Projects' }, notes: { c: 'var(--notes)', n: 'Notes' },
   calls: { c: 'var(--calls)', n: 'Calls' }, chat: { c: 'var(--chat)', n: 'Chat' }, system: { c: 'var(--sys)', n: 'iPop' },
 };
+// One word to call someone by, never an initial (BIGIS 467). The page-side twin of PersonName.First (IPop.Application), which
+// the app itself uses; tests/notifier-first-name.test.cjs runs the C# cases against this. "A. Mu'in" → "Mu'in".
+window.firstName = name => {
+  const raw = String(name ?? '');
+  let words = raw.trim().split(' ').filter(Boolean);
+  // HRIS names arrive in capitals: title case them, keeping vowel-less initials ("KD") as written.
+  if (!/\p{Ll}/u.test(raw)) words = words.map(w => {
+    if (w.length <= 3 && !/[AEIOUY]/.test(w)) return w;
+    const c = [...w.toLowerCase()];
+    return c.map((ch, i) => i === 0 || '-.'.includes(c[i - 1]) || (c[i - 1] === "'" && (i <= 2 || '-.'.includes(c[i - 3]))) ? ch.toUpperCase() : ch).join('');
+  });
+  const isName = w => !w.endsWith('.') && w.split('.').some(p => (p.match(/\p{L}/gu) || []).length > 1);
+  return words.find(isName) ?? words.join(' ');
+};
 window.initials = name => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 window.avatarColor = name => { const p = ['#c2442e', '#7c4dd8', '#2563eb', '#1f8fa6', '#2e9e5b', '#d19a2a', '#a0457a', '#4f6b8f', '#5562b8']; let h = 0; for (const c of String(name || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0; return p[h % p.length]; };
 // 24 h clock in the PC's own separator ("16.38" / "16:38"); other days "20 Nov 16.38".
