@@ -497,9 +497,8 @@ public sealed partial class CallService(IPopDbContext db) : ICallService
     /// "Call with Jason, Beny, +2" — first names of the other participants, two at most.
     internal static string AdHocLabel(IReadOnlyList<string> names)
     {
-        static string First(string n) => n.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? n;
         if (names.Count == 0) return "Call";
-        var shown = string.Join(", ", names.Take(2).Select(First));
+        var shown = string.Join(", ", names.Take(2).Select(IPop.Application.PersonName.First));
         return names.Count > 2 ? $"Call with {shown}, +{names.Count - 2}" : $"Call with {shown}";
     }
 

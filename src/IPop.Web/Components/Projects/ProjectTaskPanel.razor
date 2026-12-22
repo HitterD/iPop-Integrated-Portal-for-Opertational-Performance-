@@ -520,7 +520,7 @@
     private bool IsLate(ProjectTaskDto t) => t.Status != "done" && t.DueDate.HasValue && t.DueDate.Value.Date < TodayDate;
     private int LateDays(ProjectTaskDto t) => (TodayDate - t.DueDate!.Value.Date).Days;
     private static string Fd(DateTime? d) => d.HasValue ? d.Value.ToString("ddd d MMM", CultureInfo.InvariantCulture) : "";
-    private static string First(string n) => n.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? n;
+    private static string First(string n) => IPop.Application.PersonName.First(n);
     private static string PriLabel(string? p) => string.IsNullOrEmpty(p) ? "None" : char.ToUpperInvariant(p[0]) + p[1..];
     private static string PriClass(string? p) => "p-" + (string.IsNullOrEmpty(p) ? "none" : p);
     private static string LinkLabel(string t) => t switch { "SS" => "Start → Start", "FF" => "Finish → Finish", "SF" => "Start → Finish", _ => "Finish → Start" };

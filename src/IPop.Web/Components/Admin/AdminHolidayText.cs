@@ -55,5 +55,5 @@ public static class AdminHolidayText
         return $"synced {day} {local:HH:mm}";
     }
 
-    public static string FirstName(string name) => name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    public static string FirstName(string name) => IPop.Application.PersonName.First(name);
 }

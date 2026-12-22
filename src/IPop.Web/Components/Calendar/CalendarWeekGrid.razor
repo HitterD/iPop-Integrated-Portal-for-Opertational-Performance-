@@ -104,7 +104,7 @@
                         {
                             var slotS = dd.AddMinutes(hf * 30);
                             var busyThen = mine.Any(m => m.Start < slotS.AddMinutes(30) && m.End > slotS);
-                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {pw.Name.Split(' ')[0]} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Id, pw.Name, slotS))"></div>
+                            <div class="@cls invite @(busyThen ? "mine-busy" : "")" role="button" tabindex="@tab" data-label="@(busyThen ? "You're busy then" : $"Meeting with {IPop.Application.PersonName.First(pw.Name)} · {label}")" aria-label="Invite @pw.Name at @label" @onclick="Host.CbAsync(() => Host.MeetWithAsync(pw.Id, pw.Name, slotS))"></div>
                             continue;
                         }
                         <div class="@cls" role="button" tabindex="@tab" data-label="@(past ? "In the past" : $"New event · {label}")" aria-label="New event at @label" @onclick="Host.Cb(() => Host.OpenCreate(CalendarLayout.SlotStart(dd, hf, DateTime.Now)))"></div>
@@ -153,7 +153,7 @@
             }
             @if (empty)
             {
-                <div class="cal-grid-empty" role="status">@(Host.PersonMode && Host.person is { } pe ? $"No busy times {Host.RangeLabel}. Click a time to invite {pe.Name.Split(' ')[0]}." : "Nothing scheduled. Click a time to add.")</div>
+                <div class="cal-grid-empty" role="status">@(Host.PersonMode && Host.person is { } pe ? $"No busy times {Host.RangeLabel}. Click a time to invite {IPop.Application.PersonName.First(pe.Name)}." : "Nothing scheduled. Click a time to add.")</div>
             }
         </div>
     </div>

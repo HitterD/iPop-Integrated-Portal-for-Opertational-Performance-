@@ -162,7 +162,7 @@
         </div>
     };
 
-    private static string FirstName(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    private static string FirstName(string name) => IPop.Application.PersonName.First(name);
 
     private Task SelectAsync(MeetingInfo m, PastMeetingInfo? p) => p is null ? OnSelect.InvokeAsync(m) : OnSelectPast.InvokeAsync(p);
 

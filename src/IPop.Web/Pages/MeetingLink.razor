@@ -173,7 +173,7 @@
     private static string Safe(string s) => new string(s.Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray()).Trim() is { Length: > 0 } t ? t : "meeting";
 
     private string ChatHref(Guid userId) => "/chat?p=" + PLinks.Token(userId);
-    private static string First(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    private static string First(string name) => IPop.Application.PersonName.First(name);
 
     private static string Names(IReadOnlyList<MeetingRoomPerson> people)
     {

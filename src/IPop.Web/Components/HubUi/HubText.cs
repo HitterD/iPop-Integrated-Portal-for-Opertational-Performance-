@@ -100,7 +100,7 @@ public static class HubText
         _ => $"{names[0]}, {names[1]} and {names.Count - 2} others",
     };
 
-    public static string First(string? name) => IPop.Application.PersonName.Short(name).Split(' ')[0];
+    public static string First(string? name) => IPop.Application.PersonName.First(name);
 
     public static string Short(string? name) => IPop.Application.PersonName.Short(name);
 

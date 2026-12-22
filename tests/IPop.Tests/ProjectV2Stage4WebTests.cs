@@ -134,7 +134,7 @@ public class ProjectV2Stage4WebTests
     {
         var path = r.RequestUri!.AbsolutePath;
         if (path.EndsWith("/workload/weekly")) return Json(Weekly());
-        if (path.EndsWith("/workload/suggest")) return Json(new WorkloadSuggestionsDto([new WorkloadSuggestionDto(TaskId, "UAT preparation", 12, Yanti, "Yanti Putri", 26)]));
+        if (path.EndsWith("/workload/suggest")) return Json(new WorkloadSuggestionsDto([new WorkloadSuggestionDto(TaskId, "UAT preparation", 12, Yanti, "A. Yanti Putri", 26)]));
         if (path.EndsWith("/workload/reassign")) return Json(new { success = true });
         return null;
     }
@@ -209,7 +209,7 @@ public class ProjectV2Stage4WebTests
     // ───────── Task panel ─────────
     private static ProjectTaskDto MakeTask(string title, string status = "doing", DateTime? due = null, IReadOnlyList<DependencyRefDto>? deps = null) =>
         new(Guid.NewGuid(), ProjId, null, title, null, status, "high", null, due, 16, null, 0, null, false, null, false, null, Guid.NewGuid(), "Owner",
-            [new ProjectTaskAssigneeDto(Guid.NewGuid(), "0002", "Dewi Sari", "assignee", DateTime.UtcNow)], 2, 1, DateTime.UtcNow, DateTime.UtcNow, DependsOn: deps);
+            [new ProjectTaskAssigneeDto(Guid.NewGuid(), "0002", "A DEWI SARI", "assignee", DateTime.UtcNow)], 2, 1, DateTime.UtcNow, DateTime.UtcNow, DependsOn: deps);
 
     private static IRenderedComponent<ProjectTaskPanel> RenderPanel(BunitContext ctx, ProjectTaskDto t, IReadOnlyList<ProjectTaskDto>? subs = null,
         bool ro = false, EventCallback? onClose = null, EventCallback<ProjectTaskDto>? onToggle = null, IReadOnlyList<ProjectTaskDto>? nav = null, EventCallback<ProjectTaskDto>? onNav = null)
@@ -242,7 +242,7 @@ public class ProjectV2Stage4WebTests
         var cut = RenderPanel(ctx, t, [MakeTask("A", "done"), MakeTask("B", "todo")]);
         Assert.Equal(new[] { "details", "updates", "activity" }, cut.FindAll(".pv2p-tabs [role=tab]").Select(x => x.GetAttribute("data-tab")).ToArray());
         Assert.Contains("3 days late", cut.Markup);
-        Assert.Contains("Dewi", cut.Markup);
+        Assert.EndsWith("Dewi", cut.Find(".pv2p-owner").TextContent.Trim());
         Assert.Contains("1/2", cut.Find("#pv2p-clc").TextContent);
         var depRow = cut.Find("[data-sec=dependencies] .pv2p-dep");
         Assert.Contains("Waits for", depRow.TextContent);

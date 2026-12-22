@@ -657,12 +657,7 @@
         }
     }
 
-    private static string FirstName(string name)
-    {
-        var t = name.Trim();
-        var i = t.IndexOf(' ');
-        return i > 0 ? t[..i] : t;
-    }
+    private static string FirstName(string name) => IPop.Application.PersonName.First(name);
 
     private double BaseLeft(GanttRowDto r, DateTime origin, int px)
         => GanttMath.DayIndex(origin, (r.BaselineStart ?? r.BaselineDue ?? origin)) * px;

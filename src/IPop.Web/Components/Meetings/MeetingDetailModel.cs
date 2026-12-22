@@ -72,8 +72,8 @@ public sealed record MeetingDetailModel
 
     public static string FirstName(string name)
     {
-        var f = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
-        return f.Length == 0 ? f : char.ToUpperInvariant(f[0]) + f[1..].ToLowerInvariant();
+        var f = IPop.Application.PersonName.First(name);
+        return f.Length == 0 ? f : char.ToUpperInvariant(f[0]) + f[1..];
     }
 
     /// "Join opens at 08:50": the Join window opens <see cref="CallsSchedule.JoinLead"/> before the start, in local time.

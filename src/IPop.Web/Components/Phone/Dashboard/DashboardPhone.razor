@@ -144,7 +144,7 @@
                         @if (Team.Count > 0)
                         {
                             <header class="m-dash-sec"><h3>Team online</h3><a href="/directory">Directory</a></header>
-                            <a class="m-dash-card m-dash-team" href="/directory"><span class="m-dash-stack">@foreach (var p in Team.Take(4)) {<PersonAvatar UserId="@p.UserId" Name="@p.Title" Size="36" Decorative="true" />}</span><span><b>@OnlineCount online</b><small>@string.Join(", ", Team.Take(3).Select(t => t.Title.Split(' ')[0]))@(OnlineCount > 3 ? " and others" : "")</small></span></a>
+                            <a class="m-dash-card m-dash-team" href="/directory"><span class="m-dash-stack">@foreach (var p in Team.Take(4)) {<PersonAvatar UserId="@p.UserId" Name="@p.Title" Size="36" Decorative="true" />}</span><span><b>@OnlineCount online</b><small>@string.Join(", ", Team.Take(3).Select(t => IPop.Application.PersonName.First(t.Title)))@(OnlineCount > 3 ? " and others" : "")</small></span></a>
                         }
                         break;
                 }
