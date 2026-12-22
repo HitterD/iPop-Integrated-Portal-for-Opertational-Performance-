@@ -31,11 +31,16 @@ public record DashboardKpis(
 public record DashboardAgendaItem(string Kind, Guid Id, string Title, string Sub, DateTime? StartAt, DateTime? EndAt,
     bool Ended, bool Overdue, string Url, string? RoomName, bool AllDay = false, string? Source = null);
 
-/// Kind: "ack" | "missed-call" | "mention" | "note" | "overdue".
+/// Kind: "ack" | "missed-call" | "mention" | "note" | "overdue" | "ticket" (iDesk marked it resolved, waits for my confirmation).
+/// RefId: the post, call, message, delivery, task or ticket behind the row (its stable identity between two reads).
+/// ActionUrl: where the button goes when that is not Url (the ticket in iDesk).
 /// PeerUserId: the caller of a missed call (avatar, call back). PeerNik is the legacy key, admins only (null for everyone else).
-public record DashboardAttentionItem(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik = null, Guid? PeerUserId = null);
+public record DashboardAttentionItem(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik = null, Guid? PeerUserId = null,
+    Guid? RefId = null, string? ActionUrl = null);
 
-public record DashboardTaskItem(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue);
+/// Status / StatusOptionId: where the task stands now, so completing it from the Dashboard can be undone.
+public record DashboardTaskItem(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue,
+    string Status = "todo", Guid? StatusOptionId = null);
 
 public record DashboardProjectItem(Guid Id, string Name, string Status, int Done, int Total, int Progress);
 

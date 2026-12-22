@@ -99,7 +99,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         }
         var chatUnread = roomIds.Sum(UnreadIn);
 
-        var topRooms = rooms.Take(4).ToList();
+        var topRooms = rooms.Take(8).ToList(); // the page shows 4, and up to 8 on a tall, wide monitor
         var topIds = topRooms.Select(r => r.Id).ToList();
         var lastMsgs = await db.ChatMessages.AsNoTracking()
             .Where(m => topIds.Contains(m.RoomId) && m.ThreadParentId == null && m.Type != "system")
@@ -124,13 +124,13 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var openTasks = await db.ProjectTasks.AsNoTracking()
             .Where(t => t.Status != "done" && !t.IsTemplate && t.Project.IsActive
                 && t.Assignees.Any(a => a.UserId == userId))
-            .Select(t => new { t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, t.DueDate })
+            .Select(t => new { t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, t.DueDate, t.Status, t.StatusOptionId })
             .ToListAsync(ct);
         var sortedTasks = openTasks.OrderBy(t => t.DueDate ?? DateTime.MaxValue).ThenBy(t => t.Title).ToList();
         bool IsOverdue(DateTime? due) => due is { } d && d.Date < localToday;
         var overdue = sortedTasks.Count(t => IsOverdue(t.DueDate));
         var myTasks = sortedTasks.Take(5)
-            .Select(t => new DashboardTaskItem(t.Id, t.ProjectId, t.Title, t.ProjectName, t.DueDate, IsOverdue(t.DueDate)))
+            .Select(t => new DashboardTaskItem(t.Id, t.ProjectId, t.Title, t.ProjectName, t.DueDate, IsOverdue(t.DueDate), t.Status, t.StatusOptionId))
             .ToList();
 
         // ── Who I am ── (roles are read at the top of the build)
@@ -208,7 +208,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         // ── Needs your attention ──
         var attention = new List<DashboardAttentionItem>();
         attention.AddRange(ackPending.Select(n => new DashboardAttentionItem("ack",
-            $"Acknowledge “{n.Title}”", "Memo requires your acknowledgement", "Read", $"/news?post={n.Id}")));
+            $"Acknowledge “{n.Title}”", "Memo requires your acknowledgement", "Read", $"/news?post={n.Id}", RefId: n.Id)));
 
         // Two days of my missed calls: the total is counted in SQL and only the newest three rows are read. Loading
         // every row and counting in memory sized the read by how busy the account was, not by what the card shows.
@@ -227,23 +227,34 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Select(p => new { p.CallId, p.UserId, p.User.Name, p.User.Nik })
             .ToListAsync(ct);
         attention.AddRange(missedTop
-            .Select(m => new { m.StartedAt, Caller = callers.FirstOrDefault(c => c.CallId == m.CallId) })
+            .Select(m => new { m.CallId, m.StartedAt, Caller = callers.FirstOrDefault(c => c.CallId == m.CallId) })
             .Where(m => m.Caller is not null)
             .Select(m => new DashboardAttentionItem("missed-call",
-                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", PeopleViewer.Nik(isAdmin, m.Caller.Nik), m.Caller.UserId)));
+                $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", PeopleViewer.Nik(isAdmin, m.Caller.Nik), m.Caller.UserId, m.CallId)));
+
+        // Tickets iDesk marked resolved wait for the requester (same rule as TicketsBadgeProvider). Confirming happens in iDesk.
+        var confirmTickets = await db.Tickets.AsNoTracking()
+            .Where(x => x.UserId == userId && x.RemovedAt == null && x.Status == IPop.Application.Tickets.TicketStatus.Resolved)
+            .OrderByDescending(x => x.ResolvedAt ?? x.UpdatedAt)
+            .Take(5)
+            .Select(x => new { x.Id, x.Title, x.Url, At = x.ResolvedAt ?? x.UpdatedAt })
+            .ToListAsync(ct);
+        attention.AddRange(confirmTickets.Select(x => new DashboardAttentionItem("ticket", x.Title,
+            $"ICT marked it fixed · {LocalLabel(x.At, tz, localToday)}", "Confirm", $"/tickets/{x.Id}", RefId: x.Id,
+            ActionUrl: IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(x.Url))));
 
         var mentions = await db.ChatMentions.AsNoTracking()
             .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7))
             .OrderByDescending(x => x.CreatedAt)
             .Take(10)
-            .Select(x => new { x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
+            .Select(x => new { x.MessageId, x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
             .ToListAsync(ct);
         attention.AddRange(mentions
             .Where(x => !(settingsByRoom.TryGetValue(x.RoomId, out var s) && s.LastReadMessageAt is { } lr && x.CreatedAt <= lr))
             .Take(3)
             .Select(x => new DashboardAttentionItem("mention",
                 x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {x.Room}" : $"{FirstName(x.Sender)} mentioned you",
-                ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}")));
+                ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}", RefId: x.MessageId)));
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
         var noteNotes = await db.NotificationDeliveries.AsNoTracking()
@@ -251,13 +262,13 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 && (d.Request.EventType == "note.mention" || d.Request.EventType == "note.comment"))
             .OrderByDescending(d => d.CreatedAt)
             .Take(3)
-            .Select(d => new { d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
+            .Select(d => new { d.Id, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
             .ToListAsync(ct);
         attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", n.Title,
-            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes")));
+            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes", RefId: n.Id)));
 
         attention.AddRange(sortedTasks.Where(t => IsOverdue(t.DueDate)).Take(3).Select(t => new DashboardAttentionItem("overdue",
-            $"“{t.Title}” is overdue", $"{t.ProjectName} · due {t.DueDate:dd MMM}", "Open", $"/projects/{t.ProjectId}?task={t.Id}")));
+            $"“{t.Title}” is overdue", $"{t.ProjectName} · due {t.DueDate:dd MMM}", "Open", $"/projects/{t.ProjectId}?task={t.Id}", RefId: t.Id)));
 
         // ── Notes ── pages I visited lately, topped up with ones I own (filtered to live openable access).
         var visitedCandidates = await db.NoteVisits.AsNoTracking()

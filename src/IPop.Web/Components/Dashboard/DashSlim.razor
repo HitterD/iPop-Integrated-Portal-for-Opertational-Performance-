@@ -1,0 +1,19 @@
+@* An empty Dashboard widget: one row with what it would show and the action that fills it. *@
+<section class="dw-card dx-slim @Class" data-w="@Key">
+    <span class="ic"><i data-lucide="@Icon"></i></span>
+    <h3>@Title</h3>
+    <p>@ChildContent</p>
+    <a class="dx-btn" href="@Href">@if (ActionIcon is not null) { <i data-lucide="@ActionIcon"></i> }@Action</a>
+</section>
+
+@code {
+    /// Module hue class (m-calendar, m-project, …), same as the full card.
+    [Parameter] public string Class { get; set; } = "";
+    [Parameter] public string? Key { get; set; }
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Action { get; set; } = "";
+    [Parameter] public string? ActionIcon { get; set; }
+    [Parameter, EditorRequired] public string Href { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

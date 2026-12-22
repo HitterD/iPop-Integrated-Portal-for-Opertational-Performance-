@@ -23,8 +23,8 @@ public class PhoneDashboardTests
         Assert.Contains("Planning", cut.Markup); Assert.Contains("Company news", cut.Markup);
         Assert.Empty(cut.FindAll("a[href='/news?new=1']"));
         cut.Find("button[aria-label='Edit widgets']").Click();
-        cut.Find("button[aria-label='Move counters up']").Click();
-        Assert.Equal("counters", saved?[0]);
+        cut.Find("button[aria-label='Move next up']").Click();
+        Assert.Equal("next", saved?[0]);
     }
 
     [Fact]
@@ -44,7 +44,11 @@ public class PhoneDashboardTests
         var cut = ctx.Render<DashboardPhone>(p => p.Add(x => x.Name, "Bagas").Add(x => x.SummaryText, "2 meetings today")
             .Add(x => x.NextTitle, "Weekly ICT sync").Add(x => x.NextTime, "10:00").Add(x => x.NextJoinable, true).Add(x => x.NextUrl, "/calls?room=x")
             .Add(x => x.OpenTasks, 8).Add(x => x.OverdueTasks, 2)
-            .Add(x => x.Attention, new[] { new DashboardPhone.AttentionItem(0, "ack", "Memo", "Holiday schedule", "HR", "Acknowledge") })
+            .Add(x => x.Attention, new[] { 
+                new DashboardPhone.AttentionItem(0, "missed-call-1", "m-call", "phone-missed", "Missed call from Ani", "Today, 08:12", "Call back", "/calls", Direct: true),
+                new DashboardPhone.AttentionItem(1, "ticket-1", "m-tickets", "life-buoy", "Printer", "ICT marked it fixed", "Confirm", "/tickets/1", Direct: true, ExternalUrl: "https://idesk.test/t/1"),
+                new DashboardPhone.AttentionItem(2, "ack-1", "m-memo", "megaphone", "Holiday schedule", "HR", "Read", "/news?post=1"),
+                new DashboardPhone.AttentionItem(3, "note-1", "m-notes", "at-sign", "A mention in Notes", "Notes", "Open", "/notes") })
             .Add(x => x.Tasks, new[] { new DashboardPhone.TaskItem(0, "Upload evidence", "Software sprint", "/projects/1", "Today", true) })
             .Add(x => x.Projects, new[] { new DashboardPhone.ProjectItem("Software sprint", "17 of 25 done", "/projects/1", 68) })
             .Add(x => x.OnAttention, i => opened = i).Add(x => x.OnCompleteTask, i => completed = i));
@@ -54,8 +58,14 @@ public class PhoneDashboardTests
         Assert.Equal("/calls?room=x", cut.Find(".m-dash-join").GetAttribute("href"));
         Assert.Contains("2 late", cut.Markup);
         Assert.Equal("68%", cut.Find(".m-dash-ring").GetAttribute("data-p"));
-        cut.Find(".m-dash-att").Click();
+        // Three rows, the rest behind "Show 1 more". A ticket is confirmed in iDesk; what can't be done here opens its page.
+        Assert.Equal(3, cut.FindAll(".mx-att").Count);
+        cut.Find("button.mx-do").Click();
         Assert.Equal(0, opened);
+        Assert.Equal("https://idesk.test/t/1", cut.Find("a.mx-do[target='_blank']").GetAttribute("href"));
+        Assert.Equal("/news?post=1", cut.Find("a.mx-do.soft").GetAttribute("href"));
+        cut.Find(".mx-all").Click();
+        Assert.Equal(4, cut.FindAll(".mx-att").Count);
         cut.Find("button[aria-label='Complete Upload evidence']").Click();
         Assert.Equal(0, completed);
     }
@@ -66,7 +76,86 @@ public class PhoneDashboardTests
         using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         var cut = ctx.Render<DashboardPhone>(p => p.Add(x => x.Name, "Jane"));
         Assert.Contains("Your day is clear", cut.Markup);
-        Assert.Equal("/calendar?new=1", cut.Find(".m-dash-join").GetAttribute("href"));
+        Assert.Equal("/calendar?new=1", cut.Find(".mx-slim a[href^='/calendar']").GetAttribute("href"));
+        Assert.Contains("All caught up", cut.Markup);
+        Assert.Contains("No open tasks", cut.Markup);
+    }
+
+    [Fact]
+    public void Clear_day_is_one_row_that_names_the_next_meeting_of_a_later_day()
+    {
+        using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = ctx.Render<DashboardPhone>(p => p.Add(x => x.DayClear, true)
+            .Add(x => x.NextTitle, "Briefing").Add(x => x.NextWhen, "Mon 4 Jan").Add(x => x.NextTime, "07:00"));
+        Assert.Contains("Next: Mon 4 Jan, 07:00", cut.Find("[data-widget='next']").TextContent);
+        Assert.Empty(cut.FindAll(".m-dashboard-next"));
+    }
+
+    [Fact]
+    public void Needs_you_is_first_by_default_and_a_saved_order_is_untouched()
+    {
+        using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        string[] Order(params string[] saved) => ctx.Render<DashboardPhone>(p => p.Add(x => x.Order, saved))
+            .FindAll("[data-widget]").Select(e => e.GetAttribute("data-widget")!).ToArray();
+        Assert.Equal(["attention", "next", "counters", "tasks", "messages", "projects", "news", "team"], Order());
+        string[] mine = ["next", "counters", "attention", "tasks", "messages", "projects", "news", "team"];
+        Assert.Equal(mine, Order(mine));
+        Assert.Equal(["next", "counters", "news", "attention", "tasks", "messages", "projects", "team"], Order("next", "counters", "news"));
+    }
+
+    [Theory]
+    [InlineData("Arif Wibisono", "Arif")]
+    [InlineData("M. Rizal", "M. Rizal")]
+    [InlineData("there", "there")]
+    public void Greeting_uses_the_first_name(string name, string shown)
+    {
+        using var ctx = new BunitContext(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        Assert.EndsWith(", " + shown, ctx.Render<DashboardPhone>(p => p.Add(x => x.Name, name)).Find(".m-dash-hero h2").TextContent);
+    }
+
+    private static IPop.Web.Pages.Dashboard.DashboardDto Payload(params (string Kind, string Title, Guid? Ref)[] rows) => new("Me",
+        new(0, 0, 0, 0, 0, 0, null, null, null, 0, 0), [],
+        IPop.Web.Pages.Dashboard.WithKeys(rows.Select(r => new IPop.Web.Pages.Dashboard.AttentionDto(r.Kind, r.Title, "Today, 08:12", "Call back", "/calls", RefId: r.Ref))),
+        [], [], [], [], [], 0, [], [], [], false);
+
+    [Fact]
+    public void Attention_keys_are_unique_even_for_look_alike_rows_without_a_ref_id()
+    {
+        // A payload stored before RefId existed: two missed calls from one person in the same minute (Blazor throws on equal keys).
+        var same = Guid.NewGuid();
+        var keys = Payload(("missed-call", "Missed call from Ani", null), ("missed-call", "Missed call from Ani", null), ("missed-call", "Missed call from Ani", null),
+            ("mention", "Ani mentioned you", same), ("mention", "Ani mentioned you", same)).Attention.Select(a => a.Key).ToList();
+        Assert.Equal(5, keys.Distinct().Count());
+        // Completing a task finds its overdue row by this key.
+        Assert.Equal($"overdue-{same:N}", Payload(("overdue", "Late", same)).Attention[0].Key);
+    }
+
+    [Fact]
+    public void Any_change_of_rows_or_order_counts_as_moving_but_new_text_does_not()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        var shown = Payload(("missed-call", "A", a), ("missed-call", "B", b));
+        bool Moves(IPop.Web.Pages.Dashboard.DashboardDto next) => IPop.Web.Pages.Dashboard.Moves("att", shown, next);
+        Assert.True(Moves(Payload(("missed-call", "B", b))));                                  // gone
+        Assert.True(Moves(Payload(("missed-call", "B", b), ("missed-call", "A", a))));         // reordered
+        Assert.True(Moves(Payload(("missed-call", "A", a), ("missed-call", "B", b), ("ack", "C", null)))); // added
+        Assert.False(Moves(Payload(("missed-call", "A, renamed", a), ("missed-call", "B", b))));
+    }
+
+    [Fact]
+    public void Live_reads_are_spread_over_4_seconds_also_after_the_gap()
+    {
+        TimeSpan Delay(int reads, double since, double random) => IPop.Web.Pages.Dashboard.LiveDelay(reads, TimeSpan.FromSeconds(since), random);
+        Assert.Equal((2d, 6d), (Delay(0, 60, 0).TotalSeconds, Delay(0, 60, 1).TotalSeconds));
+        Assert.Equal((4d, 8d), (Delay(0, 1, 0).TotalSeconds, Delay(0, 1, 1).TotalSeconds));
+        Assert.Equal((17d, 21d), (Delay(4, 0, 0).TotalSeconds, Delay(4, 0, 1).TotalSeconds));
+    }
+
+    [Fact]
+    public void Live_reads_slow_down_when_badges_keep_changing()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(3), IPop.Web.Pages.Dashboard.LiveGap(0));
+        Assert.Equal(TimeSpan.FromSeconds(15), IPop.Web.Pages.Dashboard.LiveGap(4));
     }
 
     [Fact]

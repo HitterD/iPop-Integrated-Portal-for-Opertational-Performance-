@@ -1,13 +1,14 @@
 @* Phone Dashboard v2 (docs/mockups/mobile-dashboard-v2.html, approved without weather): forest-green hero with
    the day's summary, round quick actions, Today (next meeting + Join, then the day's timeline), four colour
-   widgets, "Needs you" cards, My tasks, Messages, Projects (progress rings), News, Team online. Edit widgets
+   widgets, "Needs you" with its actions, My tasks, Messages, Projects (progress rings), News, Team online. Edit widgets
    reorders the sections (saved per user via OnOrder). Data comes from Pages/Dashboard.razor; this only renders. *@
-<PhoneScreen Title="Dashboard" LargeTitle="false" Class="m-dashboard-screen">
+@using IPop.Web.Components.Dashboard
+<PhoneScreen Title="Dashboard" LargeTitle="false" Class="m-dashboard-screen m-dx">
     <Trailing><button type="button" class="m-dashboard-edit" aria-label="@(editing ? "Done editing widgets" : "Edit widgets")" @onclick="() => editing = !editing"><i data-lucide="@(editing ? "check" : "pencil")"></i></button></Trailing>
     <ChildContent>
         <section class="m-dash-hero">
             <small>@DateTime.Now.ToString("dddd, d MMMM")</small>
-            <h2>@Greeting, @Name</h2>
+            <h2>@Greeting, @ShortName</h2>
             <p>@(Loading ? "Getting your day ready…" : SummaryText)</p>
         </section>
 
@@ -29,72 +30,95 @@
                 @switch (widget)
                 {
                     case "next":
-                        <header class="m-dash-sec"><h3>Today</h3><a href="/calendar">Calendar</a></header>
-                        <div class="m-dash-card m-dash-today">
-                            @if (NextTitle is not null)
-                            {
-                                <div class="m-dashboard-next">
-                                    <div class="m-dash-when"><b>@(NextTime ?? "—")</b><small>@NextWhen</small></div>
-                                    <div class="m-dash-tt"><b>@NextTitle</b>@if (NextSub is not null) {<small>@NextSub</small>}</div>
-                                    <a class="m-dash-join" href="@NextUrl">@(NextJoinable ? "Join" : "Open")</a>
-                                </div>
-                            }
-                            else
-                            {
-                                <div class="m-dashboard-next is-clear"><div class="m-dash-tt"><b>Your day is clear ☀️</b><small>No more meetings today</small></div><a class="m-dash-join" href="/calendar?new=1">Schedule</a></div>
-                            }
-                            @if (Agenda.Count > 0)
-                            {
-                                <div class="m-dash-tl">
-                                    @foreach (var item in Agenda.Take(5))
-                                    {
-                                        <a class="m-dashboard-row m-dash-tl-row @(item.Done ? "is-done" : "")" href="@item.Url"><span class="m-dash-t">@item.Time</span><i class="m-dash-dot k-@item.Kind"></i><span><b>@item.Title</b><small>@item.Subtitle</small></span></a>
-                                    }
-                                </div>
-                            }
-                            else if (Loading) { <p class="m-dashboard-empty">Loading agenda…</p> }
-                        </div>
+                        @if (Loading) { <header class="m-dash-sec"><h3>Today</h3><a href="/calendar">Calendar</a></header> <div class="m-dash-card m-dx-sk"><DashSkeleton Rows="2" /></div> }
+                        else if (DayClear || (NextTitle is null && Agenda.Count == 0))
+                        {
+                            <div class="mx-slim"><span class="m-dash-ic c-cal"><i data-lucide="calendar-days"></i></span><span><b>Your day is clear</b><small>@(NextTitle is null ? "Nothing planned today" : $"Next: {NextWhen}, {NextTime}")</small></span><a href="/calendar?new=1">Schedule</a></div>
+                        }
+                        else
+                        {
+                            <header class="m-dash-sec"><h3>Today</h3><a href="/calendar">Calendar</a></header>
+                            <div class="m-dash-card m-dash-today">
+                                @if (NextTitle is not null)
+                                {
+                                    <div class="m-dashboard-next">
+                                        <div class="m-dash-when"><b>@(NextTime ?? "—")</b><small>@NextWhen</small></div>
+                                        <div class="m-dash-tt"><b>@NextTitle</b>@if (NextSub is not null) {<small>@NextSub</small>}</div>
+                                        <a class="m-dash-join" href="@NextUrl">@(NextJoinable ? "Join" : "Open")</a>
+                                    </div>
+                                }
+                                @if (Agenda.Count > 0)
+                                {
+                                    <div class="m-dash-tl">
+                                        @foreach (var item in Agenda.Take(5))
+                                        {
+                                            <a class="m-dashboard-row m-dash-tl-row @(item.Done ? "is-done" : "")" href="@item.Url"><span class="m-dash-t">@item.Time</span><i class="m-dash-dot k-@item.Kind"></i><span><b>@item.Title</b><small>@item.Subtitle</small></span></a>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
                         break;
                     case "counters":
                         <div class="m-dashboard-counters">
                             @foreach (var counter in Counters)
                             {
-                                <a class="m-dashboard-counter" href="@counter.Url"><span class="m-dash-ic @counter.Color"><i data-lucide="@counter.Icon"></i></span><strong>@(Loading ? "—" : counter.Value.ToString())</strong><span>@counter.Label</span>@if (counter.Badge is { } badge) {<em>@badge</em>}</a>
+                                <a class="m-dashboard-counter @(!Loading && counter.Value == 0 ? "zero" : "") @(Bumps.ContainsKey(counter.Key) ? "bump" : "")" href="@counter.Url" aria-label="@(Loading ? counter.Label : $"{counter.Value} {counter.Long}{(counter.Badge is null ? "" : $", {counter.Badge}")}")"><span class="m-dash-ic @counter.Color"><i data-lucide="@counter.Icon"></i></span>@if (Loading) {<strong>—</strong>} else {<strong data-count="@counter.Value"></strong>}<span>@counter.Label</span>@if (counter.Badge is { } badge) {<em>@badge</em>}@if (Bumps.TryGetValue(counter.Key, out var plus)) {<span class="plus" aria-hidden="true">+@plus</span>}</a>
                             }
                         </div>
                         break;
                     case "attention":
-                        @if (Attention.Count > 0)
+                        @if (Loading) { <header class="m-dash-sec"><h3>Needs you</h3><a href="/notifications">See all</a></header> <div class="m-dash-card m-dx-sk"><DashSkeleton Rows="3" /></div> }
+                        else if (Attention.Count == 0)
                         {
-                            <header class="m-dash-sec"><h3>Needs you</h3><a href="/notifications">See all</a></header>
-                            <div class="m-dash-cards">
-                                @foreach (var a in Attention.Take(6))
+                            <div class="mx-slim"><span class="m-dash-ic c-chat"><i data-lucide="check"></i></span><span><b>All caught up</b><small>Nothing needs you right now</small></span><a href="/notifications">See all</a></div>
+                        }
+                        else
+                        {
+                            <header class="m-dash-sec"><h3>Needs you<span class="ct">@Attention.Count</span></h3><a href="/notifications">See all</a></header>
+                            <div class="m-dash-card">
+                                @foreach (var a in Attention.Take(showAll ? int.MaxValue : AttentionTop))
                                 {
                                     var item = a;
-                                    <button type="button" class="m-dash-att k-@item.Kind" @onclick="() => OnAttention.InvokeAsync(item.Key)"><span class="m-dash-k">@item.KindLabel</span><b>@item.Title</b><small>@item.Subtitle</small><span class="m-dash-cta">@item.Cta</span></button>
+                                    <div class="mx-att @item.Module @item.State" data-k="@item.Id" @key="item.Id">
+                                        <span class="mx-sq"><i data-lucide="@item.Icon"></i></span>
+                                        <a href="@item.Url"><b>@item.Title</b><small>@item.Subtitle</small></a>
+                                        @if (item.ExternalUrl is { Length: > 0 }) { <a class="mx-do" href="@item.ExternalUrl" target="_blank" rel="noopener noreferrer" aria-label="@($"{item.Cta} in iDesk: {item.Title}")">@item.Cta</a> }
+                                        else if (item.Direct) { <button type="button" class="mx-do" aria-label="@($"{item.Cta}: {item.Title}")" @onclick="() => OnAttention.InvokeAsync(item.Key)">@item.Cta</button> }
+                                        else { <a class="mx-do soft" href="@item.Url" aria-label="@($"{item.Cta}: {item.Title}")">@item.Cta</a> }
+                                    </div>
                                 }
+                                @if (Attention.Count > AttentionTop) { <button type="button" class="mx-all" aria-expanded="@(showAll ? "true" : "false")" @onclick="() => showAll = !showAll">@(showAll ? "Show less" : $"Show {Attention.Count - AttentionTop} more")</button> }
                             </div>
                         }
                         break;
                     case "tasks":
-                        <header class="m-dash-sec"><h3>My tasks</h3><a href="/projects">Projects</a></header>
-                        <div class="m-dash-card">
-                            @foreach (var t in Tasks.Take(5))
-                            {
-                                var task = t;
-                                <div class="m-dashboard-task"><button type="button" class="m-dash-chk" aria-label="Complete @task.Title" @onclick="() => OnCompleteTask.InvokeAsync(task.Key)"></button><a href="@task.Url"><b>@task.Title</b><small>@task.Subtitle</small></a><span class="m-dash-due @(task.Late ? "late" : "")">@task.Due</span></div>
-                            }
-                            @if (Tasks.Count == 0) { <p class="m-dashboard-empty">@(Loading ? "Loading tasks…" : "No open tasks. Nice.")</p> }
-                        </div>
+                        @if (!Loading && Tasks.Count == 0)
+                        {
+                            <div class="mx-slim"><span class="m-dash-ic c-proj"><i data-lucide="circle-check"></i></span><span><b>My tasks</b><small>No open tasks</small></span><a href="/projects?newTask=1">New task</a></div>
+                        }
+                        else
+                        {
+                            <header class="m-dash-sec"><h3>My tasks</h3><a href="/projects">Projects</a></header>
+                            <div class="m-dash-card @(Loading ? "m-dx-sk" : "")">
+                                @if (Loading) { <DashSkeleton Rows="3" /> }
+                                @foreach (var t in Tasks.Take(5))
+                                {
+                                    var task = t;
+                                    <div class="m-dashboard-task @task.State" data-k="@task.Id" @key="task.Key"><button type="button" class="m-dash-chk" aria-label="Complete @task.Title" @onclick="() => OnCompleteTask.InvokeAsync(task.Key)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-8" /></svg></button><a href="@task.Url"><b>@task.Title</b><small>@task.Subtitle</small></a><span class="m-dash-due @(task.Late ? "late" : "")">@task.Due</span></div>
+                                }
+                            </div>
+                        }
                         break;
                     case "messages":
                         <header class="m-dash-sec"><h3>Messages</h3><a href="/chat">Chat</a></header>
-                        <div class="m-dash-card">
+                        <div class="m-dash-card @(Loading ? "m-dx-sk" : "")">
+                            @if (Loading) { <DashSkeleton Rows="3" /> }
                             @foreach (var c in Chats.Take(4))
                             {
-                                <a class="m-dashboard-row m-dash-chat" href="@c.Url"><PersonAvatar UserId="@c.UserId" Name="@c.Title" Size="40" Decorative="true" /><span><b>@c.Title</b><small>@c.Subtitle</small></span>@if (c.Unread > 0) {<em class="m-dash-unr">@(c.Unread > 99 ? "99+" : c.Unread.ToString())</em>}</a>
+                                <a class="m-dashboard-row m-dash-chat @c.State" href="@c.Url"><PersonAvatar UserId="@c.UserId" Name="@c.Title" Size="40" Decorative="true" /><span><b>@c.Title</b><small>@c.Subtitle</small></span>@if (c.Unread > 0) {<em class="m-dash-unr">@(c.Unread > 99 ? "99+" : c.Unread.ToString())</em>}</a>
                             }
-                            @if (Chats.Count == 0) { <p class="m-dashboard-empty">@(Loading ? "Loading messages…" : "No recent messages.")</p> }
+                            @if (!Loading && Chats.Count == 0) { <p class="m-dashboard-empty">No recent messages.</p> }
                         </div>
                         break;
                     case "projects":
@@ -132,12 +156,15 @@
 @code {
     public record Item(string Title, string Subtitle, string Url);
     public record AgendaItem(string Time, string Title, string Subtitle, string Url, string Kind, bool Done);
-    public record AttentionItem(int Key, string Kind, string KindLabel, string Title, string Subtitle, string Cta);
-    public record TaskItem(int Key, string Title, string Subtitle, string Url, string Due, bool Late);
-    public record ChatItem(string Title, string Subtitle, string Url, Guid? UserId, int Unread);
+    /// Direct: the button acts here (OnAttention) instead of opening Url. ExternalUrl: the button opens the ticket in iDesk.
+    /// State: row classes for new / working / done (Pages/Dashboard.Live.cs).
+    public record AttentionItem(int Key, string Id, string Module, string Icon, string Title, string Subtitle, string Cta, string Url,
+        bool Direct = false, string? ExternalUrl = null, string State = "");
+    public record TaskItem(int Key, string Title, string Subtitle, string Url, string Due, bool Late, string? Id = null, string State = "");
+    public record ChatItem(string Title, string Subtitle, string Url, Guid? UserId, int Unread, string State = "");
     public record ProjectItem(string Title, string Subtitle, string Url, int Progress);
     public record PersonItem(string Title, Guid UserId);
-    private record Counter(string Label, string Icon, string Url, int Value, string Color, string? Badge);
+    private record Counter(string Key, string Label, string Long, string Icon, string Url, int Value, string Color, string? Badge);
 
     [Parameter] public string Name { get; set; } = "there";
     [Parameter] public string Greeting { get; set; } = "Good morning";
@@ -155,6 +182,10 @@
     [Parameter] public string? NextSub { get; set; }
     [Parameter] public bool NextJoinable { get; set; }
     [Parameter] public string NextUrl { get; set; } = "/calendar";
+    /// Nothing on today's agenda: Today shrinks to one row (NextTitle may then name a later day's meeting).
+    [Parameter] public bool DayClear { get; set; }
+    /// Counters that just went up, with by how much.
+    [Parameter] public IReadOnlyDictionary<string, int> Bumps { get; set; } = new Dictionary<string, int>();
     [Parameter] public IReadOnlyList<AgendaItem> Agenda { get; set; } = [];
     [Parameter] public IReadOnlyList<Item> News { get; set; } = [];
     [Parameter] public IReadOnlyList<AttentionItem> Attention { get; set; } = [];
@@ -170,15 +201,18 @@
     /// Extras below the widgets (admin status, tickets, files).
     [Parameter] public RenderFragment? AdditionalWidgets { get; set; }
 
-    private bool editing;
-    private static readonly string[] Defaults = ["next", "counters", "attention", "tasks", "messages", "projects", "news", "team"];
+    private const int AttentionTop = 3;
+    private bool editing, showAll;
+    /// First name only: the hero is one line high. An initial ("M. Rizal") is not a name to greet with.
+    private string ShortName => Name.Split(' ', 2)[0] is { Length: > 2 } first && !first.EndsWith('.') ? first : Name;
+    private static readonly string[] Defaults = ["attention", "next", "counters", "tasks", "messages", "projects", "news", "team"];
     private List<string> Widgets = [..Defaults];
     private IEnumerable<Counter> Counters =>
     [
-        new("Unread chats", "message-circle", "/chat", ChatUnread, "c-chat", null),
-        new("Unread mail", "mail", "/mail", MailUnread, "c-mail", null),
-        new("Open tasks", "circle-check", "/projects", OpenTasks, "c-proj", OverdueTasks > 0 ? $"{OverdueTasks} late" : null),
-        new(MissedCalls == 1 ? "Missed call" : "Missed calls", "phone-missed", "/calls", MissedCalls, "c-calls", null),
+        new("chat", "Chats", "unread chats", "message-circle", "/chat", ChatUnread, "c-chat", null),
+        new("mail", "Mail", "unread mail", "mail", "/mail", MailUnread, "c-mail", null),
+        new("tasks", "Tasks", "open tasks", "circle-check", "/projects", OpenTasks, "c-proj", OverdueTasks > 0 ? $"{OverdueTasks} late" : null),
+        new("missed", "Missed", MissedCalls == 1 ? "missed call" : "missed calls", "phone-missed", "/calls", MissedCalls, "c-calls", null),
     ];
     // Saved orders from v1 (next/counters/agenda/news) keep working: unknown keys drop, new ones append in default order.
     protected override void OnParametersSet() => Widgets = Order.Where(Defaults.Contains).Concat(Defaults).Distinct().ToList();
