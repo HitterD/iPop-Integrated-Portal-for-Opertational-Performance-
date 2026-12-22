@@ -71,7 +71,12 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     /// "connect_failed" and leaves no half-joined room behind, so a retry of the same key really connects.
     /// <paramref name="password"/>: the booking's 6 digits for someone who is not invited (v2 §1.3); invited people send none.
     /// Booking errors: "no_booking", "password_required", "wrong_password", "too_many_attempts".
-    public async Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinAsync(string key, string? password = null)
+    public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinAsync(string key, string? password = null) =>
+        JoinCoreAsync(key, () => auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{key}/join",
+            string.IsNullOrEmpty(password) ? null : new { password }));
+
+    /// <paramref name="post"/> asks the API for the room token (room key + passcode, or a meeting link).
+    private async Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinCoreAsync(string key, Func<Task<HttpResponseMessage>> post)
     {
         if (Room?.Key == key) { Minimized = false; Raise(); return (null, []); }
         if (calls.HasLiveCall) return ("in_call", []);
@@ -83,8 +88,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             MeetingRoomJoinDto? dto;
             try
             {
-                var res = await auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{key}/join",
-                    string.IsNullOrEmpty(password) ? null : new { password });
+                var res = await post();
                 if (!res.IsSuccessStatusCode) return await ReadJoinErrorAsync(res);
                 dto = await res.Content.ReadFromJsonAsync<MeetingRoomJoinDto>();
             }
@@ -197,7 +201,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         Room = null; People = []; MicOn = CamOn = Sharing = RecordingPc = false; RecordingServer = null;
         Minimized = false; MeetingTitle = null; ConnectionState = "";
         chat.Clear(); chatIds.Clear(); Unread = 0; ChatOpen = false;
-        Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null;
+        Booking = null; leavingWarnedFor = null; CameraCount = 0; RoomPassword = null; passwordFor = null; MeetingCode = null;
     }
 
     public async Task ToggleMicAsync()
@@ -326,7 +330,9 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             catch (Exception e) when (e is FormatException or KeyNotFoundException or InvalidOperationException) { RecordingServer = null; }
             // Booking writes can race and briefly revert: the UI just follows (no toasts), except the 1-minute
             // "next booking" notice, which fires once per takeover moment.
+            var was = Booking;
             Booking = ParseBooking(doc);
+            NoticeLockChange(was, Booking);
         }
         if (Booking is { MeetingId: var bookingMeeting } && bookingMeeting != Guid.Empty && bookingMeeting != passwordFor)
         {
@@ -334,7 +340,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             RoomPassword = null;
             _ = LoadRoomPasswordAsync(bookingMeeting);
         }
-        else if (Booking is null) { passwordFor = null; RoomPassword = null; }
+        else if (Booking is null) { passwordFor = null; RoomPassword = null; MeetingCode = null; }
         if (Booking is { Leaving: true, TakeoverAt: { } takeover, NextStartAt: var next } && leavingWarnedFor != takeover)
         {
             leavingWarnedFor = takeover;
@@ -451,7 +457,8 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
 
     /// The current booking from the room metadata. Leaving = this user is not allowed in the next booking and will be
     /// moved out at TakeoverAt (the API fills the list only from one minute before).
-    public record BookingInfo(Guid OrganizerId, DateTime EndAt, DateTime? NextStartAt, DateTime? TakeoverAt, bool Leaving, Guid MeetingId = default);
+    public record BookingInfo(Guid OrganizerId, DateTime EndAt, DateTime? NextStartAt, DateTime? TakeoverAt, bool Leaving, Guid MeetingId = default,
+        DateTime? LockedAt = null, string? LockedBy = null);
 
     public BookingInfo? Booking { get; private set; }
     public bool IsOrganizer => Booking is { } b && MyId != Guid.Empty && b.OrganizerId == MyId;
@@ -532,7 +539,10 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             var leaving = me is not null && b.TryGetProperty("leaving", out var l) && l.ValueKind == JsonValueKind.Array
                 && l.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == me);
             var meetingId = b.TryGetProperty("meetingId", out var mid) && mid.ValueKind == JsonValueKind.String && mid.TryGetGuid(out var g) ? g : Guid.Empty;
-            return new BookingInfo(organizer, end, Time(b, "nextStartAt"), Time(b, "takeoverAt"), leaving, meetingId);
+            var (lockedAt, lockedBy) = b.TryGetProperty("locked", out var lk) && lk.ValueKind == JsonValueKind.Object && Time(lk, "at") is { } at
+                ? (at, lk.TryGetProperty("by", out var by) && by.ValueKind == JsonValueKind.String ? by.GetString() : null)
+                : ((DateTime?)null, (string?)null);
+            return new BookingInfo(organizer, end, Time(b, "nextStartAt"), Time(b, "takeoverAt"), leaving, meetingId, lockedAt, lockedBy);
         }
         catch (Exception e) when (e is InvalidOperationException or FormatException) { return null; }
     }
@@ -544,7 +554,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     public string? RoomPassword { get; private set; }
     private Guid? passwordFor;
 
-    private sealed record MeetingPasswordDto(Guid Id, string? RoomPassword);
+    private sealed record MeetingPasswordDto(Guid Id, string? RoomPassword, string? MeetingCode = null);
 
     private async Task LoadRoomPasswordAsync(Guid meetingId)
     {
@@ -555,6 +565,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
             var dto = await res.Content.ReadFromJsonAsync<MeetingPasswordDto>(ChatJson);
             if (passwordFor != meetingId || Room is null) return;
             RoomPassword = dto?.RoomPassword is { Length: 6 } pw ? pw : null;
+            MeetingCode = dto?.MeetingCode is { Length: 9 } code ? code : null;
             Raise();
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException) { }

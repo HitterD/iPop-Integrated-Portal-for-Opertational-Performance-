@@ -1,0 +1,134 @@
+@* Meeting rooms 10 (mockup 4): "Join a meeting" with the Meeting ID + passcode from an invitation. A wrong ID and a wrong
+   passcode get the same message (the server answers the same); after 5 tries in 5 minutes the server makes you wait.
+   Continue checks on the server, keeps the passcode in this tab (js/meeting-link.js) and opens the prep screen. *@
+@implements IDisposable
+@inject MeetingRoomState Rooms
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (Open)
+{
+    <div class="callx-dialog-backdrop" @onclick="CloseAsync"></div>
+    <div class="callx-dialog jm" role="dialog" aria-modal="true" aria-labelledby="jm-title" @onkeydown="KeyAsync">
+        <div class="jm-head">
+            <span class="jm-ic" aria-hidden="true"><i data-lucide="log-in"></i></span>
+            <div>
+                <h2 id="jm-title">Join a meeting</h2>
+                <p>Use the Meeting ID and passcode from your invitation.</p>
+            </div>
+        </div>
+        <label class="jm-k" for="jm-id">Meeting ID</label>
+        <input id="jm-id" class="jm-id @(bad ? "bad" : "")" inputmode="numeric" autocomplete="off" placeholder="000 000 000" maxlength="11"
+               value="@IPop.Application.Hall.MeetingCodes.Format(code)" @oninput="OnCode" disabled="@Waiting" aria-invalid="@(bad ? "true" : "false")"
+               aria-describedby="jm-msg" />
+        <span class="jm-k" id="jm-pc-k">Passcode</span>
+        <div class="jm-pc @(Waiting ? "off" : "")">
+            <input id="jm-pc" class="jm-pc-in" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="@passcode" @oninput="OnPasscode"
+                   disabled="@Waiting" aria-labelledby="jm-pc-k" aria-describedby="jm-msg" aria-invalid="@(bad ? "true" : "false")" />
+            @for (var i = 0; i < 6; i++)
+            {
+                var at = i;
+                <span class="jm-box @(at == passcode.Length && !Waiting ? "cur" : "") @(bad ? "bad" : "")" aria-hidden="true">@(at < passcode.Length ? passcode[at].ToString() : "·")</span>
+            }
+        </div>
+        <p id="jm-msg" class="jm-msg" role="status" aria-live="polite">
+            @if (Waiting)
+            {
+                <i data-lucide="timer"></i><span>Too many tries. You can try again in <b>@Clock</b>.</span>
+            }
+            else if (bad)
+            {
+                <i data-lucide="circle-alert"></i><span>The Meeting ID or passcode isn't right. @(triesLeft == 1 ? "1 try left." : $"{triesLeft} tries left.")</span>
+            }
+            else if (failed)
+            {
+                <i data-lucide="wifi-off"></i><span>iPop couldn't check it. Try again.</span>
+            }
+        </p>
+        <div class="jm-btns">
+            <button type="button" class="jm-btn" @onclick="CloseAsync">Cancel</button>
+            <button type="button" class="jm-btn primary" disabled="@(!Ready || busy || Waiting)" @onclick="ContinueAsync">
+                @(Waiting ? $"Try again in {Clock}" : "Continue")
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    /// Prefilled Meeting ID (the prep screen's "Enter new passcode").
+    [Parameter] public string? Code { get; set; }
+    /// Set on the prep screen itself: called with the Meeting ID instead of navigating (the same page must reload).
+    [Parameter] public EventCallback<string> OnOpened { get; set; }
+
+    private string code = "", passcode = "";
+    private bool busy, failed, wasOpen, bad;
+    private int triesLeft;
+    private DateTime? waitUntil;
+    private Timer? tick;
+
+    private bool Ready => code.Length == IPop.Application.Hall.MeetingCodes.Length && passcode.Length == IPop.Application.Hall.RoomPasswords.Length;
+    private bool Waiting => waitUntil is { } w && w > DateTime.UtcNow;
+    private string Clock => waitUntil is { } w && w > DateTime.UtcNow ? $"{(int)(w - DateTime.UtcNow).TotalMinutes}:{(w - DateTime.UtcNow).Seconds:00}" : "0:00";
+
+    protected override void OnParametersSet()
+    {
+        if (Open && !wasOpen) { code = Digits(Code, 9); passcode = ""; bad = failed = false; }
+        wasOpen = Open;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Open) return;
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private static string Digits(string? s, int max) => new string((s ?? "").Where(char.IsAsciiDigit).Take(max).ToArray());
+
+    private void OnCode(ChangeEventArgs e) { code = Digits(e.Value?.ToString(), 9); bad = failed = false; }
+    private void OnPasscode(ChangeEventArgs e) { passcode = Digits(e.Value?.ToString(), 6); bad = failed = false; }
+
+    private async Task KeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await CloseAsync();
+        else if (e.Key == "Enter" && Ready && !busy && !Waiting) await ContinueAsync();
+    }
+
+    private async Task ContinueAsync()
+    {
+        busy = true; bad = failed = false;
+        try
+        {
+            var r = await Rooms.OpenLinkAsync(code, passcode);
+            switch (r.Error)
+            {
+                case null:
+                    await JS.InvokeVoidAsync("ipopMeetingLink.keep", code, passcode);
+                    await OpenChanged.InvokeAsync(false);
+                    if (OnOpened.HasDelegate) await OnOpened.InvokeAsync(code);
+                    else Nav.NavigateTo(IPop.Application.Hall.MeetingCodes.LinkPath(code));
+                    return;
+                case "wrong": bad = true; triesLeft = r.TriesLeft; passcode = ""; break;
+                case "too_many_attempts": StartWait(r.RetryAfter); passcode = ""; break;
+                default: failed = true; break;
+            }
+        }
+        finally { busy = false; }
+    }
+
+    private void StartWait(int seconds)
+    {
+        waitUntil = DateTime.UtcNow.AddSeconds(seconds);
+        tick?.Dispose();
+        tick = new Timer(_ => InvokeAsync(() =>
+        {
+            if (!Waiting) { tick?.Dispose(); tick = null; waitUntil = null; }
+            StateHasChanged();
+        }), null, 1000, 1000);
+    }
+
+    private async Task CloseAsync() => await OpenChanged.InvokeAsync(false);
+
+    public void Dispose() => tick?.Dispose();
+}

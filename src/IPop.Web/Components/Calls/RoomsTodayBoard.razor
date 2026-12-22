@@ -228,7 +228,7 @@ else
         else if (r.People.Count >= r.Capacity) { <button type="button" class="cx-use ghost mrt-act" disabled>Room is full</button> }
         else if (r.Access == MeetingRoomAccess.Locked)
         {
-            <button type="button" class="cx-use ghost-key mrt-act" disabled="@busy" aria-label="@($"Enter {r.Name} with password")" title="Booked by someone else: enter with the meeting password" @onclick="() => OnPassword.InvokeAsync(r)"><i data-lucide="key-round"></i>Password</button>
+            <button type="button" class="cx-use ghost-key mrt-act" disabled="@busy" aria-label="@($"Enter {r.Name} with the passcode")" title="Booked by someone else: enter with the meeting passcode" @onclick="() => OnPassword.InvokeAsync(r)"><i data-lucide="key-round"></i>Passcode</button>
         }
         else
         {

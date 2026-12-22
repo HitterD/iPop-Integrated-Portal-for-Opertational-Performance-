@@ -57,7 +57,7 @@ public class BookingSheetTests
         Assert.Equal(["Now", "30m", "1h", "2h", "Until 17:00"], cut.FindAll(".qc").Select(b => b.TextContent.Trim()).ToArray());
         Assert.Equal("1 h", cut.Find(".durt").TextContent.Trim());
         Assert.Contains("1h", cut.Find(".qc.on").TextContent);
-        Assert.Contains("Room locks for this booking; invited people join directly; you get a password for guests.", cut.Find(".note-s").TextContent);
+        Assert.Contains("Room locks for this booking; invited people join directly; you get a passcode for colleagues who aren’t invited.", cut.Find(".note-s").TextContent);
         Assert.Equal("More options…", cut.Find(".bs-more").TextContent.Trim());
         Assert.Equal("Book", Primary(cut));
         Assert.Equal(["Other rooms free at this time:", "Robusta· free", "Toraja· free"],

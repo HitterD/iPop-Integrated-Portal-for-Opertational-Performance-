@@ -29,6 +29,10 @@
             <div class="mr-room">
                 <span class="mr-sw" aria-hidden="true"></span>
                 <div><b>@room.Name</b><small class="mr-sub">@Subtitle</small></div>
+                @if (Rooms.Locked)
+                {
+                    <span class="mr-locked" role="status" title="Nobody new can join"><i data-lucide="lock"></i>Locked</span>
+                }
             </div>
             @if (Rooms.RecordingServer is { } srv)
             {
@@ -274,11 +278,15 @@
             </aside>;
     private RenderFragment MeetingPeople => @<aside class="mr-people" aria-label="People in this room">
                 <h4>In this room <span>@Rooms.People.Count of 20</span></h4>
-                @if (Rooms.RoomPassword is { } roomPw)
+                @if (Rooms.IsOrganizer && Rooms.Booking is not null)
                 {
-                    @* Organizer and invitees only (the API gives nobody else the password): share it with a guest. *@
+                    <MeetingHostControls Locked="Rooms.Locked" Passcode="@Rooms.RoomPassword" OnLock="SetLockAsync" OnChangePasscode="ChangePasscodeAsync" />
+                }
+                else if (Rooms.RoomPassword is { } roomPw)
+                {
+                    @* Organizer and invitees only (the API gives nobody else the passcode): share it with a guest. *@
                     <div class="mr-pw-row">
-                        <i data-lucide="key-round"></i><span>Room password <b>@IPop.Application.Hall.RoomPasswords.Format(roomPw)</b></span>
+                        <i data-lucide="key-round"></i><span>Passcode <b>@IPop.Application.Hall.RoomPasswords.Format(roomPw)</b></span>
                         <button type="button" class="mr-pw-copy" @onclick="CopyPasswordAsync">Copy</button>
                     </div>
                 }
@@ -399,7 +407,20 @@
         bool ok;
         try { ok = await JS.InvokeAsync<bool>("ipopLinks.copy", pw); }
         catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { ok = false; }
-        ShowToast(ok ? "Password copied." : $"Couldn't copy. The password is {IPop.Application.Hall.RoomPasswords.Format(pw)}.", "key-round");
+        ShowToast(ok ? "Passcode copied." : $"Couldn't copy. The passcode is {IPop.Application.Hall.RoomPasswords.Format(pw)}.", "key-round");
+    }
+
+    private async Task SetLockAsync(bool locked)
+    {
+        var error = await Rooms.SetLockAsync(locked);
+        if (error is null) ShowToast(locked ? "Room locked. Nobody new can join." : "Room unlocked.", locked ? "lock" : "lock-open");
+        else ShowToast(error == "not_running" ? "You can lock the room only while the meeting is on." : "The room lock couldn't be changed. Try again.", "lock");
+    }
+
+    private async Task ChangePasscodeAsync()
+    {
+        var error = await Rooms.ChangePasscodeAsync();
+        ShowToast(error is null ? "New passcode made. The old link no longer works." : "The passcode couldn't be changed. Try again.", "key-round");
     }
 
     private void TogglePeople()
@@ -569,6 +590,12 @@
             "next_booking" => new("timer", $"The next booking starts at {name} — you'll be moved out in 1 minute.", "People invited to the next booking can stay."),
             _ => null,
         };
+        if (code is "room_locked" or "room_unlocked")
+        {
+            var text = code == "room_locked" ? "Room locked. Nobody new can join." : "Room unlocked.";
+            if (Rooms.Minimized) Toasts.Show(text, ToastKind.Info); else ShowToast(text, code == "room_locked" ? "lock" : "lock-open");
+            return;
+        }
         if (code == "flip_failed")
         {
             ShowToast("Could not switch the camera.", "switch-camera");
@@ -621,7 +648,8 @@
     private async Task CopyLinkAsync()
     {
         if (Rooms.Room is not { } room) return;
-        var link = new Uri(new Uri(Nav.BaseUri), $"calls?tab=rooms&join={Uri.EscapeDataString(room.Key)}").ToString();
+        // The meeting's own link when this person has its passcode (organizer, invitees); else the room's.
+        var link = Rooms.MeetingLink(Nav.BaseUri) ?? new Uri(new Uri(Nav.BaseUri), $"calls?tab=rooms&join={Uri.EscapeDataString(room.Key)}").ToString();
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);

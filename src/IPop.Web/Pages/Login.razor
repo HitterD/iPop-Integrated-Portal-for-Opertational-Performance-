@@ -58,6 +58,8 @@
 
 @code {
     [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+    /// A Calls & Meetings link (App.CallsReturn, checked again here) survives the forced password change.
+    private string SetPasswordUrl => App.CallsReturnQuery(ReturnUrl) is { Length: > 0 } q ? "/set-password?" + q : "/set-password";
     private string nik = "", password = "";
     private string noteText = "First time? Sign in with the default password 1234, then set your own.";
     private string noteIcon = "info";
@@ -117,7 +119,7 @@
             if (!busy && await Auth.TryRestoreAsync())
             {
                 if (!gone.IsCancellationRequested)
-                    Nav.NavigateTo(Auth.MustChangePassword ? "/set-password" : App.SafeReturn(ReturnUrl) ?? "/dashboard");
+                    Nav.NavigateTo(Auth.MustChangePassword ? SetPasswordUrl : App.SafeReturn(ReturnUrl) ?? "/dashboard");
                 return;
             }
             try { await Task.Delay(ReconnectEvery, gone.Token); } catch (OperationCanceledException) { return; }
@@ -173,7 +175,7 @@
             }
 
             password = "";
-            if (Auth.MustChangePassword) { Nav.NavigateTo("/set-password"); return; }
+            if (Auth.MustChangePassword) { Nav.NavigateTo(SetPasswordUrl); return; }
 
             // Exit: check on the button, card lifts away, welcome mark; then the shell animates in.
             success = true;

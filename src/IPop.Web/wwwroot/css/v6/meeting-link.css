@@ -1,0 +1,147 @@
+/* Meeting rooms 10, PR A (mockups 4, 5, 6): the prep screen (/calls/j/{id}, .ml-*), the Join a meeting dialog (.jm),
+   the organizer's Host controls (.mhc, light in the booking detail, dark in the meeting) and the Locked badge.
+   Room colours come from meeting-kit.css (.r-{key} .grad). */
+
+/* ---------- prep page ---------- */
+.ml-page { max-width:980px; margin:0 auto; padding:28px 24px 48px; display:flex; flex-direction:column; gap:14px; }
+.ml-page:not(.ml-ready) { max-width:520px; }
+.ml-back { display:inline-flex; align-items:center; gap:2px; align-self:flex-start; color:var(--accent); font-weight:600; font-size:14px; text-decoration:none; }
+.ml-back .lucide { width:16px; height:16px; }
+.ml-card { background:var(--surface); border:1px solid var(--line-soft); border-radius:20px; overflow:hidden; box-shadow:var(--sh-card); }
+.ml-head { position:relative; display:flex; align-items:center; gap:14px; padding:16px 18px; color:#fff; border-radius:20px 20px 0 0; overflow:hidden; }
+.ml-right > .ml-head { border-radius:20px; }
+.ml-head small { display:block; font-size:12px; font-weight:600; opacity:.85; }
+.ml-head h1 { margin:1px 0 2px; font-size:22px; font-weight:800; line-height:1.2; color:#fff; }
+.ml-head span { font-size:13px; opacity:.92; }
+.ml-art { flex:none; width:56px; height:56px; border-radius:16px; display:grid; place-items:center; background:rgba(255,255,255,.16); box-shadow:inset 0 0 0 1px rgba(255,255,255,.28); }
+.ml-art .lucide { width:28px; height:28px; color:#fff; }
+.ml-body { display:flex; flex-direction:column; align-items:center; text-align:center; gap:12px; padding:24px 24px 22px; }
+.ml-body h1, .ml-body h2 { margin:0; font-size:20px; font-weight:800; color:var(--ink); }
+.ml-body p { margin:0; color:var(--ink-2); font-size:14px; line-height:1.5; }
+.ml-ic { width:52px; height:52px; border-radius:16px; display:grid; place-items:center; background:var(--success-soft); color:var(--success-ink); }
+.ml-ic.warn { background:var(--warn-soft); color:var(--warn); }
+.ml-ic.bad { background:var(--danger-soft); color:var(--danger); }
+.ml-ic .lucide { width:24px; height:24px; }
+.ml-count { display:flex; gap:8px; }
+.ml-count span { min-width:74px; padding:8px 10px 6px; border-radius:14px; background:color-mix(in srgb, var(--ink) 6%, transparent); display:flex; flex-direction:column; align-items:center; }
+.ml-count b { font-size:30px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; color:var(--ink); }
+.ml-count small { font-size:12px; color:var(--ink-3); }
+.ml-btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; padding:0 16px; border:0; border-radius:12px;
+  background:color-mix(in srgb, var(--ink) 8%, transparent); color:var(--ink); font:600 15px/1 inherit; text-decoration:none; cursor:pointer; }
+.ml-btn.primary { background:#2e9e5b; color:#fff; }
+.ml-btn.primary:hover { background:#278a4f; }
+.ml-btn.big { min-height:50px; font-size:17px; }
+.ml-btn:disabled { opacity:.55; cursor:default; }
+.ml-btn .lucide { width:18px; height:18px; }
+.ml-btn:focus-visible, .jm-btn:focus-visible, .mhc-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.ml-skel .ml-head { height:96px; background:var(--surface-2); }
+.ml-skel .ml-body span { width:60%; height:14px; border-radius:7px; background:var(--surface-2); }
+
+.ml-grid { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); gap:18px; align-items:start; }
+.ml-left, .ml-right { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.ml-now { display:flex; flex-direction:column; gap:8px; padding:14px 16px; border-radius:16px; background:var(--surface); border:1px solid var(--line-soft); }
+.ml-now b { font-size:14px; color:var(--ink); }
+.ml-people { display:flex; align-items:center; gap:6px; font-size:14px; color:var(--ink); }
+.ml-people span { margin-left:6px; }
+.ml-muted { margin:0; color:var(--ink-3); font-size:13px; }
+.ml-err { display:flex; align-items:center; gap:6px; margin:0; color:var(--danger); font-size:14px; }
+.ml-err .lucide { width:16px; height:16px; flex:none; }
+
+.ml-prev { position:relative; aspect-ratio:16/10; border-radius:20px; overflow:hidden; background:#2c302e; }
+.ml-video { width:100%; height:100%; object-fit:cover; transform:scaleX(-1); display:block; }
+.ml-video.off { visibility:hidden; }
+.ml-prev-off { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:#c7c7cc; font-size:14px; }
+.ml-prev-off .lucide { width:30px; height:30px; }
+.ml-prev-tag { position:absolute; top:12px; left:12px; padding:4px 10px; border-radius:999px; background:rgba(0,0,0,.62); color:#fff; font-size:12px; font-weight:700; }
+.ml-prev-btns { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); display:flex; gap:12px; }
+.ml-round { width:48px; height:48px; border-radius:50%; border:0; display:grid; place-items:center; background:rgba(28,28,30,.78); color:#fff; cursor:pointer; }
+.ml-round.off { background:#ff453a; }
+.ml-round .lucide { width:20px; height:20px; }
+.ml-round:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+.ml-devs { padding:4px 14px; border-radius:16px; background:var(--surface); border:1px solid var(--line-soft); }
+.ml-dev { display:grid; grid-template-columns:120px minmax(0, 1fr); align-items:center; gap:12px; padding:10px 0; }
+.ml-dev + .ml-dev { border-top:1px solid var(--line-soft); }
+.ml-dev-k { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; color:var(--ink); }
+.ml-dev-k .lucide { width:16px; height:16px; color:var(--ink-2); }
+.ml-dev-v { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.ml-meter { display:block; }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .ml-page { padding:14px 12px 32px; }
+  /* phone (mockup m05): header, preview, devices, people, Join, Add to Calendar in one column */
+  .ml-grid { display:flex; flex-direction:column; align-items:stretch; gap:12px; }
+  .ml-left, .ml-right { display:contents; }
+  .ml-right > .ml-head { order:0; }
+  .ml-prev { order:1; }
+  .ml-devs { order:2; }
+  .ml-now { order:3; }
+  .ml-err { order:4; }
+  .ml-right > .ml-btn { order:5; }
+  .ml-dev { grid-template-columns:100px minmax(0, 1fr); gap:10px; }
+  .ml-head h1 { font-size:20px; }
+}
+
+/* ---------- Join a meeting ---------- */
+.callx-dialog.jm { width:min(400px, calc(100vw - 32px)); gap:8px; padding:20px; }
+.jm-head { display:flex; gap:12px; margin-bottom:8px; }
+.jm-head h2 { margin:0; font-size:18px; font-weight:800; color:var(--ink); }
+.jm-head p { margin:2px 0 0; color:var(--ink-2); font-size:13px; }
+.jm-ic { flex:none; width:44px; height:44px; border-radius:13px; display:grid; place-items:center; background:linear-gradient(160deg, #2e9e5b, #123528); color:#fff; }
+.jm-ic .lucide { width:22px; height:22px; }
+.jm-k { font-size:12px; font-weight:700; color:var(--ink-3); margin-top:4px; }
+.jm-id { width:100%; height:48px; border-radius:12px; border:1.5px solid transparent; background:color-mix(in srgb, var(--ink) 6%, transparent); color:var(--ink); text-align:center;
+  font:700 22px/1 inherit; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
+.jm-id::placeholder { color:var(--ink-4); }
+.jm-id:focus { outline:none; border-color:var(--success); }
+.jm-id.bad { border-color:var(--danger); }
+.jm-pc { position:relative; display:flex; justify-content:center; gap:8px; }
+.jm-pc-in { position:absolute; inset:0; width:100%; height:100%; opacity:0; border:0; caret-color:transparent; font-size:16px; cursor:text; }
+.jm-box { width:44px; height:52px; border-radius:12px; display:grid; place-items:center; background:color-mix(in srgb, var(--ink) 6%, transparent); border:1.5px solid transparent;
+  font-size:22px; font-weight:700; color:var(--ink); font-variant-numeric:tabular-nums; }
+.jm-pc-in:focus ~ .jm-box.cur { border-color:var(--success); }
+.jm-box.bad { border-color:var(--danger); }
+.jm-pc.off .jm-box { opacity:.5; }
+.jm-msg { display:flex; align-items:center; gap:6px; min-height:20px; margin:2px 0 4px; color:var(--danger); font-size:13px; }
+.jm-msg:empty { min-height:8px; }
+.jm-msg .lucide { width:15px; height:15px; flex:none; }
+.jm-btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.jm-btn { min-height:44px; border:0; border-radius:12px; background:color-mix(in srgb, var(--ink) 8%, transparent); color:var(--ink); font:700 15px/1 inherit; cursor:pointer; }
+.jm-btn.primary { background:#2e9e5b; color:#fff; }
+.jm-btn:disabled { background:color-mix(in srgb, var(--ink) 8%, transparent); color:var(--ink-3); cursor:default; }
+
+/* ---------- Host controls ---------- */
+.mhc { display:flex; flex-direction:column; gap:2px; margin:0 2px 10px; padding:10px 12px; border-radius:14px; background:rgba(255,255,255,.08); color:#f2f2f7; }
+.mhc-h { margin:0 0 4px; font-size:12px; font-weight:700; color:#a1a1a6; }
+.mhc-row { display:flex; align-items:center; gap:10px; padding:6px 0; }
+.mhc-row > .lucide { width:16px; height:16px; flex:none; opacity:.8; }
+.mhc-row.off { opacity:.6; }
+.mhc-t { flex:1; min-width:0; display:flex; flex-direction:column; }
+.mhc-t b { font-size:13px; font-weight:700; }
+.mhc-t small { font-size:12px; opacity:.72; }
+.mhc-btn { flex:none; min-height:32px; padding:0 12px; border:0; border-radius:999px; background:rgba(255,255,255,.2); color:inherit; font:700 13px/1 inherit; cursor:pointer; }
+.mhc-btn.primary { background:#2e9e5b; color:#fff; }
+.mhc-btn:disabled { opacity:.5; cursor:default; }
+.mhc-switch { appearance:none; flex:none; width:46px; height:28px; border-radius:14px; background:rgba(120,120,128,.36); position:relative; cursor:pointer; transition:background .2s; }
+.mhc-switch::after { content:""; position:absolute; top:2px; left:2px; width:24px; height:24px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.3); transition:transform .2s; }
+.mhc-switch:checked { background:#34c759; }
+.mhc-switch:checked::after { transform:translateX(18px); }
+.mhc-switch:disabled { cursor:default; }
+.mhc-switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.mhc-confirm { display:flex; flex-direction:column; gap:8px; }
+.mhc-confirm > b { display:flex; align-items:center; gap:6px; font-size:14px; }
+.mhc-confirm > b .lucide { width:16px; height:16px; }
+.mhc-confirm ul { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:5px; font-size:13px; }
+.mhc-confirm li { display:flex; gap:8px; align-items:flex-start; }
+.mhc-confirm li .lucide { width:15px; height:15px; flex:none; margin-top:2px; opacity:.75; }
+.mhc-btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.mhc-btns .mhc-btn { min-height:38px; border-radius:10px; }
+/* booking detail: light surface */
+.mhc.mhc-detail { margin:10px 0; background:color-mix(in srgb, var(--ink) 5%, transparent); color:var(--ink); }
+.mhc.mhc-detail .mhc-h { color:var(--ink-3); }
+.mhc.mhc-detail .mhc-btn:not(.primary) { background:color-mix(in srgb, var(--ink) 9%, transparent); }
+
+/* ---------- Locked badge (meeting header) ---------- */
+.mr-locked { display:inline-flex; align-items:center; gap:5px; height:26px; margin-left:12px; padding:0 10px; border-radius:999px;
+  background:rgba(255,214,10,.16); color:#ffd60a; font-size:13px; font-weight:700; white-space:nowrap; }
+.mr-locked .lucide { width:14px; height:14px; }
+@media (prefers-reduced-motion: reduce) { .mhc-switch, .mhc-switch::after { transition:none; } }
