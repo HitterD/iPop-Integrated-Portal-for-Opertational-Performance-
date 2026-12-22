@@ -227,6 +227,7 @@
 .hubx .hb2-earlier { display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding-bottom: 10px; align-items: center; }
 .hubx .hb2-earlier > div { align-self: stretch; margin: -8px 0 -8px 19px; border-left: 2px dotted var(--hb-thread); }
 .hubx .hb2-focus { position: relative; padding: 4px 0 0; }
+.hubx .hb2-focus.hb2-hl { padding-left: 10px; padding-right: 10px; } /* a linked reply keeps room for its edge */
 .hubx .hb2-fh { display: flex; gap: 12px; align-items: center; }
 .hubx .hb2-fh b { display: block; font-size: 15.5px; font-weight: 700; }
 .hubx .hb2-fh .hb-min > span { display: block; font-size: 12.5px; color: var(--ink-3); }
@@ -260,4 +261,11 @@
   .hubx .hb-comp { padding: 8px 12px 10px; }
   .hubx .hb-kb { display: none; }
   .hubx .hb-ph { padding: 8px 10px; }
+}
+
+/* Portrait phone: Mark as solved / Reopen leave no room for the title, so it takes the first line and the buttons the next. */
+@media (max-width: 520px) {
+  .hubx .hb-ph-r1:has(.hb-btn.ok, .hb-btn.sec) { flex-wrap: wrap; justify-content: flex-end; }
+  .hubx .hb-ph-r1:has(.hb-btn.ok, .hb-btn.sec) h3 { flex-basis: calc(100% - 42px); white-space: normal; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
