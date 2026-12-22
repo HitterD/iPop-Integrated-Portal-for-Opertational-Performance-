@@ -132,6 +132,9 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-on-leave.browser.cjs
           # Files list: real wheel over 5,000 virtual rows keeps every icon right; keys, lasso, native drag-and-drop, scroll memory.
           NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/files-list.browser.cjs
+      - name: Chat popup waits behind an open sheet or dialog on phones, closed dialogs never hide it (real stylesheet, no server)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/upload-browser/node_modules" node tests/chat-popup-over-sheet.browser.cjs
 
   android-publish:
     name: Android publish tooling (PowerShell 7)
