@@ -1,0 +1,9 @@
+@* Loading rows shaped like the list rows they stand in for. *@
+@for (var i = 0; i < Rows; i++)
+{
+    <div class="sk-li" aria-hidden="true"><i class="sk"></i><span><i class="sk"></i><i class="sk"></i></span><i class="sk"></i></div>
+}
+
+@code {
+    [Parameter] public int Rows { get; set; } = 3;
+}

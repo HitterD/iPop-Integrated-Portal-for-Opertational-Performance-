@@ -176,6 +176,39 @@ public class DashboardAndSearchTests
     }
 
     [Fact]
+    public async Task Dashboard_attention_lists_my_resolved_tickets_and_rows_carry_what_their_actions_need()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("DASH_TKT"); me.TimeZoneId = "UTC";
+        var other = t.AddUser("DASH_TKT2");
+        Ticket Add(Guid user, string title, string status, DateTime? removed = null)
+        {
+            var row = new Ticket { Id = Guid.NewGuid(), UserId = user, Provider = "idesk", Origin = "IPOP", Status = status, Priority = "LOW",
+                Module = "ict", ModuleName = "ICT", Category = "Printer", Title = title, Url = "https://idesk.santos.co.id/tickets/7",
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, ResolvedAt = DateTime.UtcNow, RemovedAt = removed };
+            t.Db.Tickets.Add(row);
+            return row;
+        }
+        var mine = Add(me.Id, "Printer fixed", "RESOLVED");
+        Add(me.Id, "Still open", "IN_PROGRESS"); Add(me.Id, "Gone", "RESOLVED", DateTime.UtcNow); Add(other.Id, "Not mine", "RESOLVED");
+        var project = t.AddProject("Undo project", me.Id);
+        var task = new ProjectTask { Id = Guid.NewGuid(), ProjectId = project.Id, GroupId = t.Db.ProjectGroups.Single(g => g.ProjectId == project.Id).Id,
+            Title = "Late", Status = "doing", DueDate = DateTime.UtcNow.Date.AddDays(-2), CreatedById = me.Id, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+        t.Db.ProjectTasks.Add(task);
+        t.Db.ProjectTaskAssignees.Add(new ProjectTaskAssignee { TaskId = task.Id, UserId = me.Id, AssignedAt = DateTime.UtcNow });
+        await t.Db.SaveChangesAsync();
+
+        var dto = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id))!;
+
+        var ticket = Assert.Single(dto.Attention, a => a.Kind == "ticket");
+        Assert.Equal(("Printer fixed", "Confirm", $"/tickets/{mine.Id}", mine.Id), (ticket.Title, ticket.Cta, ticket.Url, ticket.RefId!.Value));
+        Assert.StartsWith("https://", ticket.ActionUrl); Assert.Contains("7", ticket.ActionUrl!);
+        // "Complete" on the overdue row finds the task (and the status Undo restores) in MyTasks.
+        Assert.Equal(task.Id, Assert.Single(dto.Attention, a => a.Kind == "overdue").RefId);
+        Assert.Equal("doing", Assert.Single(dto.MyTasks, x => x.Id == task.Id).Status);
+    }
+
+    [Fact]
     public async Task Dashboard_people_carry_user_ids_and_the_NIK_only_for_admins()
     {
         using var t = new TestDb();
@@ -545,8 +578,10 @@ public class DashboardAndSearchTests
         // Permission checks are stubbed here (production caches them). The Notes calendar feed adds one
         // bounded NoteTodoDues read to the previous 37-query budget. Keep it a single query, not one per note.
         Assert.Single(first, q => q.Contains("FROM \"NoteTodoDues\""));
+        // Tickets waiting for my confirmation ("Needs your attention"): one capped read.
+        Assert.Single(first, q => q.Contains("FROM \"Tickets\"") && q.Contains("\"ResolvedAt\"") && q.Contains("LIMIT"));
         // The message lists every read so an unexpected extra query is easy to spot.
-        Assert.True(first.Count <= 38, $"{first.Count} commands:\n" + string.Join("\n", first.Select(q => q.Replace("\n", " ")[..Math.Min(100, q.Replace("\n", " ").Length)])));
+        Assert.True(first.Count <= 39, $"{first.Count} commands:\n" + string.Join("\n", first.Select(q => q.Replace("\n", " ")[..Math.Min(100, q.Replace("\n", " ").Length)])));
     }
 
     private sealed class CommandCounter : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor

@@ -13,18 +13,19 @@
 
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Dashboard
+@using IPop.Web.Components.Dashboard
 @if (Phone.IsPhone)
 {
     <DashboardPhone Name="@(data?.FirstName ?? IPop.Application.PersonName.Display(Auth.Me?.Name) ?? "there")" Greeting="@Greeting" Loading="@(data is null)"
         SummaryText="@PhoneSummary" MailUnread="@(data?.Kpis.MailUnread ?? 0)" ChatUnread="@(data?.Kpis.ChatUnread ?? 0)" OpenTasks="@(data?.Kpis.OpenTasks ?? 0)"
         OverdueTasks="@(data?.Kpis.OverdueTasks ?? 0)" MissedCalls="@(data?.Kpis.MissedCalls ?? 0)" CanPostNews="@(data?.CanPostNews == true)"
         NextTitle="@(NextMeeting()?.Title ?? data?.Kpis.NextMeetingTitle)"
-        NextWhen="@(NextMeeting() is { } meeting ? StartsIn(meeting) : data?.Kpis.NextMeetingAt is { } when ? Local(when).ToString("ddd d MMM") : null)"
+        NextWhen="@(NextMeeting() is { } meeting ? StartsIn(meeting).Replace("Starts in", "in") : data?.Kpis.NextMeetingAt is { } when ? Local(when).ToString("ddd d MMM") : null)"
         NextTime="@(NextMeeting()?.StartAt is { } ns ? Local(ns).ToString("HH:mm") : data?.Kpis.NextMeetingAt is { } nw ? Local(nw).ToString("HH:mm") : null)"
-        NextSub="@(NextMeeting() is { } nm ? nm.RoomName ?? nm.Sub : null)" NextJoinable="@(NextMeeting() is { } jm && jm.StartAt is { } js && js <= DateTime.UtcNow.AddMinutes(15))"
-        NextUrl="@(NextMeeting()?.Url ?? "/calendar")" Agenda="@PhoneAgenda" News="@PhoneNews" Attention="@PhoneAttention" Tasks="@PhoneTasks"
+        NextSub="@(NextMeeting() is { } nm ? nm.Sub : null)" NextJoinable="@(NextMeeting() is { } jm && jm.StartAt is { } js && js <= DateTime.UtcNow.AddMinutes(15))"
+        NextUrl="@PhoneNextUrl" DayClear="@(data is { Agenda.Count: 0 })" Agenda="@PhoneAgenda" News="@PhoneNews" Attention="@PhoneAttention" Tasks="@PhoneTasks"
         Chats="@PhoneChats" Projects="@PhoneProjects" Team="@PhoneTeam" OnlineCount="@(data?.OnlineCount ?? 0)"
-        OnAttention="PhoneOpenAttention" OnCompleteTask="PhoneCompleteTask" Order="phoneOrder" OnOrder="SavePhoneOrder">
+        Bumps="bumps" OnAttention="PhoneOpenAttention" OnCompleteTask="PhoneCompleteTask" Order="phoneOrder" OnOrder="SavePhoneOrder">
         <AdditionalWidgets>
             @if (data is not null)
             {
@@ -32,7 +33,7 @@
                 {
                     <section class="m-dashboard-widget"><header class="m-dash-sec"><h3>System status</h3></header><div class="m-dash-card">@foreach (var status in data.Status) { <div class="m-dashboard-row m-dashboard-status"><i class="m-dash-dot k-@status.State"></i><span><b>@status.Label</b><small>@status.Note</small></span></div> }</div></section>
                 }
-                <IPop.Web.Components.Tickets.TicketsWidget />
+                <IPop.Web.Components.Tickets.TicketsWidget Compact="true" />
                 @if (data.Transfers.Count > 0) { <section class="m-dashboard-widget"><header class="m-dash-sec"><h3>File transfers</h3><a href="/files">Files</a></header><div class="m-dash-card">@foreach (var transfer in data.Transfers) { <div class="m-dashboard-row"><span><b>@transfer.Kind · @transfer.Status</b><small>@transfer.CompletedFiles of @transfer.TotalFiles files</small></span></div> }</div></section> }
             }
         </AdditionalWidgets>
@@ -40,15 +41,14 @@
 }
 else
 {
-<div class="dw">
-<div class="dw-in">
-    @* 1 · Hero *@
-    <div class="dw-hero">
+<div class="dw @(painted ? "painted" : "")">
+<div class="dw-in dx">
+    @* 1 · Hero: one compact band *@
+    <div class="dw-hero dx-hero">
         <div>
-            <div class="xm-banner"><i data-lucide="sparkles"></i>Season's greetings</div>
-            <div class="dw-date">@DateTime.Now.ToString("dddd, d MMMM")</div>
+            <div class="dx-top"><span class="xm-banner"><i data-lucide="sparkles"></i>Season's greetings</span><span class="dw-date">@DateTime.Now.ToString("dddd, d MMMM")</span></div>
             <h2>@Greeting, @(Auth.Me?.Roles.Contains("Admin") == true ? "Administrator" : data?.FirstName ?? (IPop.Application.PersonName.Display(Auth.Me?.Name) is { Length: > 0 } me ? me : "there"))</h2>
-            @if (data is not null) { <p>@((MarkupString)Summary())</p> }
+            @if (data is not null) { <p>@((MarkupString)Summary())</p> } else { <p class="sk-p"><i class="sk"></i></p> }
         </div>
         <nav class="dw-qa" aria-label="Quick actions">
             <a class="m-chat" href="/chat?new=dm"><span class="ic"><i data-lucide="message-circle-plus"></i></span>New chat</a>
@@ -61,273 +61,308 @@ else
         </nav>
     </div>
 
-    @* 2 · KPIs *@
-    <div class="dw-kpis">
+    @* 2 · KPIs: a thin strip; a zero steps back *@
+    <div class="dw-kpis dx-kpis">
         @if (data is null)
         {
-            @for (var i = 0; i < 4; i++) { <div class="dw-card"><div class="sk" style="height:112px"></div></div> }
+            @for (var i = 0; i < 4; i++) { <div class="dw-card dx-kpi" aria-hidden="true"><i class="sk a"></i><i class="sk b"></i><span class="tt"><i class="sk c"></i><i class="sk d"></i></span></div> }
         }
         else
         {
             var k = data.Kpis;
-            <a class="dw-card dw-kpi m-mail" href="/mail">
-                <div class="hd"><span class="ic"><i data-lucide="mail"></i></span><i data-lucide="chevron-right" class="chev"></i></div>
-                <div class="v" data-count="@k.MailUnread" @key="@($"m{k.MailUnread}")"></div><div class="l">Unread mail</div><div class="s">@k.MailInbox in inbox</div>
-            </a>
-            <a class="dw-card dw-kpi m-chat" href="/chat">
-                <div class="hd"><span class="ic"><i data-lucide="message-circle"></i></span><i data-lucide="chevron-right" class="chev"></i></div>
-                <div class="v" data-count="@k.ChatUnread" @key="@($"c{k.ChatUnread}")"></div><div class="l">Unread chats</div><div class="s">in @k.ChatRooms conversations</div>
-            </a>
-            <a class="dw-card dw-kpi m-project" href="/projects">
-                <div class="hd"><span class="ic"><i data-lucide="circle-check"></i></span><i data-lucide="chevron-right" class="chev"></i></div>
-                <div class="v" data-count="@k.OpenTasks" @key="@($"t{k.OpenTasks}")"></div><div class="l">Open tasks</div>
-                <div class="s @(k.OverdueTasks > 0 ? "bad" : "ok")">@(k.OverdueTasks > 0 ? $"{k.OverdueTasks} overdue" : "On track")</div>
-            </a>
-            <a class="dw-card dw-kpi m-call" href="/calls">
-                <div class="hd"><span class="ic"><i data-lucide="phone-missed"></i></span><i data-lucide="chevron-right" class="chev"></i></div>
-                <div class="v" data-count="@k.MissedCalls" @key="@($"x{k.MissedCalls}")"></div><div class="l">Missed calls</div><div class="s">last 2 days</div>
-            </a>
+            @Kpi(new("mail", "m-mail", "mail", "/mail", k.MailUnread, "Unread mail", $"{k.MailInbox.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} in inbox"))
+            @Kpi(new("chat", "m-chat", "message-circle", "/chat", k.ChatUnread, "Unread chats", $"in {k.ChatRooms} {(k.ChatRooms == 1 ? "conversation" : "conversations")}"))
+            @Kpi(new("tasks", "m-project", "circle-check", "/projects", k.OpenTasks, "Open tasks", k.OverdueTasks > 0 ? $"{k.OverdueTasks} overdue" : "On track", k.OverdueTasks > 0))
+            @Kpi(new("missed", "m-call", "phone-missed", "/calls", k.MissedCalls, "Missed calls", "last 2 days"))
         }
     </div>
 
-    @* 3 · Up next + attention *@
-    <div class="dw-r2">
-        <section class="dw-card m-calendar">
-            <header class="dw-ch"><span class="ic"><i data-lucide="calendar-days"></i></span><h3>Up next</h3>
-                @if (data?.Agenda.Count > 0) { <span class="ct">Today · @data.Agenda.Count @(data.Agenda.Count == 1 ? "item" : "items")</span> }
-                <a class="more" href="/calendar">Calendar <i data-lucide="chevron-right"></i></a></header>
-            @if (data is null)
+    @* 3 · Main work left, support right (css/v6/dashboard-v2.css places the columns by the page's own width) *@
+    <div class="dx-grid @(data is { Agenda.Count: <= 2, MyTasks.Count: 0 } ? "calm" : "")">
+        <div class="dx-a">
+            @if (data is { Attention.Count: 0 } && HeldCount("att") == 0)
             {
-                <div class="sk" style="height:190px"></div>
-            }
-            else if (data.Agenda.Count == 0)
-            {
-                <div class="dw-empty m-meeting">
-                    <span class="e">☀️</span>
-                    <div><b>Your day is clear</b><span>No meetings, events or tasks due today.</span></div>
-                    @if (data.Kpis.NextMeetingAt is { } nx && data.Kpis.NextMeetingTitle is { } nt)
-                    {
-                        <div class="nx">Next up: <b>@nt</b> · @Local(nx).ToString("ddd d MMM, HH:mm")</div>
-                    }
-                    <a href="/calendar?new=1&amp;from=From%20Dashboard"><i data-lucide="calendar-plus"></i>New event</a>
-                </div>
+                <DashSlim Key="att" Class="m-memo ok" Icon="circle-check" Title="Needs your attention" Action="Notifications" Href="/notifications">You're all caught up.</DashSlim>
             }
             else
             {
-                var next = NextMeeting();
-                <div class="dw-upnext @(next is null ? "solo" : "")">
-                    @if (next is not null)
+                <section class="dw-card m-memo dx-main" data-w="att" @onmouseleave="@(() => Release("att"))">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="bell-ring"></i></span><h3>Needs your attention</h3>
+                        @if (data is not null) { <span class="ct">@data.Attention.Count</span> }
+                        @Held("att")
+                        <a class="more" href="/notifications">All <i data-lucide="chevron-right"></i></a></header>
+                    @if (data is null) { <DashSkeleton Rows="3" /> }
+                    else
                     {
-                        <div class="dw-ev">
-                            <div class="k"><span class="dot"></span>@StartsIn(next)</div>
-                            <div class="t">@Local(next.StartAt!.Value).ToString("HH:mm") @if (next.EndAt is { } ne) { <small>– @Local(ne).ToString("HH:mm")</small> }</div>
-                            <div class="n">@next.Title</div>
-                            <div class="w"><i data-lucide="video"></i>@next.Sub</div>
-                            <div class="acts">
-                                @if (next.RoomName is not null) { <a href="/meet/@next.RoomName"><i data-lucide="video"></i>Join</a> }
-                                <a class="g" href="@next.Url">Details</a>
-                            </div>
-                        </div>
+                        @foreach (var a in AttentionRows.Take(showAll ? int.MaxValue : AttentionTop)) { @AttentionRow(a) }
+                        @if (data.Attention.Count > AttentionTop)
+                        {
+                            <button type="button" class="dx-more" aria-expanded="@(showAll ? "true" : "false")" @onclick="() => showAll = !showAll">@(showAll ? "Show less" : $"Show {data.Attention.Count - AttentionTop} more")</button>
+                        }
                     }
-                    <div class="dw-tl">
-                        @foreach (var a in data.Agenda)
-                        {
-                            <a class="it @AgendaModule(a) @(a.Ended ? "past" : "")" href="@a.Url">
-                                <span class="tm @(a.Overdue ? "bad" : "")">@AgendaTime(a)</span><span class="bar"></span>
-                                <span class="tx"><b>@a.Title</b><span>@AgendaSub(a)</span></span>
-                                <span class="tag @(a.Kind is "holiday" ? "hol" : "")">@(a.Kind switch { "meeting" => "Meeting", "event" => "Event", "holiday" => "Holiday", "ticket" => "Ticket", _ => "Due" })</span>
-                            </a>
-                        }
-                    </div>
-                </div>
+                </section>
             }
-        </section>
 
-        <section class="dw-card m-memo">
-            <header class="dw-ch"><span class="ic"><i data-lucide="bell-ring"></i></span><h3>Needs your attention</h3>
-                @if (data?.Attention.Count > 0) { <span class="ct">@data.Attention.Count</span> }
-                <a class="more" href="/notifications">All <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
+            @if (data is { Agenda.Count: 0 })
             {
-                @foreach (var a in data.Attention.Take(5))
-                {
-                    <div class="li @AttModule(a.Kind)" role="button" tabindex="0" @onclick="() => OpenAttention(a)">
-                        <span class="sq"><i data-lucide="@AttIcon(a.Kind)"></i></span>
-                        <span class="tx"><b>@a.Title</b><span>@a.Sub</span></span>
-                        <span class="cta">@a.Cta</span>
-                    </div>
-                }
-                @if (data.Attention.Count == 0) { <div class="dw-caught"><i data-lucide="circle-check"></i>You're all caught up.</div> }
+                <DashSlim Key="up" Class="m-calendar" Icon="calendar-days" Title="Up next" Action="New event" ActionIcon="calendar-plus" Href="/calendar?new=1&from=From%20Dashboard">Your day is clear.@if (data.Kpis.NextMeetingAt is { } nx && data.Kpis.NextMeetingTitle is { } nt) { <span class="nx"> Next: @Local(nx).ToString("ddd d MMM, HH:mm"), <b>@nt</b></span> }</DashSlim>
             }
-        </section>
-    </div>
-
-    @* 4 · Tasks / messages / projects *@
-    <div class="dw-r4">
-        <section class="dw-card m-project">
-            <header class="dw-ch"><span class="ic"><i data-lucide="circle-check"></i></span><h3>My tasks</h3>
-                @if (data is not null) { <span class="ct">@data.Kpis.OpenTasks</span> }
-                <a class="more" href="/projects">View all <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
+            else
             {
-                @foreach (var t in data.MyTasks)
-                {
-                    <div class="li" role="button" tabindex="0" @onclick="@(() => Nav.NavigateTo($"/projects/{t.ProjectId}?task={t.Id}"))">
-                        <button class="dw-chk" title="Complete" aria-label="Complete @t.Title" @onclick="() => CompleteTask(t)" @onclick:stopPropagation="true"></button>
-                        <span class="tx"><b>@t.Title</b><span>@t.ProjectName</span></span>
-                        <span class="due @DueClass(t)">@DueLabel(t)</span>
-                    </div>
-                }
-                @if (data.MyTasks.Count == 0) { <div class="dw-none">No open tasks assigned to you.</div> }
-            }
-        </section>
-
-        <section class="dw-card m-chat">
-            <header class="dw-ch"><span class="ic"><i data-lucide="message-circle"></i></span><h3>Recent messages</h3><a class="more" href="/chat">Open Chat <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
-            {
-                @foreach (var c in data.Chats)
-                {
-                    <a class="li" href="/chat/@c.Id">
-                        @if (c.Type == "group")
-                        {
-                            <span class="av grp" style="background:@(c.AvatarColor ?? AvatarPalette.For(c.Name))">@Initials(c.Name)</span>
-                        }
-                        else
-                        {
-                            <PersonAvatar UserId="@c.PeerUserId" Name="@c.Name" Size="34" Class="av" Decorative="true" />
-                        }
-                        <span class="tx"><b>@c.Name</b><span>@(c.LastMessage ?? "No messages")</span></span>
-                        <span class="rt">@(c.LastMessageAt is { } lm ? When(lm) : "")@if (c.Unread > 0) { <span class="ud"></span> }</span>
-                    </a>
-                }
-                @if (data.Chats.Count == 0) { <div class="dw-none">No conversations yet.</div> }
-            }
-        </section>
-
-        <section class="dw-card m-project">
-            <header class="dw-ch"><span class="ic"><i data-lucide="kanban"></i></span><h3>Projects</h3><a class="more" href="/projects">View all <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
-            {
-                @foreach (var p in data.Projects)
-                {
-                    var pct = p.Total > 0 ? (int)Math.Round(p.Done * 100.0 / p.Total) : p.Progress;
-                    <a class="li" href="/projects/@p.Id" style="--m:@AvatarPalette.For(p.Id.ToString())">
-                        <span class="sq">@Initials(p.Name)</span>
-                        <span class="tx"><b>@p.Name</b><span>@p.Done/@p.Total tasks · @StatusLabel(p.Status)</span><span class="pbar" style="display:block"><i style="width:@(pct)%"></i></span></span>
-                        <span class="pc">@pct%</span>
-                    </a>
-                }
-                @if (data.Projects.Count == 0) { <div class="dw-none">No active projects.</div> }
-            }
-        </section>
-    </div>
-
-    @* 5 · Notes / tickets / news / team *@
-    <div class="dw-r3 tk-four">
-        <section class="dw-card m-notes">
-            <header class="dw-ch"><span class="ic"><i data-lucide="notebook-pen"></i></span><h3>Recent notes</h3><a class="more" href="/notes">Open Notes <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
-            {
-                @foreach (var n in data.Notes)
-                {
-                    <a class="li" href="/notes/@n.Id">
-                        @if (string.IsNullOrEmpty(n.Emoji)) { <span class="sq"><i data-lucide="file-text"></i></span> } else { <span class="sq emo">@n.Emoji</span> }
-                        <span class="tx"><b>@n.Title</b><span>@(n.EditedBy == "You" ? "You" : $"Edited by {n.EditedBy}") · @Ago(n.UpdatedAt)</span></span>
-                        @if (n.Favorite) { <i data-lucide="star" class="star"></i> }
-                    </a>
-                }
-                @if (data.Notes.Count == 0) { <div class="dw-none">No notes yet. <a href="/notes" style="color:var(--m);font-weight:600">Start one</a></div> }
-            }
-        </section>
-
-        <IPop.Web.Components.Tickets.TicketsWidget />
-
-        <section class="dw-card m-news">
-            <header class="dw-ch"><span class="ic"><i data-lucide="newspaper"></i></span><h3>Latest news</h3><a class="more" href="/news">News &amp; Memos <i data-lucide="chevron-right"></i></a></header>
-            @if (data is not null)
-            {
-                @for (var i = 0; i < data.News.Count; i++)
-                {
-                    var n = data.News[i];
-                    var memo = n.Type == "memo";
-                    if (i == 0)
+                <section class="dw-card m-calendar" data-w="up">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="calendar-days"></i></span><h3>Up next</h3>
+                        @if (data is not null) { <span class="ct">Today · @data.Agenda.Count @(data.Agenda.Count == 1 ? "item" : "items")</span> }
+                        <a class="more" href="/calendar">Calendar <i data-lucide="chevron-right"></i></a></header>
+                    @if (data is null)
                     {
-                        <a class="dw-lead @(memo ? "m-memo" : "")" href="/news?post=@n.Id">
-                            <div class="img @(memo ? "memo" : "")"><i data-lucide="@(memo ? "megaphone" : "newspaper")"></i></div>
-                            <div class="b"><span class="pill">@(memo ? "Memo" : "News")</span><b>@n.Title</b><span>@(n.PublishedAt is { } pd ? Ago(pd) : "")</span></div>
-                        </a>
+                        <div class="dw-upnext"><div class="sk" style="height:190px"></div><div><DashSkeleton Rows="3" /></div></div>
                     }
                     else
                     {
-                        <a class="li @(memo ? "m-memo" : "")" href="/news?post=@n.Id">
-                            <span class="sq"><i data-lucide="@(memo ? "megaphone" : "newspaper")"></i></span>
-                            <span class="tx"><b>@n.Title</b><span>@(memo ? "Memo" : "News") · @(n.PublishedAt is { } pd ? Ago(pd) : "")</span></span>
-                        </a>
+                        var next = NextMeeting();
+                        // The big card already shows the next meeting, so the list holds the rest of the day.
+                        var rest = data.Agenda.Where(a => a != next).ToList();
+                        <div class="dw-upnext @(next is null || rest.Count == 0 ? "solo" : "")">
+                            @if (next is not null)
+                            {
+                                <div class="dw-ev">
+                                    <div class="k"><span class="dot"></span>@StartsIn(next)</div>
+                                    <div class="t">@Local(next.StartAt!.Value).ToString("HH:mm") @if (next.EndAt is { } ne) { <small>– @Local(ne).ToString("HH:mm")</small> }</div>
+                                    <div class="n">@next.Title</div>
+                                    <div class="w"><i data-lucide="video"></i>@next.Sub</div>
+                                    <div class="acts">
+                                        @if (next.RoomName is not null) { <a href="/meet/@next.RoomName"><i data-lucide="video"></i>Join</a> }
+                                        <a class="g" href="@next.Url">Details</a>
+                                    </div>
+                                </div>
+                            }
+                            @if (rest.Count > 0)
+                            {
+                                <div class="dw-tl">
+                                    @foreach (var a in rest)
+                                    {
+                                        <a class="it @AgendaModule(a) @(a.Ended ? "past" : "")" href="@a.Url">
+                                            <span class="tm @(a.Overdue ? "bad" : "")">@AgendaTime(a)</span><span class="bar"></span>
+                                            <span class="tx"><b>@a.Title</b><span>@AgendaSub(a)</span></span>
+                                            <span class="tag @(a.Kind is "holiday" ? "hol" : "")">@(a.Kind switch { "meeting" => "Meeting", "event" => "Event", "holiday" => "Holiday", "ticket" => "Ticket", _ => "Due" })</span>
+                                        </a>
+                                    }
+                                </div>
+                            }
+                        </div>
                     }
-                }
-                @if (data.News.Count == 0) { <div class="dw-none">No posts yet.</div> }
+                </section>
             }
-        </section>
 
-        <section class="dw-card m-team">
-            <header class="dw-ch"><span class="ic"><i data-lucide="users"></i></span><h3>Team online</h3><span class="ct">@(data?.OnlineCount ?? 0) online</span><a class="more" href="/directory">Directory <i data-lucide="chevron-right"></i></a></header>
+            <div class="dx-pair">
+                @if (data is { MyTasks.Count: 0 })
+                {
+                    <DashSlim Key="task" Class="m-project" Icon="circle-check" Title="My tasks" Action="New task" ActionIcon="list-plus" Href="/projects?newTask=1">No open tasks assigned to you.</DashSlim>
+                }
+                else
+                {
+                    <section class="dw-card m-project" data-w="task">
+                        <header class="dw-ch"><span class="ic"><i data-lucide="circle-check"></i></span><h3>My tasks</h3>
+                            @if (data is not null) { <span class="ct">@data.Kpis.OpenTasks</span> }
+                            <a class="more" href="/projects">View all <i data-lucide="chevron-right"></i></a></header>
+                        @if (data is null) { <DashSkeleton Rows="4" /> }
+                        else
+                        {
+                            @foreach (var t in data.MyTasks)
+                            {
+                                <div class="li @RowClass(TaskKey(t.Id))" data-k="@TaskKey(t.Id)" @key="t.Id">
+                                    <button type="button" class="dx-chk" title="Complete" aria-label="Complete @t.Title" @onclick="() => CompleteTask(t)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-8" /></svg></button>
+                                    <a class="tx" href="/projects/@t.ProjectId?task=@t.Id"><b>@t.Title</b><span>@t.ProjectName</span></a>
+                                    <span class="due @DueClass(t)">@DueLabel(t)</span>
+                                </div>
+                            }
+                        }
+                    </section>
+                }
+
+                @if (data is { Chats.Count: 0 })
+                {
+                    <DashSlim Key="chat" Class="m-chat" Icon="message-circle" Title="Recent messages" Action="New chat" ActionIcon="message-circle-plus" Href="/chat?new=dm">No conversations yet.</DashSlim>
+                }
+                else
+                {
+                    <section class="dw-card m-chat" data-w="chat" @onmouseleave="@(() => Release("chat"))">
+                        <header class="dw-ch"><span class="ic"><i data-lucide="message-circle"></i></span><h3>Recent messages</h3>@Held("chat")<a class="more" href="/chat">Open Chat <i data-lucide="chevron-right"></i></a></header>
+                        @if (data is null) { <DashSkeleton Rows="4" /> }
+                        else
+                        {
+                            @for (var i = 0; i < data.Chats.Count; i++)
+                            {
+                                var c = data.Chats[i];
+                                @* Rows 5–8 (.xl) only show on a tall, wide monitor on a quiet day. *@
+                                <a class="li @(i > 3 ? "xl" : "") @(c.Unread > 0 ? RowClass(ChatKey(c.Id)) : "")" href="/chat/@c.Id" data-k="@ChatKey(c.Id)" @key="c.Id" @onmouseenter="() => Seen(ChatKey(c.Id))">
+                                    @if (c.Type == "group")
+                                    {
+                                        <span class="av grp" style="background:@(c.AvatarColor ?? AvatarPalette.For(c.Name))">@Initials(c.Name)</span>
+                                    }
+                                    else
+                                    {
+                                        <PersonAvatar UserId="@c.PeerUserId" Name="@c.Name" Size="34" Class="av" Decorative="true" />
+                                    }
+                                    <span class="tx"><b>@c.Name</b><span>@(c.LastMessage ?? "No messages")</span></span>
+                                    <span class="rt">@(c.LastMessageAt is { } lm ? When(lm) : "")@if (c.Unread > 0) { <span class="un" aria-label="@c.Unread unread">@(c.Unread > 99 ? "99+" : c.Unread.ToString())</span> }</span>
+                                </a>
+                            }
+                        }
+                    </section>
+                }
+            </div>
+        </div>
+
+        <div class="dx-b">
+            @if (data is { Projects.Count: 0 })
+            {
+                <DashSlim Key="proj" Class="m-project" Icon="kanban" Title="Projects" Action="View all" Href="/projects">No active projects.</DashSlim>
+            }
+            else
+            {
+                <section class="dw-card m-project" data-w="proj">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="kanban"></i></span><h3>Projects</h3><a class="more" href="/projects">View all <i data-lucide="chevron-right"></i></a></header>
+                    @if (data is null) { <DashSkeleton Rows="3" /> }
+                    else
+                    {
+                        @foreach (var p in data.Projects)
+                        {
+                            var pct = p.Total > 0 ? (int)Math.Round(p.Done * 100.0 / p.Total) : p.Progress;
+                            <a class="li" href="/projects/@p.Id" style="--m:@AvatarPalette.For(p.Id.ToString())">
+                                <span class="sq">@Initials(p.Name)</span>
+                                <span class="tx"><b>@p.Name</b><span>@p.Done/@p.Total tasks · @StatusLabel(p.Status)</span><span class="pbar" style="display:block"><i style="width:@(pct)%"></i></span></span>
+                                <span class="pc">@pct%</span>
+                            </a>
+                        }
+                    }
+                </section>
+            }
+
+            <IPop.Web.Components.Tickets.TicketsWidget />
+
+            @if (data is { Notes.Count: 0 })
+            {
+                <DashSlim Key="note" Class="m-notes" Icon="notebook-pen" Title="Recent notes" Action="Open Notes" Href="/notes">No notes yet.</DashSlim>
+            }
+            else
+            {
+                <section class="dw-card m-notes" data-w="note">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="notebook-pen"></i></span><h3>Recent notes</h3><a class="more" href="/notes">Open Notes <i data-lucide="chevron-right"></i></a></header>
+                    @if (data is null) { <DashSkeleton Rows="4" /> }
+                    else
+                    {
+                        @foreach (var n in data.Notes)
+                        {
+                            <a class="li" href="/notes/@n.Id">
+                                @if (string.IsNullOrEmpty(n.Emoji)) { <span class="sq"><i data-lucide="file-text"></i></span> } else { <span class="sq emo">@n.Emoji</span> }
+                                <span class="tx"><b>@n.Title</b><span>@(n.EditedBy == "You" ? "You" : $"Edited by {n.EditedBy}") · @Ago(n.UpdatedAt)</span></span>
+                                @if (n.Favorite) { <i data-lucide="star" class="star"></i> }
+                            </a>
+                        }
+                    }
+                </section>
+            }
+        </div>
+
+        <div class="dx-c">
+            @if (data is { News.Count: 0 })
+            {
+                <DashSlim Key="news" Class="m-news" Icon="newspaper" Title="Latest news" Action="News & Memos" Href="/news">No posts yet.</DashSlim>
+            }
+            else
+            {
+                <section class="dw-card m-news" data-w="news">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="newspaper"></i></span><h3>Latest news</h3><a class="more" href="/news">News &amp; Memos <i data-lucide="chevron-right"></i></a></header>
+                    @if (data is null) { <div class="sk" style="height:150px;margin-bottom:8px"></div> <DashSkeleton Rows="1" /> }
+                    else
+                    {
+                        @for (var i = 0; i < data.News.Count; i++)
+                        {
+                            var n = data.News[i];
+                            var memo = n.Type == "memo";
+                            if (i == 0)
+                            {
+                                <a class="dw-lead @(memo ? "m-memo" : "")" href="/news?post=@n.Id">
+                                    <div class="img @(memo ? "memo" : "")"><i data-lucide="@(memo ? "megaphone" : "newspaper")"></i></div>
+                                    <div class="b"><span class="pill">@(memo ? "Memo" : "News")</span><b>@n.Title</b><span>@(n.PublishedAt is { } pd ? Ago(pd) : "")</span></div>
+                                </a>
+                            }
+                            else
+                            {
+                                <a class="li @(memo ? "m-memo" : "")" href="/news?post=@n.Id">
+                                    <span class="sq"><i data-lucide="@(memo ? "megaphone" : "newspaper")"></i></span>
+                                    <span class="tx"><b>@n.Title</b><span>@(memo ? "Memo" : "News") · @(n.PublishedAt is { } pd ? Ago(pd) : "")</span></span>
+                                </a>
+                            }
+                        }
+                    }
+                </section>
+            }
+
+            @if (data is { Online.Count: 0 })
+            {
+                <DashSlim Key="team" Class="m-team" Icon="users" Title="Team online" Action="Directory" Href="/directory">Nobody else is online right now.</DashSlim>
+            }
+            else
+            {
+                <section class="dw-card m-team" data-w="team">
+                    <header class="dw-ch"><span class="ic"><i data-lucide="users"></i></span><h3>Team online</h3>@if (data is not null) { <span class="ct">@data.OnlineCount online</span> }<a class="more" href="/directory">Directory <i data-lucide="chevron-right"></i></a></header>
+                    <div class="dw-team">
+                        @if (data is null) { @for (var i = 0; i < 5; i++) { <i class="sk" style="width:46px;height:46px"></i> } }
+                        else
+                        {
+                            @foreach (var p in data.Online)
+                            {
+                                <a class="dw-tm" href="@PLinks.Profile(p.UserId)" title="@p.Name · @PresenceLabel(p.Status)">
+                                    <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="46" Class="@($"av st-{p.Status}")" Decorative="true" />
+                                    <span>@IPop.Application.PersonName.Short(p.Name)</span>
+                                </a>
+                            }
+                        }
+                    </div>
+                </section>
+            }
+
             @if (data is not null)
             {
-                <div class="dw-team">
-                    @foreach (var p in data.Online)
-                    {
-                        <a class="dw-tm" href="@PLinks.Profile(p.UserId)" title="@p.Name · @PresenceLabel(p.Status)">
-                            <PersonAvatar UserId="@p.UserId" Name="@p.Name" Size="46" Class="@($"av st-{p.Status}")" Decorative="true" />
-                            <span>@IPop.Application.PersonName.Short(p.Name)</span>
-                        </a>
-                    }
-                </div>
-                @if (data.Online.Count == 0) { <div class="dw-none">Nobody else is online right now.</div> }
-            }
-        </section>
-    </div>
-
-    @* 6 · Files + system status *@
-    @if (data is not null)
-    {
-        <div class="dw-strip @(data.IsAdmin ? "" : "one")">
-            <section class="dw-card dw-mini m-files">
-                <span class="ic"><i data-lucide="folder-sync"></i></span>
                 @if (data.Transfers.FirstOrDefault() is { } op)
                 {
                     var done = op.CompletedFiles + op.FailedFiles;
                     var pct = op.TotalFiles > 0 ? (int)Math.Round(done * 100.0 / op.TotalFiles) : 0;
-                    <span class="tx"><b>@TransferTitle(op)</b><span>@TransferSub(op, pct)</span>
-                        @if (op.Status is "Queued" or "Running") { <span class="pbar" style="display:block"><i style="width:@(pct)%"></i></span> }
-                    </span>
+                    <section class="dw-card dw-mini m-files">
+                        <span class="ic"><i data-lucide="folder-sync"></i></span>
+                        <span class="tx"><b>@TransferTitle(op)</b><span>@TransferSub(op, pct)</span>
+                            @if (op.Status is "Queued" or "Running") { <span class="pbar" style="display:block"><i style="width:@(pct)%"></i></span> }
+                        </span>
+                        <a class="a" href="/files">Open Files <i data-lucide="chevron-right"></i></a>
+                    </section>
                 }
                 else
                 {
-                    <span class="tx"><b>Files</b><span>No transfers running. Browse your NAS folders.</span></span>
+                    <DashSlim Key="files" Class="m-files" Icon="folder-sync" Title="Files" Action="Open Files" Href="/files">No transfers running.</DashSlim>
                 }
-                <a class="a" href="/files">Open Files <i data-lucide="chevron-right"></i></a>
-            </section>
-            @if (data.IsAdmin)
-            {
-                <section class="dw-card dw-mini m-admin">
-                    <span class="ic"><i data-lucide="activity"></i></span>
-                    <span class="tx"><b>System status <span class="adm">ADMIN</span></b>
-                        <span class="dw-stat">
-                            @foreach (var x in data.Status)
-                            {
-                                <span title="@x.Note"><i class="@(x.State == "ok" ? "" : x.State)"></i>@x.Label</span>
-                            }
+                @if (data.IsAdmin)
+                {
+                    <section class="dw-card dw-mini m-admin">
+                        <span class="ic"><i data-lucide="activity"></i></span>
+                        <span class="tx"><b>System status <span class="adm">ADMIN</span></b>
+                            <span class="dw-stat">
+                                @foreach (var x in data.Status)
+                                {
+                                    <span title="@x.Note"><i class="@(x.State == "ok" ? "" : x.State)"></i>@x.Label</span>
+                                }
+                            </span>
                         </span>
-                    </span>
-                </section>
+                    </section>
+                }
             }
         </div>
-    }
+    </div>
 </div>
 </div>
-
 }
+<div class="dx-say" role="status">@announce</div>
 
 @code {
     private IReadOnlyList<string> phoneOrder = [];
@@ -337,16 +372,18 @@ else
             a.Kind == "task" ? "task" : a.Kind == "meeting" ? "meeting" : "event", a.Ended)).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.Item> PhoneNews => data?.News.Select(n => new DashboardPhone.Item(n.Title,
         (n.NeedsAck ? "Needs acknowledgement · " : "") + (n.PublishedAt is { } at ? Local(at).ToString("d MMM") : n.Type), $"/news?post={n.Id}")).ToList() ?? [];
-    private IReadOnlyList<DashboardPhone.AttentionItem> PhoneAttention => data?.Attention.Select((a, i) => new DashboardPhone.AttentionItem(i,
-        a.Kind, a.Kind switch { "ack" => "Memo", "missed-call" => "Missed call", "mention" => "Mention", "note" => "Note", "overdue" => "Overdue", _ => "For you" },
-        a.Title, a.Sub, a.Cta)).ToList() ?? [];
+    private IReadOnlyList<DashboardPhone.AttentionItem> PhoneAttention => AttentionRows.Select((a, i) => new DashboardPhone.AttentionItem(i,
+        AttKey(a), AttModule(a.Kind), AttIcon(a.Kind), a.Title, a.Sub, CtaOf(a), a.Url, IsDirect(a), a.Kind == "ticket" ? a.ActionUrl : null, RowClass(AttKey(a)))).ToList();
     private IReadOnlyList<DashboardPhone.TaskItem> PhoneTasks => data?.MyTasks.Select((t, i) => new DashboardPhone.TaskItem(i, t.Title, t.ProjectName,
-        $"/projects/{t.ProjectId}?task={t.Id}", DueLabel(t), t.Overdue || t.DueDate?.Date == DateTime.Today)).ToList() ?? [];
+        $"/projects/{t.ProjectId}?task={t.Id}", DueLabel(t), t.Overdue || t.DueDate?.Date == DateTime.Today, TaskKey(t.Id), RowClass(TaskKey(t.Id)))).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.ChatItem> PhoneChats => data?.Chats.Select(c => new DashboardPhone.ChatItem(c.Name,
-        c.LastMessage ?? "No messages yet", $"/chat/{c.Id}", c.PeerUserId, c.Unread)).ToList() ?? [];
+        c.LastMessage ?? "No messages yet", $"/chat/{c.Id}", c.PeerUserId, c.Unread, c.Unread > 0 ? RowClass(ChatKey(c.Id)) : "")).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.ProjectItem> PhoneProjects => data?.Projects.Select(p => new DashboardPhone.ProjectItem(p.Name,
         $"{p.Done} of {p.Total} done", $"/projects/{p.Id}", p.Progress)).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.PersonItem> PhoneTeam => data?.Online.Select(p => new DashboardPhone.PersonItem(IPop.Application.PersonName.Display(p.Name) ?? p.Name, p.UserId)).ToList() ?? [];
+    /// Join goes straight into the room, like the desktop card; before that the button opens the details.
+    private string PhoneNextUrl => NextMeeting() is not { } m ? "/calendar"
+        : m.RoomName is not null && m.StartAt <= DateTime.UtcNow.AddMinutes(15) ? $"/meet/{m.RoomName}" : m.Url;
     private string PhoneSummary
     {
         get
@@ -361,7 +398,7 @@ else
             return parts.Count == 0 ? "Nothing urgent. Enjoy a calm day." : string.Join(" · ", parts);
         }
     }
-    private Task PhoneOpenAttention(int index) => data is { } d && index >= 0 && index < d.Attention.Count ? OpenAttention(d.Attention[index]) : Task.CompletedTask;
+    private Task PhoneOpenAttention(int index) => AttentionRows.ElementAtOrDefault(index) is { } a ? OpenAttention(a) : Task.CompletedTask;
     private Task PhoneCompleteTask(int index) => data is { } d && index >= 0 && index < d.MyTasks.Count ? CompleteTask(d.MyTasks[index]) : Task.CompletedTask;
     private void PhoneChanged() => _ = InvokeAsync(StateHasChanged);
     private async Task LoadPhoneOrder() { phoneOrder = await Auth.GetAsync<string[]>("/api/me/ui-prefs/dash-order") ?? []; }
@@ -383,8 +420,10 @@ else
         DateTime? NextMeetingAt, string? NextMeetingTitle, Guid? NextMeetingId, int AckPending, int MissedCalls);
     private record AgendaDto(string Kind, Guid Id, string Title, string Sub, DateTime? StartAt, DateTime? EndAt,
         bool Ended, bool Overdue, string Url, string? RoomName, bool AllDay = false, string? Source = null);
-    private record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, Guid? PeerUserId = null);
-    private record TaskDto(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue);
+    private record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, Guid? PeerUserId = null,
+        Guid? RefId = null, string? ActionUrl = null);
+    private record TaskDto(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue,
+        string Status = "todo", Guid? StatusOptionId = null);
     private record ProjectDto(Guid Id, string Name, string Status, int Done, int Total, int Progress);
     private record ChatDto(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor, Guid? PeerUserId = null);
     private record NewsDto(Guid Id, string Type, string Title, DateTime? PublishedAt, bool NeedsAck);
@@ -408,6 +447,7 @@ else
     protected override async Task OnInitializedAsync()
     {
         Auth.PresenceChangedById += OnPresenceChanged;
+        StartLive();
         await Auth.LoadMeAsync();
         // Last-seen dashboard first, then refresh behind it: no skeletons on a repeat visit.
         data ??= Normalize(Cache.Peek<DashboardDto>(CacheKey));
@@ -470,15 +510,19 @@ else
         Phone.Changed -= PhoneChanged;
         Auth.PresenceChangedById -= OnPresenceChanged;
         _presenceReload?.Cancel();
+        StopLive();
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool live = false, bool own = false)
     {
+        var turn = ++loadTurn;
+        loadedAt = DateTime.UtcNow;
         var fresh = Normalize(await Auth.GetAsync<DashboardDto>("/api/dashboard"));
+        if (stopped || turn != loadTurn) return; // a newer read owns the page
         if (fresh is not null)
         {
-            data = fresh;
             Cache.Put(CacheKey, ForStorage(fresh), persist: true);
+            await ApplyAsync(fresh, live, own);
         }
         else if (data is null) Toasts.Show("Couldn't load the dashboard.", ToastKind.Error);
     }
@@ -490,172 +534,47 @@ else
         Transfers = d.Transfers ?? [],
     };
 
-    private async Task CompleteTask(TaskDto t)
-    {
-        var res = await Auth.SendAsync(HttpMethod.Post, $"/api/projects/tasks/{t.Id}/move", new { status = "done" });
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't complete the task.", ToastKind.Error); return; }
-        Toasts.Show($"“{t.Title}” completed", ToastKind.Success);
-        await LoadAsync();
-    }
+    // ── Row templates ──
 
-    private async Task OpenAttention(AttentionDto a)
-    {
-        if (a.Kind == "missed-call" && a.PeerUserId is { } peerId)
-        {
-            var room = await CallSvc.CreateAsync(peerId.ToString("D"));
-            if (room is not null) Nav.NavigateTo("/calls");
-            return;
-        }
-        Nav.NavigateTo(a.Url);
-    }
+    private record KpiTile(string Key, string Module, string Icon, string Url, int Value, string Label, string Sub, bool Bad = false);
 
-    private static DateTime Local(DateTime utc) => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime();
+    private RenderFragment Kpi(KpiTile t) =>
+        @<a class="dw-card dx-kpi @t.Module @(t.Value == 0 ? "zero" : "") @(bumps.ContainsKey(t.Key) ? "bump" : "")" href="@t.Url" aria-label="@t.Value @t.Label, @t.Sub">
+            <span class="ic"><i data-lucide="@t.Icon"></i></span>
+            <span class="v" data-count="@t.Value"></span>
+            <span class="tt"><b>@t.Label</b><small class="@(t.Bad ? "bad" : "")">@t.Sub</small></span>
+            @if (bumps.TryGetValue(t.Key, out var plus)) { <span class="plus" aria-hidden="true">+@plus</span> }
+            <i data-lucide="chevron-right" class="chev"></i>
+        </a>;
 
-    private static string AgendaTime(AgendaDto a) =>
-        a.AllDay ? (a.Overdue ? "Overdue" : "All day")
-        : a.StartAt is { } s ? Local(s).ToString("HH:mm") : "";
+    private RenderFragment AttentionRow(AttentionDto a) =>
+        @<div class="li dx-att @AttModule(a.Kind) @RowClass(AttKey(a))" data-k="@AttKey(a)" @key="AttKey(a)" @onmouseenter="() => Seen(AttKey(a))">
+            <span class="sq"><i data-lucide="@AttIcon(a.Kind)"></i></span>
+            <a class="tx" href="@a.Url"><b>@a.Title</b><span>@a.Sub</span></a>
+            @if (a is { Kind: "ticket", ActionUrl: { Length: > 0 } idesk })
+            {
+                <a class="dx-do" href="@idesk" target="_blank" rel="noopener noreferrer" aria-label="@($"Confirm in iDesk: {a.Title}")"><i data-lucide="external-link"></i><span>Confirm</span></a>
+            }
+            else if (IsDirect(a))
+            {
+                <button type="button" class="dx-do" aria-label="@($"{CtaOf(a)}: {a.Title}")" @onclick="() => OpenAttention(a)"><i class="i0" data-lucide="@(a.Kind == "missed-call" ? "phone" : "check")"></i><i class="i1" data-lucide="loader-circle"></i><span>@CtaOf(a)</span></button>
+            }
+            else
+            {
+                <a class="dx-go" href="@a.Url" aria-label="@($"{CtaOf(a)}: {a.Title}")">@CtaOf(a)<i data-lucide="chevron-right"></i></a>
+            }
+        </div>;
 
-    private static string AgendaSub(AgendaDto a) =>
-        a.Kind != "task" && a.StartAt is { } s && a.EndAt is { } e
-            ? $"{Local(s):HH:mm} – {Local(e):HH:mm} · {a.Sub}"
-            : a.Sub;
-
-    private static string AgendaModule(AgendaDto a) => a.Source switch
-    {
-        "mail" => "m-mail", "news" => "m-news", "tickets" => "m-tickets", "projects" => "m-project",
-        "chat" => "m-chat", _ => a.Kind == "meeting" ? "m-meeting" : "m-calendar",
-    };
-
-    // The hero card: the meeting in progress or the next one to start today.
-    private AgendaDto? NextMeeting() =>
-        data?.Agenda.FirstOrDefault(a => a.Kind == "meeting" && !a.Ended && a.StartAt is not null);
-
-    private static string StartsIn(AgendaDto a)
-    {
-        var mins = (int)Math.Round((a.StartAt!.Value - DateTime.UtcNow).TotalMinutes);
-        return mins <= 0 ? "Happening now"
-            : mins < 60 ? $"Starts in {mins} min"
-            : $"Starts in {mins / 60} h {(mins % 60 > 0 ? $"{mins % 60} min" : "")}".TrimEnd();
-    }
-
-    // "You have 2 meetings, 3 tasks due and 4 things that need your attention."
-    private string Summary()
-    {
-        if (data is null) return "";
-        static string N(int n, string one, string many) => $"<b>{n} {(n == 1 ? one : many)}</b>";
-        var meetings = data.Agenda.Count(a => a.Kind is "meeting" or "event" && !a.Ended);
-        var due = data.Agenda.Count(a => a.Kind == "task");
-        var att = data.Attention.Count;
-        var parts = new List<string>();
-        if (meetings > 0) parts.Add(N(meetings, "meeting", "meetings") + " left today");
-        if (due > 0) parts.Add(N(due, "task", "tasks") + " due");
-        if (att > 0) parts.Add(N(att, "thing", "things") + " that need your attention");
-        if (parts.Count == 0) return "Nothing urgent. Enjoy a calm day.";
-        var text = parts.Count == 1 ? parts[0] : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
-        return $"You have {text}.";
-    }
-
-    private static string DueClass(TaskDto t) =>
-        t.Overdue ? "late" : t.DueDate?.Date == DateTime.Today ? "today" : "soon";
-
-    private static string DueLabel(TaskDto t)
-    {
-        if (t.DueDate is not { } d) return "No date";
-        var days = (DateTime.Today - d.Date).Days;
-        if (t.Overdue) return days <= 0 ? "Overdue" : $"{days}d late";
-        if (days == 0) return "Today";
-        if (days == -1) return "Tomorrow";
-        return days > -7 ? d.ToString("ddd") : d.ToString("d MMM");
-    }
-
-    private static string Ago(DateTime utc)
-    {
-        var span = DateTime.UtcNow - DateTime.SpecifyKind(utc, DateTimeKind.Utc);
-        if (span.TotalMinutes < 1) return "just now";
-        if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes}m ago";
-        if (span.TotalHours < 24 && Local(utc).Date == DateTime.Today) return $"{(int)span.TotalHours}h ago";
-        return When(utc) is var w && w == "Yesterday" ? "yesterday" : Local(utc).ToString("d MMM");
-    }
-
-    private static string PresenceLabel(string s) => s switch
-    {
-        "on" => "Online",
-        "away" => "Away",
-        "busy" => "Busy",
-        "leave" => "On leave",
-        _ => s,
-    };
-
-    private static string TransferTitle(TransferDto op)
-    {
-        var verb = op.Kind switch { "move" => "Moving", "delete" => "Deleting", _ => "Copying" };
-        var files = $"{op.TotalFiles} {(op.TotalFiles == 1 ? "file" : "files")}";
-        var dest = op.Kind == "delete" || string.IsNullOrEmpty(op.DestDir) ? "" : $" to {op.DestDir}";
-        return op.Status switch
-        {
-            "Completed" => $"{(op.Kind == "move" ? "Moved" : op.Kind == "delete" ? "Deleted" : "Copied")} {files}{dest}",
-            "CompletedWithErrors" => $"{op.FailedFiles} of {files} failed{dest}",
-            "Failed" => $"Transfer failed{dest}",
-            _ => $"{verb} {files}{dest}",
-        };
-    }
-
-    private static string TransferSub(TransferDto op, int pct) => op.Status switch
-    {
-        "Queued" => $"{op.Server} · waiting to start",
-        "Running" => $"{op.Server} · {pct}% · {op.CompletedFiles} of {op.TotalFiles} done",
-        _ => $"{op.Server} · {(op.FinishedAt is { } f ? Ago(f) : "")}",
-    };
-
-    private static string When(DateTime utc)
-    {
-        var l = Local(utc);
-        return l.Date == DateTime.Today ? l.ToString("HH:mm")
-            : l.Date == DateTime.Today.AddDays(-1) ? "Yesterday"
-            : l.ToString("d MMM");
-    }
-
-    private static string AttIcon(string kind) => kind switch
-    {
-        "ack" => "megaphone",
-        "missed-call" => "phone-missed",
-        "mention" or "note" => "at-sign",
-        _ => "alarm-clock",
-    };
-
-    private static string AttModule(string kind) => kind switch
-    {
-        "ack" => "m-memo",
-        "missed-call" => "m-call",
-        "mention" => "m-mention",
-        "note" => "m-notes",
-        _ => "m-project",
-    };
-
-    private static string StatusLabel(string s) => s switch
-    {
-        "planning" => "Planning",
-        "active" => "Active",
-        "on_hold" or "on-hold" => "On hold",
-        _ => string.IsNullOrEmpty(s) ? "" : char.ToUpperInvariant(s[0]) + s[1..],
-    };
-
-    private static string Initials(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return "?";
-        var parts = name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 1 ? parts[0][..Math.Min(2, parts[0].Length)].ToUpperInvariant()
-            : $"{parts[0][0]}{parts[^1][0]}".ToUpperInvariant();
-    }
-
-    private bool _counted;
+    /// "2 new": rows that arrived while the pointer or the keyboard was in the card.
+    private RenderFragment Held(string card) =>
+        @<text>@if (HeldCount(card) is > 0 and var n) { <button type="button" class="dx-held" @onclick="() => Release(card, true)">@n new</button> }</text>;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await JS.InvokeVoidAsync("ipop.icons");
+        if (firstRender) await WatchTabAsync();
         if (data is null) return;
-        // Count-up only on the first paint with data; later refreshes just set the number.
-        await JS.InvokeVoidAsync("ipopDashCount", !_counted);
-        _counted = true;
+        // Fills the numbers in: they count up on the first paint and roll to the new value on a live change.
+        await JS.InvokeVoidAsync("ipopDashCount");
     }
 }
