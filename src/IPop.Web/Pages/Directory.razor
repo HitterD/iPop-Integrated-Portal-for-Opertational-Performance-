@@ -77,6 +77,11 @@
                     else if (phoneLoadError) { <div class="m-directory-note" role="alert">Could not load people. <button type="button" @onclick="LoadPhonePeople">Retry</button></div> }
                     else
                     {
+                        @if (phoneExpected > 0 && !phoneLoadingMore)
+                        {
+                            <p class="m-directory-note" role="status">Not everyone is loaded (@phonePeople.Count.ToString("N0") of @phoneExpected.ToString("N0")), so search may miss people.</p>
+                            <div class="m-directory-options"><button type="button" @onclick="LoadPhonePeople">Retry</button></div>
+                        }
                         @if (phoneScope is "All" or "People")
                         {
                             <PeoplePhone People="PhonePeople" Query="phoneQuery" Selecting="phoneSelecting" Selected="selectedPeople.Keys" OnSelect="TogglePersonSelection" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Key)" OnCall="p => StartCallWith(p.Key)" Jump="PhoneJump" />
