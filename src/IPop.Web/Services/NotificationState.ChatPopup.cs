@@ -11,11 +11,15 @@ public partial class NotificationState
 {
     internal static readonly TimeSpan ChatPopupAutoHideDuration = TimeSpan.FromSeconds(8);
     internal static readonly TimeSpan NotifierProbeWaitTimeout = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan UnmuteCatchUpWindow = TimeSpan.FromSeconds(5);
 
     private readonly List<ChatPopupRoom> _chatPopups = [];
     private readonly Dictionary<Guid, int> _roomClearVersion = [];
     /// Popups hidden in this tab. ServerMuted: the server has the mute too, the entry only waits for the room list to show it.
     private readonly Dictionary<Guid, (DateTimeOffset Until, bool ServerMuted)> _snoozedChatRooms = [];
+    /// Last message per room kept quiet as muted: an unmute on another device can still be on its way
+    /// to this tab's room list (chatRoomsChanged, then a debounced reload).
+    private readonly Dictionary<Guid, (IncomingChatMessage Message, DateTimeOffset At)> _mutedArrivals = [];
     private Guid? _chatDraftRoomId;
     private Func<Guid?>? _getActiveRoomId;
     private Func<string>? _getCurrentPath;
@@ -76,6 +80,11 @@ public partial class NotificationState
         foreach (var room in list)
             if (room.IsMuted && _snoozedChatRooms.TryGetValue(room.Id, out var snooze) && snooze.ServerMuted)
                 _snoozedChatRooms.Remove(room.Id);
+
+        foreach (var room in list)
+            if (!room.IsMuted && _mutedArrivals.Remove(room.Id, out var held)
+                && room.UnreadCount > 0 && _time.GetUtcNow() - held.At <= UnmuteCatchUpWindow)
+                HandleIncomingChatMessage(held.Message with { Room = room, RoomMuted = false }, _getCurrentPath?.Invoke() ?? "");
 
         if (_chatPopups.Count == 0) return;
         var changed = false;
@@ -165,6 +174,8 @@ public partial class NotificationState
             {
                 PlaySound("ipopSound.play", "tick");
             }
+            if (m.RoomMuted && !m.MentionsMe && m.Message.Type is not ("system" or "emergency"))
+                _mutedArrivals[roomId] = (m, _time.GetUtcNow());
             return;
         }
 

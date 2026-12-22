@@ -12,7 +12,7 @@ using Xunit;
 
 namespace IPop.Tests;
 
-public class NotificationChatPopupTests
+public partial class NotificationChatPopupTests
 {
     private static readonly Guid MeUserId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private const string MeNik = "U1";

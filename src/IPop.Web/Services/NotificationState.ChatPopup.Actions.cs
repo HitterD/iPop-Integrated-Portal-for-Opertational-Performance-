@@ -338,6 +338,7 @@ public partial class NotificationState
     {
         _chatSessionGen++;
         _snoozedChatRooms.Clear();
+        _mutedArrivals.Clear();
         _roomClearVersion.Clear();
         CancelChatReconcile();
         DismissAllChatPopups();
