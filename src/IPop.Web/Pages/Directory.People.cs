@@ -290,7 +290,10 @@ public partial class Directory
     }
 
     /// Read the loaded rows again without moving the reader.
-    private Task Refresh() => Reload(1, replace: true, quiet: true, pageSize: RefreshSize(people.Count), keepPlace: true);
+    /// While a search or a first load is still on its way, this read takes its place: then it is new results, shown from
+    /// the top like any others.
+    private Task Refresh() => searching || loading ? Reload(1, replace: true, quiet: true)
+        : Reload(1, replace: true, quiet: true, pageSize: RefreshSize(people.Count), keepPlace: true);
 
     /// Whole pages, so paging can go on from there: the server answers 5,000 rows at most, 4,920 of them in full pages.
     internal static int RefreshSize(int loaded) => Math.Clamp((loaded + PageSize - 1) / PageSize * PageSize, PageSize, 5000 / PageSize * PageSize);
@@ -312,7 +315,14 @@ public partial class Directory
     private void OnPresenceChanged(Guid userId, string status) => _ = InvokeAsync(() =>
     {
         var phoneIndex = phonePeople.FindIndex(p => p.UserId == userId);
-        if (phoneIndex >= 0) { phonePeople[phoneIndex] = phonePeople[phoneIndex] with { Status = status }; if (selected?.UserId == userId) selected = phonePeople[phoneIndex]; StateHasChanged(); }
+        if (phoneIndex >= 0)
+        {
+            var now = phonePeople[phoneIndex] = phonePeople[phoneIndex] with { Status = status };
+            // A status filter may add or drop the person; otherwise only the row on screen changes.
+            if (presenceFilter.Length > 0) view = null; else view?.Replace(now);
+            if (selected?.UserId == userId) selected = now;
+            StateHasChanged();
+        }
         var favorite = favoritePeople.FindIndex(p => p.UserId == userId);
         if (favorite >= 0) { favoritePeople[favorite] = favoritePeople[favorite] with { Status = status }; StateHasChanged(); }
         var index = people.FindIndex(p => p.UserId == userId);
@@ -347,7 +357,8 @@ public partial class Directory
                 dirStructure = dirStructure with { PresenceCounts = counts };
                 Layout.SetSubtitle($"{allPeopleCount:N0} people · {PresenceCounts.Online:N0} online");
             }
-            if (!string.IsNullOrEmpty(presenceFilter) || selectedSort == "status-asc") await Refresh();
+            // The phone filters its own list; only the desktop page is read again.
+            if (!Phone.IsPhone && (!string.IsNullOrEmpty(presenceFilter) || selectedSort == "status-asc")) await Refresh();
             else StateHasChanged();
         });
     }
@@ -356,47 +367,16 @@ public partial class Directory
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await JS.InvokeVoidAsync("ipop.icons");
-        await SyncMobileDetailAsync();
         if (!Phone.IsPhone) { await SyncDepartmentSheet(); await SyncDesk(); }
+        await SyncPhone();
         if (Phone.IsPhone && !phoneLoaded && !phoneLoading) await LoadPhonePeople();
     }
-
-    // ── Phone layout (<= 767px): the profile sheet is a full-screen detail; phone Back closes it.
-    //    `selected` is set from many click handlers, so history is synced after render. ──
-    private DotNetObjectReference<Directory>? _selfRef;
-    private bool _mobileDetailPushed;
-
-    private async Task SyncMobileDetailAsync()
-    {
-        try
-        {
-            if (selected is not null && !_mobileDetailPushed)
-            {
-                _selfRef ??= DotNetObjectReference.Create(this);
-                _mobileDetailPushed = await JS.InvokeAsync<bool>("ipop.mobile.pushDetail", _selfRef, nameof(MobileBack));
-            }
-            else if (selected is null && _mobileDetailPushed)
-            {
-                _mobileDetailPushed = false;
-                await JS.InvokeVoidAsync("ipop.mobile.popDetail");
-            }
-        }
-        catch (JSException) { }
-    }
-
-    [JSInvokable]
-    public Task MobileBack() => InvokeAsync(() =>
-    {
-        _mobileDetailPushed = false; // the browser already popped the entry
-        selected = null;
-        StateHasChanged();
-    });
 
     public void Dispose()
     {
         Phone.Changed -= PhoneChanged; phoneGeneration++; disposed = true; requestGeneration++; favoriteGeneration++;
-        _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail").AsTask().ContinueWith(_ => { });
         _selfRef?.Dispose();
+        phoneWait?.Cancel(); _ = CleanupPhone();
         Nav.LocationChanged -= OnLocationChanged; Layout.SearchChanged -= OnSearchChanged; Auth.PresenceChangedById -= OnPresenceChanged;
         searchWait?.Cancel(); _ = CleanupDesk();
         _presenceRefresh?.Cancel(); Auth.DirectoryChanged -= OnDirectoryChanged; Auth.MeChanged -= OnAccountChanged; _ = CleanupSheet();

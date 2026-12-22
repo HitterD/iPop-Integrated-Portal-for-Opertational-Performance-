@@ -35,10 +35,14 @@
                     <div class="dx-tile" @key="p.Key">
                         <button type="button" class="dx-tile-open" title="@name" @onclick="() => OnOpen.InvokeAsync(p)">
                             <span class="av-wrap"><span data-fav-av="@p.Key"><PersonAvatar UserId="@p.UserId" Name="@name" Size="40" Color="@p.Color" Decorative="true" /></span><span class="presence @p.Status"></span></span>
-                            <span class="dx-tile-name">@Dx.ShortName(p)</span>
+                            <span class="dx-tile-name">@(FirstName ? IPop.Application.PersonName.Short(p.Name).Split(' ')[0] : Dx.ShortName(p))</span>
                         </button>
                         <button type="button" class="dx-tchat" title="Chat" aria-label="Chat with @name" @onclick="() => OnChat.InvokeAsync(p)"><i data-lucide="message-circle"></i></button>
                     </div>
+                }
+                @if (tab == "fav" && list.Count > 8 && OnAllFavorites.HasDelegate)
+                {
+                    <div class="dx-tile"><button type="button" class="dx-tile-open dx-tile-all" @onclick="() => OnAllFavorites.InvokeAsync()"><span class="all">@list.Count</span><span class="dx-tile-name">See all</span></button></div>
                 }
             }
         </div>
@@ -49,6 +53,10 @@
     [Parameter] public IReadOnlyList<Employee> Favorites { get; set; } = [];
     [Parameter] public EventCallback<Employee> OnOpen { get; set; }
     [Parameter] public EventCallback<Employee> OnChat { get; set; }
+    /// Phone tiles show the first name only.
+    [Parameter] public bool FirstName { get; set; }
+    /// Phone: the list can be narrowed to all favorites when there are more than the tiles show.
+    [Parameter] public EventCallback OnAllFavorites { get; set; }
 
     private static readonly (string Key, string Label)[] Tabs = [("fav", "Favorites"), ("recent", "Recent"), ("team", "My department")];
     private const string StoreKey = "ipop.directory.quick.v1";

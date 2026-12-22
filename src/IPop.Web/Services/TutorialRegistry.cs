@@ -58,7 +58,7 @@ public static class TutorialRegistry
                 S(".dir-people", "Profiles", "<p>Click someone to see their profile, then chat, mail or call them. Star them to keep them in <b>Favourites</b>.</p>"),
                 GoodToKnow,
             ],
-            [("search", "Search", "Name or email."), ("star", "Favourites", "Your go-to people, also used in Calls."), ("download", "Export", "Download the list as CSV."), ("user", "Profiles", "Chat, mail or call in one click.")],
+            [("search", "Search", "Name or email."), ("star", "Favourites", "Your go-to people, also used in Calls."), ("user", "Profiles", "Chat, mail or call in one click.")],
             new Dictionary<string, string[]>
             {
                 ["all"] = ["Employee data comes from HRIS — ask HR to correct a wrong position or department.", "You can edit your own photo, not other people's details."],

@@ -18,7 +18,7 @@
                     else if (ShowEmail) { <span>@Dx.Mark(Person.Email, Query)</span> }
                     else
                     {
-                        @if (unit.Length > 0) { <span class="dx-dept" title="@unit">@Dx.Mark(unit, Query)</span> }
+                        @if (unit.Length > 0) { <span class="dx-dept" title="@unit">@Dx.Mark(unit, Query, Fuzzy)</span> }
                         @if (site.Length > 0) { <span class="dx-site">@Dx.Mark(site, Query)</span> }
                     }
                     @if (Person.HasExtension) { <span class="dx-ext">Ext. @Dx.Mark(Person.Extension, Query)</span> }
@@ -26,7 +26,7 @@
             </div>
         </div>
     </td>
-    <td class="td-dept">@if (unit.Length > 0) { <span class="div-chip" title="@unit">@Dx.Mark(unit, Query)</span> } else { <span class="dim">No department</span> }</td>
+    <td class="td-dept">@if (unit.Length > 0) { <span class="div-chip" title="@unit">@Dx.Mark(unit, Query, Fuzzy)</span> } else { <span class="dim">No department</span> }</td>
     <td class="td-status">@if (Dx.HasStatusLabel(Person)) { <span class="st-pill @Person.Status"><span class="d"></span>@Person.StatusLabel</span> } else { <span class="sr-only">Offline</span> }</td>
     <td class="td-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
         <div class="row-acts dx-acts">

@@ -99,6 +99,19 @@ public sealed class DirectoryReloadTests
         Assert.StartsWith("?page=1&", api.Lists[asked]);
     }
 
+    [Fact]
+    public async Task A_refresh_that_overtakes_a_search_shows_the_new_results_from_the_top()
+    {
+        var (ctx, page, api, desk) = Desktop();
+        using var _ = ctx;
+        var before = desk.Invocations["top"].Count;
+        typeof(DirectoryPage).GetField("searching", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page.Instance, true);
+
+        await Call(page, "Refresh");
+        Assert.Equal(before + 1, desk.Invocations["top"].Count);
+        Assert.Contains("pageSize=120", api.Lists[^1]);
+    }
+
     [Theory]
     [InlineData(0, 120)]
     [InlineData(121, 240)]

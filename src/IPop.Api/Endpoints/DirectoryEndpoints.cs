@@ -263,7 +263,7 @@ public static class DirectoryEndpoints
             && string.IsNullOrWhiteSpace(siteCode) && string.IsNullOrWhiteSpace(divisionCode)
             && string.IsNullOrWhiteSpace(presence) && string.IsNullOrWhiteSpace(manager)
             && favorites != true && grouped != true && !dataFix && !string.Equals(sort, "status", StringComparison.OrdinalIgnoreCase))
-            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct, leave, picker, hidden);
+            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct, leave, picker, hidden, admin);
         var set = await FilteredSetCore(q, departmentCode, siteCode, divisionCode, presence, manager,
             sort, desc, callerNik, db, ct, favorites, grouped, leave, admin, picker, scopeFirst, dataFix, hidden);
         return new DirectoryPage(set.Items.Length, p, size,
@@ -272,7 +272,7 @@ public static class DirectoryEndpoints
 
     private static async Task<DirectoryPage> AlphabeticalEmployeePage(IPopDbContext db, string? callerNik,
         int page, int size, bool descending, CancellationToken ct, ICalendarLeaveService? leave = null, bool everyAccount = false,
-        List<Guid>? hidden = null)
+        List<Guid>? hidden = null, bool admin = false)
     {
         var active = db.Users.AsNoTracking().Where(u => u.IsActive);
         if (!everyAccount)
@@ -287,7 +287,7 @@ public static class DirectoryEndpoints
         var rows = await ordered.Skip((int)Math.Min((long)(page - 1) * size, int.MaxValue)).Take(size)
             .Select(u => new
             {
-                u.Id, u.Nik, u.Name, u.Email, u.Extension, u.Location, u.PhotoPath, u.ManagerNik,
+                u.Id, u.Nik, u.Name, u.Email, u.Extension, u.Location, u.PhotoPath, u.ManagerNik, u.Position,
                 u.DepartmentId, u.DivisionId,
                 DepartmentName = u.Department != null ? u.Department.Name : null,
                 DepartmentCode = u.Department != null ? u.Department.Code : null,
@@ -308,7 +308,7 @@ public static class DirectoryEndpoints
         var now = DateTime.UtcNow;
         var onLeave = await OnLeaveAsync(db, leave, ct);
         var items = rows.Select(u => new DirectoryEmployee(
-            u.Nik, u.Name, null,
+            u.Nik, u.Name, admin ? u.Position : null,
             u.DepartmentName ?? u.DivisionDepartmentName ?? u.DivisionName,
             u.DepartmentCode ?? u.DivisionDepartmentCode, u.SiteName, u.SiteCode, u.ManagerName,
             u.Email, u.Extension, u.Location,
@@ -447,8 +447,9 @@ public static class DirectoryEndpoints
                 .Select(m => new { m.Nik, m.Id }).ToListAsync(ct))
             .GroupBy(m => m.Nik).ToDictionary(g => g.Key, g => g.First().Id);
         ct.ThrowIfCancellationRequested();
+        // Position, like the NIK, is for an Admin only: the phone searches this list for both.
         var result = ordered.Select(x => new DirectoryEmployee(
-            x.User.Nik, x.User.Name, null,
+            x.User.Nik, x.User.Name, admin ? x.User.Position : null,
             x.User.Department?.Name ?? x.User.Division?.Department?.Name ?? x.User.Division?.Name,
             x.User.Department?.Code ?? x.User.Division?.Department?.Code,
             (x.User.SiteId is not null ? x.User.Site : x.User.Division?.Site)?.Name,

@@ -12,40 +12,55 @@ public class PhoneDirectoryTests
     private static Employee Person(string name = "JANE SMITH") => new(name, "SECRET POSITION", "SECRET-NIK", "1204", "Office", "ICT", "ict", "Sepanjang", "sja", "Mary", "jane@example.invalid", "on", "#123528");
 
     [Fact]
-    public void People_rows_show_title_case_placement_presence_and_dispatch_contact_actions_without_identity_fields()
+    public void People_rows_show_title_case_placement_presence_and_one_chat_action_without_identity_fields()
     {
         using var ctx = new BunitContext();
         ctx.Services.AddScoped<PhotoViewerState>();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        Employee? opened = null, called = null, chatted = null;
+        Employee? opened = null, chatted = null;
         var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, new[] { Person() })
-            .Add(x => x.OnOpen, person => opened = person).Add(x => x.OnCall, person => called = person)
-            .Add(x => x.OnChat, person => chatted = person));
+            .Add(x => x.OnOpen, person => opened = person).Add(x => x.OnChat, person => chatted = person));
         Assert.Contains("Jane Smith", cut.Markup);
-        Assert.Contains("ICT · Sepanjang", cut.Markup);
+        var second = cut.Find(".m-directory-label small").TextContent;
+        Assert.Contains("ICT · Sepanjang", second);
+        Assert.Contains("Ext. 1204", second);
+        Assert.Equal("Online", cut.Find(".m-directory-st").TextContent);
         Assert.NotNull(cut.Find(".m-directory-presence.on"));
         Assert.DoesNotContain("SECRET-NIK", cut.Find(".m-directory-row").TextContent);
         Assert.DoesNotContain("SECRET POSITION", cut.Markup);
+        Assert.Equal(2, cut.FindAll(".m-directory-row button").Count);   // open, Chat; Call lives in the profile
         cut.Find("button[aria-label='Chat with Jane Smith']").Click();
-        cut.Find("button[aria-label='Call Jane Smith']").Click();
         cut.Find(".m-directory-person").Click();
         Assert.Equal(Person(), opened);
-        Assert.Equal(Person(), called);
         Assert.Equal(Person(), chatted);
-        Assert.NotNull(cut.Find("a[aria-label='Jump to J']"));
     }
 
     [Fact]
-    public void Search_highlights_without_injecting_html_and_suggests_only_loaded_names()
+    public void Offline_has_no_label_and_search_highlights_without_injecting_html()
     {
         using var ctx = new BunitContext();
         ctx.Services.AddScoped<PhotoViewerState>();
-        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, new[] { Person("<script>Jane</script>") }).Add(x => x.Query, "Jane"));
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, new[] { Person("<script>Jane</script>") with { Status = "off" } }).Add(x => x.Query, "Jane"));
         Assert.Equal("Jane", cut.Find("mark").TextContent);
         Assert.Empty(cut.FindAll("script"));
-        Assert.Equal("Dimas Pratama", DirectorySuggest.Find("dimas prtama", new[] { "Dimas Pratama", "Mary Smith" }));
-        Assert.Null(DirectorySuggest.Find("zzzzzz", new[] { "Jane Smith" }));
-        Assert.Null(DirectorySuggest.Find("", new[] { "Jane Smith" }));
+        Assert.Empty(cut.FindAll(".m-directory-st"));
+    }
+
+    [Fact]
+    public void Search_inside_a_unit_lists_that_unit_first_under_its_name()
+    {
+        using var ctx = new BunitContext();
+        ctx.Services.AddScoped<PhotoViewerState>();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.Query, "jane").Add(x => x.Sections,
+            new PeoplePhone.Section[] { new("In Packing", []), new("Other departments", [Person()]) }));
+        var headings = cut.FindAll(".m-directory-letter");
+        Assert.StartsWith("In Packing", headings[0].TextContent.Trim());
+        Assert.StartsWith("Other departments", headings[1].TextContent.Trim());
+        Assert.Equal(["0", "1"], headings.Select(h => h.QuerySelector("span")!.TextContent));
+        Assert.Equal("No match in this department", cut.Find(".m-directory-none").TextContent);
+        Assert.Single(cut.FindAll(".m-directory-row"));
     }
 
     [Fact]
@@ -81,34 +96,35 @@ public class PhoneDirectoryTests
     private static List<Employee> Company() => Enumerable.Range(0, 100)
         .Select(i => Person($"{(char)('A' + i * 26 / 100)} PERSON {i:000}") with { Nik = $"N{i:000}" }).ToList();
 
+    /// Rows are 64 px and headings 30 px: an emptied chunk keeps exactly its height.
     [Fact]
     public async Task Only_chunks_near_the_screen_are_drawn_and_the_others_keep_their_height()
     {
         using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
-        Assert.Equal(48, cut.FindAll(".m-directory-row").Count);
-        Assert.Equal(3, cut.FindAll(".m-directory-gap").Count);
-        Assert.Equal("A", cut.Find(".m-directory-letter").TextContent);
+        Assert.Equal(48, cut.FindAll(".m-directory-row, .m-directory-letter").Count);
+        Assert.Equal(4, cut.FindAll(".m-directory-gap").Count);      // 100 people + 26 letters = 6 chunks of 24
+        Assert.Equal("A", cut.Find(".m-directory-letter").TextContent.Trim());
+        var rows = cut.FindAll("[data-chunk='0'] .m-directory-row").Count;
+        var headings = cut.FindAll("[data-chunk='0'] .m-directory-letter").Count;
 
-        await cut.InvokeAsync(() => cut.Instance.OnChunks([new(0, false, 2112.5), new(4, true, 0)]));
-        Assert.Equal(24 + 4, cut.FindAll(".m-directory-row").Count);
-        Assert.Equal("height:2112.5px", cut.Find("[data-chunk='0']").GetAttribute("style"));
-        Assert.Contains("Z Person 099", cut.Find("[data-chunk='4']").TextContent);
+        await cut.InvokeAsync(() => cut.Instance.OnChunks([new(0, false), new(5, true)]));
+        Assert.Equal($"height:{rows * 64 + headings * 30}px", cut.Find("[data-chunk='0']").GetAttribute("style"));
+        Assert.Contains("Z Person 099", cut.Find("[data-chunk='5']").TextContent);
     }
 
+    /// The rail jumps with these: where each letter starts inside the list, in pixels.
     [Fact]
-    public void The_letter_index_draws_the_letter_before_scrolling_to_it()
+    public void The_list_says_where_every_letter_starts()
     {
         using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var module = ctx.JSInterop.SetupModule(invocation => invocation.Identifier == "import");
-        module.Mode = JSRuntimeMode.Loose;
-        string? jumped = null;
-        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()).Add(x => x.Jump, letter => jumped = letter));
-        Assert.Empty(cut.FindAll("#directory-letter-Z"));
-        cut.Find("a[aria-label='Jump to Z']").Click();
-        cut.WaitForAssertion(() => Assert.Equal("Z", jumped));
-        cut.WaitForAssertion(() => Assert.Equal("Z", module.Invocations["land"].Single().Arguments[1]));
-        Assert.NotEmpty(cut.FindAll("#directory-letter-Z"));
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
+        var letters = cut.Find(".m-directory-people").GetAttribute("data-letters")!;
+        Assert.StartsWith($"A:0;B:{30 + 4 * 64};", letters);
+        Assert.Contains("Z:", letters);
+        // A short list or search results have no letters.
+        cut.Render(p => p.Add(x => x.People, Company()).Add(x => x.Query, "person"));
+        Assert.Equal("", cut.Find(".m-directory-people").GetAttribute("data-letters"));
     }
 
     [Fact]
@@ -138,7 +154,7 @@ public class PhoneDirectoryTests
         var module = ctx.JSInterop.SetupModule(invocation => invocation.Identifier == "import");
         module.Mode = JSRuntimeMode.Loose;
         var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
-        Assert.Equal(48, cut.FindAll(".m-directory-row").Count);
+        Assert.Equal(48, cut.FindAll(".m-directory-row, .m-directory-letter").Count);
         var key = Assert.IsType<string>(module.Invocations["sync"].First().Arguments[0]);
         await ctx.DisposeComponentsAsync();
         Assert.Equal(key, module.Invocations["stop"].Single().Arguments[0]);

@@ -114,6 +114,54 @@ public class DirectoryFindTests
     }
 
     [Theory]
+    [InlineData("rhama anindya", "RAHMA ANINDYA")]       // two letters swapped in a name
+    [InlineData("rahma anidnya", "RAHMA ANINDYA")]
+    [InlineData("pakcing budi", "BUDI SANTOSO")]         // swapped in a section name
+    [InlineData("prodcution budi", "BUDI SANTOSO")]      // swapped in a department name
+    [InlineData("karawamg budi", "BUDI SANTOSO")]        // one wrong letter in a site name
+    public async Task Swapped_letters_and_typos_in_department_or_site_names_are_forgiven(string q, string expected)
+    {
+        var w = Seed();
+        using var _ = w.T;
+        var page = await Page(w, q);
+        Assert.True(page.Fuzzy);
+        Assert.Equal([expected], Names(page));
+    }
+
+    [Fact]
+    public async Task A_typo_in_a_department_lists_its_people_and_nothing_unrelated()
+    {
+        var w = Seed();
+        using var _ = w.T;
+        var page = await Page(w, "prodcution");
+        Assert.Equal(["BUDI SANTOSO", "RAHMAWATI NINGSIH"], Names(page).Order());
+        // Short or far-off words are not guessed at.
+        foreach (var q in new[] { "pkc", "xqzvw", "marketing" }) Assert.Empty((await Page(w, q)).Items);
+        // NIK and position stay as typed, and an Admin's only.
+        Assert.Empty((await Page(w, "enginere", admin: true)).Items);
+        Assert.Empty((await Page(w, "HC20410020", admin: false)).Items);
+    }
+
+    [Fact]
+    public void A_swap_is_tried_before_wilder_guesses_so_it_does_not_bring_look_alikes()
+    {
+        var names = new[] { "RAHMA ANINDYA", "GILANG RAMADHAN", "RAHMAT HIDAYAT" };
+        var (hits, fuzzy) = DirectoryMatch.Find(names, n => DirectoryMatch.Facts.Of(n, null, null, null, null, null), "rhama");
+        Assert.True(fuzzy);
+        Assert.Equal(["RAHMA ANINDYA", "RAHMAT HIDAYAT"], hits.Select(h => h.Item).Order());
+        // With no swap to explain it, a single wrong letter is still forgiven.
+        Assert.Equal(["RAHMA ANINDYA", "RAHMAT HIDAYAT"],
+            DirectoryMatch.Find(names, n => DirectoryMatch.Facts.Of(n, null, null, null, null, null), "rahmq").Hits.Select(h => h.Item).Order());
+    }
+
+    [Fact]
+    public void A_near_department_word_is_marked()
+    {
+        var (start, length) = Assert.Single(DirectoryMatch.Spans("Production › Packing", "prodcution", fuzzy: true));
+        Assert.Equal("Production", "Production › Packing".Substring(start, length));
+    }
+
+    [Theory]
     [InlineData("HC20410002")]
     [InlineData("engineer")]
     public async Task Nik_and_position_are_searchable_by_an_admin_only(string q)
@@ -122,6 +170,19 @@ public class DirectoryFindTests
         using var _ = w.T;
         Assert.Empty((await Page(w, q)).Items);
         Assert.Equal(["RAHMA ANINDYA"], Names(await Page(w, q, admin: true)));
+    }
+
+    [Fact]
+    public async Task List_rows_carry_the_position_for_an_admin_only()
+    {
+        var w = Seed();
+        using var _ = w.T;
+        // Both list paths: the plain page (the phone downloads it) and the filtered one.
+        foreach (var sort in new[] { null, "status" })
+        {
+            Assert.Contains((await Page(w, admin: true, sort: sort)).Items, e => e.Position == "Network Engineer");
+            Assert.All((await Page(w, sort: sort)).Items, e => Assert.Null(e.Position));
+        }
     }
 
     [Fact]
