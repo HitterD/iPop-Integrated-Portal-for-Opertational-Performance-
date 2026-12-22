@@ -35,7 +35,7 @@
                     <div class="dx-tile" @key="p.Key">
                         <button type="button" class="dx-tile-open" title="@name" @onclick="() => OnOpen.InvokeAsync(p)">
                             <span class="av-wrap"><span data-fav-av="@p.Key"><PersonAvatar UserId="@p.UserId" Name="@name" Size="40" Color="@p.Color" Decorative="true" /></span><span class="presence @p.Status"></span></span>
-                            <span class="dx-tile-name">@(FirstName ? IPop.Application.PersonName.Short(p.Name).Split(' ')[0] : Dx.ShortName(p))</span>
+                            <span class="dx-tile-name">@(FirstName ? IPop.Application.PersonName.First(p.Name) : IPop.Application.PersonName.Short(p.Name))</span>
                         </button>
                         <button type="button" class="dx-tchat" title="Chat" aria-label="Chat with @name" @onclick="() => OnChat.InvokeAsync(p)"><i data-lucide="message-circle"></i></button>
                     </div>

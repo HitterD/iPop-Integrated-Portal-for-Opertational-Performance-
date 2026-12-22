@@ -76,6 +76,33 @@ public class DirectoryDeskTests
         Assert.Equal(2, page.Split("Query=\"@shownQ\"").Length - 1);
     }
 
+    [Theory]
+    [InlineData("A. MUIN SYAHPUTRA", "A. Muin Syahputra")]
+    [InlineData("M. R. HIDAYAT", "M. R. Hidayat")]
+    [InlineData("'IZZUDDIN AL FARUQ", "'Izzuddin Al Faruq")]
+    public void The_offline_question_names_the_person_in_full(string raw, string shown)
+    {
+        using var ctx = new BunitContext();
+        var pop = ctx.Render<DirectoryPopover>(p => p.Add(x => x.Kind, "call").Add(x => x.Anchor, "call-1").Add(x => x.Person, Person(raw, status: "off")));
+        Assert.Equal($"{shown} is offline", pop.Find("b").TextContent);
+        Assert.Equal($"{shown} is offline", pop.Find(".dx-off").GetAttribute("aria-label"));
+    }
+
+    [Theory]
+    [InlineData(true, "Hidayat", "'Izzuddin", "Muin")]                               // phone tiles: one name
+    [InlineData(false, "Hidayat", "'Izzuddin Al", "A Muin")]                         // desktop: the app's two words
+    public void Quick_tiles_never_call_someone_by_an_initial(bool phone, string first, string second, string third)
+    {
+        using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton(new AuthState(new HttpClient { BaseAddress = new Uri("http://api.test/") }, ctx.JSInterop.JSRuntime));
+        ctx.Services.AddSingleton<PhotoViewerState>();
+        var people = new[] { "M. R. HIDAYAT", "'IZZUDDIN AL FARUQ", "A MUIN SYAHPUTRA" }
+            .Select(n => Person(n) with { UserId = Guid.NewGuid() }).ToList();
+        var quick = ctx.Render<QuickPeople>(p => p.Add(x => x.Favorites, people).Add(x => x.FirstName, phone));
+        Assert.Equal([first, second, third], quick.FindAll(".dx-tile-name").Select(e => e.TextContent));
+    }
+
     [Fact]
     public async Task Command_search_leaves_non_persons_out_of_its_total_for_everyone_but_an_admin()
     {

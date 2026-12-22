@@ -24,6 +24,15 @@ public static class PersonName
         return string.Join(' ', words.Take(2));
     }
 
+    /// One word to call someone by: the first word that is a name, not an initial or a stray mark. "A MUIN SYAHPUTRA" →
+    /// "Muin", "M.R. HIDAYAT" → "Hidayat", "'IZZUDDIN" keeps its apostrophe. A name of only initials stays whole.
+    public static string First(string? name)
+    {
+        var words = Display(name).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.FirstOrDefault(w => !w.EndsWith('.') && w.Split('.').Any(part => part.Count(char.IsLetter) > 1))
+            ?? string.Join(' ', words);
+    }
+
     /// Where a name sorts and which letter it is filed under: a leading apostrophe ("'IZZUDDIN") is not a letter.
     public static string SortKey(string? name) => (name ?? "").TrimStart('\'', '’', '`', '"', ' ');
 

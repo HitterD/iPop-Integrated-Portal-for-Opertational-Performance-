@@ -10,10 +10,6 @@ public static class Dx
     /// Title Case for display only (the HR data keeps its capitals).
     public static string Name(Employee p) => PersonName.Display(p.Name);
 
-    /// The first two words, for the quick strip.
-    public static string ShortName(Employee p) =>
-        string.Join(' ', Name(p).Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2));
-
     /// Only Online / Busy / Away / On leave get a label; offline is just the grey dot.
     public static bool HasStatusLabel(Employee p) => p.Status is "on" or "busy" or "away" or "leave";
 

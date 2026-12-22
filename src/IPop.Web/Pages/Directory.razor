@@ -165,7 +165,7 @@
         @if (pop is { Kind: "call" } asked)
         {
             <div class="dxm-ask">
-                <h2>@Dx.ShortName(asked.Person) is offline</h2>
+                <h2>@Dx.Name(asked.Person) is offline</h2>
                 <p>The call may not be answered.</p>
                 <button type="button" class="dx-b1" @onclick='() => PickFromPopover("chat")'><i data-lucide="message-circle"></i>Send chat</button>
                 <button type="button" class="dx-b2" @onclick='() => PickFromPopover("callnow")'>Call anyway</button>
