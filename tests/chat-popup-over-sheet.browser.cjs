@@ -34,6 +34,10 @@ const OPEN = {
   'full-screen call': `<div class="callx-window m-call-full" role="dialog">${BTN}</div>`,
   'drawer without a role': `<div class="drawer on">${BTN}</div>`,
   'mail composer': `<div class="outlook-composer docked" role="dialog">${BTN}</div>`,
+  // No element inside: the layer itself has to match, not something under it.
+  'notes scrim': `<div class="nt-scrim"></div>`,
+  'calendar rail scrim': `<div class="cal-rail-scrim"></div>`,
+  'dialog with text only': `<div role="dialog">Saving…</div>`,
 };
 
 const page_ = layer => `<!doctype html><meta charset="utf-8"><style>${CSS}</style>${layer}

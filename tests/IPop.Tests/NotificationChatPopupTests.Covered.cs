@@ -30,6 +30,33 @@ public partial class NotificationChatPopupTests
     }
 
     [Fact]
+    public async Task Hidden_popup_is_not_redrawn_by_its_timer()
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        h.Notifs.ShowChatMessage(new IPop.Web.Services.IncomingChatMessage(MakeMsg(roomId), MakeRoom(roomId), false, false, false), "/mail");
+        h.Notifs.SetChatPopupCovered(true);
+
+        var ticks = 0;
+        h.Notifs.ChatPopupTimerTick += () => ticks++;
+        async Task RunTimer()
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                h.Time.Advance(TimeSpan.FromMilliseconds(100));
+                await Task.Delay(5);
+            }
+        }
+
+        await RunTimer();
+        Assert.Equal(0, ticks);
+
+        h.Notifs.SetChatPopupCovered(false);
+        await RunTimer();
+        Assert.True(ticks > 5, $"the visible card's countdown keeps drawing, got {ticks}");
+    }
+
+    [Fact]
     public async Task Popup_card_is_watched_for_being_hidden_and_pauses_while_it_is()
     {
         await using var h = await Harness.CreateAsync();

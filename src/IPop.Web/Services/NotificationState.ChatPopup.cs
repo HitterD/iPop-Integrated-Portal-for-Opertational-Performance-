@@ -472,7 +472,7 @@ public partial class NotificationState
                 await Task.Delay(TimeSpan.FromMilliseconds(100), _time, ct);
                 if (ct.IsCancellationRequested || _chatPopups.Count == 0) break;
                 if (FlushChatPopupElapsed()) break;
-                ChatPopupTimerTick?.Invoke();
+                if (!IsChatPopupCovered) ChatPopupTimerTick?.Invoke(); // nobody sees a covered card redraw
             }
         }
         catch (OperationCanceledException) { }
