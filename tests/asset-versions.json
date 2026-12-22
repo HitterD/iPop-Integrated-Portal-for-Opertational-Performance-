@@ -228,7 +228,7 @@
   "js/user-store.js": ["20261006-polish","deedfbf8944c0677"],
   "js/version-check.js": ["20261218-err1","c8d0fba6bf938a46"],
   "js/webrtc-audio.js": ["20261222-mline1","d9e9031997dea5a1"],
-  "js/webrtc-quality.js": ["20261222-ladder2","243ce8fbc608e119"],
+  "js/webrtc-quality.js": ["20261222-ladder3","5779fc7579e5bcf8"],
   "js/webrtc-share.js": ["20261219-float3","632790c15de965c6"],
   "js/webrtc-video-devices.js": ["20261218-vxui6","b171b0fffd2df6cd"],
   "js/webrtc-video.js": ["20261221-float5","9b01947f9c6dfd93"],

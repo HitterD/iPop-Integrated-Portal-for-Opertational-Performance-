@@ -48,11 +48,13 @@ test('warm-up: the ramp-up estimate is ignored, but loss / round trip still step
   assert.equal(run(q.ladderStart(false), [{ loss: 0.08 }, { loss: 0 }], { metered: false, warm: true })[1].level, 0, 'one bad sample is not enough');
 });
 
-test('after warm-up: an estimate under the cap, or FALLING under 1.2x the cap, for two samples steps down, straight to the step it fits', () => {
+test('after warm-up: an estimate under 0.9x the cap, or FALLEN to 80% of its best under 1.2x the cap, for two samples steps down, straight to the step it fits', () => {
   const at = aob => ({ aob, loss: 0, rtt: 0.02 });
   assert.equal(run(q.ladderStart(false), [at(5500000), at(2800000), at(2800000)])[2].level, 1, 'fell from 5.5 to 2.8 Mbps (< 1.2 x 2.5 Mbps)');
   assert.ok(run(q.ladderStart(false), times(10, at(2800000))).every(x => x.level === 0), 'a held 2.8 Mbps (1.12x) is not congestion');
-  assert.equal(run(q.ladderStart(false), times(2, at(2400000)))[1].level, 1, 'under the cap itself: down');
+  assert.equal(run(q.ladderStart(false), [at(3000000), at(2700000), at(2700000)])[2].level, 0, '2.7 of a best 3.0 Mbps (90%) is noise, not a fall');
+  assert.ok(run(q.ladderStart(false), times(10, at(2400000))).every(x => x.level === 0), '0.96x the cap: the encoder still gets ~the cap');
+  assert.equal(run(q.ladderStart(false), times(2, at(2200000)))[1].level, 1, 'under 0.9x the cap: down');
   assert.equal(run(q.ladderStart(false), times(2, at(800000)))[1].level, 2, '800 kbps fits L2 (720 kbps)');
   assert.equal(run(q.ladderStart(false), times(2, at(100000)))[1].level, 3);
   assert.equal(run(q.ladderStart(false), [at(5500000), at(3100000), at(3100000)])[2].level, 0, '3.1 Mbps is enough for L0');
@@ -143,6 +145,14 @@ test('linkSample: selected pair estimate + round trip; video loss = (lost + retr
   assert.equal(q.linkSample(stats, { sent: 1000, lost: 10 }).loss, 0.05, 'no retransmission count: lost / sent');
   const ff = q.linkSample([{ type: 'candidate-pair', selected: true, currentRoundTripTime: 0.1 }, { type: 'remote-inbound-rtp', kind: 'video', roundTripTime: 0.2, fractionLost: 0.07 }], { sent: 0, lost: 0 });
   assert.deepEqual([ff.aob, ff.rtt, ff.loss], [null, 0.1, 0.07], 'no counters: the pair round trip, fractionLost');
+  const both = [
+    { type: 'media-source', id: 'm1', kind: 'video', trackIdentifier: 'cam' }, { type: 'media-source', id: 'm2', kind: 'video', trackIdentifier: 'scr' },
+    { type: 'outbound-rtp', id: 'o1', kind: 'video', mediaSourceId: 'm1', packetsSent: 1100 }, { type: 'outbound-rtp', id: 'o2', kind: 'video', mediaSourceId: 'm2', packetsSent: 5000 },
+    { type: 'remote-inbound-rtp', kind: 'video', localId: 'o1', packetsLost: 5 }, { type: 'remote-inbound-rtp', kind: 'video', localId: 'o2', packetsLost: 900 },
+  ];
+  assert.equal(q.linkSample(both, { sent: 1000, lost: 0, retx: 0 }, 'cam').loss, 0.05, 'a shared screen\'s loss does not move the camera');
+  assert.equal(q.linkSample(both, null, 'cam').counters.sent, 1100);
+  assert.equal(q.linkSample(both, null, 'gone').counters.sent, 6100, 'track not found (no media-source stats): every video stream');
   const rtcp = q.linkSample([{ type: 'remote-inbound-rtp', kind: 'video', roundTripTime: 0.2 }], null);
   assert.equal(rtcp.rtt, 0.2, 'no pair round trip: the video RTCP round trip');
 });
@@ -349,4 +359,36 @@ test('in the browser: a poor voice pauses my camera (L4) and it comes back at L3
   for (let i = 0; i < 20; i++) await tick();
   assert.equal(Q.level(), 0, 'climbed back to 720p once the warm-up is over');
   Q.stop();
+});
+
+test('a noisy or held estimate near the L0 cap does not make the ladder flicker 720p <-> 540p (30 min)', () => {
+  let seed = 42; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const switches = (start, aobAt) => {
+    let st = start, n = 0;
+    for (let i = 0; i < 360; i++) { const was = st.level; st = q.ladderNext(st, { aob: aobAt(st), loss: 0, rtt: 0.02 }, WIFI); if (st.level !== was) n++; }
+    return { n, level: st.level };
+  };
+  const held = switches(q.ladderStart(false), () => 2400000 + rnd() * 100000);   // held 2.4-2.5 Mbps
+  assert.equal(held.n, 0, `held 2.4-2.5 Mbps: ${held.n} switches`);
+  const noisy = switches(q.ladderStart(false), () => 2700000 * (0.9 + rnd() * 0.2));   // 2.7 Mbps +-10%
+  assert.equal(noisy.n, 0, `2.7 Mbps +-10%: ${noisy.n} switches`);
+  assert.equal(noisy.level, 0);
+  const wild = switches(q.ladderStart(false), () => 2700000 * (0.8 + rnd() * 0.4));   // +-20%: the backoff holds
+  assert.ok(wild.n <= 16, `2.7 Mbps +-20%: ${wild.n} switches`);
+  // L0 really does not fit (2.1 Mbps once there): the tries thin out to one per 4 min, not one per 15 s.
+  const fromL1 = switches({ ...q.ladderStart(false), level: 1 }, st => (st.level === 0 ? 2100000 : 2450000));
+  assert.ok(fromL1.n <= 20, `held 2.45 Mbps at L1, 2.1 Mbps at L0: ${fromL1.n} switches`);
+});
+
+test('after failed tries on a narrow link, the link coming back still climbs L3 -> L0 quickly (a try that finds room resets the wait)', () => {
+  let st = { ...q.ladderStart(false), level: 3 };
+  for (let i = 0; i < 40; i++) st = q.ladderNext(st, { aob: 330000, loss: 0, rtt: 0.02 }, WIFI);   // narrow: tries fail
+  assert.ok(st.probeEvery > q.RULES.probe, 'backed off');
+  // Restored: under a cap Chrome's estimate stays near what it was (measured 390-450 kbps under 300 kbps) until a step
+  // up makes it probe, then it jumps to ~2.4x the new cap (measured 1.4-1.6 Mbps at L2, 5.9-6.7 Mbps at L0).
+  const held = { 3: 420000, 2: 1450000, 1: 1450000, 0: 6000000 };
+  let t = 0;
+  while (st.level > 0 && t < 60) { st = q.ladderNext(st, { aob: held[st.level], loss: 0, rtt: 0.01 }, WIFI); t++; }
+  assert.equal(st.level, 0);
+  assert.ok(t * 5 <= 100, `took ${t * 5} s`);
 });
