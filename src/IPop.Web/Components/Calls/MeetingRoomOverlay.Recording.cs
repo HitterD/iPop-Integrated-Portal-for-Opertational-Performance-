@@ -20,6 +20,19 @@ public partial class MeetingRoomOverlay
         if (Rooms.RecordingServer is null) serverFull = await Rooms.ServerRecordersFullAsync();
     }
 
+    private int fullSeconds;
+
+    /// Every second while the room is on screen. A menu left open on "full" asks again every 10 s, so it opens up by itself
+    /// when another meeting stops recording.
+    internal async Task TickAsync()
+    {
+        StateHasChanged();   // the clocks
+        if (!menuOpen || !serverFull) { fullSeconds = 0; return; }
+        if (++fullSeconds % 10 != 0) return;
+        serverFull = await Rooms.ServerRecordersFullAsync();
+        StateHasChanged();
+    }
+
     private async Task StopServerAsync()
     {
         menuOpen = false;
