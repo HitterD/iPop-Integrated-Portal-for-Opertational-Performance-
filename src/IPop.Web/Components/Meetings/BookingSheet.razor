@@ -61,7 +61,7 @@ else
                 }
                 else
                 {
-                    <div class="bs-sum ok"><i data-lucide="circle-check"></i><span><b>All @rc.Total dates are free</b><span>Each date gets its own meeting and password.</span></span></div>
+                    <div class="bs-sum ok"><i data-lucide="circle-check"></i><span><b>All @rc.Total dates are free</b><span>Each date gets its own meeting and passcode.</span></span></div>
                 }
                 <div class="bs-rp-list">
                     @foreach (var o in rc.Occurrences)
@@ -182,7 +182,7 @@ else
                     <div class="ir"><span class="tile t-blue"><i data-lucide="user-plus"></i></span><span class="t"><b>Invite people</b>
                         <InvitePicker Selected="people" SelectedChanged="v => people = v" From="start" To="end" RoomCapacity="Capacity" RoomName="@RoomName" Zone="Zone" /></span></div>
                 </div>
-                <p class="note-s"><i data-lucide="lock"></i><span>Room locks for this booking; invited people join directly; you get a password for guests.</span></p>
+                <p class="note-s"><i data-lucide="lock"></i><span>Room locks for this booking; invited people join directly; you get a passcode for colleagues who aren’t invited.</span></p>
                 @if (error is not null) { <p class="bs-err" role="alert">@error</p> }
             </div>
             <div class="sh-f">

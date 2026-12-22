@@ -606,6 +606,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
             ?? await js.InvokeAsync<string?>("sessionStorage.getItem", RefreshKey);
         if (!string.IsNullOrEmpty(refresh))
             try { await http.PostAsJsonAsync("/api/auth/logout", new { refreshToken = refresh }); } catch { /* best-effort */ }
+        // Meeting link passcodes (js/meeting-link.js) go with a sign-out. Not in ClearAsync: the forced password change
+        // ends the session too, and the meeting link must survive that sign-in again.
+        try { await js.InvokeVoidAsync("ipopMeetingLink.clearAll"); } catch { }
         await ClearAsync();
     }
 

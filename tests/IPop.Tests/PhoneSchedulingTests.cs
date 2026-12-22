@@ -186,7 +186,7 @@ public class PhoneSchedulingTests
         Assert.Equal(["Recents", "Scheduled", "Rooms"], cut.FindAll(".calls-tabs button .cl-seg-short").Select(b => b.TextContent.Trim()).ToArray());
         Assert.Equal("tablist", cut.Find(".calls-tabs").GetAttribute("role"));
         Assert.Equal("true", cut.FindAll(".calls-tabs button")[1].GetAttribute("aria-selected"));
-        Assert.Equal(["Search calls", "Test devices"], cut.FindAll(".cl-pnav button").Select(b => b.GetAttribute("aria-label")).ToArray());
+        Assert.Equal(["Search calls", "Join a meeting", "Test devices"], cut.FindAll(".cl-pnav button").Select(b => b.GetAttribute("aria-label")).ToArray());
         Assert.Empty(cut.FindAll(".cl-pfab"));
         Assert.Empty(cut.FindAll(".sch-btn"));
 

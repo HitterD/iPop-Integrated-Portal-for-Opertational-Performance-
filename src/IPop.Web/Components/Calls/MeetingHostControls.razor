@@ -1,0 +1,68 @@
+@* Meeting rooms 10 (mockup 6): the organizer's Host controls, in the booking detail (light) and the meeting's People
+   panel (dark). Lock room (only while the meeting is on: the server refuses otherwise) and Change passcode (with its
+   consequences said first). Shown only to the organizer; the server checks that too. *@
+<section class="mhc @(Detail ? "mhc-detail" : "")" aria-label="Host controls">
+    <h5 class="mhc-h">Host controls</h5>
+    @if (confirming)
+    {
+        <div class="mhc-confirm" role="alertdialog" aria-labelledby="mhc-confirm-t" aria-describedby="mhc-confirm-l">
+            <b id="mhc-confirm-t"><i data-lucide="key-round"></i>Change the passcode?</b>
+            <ul id="mhc-confirm-l">
+                <li><i data-lucide="link-2-off"></i>The old link and passcode stop working.</li>
+                <li><i data-lucide="bell"></i>Invited people get an updated invitation in iPop.</li>
+                <li><i data-lucide="users"></i>People already in the meeting stay connected.</li>
+            </ul>
+            <div class="mhc-btns">
+                <button type="button" class="mhc-btn" @onclick="() => confirming = false">Cancel</button>
+                <button type="button" class="mhc-btn primary" disabled="@busy" @onclick="ChangeAsync">Change passcode</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="mhc-row">
+            <i data-lucide="key-round" aria-hidden="true"></i>
+            <div class="mhc-t">
+                <b>Passcode@(Passcode is { } pc ? " " + IPop.Application.Hall.RoomPasswords.Format(pc) : "")</b>
+                <small>@(Detail ? "The old link stops working when you change it." : "Change it to stop old links.")</small>
+            </div>
+            <button type="button" class="mhc-btn" disabled="@busy" @onclick="() => confirming = true">@(Detail ? "Change passcode" : "Change")</button>
+        </div>
+        <label class="mhc-row @(CanLock || Locked ? "" : "off")">
+            <i data-lucide="@(Locked ? "lock" : "lock-open")" aria-hidden="true"></i>
+            <span class="mhc-t">
+                <b>Lock room</b>
+                <small>@(Locked ? "Nobody new can join." : CanLock ? "Stop new people joining." : "You can lock it while the meeting is on.")</small>
+            </span>
+            <input type="checkbox" role="switch" class="mhc-switch" checked="@Locked" aria-checked="@(Locked ? "true" : "false")"
+                   disabled="@(busy || (!CanLock && !Locked))" @onchange="_ => ToggleAsync()" />
+        </label>
+    }
+</section>
+
+@code {
+    [Parameter] public bool Locked { get; set; }
+    [Parameter] public string? Passcode { get; set; }
+    /// False before the meeting's window: the switch is off and says when it works (unlock always works).
+    [Parameter] public bool CanLock { get; set; } = true;
+    /// Booking detail wording and light style; false = the dark in-meeting panel.
+    [Parameter] public bool Detail { get; set; }
+    [Parameter] public EventCallback<bool> OnLock { get; set; }
+    [Parameter] public EventCallback OnChangePasscode { get; set; }
+
+    private bool confirming, busy;
+
+    private async Task ToggleAsync()
+    {
+        busy = true;
+        try { await OnLock.InvokeAsync(!Locked); }
+        finally { busy = false; }
+    }
+
+    private async Task ChangeAsync()
+    {
+        busy = true;
+        try { await OnChangePasscode.InvokeAsync(); }
+        finally { busy = false; confirming = false; }
+    }
+}

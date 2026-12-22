@@ -139,7 +139,7 @@ else
                 <div class="ir"><span class="tile t-blue"><i data-lucide="user-plus"></i></span><span class="t"><b>Invite people<span class="cx-opt">optional</span></b>
                     <InvitePicker Selected="people" SelectedChanged="v => people = v" From="StartUtc" To="EndUtc" RoomCapacity="Room.Capacity" RoomName="@Room.Name" Zone="Zone" /></span></div>
             </div>
-            <p class="note-s"><i data-lucide="lock"></i><span>The room locks for this booking. Invited people join directly; you get a password for guests. The booking appears in everyone’s Calendar.</span></p>
+            <p class="note-s"><i data-lucide="lock"></i><span>The room locks for this booking. Invited people join directly; you get a passcode for colleagues who aren’t invited. The booking appears in everyone’s Calendar.</span></p>
             @if (error is not null) { <p class="bs-err cx-bk-err" role="alert">@error</p> }
         </div>
         <div class="sh-f">

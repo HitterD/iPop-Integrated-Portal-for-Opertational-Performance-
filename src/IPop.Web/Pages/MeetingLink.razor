@@ -1,0 +1,250 @@
+@page "/calls/j/{Code}"
+@* Meeting rooms 10 (mockup 5): where a meeting link lands. js/meeting-link.js has already moved the passcode from the
+   #fragment into this tab's sessionStorage and cleaned the address bar; it is sent only in POST bodies. The server
+   says what to show: ready (prep + Join), early (countdown + Add to Calendar), ended, cancelled, locked, old passcode. *@
+@implements IDisposable
+@using IPop.Application.Hall
+@using IPop.Application.MeetingRooms
+@using IPop.Web.Components.Calls
+@inject MeetingRoomState Rooms
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject ToastService Toasts
+@inject IPop.Web.Services.PeopleLinks PLinks
+
+<PageTitle>Join a meeting — IPop</PageTitle>
+
+<div class="ml-page @(link?.State == MeetingLinkState.Ready ? "ml-ready" : "")">
+    <a class="ml-back" href="/calls?tab=rooms"><i data-lucide="chevron-left"></i>Meeting Rooms</a>
+    @if (loading)
+    {
+        <div class="ml-card ml-skel" aria-busy="true"><div class="ml-head"></div><div class="ml-body"><span></span><span></span></div></div>
+    }
+    else if (link is null)
+    {
+        <div class="ml-card">
+            <div class="ml-body">
+                <span class="ml-ic warn"><i data-lucide="key-round"></i></span>
+                <h1>@(problem == "wrong" ? "This link isn't right" : problem == "too_many_attempts" ? "Too many tries" : problem == "failed" ? "iPop couldn't open the meeting" : "Enter the passcode")</h1>
+                <p>@(problem switch
+                {
+                    "wrong" => "The Meeting ID or passcode isn't right. Check the invitation, or enter them yourself.",
+                    "too_many_attempts" => "Wait a few minutes, then try again.",
+                    "failed" => "Check your connection and try again.",
+                    _ => "Use the passcode from your invitation.",
+                })</p>
+                <button type="button" class="ml-btn primary" @onclick="() => dialog = true"><i data-lucide="key-round"></i>Enter Meeting ID and passcode</button>
+            </div>
+        </div>
+    }
+    else if (link.State == MeetingLinkState.Ready)
+    {
+        <div class="ml-grid">
+            <div class="ml-left"><MeetingPrepDevices @ref="prep" /></div>
+            <div class="ml-right">
+                @Head(link)
+                <section class="ml-now" aria-label="In the meeting now">
+                    <b>In the meeting now</b>
+                    @if (link.People.Count == 0) { <p class="ml-muted">Nobody yet. You'll be the first.</p> }
+                    else
+                    {
+                        <div class="ml-people">
+                            @foreach (var p in link.People.Take(5)) { <PersonAvatar UserId="p.UserId" Name="@p.Name" Size="34" Decorative="true" /> }
+                            <span>@Names(link.People)</span>
+                        </div>
+                    }
+                    <small class="ml-muted">@link.InvitedCount invited · up to @link.Capacity people</small>
+                </section>
+                @if (joinError is { } je) { <p class="ml-err" role="alert"><i data-lucide="circle-alert"></i>@je</p> }
+                <button type="button" class="ml-btn primary big" disabled="@joining" @onclick="JoinAsync"><i data-lucide="video"></i>@(joining ? "Joining…" : "Join meeting")</button>
+                <button type="button" class="ml-btn" @onclick="AddToCalendarAsync"><i data-lucide="calendar-plus"></i>Add to Calendar</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="ml-card">
+            @Head(link)
+            <div class="ml-body">@StateBody(link)</div>
+        </div>
+    }
+</div>
+<JoinMeetingDialog Open="dialog" OpenChanged="v => dialog = v" Code="@Code" OnOpened="OpenedAsync" />
+
+@code {
+    [Parameter] public string Code { get; set; } = "";
+    [CascadingParameter] public IPop.Web.Layout.MainLayout? Layout { get; set; }
+
+    private MeetingLinkDto? link;
+    private string? passcode, problem, joinError;
+    private bool loading = true, joining, dialog;
+    private MeetingPrepDevices? prep;
+    private Timer? timer;
+    private string? loadedFor;
+    private int ticks;
+
+    protected override void OnInitialized() => Layout?.SetHeader("Calls & Meetings", "Direct calls · meeting rooms · history");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        string? fresh = null;
+        try { fresh = await JS.InvokeAsync<string?>("ipopMeetingLink.captureNow"); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+        if (loadedFor == Code && fresh != Code) return;
+        loadedFor = Code; link = null; problem = null; loading = true;
+        try { passcode = await JS.InvokeAsync<string?>("ipopMeetingLink.take", Code); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { passcode = null; }
+        await LoadAsync();
+        timer?.Dispose();
+        timer = new Timer(_ => InvokeAsync(TickAsync), null, 1000, 1000);
+    }
+
+    /// Join a meeting on this page: the same Meeting ID reloads here, another one opens its own page.
+    private async Task OpenedAsync(string code)
+    {
+        if (code != Code) { Nav.NavigateTo(MeetingCodes.LinkPath(code)); return; }
+        try { passcode = await JS.InvokeAsync<string?>("ipopMeetingLink.take", Code); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { passcode = null; }
+        loading = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (MeetingCodes.Normalize(Code) is null) { (link, problem, loading) = (null, "wrong", false); return; }
+        if (passcode is null) { (link, problem, loading) = (null, null, false); dialog = true; return; }
+        var r = await Rooms.OpenLinkAsync(Code, passcode);
+        (link, problem, loading) = (r.Link, r.Error, false);
+        // A passcode that does not open this meeting is not kept (the old one after a change, a wrong one).
+        if (r.Error is "wrong" || r.Link?.State is MeetingLinkState.OldPasscode or MeetingLinkState.Cancelled or MeetingLinkState.Ended) await ForgetAsync();
+    }
+
+    /// Every second: the countdown; at the opening minute (and every 15 s while ready, for who is inside) ask again.
+    private async Task TickAsync()
+    {
+        ticks++;
+        if (link is { State: MeetingLinkState.Early } l && DateTime.UtcNow >= l.OpensAt) await LoadAsync();
+        else if (link is { State: MeetingLinkState.Ready } && ticks % 15 == 0 && !joining) await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task JoinAsync()
+    {
+        if (link is null || passcode is null || joining) return;
+        joining = true; joinError = null;
+        var (micOn, camOn, camId) = (prep?.MicOn ?? false, prep?.CameraOn ?? false, prep?.CameraId);
+        if (prep is not null) await prep.ReleaseAsync();
+        var (error, _) = await Rooms.JoinByLinkAsync(link.RoomKey, Code, passcode);
+        joining = false;
+        if (error is null)
+        {
+            await ForgetAsync();
+            if (micOn && !Rooms.MicOn) await Rooms.ToggleMicAsync();
+            if (camOn && Rooms.VideoAllowed && !Rooms.CamOn) { await Rooms.ToggleCameraAsync(); if (camId is not null) await Rooms.SetCameraDeviceAsync(camId); }
+            Nav.NavigateTo("/calls?tab=rooms");
+            return;
+        }
+        if (error is MeetingLinkState.Early or MeetingLinkState.Ended or MeetingLinkState.Cancelled or MeetingLinkState.Locked
+            or MeetingLinkState.OldPasscode or "wrong" or "too_many_attempts") { await LoadAsync(); return; }
+        joinError = error switch
+        {
+            "room_full" => "This room is full (20 people).",
+            "in_call" => "You're on a call. Hang up first, then join.",
+            "room_locked" => "The room is locked. Nobody new can join for now.",
+            "connect_failed" => "The meeting couldn't connect. Check your network and try again.",
+            _ => "The meeting server is not reachable right now. Try again.",
+        };
+    }
+
+    private async Task ForgetAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipopMeetingLink.forget", Code); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private async Task AddToCalendarAsync()
+    {
+        if (link is null) return;
+        try { await JS.InvokeVoidAsync("ipopMeetingPrep.downloadIcs", $"{Safe(link.Title)}.ics", MeetingLinkIcs.Build(link, Nav.BaseUri)); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { Toasts.Show("Couldn't make the calendar file.", ToastKind.Error); }
+    }
+
+    private static string Safe(string s) => new string(s.Where(c => !Path.GetInvalidFileNameChars().Contains(c)).ToArray()).Trim() is { Length: > 0 } t ? t : "meeting";
+
+    private string ChatHref(Guid userId) => "/chat?p=" + PLinks.Token(userId);
+    private static string First(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+
+    private static string Names(IReadOnlyList<MeetingRoomPerson> people)
+    {
+        var first = people.Select(p => First(p.Name)).ToList();
+        return first.Count switch
+        {
+            1 => first[0],
+            2 => $"{first[0]} and {first[1]}",
+            3 => $"{first[0]}, {first[1]} and {first[2]}",
+            _ => $"{first[0]}, {first[1]} and {first.Count - 2} others",
+        };
+    }
+
+    private static string When(MeetingLinkDto l) =>
+        $"{l.StartAt.ToLocalTime():ddd d MMM} · {l.StartAt.ToLocalTime():HH:mm}–{l.EndAt.ToLocalTime():HH:mm} · {l.OrganizerName}";
+
+    private RenderFragment Head(MeetingLinkDto l) => @<header class="ml-head r-@l.RoomKey grad">
+        <span class="ml-art" aria-hidden="true"><i data-lucide="door-open"></i></span>
+        <div><small>@l.RoomName · Meeting room</small><h1>@l.Title</h1><span>@When(l)</span></div>
+    </header>;
+
+    private RenderFragment StateBody(MeetingLinkDto l) => l.State switch
+    {
+        MeetingLinkState.Early => @<text>
+            <span class="ml-ic"><i data-lucide="clock"></i></span>
+            <h2>This meeting hasn't started</h2>
+            <div class="ml-count" role="timer" aria-live="off">
+                @foreach (var (n, unit) in Count(Left(l))) { <span><b>@n</b><small>@unit</small></span> }
+            </div>
+            <p>You can join from <b>@l.OpensAt.ToLocalTime().ToString("HH:mm")</b>, 10 minutes before the start.</p>
+            <button type="button" class="ml-btn primary" @onclick="AddToCalendarAsync"><i data-lucide="calendar-plus"></i>Add to Calendar</button>
+        </text>,
+        MeetingLinkState.Ended => @<text>
+            <span class="ml-ic"><i data-lucide="circle-check"></i></span>
+            <h2>This meeting has ended</h2>
+            <p>It finished @(l.EndAt.ToLocalTime().Date == DateTime.Now.Date ? "today" : l.EndAt.ToLocalTime().ToString("ddd d MMM")) at @l.EndAt.ToLocalTime().ToString("HH:mm").</p>
+            <a class="ml-btn primary" href="/calls?tab=rooms"><i data-lucide="door-open"></i>Go to Meeting Rooms</a>
+        </text>,
+        MeetingLinkState.Cancelled => @<text>
+            <span class="ml-ic bad"><i data-lucide="circle-x"></i></span>
+            <h2>This meeting was cancelled</h2>
+            <p><b>@l.OrganizerName</b> cancelled it. The link no longer works.</p>
+            <a class="ml-btn primary" href="/calls?tab=rooms"><i data-lucide="door-open"></i>Go to Meeting Rooms</a>
+        </text>,
+        MeetingLinkState.Locked => @<text>
+            <span class="ml-ic warn"><i data-lucide="lock"></i></span>
+            <h2>The room is locked</h2>
+            <p><b>@(l.LockedByName ?? l.OrganizerName)</b> locked it@(l.LockedAt is { } at ? $" at {at.ToLocalTime():HH:mm}" : ""). Nobody new can join for now.</p>
+            <button type="button" class="ml-btn primary" @onclick="LoadAsync"><i data-lucide="refresh-cw"></i>Try again</button>
+            <a class="ml-btn" href="@ChatHref(l.OrganizerId)"><i data-lucide="message-circle"></i>Message @First(l.OrganizerName)</a>
+        </text>,
+        _ => @<text>
+            <span class="ml-ic warn"><i data-lucide="link-2-off"></i></span>
+            <h2>This link no longer works</h2>
+            <p>The passcode was changed. Open the newest invitation in iPop, or enter the new passcode.</p>
+            <button type="button" class="ml-btn primary" @onclick="() => dialog = true"><i data-lucide="key-round"></i>Enter new passcode</button>
+            <a class="ml-btn" href="@ChatHref(l.OrganizerId)"><i data-lucide="message-circle"></i>Message @First(l.OrganizerName)</a>
+        </text>,
+    };
+
+    /// Two units, largest first: days + h, h + min, or min + sec.
+    private static (string, string)[] Count(TimeSpan t) =>
+        t.TotalDays >= 1 ? [(((int)t.TotalDays).ToString(), t.TotalDays >= 2 ? "days" : "day"), (t.Hours.ToString(), "h")]
+        : t.TotalHours >= 1 ? [(((int)t.TotalHours).ToString(), "h"), (t.Minutes.ToString("00"), "min")]
+        : [(((int)t.TotalMinutes).ToString(), "min"), (t.Seconds.ToString("00"), "sec")];
+
+    private static TimeSpan Left(MeetingLinkDto l) => l.OpensAt - DateTime.UtcNow is { } t && t > TimeSpan.Zero ? t : TimeSpan.Zero;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); } catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    public void Dispose() => timer?.Dispose();
+}

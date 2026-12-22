@@ -18,7 +18,7 @@
 
 <div class="mrt">
     <div class="mrt-page">
-        <div class="mrt-section-h"><h2>Rooms today</h2><p>Click a free slot to book it. Booked rooms are locked: invited people join directly, others need the meeting password.</p></div>
+        <div class="mrt-section-h"><h2>Rooms today</h2><p>Click a free slot to book it. Booked rooms are locked: invited people join directly, others need the meeting’s passcode, or join with the Meeting ID and passcode.</p></div>
 
         @if (roomsError)
         {
@@ -214,11 +214,11 @@
                             <span class="@(filled ? "f" : i == pin.Length ? "c" : "")">@(filled ? pin[i].ToString() : "·")</span>
                         }
                     </span>
-                    <input class="mrt-pin-in" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-label="6-digit room password"
+                    <input class="mrt-pin-in" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-label="6-digit passcode"
                            id="mrt-pin-in" value="@pin" @oninput="OnPin" />
                 </label>
                 @if (pwError is not null) { <p class="mrt-pin-err" role="alert">@pwError</p> }
-                <p class="mrt-pin-hint">Enter the 6-digit password from the iPop meeting invite.<br />Not invited? Ask the organizer for it.</p>
+                <p class="mrt-pin-hint">Enter the 6-digit passcode from the iPop meeting invite.<br />Not invited? Ask the organizer for it.</p>
                 <div class="mrt-actions">
                     <button type="button" class="mrt-btn mrt-btn-gray" @onclick="ClosePassword">Cancel</button>
                     <button type="submit" class="mrt-btn mrt-btn-filled mrt-pin-go" disabled="@(pin.Length != 6 || pwBusy)">@(pwBusy ? "Entering…" : "Enter")</button>
@@ -278,7 +278,8 @@
     private string pin = "";
     private string? pwError;
     private bool pwBusy;
-    internal const string WrongPasswordText = "That password isn’t right.";
+    internal const string WrongPasswordText = "That passcode isn’t right.";
+    internal const string LockedText = "The room is locked. Nobody new can join for now.";
     internal const string TooManyText = "Too many tries. Wait a few minutes and try again.";
     internal const string NoBookingText = "This room isn’t booked. Use it now or book it first.";
 
@@ -494,6 +495,7 @@
                     fullAlert = new(room, alts);
                     break;
                 case "in_call": Toasts.Show("Leave your current call first.", ToastKind.Warning); break;
+                case "room_locked": Toasts.Show(LockedText, ToastKind.Warning); break;
                 case "busy": break;
                 case "unknown_room": Toasts.Show("That room does not exist.", ToastKind.Error); break;
                 default: Toasts.Show("The meeting server is not reachable right now.", ToastKind.Error); break;
@@ -632,6 +634,7 @@
                     fullAlert = new(full, suggestions.Select(s => rooms?.FirstOrDefault(r => r.Key == s)).OfType<MeetingRoomDto>().ToList());
                     break;
                 case "in_call": pwError = "Leave your current call first."; break;
+                case "room_locked": pwError = LockedText; break;
                 case "busy": break;
                 default: pwError = "The meeting server is not reachable right now."; break;
             }

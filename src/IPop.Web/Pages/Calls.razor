@@ -25,6 +25,7 @@
         {
             <button type="button" aria-label="Search calls" aria-pressed="@(phoneSearch ? "true" : "false")" @onclick="() => phoneSearch = !phoneSearch"><i data-lucide="search"></i></button>
         }
+        <button type="button" aria-label="Join a meeting" @onclick="() => showJoinMeeting = true"><i data-lucide="log-in"></i></button>
         <button type="button" aria-label="Test devices" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i></button>
     </div>
     <h2 class="cl-ptitle">Calls &amp; Meetings</h2>
@@ -44,6 +45,7 @@
         {
             <div class="v6-search calls-search"><i data-lucide="search"></i><input type="search" aria-label="Search calls or meetings" placeholder="Search calls" @bind="search" @bind:event="oninput" /></div>
         }
+        <button type="button" class="ghost-btn" @onclick="() => showJoinMeeting = true"><i data-lucide="log-in"></i>Join a meeting</button>
         <button type="button" class="ghost-btn" @onclick="() => showDeviceTest = true"><i data-lucide="headphones"></i>Test devices</button>
     </div>
 
@@ -62,6 +64,7 @@
         </div>
     }
     <CallDeviceTest Open="showDeviceTest" OpenChanged="v => showDeviceTest = v" />
+    @if (showJoinMeeting) { <JoinMeetingDialog Open="true" OpenChanged="v => showJoinMeeting = v" /> }
 
     @if (tab == "rooms")
     {
@@ -216,7 +219,7 @@
 @code {
     /// Null only in component tests (no MainLayout cascade).
     [CascadingParameter] public MainLayout? Layout { get; set; }
-    private bool showDeviceTest;
+    private bool showDeviceTest, showJoinMeeting;
     private CallHistoryPage history = new([], 0, 1, 50);
     // ipop-49: the loader fetched one page of 50 and dropped the rest, while the panel head at
     // :109 renders the server's true Total. CallHistories gets a row PER PARTICIPANT per call and

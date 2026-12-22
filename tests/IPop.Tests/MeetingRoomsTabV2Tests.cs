@@ -62,8 +62,8 @@ public class MeetingRoomsTabV2Tests
         Assert.Contains("6 inside", t[1].QuerySelector(".cx-stat")!.TextContent);
 
         // locked → Password action and the booked time; never the title
-        Assert.Equal("Password", t[2].QuerySelector(".mrt-act")!.TextContent.Trim());
-        Assert.Equal("Enter Kalosi with password", t[2].QuerySelector(".mrt-act")!.GetAttribute("aria-label"));
+        Assert.Equal("Passcode", t[2].QuerySelector(".mrt-act")!.TextContent.Trim());
+        Assert.Equal("Enter Kalosi with the passcode", t[2].QuerySelector(".mrt-act")!.GetAttribute("aria-label"));
         Assert.Contains($"until {Hm(LockedEnd)}", t[2].TextContent);
         Assert.Contains("4 inside", t[2].TextContent);
         Assert.DoesNotContain("Secret", cut.Markup);
@@ -76,7 +76,7 @@ public class MeetingRoomsTabV2Tests
     // ---------------------------------------------------------------- password sheet
 
     [Theory]
-    [InlineData(HttpStatusCode.Forbidden, "wrong_password", "That password isn’t right.", true)]
+    [InlineData(HttpStatusCode.Forbidden, "wrong_password", "That passcode isn’t right.", true)]
     [InlineData(HttpStatusCode.TooManyRequests, "too_many_attempts", "Too many tries. Wait a few minutes and try again.", false)]
     [InlineData(HttpStatusCode.Conflict, "no_booking", "This room isn’t booked. Use it now or book it first.", false)]
     public void Enter_with_password_posts_the_digits_and_maps_errors_inline(HttpStatusCode status, string code, string message, bool cleared)
@@ -378,9 +378,11 @@ public class MeetingRoomsTabV2Tests
             return;
         }
         cut.WaitForAssertion(() => Assert.Equal("482 917", cut.Find(".mrt-pw-box .mrt-pw-v").TextContent.Trim()));
-        Assert.Equal("Room password", cut.Find(".mrt-pw-box .mrt-pw-k").TextContent.Trim());
+        Assert.Equal("Passcode", cut.Find(".mrt-pw-box .mrt-pw-k").TextContent.Trim());
         Assert.NotNull(cut.Find(".mrt-pw-box button[title='Copy']"));
-        Assert.Equal(regenerate, cut.FindAll(".mrt-pw-box button[title='New password']").Count == 1);
+        // Meeting rooms 10: the organizer's Host controls replace the old "New password" button.
+        Assert.Equal(regenerate, cut.FindAll(".mhc").Count == 1);
+        Assert.Empty(cut.FindAll("button[title='New password']"));
         Assert.Contains("Invited people don’t need it.", cut.Markup);
     }
 
@@ -401,36 +403,34 @@ public class MeetingRoomsTabV2Tests
     }
 
     [Fact]
-    public void Calendar_copy_and_new_password_after_confirming()
+    public void Calendar_copy_and_change_passcode_after_confirming()
     {
         var meetingId = Guid.NewGuid();
         var api = new Api();
-        api.Meetings[meetingId] = $$"""{"id":"{{meetingId}}","organizerId":"{{Organizer}}","roomPassword":"482917"}""";
+        api.Meetings[meetingId] = $$"""{"id":"{{meetingId}}","organizerId":"{{Organizer}}","roomPassword":"482917","meetingCode":"482193706"}""";
         api.NewPassword = "105330";
         using var ctx = Context(api, Organizer);
         ctx.JSInterop.Setup<bool>("ipopLinks.copy", _ => true).SetResult(true);
-        var confirm = ctx.Services.GetRequiredService<ConfirmService>();
         var toasts = ctx.Services.GetRequiredService<ToastService>();
         var cut = ctx.Render<CalendarRoomPassword>(p => p
             .Add(c => c.MeetingId, meetingId).Add(c => c.Location, "SJA Hall · Toraja").Add(c => c.MeetingStatus, "scheduled"));
         cut.WaitForAssertion(() => cut.Find(".mrt-pw-box"));
+        Assert.Contains("482 193 706", cut.Find(".mrt-pw-box").TextContent);
 
         cut.Find(".mrt-pw-box button[title='Copy']").Click();
         cut.WaitForAssertion(() => Assert.Equal("482917", Assert.Single(ctx.JSInterop.Invocations["ipopLinks.copy"]).Arguments[0]));
-        cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "Password copied."));
+        cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "Passcode copied."));
 
-        cut.Find(".mrt-pw-box button[title='New password']").Click();
-        cut.WaitForAssertion(() => Assert.NotNull(confirm.Current));          // the click is dispatched on the renderer
-        Assert.Equal("Make a new password?", confirm.Current!.Title);
-        Assert.Equal("The old one stops working for people who haven't joined yet.", confirm.Current.Body);
-        confirm.Resolve(false);
-        cut.WaitForAssertion(() => Assert.Null(confirm.Current));
+        // Change passcode says what happens first; Cancel changes nothing.
+        cut.Find(".mhc .mhc-row .mhc-btn").Click();
+        Assert.Contains("The old link and passcode stop working.", cut.Find(".mhc-confirm").TextContent);
+        Assert.Contains("People already in the meeting stay connected.", cut.Find(".mhc-confirm").TextContent);
+        cut.Find(".mhc-confirm .mhc-btn:not(.primary)").Click();
         Assert.Empty(api.PasswordPosts);
 
-        cut.Find(".mrt-pw-box button[title='New password']").Click();
-        cut.WaitForAssertion(() => Assert.NotNull(confirm.Current));
-        confirm.Resolve(true);
-        cut.WaitForAssertion(() => Assert.Equal("105 330", cut.Find(".mrt-pw-v").TextContent.Trim()));
+        cut.Find(".mhc .mhc-row .mhc-btn").Click();
+        cut.Find(".mhc-confirm .mhc-btn.primary").Click();
+        cut.WaitForAssertion(() => Assert.Equal("105 330", cut.FindAll(".mrt-pw-box .mrt-pw-v")[^1].TextContent.Trim()));
         Assert.Equal([meetingId], api.PasswordPosts);
     }
 
@@ -549,8 +549,9 @@ public class MeetingRoomsTabV2Tests
 
         if (invited)
         {
-            cut.WaitForAssertion(() => Assert.Contains("482 917", cut.Find(".mr-people .mr-pw-row").TextContent));
-            Assert.NotNull(cut.Find(".mr-pw-row .mr-pw-copy"));
+            // The organizer gets the Host controls (Meeting rooms 10) with the passcode in them.
+            cut.WaitForAssertion(() => Assert.Contains("482 917", cut.Find(".mr-people .mhc").TextContent));
+            Assert.NotNull(cut.Find(".mhc .mhc-switch"));
         }
         else
         {
