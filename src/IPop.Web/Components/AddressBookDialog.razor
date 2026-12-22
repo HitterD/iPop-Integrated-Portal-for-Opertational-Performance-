@@ -366,7 +366,7 @@
         loading = true;
         StateHasChanged();
         // Comma lists: any of the departments AND any of the sites (server-side).
-        var url = $"/api/directory/employees?pageSize=5000&q={Uri.EscapeDataString(query.Trim())}"
+        var url = $"/api/directory/employees?picker=true&pageSize=5000&q={Uri.EscapeDataString(query.Trim())}"
             + $"&departmentCode={Uri.EscapeDataString(string.Join(',', deptCodes))}"
             + $"&siteCode={Uri.EscapeDataString(string.Join(',', siteCodes))}";
         var page = await Auth.GetAsync<DirectoryPageDto>(url, cts.Token);

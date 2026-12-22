@@ -31,9 +31,7 @@ public record Employee(
     public string Placement => string.IsNullOrEmpty(Section) ? Department : $"{Department} › {Section}";
     public bool HasExtension => !string.IsNullOrWhiteSpace(Extension) && Extension != "—";
 
-    public string Initials =>
-        string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                          .Select(w => w[0]).Take(2)).ToUpperInvariant();
+    public string Initials => AvatarPhotos.Initials(Name);
 
     public string StatusLabel => Status switch
     {

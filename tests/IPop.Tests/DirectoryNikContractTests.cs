@@ -58,7 +58,7 @@ public class DirectoryNikContractTests
         t.Db.SaveChanges();
     }
 
-    private static async Task<(WebApplication App, HttpClient Client)> StartAsync(TestDb t)
+    internal static async Task<(WebApplication App, HttpClient Client)> StartAsync(TestDb t)
     {
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseUrls("http://127.0.0.1:0");
@@ -222,8 +222,6 @@ public class DirectoryNikContractTests
                 (HttpMethod.Get, "/api/directory/member-search?q=R&full=true", null),   // ILIKE body: MemberSearchCore tests below
                 (HttpMethod.Get, "/api/directory/dir-groups", null),
                 (HttpMethod.Get, "/api/directory/org-tree", null),
-                (HttpMethod.Get, "/api/directory/employees/export.csv", null),
-                (HttpMethod.Get, $"/api/directory/employees/export.csv?manager={w.Boss.Id}", null),
                 (HttpMethod.Post, "/api/directory/member-lookup", new { niks = new[] { RepNik, BossNik }, userIds = new[] { w.Rep.Id, w.Boss.Id } }),
                 (HttpMethod.Put, $"/api/directory/favorites/{w.Boss.Id}", null),
                 (HttpMethod.Delete, $"/api/directory/favorites/{w.Boss.Id}", null),
@@ -233,6 +231,13 @@ public class DirectoryNikContractTests
             {
                 var (status, text) = await Send(c, method, path, me, body);
                 Assert.True(status == HttpStatusCode.OK, $"{method} {path}: {(int)status} {text}");
+                Assert.DoesNotContain("SECRET-", text);
+            }
+            // Export is refused altogether, so it cannot leak anything either.
+            foreach (var path in new[] { "/api/directory/employees/export.csv", $"/api/directory/employees/export.csv?manager={w.Boss.Id}" })
+            {
+                var (status, text) = await Send(c, HttpMethod.Get, path, me);
+                Assert.Equal(HttpStatusCode.Forbidden, status);
                 Assert.DoesNotContain("SECRET-", text);
             }
             // member-lookup by NIK finds nobody for a normal user; by user id it does, without the NIK.

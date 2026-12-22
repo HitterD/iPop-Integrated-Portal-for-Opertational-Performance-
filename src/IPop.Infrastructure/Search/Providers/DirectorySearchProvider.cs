@@ -1,3 +1,4 @@
+using IPop.Application;
 using IPop.Application.Rbac;
 using IPop.Application.Search;
 using IPop.Infrastructure.Persistence;
@@ -20,6 +21,8 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
         // with, word starts with, contains, then email; alphabetical inside each tier.
         var (rows, total) = await PeopleSearchQuery.PageAsync(db, s, q.Skip, q.PageSize, null, null, ct);
         var admin = await PeopleViewer.CanSeeNikAsync(db, q.UserId, ct);   // only an admin gets the NIK; everyone else gets the user id as link key
+        // Accounts that are not a person stay out of the Directory for everyone but an Admin (who fixes their data).
+        if (!admin && rows.RemoveAll(r => !DirectoryAccounts.IsPerson(r.Name)) is var removed and > 0) total -= removed;
 
         // Busy right now (personal events not shown as Free, or meetings they didn't decline) for the "Free now" hint.
         var ids = rows.Select(r => r.Id).ToList();

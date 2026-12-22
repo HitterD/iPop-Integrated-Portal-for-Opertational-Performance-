@@ -23,13 +23,17 @@ public record DirectoryEmployee(
     /// User id of the manager (item 230): the key that replaces ManagerNik once every client has moved.
     Guid? ManagerId = null,
     /// Avatar tint derived from the NIK on the server, set only by /api/chat/users/{key} so a client without the NIK draws the same colour.
-    string? AvatarColor = null);
+    string? AvatarColor = null,
+    /// Code of the person's division, so the phone can filter its own list by the organization tree.
+    string? DivisionCode = null);
 
 public record DirectoryDepartment(string Code, string Name, string? ParentCode, int DirectMembers);
 public record DirectorySite(string Code, string Name);
 public record DirectoryQuery(string? Q, string? DepartmentCode, string? SiteCode,
     string? Presence, string Sort = "name", bool Desc = false, int Page = 1, int PageSize = 120);
-public record DirectoryPage(int Total, int Page, int PageSize, DirectoryEmployee[] Items);
+/// InScope: with a search inside a selected site/department/section (scopeFirst), how many of the Total results are in
+/// that selection; they come first. Fuzzy: nothing matched as typed, these are the closest names.
+public record DirectoryPage(int Total, int Page, int PageSize, DirectoryEmployee[] Items, int? InScope = null, bool Fuzzy = false);
 
 /// Custom directory-group tree (admin-owned folders). Read for everyone via /api/directory/dir-groups.
 public record DirGroupDto(Guid Id, string Name, Guid? ParentId, int SortOrder, bool IsActive,
@@ -49,7 +53,9 @@ public record OrgNodeMemberDto(string Nik, string Name, string? Position, string
 /// though the list itself is paged (counting the loaded page would show 0 for anyone
 /// whose peers happen to sit on a later page).
 public record DirectoryStructure(DirectorySiteNode[] Sites, int NoDivisionCount,
-    DirectoryPresenceCounts? PresenceCounts = null);
+    DirectoryPresenceCounts? PresenceCounts = null,
+    /// Admin only: how many accounts are not a person (the "Data to fix" filter).
+    int? DataFix = null);
 /// OnLeave (#206): people whose presence is "leave"; they are not also in Offline/Online/Busy/Away.
 public record DirectoryPresenceCounts(int All, int Online, int Busy, int Away, int Offline, int OnLeave = 0);
 public record DirectorySiteNode(string Code, string Name, int MemberCount, DirectoryDepartmentNode[] Departments);
