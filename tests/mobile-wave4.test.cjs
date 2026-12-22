@@ -11,7 +11,7 @@ test('Directory uses phone-only screen and preserves desktop body and existing c
   assert.match(source, /<PeoplePhone/);
   assert.match(source, /<DepartmentsPhone/);
   assert.match(source, /<PersonPhone/);
-  assert.match(source, /<ProfileDrawer Person="selected"/);
+  assert.match(source, /<ProfilePanel Person="person"/);
   assert.match(source, /dir-toolbar/);
 });
 

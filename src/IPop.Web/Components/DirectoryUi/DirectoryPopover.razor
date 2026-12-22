@@ -1,0 +1,34 @@
+@* The row's "…" menu, or the question before calling someone who is offline. Placed next to its button by
+   js/directory-desk.js; Escape or a click outside closes it. *@
+@{ var name = Dx.Name(Person); }
+@if (Kind == "call")
+{
+    <div class="dx-pop dx-off" role="dialog" aria-label="@name is offline" data-dx-for="@Anchor" @key="Anchor">
+        <b>@Dx.ShortName(Person) is offline</b>
+        <p>The call may not be answered.</p>
+        <div>
+            <button type="button" class="dx-b1" @onclick='() => OnPick.InvokeAsync("chat")'><i data-lucide="message-circle"></i>Send chat</button>
+            <button type="button" class="dx-b2" @onclick='() => OnPick.InvokeAsync("callnow")'>Call anyway</button>
+        </div>
+    </div>
+}
+else
+{
+    <div class="dx-pop dx-menu" role="menu" aria-label="More for @name" data-dx-for="@Anchor" @key="Anchor">
+        <button type="button" role="menuitem" @onclick='() => OnPick.InvokeAsync("mail")'><i data-lucide="mail"></i>Email</button>
+        <button type="button" role="menuitem" @onclick='() => OnPick.InvokeAsync("meet")'><i data-lucide="calendar-plus"></i>Schedule meeting</button>
+        <button type="button" role="menuitem" @onclick='() => OnPick.InvokeAsync("calendar")'><i data-lucide="calendar-search"></i>View calendar</button>
+        @if (Person.HasExtension)
+        {
+            <button type="button" role="menuitem" @onclick='() => OnPick.InvokeAsync("copy")'><i data-lucide="copy"></i>Copy ext. @Person.Extension</button>
+        }
+        <button type="button" role="menuitem" @onclick='() => OnPick.InvokeAsync("open")'><i data-lucide="user-round"></i>Open profile</button>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "menu";
+    [Parameter, EditorRequired] public string Anchor { get; set; } = "";
+    [Parameter, EditorRequired] public Employee Person { get; set; } = default!;
+    [Parameter] public EventCallback<string> OnPick { get; set; }
+}

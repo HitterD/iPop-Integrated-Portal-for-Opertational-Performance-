@@ -346,7 +346,14 @@ else
         _ => ""
     };
 
-    protected override Task OnInitializedAsync() => Reload();
+    /// "Open in Admin" from the Directory's "Data to fix" list: /admin/users?q=name.
+    [SupplyParameterFromQuery(Name = "q")] public string? StartSearch { get; set; }
+
+    protected override Task OnInitializedAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(StartSearch)) query = StartSearch;
+        return Reload();
+    }
 
     public async Task Reload()
     {

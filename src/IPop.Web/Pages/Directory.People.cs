@@ -2,7 +2,6 @@ using IPop.Web.Layout;
 using IPop.Web.Models;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 
 namespace IPop.Web.Pages;
@@ -40,7 +39,7 @@ public partial class Directory
     private async Task OnSortChanged() => await Reload(1, replace: true);
 
     /// key = Employee.Key (the user id; a NIK only for a row without one). Mail resolves either.
-    private void OpenMailWith(string key) { if (!string.IsNullOrWhiteSpace(key)) Nav.NavigateTo(PLinks.Mail(key)); }
+    private void OpenMailWith(string key) { if (Guid.TryParse(key, out var id)) Nav.NavigateTo(PLinks.Mail(id)); }
 
     private DirectoryConnectionState ConnectionState => Auth.ConnectionState;
     private int TotalPages => total == 0 ? 1 : (int)Math.Ceiling(total / (double)PageSize);
@@ -83,20 +82,6 @@ public partial class Directory
         Favorites.Changed += OnFavoritesChanged;
     }
 
-    // #38: wrap the part of a name that matches the people search in <mark>.
-    private RenderFragment Highlight(string text) => builder =>
-    {
-        var q = searchQ;
-        var at = string.IsNullOrWhiteSpace(q) || q.Length < 2 ? -1 : text.IndexOf(q, StringComparison.OrdinalIgnoreCase);
-        if (at < 0) { builder.AddContent(0, text); return; }
-        builder.AddContent(1, text[..at]);
-        builder.OpenElement(2, "mark");
-        builder.AddAttribute(3, "class", "dir-hl");
-        builder.AddContent(4, text.Substring(at, q!.Length));
-        builder.CloseElement();
-        builder.AddContent(5, text[(at + q.Length)..]);
-    };
-
     // ---- CSV export (current search/filter results) ----
     private bool exporting;
 
@@ -119,7 +104,8 @@ public partial class Directory
             var bytes = await res.Content.ReadAsByteArrayAsync();
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
             await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"directory-{stamp}.csv");
-            notice = $"Downloaded CSV for the current scope ({total:N0} matching people).";
+            // Counted from the file: searching inside a unit, the export holds that unit only, not everyone listed.
+            notice = $"Downloaded CSV for the current scope ({CsvRows(bytes):N0} matching people).";
             noticeIsError = false;
         }
         catch (Exception ex)
@@ -132,6 +118,19 @@ public partial class Directory
             exporting = false;
             StateHasChanged();
         }
+    }
+
+    /// Records after the header line; a line break inside a quoted field does not end a record.
+    internal static int CsvRows(byte[] csv)
+    {
+        var lines = 0;
+        var quoted = false;
+        foreach (var b in csv)
+        {
+            if (b == '"') quoted = !quoted;
+            else if (b == '\n' && !quoted) lines++;
+        }
+        return Math.Max(0, lines - 1);
     }
 
     protected override async Task OnInitializedAsync()
@@ -195,17 +194,28 @@ public partial class Directory
         await CloseTree(); await SaveNavigation(); await Reload(1, replace: true);
     }
 
+    private CancellationTokenSource? searchWait;
+    private static readonly TimeSpan SearchPause = TimeSpan.FromMilliseconds(150);
+
     // ipop-35: void handler + InvokeAsync so an exception inside the await surfaces via
     // the module notice instead of vanishing as an async-void unhandled error.
     private void OnSearchChanged() => _ = InvokeAsync(async () =>
     {
         try
         {
-            searchQ = string.IsNullOrWhiteSpace(Layout.SearchQuery) ? null : Layout.SearchQuery.Trim();
-            await Reload(1, replace: true);
+            searchWait?.Cancel();
+            var wait = searchWait = new CancellationTokenSource();
+            var typed = string.IsNullOrWhiteSpace(Layout.SearchQuery) ? null : Layout.SearchQuery.Trim();
+            // The old results stay on screen with a running line until the new ones are in.
+            searching = true;
+            StateHasChanged();
+            if (typed is not null) { try { await Task.Delay(SearchPause, wait.Token); } catch (OperationCanceledException) { return; } }
+            searchQ = typed;
+            await Reload(1, replace: true, quiet: true);
         }
         catch (Exception ex)
         {
+            searching = false;
             noticeIsError = true;
             notice = $"Search failed: {ex.Message}";
             StateHasChanged();
@@ -234,7 +244,7 @@ public partial class Directory
     }
 
     /// key = Employee.Key: Chat's ?p= and /api/calls take a user id (a NIK still works for old rows).
-    private void OpenChatWith(string key) { if (!string.IsNullOrWhiteSpace(key)) Nav.NavigateTo(PLinks.Chat(key)); }
+    private void OpenChatWith(string key) { if (Guid.TryParse(key, out var id)) Nav.NavigateTo(PLinks.Chat(id)); }
 
     private async Task StartCallWith(string key)
     {
@@ -251,29 +261,50 @@ public partial class Directory
         if (room is not null) Nav.NavigateTo("/calls");
     }
 
-    private async Task Reload(int requestedPage, bool replace)
+    /// The failed load was a next page (Retry asks for it again); otherwise Retry reads the list from the start.
+    private bool appendFailed;
+
+    /// quiet: keep the rows on screen while the new ones load (typing a search, a presence change).
+    /// keepPlace: the same list read again, so the reader is not moved.
+    private async Task Reload(int requestedPage, bool replace, bool quiet = false, int pageSize = PageSize, bool keepPlace = false)
     {
         var generation = ++requestGeneration;
         var account = Auth.Me?.Nik;
         var query = QueryParameters;
-        loading = true;
-        var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={requestedPage}&pageSize={PageSize}&{query}");
+        var asked = searchQ;
+        if (replace && !quiet) loading = true;
+        var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={requestedPage}&pageSize={pageSize}&{query}");
         if (disposed || generation != requestGeneration || account != Auth.Me?.Nik || query != QueryParameters) return;
-        loading = false;
-        if (result is null) { loadError = "Could not load the directory."; return; }
-        total = result.Total; page = result.Page;
+        loading = false; searching = false;
+        if (result is null) { loadError = "Could not load the directory."; appendFailed = !replace; if (replace && !quiet) people = []; StateHasChanged(); return; }
+        total = result.Total;
+        // A refresh asks for everything already loaded in one go; paging goes on from there.
+        page = (int)Math.Ceiling(Math.Max(1, (requestedPage - 1) * pageSize + result.Items.Length) / (double)PageSize);
         var mapped = result.Items.Select(Map).ToList();
         if (replace) people = mapped; else people = people.Concat(mapped).DistinctBy(p => p.Key).ToList();
-        selected = selected is null ? null : people.FirstOrDefault(p => p.Key == selected.Key);
+        shownQ = asked; shownFuzzy = result.Fuzzy; shownInScope = result.InScope;
+        selected = selected is null ? null : people.FirstOrDefault(p => p.Key == selected.Key) ?? selected;
         loadError = null;
         StateHasChanged();
+        if (replace && !keepPlace) await ScrollListToTop();
     }
 
-    private Task LoadMore() => Reload(page + 1, replace: false);
+    /// Read the loaded rows again without moving the reader.
+    private Task Refresh() => Reload(1, replace: true, quiet: true, pageSize: RefreshSize(people.Count), keepPlace: true);
+
+    /// Whole pages, so paging can go on from there: the server answers 5,000 rows at most, 4,920 of them in full pages.
+    internal static int RefreshSize(int loaded) => Math.Clamp((loaded + PageSize - 1) / PageSize * PageSize, PageSize, 5000 / PageSize * PageSize);
+
+    private Task Retry()
+    {
+        loadError = null;
+        return appendFailed ? LoadNext() : Reload(1, replace: true);
+    }
+
     private void OnDirectoryChanged() => _ = InvokeAsync(async () =>
     {
         await LoadStructure();
-        await Reload(1, replace: true);
+        await Refresh();
         if (phoneLoaded) await LoadPhonePeople();
     });
 
@@ -282,6 +313,8 @@ public partial class Directory
     {
         var phoneIndex = phonePeople.FindIndex(p => p.UserId == userId);
         if (phoneIndex >= 0) { phonePeople[phoneIndex] = phonePeople[phoneIndex] with { Status = status }; if (selected?.UserId == userId) selected = phonePeople[phoneIndex]; StateHasChanged(); }
+        var favorite = favoritePeople.FindIndex(p => p.UserId == userId);
+        if (favorite >= 0) { favoritePeople[favorite] = favoritePeople[favorite] with { Status = status }; StateHasChanged(); }
         var index = people.FindIndex(p => p.UserId == userId);
         if (index >= 0)
         {
@@ -314,18 +347,17 @@ public partial class Directory
                 dirStructure = dirStructure with { PresenceCounts = counts };
                 Layout.SetSubtitle($"{allPeopleCount:N0} people · {PresenceCounts.Online:N0} online");
             }
-            if (!string.IsNullOrEmpty(presenceFilter) || selectedSort == "status-asc") await Reload(1, replace: true);
+            if (!string.IsNullOrEmpty(presenceFilter) || selectedSort == "status-asc") await Refresh();
             else StateHasChanged();
         });
     }
 
     private void OnConnectionStateChanged() => _ = InvokeAsync(StateHasChanged);
-    private void OnCardKey(KeyboardEventArgs e, Employee p) { if (e.Key is "Enter" or " ") selected = p; }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await JS.InvokeVoidAsync("ipop.icons");
         await SyncMobileDetailAsync();
-        if (!Phone.IsPhone) await SyncDepartmentSheet();
+        if (!Phone.IsPhone) { await SyncDepartmentSheet(); await SyncDesk(); }
         if (Phone.IsPhone && !phoneLoaded && !phoneLoading) await LoadPhonePeople();
     }
 
@@ -366,6 +398,7 @@ public partial class Directory
         _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail").AsTask().ContinueWith(_ => { });
         _selfRef?.Dispose();
         Nav.LocationChanged -= OnLocationChanged; Layout.SearchChanged -= OnSearchChanged; Auth.PresenceChangedById -= OnPresenceChanged;
+        searchWait?.Cancel(); _ = CleanupDesk();
         _presenceRefresh?.Cancel(); Auth.DirectoryChanged -= OnDirectoryChanged; Auth.MeChanged -= OnAccountChanged; _ = CleanupSheet();
         Auth.ConnectionStateChanged -= OnConnectionStateChanged; Favorites.Changed -= OnFavoritesChanged;
     }

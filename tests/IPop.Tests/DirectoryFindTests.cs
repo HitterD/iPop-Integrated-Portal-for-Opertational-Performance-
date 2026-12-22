@@ -140,6 +140,32 @@ public class DirectoryFindTests
     }
 
     [Fact]
+    public async Task A_very_long_search_is_cut_and_status_order_ignores_the_apostrophe()
+    {
+        var w = Seed();
+        using var _ = w.T;
+        Assert.Equal(100, DirectoryMatch.Words(new string('a', 500)).Single().Length);
+        Assert.Empty((await Page(w, new string('a', 5000))).Items);
+        Assert.Equal(["Adi Admin", "BUDI SANTOSO", "'IZZUDDIN AKBAR"], Names(await Page(w, sort: "status")).Take(3));
+    }
+
+    [Theory]
+    [InlineData("rahma", "RAHMA ANINDYA", "RAHMA")]
+    [InlineData("muin", "A. MU'IN", "MU'IN")]        // the apostrophe inside the match is marked with it
+    [InlineData("rahmq", "RAHMA ANINDYA", "RAHMA")]  // a typo marks the word it was taken for
+    public void Highlight_marks_what_matched(string q, string text, string marked)
+    {
+        var fuzzy = q == "rahmq";
+        var (start, length) = Assert.Single(DirectoryMatch.Spans(text, q, fuzzy));
+        Assert.Equal(marked, text.Substring(start, length));
+    }
+
+    [Theory]
+    [InlineData("A. MU'IN SYAHPUTRA", "A. Mu'in Syahputra")]
+    [InlineData("'IZZUDDIN O'NEIL", "'Izzuddin O'Neil")]
+    public void Names_are_title_cased_for_display(string stored, string shown) => Assert.Equal(shown, PersonName.Display(stored));
+
+    [Fact]
     public async Task A_leading_apostrophe_does_not_decide_the_order()
     {
         var w = Seed();

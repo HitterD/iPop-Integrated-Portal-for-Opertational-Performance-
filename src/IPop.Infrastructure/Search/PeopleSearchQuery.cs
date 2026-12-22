@@ -21,15 +21,17 @@ public static class PeopleSearchQuery
     /// (they show up as a conversation instead).</param>
     /// <param name="leave">When given, a person on leave today (type shown to colleagues) comes back with status "leave" and a
     /// BackOn day; callers that pass none (Ctrl+K) are unchanged.</param>
+    /// <param name="excludeIds">Accounts left out of the results and the total.</param>
     public static async Task<(List<PeopleRow> Rows, int Total)> PageAsync(IPopDbContext db, string lowerQuery,
         int skip, int take, Guid? excludeUserId, Guid? excludeDmPartnersOf, CancellationToken ct,
-        Calendar.ICalendarLeaveService? leave = null)
+        Calendar.ICalendarLeaveService? leave = null, IReadOnlyCollection<Guid>? excludeIds = null)
     {
         var s = PeopleSearch.NormalizeQuery(lowerQuery).ToLowerInvariant();
         if (s.Length == 0) return ([], 0);
         var users = db.Users.AsNoTracking().Where(u => u.IsActive &&
             (u.Name.ToLower().Contains(s) || (u.Email != null && u.Email.ToLower().Contains(s))));
         if (excludeUserId is { } self) users = users.Where(u => u.Id != self);
+        if (excludeIds is { Count: > 0 }) users = users.Where(u => !excludeIds.Contains(u.Id));
         if (excludeDmPartnersOf is { } me)
         {
             var partners = DmPartnerIds(db, me);

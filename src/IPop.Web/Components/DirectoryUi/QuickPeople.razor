@@ -1,0 +1,178 @@
+@using System.Text.Json
+@using IPop.Application.Calls
+@using IPop.Application.Chat
+@inject AuthState Auth
+@inject IJSRuntime JS
+@implements IDisposable
+
+@* One line above the list: Favorites, recently contacted (from your chats and calls) and your own unit. At most 8. *@
+<div class="dx-quick @(folded ? "fold" : "") @(tab == "fav" && !folded ? "dir-favs" : "")">
+    <div class="dx-qh">
+        <div role="tablist" class="dx-tabs" aria-label="Quick people">
+            @foreach (var (key, label) in Tabs)
+            {
+                <button type="button" role="tab" aria-selected="@(tab == key ? "true" : "false")" @onclick="() => Pick(key)">@label</button>
+            }
+        </div>
+        <button type="button" class="dx-fold" aria-expanded="@(folded ? "false" : "true")" aria-label="@(folded ? "Show" : "Hide") quick people" @onclick="ToggleFold"><i data-lucide="chevron-up"></i></button>
+    </div>
+    @if (!folded)
+    {
+        <div class="dx-tiles" role="tabpanel">
+            @if (List is not { } list)
+            {
+                @for (var i = 0; i < 4; i++) { <div class="dx-tile"><span class="skel dx-tile-skel"></span></div> }
+            }
+            else if (list.Count == 0)
+            {
+                <p>@Empty</p>
+            }
+            else
+            {
+                @foreach (var p in list.Take(8))
+                {
+                    var name = Dx.Name(p);
+                    <div class="dx-tile" @key="p.Key">
+                        <button type="button" class="dx-tile-open" title="@name" @onclick="() => OnOpen.InvokeAsync(p)">
+                            <span class="av-wrap"><span data-fav-av="@p.Key"><PersonAvatar UserId="@p.UserId" Name="@name" Size="40" Color="@p.Color" Decorative="true" /></span><span class="presence @p.Status"></span></span>
+                            <span class="dx-tile-name">@Dx.ShortName(p)</span>
+                        </button>
+                        <button type="button" class="dx-tchat" title="Chat" aria-label="Chat with @name" @onclick="() => OnChat.InvokeAsync(p)"><i data-lucide="message-circle"></i></button>
+                    </div>
+                }
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<Employee> Favorites { get; set; } = [];
+    [Parameter] public EventCallback<Employee> OnOpen { get; set; }
+    [Parameter] public EventCallback<Employee> OnChat { get; set; }
+
+    private static readonly (string Key, string Label)[] Tabs = [("fav", "Favorites"), ("recent", "Recent"), ("team", "My department")];
+    private const string StoreKey = "ipop.directory.quick.v1";
+    private string tab = "fav";
+    private bool folded, ready, disposed;
+    private List<Employee>? recent, team;
+
+    private IReadOnlyList<Employee>? List => tab switch { "recent" => recent, "team" => team, _ => Favorites };
+    private string Empty => tab switch
+    {
+        "recent" => "People you chat with or call show up here.",
+        "team" => "No one else is listed in your department.",
+        _ => "Star someone to keep them here.",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Auth.PresenceChangedById += OnPresence;
+        try
+        {
+            var saved = (await JS.InvokeAsync<string?>("localStorage.getItem", StoreKey))?.Split('|');
+            if (saved is { Length: 2 } && Tabs.Any(t => t.Key == saved[0])) { tab = saved[0]; folded = saved[1] == "1"; }
+        }
+        catch (JSException) { }
+        ready = true;
+        await LoadTab();
+    }
+
+    private async Task Pick(string key)
+    {
+        tab = key;
+        folded = false;
+        await Save();
+        await LoadTab();
+    }
+
+    private async Task ToggleFold()
+    {
+        folded = !folded;
+        await Save();
+        await LoadTab();
+    }
+
+    private async Task Save()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StoreKey, $"{tab}|{(folded ? 1 : 0)}"); }
+        catch (JSException) { }
+    }
+
+    /// Recent and My department are only asked for when shown.
+    private async Task LoadTab()
+    {
+        if (!ready || folded) return;
+        try
+        {
+            if (tab == "recent" && recent is null) recent = await LoadRecent();
+            else if (tab == "team" && team is null) team = await LoadTeam();
+            else return;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            if (tab == "recent") recent = []; else team = [];
+        }
+        if (!disposed) StateHasChanged();
+    }
+
+    /// The people of your direct chats and one-to-one calls, latest first (read from Chat and Calls, nothing is changed).
+    private async Task<List<Employee>> LoadRecent()
+    {
+        var rooms = Auth.GetAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=direct&page=1&pageSize=20");
+        var calls = Auth.GetAsync<CallHistoryPage>("/api/calls/history?page=1&pageSize=30");
+        var seen = new List<(Guid Id, DateTime At)>();
+        try { seen.AddRange((await rooms)?.Items.Where(r => r.RecipientUserId is not null && r.LastMessageAt is not null).Select(r => (r.RecipientUserId!.Value, r.LastMessageAt!.Value)) ?? []); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { }
+        try { seen.AddRange((await calls)?.Items.Where(c => c.PeerUserId is not null).Select(c => (c.PeerUserId!.Value, c.StartedAt)) ?? []); }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { }
+        var ids = seen.OrderByDescending(x => x.At).Select(x => x.Id).Where(id => id != Auth.Me?.UserId).Distinct().Take(8).ToList();
+        var people = await Task.WhenAll(ids.Select(Person));
+        return people.OfType<Employee>().ToList();
+    }
+
+    private async Task<Employee?> Person(Guid id)
+    {
+        try
+        {
+            var d = await Auth.GetAsync<DirectoryEmployeeDto>($"/api/chat/users/{id:D}");
+            return d is null ? null : IPop.Web.Pages.Directory.Map(d);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { return null; }
+    }
+
+    private async Task<List<Employee>> LoadTeam()
+    {
+        var me = await Auth.GetAsync<DirectoryEmployeeDto>("/api/directory/me");
+        if (me is null || UnitQuery(me.DivisionCode, me.DepartmentCode, me.SiteCode) is not { } unit) return [];
+        var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?{unit}&sort=status&pageSize=12");
+        return page?.Items.Where(e => e.UserId != me.UserId).Select(IPop.Web.Pages.Directory.Map).Take(8).ToList() ?? [];
+    }
+
+    /// The employees filter for someone's own unit: the section when known, else the department; both at their site.
+    internal static string? UnitQuery(string? divisionCode, string? departmentCode, string? siteCode)
+    {
+        var unit = !string.IsNullOrEmpty(divisionCode) ? $"divisionCode={Uri.EscapeDataString(divisionCode)}"
+            : !string.IsNullOrEmpty(departmentCode) ? $"departmentCode={Uri.EscapeDataString(departmentCode)}" : null;
+        return unit is null ? null : string.IsNullOrEmpty(siteCode) ? unit : $"{unit}&siteCode={Uri.EscapeDataString(siteCode)}";
+    }
+
+    private void OnPresence(Guid userId, string status) => _ = InvokeAsync(() =>
+    {
+        var changed = false;
+        foreach (var list in new[] { recent, team })
+            if (list?.FindIndex(p => p.UserId == userId) is >= 0 and var i) { list[i] = list[i] with { Status = status }; changed = true; }
+        if (changed) StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (JSException) { }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Auth.PresenceChangedById -= OnPresence;
+    }
+}

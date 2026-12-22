@@ -32,9 +32,10 @@ public static class PersonName
         // Vowel-less initials ("KD", "RM") stay as written.
         if (w.Length <= 3 && !w.Any(c => "AEIOUY".Contains(c))) return w;
         var chars = w.ToLowerInvariant().ToCharArray();
-        // Capitalise after the start and after - ' . so "SITI-AISYAH" and "O'NEIL" read right.
+        // Capitalise after the start and after - . so "SITI-AISYAH" reads right. After an apostrophe only when at most one
+        // letter comes before it: "O'Neil" and "'Izzuddin", but "Mu'in" and "Ja'far".
         for (var i = 0; i < chars.Length; i++)
-            if (i == 0 || chars[i - 1] is '-' or '\'' or '.')
+            if (i == 0 || chars[i - 1] is '-' or '.' || chars[i - 1] == '\'' && (i <= 2 || chars[i - 3] is '-' or '.'))
                 chars[i] = char.ToUpperInvariant(chars[i]);
         return new string(chars);
     }

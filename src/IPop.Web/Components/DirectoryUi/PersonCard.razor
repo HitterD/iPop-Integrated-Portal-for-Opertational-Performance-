@@ -1,0 +1,35 @@
+@* One person in the desktop grid: the same rules as a table row. *@
+@{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); }
+<div class="dir-card dx-card @(Favorite ? "fav" : "") @(Checked ? "checked" : "")" tabindex="0" data-dx-row aria-label="@(Person.Status == "off" ? $"{name}, offline" : name)" @onclick="OnOpen" @onkeydown="Key">
+    <div class="dc-top" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+        <button type="button" class="v6-cb @(Checked ? "on" : "")" role="checkbox" aria-checked="@(Checked ? "true" : "false")" aria-label="Select @name" @onclick="OnCheck"><i data-lucide="check"></i></button>
+        <button type="button" class="dc-star dx-star @(Favorite ? "on" : "")" data-fav-nik="@Person.Key" aria-pressed="@(Favorite ? "true" : "false")" aria-label="@(Favorite ? "Remove from" : "Add to") favorites: @name" title="Favorite" @onclick="OnFavorite"><i data-lucide="star"></i></button>
+    </div>
+    <div class="av-wrap">
+        <span data-fav-av="@Person.Key"><PersonAvatar UserId="@Person.UserId" Name="@name" Size="56" Color="@Person.Color" Decorative="true" /></span>
+        <span class="presence @Person.Status"></span>
+        @if (!Dx.HasStatusLabel(Person)) { <span class="sr-only">Offline</span> }
+    </div>
+    <span class="dc-name" title="@name">@Dx.Mark(name, Query, Fuzzy)</span>
+    <span class="dc-pos" title="@unit">@Dx.Mark(unit, Query)</span>
+    <span class="dc-meta">@Dx.Mark(Dx.Site(Person), Query)@if (Person.HasExtension) { <text> · Ext. @Person.Extension</text> }</span>
+    <div class="dc-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+        <PersonActions Person="Person" Card="true" OnChat="OnChat" OnCall="OnCall" OnMenu="OnMenu" />
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Employee Person { get; set; } = default!;
+    [Parameter] public string? Query { get; set; }
+    [Parameter] public bool Fuzzy { get; set; }
+    [Parameter] public bool Checked { get; set; }
+    [Parameter] public bool Favorite { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnCheck { get; set; }
+    [Parameter] public EventCallback OnFavorite { get; set; }
+    [Parameter] public EventCallback OnChat { get; set; }
+    [Parameter] public EventCallback OnCall { get; set; }
+    [Parameter] public EventCallback OnMenu { get; set; }
+
+    private Task Key(KeyboardEventArgs e) => e.Key is "Enter" or " " ? OnOpen.InvokeAsync() : Task.CompletedTask;
+}

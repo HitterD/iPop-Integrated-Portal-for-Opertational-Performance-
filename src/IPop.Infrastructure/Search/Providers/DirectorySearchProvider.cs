@@ -1,14 +1,14 @@
-using IPop.Application;
 using IPop.Application.Rbac;
 using IPop.Application.Search;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace IPop.Infrastructure.Search.Providers;
 
 /// People: active accounts ranked exact name › name starts with › word starts with › contains › email. Carries the link key and free/busy
 /// hint the palette's Calendar/Invite actions need, and the preview facts (Person). NIK and position go to an admin caller only.
-public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluator? perms = null) : ISearchModuleProvider
+public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluator? perms = null, IMemoryCache? cache = null) : ISearchModuleProvider
 {
     public SearchModuleInfo Info { get; } = new(SearchModules.Directory, "People", "user", 10);
 
@@ -19,10 +19,10 @@ public sealed class DirectorySearchProvider(IPopDbContext db, IPermissionEvaluat
         var s = q.Lower;
         // Ranking and paging live in PeopleSearchQuery (shared with the chat sidebar): exact name, name starts
         // with, word starts with, contains, then email; alphabetical inside each tier.
-        var (rows, total) = await PeopleSearchQuery.PageAsync(db, s, q.Skip, q.PageSize, null, null, ct);
         var admin = await PeopleViewer.CanSeeNikAsync(db, q.UserId, ct);   // only an admin gets the NIK; everyone else gets the user id as link key
         // Accounts that are not a person stay out of the Directory for everyone but an Admin (who fixes their data).
-        if (!admin && rows.RemoveAll(r => !DirectoryAccounts.IsPerson(r.Name)) is var removed and > 0) total -= removed;
+        var hidden = admin ? null : await HiddenAccounts.IdsAsync(db, ct, cache);
+        var (rows, total) = await PeopleSearchQuery.PageAsync(db, s, q.Skip, q.PageSize, null, null, ct, excludeIds: hidden);
 
         // Busy right now (personal events not shown as Free, or meetings they didn't decline) for the "Free now" hint.
         var ids = rows.Select(r => r.Id).ToList();
