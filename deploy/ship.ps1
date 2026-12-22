@@ -8,7 +8,10 @@
     1. Every change goes to STAGING first (deployed automatically, test it at staging.192.168.2.89.nip.io).
     2. Only the exact commit that was green on staging is promoted to PRODUCTION (main) -- same code, same tests.
     3. Production never changes by itself: Argo CD shows "OutOfSync" and this script syncs only after you
-       type "yes" (or pass -Yes). Rollback = Argo CD > ipop > History and rollback.
+       type "yes" (or pass -Yes).
+
+  Do not use an image-only rollback across the SMTP outbox migration. Follow docs/deploy/k3s/08-smtp-outbox.md:
+  stop all outbox consumers, finalize in-flight rows, and apply EF Down before starting the old version.
 
   Usage (from the repo, after `git commit`):
     .\deploy\ship.ps1                 # current branch -> staging, waits, prints the staging URL
