@@ -57,15 +57,15 @@ public class MeetingRoomsTabV2Tests
         if (NextIsToday) Assert.Contains($"until {Hm(NextStart)}", t[0].QuerySelector(".cx-stat")!.TextContent);
         Assert.Equal("Free now", t[4].QuerySelector(".cx-stat")!.TextContent.Trim());
 
-        // invited → Join, "In use · until HH:mm · 6 inside"
+        // invited → Join, "In use · until HH:mm · 6 of 20"
         Assert.Equal("Join", t[1].QuerySelector(".mrt-act")!.TextContent.Trim());
-        Assert.Contains("6 inside", t[1].QuerySelector(".cx-stat")!.TextContent);
+        Assert.Contains("6 of 20", t[1].QuerySelector(".cx-stat")!.TextContent);
 
         // locked → Password action and the booked time; never the title
         Assert.Equal("Passcode", t[2].QuerySelector(".mrt-act")!.TextContent.Trim());
         Assert.Equal("Enter Kalosi with the passcode", t[2].QuerySelector(".mrt-act")!.GetAttribute("aria-label"));
         Assert.Contains($"until {Hm(LockedEnd)}", t[2].TextContent);
-        Assert.Contains("4 inside", t[2].TextContent);
+        Assert.Contains("4 of 20", t[2].TextContent);
         Assert.DoesNotContain("Secret", cut.Markup);
 
         // starting → Starts HH:mm + Join early
@@ -231,7 +231,7 @@ public class MeetingRoomsTabV2Tests
         var mine = Rec("Robusta · ad-hoc", canDelete: true, chat: 12);
         var other = Rec("Production review", canDelete: false);
         using var ctx = Context(new Api { RoomList = Rooms(), Recordings = [mine, other] });
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".mrt-rec").Count));
         var rows = cut.FindAll(".mrt-rec");
         var a = rows.Single(r => r.TextContent.Contains("ad-hoc"));
@@ -249,7 +249,7 @@ public class MeetingRoomsTabV2Tests
         var rec = Rec("Robusta · ad-hoc", canDelete: true);
         var api = new Api { RoomList = Rooms(), Recordings = [rec] };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
 
         cut.Find(".mrt-rec button.mrt-del").Click();
@@ -277,7 +277,7 @@ public class MeetingRoomsTabV2Tests
         var api = new Api { RoomList = Rooms(), Recordings = [rec], DeleteStatus = HttpStatusCode.Conflict };
         using var ctx = Context(api);
         var toasts = ctx.Services.GetRequiredService<ToastService>();
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         cut.Find(".mrt-rec button.mrt-del").Click();
         cut.Find(".mrt-alert-actions .mrt-danger").Click();
@@ -292,7 +292,7 @@ public class MeetingRoomsTabV2Tests
         var api = new Api { RoomList = Rooms(), Recordings = [rec] };
         using var ctx = Context(api);
         var toasts = ctx.Services.GetRequiredService<ToastService>();
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         cut.Find("button.mrt-play").Click();
         cut.WaitForAssertion(() => cut.Find(".mrt-player video"));
@@ -316,7 +316,7 @@ public class MeetingRoomsTabV2Tests
              {"id":"{{Guid.NewGuid()}}","userId":"{{Guid.NewGuid()}}","name":"<b>Budi</b>","text":"Sheet: https://ipop.santos.co.id/files/x. javascript:alert(1)","sentAt":"2026-10-12T03:01:15Z","kind":"text","offsetSeconds":3735}]
             """;
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         cut.Find("button.mrt-play").Click();
 
@@ -342,7 +342,7 @@ public class MeetingRoomsTabV2Tests
     {
         var rec = Rec("Production review", canDelete: false);
         using var ctx = Context(new Api { RoomList = Rooms(), Recordings = [rec] });
-        var cut = ctx.Render<MeetingRoomsTab>(Slow);
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         cut.Find("button.mrt-play").Click();
         cut.WaitForAssertion(() => cut.Find(".mrt-player video"));

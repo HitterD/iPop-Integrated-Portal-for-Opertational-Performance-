@@ -19,7 +19,7 @@ else
         {
             var allowed = settings.Video.GetValueOrDefault(room.Key);
             <div class="amr-row" @key="room.Key">
-                <span class="amr-sq amr-room" style="--a:@room.A;--b:@room.B">@room.Name[0]</span>
+                <IPop.Web.Components.Meetings.RoomArt Key="@room.Key" Class="amr-sq" />
                 <div class="amr-text"><b>@room.Name</b><small>@PeopleLine(room.Key)</small></div>
                 <button type="button" class="amr-switch" role="switch" aria-label="Video in @room.Name" aria-checked="@(allowed ? "true" : "false")" disabled="@busy" @onclick="() => ToggleAsync(room.Key, !allowed)"></button>
             </div>
@@ -61,8 +61,8 @@ else
 
 @code {
     public sealed record Settings(Dictionary<string, bool> Video, int RetentionDays, string Egress, List<MeetingRecordingDto> Recordings);
-    private sealed record Room(string Key, string Name, string A, string B);
-    private static readonly Room[] Rooms = [new("robusta", "Robusta", "#9a6849", "#3d251a"), new("arabika", "Arabika", "#e2a965", "#8e5228"), new("kalosi", "Kalosi", "#86bf8b", "#255a3e"), new("kapal-api", "Kapal Api", "#f37758", "#9c2318"), new("toraja", "Toraja", "#8b98ea", "#2b3683")];
+    /// The open rooms: the server answers one video switch per room that is open.
+    private IEnumerable<(string Key, string Name)> Rooms => IPop.Application.Hall.HallBooking.All.Where(r => settings!.Video.ContainsKey(r.Key));
     private Settings? settings;
     private List<MeetingRoomDto>? people;
     private string daysText = "";

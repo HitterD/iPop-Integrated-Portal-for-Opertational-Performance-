@@ -20,7 +20,24 @@
         if (!m || +m[2] < 1 || +m[2] > 12) return '';
         return `${+m[3]} ${months[+m[2] - 1]} ${m[1]}, ${m[4]}:${m[5]}`;
     }
-    const api = { calculateLayout, displayName, initials, badgeDate };
+    // The rooms' two colours (css/v6/meeting-kit.css) and drawings (img/rooms.svg). An unknown name keeps the plain swatch.
+    const rooms = {
+        'robusta': ['#9a6849', '#3d251a'],
+        'arabika': ['#e2a965', '#8e5228'],
+        'kalosi': ['#86bf8b', '#255a3e'],
+        'kapal-api': ['#f37758', '#9c2318'],
+        'toraja': ['#8b98ea', '#2b3683'],
+        'gayo': ['#54b9ae', '#105a57'],
+        'mandailing': ['#c180b8', '#632460'],
+        'kintamani': ['#63aedd', '#165580'],
+        'flores': ['#ea8aa3', '#922c50'],
+        'liberika': ['#b5ae54', '#525317'],
+    };
+    function roomArt(name) {
+        const key = (name || '').trim().toLowerCase().replace(/\s+/g, '-');
+        return Object.hasOwn(rooms, key) ? { key, a: rooms[key][0], b: rooms[key][1] } : null;
+    }
+    const api = { roomArt, calculateLayout, displayName, initials, badgeDate };
     if (typeof module === 'object' && module.exports) module.exports = api;
     if (!root.document) return;
 
@@ -30,8 +47,13 @@
     document.getElementById('room-name').textContent = roomName;
     document.getElementById('meeting-title').textContent = query.get('title') || 'Meeting';
     document.getElementById('meeting-date').textContent = badgeDate(query.get('date'));
-    const colours = { Arabika: '#c47b45', Robusta: '#3f7d5a', Toraja: '#5562b8', Kalosi: '#b0412d', Mandheling: '#8a5a3c' };
-    document.getElementById('swatch').style.background = colours[roomName] || '#c47b45';
+    const art = roomArt(roomName);
+    if (art) {
+        const swatch = document.getElementById('swatch');
+        swatch.style.setProperty('--a', art.a);
+        swatch.style.setProperty('--b', art.b);
+        document.getElementById('room-art').setAttribute('href', `../img/rooms.svg#${art.key}`);
+    }
 
     const LK = root.LivekitClient;
     const stage = document.getElementById('stage');

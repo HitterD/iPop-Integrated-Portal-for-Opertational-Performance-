@@ -193,7 +193,7 @@ public sealed class MeetingRecordingWorker(IServiceProvider services, ILogger<Me
                     continue;
                 }
                 await notify.PublishInternalAsync("meetings", "meeting.recording.ready", "Recording ready",
-                    $"{row.Title} ({HallBooking.Rooms.FirstOrDefault(r => r.Key == row.RoomKey).Name}) can be watched now.",
+                    $"{row.Title} ({HallBooking.NameOf(row.RoomKey)}) can be watched now.",
                     new NotificationTarget(UserIds: row.Viewers.Select(v => v.UserId).ToList()),
                     targetUrl: $"/calls?tab=rooms&recording={row.Id}", ct: ct);
                 done++;

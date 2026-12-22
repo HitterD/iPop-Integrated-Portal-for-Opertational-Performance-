@@ -332,6 +332,10 @@ IPop.Infrastructure.MeetingRooms.MeetingRoomMedia.ValidateDeployment(builder.Con
 builder.Services.AddSingleton(meetingMedia);
 // When each hall room was last empty (overrun rule) + last metadata written; in memory, starts "empty at app start".
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomOccupancyTracker>();
+builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RecorderLoad>();
+// Meeting rooms 6–10 stay closed until the load test passes: anything but "true" keeps the five rooms.
+IPop.Application.Hall.HallBooking.TenRoomsOpen =
+    bool.TryParse(builder.Configuration[IPop.Application.Hall.HallBooking.TenRoomsKey], out var tenRooms) && tenRooms;
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingRecordingService, IPop.Infrastructure.MeetingRooms.MeetingRecordingService>();
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.MeetingChatRateLimiter>();
 builder.Services.AddScoped<IPop.Application.MeetingRooms.IMeetingChatService, IPop.Infrastructure.MeetingRooms.MeetingChatService>();
@@ -584,6 +588,8 @@ for (var attempt = 1; ; attempt++)
 }
 {
     using var scope = app.Services.CreateScope();
+    await IPop.Infrastructure.MeetingRooms.HallRoomRows.EnsureAsync(
+        scope.ServiceProvider.GetRequiredService<IPopDbContext>(), CancellationToken.None, app.Logger);
     await IPop.Infrastructure.MeetingRooms.RoomPasswordBackfill.RunAsync(
         scope.ServiceProvider.GetRequiredService<IPopDbContext>(), DateTime.UtcNow, CancellationToken.None, app.Logger);
 }

@@ -10,8 +10,27 @@ public static class HallLimits
 public static class HallBooking
 {
     public const string Prefix = "SJA Hall · ";
-    public static readonly (string Key, string Name)[] Rooms =
-        [("robusta", "Robusta"), ("arabika", "Arabika"), ("kalosi", "Kalosi"), ("kapal-api", "Kapal Api"), ("toraja", "Toraja")];
+    /// Config key of the switch for rooms 6–10 (env MeetingRooms__TenRooms). Only the value "true" opens them.
+    public const string TenRoomsKey = "MeetingRooms:TenRooms";
+
+    /// Every room iPop knows, open or not: names, colours and drawings (a saved recording keeps its room's name). In hall order.
+    public static readonly (string Key, string Name)[] All =
+    [
+        ("robusta", "Robusta"), ("arabika", "Arabika"), ("kalosi", "Kalosi"), ("kapal-api", "Kapal Api"), ("toraja", "Toraja"),
+        ("gayo", "Gayo"), ("mandailing", "Mandailing"), ("kintamani", "Kintamani"), ("flores", "Flores"), ("liberika", "Liberika"),
+    ];
+    private static readonly (string Key, string Name)[] FirstFive = All[..5];
+
+    /// Rooms 6–10 stay closed until the load test passes. The API sets it once at startup from <see cref="TenRoomsKey"/>; while
+    /// false the new rooms do not exist for any endpoint, booking or worker. The web client sets it to recognise every room's
+    /// location, and lists only the rooms the API answers.
+    public static bool TenRoomsOpen { get; set; }
+
+    /// The rooms that are open.
+    public static (string Key, string Name)[] Rooms => TenRoomsOpen ? All : FirstFive;
+
+    /// The room's name whether it is open or not; null for an unknown key.
+    public static string? NameOf(string? key) => All.FirstOrDefault(r => r.Key == key).Name;
 
     public static string Location(string roomName) => Prefix + roomName;
 

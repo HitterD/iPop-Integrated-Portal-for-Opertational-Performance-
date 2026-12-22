@@ -16,12 +16,12 @@
 
 <PageTitle>Calls &amp; Meetings — IPop</PageTitle>
 
-<div class="calls-v6 @(mDetail ? "m-detail" : "") @(tab == "rooms" ? "calls-rooms" : "") @(phoneSearch ? "cl-psearch" : "")">
+<div class="calls-v6 @(mDetail ? "m-detail" : "") @(RoomsTab ? "calls-rooms" : "") @(phoneSearch ? "cl-psearch" : "")">
     @* Phone (v3 gaps, mockup "Phone · Scheduled list"): icon row + large title above a segmented control; css/v6/calls.css
        shows these only at ≤ 767 px (the app's phone breakpoint) and hides the desktop toolbar buttons there. *@
     <div class="cl-pnav">
         <span class="cl-sp"></span>
-        @if (tab != "rooms")
+        @if (!RoomsTab)
         {
             <button type="button" aria-label="Search calls" aria-pressed="@(phoneSearch ? "true" : "false")" @onclick="() => phoneSearch = !phoneSearch"><i data-lucide="search"></i></button>
         }
@@ -35,9 +35,10 @@
         <div class="calls-tabs" role="tablist" aria-label="Calls and meetings">
             <button role="tab" aria-selected="@(tab == "recents" ? "true" : "false")" class="@(tab == "recents" ? "active" : "")" @onclick='() => SetTab("recents")'><i data-lucide="history"></i><span class="cl-seg-long"> Recents </span><span class="cl-seg-short">Recents</span><span>@history.Total</span></button>
             <button role="tab" aria-selected="@(tab == "scheduled" ? "true" : "false")" class="@(tab == "scheduled" ? "active" : "")" @onclick='() => SetTab("scheduled")'><i data-lucide="calendar-clock"></i><span class="cl-seg-long"> Scheduled </span><span class="cl-seg-short">Scheduled</span><span>@meetings.Count</span></button>
-            <button role="tab" aria-selected="@(tab == "rooms" ? "true" : "false")" class="@(tab == "rooms" ? "active" : "")" @onclick='() => SetTab("rooms")'><i data-lucide="door-open"></i><span class="cl-seg-long"> Meeting Rooms </span><span class="cl-seg-short">Rooms</span><span>5</span></button>
+            <button role="tab" aria-selected="@(tab == "rooms" ? "true" : "false")" class="@(tab == "rooms" ? "active" : "")" @onclick='() => SetTab("rooms")'><i data-lucide="door-open"></i><span class="cl-seg-long"> Meeting Rooms </span><span class="cl-seg-short">Rooms</span><span>@roomCount</span></button>
+            <button role="tab" aria-selected="@(tab == "recordings" ? "true" : "false")" class="@(tab == "recordings" ? "active" : "")" @onclick='() => SetTab("recordings")'><i data-lucide="film"></i><span class="cl-seg-long"> Recordings </span><span class="cl-seg-short">Recordings</span><span>@recordingCount</span></button>
         </div>
-        @if (tab == "rooms")
+        @if (RoomsTab)
         {
             <span class="calls-toolbar-spacer"></span>
         }
@@ -68,7 +69,11 @@
 
     @if (tab == "rooms")
     {
-        <MeetingRoomsTab JoinKey="@roomJoinKey" RecordingId="@roomRecordingId" />
+        <MeetingRoomsTab JoinKey="@roomJoinKey" />
+    }
+    else if (tab == "recordings")
+    {
+        <MeetingRecordings RecordingId="@roomRecordingId" OnCount="n => recordingCount = n" />
     }
     else
     {
@@ -234,6 +239,10 @@
     private MemberSearchRow? selectedPeer;
     private string notice = "";
     private string tab = "recents";
+    /// Meeting Rooms and Recordings have no search and no split view.
+    private bool RoomsTab => tab is "rooms" or "recordings";
+    private int roomCount = OpenRooms.FirstFive.Count;
+    private int? recordingCount;   // known once the Recordings tab was opened
     private string? roomJoinKey;
     private Guid? roomRecordingId;
     private string search = "";
@@ -323,8 +332,10 @@
     protected override async Task OnInitializedAsync()
     {
         await Auth.LoadMeAsync();
+        var rooms = OpenRooms.LoadAsync(Auth);
         await LoadMeetings();
         await LoadFavorites();
+        roomCount = (await rooms).Count;
         await HandleDeeplinkAsync();
     }
 
@@ -352,12 +363,17 @@
     private async Task HandleDeeplinkAsync()
     {
         var query = System.Web.HttpUtility.ParseQueryString(Nav.ToAbsoluteUri(Nav.Uri).Query);
-        if (query["tab"] is "recents" or "scheduled" or "rooms") tab = query["tab"]!;
+        if (query["tab"] is "recents" or "scheduled" or "rooms" or "recordings") tab = query["tab"]!;
         if (tab == "rooms")
         {
-            // Rooms deep links: ?join={key} joins once; ?recording={id} scrolls to it and opens the player.
+            // Rooms deep links: ?join={key} joins once.
             roomJoinKey = string.IsNullOrWhiteSpace(query["join"]) ? null : query["join"];
+        }
+        if (RoomsTab)
+        {
+            // Notifications sent before Recordings had its own tab link to tab=rooms&recording=….
             roomRecordingId = Guid.TryParse(query["recording"], out var rec) ? rec : null;
+            if (roomRecordingId is not null) tab = "recordings";
         }
         if (Guid.TryParse(query["meeting"], out var id))
         {

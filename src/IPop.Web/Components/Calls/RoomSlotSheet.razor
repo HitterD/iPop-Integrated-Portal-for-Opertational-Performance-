@@ -96,7 +96,7 @@ else
         else
         {
             <div class="sh-h">
-                <span class="sw"><i data-lucide="door-open"></i></span>
+                <IPop.Web.Components.Meetings.RoomArt Key="@Room.Key" Class="sw" />
                 <span><b id="cx-bk-title">Book @Room.Name</b>@if (facts.Length > 0) {<small>@facts</small>}</span>
                 <button type="button" class="x" title="Close" aria-label="Close" @onclick="CloseAsync"><i data-lucide="x"></i></button>
             </div>

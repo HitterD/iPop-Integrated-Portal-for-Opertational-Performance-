@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
 
-/// Calls & Meetings → Meeting Rooms: the five SJA Hall rooms (LiveKit "hall-{key}"), server recordings and the admin switches.
+/// Calls & Meetings → Meeting Rooms: the SJA Hall rooms (LiveKit "hall-{key}"), server recordings and the admin switches.
 public static class MeetingRoomEndpoints
 {
     public record VideoRequest(bool Allowed);
@@ -122,6 +122,10 @@ public static class MeetingRoomEndpoints
         g.MapPost("/{key}/recordings", async (string key, HttpContext http, IPopDbContext db, IMeetingRecordingService recs, CancellationToken ct) =>
             await UserIdAsync(http, db, ct) is { } me ? RecordingResponse(await recs.StartAsync(me, key, ct)) : Results.Unauthorized());
 
+        // The Record menu asks before it is clicked: { full }.
+        g.MapGet("/recorders", async (IMeetingRecordingService recs, CancellationToken ct) =>
+            Results.Ok(new RecordersResponse(await recs.RecordersFullAsync(ct))));
+
         g.MapPost("/recordings/{id:guid}/stop", async (Guid id, HttpContext http, IPopDbContext db, IMeetingRecordingService recs, CancellationToken ct) =>
             await UserIdAsync(http, db, ct) is { } me ? RecordingResponse(await recs.StopAsync(me, id, ct)) : Results.Unauthorized());
 
@@ -198,7 +202,10 @@ public static class MeetingRoomEndpoints
     public static IResult RangeError(string? reason) =>
         Results.Json(new { code = "invalid_range", reason, message = RoomBookingRules.Message(reason) }, statusCode: 400);
 
-    public static IResult LimitsResponse() => Results.Ok(RoomBookingRules.Limits);
+    public static IResult LimitsResponse() => Results.Ok(RoomBookingRules.Limits with
+    {
+        RoomKeys = IPop.Application.Hall.HallBooking.Rooms.Select(r => r.Key).ToList(),
+    });
 
     /// GET /{key}/availability?date=YYYY-MM-DD (the viewer's local day): RoomDayDto. 400 bad/missing date or more than 60 days
     /// ahead (code too_far); 404 unknown room. Past days are allowed (read only).
@@ -250,12 +257,15 @@ public static class MeetingRoomEndpoints
         _ => Results.Json(new { code = "media_unavailable", message = "The meeting server is not reachable right now." }, statusCode: 503),
     };
 
+    public record RecordersResponse(bool Full);
+
     public static IResult RecordingResponse(MeetingRecordingResult r) => r.Error switch
     {
         null => Results.Ok(r.Recording),
         "unknown_room" or "not_found" => Results.Json(new { code = r.Error, message = "Not found." }, statusCode: 404),
         "not_in_room" => Results.Json(new { code = r.Error, message = "Join the room first." }, statusCode: 403),
         "already_recording" => Results.Json(new { code = r.Error, message = "This room is already being recorded to the server." }, statusCode: 409),
+        "recorders_full" => Results.Json(new { code = r.Error, message = "Other meetings are using every server recorder. Record to this PC, or try again in a few minutes." }, statusCode: 409),
         _ => Results.Json(new { code = "egress_unavailable", message = "Server recording is not available right now. Try Record to this PC." }, statusCode: 503),
     };
 

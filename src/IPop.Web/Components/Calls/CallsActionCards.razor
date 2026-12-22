@@ -4,17 +4,17 @@
 
 <div class="cx-acts" role="group" aria-label="What do you want to do?">
     <button type="button" class="@($"cx-act cx-act-call {(CallOpen ? "open" : "")}")" aria-expanded="@(CallOpen ? "true" : "false")" aria-controls="calls-picker" @onclick="OnCallNow">
-        <span class="cx-ai a-call" aria-hidden="true"><i data-lucide="phone-call"></i></span>
+        <span class="cx-ai a-call" aria-hidden="true"><svg viewBox="0 0 48 48"><g fill="#fff"><path d="M13.5 8.5C15 7.6 17 7.9 18 9.4L22 15.6C22.9 17 22.7 18.8 21.5 19.9L19 22.3C21.3 26.4 24.3 29.2 28.3 31.4L30.8 29C32 27.9 33.8 27.7 35.2 28.6L40.6 32.2C42.1 33.2 42.5 35.2 41.5 36.7C39 40.5 36 42.3 32 41.6C19.6 39.3 10.4 29.6 7.8 17.6C7 13.8 9.6 10.8 13.5 8.5Z"/></g><path d="M28 14.5C31 15.5 33 17.6 34 20.6" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/><path d="M29.5 6.5C36 8 40.5 12.6 42 19" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/></svg></span>
         <span class="cx-at"><b>Call now</b><span>Pick a teammate and ring them straight away.</span></span>
         <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
     </button>
     <button type="button" class="cx-act cx-act-sched" aria-haspopup="dialog" @onclick="OnSchedule">
-        <span class="cx-ai a-sched" aria-hidden="true"><i data-lucide="calendar-plus"></i></span>
+        <span class="cx-ai a-sched" aria-hidden="true"><svg viewBox="0 0 48 48"><g fill="#fff" opacity=".5"><rect x="5" y="9" width="38" height="33" rx="8"/></g><g fill="#fff"><path d="M5 17C5 12.5 8.5 9 13 9H35C39.5 9 43 12.5 43 17V18H5Z"/><rect x="13" y="4.5" width="4" height="9" rx="2"/><rect x="31" y="4.5" width="4" height="9" rx="2"/><circle cx="24" cy="25.5" r="4.6"/><path d="M15.5 39C15.5 33.8 19 31.4 24 31.4S32.5 33.8 32.5 39Z"/><circle cx="12.6" cy="28" r="3"/><circle cx="35.4" cy="28" r="3"/><path d="M7.5 38.5C7.5 34.8 9.6 32.6 13.6 32.8C12.4 34.4 11.9 36.4 11.9 38.5Z"/><path d="M40.5 38.5C40.5 34.8 38.4 32.6 34.4 32.8C35.6 34.4 36.1 36.4 36.1 38.5Z"/></g></svg></span>
         <span class="cx-at"><b>Schedule a group call</b><span>Choose people and a time. The invite lands in everyone’s Calendar.</span></span>
         <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
     </button>
     <button type="button" class="cx-act cx-act-room" @onclick="OnBookRoom">
-        <span class="cx-ai a-room" aria-hidden="true"><i data-lucide="door-open"></i></span>
+        <span class="cx-ai a-room" aria-hidden="true"><svg viewBox="0 0 48 48"><g fill="#fff" opacity=".5"><rect x="17" y="2.5" width="14" height="8" rx="4"/><rect x="17" y="37.5" width="14" height="8" rx="4"/><rect x="2.5" y="17" width="8" height="14" rx="4"/><rect x="37.5" y="17" width="8" height="14" rx="4"/></g><g fill="#fff"><circle cx="24" cy="24" r="11.5"/></g><path d="M19.5 21.5H27V25.5C27 28 25.4 29.5 23.2 29.5S19.5 28 19.5 25.5Z" fill="#8e5228"/><path d="M26.8 22.6C30.4 22 30.4 27.4 26.4 26.8" fill="none" stroke="#8e5228" stroke-width="2" stroke-linecap="round"/><path d="M21.5 18.8C20.6 17.6 22.4 16.9 21.6 15.6M25 18.8C24.1 17.6 25.9 16.9 25.1 15.6" fill="none" stroke="#8e5228" stroke-width="1.7" stroke-linecap="round"/></svg></span>
         <span class="cx-at"><b>Book a meeting room</b><span>See which rooms are free today and reserve one.</span></span>
         <i data-lucide="chevron-right" class="cx-ch" aria-hidden="true"></i>
     </button>

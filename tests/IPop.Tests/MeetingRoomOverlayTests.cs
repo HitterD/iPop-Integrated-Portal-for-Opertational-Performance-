@@ -379,6 +379,47 @@ public class MeetingRoomOverlayTests
         Assert.DoesNotContain("90 days", cut.Find(".mr-menu").TextContent);
     }
 
+    [Fact]
+    public void Full_server_is_marked_in_the_menu_before_it_is_clicked()
+    {
+        using var ctx = Context(out var state, out _, new Recorders(full: true));
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-rec").Click();
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        Assert.Contains("Full right now: other meetings are using every server recorder.", cut.Find(".mr-opt-srv").TextContent);
+        Assert.False(cut.FindAll(".mr-opt")[0].HasAttribute("disabled"));   // Record to this PC stays open
+    }
+
+    [Fact]
+    public void Losing_the_last_recorder_after_the_click_says_the_meeting_goes_on_and_offers_this_pc()
+    {
+        using var ctx = Context(out var state, out _, new Recorders(full: false));
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        cut.Find("button.mr-rec").Click();
+        cut.Find(".mr-opt-srv").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Server recording is full", cut.Find("#mr-full-t").TextContent));
+        Assert.Contains("Your meeting continues.", cut.Find("#mr-full-d").TextContent);
+        cut.Find(".mr-full .mr-def").Click();
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".mr-full")));
+        Assert.Single(ctx.JSInterop.Invocations["ipopRooms.startPcRecording"]);
+        Assert.NotNull(state.Room);
+    }
+
+    private sealed class Recorders(bool full) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(request.RequestUri!.AbsolutePath switch
+            {
+                "/api/meeting-rooms/recorders" => Reply(HttpStatusCode.OK, full ? """{"full":true}""" : """{"full":false}"""),
+                "/api/meeting-rooms/arabika/recordings" => Reply(HttpStatusCode.Conflict, """{"code":"recorders_full"}"""),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            });
+        private static HttpResponseMessage Reply(HttpStatusCode code, string body) =>
+            new(code) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+    }
+
     [Theory]
     [InlineData("accept")]
     [InlineData("place")]

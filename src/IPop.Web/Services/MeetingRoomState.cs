@@ -242,6 +242,15 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     public async Task StopPcRecordingAsync() { await js.InvokeVoidAsync("ipopRooms.stopPcRecording"); RecordingPc = false; Raise(); }
 
     /// null = started; else error code from the API ("already_recording", "egress_unavailable", …)
+    /// Other meetings use every server recorder. A failed question is "no": the click itself then gives the real answer.
+    public async Task<bool> ServerRecordersFullAsync()
+    {
+        try { return (await auth.GetResultAsync<RecordersAnswer>("/api/meeting-rooms/recorders")) is { Status: GetStatus.Ok, Value.Full: true }; }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { return false; }
+    }
+
+    private sealed record RecordersAnswer(bool Full);
+
     public async Task<string?> StartServerRecordingAsync()
     {
         if (Room is null) return "not_in_room";

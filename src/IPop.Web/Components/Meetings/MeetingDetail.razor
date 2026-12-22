@@ -33,7 +33,7 @@
 }
 <article class="mk-detail" aria-label="@m.Title">
     <div class="band @cls">
-        <svg class="bean" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M50 4c22 0 40 20 40 46S72 96 50 96 10 76 10 50 28 4 50 4Zm-6 10c-8 10-6 22 0 34s8 24-2 36c14-2 22-14 18-30-3-12-12-22-10-34 0-2-2-6-6-6Z"/></svg>
+        @if (m.Kind == MeetingKinds.Room && MeetingKinds.RoomName(m.RoomKey) is not null) { <RoomArt Key="@(m.RoomKey ?? "")" Bare="true" /> }
         <div class="band-top">
             <span class="gcap"><i data-lucide="@MeetingKinds.Icon(m.Kind)" aria-hidden="true"></i>@MeetingKinds.Caption(m.Kind, m.RoomKey)</span>
             @if (stateText is not null) { <span class="gcap state @stateCls">@stateText</span> }
@@ -47,7 +47,7 @@
         @if (ended && !m.Cancelled && m.Recordings.Count > 0)
         {
             <div class="joinbar">
-                <a class="bigjoin watch" href="@($"/calls?tab=rooms&recording={m.Recordings[0].Id}")"><i data-lucide="play" aria-hidden="true"></i>Watch recording</a>
+                <a class="bigjoin watch" href="@($"/calls?tab=recordings&recording={m.Recordings[0].Id}")"><i data-lucide="play" aria-hidden="true"></i>Watch recording</a>
             </div>
         }
         else if (joinable || (OnRespond.HasDelegate && m.NoCall && !m.OrganizerIsMe && m.MyResponse is not null && !m.Cancelled && !ended))

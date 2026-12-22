@@ -1,0 +1,51 @@
+/* Meeting rooms 10 (owner-approved mockup ipop-meeting-rooms-10, screens 1, 2 and 7): room drawings, the filter over "Rooms
+   today", the Recordings tab and "server recording is full". Loaded after calls-clarity.css, calendar.css and meeting-link.css.
+   Room colours: meeting-kit.css. */
+
+/* ---------- room drawings (Components/Meetings/RoomArt.razor, img/rooms.svg) ---------- */
+.room-art { display: grid; place-items: center; flex: none; overflow: hidden; background: radial-gradient(120% 120% at 0% 0%, var(--a), var(--b)); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .22); }
+.room-art > svg { width: 82%; height: 82%; }
+.sheet2 .sh-h .sw.room-art > svg { width: 82%; height: 82%; }
+.mrt-sym.room-art > svg { width: 82%; height: 82%; }
+.ml-art .room-draw { width: 46px; height: 46px; }
+.mrt-thumb > .room-draw { position: absolute; inset: 0; margin: auto; width: 74px; height: 74px; opacity: .5; }
+.mkp-rtile .room-draw { position: absolute; right: 4px; bottom: 6px; width: 46px; height: 46px; opacity: .5; z-index: -1; }
+.mkp-rtile.on .room-draw { opacity: .8; }
+
+/* ---------- filter over the board ---------- */
+.mrt-section-h.cx-h { align-items: center; flex-wrap: nowrap; margin-bottom: 9px; }
+.cx-h h2 { white-space: nowrap; }
+.cx-h p { min-width: 0; }
+.cx-filter { margin-left: auto; display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 11px; background: var(--fill); }
+.mrt .cx-filter button { height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cx-filter button span { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.mrt .cx-filter button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+[data-theme="dark"] .mrt .cx-filter button[aria-pressed="true"], [data-theme="dark"] .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button.active { background: rgba(255, 255, 255, .14); background-clip: padding-box; color: var(--ink); }
+.cx-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 38px 20px; text-align: center; color: var(--ink-3); font-size: 13.5px; }
+.cx-none > .lucide { width: 30px; height: 30px; margin-bottom: 4px; }
+.cx-none b { color: var(--ink); font-size: 16px; }
+.cx-none .cx-use { margin-top: 10px; }
+.mrt .cx-use.join { background: var(--accent); color: #fff; min-width: 90px; justify-content: center; }
+[data-theme="dark"] .mrt .cx-use.join { background: #1f7a48; }
+
+/* ---------- server recording is full (the meeting is dark in both themes, the menu and the alert are light) ---------- */
+.mr-meet .mr-opt.full:disabled { opacity: 1; }
+.mr-meet .mr-opt.full .mr-ico { filter: grayscale(1); opacity: .5; }
+.mr-meet .mr-opt.full b { color: #6e6e73; }
+.mr-meet .mr-opt.full span span { color: #8a4b00; }
+.mr-meet .mr-appicon.amber { background: #fdebcf; color: #a85f00; }
+.mr-meet .mr-alert.mr-full { width: 340px; max-width: calc(100vw - 32px); }
+.mr-meet .mr-alert.mr-full p { font-size: 13px; }
+
+/* Four tabs: on a computer the search box gives way before a button drops to a second line. */
+@media (min-width: 768px) and (min-height: 501px), (min-width: 933px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) { .calls-v6 .calls-toolbar .calls-search { flex: 1 1 110px; width: auto; min-width: 0; max-width: 260px; } }
+@media (max-width: 1400px) { .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button { padding: 0 9px; } }
+@media (max-width: 1100px) { .cx-h p { display: none; } }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  /* Four tabs fit 320 px: text only, sharing the row. */
+  .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button { flex: 1 1 auto; min-width: 0; padding: 0 4px; gap: 0; }
+  .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button > i, .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button > svg, .calls-v6 .calls-toolbar .calls-tabs.calls-tabs button > span:last-child { display: none; }
+  .mrt-section-h.cx-h { flex-wrap: wrap; }
+  .cx-h .cx-filter { margin-left: 0; width: 100%; }
+  .mrt .cx-h .cx-filter button { flex: 1; justify-content: center; height: 44px; padding: 0 6px; }
+}

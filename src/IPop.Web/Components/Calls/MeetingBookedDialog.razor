@@ -51,7 +51,7 @@ else
     private bool focused;
 
     private RenderFragment Head => @<div class="sh-h">
-        <span class="sw"><i data-lucide="calendar-check"></i></span>
+        <IPop.Web.Components.Meetings.RoomArt Key="@Booked.RoomKey" Class="sw" />
         <span><b id="minv-booked-t">@Booked.RoomName is booked</b><small>@Booked.Title · @Booked.When</small></span>
         @if (!Phone.IsPhone) { <button type="button" class="x" title="Close" aria-label="Close" @onclick="OnClose"><i data-lucide="x"></i></button> }
     </div>;

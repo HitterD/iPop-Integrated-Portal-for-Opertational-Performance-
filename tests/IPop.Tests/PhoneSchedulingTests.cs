@@ -183,7 +183,7 @@ public class PhoneSchedulingTests
         var cut = Page(ctx);
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".sch-ev")));
         Assert.Equal("Calls & Meetings", cut.Find(".cl-ptitle").TextContent.Trim());
-        Assert.Equal(["Recents", "Scheduled", "Rooms"], cut.FindAll(".calls-tabs button .cl-seg-short").Select(b => b.TextContent.Trim()).ToArray());
+        Assert.Equal(["Recents", "Scheduled", "Rooms", "Recordings"], cut.FindAll(".calls-tabs button .cl-seg-short").Select(b => b.TextContent.Trim()).ToArray());
         Assert.Equal("tablist", cut.Find(".calls-tabs").GetAttribute("role"));
         Assert.Equal("true", cut.FindAll(".calls-tabs button")[1].GetAttribute("aria-selected"));
         Assert.Equal(["Search calls", "Join a meeting", "Test devices"], cut.FindAll(".cl-pnav button").Select(b => b.GetAttribute("aria-label")).ToArray());

@@ -207,6 +207,10 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<HubResolutionChange> HubResolutionChanges => Set<HubResolutionChange>();
     public DbSet<HubAgreement> HubAgreements => Set<HubAgreement>();
 
+    /// Rooms 6–10 are not seeded here on purpose: an older API lists every HallRooms row, so a migration would open them during a
+    /// rollout or after a rollback. HallRoomRows adds them when MeetingRooms:TenRooms is on; the query filter hides them when off.
+    private int OpenHallRooms => IPop.Application.Hall.HallBooking.Rooms.Length;
+
     private static readonly HallRoom[] HallRooms_Seed =
     [
         new() { Id = Guid.Parse("5a11a000-0000-4000-8000-000000000001"), Key = "robusta", Name = "Robusta", Capacity = 20, SortOrder = 1 },
@@ -230,6 +234,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Name).HasMaxLength(64);
             e.Property(x => x.Facilities).HasMaxLength(200);
             e.HasData(HallRooms_Seed);
+            e.HasQueryFilter(x => x.SortOrder <= OpenHallRooms);
         });
         b.Entity<MeetingRoomOwnership>(e =>
         {

@@ -235,6 +235,60 @@ public class CallsClarityTests
         Assert.Equal(new BoardPick("kalosi", At(10), 30), picked);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Board_filter_shows_the_rooms_free_now_or_the_ones_i_booked_today(bool phone)
+    {
+        var api = new BookingSheetTests.Api();
+        RoomDayDto Day(string key, params RoomBlockDto[] blocks) => new(key, key, 20, new DateOnly(2026, 12, 15), At(7), At(19), blocks);
+        api.Days["kalosi"] = Day("kalosi", new RoomBlockDto(Guid.NewGuid(), "Budget Q1", At(14), At(15), true, true));
+        api.Days["toraja"] = Day("toraja", new RoomBlockDto(null, "Booked", At(9), At(10), false, false));
+        using var ctx = BookingSheetTests.Context(api);
+        ctx.Services.GetRequiredService<PhoneState>().OnPhoneChanged(phone);
+        var busy = Room("toraja", "Toraja") with { Access = MeetingRoomAccess.Locked, Now = new(Guid.NewGuid(), "Booked", At(9), At(10), null) };
+        var cut = ctx.Render<RoomsTodayBoard>(p => p.Add(c => c.Rooms, new[] { Room("robusta", "Robusta"), Room("kalosi", "Kalosi"), busy })
+            .Add(c => c.Now, At(9, 42)).Add(c => c.Zone, Wib));
+        string[] Shown() => cut.FindAll(".mrt-room-row").Select(r => r.GetAttribute("data-room")!).ToArray();
+        cut.WaitForAssertion(() => Assert.Equal(["All3", "Free now2", "My bookings1"], cut.FindAll(".cx-filter button").Select(b => b.TextContent.Trim()).ToArray()));
+        Assert.Equal(["robusta", "kalosi", "toraja"], Shown());
+
+        cut.FindAll(".cx-filter button")[1].Click();
+        Assert.Equal(["robusta", "kalosi"], Shown());
+        cut.FindAll(".cx-filter button")[2].Click();
+        Assert.Equal(["kalosi"], Shown());
+        Assert.Equal("true", cut.FindAll(".cx-filter button")[2].GetAttribute("aria-pressed"));
+        if (!phone) Assert.Equal("14:00", cut.Find(".cx-busy.sm em").TextContent);   // an hour or less: the start only
+    }
+
+    [Fact]
+    public void Board_without_my_bookings_says_so_and_offers_to_book()
+    {
+        using var ctx = BookingSheetTests.Context(new BookingSheetTests.Api());
+        string? booked = null;
+        var cut = ctx.Render<RoomsTodayBoard>(p => p.Add(c => c.Rooms, new[] { Room("robusta", "Robusta") }).Add(c => c.Now, At(9, 42)).Add(c => c.Zone, Wib)
+            .Add(c => c.OnBook, r => booked = r.Key));
+        cut.FindAll(".cx-filter button")[2].Click();
+        Assert.Equal("You have no bookings today", cut.Find(".cx-none b").TextContent);
+        cut.Find(".cx-none button").Click();
+        Assert.Equal("robusta", booked);
+    }
+
+    [Fact]
+    public void Phone_opens_one_room_at_a_time()
+    {
+        using var ctx = BookingSheetTests.Context(new BookingSheetTests.Api());
+        ctx.Services.GetRequiredService<PhoneState>().OnPhoneChanged(true);
+        var cut = ctx.Render<RoomsTodayBoard>(p => p.Add(c => c.Rooms, new[] { Room("robusta", "Robusta"), Room("kalosi", "Kalosi") }).Add(c => c.Now, At(9, 42)).Add(c => c.Zone, Wib));
+        string[] Open() => cut.FindAll(".cx-ph").Select(b => b.GetAttribute("aria-expanded")!).ToArray();
+        Assert.Equal(["true", "false"], Open());
+        cut.FindAll(".cx-ph")[1].Click();
+        Assert.Equal(["false", "true"], Open());
+        cut.FindAll(".cx-ph")[1].Click();
+        Assert.Equal(["false", "false"], Open());
+        Assert.Empty(cut.FindAll(".cx-pb"));
+    }
+
     private sealed record BoardPick(string Key, DateTime Start, int Minutes);
 
     [Fact]

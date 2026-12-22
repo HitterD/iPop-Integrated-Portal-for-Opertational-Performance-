@@ -31,7 +31,7 @@
         }
         <header class="mr-top">
             <div class="mr-room">
-                <span class="mr-sw" aria-hidden="true"></span>
+                <IPop.Web.Components.Meetings.RoomArt Key="@room.Key" Class="mr-sw" />
                 <div><b>@room.Name</b><small class="mr-sub">@Subtitle</small></div>
                 @if (Rooms.Locked)
                 {
@@ -211,6 +211,20 @@
         <CallAudioPanel Meeting="true" FromTop="audioFromTop" Open="audioOpen" OpenChanged="SetAudioOpen" />
         <MeetingWatchHold Minimized="Rooms.Minimized" />
 
+        @if (serverFullAlert)
+        {
+            <div class="mr-scrim">
+                <div class="mr-alert mr-full" role="alertdialog" aria-modal="true" aria-labelledby="mr-full-t" aria-describedby="mr-full-d">
+                    <div class="mr-appicon amber"><i data-lucide="server"></i></div>
+                    <h3 id="mr-full-t">Server recording is full</h3>
+                    <p id="mr-full-d">Other meetings are using every server recorder, so this one isn’t being recorded. <b>Your meeting continues.</b> Record to this PC, or try the server again in a few minutes.</p>
+                    <div class="mr-row">
+                        <button type="button" @onclick="() => serverFullAlert = false">Not now</button>
+                        <button type="button" class="mr-def" @onclick="RecordPcAsync">Record to this PC</button>
+                    </div>
+                </div>
+            </div>
+        }
         @if (takeoverName is not null)
         {
             <div class="mr-scrim">
@@ -248,9 +262,10 @@
                         }
                         else
                         {
-                            <button type="button" class="mr-opt" role="menuitem" @onclick="RecordServerAsync">
+                            <button type="button" class="mr-opt mr-opt-srv @(serverFull ? "full" : "")" role="menuitem" disabled="@serverFull" @onclick="RecordServerAsync">
                                 <span class="mr-ico mr-ico-srv"><i data-lucide="server"></i></span>
-                                <span><b>Record to server</b><span>Saved for @Rooms.RetentionDays @(Rooms.RetentionDays == 1 ? "day" : "days"). Everyone in the room can watch it later in Recordings.</span></span>
+                                @if (serverFull) { <span><b>Record to server</b><span>Full right now: other meetings are using every server recorder. Try again in a few minutes.</span></span> }
+                                else { <span><b>Record to server</b><span>Saved for @Rooms.RetentionDays @(Rooms.RetentionDays == 1 ? "day" : "days"). Everyone in the room can watch it later in Recordings.</span></span> }
                             </button>
                         }
                         <div class="mr-pop-note"><i data-lucide="eye"></i>Everyone here will see that you're recording.</div>
@@ -332,52 +347,6 @@
 
     private sealed record Island(string Icon, string Title, string Text);
 
-    /// Chat text as plain-text runs and links. Only absolute http(s) URLs with a host become links (no javascript:,
-    /// no relative paths); trailing punctuation stays text. Rendered by Razor, so nothing is ever parsed as HTML.
-    public sealed record Segment(string Text, string? Href);
-
-    /// Link runs per chat message id: split once, so the 1 s countdown tick does not re-run the URL regex over the
-    /// whole history (up to 500 lines). Cleared when the room changes; message ids never repeat.
-    private readonly Dictionary<Guid, IReadOnlyList<Segment>> segmentCache = [];
-    private string? segmentRoom;
-    /// How many times a message was split (tests: re-renders must not add to it).
-    internal int SegmentRuns { get; private set; }
-
-    private IReadOnlyList<Segment> SegmentsOf(MeetingRoomState.ChatLine line)
-    {
-        if (segmentRoom != Rooms.Room?.Key) { segmentCache.Clear(); segmentRoom = Rooms.Room?.Key; }
-        if (segmentCache.TryGetValue(line.Id, out var cached)) return cached;
-        SegmentRuns++;
-        return segmentCache[line.Id] = Segments(line.Text);
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex UrlRx =
-        new(@"https?://[^\s<>""']+", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    public static IReadOnlyList<Segment> Segments(string text)
-    {
-        var list = new List<Segment>();
-        var pending = new System.Text.StringBuilder();
-        var at = 0;
-        foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(text))
-        {
-            if (m.Index < at) continue;
-            var raw = m.Value.TrimEnd('.', ',', ';', ':', '!', '?', '\'', '"', ']', '}', '>');
-            while (raw.EndsWith(')') && raw.Count(c => c == ')') > raw.Count(c => c == '(')) raw = raw[..^1];
-            if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-                && !string.IsNullOrEmpty(uri.Host))
-            {
-                pending.Append(text, at, m.Index - at);
-                if (pending.Length > 0) { list.Add(new(pending.ToString(), null)); pending.Clear(); }
-                list.Add(new(raw, uri.AbsoluteUri));
-                at = m.Index + raw.Length;
-            }
-        }
-        pending.Append(text, at, text.Length - at);
-        if (pending.Length > 0) list.Add(new(pending.ToString(), null));
-        return list;
-    }
-
     private static readonly string[] Tints = ["#c47b45", "#5562b8", "#3f7d5a", "#8a5a3c", "#b0412d", "#6b5bb5", "#2f7d8c", "#9a6849"];
     private static string Tint(Guid id) => Tints[id.ToByteArray().Aggregate(0, (h, b) => (h * 31 + b) & 0xffff) % Tints.Length];
     private static string Local(DateTime utc) => utc.ToLocalTime().ToString("HH:mm");
@@ -457,39 +426,6 @@
         peopleOpen = !peopleOpen;
         if (peopleOpen) audioOpen = inviteOpen = false;
         if (peopleOpen && Rooms.ChatOpen) { Rooms.SetChatOpen(false); emojiOpen = false; }
-    }
-
-    private async Task ComposerKeyAsync(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && !e.ShiftKey && !e.IsComposing) await SendAsync();
-    }
-
-    private void PickEmoji(string emoji)
-    {
-        if (draft.Length + emoji.Length <= MeetingRoomState.ChatMaxLength) draft += emoji;
-        emojiOpen = false;
-    }
-
-    private async Task SendAsync()
-    {
-        if (sending || string.IsNullOrWhiteSpace(draft)) return;
-        sending = true;
-        var text = draft;
-        try
-        {
-            var err = await Rooms.SendChatAsync(text);
-            if (err is null) { if (draft == text) draft = ""; return; }
-            ShowToast(err switch
-            {
-                "rate_limited" => "Slow down — you're sending messages too fast.",
-                "too_long" => $"Messages can be at most {MeetingRoomState.ChatMaxLength} characters.",
-                "no_booking" => "This booking has ended, so the chat is closed.",
-                "not_in_room" or "forbidden" => "You can't send messages in this room right now.",
-                "empty" => "Type a message first.",
-                _ => "Could not send the message. Try again.",
-            }, "message-circle-warning");
-        }
-        finally { sending = false; }
     }
 
     private async Task ExtendAsync()
@@ -610,7 +546,7 @@
 
     private void OnChanged()
     {
-        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
+        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false; serverFullAlert = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -700,44 +636,6 @@
         var r = await Rooms.ToggleShareAsync(takeover);
         if (r == "busy") takeoverName = Rooms.People.FirstOrDefault(p => p.Sharing && !p.IsLocal) is { } other ? FirstName(other.Name) : "Someone";
         else if (r == "denied") Toasts.Show("Screen sharing was blocked or cancelled.", ToastKind.Warning);
-    }
-
-    /// Your own PC recording: one click stops it. Anything else opens the menu, so a server recording someone
-    /// else started is never stopped by a single click on Record.
-    private async Task RecordClick()
-    {
-        if (Rooms.RecordingPc) { await Rooms.StopPcRecordingAsync(); return; }
-        menuOpen = !menuOpen;
-        if (menuOpen) audioOpen = false;
-    }
-
-    private async Task StopServerAsync()
-    {
-        menuOpen = false;
-        if (!await Confirm.AskAsync("Stop the server recording for everyone?",
-                $"{Rooms.RecordingServer?.By ?? "Someone"} started it. Everyone in the room stops being recorded.", "Stop recording")) return;
-        // The banner follows the room metadata; only a failed request needs telling.
-        if (await Rooms.StopServerRecordingAsync() is not null) Toasts.Show("Could not stop the recording. Try again.", ToastKind.Error);
-    }
-
-    private async Task RecordPcAsync()
-    {
-        menuOpen = false;
-        await Rooms.StartPcRecordingAsync();
-        if (!Rooms.RecordingPc) Toasts.Show("Recording to this PC isn't available in this browser.", ToastKind.Error);
-    }
-
-    private async Task RecordServerAsync()
-    {
-        menuOpen = false;
-        var err = await Rooms.StartServerRecordingAsync();
-        if (err is not null)
-            Toasts.Show(err switch
-            {
-                "already_recording" => "This room is already being recorded to the server.",
-                "egress_unavailable" => "Server recording is not available right now. Try Record to this PC.",
-                _ => "Could not start the recording.",
-            }, ToastKind.Error);
     }
 
     public void Dispose()

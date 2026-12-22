@@ -20,7 +20,7 @@
         {
             var r = row;
             <div class="amr-row amr-detail" data-room="@r.Key" @key="r.Key">
-                <span class="@($"amr-sq amr-room r-{r.Key}")">@r.Name[0]</span>
+                <IPop.Web.Components.Meetings.RoomArt Key="@r.Key" Class="amr-sq" />
                 <div class="amr-text"><b>@r.Name</b>
                     <div class="amr-facs" role="group" aria-label="@($"Facilities in {r.Name}")">
                         @foreach (var (code, label) in RoomFacilities.All)

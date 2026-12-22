@@ -4,6 +4,8 @@ using IPop.Web;
 using Radzen;
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
+// The app recognises the location of every meeting room; which ones are open is the server's answer (OpenRooms).
+IPop.Application.Hall.HallBooking.TenRoomsOpen = true;
 builder.RootComponents.Add<App>("#app");
 builder.RootComponents.Add<HeadOutlet>("head::after");
 
