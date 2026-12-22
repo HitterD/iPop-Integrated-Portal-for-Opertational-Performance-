@@ -46,6 +46,7 @@ public partial class NotificationState
 
     internal Task PendingChatPopup { get; private set; } = Task.CompletedTask;
     internal Task PendingChatHydrate { get; private set; } = Task.CompletedTask;
+    internal Task PendingUnmuteRecheck { get; private set; } = Task.CompletedTask;
 
     public void BindChatContext(Func<Guid?> getActiveRoomId, Func<string> getCurrentPath, Func<Guid, RoomListDto?> getRoomById)
     {
@@ -82,9 +83,12 @@ public partial class NotificationState
                 _snoozedChatRooms.Remove(room.Id);
 
         foreach (var room in list)
-            if (!room.IsMuted && _mutedArrivals.Remove(room.Id, out var held)
-                && room.UnreadCount > 0 && _time.GetUtcNow() - held.At <= UnmuteCatchUpWindow)
-                HandleIncomingChatMessage(held.Message with { Room = room, RoomMuted = false }, _getCurrentPath?.Invoke() ?? "");
+        {
+            if (room.IsMuted || !_mutedArrivals.Remove(room.Id, out var held) || _time.GetUtcNow() - held.At > UnmuteCatchUpWindow)
+                continue;
+            if (room.UnreadCount > 0) ReplayMutedArrival(held.Message, room);
+            else PendingUnmuteRecheck = RecheckMutedArrivalAsync(held.Message, _chatSessionGen);
+        }
 
         if (_chatPopups.Count == 0) return;
         var changed = false;
@@ -114,6 +118,17 @@ public partial class NotificationState
             changed = true;
         }
         if (changed) OnChatPopupsMutated();
+    }
+
+    private void ReplayMutedArrival(IncomingChatMessage m, RoomListDto room)
+        => HandleIncomingChatMessage(m with { Room = room, RoomMuted = false }, _getCurrentPath?.Invoke() ?? "");
+
+    /// "Unread 0" can be the answer of a reload sent before the message was stored: ask once more.
+    private async Task RecheckMutedArrivalAsync(IncomingChatMessage m, int sessionGen)
+    {
+        await Task.Yield(); // the snapshot being applied (still unread 0) must not take the new card away
+        var room = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == m.Message.RoomId);
+        if (sessionGen == _chatSessionGen && room is { IsMuted: false, UnreadCount: > 0 }) ReplayMutedArrival(m, room);
     }
 
     public void SetChatPopupHovered(bool hovered)
@@ -387,7 +402,13 @@ public partial class NotificationState
         var effectiveUnread = serverUnread ?? Math.Max(expectedUnread, popup.TotalUnreadCount);
         if (serverUnread > 0) popup.SawRoomUnread = true;
         var filtered = SelectUnreadOtherMessages(res.Value.Items, _auth.Me?.UserId, effectiveUnread);
-        if (filtered.Count == 0) return;
+        // A message deleted since it reached the card (or while it was held) must not keep its text there.
+        popup.Messages.RemoveAll(m => res.Value.Items.Any(i => i.Id == m.Id && i.IsDeleted));
+        if (filtered.Count == 0)
+        {
+            if (popup.Messages.Count == 0) DismissChatPopup(roomId);
+            return;
+        }
 
         var existingById = popup.Messages.Where(m => !m.IsSynthetic).ToDictionary(m => m.Id);
         popup.Messages.RemoveAll(m => m.IsSynthetic);

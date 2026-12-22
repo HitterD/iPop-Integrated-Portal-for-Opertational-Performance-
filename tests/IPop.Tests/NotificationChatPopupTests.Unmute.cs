@@ -38,14 +38,13 @@ public partial class NotificationChatPopupTests
     }
 
     [Theory]
-    [InlineData(true, 1, 0)]   // still muted
-    [InlineData(false, 0, 0)]  // unmuted, but already read
-    [InlineData(false, 1, 6)]  // unmuted long after the message: a normal unmute, not the race
-    public async Task A_muted_message_stays_quiet_unless_the_unmute_was_already_on_its_way(bool stillMuted, int unread, int seconds)
+    [InlineData(true, 0)]   // still muted
+    [InlineData(false, 6)]  // unmuted long after the message: a normal unmute, not the race
+    public async Task A_muted_message_stays_quiet_unless_the_unmute_was_already_on_its_way(bool stillMuted, int seconds)
     {
         await using var h = await Harness.CreateAsync();
         var roomId = Guid.NewGuid();
-        var room = MakeRoom(roomId, unread: unread);
+        var room = MakeRoom(roomId);
         h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), Muted(room), false, false, RoomMuted: true), "/mail");
 
         h.Time.Advance(TimeSpan.FromSeconds(seconds));
@@ -53,5 +52,61 @@ public partial class NotificationChatPopupTests
 
         Assert.Empty(h.Notifs.ChatPopups);
         Assert.DoesNotContain(h.Ctx.JSInterop.Invocations, i => i.Identifier.StartsWith("ipopSound.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_reload_sent_before_the_message_was_stored_is_checked_again()
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var room = MakeRoom(roomId, unread: 1);
+        h.Api.GroupRooms.Add(room); // what the server answers by now
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), Muted(room), false, false, RoomMuted: true), "/mail");
+
+        h.Notifs.SyncRoomsSnapshot([room with { UnreadCount = 0 }]); // the reload that was already in flight
+        await h.Notifs.PendingUnmuteRecheck;
+
+        Assert.Single(h.Notifs.ChatPopups);
+    }
+
+    [Fact]
+    public async Task An_already_read_muted_message_stays_quiet_after_one_more_look()
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var room = MakeRoom(roomId, unread: 0);
+        h.Api.GroupRooms.Add(room);
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), Muted(room), false, false, RoomMuted: true), "/mail");
+
+        h.Notifs.SyncRoomsSnapshot([room]);
+        await h.Notifs.PendingUnmuteRecheck;
+        h.Notifs.SyncRoomsSnapshot([room]);
+        await h.Notifs.PendingUnmuteRecheck;
+
+        Assert.Empty(h.Notifs.ChatPopups);
+        Assert.DoesNotContain(h.Ctx.JSInterop.Invocations, i => i.Identifier.StartsWith("ipopSound.", StringComparison.Ordinal));
+        Assert.Single(h.Api.Requests, r => r.Path.StartsWith("/api/chat/rooms?tab=groups", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]   // an older message is still unread
+    [InlineData(false)]  // the deleted one was all there was
+    public async Task A_message_deleted_while_held_does_not_keep_its_text_on_the_card(bool olderUnread)
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var held = MakeMsg(roomId, content: "Wrong chat, sorry");
+        var older = MakeMsg(roomId, content: "Still here", createdAt: DateTime.UtcNow.AddMinutes(-1));
+        var room = MakeRoom(roomId, unread: olderUnread ? 2 : 1); // the server still counts a deleted message
+        h.Api.GroupRooms.Add(room);
+        h.Api.RoomMessages[roomId] = [held with { IsDeleted = true, Content = "This message was deleted" }];
+        if (olderUnread) h.Api.RoomMessages[roomId].Add(older);
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(held, Muted(room), false, false, RoomMuted: true), "/mail");
+
+        h.Notifs.SyncRoomsSnapshot([room]);
+        await h.Notifs.PendingChatHydrate;
+
+        if (olderUnread) Assert.Equal("Still here", Assert.Single(Assert.Single(h.Notifs.ChatPopups).Messages).Text);
+        else Assert.Empty(h.Notifs.ChatPopups);
     }
 }
