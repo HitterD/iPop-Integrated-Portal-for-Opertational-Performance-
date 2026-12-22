@@ -24,6 +24,7 @@ public class NotificationChatPopupTests
         public bool ThisPcOnline { get; set; }
         public bool GateProbe { get; set; }
         public bool FailWrites { get; set; }
+        public bool? MuteApplied { get; set; }
         public List<(string Method, string Path, string Body)> Requests { get; } = [];
         public Dictionary<Guid, List<MessageDto>> RoomMessages { get; } = [];
         public List<RoomListDto> DirectRooms { get; } = [];
@@ -103,7 +104,8 @@ public class NotificationChatPopupTests
             }
             if (path.StartsWith("/api/chat/rooms/", StringComparison.Ordinal) && path.EndsWith("/mute", StringComparison.Ordinal))
             {
-                return JsonOk(new { success = true });
+                // An older server answers without "applied".
+                return MuteApplied is { } applied ? JsonOk(new { success = true, applied }) : JsonOk(new { success = true });
             }
             if (path == "/api/notifications/v1/read-by-target")
             {
@@ -563,6 +565,23 @@ public class NotificationChatPopupTests
         h.Notifs.SyncRoomsSnapshot([MakeRoom(roomId) with { IsMuted = true }]);
         h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), MakeRoom(roomId), false, false, false), "/mail");
         Assert.Empty(h.Notifs.ChatPopups);
+    }
+
+    [Theory]
+    [InlineData(null, ChatPopupSnooze.Muted)]
+    [InlineData(true, ChatPopupSnooze.Muted)]
+    [InlineData(false, ChatPopupSnooze.KeptLongerMute)]
+    public async Task Snooze_asks_the_server_to_only_extend_the_mute(bool? applied, ChatPopupSnooze expected)
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        h.Api.GroupRooms.Add(MakeRoom(roomId));
+        h.Api.MuteApplied = applied;
+
+        Assert.Equal(expected, await h.Notifs.SnoozeChatPopupAsync(roomId));
+
+        var body = Assert.Single(h.Api.Requests, r => r.Path == $"/api/chat/rooms/{roomId:D}/mute").Body;
+        Assert.Equal("{\"duration\":\"1h\",\"extendOnly\":true}", body);
     }
 
     [Fact]

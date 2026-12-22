@@ -134,12 +134,33 @@ public partial class NotificationState
             _snoozedChatRooms.Remove(roomId);
             return ChatPopupSnooze.KeptLongerMute;
         }
-        if (!await SendQuietlyAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId:D}/mute", new { duration }))
-            return ChatPopupSnooze.MuteFailed;
+        var applied = await PostExtendOnlyMuteAsync(roomId, duration);
+        if (applied is null) return ChatPopupSnooze.MuteFailed;
+        if (applied == false)
+        {
+            _snoozedChatRooms.Remove(roomId);
+            return ChatPopupSnooze.KeptLongerMute;
+        }
         if (_getRoomById?.Invoke(roomId) is { IsMuted: true }) _snoozedChatRooms.Remove(roomId);
         else _snoozedChatRooms[roomId] = (untilUtc, true);
         return ChatPopupSnooze.Muted;
     }
+
+    /// Null: the call failed. False: the server kept a longer mute. A server without extendOnly ignores it
+    /// (and sends no "applied"), which is why the caller checks the room first.
+    private async Task<bool?> PostExtendOnlyMuteAsync(Guid roomId, string duration)
+    {
+        try
+        {
+            var res = await _auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId:D}/mute",
+                new { duration, extendOnly = true });
+            if (!res.IsSuccessStatusCode) return null;
+            return (await res.Content.ReadFromJsonAsync<MuteReplyDto>())?.Applied ?? true;
+        }
+        catch { return null; }
+    }
+
+    private sealed record MuteReplyDto(bool? Applied);
 
     private async Task<bool> SendQuietlyAsync(HttpMethod method, string url, object body)
     {
