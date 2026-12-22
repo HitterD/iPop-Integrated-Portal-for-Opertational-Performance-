@@ -308,7 +308,7 @@ else
                     @if (!loading) { <span class="v6-count-pill">@total.ToString("N0")</span> }
                     @if (selection is not null)
                     {
-                        <span class="dx-ctx" title="@SelectionPath">@SelectionPath<button type="button" aria-label="Clear department" @onclick="ClearDivisionFilter"><i data-lucide="x"></i></button></span>
+                        <span class="dx-ctx" title="@FilterHint">@FilterLabel<button type="button" aria-label="Clear department" @onclick="ClearDivisionFilter"><i data-lucide="x"></i></button></span>
                     }
                     @if (shownFuzzy && shownQ is not null) { <span class="dx-ctx plain">Closest to “@shownQ”</span> }
                     <button type="button" class="ghost-btn dx-selbtn" @onclick="() => selectMode = true"><i data-lucide="list-checks"></i>Select</button>
