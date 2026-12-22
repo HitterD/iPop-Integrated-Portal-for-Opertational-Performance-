@@ -394,6 +394,15 @@
   body.m-hide-tabbar .ncp-corner-stack { bottom: calc(var(--m-safe-b, 0px) + 10px); }
   .ncp-acts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
+  /* Never over the buttons of an open sheet, dialog, menu or full-screen call/meeting: the popup waits
+     behind it. The :not() list holds dialogs that stay in the page while closed or minimised, and the
+     tour invite: it waits for an answer, so instead it steps aside while the popup shows. */
+  body:has(.ncp-corner-stack) .tut-invite { visibility: hidden; }
+  body:has(
+    [role="dialog"]:not(.ncp-card, .tut-invite, .profile-sheet:not(.on), .drawer:not(.on), .dx-off, .mr-hidden, .outlook-composer.minimized),
+    [role="alertdialog"], [aria-modal="true"], .drawer.on, .ctx-menu, .nt-scrim, .cal-rail-scrim
+  ) .ncp-corner-stack { display: none; }
+
   /* Toasts (Undo) use the same bottom edge. While both show, they share one column where the toast
      normally sits (mobile/motion.css): popup above, so neither covers the other. Banners stay on top.
      Not in a full-screen call, which already puts toasts at the top (v6/call-audio.css). */
