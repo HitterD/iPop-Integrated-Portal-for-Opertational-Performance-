@@ -92,8 +92,10 @@ public class AuthState(HttpClient http, IJSRuntime js)
     public async Task<DirectoryEmployeeDto?> LoadMeAsync()
     {
         if (Me is not null) return Me;
+        // Side by side: nothing in the permissions call needs the profile, and the first page waits for both.
+        var permissions = LoadPermissionsAsync();
         Me = await GetAsync<DirectoryEmployeeDto>("/api/directory/me");
-        await LoadPermissionsAsync();
+        await permissions;
         await ShareUserAsync();
         return Me;
     }
@@ -289,6 +291,10 @@ public class AuthState(HttpClient http, IJSRuntime js)
         }
     }
 
+    /// First page load: "I am online" goes out next to the profile, so the first page already counts this person
+    /// (Dashboard "Team online", own status dot). The hub and the 30 s timer follow in StartPresenceAsync.
+    public Task BeatOnceAsync() => SafeBeatAsync();
+
     private async Task SafeBeatAsync()
     {
         try { await BeatAsync(); }
@@ -367,7 +373,8 @@ public class AuthState(HttpClient http, IJSRuntime js)
     /// and without this gate each one refreshed in parallel: one won, the rest presented the token
     /// it had just revoked, and every one of those failures deleted the good refresh token the
     /// winner had only just stored. The session destroyed itself every quarter of an hour.
-    public async Task<bool> TryRestoreAsync()
+    /// startPresence: false = the caller starts presence itself (first page load: it must not wait for the hub).
+    public async Task<bool> TryRestoreAsync(bool startPresence = true)
     {
         // Sampled BEFORE queueing: if it moves while we wait, another caller's refresh already
         // covered us, and re-sending our now-stale copy is precisely the replay to avoid.
@@ -387,7 +394,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         // Deliberately outside the gate: StartPresenceAsync sends the first heartbeat, and a
         // heartbeat that 401s re-enters TryRestoreAsync. On WASM's single thread, doing that while
         // still holding the semaphore is a deadlock the app never wakes up from.
-        if (ok && !MustChangePassword) await StartPresenceAsync();
+        if (ok && startPresence && !MustChangePassword) await StartPresenceAsync();
         return ok;
     }
 

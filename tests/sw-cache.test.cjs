@@ -200,6 +200,22 @@ test('failed responses are never cached', async () => {
   assert.deepEqual(fw, []);
 });
 
+test('the page gets its file before the copy is stored', async () => {
+  // Storing ~30 MB of framework files on the first open after a deploy must not hold up the start.
+  const sb = sandbox();
+  sb.ctx.caches.open = async () => ({ match: async () => undefined, put: () => new Promise(() => {}), keys: async () => [], delete: async () => true });
+  for (const r of [req('/chat', { mode: 'navigate' }), req('/_framework/IPop.Web.izvv9xw6gu.wasm'), req('/_framework/dotnet.js'), req('/js/ph-kit.js?v=a')]) {
+    const res = await Promise.race([dispatch(sb, r), new Promise(done => setTimeout(done, 200, null))]);
+    assert.ok(res, r.url + ' waited for the cache');
+  }
+});
+
+test('a ?v= file the server marked immutable is not fetched again', async () => {
+  const sb = sandbox({ network: () => new Response('x', { headers: { 'cache-control': 'public, max-age=31536000, immutable' } }) });
+  for (let i = 0; i < 3; i++) { await dispatch(sb, req('/js/ph-kit.js?v=a')); await new Promise(r => setTimeout(r, 5)); }
+  assert.equal(sb.fetched.length, 1);
+});
+
 async function activate(sb) { let p; sb.events.activate({ waitUntil(x) { p = x; } }); await p; }
 
 test('activate drops old shell/framework caches but keeps push state', async () => {

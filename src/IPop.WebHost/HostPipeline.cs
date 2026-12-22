@@ -1,3 +1,6 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.FileProviders;
+
 namespace IPop.WebHost;
 
 /// The WebHost request pipeline, shared by Program and the tests.
@@ -24,6 +27,7 @@ public static class HostPipeline
             "form-action 'self'");
 
         var isProduction = app.Environment.IsProduction();
+        var pinned = isProduction ? PinnedAssets(app.Environment.WebRootFileProvider) : [];
         app.Use(async (ctx, next) =>
         {
             // Debug symbols are a build artefact, never content (pentest H-01).
@@ -47,6 +51,7 @@ public static class HostPipeline
                 h.XContentTypeOptions = "nosniff";
                 h["Referrer-Policy"] = "strict-origin-when-cross-origin";
                 h["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=(), payment=()";
+                if (IsPinned(pinned, ctx)) h.CacheControl = "public, max-age=31536000, immutable";
                 if (ctx.Request.IsHttps) h.StrictTransportSecurity = "max-age=31536000";
                 return Task.CompletedTask;
             });
@@ -111,6 +116,23 @@ public static class HostPipeline
 
         app.MapFallbackToFile("index.html");
     }
+
+    /// "/css/core/tokens.css?v=20261118-pv2r2e" for every file index.html loads with a ?v=. Only these exact addresses are
+    /// cached for good: they are the ones tests/asset-versions.test.cjs keeps honest (a changed file needs a new ?v=), and
+    /// during a rolling deploy an old pod asked for a new ?v= answers "no-cache" instead of pinning its old file under it.
+    public static HashSet<string> PinnedAssets(IFileProvider files)
+    {
+        var index = files.GetFileInfo("index.html");
+        if (!index.Exists) return [];
+        using var reader = new StreamReader(index.CreateReadStream());
+        return [.. AssetRef.Matches(reader.ReadToEnd()).Select(m => "/" + m.Groups[1].Value)];
+    }
+
+    private static readonly Regex AssetRef = new("(?:href|src)=\"((?!https?:|/)[^\"?]+\\?v=[^\"&]+)\"", RegexOptions.Compiled);
+
+    private static bool IsPinned(HashSet<string> pinned, HttpContext ctx) =>
+        ctx.Request.QueryString.HasValue && ctx.Response.StatusCode is (StatusCodes.Status200OK or StatusCodes.Status304NotModified)
+        && pinned.Contains(ctx.Request.Path.Value + ctx.Request.QueryString.Value);
 
     public const string DefaultNotifierReleases = "C:/ipop-ops/notifier/releases";
 
