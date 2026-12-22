@@ -19,7 +19,8 @@ public partial class Directory
     private int phoneExpected;
     private static readonly TimeSpan PhoneRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan PhoneSearchPause = TimeSpan.FromMilliseconds(80);
-    private int phoneGeneration;
+    private int phoneGeneration, phoneFixGeneration;
+    private bool phoneFixLoading, phoneFixError;
     private CancellationTokenSource? phoneWait;
     private DirectoryScreen? phoneScreen;
     private IJSObjectReference? phoneModule;
@@ -40,6 +41,9 @@ public partial class Directory
                 if (list.FindIndex(p => p.UserId == now.UserId) is >= 0 and var i) list[i] = now;
         }
     }
+
+    /// The question the list answers: the rows are redrawn from the top only when this changes.
+    private string PhoneScope => $"{phoneShown}|{phoneNode?.Key}|{presenceFilter}|{favOnly}|{phoneFix}";
 
     private PhoneView? view;
     private (string, string?, string, bool, bool, List<Employee>, int) viewKey;
@@ -152,10 +156,16 @@ public partial class Directory
         phoneFix = true;
         presenceFilter = "";
         EndSelecting();
-        var page = await Auth.GetAsync<DirectoryPageDto>("/api/directory/employees?dataFix=true&pageSize=500");
-        if (page is null) { Toasts.Show("Could not load the list.", ToastKind.Error); return; }
-        fixPeople = page.Items.Select(Map).ToList();
+        var generation = ++phoneFixGeneration;
+        phoneFixLoading = true; phoneFixError = false;
         await PhoneTop();
+        var page = await Auth.GetAsync<DirectoryPageDto>("/api/directory/employees?dataFix=true&pageSize=500");
+        // Another chip was tapped meanwhile: this answer must not move the list the reader is on now.
+        if (generation != phoneFixGeneration) return;
+        phoneFixLoading = false;
+        if (page is null) { phoneFixError = true; return; }
+        fixPeople = page.Items.Select(Map).ToList();
+        if (phoneFix) await PhoneTop();
     }
 
     private async Task PickUnit(DirectoryNavNode? node)

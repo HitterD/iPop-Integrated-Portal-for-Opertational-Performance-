@@ -127,6 +127,49 @@ public class PhoneDirectoryTests
         Assert.Equal("", cut.Find(".m-directory-people").GetAttribute("data-letters"));
     }
 
+    private static int[] DrawnChunks(IRenderedComponent<PeoplePhone> cut) =>
+        cut.FindAll(".m-directory-chunk").Where(c => !c.ClassList.Contains("m-directory-gap")).Select(c => int.Parse(c.GetAttribute("data-chunk")!)).ToArray();
+
+    /// A status filter adds or drops people while the list is being read: the rows on screen must not blank out.
+    [Fact]
+    public async Task Someone_leaving_or_joining_keeps_the_rows_on_screen_and_only_a_new_question_starts_from_the_top()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var people = Company();
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, people).Add(x => x.Scope, "online"));
+        await cut.InvokeAsync(() => cut.Instance.OnChunks([new(0, false), new(1, false), new(3, true), new(4, true)]));   // reading the middle
+        Assert.Equal([3, 4], DrawnChunks(cut));
+
+        cut.Render(p => p.Add(x => x.People, people.Where((_, i) => i != 2).ToList()).Add(x => x.Scope, "online"));   // one went offline
+        Assert.Equal([3, 4], DrawnChunks(cut));
+        cut.Render(p => p.Add(x => x.People, people).Add(x => x.Scope, "online"));                                   // and came back
+        Assert.Equal([3, 4], DrawnChunks(cut));
+
+        cut.Render(p => p.Add(x => x.People, people).Add(x => x.Scope, "busy"));
+        Assert.Equal([0, 1], DrawnChunks(cut));
+    }
+
+    /// The first 120 are replaced by everyone, and a data change downloads the list again: the reader stays put.
+    [Fact]
+    public async Task A_longer_or_freshly_downloaded_list_keeps_the_rows_on_screen()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var everyone = Company();
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, everyone.Take(60).ToList()));
+        await cut.InvokeAsync(() => cut.Instance.OnChunks([new(0, false), new(1, true), new(2, true)]));
+        Assert.Equal([1, 2], DrawnChunks(cut));
+
+        cut.Render(p => p.Add(x => x.People, everyone));
+        Assert.Equal([1, 2], DrawnChunks(cut));
+
+        // Same people, a new list object, one status different: only that row's data moves.
+        var again = everyone.ToList();
+        again[30] = again[30] with { Status = "busy" };
+        cut.Render(p => p.Add(x => x.People, again));
+        Assert.Equal([1, 2], DrawnChunks(cut));
+        Assert.Single(cut.FindAll(".m-directory-presence.busy"));
+    }
+
     [Fact]
     public void A_presence_change_in_the_same_list_shows_without_a_new_list()
     {

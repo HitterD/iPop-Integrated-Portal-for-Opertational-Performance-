@@ -317,9 +317,10 @@ public partial class Directory
         var phoneIndex = phonePeople.FindIndex(p => p.UserId == userId);
         if (phoneIndex >= 0)
         {
-            var now = phonePeople[phoneIndex] = phonePeople[phoneIndex] with { Status = status };
-            // A status filter may add or drop the person; otherwise only the row on screen changes.
-            if (presenceFilter.Length > 0) view = null; else view?.Replace(now);
+            var before = phonePeople[phoneIndex];
+            var now = phonePeople[phoneIndex] = before with { Status = status };
+            // A status filter adds or drops the person; otherwise only the row on screen changes.
+            if (presenceFilter.Length > 0 && (before.Status == presenceFilter) != (status == presenceFilter)) view = null; else view?.Replace(now);
             if (selected?.UserId == userId) selected = now;
             StateHasChanged();
         }

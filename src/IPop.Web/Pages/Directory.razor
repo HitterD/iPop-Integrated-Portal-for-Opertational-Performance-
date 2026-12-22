@@ -65,7 +65,7 @@
                 {
                     <div class="dxm-head">
                         <b>@(phoneFix ? "Data to fix" : searching ? "Results" : phoneNode?.Name ?? (presenceFilter.Length > 0 ? PresenceFilterLabel(presenceFilter) : favOnly ? "Favorites" : "All people"))</b>
-                        <span>@rows.Total.ToString("N0")</span>
+                        @if (!(phoneFix && phoneFixLoading && rows.Total == 0)) { <span>@rows.Total.ToString("N0")</span> }
                         @if (phoneNode is not null && !phoneFix)
                         {
                             <button type="button" class="dxm-ctx" aria-label="Clear department" @onclick="() => PickUnit(null)">@(searching ? phoneNode.Name : navigation.Path(phoneNode).First().Name)<i data-lucide="x"></i></button>
@@ -84,7 +84,15 @@
                     {
                         <p class="m-directory-note" role="status">Not everyone is loaded (@phonePeople.Count.ToString("N0") of @phoneExpected.ToString("N0")), so search may miss people. <button type="button" class="m-directory-link" @onclick="LoadPhonePeople">Retry</button></p>
                     }
-                    @if (rows.Total == 0 && !phoneLoadingMore)
+                    @if (phoneFix && phoneFixError)
+                    {
+                        <p class="m-directory-note" role="alert">Could not load the list. <button type="button" class="m-directory-link" @onclick="PhoneDataFix">Retry</button></p>
+                    }
+                    @if (phoneFix && rows.Total == 0 && (phoneFixLoading || phoneFixError))
+                    {
+                        @if (phoneFixLoading) { <p class="m-directory-note dxm-wait" role="status">Loading the list…</p> }
+                    }
+                    else if (rows.Total == 0 && !phoneLoadingMore)
                     {
                         <div class="m-directory-empty" role="status">
                             <i data-lucide="users"></i>
@@ -98,7 +106,7 @@
                     }
                     else
                     {
-                        <PeoplePhone People="rows.People" Sections="rows.Sections" Query="@phoneShown" Fuzzy="rows.Fuzzy" DataFix="phoneFix" Selecting="Selecting" Selected="selectedPeople.Keys"
+                        <PeoplePhone People="rows.People" Sections="rows.Sections" Scope="@PhoneScope" Query="@phoneShown" Fuzzy="rows.Fuzzy" DataFix="phoneFix" Selecting="Selecting" Selected="selectedPeople.Keys"
                             OnSelect="TogglePersonSelection" OnOpen="PhoneOpen" OnChat="p => OpenChatWith(p.Key)" />
                         @if (phoneLoadingMore) { <p class="m-directory-note" role="status">Loading everyone else…@(searching ? " Results so far are shown." : "")</p> }
                     }

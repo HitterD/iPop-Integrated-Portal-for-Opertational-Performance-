@@ -64,6 +64,9 @@
     /// When given, these are listed under their titles, in the order they come (People is ignored).
     [Parameter] public IReadOnlyList<Section>? Sections { get; set; }
     [Parameter] public string? Query { get; set; }
+    /// What was asked for (search and filters). Only when it changes is the list a new one, drawn from the top; the same
+    /// question answered again (a status changed, more people arrived) keeps the rows on screen.
+    [Parameter] public string? Scope { get; set; }
     [Parameter] public bool Fuzzy { get; set; }
     [Parameter] public bool DataFix { get; set; }
     [Parameter] public bool Selecting { get; set; }
@@ -87,8 +90,8 @@
     private readonly HashSet<int> shown = [0, 1];
     private (string Key, string Name)[] ordered = [];
     private string letterOffsets = "";
-    private IReadOnlyList<Employee>? source;
-    private IReadOnlyList<Section>? sectionSource;
+    private (string? Title, int Count)[] sectionShape = [];
+    private string? scope;
     private bool querying;
     private int order;
     private bool showAll, firstDraw = true, disposed;
@@ -104,10 +107,11 @@
     {
         var searching = !string.IsNullOrEmpty(Query);
         var people = Sections is null ? People : Sections.SelectMany(s => s.People).ToList();
-        // A presence change swaps entries in the same list: the same order, only the rows' own data moved.
-        var unchanged = searching == querying && ReferenceEquals(sectionSource, Sections) && ReferenceEquals(source, People)
-            && ordered.Length == people.Count && SameOrder(people);
-        source = People; sectionSource = Sections; querying = searching;
+        var shape = Sections?.Select(s => ((string?)s.Title, s.People.Count)).ToArray() ?? [];
+        var asked = Scope != scope;
+        // The same people in the same order, whether or not it is the same list object: only the rows' own data moved.
+        var unchanged = !asked && searching == querying && shape.SequenceEqual(sectionShape) && ordered.Length == people.Count && SameOrder(people);
+        scope = Scope; sectionShape = shape; querying = searching;
         if (unchanged) { Refresh(people); return; }
         ordered = people.Select(p => (p.Key, p.Name)).ToArray();
         items.Clear();
@@ -135,7 +139,8 @@
             }
         }
         letterOffsets = letters.ToString();
-        shown.Clear(); shown.Add(0); shown.Add(1); // new results show at once, wherever the reader was before
+        // New results show at once, wherever the reader was before. Otherwise someone joined or left: what is drawn stays.
+        if (asked) { shown.Clear(); shown.Add(0); shown.Add(1); }
         order++; // the watcher re-reads which chunks are near the screen
     }
 

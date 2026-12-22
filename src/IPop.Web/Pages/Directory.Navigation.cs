@@ -22,6 +22,7 @@ public partial class Directory
         requestGeneration++; favoriteGeneration++; phoneGeneration++;
         phonePeople = []; fixPeople = []; phoneFacts.Clear(); view = null; phoneLoaded = phoneLoading = false;
         phoneQuery = phoneShown = ""; phoneNode = null; phoneFix = orgOpen = moreOpen = false;
+        phoneFixGeneration++; phoneFixLoading = phoneFixError = false;
         people = []; favoritePeople = []; selected = null; selectedPeople.Clear(); phoneExpected = 0;
         navigation.Expanded.Clear(); navigation.SelectedKey = null; navigation.ShowEmpty = false; navigation.Search = "";
         selection = null; favOnly = false; searchQ = null; presenceFilter = ""; selectedSort = "name-asc";
