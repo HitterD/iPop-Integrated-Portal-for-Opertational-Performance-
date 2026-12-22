@@ -104,7 +104,8 @@ public partial class Directory
             var bytes = await res.Content.ReadAsByteArrayAsync();
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
             await JS.InvokeVoidAsync("ipop.download", Convert.ToBase64String(bytes), $"directory-{stamp}.csv");
-            notice = $"Downloaded CSV for the current scope ({total:N0} matching people).";
+            // Counted from the file: searching inside a unit, the export holds that unit only, not everyone listed.
+            notice = $"Downloaded CSV for the current scope ({CsvRows(bytes):N0} matching people).";
             noticeIsError = false;
         }
         catch (Exception ex)
@@ -117,6 +118,19 @@ public partial class Directory
             exporting = false;
             StateHasChanged();
         }
+    }
+
+    /// Records after the header line; a line break inside a quoted field does not end a record.
+    internal static int CsvRows(byte[] csv)
+    {
+        var lines = 0;
+        var quoted = false;
+        foreach (var b in csv)
+        {
+            if (b == '"') quoted = !quoted;
+            else if (b == '\n' && !quoted) lines++;
+        }
+        return Math.Max(0, lines - 1);
     }
 
     protected override async Task OnInitializedAsync()
@@ -247,8 +261,12 @@ public partial class Directory
         if (room is not null) Nav.NavigateTo("/calls");
     }
 
+    /// The failed load was a next page (Retry asks for it again); otherwise Retry reads the list from the start.
+    private bool appendFailed;
+
     /// quiet: keep the rows on screen while the new ones load (typing a search, a presence change).
-    private async Task Reload(int requestedPage, bool replace, bool quiet = false, int pageSize = PageSize)
+    /// keepPlace: the same list read again, so the reader is not moved.
+    private async Task Reload(int requestedPage, bool replace, bool quiet = false, int pageSize = PageSize, bool keepPlace = false)
     {
         var generation = ++requestGeneration;
         var account = Auth.Me?.Nik;
@@ -258,7 +276,7 @@ public partial class Directory
         var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={requestedPage}&pageSize={pageSize}&{query}");
         if (disposed || generation != requestGeneration || account != Auth.Me?.Nik || query != QueryParameters) return;
         loading = false; searching = false;
-        if (result is null) { loadError = "Could not load the directory."; if (replace && !quiet) people = []; StateHasChanged(); return; }
+        if (result is null) { loadError = "Could not load the directory."; appendFailed = !replace; if (replace && !quiet) people = []; StateHasChanged(); return; }
         total = result.Total;
         // A refresh asks for everything already loaded in one go; paging goes on from there.
         page = (int)Math.Ceiling(Math.Max(1, (requestedPage - 1) * pageSize + result.Items.Length) / (double)PageSize);
@@ -268,11 +286,20 @@ public partial class Directory
         selected = selected is null ? null : people.FirstOrDefault(p => p.Key == selected.Key) ?? selected;
         loadError = null;
         StateHasChanged();
-        if (replace && pageSize == PageSize) await ScrollListToTop();
+        if (replace && !keepPlace) await ScrollListToTop();
     }
 
     /// Read the loaded rows again without moving the reader.
-    private Task Refresh() => Reload(1, replace: true, quiet: true, pageSize: Math.Clamp((people.Count + PageSize - 1) / PageSize * PageSize, PageSize, 5000));
+    private Task Refresh() => Reload(1, replace: true, quiet: true, pageSize: RefreshSize(people.Count), keepPlace: true);
+
+    /// Whole pages, so paging can go on from there: the server answers 5,000 rows at most, 4,920 of them in full pages.
+    internal static int RefreshSize(int loaded) => Math.Clamp((loaded + PageSize - 1) / PageSize * PageSize, PageSize, 5000 / PageSize * PageSize);
+
+    private Task Retry()
+    {
+        loadError = null;
+        return appendFailed ? LoadNext() : Reload(1, replace: true);
+    }
 
     private void OnDirectoryChanged() => _ = InvokeAsync(async () =>
     {

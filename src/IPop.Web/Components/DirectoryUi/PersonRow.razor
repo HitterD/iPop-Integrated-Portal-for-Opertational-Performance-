@@ -1,7 +1,7 @@
 @using IPop.Application
 @* One person in the desktop table. *@
 @{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); var site = Dx.Site(Person); }
-<tr class="dx-row @(Open ? "sel" : "") @(Checked ? "ticked" : "")" tabindex="0" data-dx-row aria-label="@name" @onclick="OnOpen" @onkeydown="Key">
+<tr class="dx-row @(Open ? "sel" : "") @(Checked ? "ticked" : "")" tabindex="0" data-dx-row aria-label="@(Person.Status == "off" ? $"{name}, offline" : name)" @onclick="OnOpen" @onkeydown="Key">
     <td class="td-check" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
         <button type="button" class="v6-cb @(Checked ? "on" : "")" role="checkbox" aria-checked="@(Checked ? "true" : "false")" aria-label="Select @name" @onclick="OnCheck"><i data-lucide="check"></i></button>
     </td>
@@ -27,7 +27,7 @@
         </div>
     </td>
     <td class="td-dept">@if (unit.Length > 0) { <span class="div-chip" title="@unit">@Dx.Mark(unit, Query)</span> } else { <span class="dim">No department</span> }</td>
-    <td class="td-status">@if (Dx.HasStatusLabel(Person)) { <span class="st-pill @Person.Status"><span class="d"></span>@Person.StatusLabel</span> }</td>
+    <td class="td-status">@if (Dx.HasStatusLabel(Person)) { <span class="st-pill @Person.Status"><span class="d"></span>@Person.StatusLabel</span> } else { <span class="sr-only">Offline</span> }</td>
     <td class="td-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
         <div class="row-acts dx-acts">
             @if (Reason is not null)

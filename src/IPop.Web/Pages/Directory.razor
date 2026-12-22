@@ -245,10 +245,9 @@ else
 
         <div class="card dir-people dx-people">
             <div class="dir-scroll dx-scroll" @ref="scroller">
-                @if (ShowQuick)
-                {
+                <div hidden="@(!ShowQuick)">
                     <QuickPeople Favorites="FavoritePeople" OnOpen="OpenPerson" OnChat="p => OpenChatWith(p.Key)" />
-                }
+                </div>
                 <div class="card-head dx-head">
                     <span class="card-title">@ListTitle</span>
                     @if (!loading) { <span class="v6-count-pill">@total.ToString("N0")</span> }
@@ -266,6 +265,7 @@ else
                         <b>@EmptyTitle</b>
                         <p>@EmptyText</p>
                         <div>
+                            @if (loadError is not null) { <button type="button" class="ghost-btn" @onclick="Retry">Retry</button> }
                             @if (shownQ is not null) { <button type="button" class="ghost-btn" @onclick="ClearSearch">Clear search</button> }
                             @if (HasFilters) { <button type="button" class="ghost-btn" @onclick="ClearFilters">Clear filters</button> }
                         </div>
@@ -333,9 +333,9 @@ else
                         </tbody>
                     </table>
                 }
-                @if (!loading && page < TotalPages && loadError is not null)
+                @if (!loading && loadError is not null && people.Count > 0)
                 {
-                    <div class="dx-retry" role="alert">Could not load more people. <button type="button" class="ghost-btn" @onclick="() => { loadError = null; return LoadNext(); }">Retry</button></div>
+                    <div class="dx-retry" role="alert">@(appendFailed ? "Could not load more people." : "Could not load the directory. The list below may be out of date.") <button type="button" class="ghost-btn" @onclick="Retry">Retry</button></div>
                 }
                 else if (!loading && page < TotalPages)
                 {

@@ -1,6 +1,6 @@
 @* One person in the desktop grid: the same rules as a table row. *@
 @{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); }
-<div class="dir-card dx-card @(Favorite ? "fav" : "") @(Checked ? "checked" : "")" tabindex="0" data-dx-row aria-label="@name" @onclick="OnOpen" @onkeydown="Key">
+<div class="dir-card dx-card @(Favorite ? "fav" : "") @(Checked ? "checked" : "")" tabindex="0" data-dx-row aria-label="@(Person.Status == "off" ? $"{name}, offline" : name)" @onclick="OnOpen" @onkeydown="Key">
     <div class="dc-top" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
         <button type="button" class="v6-cb @(Checked ? "on" : "")" role="checkbox" aria-checked="@(Checked ? "true" : "false")" aria-label="Select @name" @onclick="OnCheck"><i data-lucide="check"></i></button>
         <button type="button" class="dc-star dx-star @(Favorite ? "on" : "")" data-fav-nik="@Person.Key" aria-pressed="@(Favorite ? "true" : "false")" aria-label="@(Favorite ? "Remove from" : "Add to") favorites: @name" title="Favorite" @onclick="OnFavorite"><i data-lucide="star"></i></button>
@@ -8,6 +8,7 @@
     <div class="av-wrap">
         <span data-fav-av="@Person.Key"><PersonAvatar UserId="@Person.UserId" Name="@name" Size="56" Color="@Person.Color" Decorative="true" /></span>
         <span class="presence @Person.Status"></span>
+        @if (!Dx.HasStatusLabel(Person)) { <span class="sr-only">Offline</span> }
     </div>
     <span class="dc-name" title="@name">@Dx.Mark(name, Query, Fuzzy)</span>
     <span class="dc-pos" title="@unit">@Dx.Mark(unit, Query)</span>
