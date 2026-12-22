@@ -214,7 +214,7 @@
   "js/news-editor.js": ["20261004-micro","48f858d92ff10b84"],
   "js/news-video.js": ["20261002-sounds","7538251802282e6f"],
   "js/notes-kb.js": ["20261120-a1","4003768342d99a10"],
-  "js/notes/notes-editor.js": ["20261222-a1","32ec703a0b008076"],
+  "js/notes/notes-editor.js": ["20261222-a2","10e5259e5039b7c1"],
   "js/notif-chat-popup.js": ["20261217-chatpopup","4b83fddbe3d2dd3b"],
   "js/notif-fly.js": ["20261002-sounds","521bff03545a14fc"],
   "js/onlyoffice-refresh.js": ["20261215-g2","fe5048e66f1bbebe"],
