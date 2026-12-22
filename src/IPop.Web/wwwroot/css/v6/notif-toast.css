@@ -393,6 +393,29 @@
   }
   body.m-hide-tabbar .ncp-corner-stack { bottom: calc(var(--m-safe-b, 0px) + 10px); }
   .ncp-acts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* Toasts (Undo) use the same bottom edge. While both show, they share one column where the toast
+     normally sits (mobile/motion.css): popup above, so neither covers the other. Banners stay on top.
+     Not in a full-screen call, which already puts toasts at the top (v6/call-audio.css). */
+  body:not(:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden))) .float-stack:has(> .ncp-corner-stack):has(.toast) {
+    top: auto; bottom: calc(var(--m-tabbar-h, 56px) + var(--m-safe-b, 0px) + 12px);
+    left: 10px; right: 10px; width: auto; max-width: none;
+  }
+  body.m-hide-tabbar:not(:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden))) .float-stack:has(> .ncp-corner-stack):has(.toast) {
+    bottom: calc(var(--m-safe-b, 0px) + 76px);
+  }
+  body:not(:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden))) .float-stack:has(.toast) > :is(.ncp-corner-stack, .ncp-corner-stack ~ .toast-host) {
+    position: static;
+  }
+  body:not(:has(.callx-window.m-call-full, .mr-meet:not(.mr-hidden))) .float-stack:has(> .ncp-corner-stack):has(.toast) > .apple-banner-host {
+    position: fixed; top: calc(var(--m-topbar-h, 44px) + var(--m-safe-t, 0px) + 6px); left: 8px; right: 8px; width: auto;
+  }
+}
+/* Short screens (landscape, keyboard open): the popup scrolls instead of leaving the top of the screen. */
+@media (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .float-stack:has(> .ncp-corner-stack):has(.toast) { max-height: calc(100dvh - var(--m-tabbar-h, 56px) - var(--m-safe-b, 0px) - var(--m-safe-t, 0px) - 20px); }
+  .float-stack:has(.toast) > .ncp-corner-stack { min-height: 0; overflow-y: auto; }
+  .float-stack:has(> .ncp-corner-stack) > .toast-host { flex-shrink: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ncp-card { animation: none; }
