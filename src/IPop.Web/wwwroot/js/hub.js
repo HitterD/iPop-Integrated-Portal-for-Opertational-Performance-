@@ -33,6 +33,10 @@ window.ipopHub = (() => {
     st.dotnet.invokeMethodAsync('OnAttention', now).catch(() => {});
   }
 
+  // Capture phase: the mention popup is looked up before anything gets a chance to close it. Blazor's own key
+  // listener may run before ours (it does on a second visit to the page).
+  function onKeyFirst(e) { if (st && e.key === 'Escape') st.mentionOpen = !!document.querySelector('.hb-mbox'); }
+
   function onKey(e) {
     if (!st || e.defaultPrevented) return;
     // @mention popup: arrows move the highlight, Enter/Tab picks it, Esc closes it (the textarea keeps focus).
@@ -50,7 +54,8 @@ window.ipopHub = (() => {
         return;
       }
     }
-    if (box && e.key === 'Escape') return;   // only the popup closes (the composer does it)
+    // Only the popup closes (the composer does it).
+    if (e.key === 'Escape' && st.mentionOpen && e.target && e.target.matches && e.target.matches('textarea[data-hb-mention]')) return;
     // An edit box closes itself on Esc; passing it on would also step back a view.
     if (e.key === 'Escape' && e.target && e.target.matches && e.target.matches('.hb-edit-post textarea, .hb-pt.editing textarea')) return;
     const viewer = document.querySelector('.hb-viewer');
@@ -107,6 +112,7 @@ window.ipopHub = (() => {
       window.addEventListener('focus', attention);
       window.addEventListener('blur', st.later);
       document.addEventListener('visibilitychange', attention);
+      document.addEventListener('keydown', onKeyFirst, true);
       document.addEventListener('keydown', onKey);
       hydrate();
       watchResolution();
@@ -121,6 +127,7 @@ window.ipopHub = (() => {
       window.removeEventListener('focus', attention);
       window.removeEventListener('blur', st.later);
       document.removeEventListener('visibilitychange', attention);
+      document.removeEventListener('keydown', onKeyFirst, true);
       document.removeEventListener('keydown', onKey);
       st = null;
     },
