@@ -54,6 +54,13 @@ public class ChatSearchSnippetTests
     }
 
     [Fact]
+    public async Task A_meeting_link_is_shown_without_its_passcode()
+    {
+        var hit = await OneHit("Weekly sync https://ipop.santos.co.id/calls/j/482193706#p=483920 see you", "weekly");
+        Assert.Equal("Weekly sync https://ipop.santos.co.id/calls/j/482193706 see you", hit.Snippet);
+    }
+
+    [Fact]
     public async Task A_note_card_is_found_by_its_text_and_shown_as_Note_and_its_title()
     {
         var card = "[note]" + System.Text.Json.JsonSerializer.Serialize(new { id = Guid.NewGuid(), title = "Q4 plan for @[Bea](u:{BEA})", emoji = "📝", accent = "blue", level = "edit", excerpt = "budget secrets VOTER-NIK-7741" },

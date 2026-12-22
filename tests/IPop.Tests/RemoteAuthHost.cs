@@ -93,7 +93,7 @@ public sealed class RemoteAuthHost : IAsyncDisposable
         await app.DisposeAsync();
     }
 
-    private sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)
+    internal sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)
         : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()

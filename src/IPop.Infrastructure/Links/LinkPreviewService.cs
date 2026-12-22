@@ -24,7 +24,7 @@ public sealed class LinkPreviewService(
     public async Task<LinkPreviewDto?> GetAsync(string? rawUrl, Guid viewerId, CancellationToken ct)
     {
         var uri = Normalize(rawUrl);
-        if (uri is null) return null;
+        if (uri is null || LinkPrivacy.IsMeetingLink(uri)) return null; // a meeting link is never fetched, cached or described
 
         if (IsInternal(uri))
         {

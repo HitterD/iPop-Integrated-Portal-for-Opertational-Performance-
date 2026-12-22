@@ -6,22 +6,15 @@ using IPop.Application.Realtime;
 
 namespace IPop.Web.Services;
 
-/// The floating banners: chat cards (one per room) and the banner timers.
+/// The floating banners and their timers; chat messages go to the popup stack (NotificationState.ChatPopup).
 public partial class NotificationState
 {
     // ── Incoming chat banners ──
-    // Chat messages are banner-only (never the bell/inbox) and fold into one card per room:
-    // a second message updates that card to "N new messages" instead of stacking another.
+    // Chat messages are popup-only (never the bell/inbox), one card per room.
     // Mentions and emergencies are skipped here because the server already sends them as
     // chat.mention / chat.emergency notifications (and those break through room mute).
     public const string ChatMessageType = "chat.message";
-    private readonly Dictionary<Guid, (Guid BannerId, int Count)> _chatBanners = [];
     private DateTime _lastChatSound = DateTime.MinValue;
-
-    internal static bool ShouldBannerChat(IncomingChatMessage m, string currentPath)
-        => !m.RoomMuted && !m.MentionsMe
-           && m.Message.Type is not ("system" or "emergency")
-           && !(m.IsActiveRoom && IsChatRoomPath(currentPath, m.Message.RoomId));
 
     /// The open conversation is only on screen while the route is /chat or /chat/{thatRoom}.
     internal static bool IsChatRoomPath(string path, Guid roomId)
@@ -31,67 +24,10 @@ public partial class NotificationState
     }
 
     public void ShowChatMessage(IncomingChatMessage m, string currentPath)
-    {
-        if (PracticeHold is not null) return;
-        _notifier.RefreshIfStale();
-        if (!ShouldBannerChat(m, currentPath))
-        {
-            // A message landing in the conversation on screen gets only a soft tick.
-            if (IsTickChat(m, currentPath) && !ShouldSuppress(ChatMessageType, $"/chat/{m.Message.RoomId:D}") && !_auth.IsBusy) PlaySound("ipopSound.play", "tick");
-            return;
-        }
-        if (ShouldSuppress(ChatMessageType, $"/chat/{m.Message.RoomId:D}") || _auth.IsBusy) return;
-
-        var roomId = m.Message.RoomId;
-        var count = 1;
-        if (_chatBanners.TryGetValue(roomId, out var existing) && _activeBanners.Any(b => b.Id == existing.BannerId))
-        {
-            count = existing.Count + 1;
-            DismissBanner(existing.BannerId);
-        }
-
-        var item = BuildChatItem(m, count);
-        _chatBanners[roomId] = (item.Id, count);
-        AddBanner(item);
-
-        // One chime per burst, not per message.
-        if (DateTime.UtcNow - _lastChatSound > TimeSpan.FromSeconds(3))
-        {
-            _lastChatSound = DateTime.UtcNow;
-            PlaySound("ipopSound.playFor", m.Room is { Type: "group" } ? "group" : "dm", false);
-        }
-    }
-
-    /// The message is for the open conversation the user is looking at (not muted, not a mention or
-    /// emergency — those come as their own notification with the mention sound).
-    internal static bool IsTickChat(IncomingChatMessage m, string currentPath)
-        => !m.RoomMuted && !m.MentionsMe
-           && m.Message.Type is not ("system" or "emergency")
-           && m.IsActiveRoom && IsChatRoomPath(currentPath, m.Message.RoomId);
-
-    internal static ShellNotificationItem BuildChatItem(IncomingChatMessage m, int count)
-    {
-        var msg = m.Message;
-        var isGroup = m.Room is { Type: "group" };
-        var name = isGroup
-            ? (string.IsNullOrWhiteSpace(m.Room!.Name) ? "Group" : m.Room.Name!)
-            : (m.Room?.RecipientName ?? msg.SenderName);
-        var preview = IPop.Application.Chat.Mentions.MentionPlainText.Project(msg.Content ?? "", 120);
-        if (string.IsNullOrWhiteSpace(preview))
-            preview = msg.Attachments.Count > 0 ? "Sent an attachment" : "New message";
-        var body = isGroup || m.Room is null ? $"{msg.SenderName}: {preview}" : preview;
-        var title = count > 1 ? $"{name} · {count} new messages" : name;
-        return new ShellNotificationItem(Guid.NewGuid(), ChatMessageType, title, body, "chat",
-            DateTime.Now, true, "normal", $"/chat/{msg.RoomId:D}");
-    }
+        => HandleIncomingChatMessage(m, currentPath);
 
     /// Opening a room means its messages are being read — drop that room's card.
-    public void ClearChatBanner(Guid roomId)
-    {
-        if (_chatBanners.Remove(roomId, out var entry)) DismissBanner(entry.BannerId);
-    }
-
-    public static bool IsLocalOnly(ShellNotificationItem item) => item.Type == ChatMessageType;
+    public void ClearChatBanner(Guid roomId) => DismissChatPopup(roomId);
 
     private void AddBanner(ShellNotificationItem item)
     {
@@ -167,8 +103,6 @@ public partial class NotificationState
             }
             catch { }
             _activeBanners.Remove(banner);
-            foreach (var room in _chatBanners.Where(kv => kv.Value.BannerId == id).Select(kv => kv.Key).ToList())
-                _chatBanners.Remove(room);
             BannersChanged?.Invoke();
         }
     }

@@ -9,11 +9,16 @@ namespace IPop.Api.Notifications;
 /// (read/unread/delete elsewhere) reaches the iPop Notifier, which only uses this hub.
 public class NotificationHub : Microsoft.AspNetCore.SignalR.Hub
 {
+    /// A user's connections split by where the text is shown: iPop in a browser, or outside it (the Notifier).
+    public static string ReaderGroup(string userId, bool inApp) => (inApp ? "notif-in:" : "notif-out:") + userId;
+
     public override async Task OnConnectedAsync()
     {
         var nik = Context.User?.FindFirst("nik")?.Value;
         if (!string.IsNullOrEmpty(nik))
             await Groups.AddToGroupAsync(Context.ConnectionId, RealtimeEvents.UserGroup(nik));
+        if (Context.UserIdentifier is { Length: > 0 } userId)
+            await Groups.AddToGroupAsync(Context.ConnectionId, ReaderGroup(userId, InAppClient.Is(Context.GetHttpContext())));
         await base.OnConnectedAsync();
     }
 }

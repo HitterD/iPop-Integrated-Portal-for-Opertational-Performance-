@@ -518,7 +518,7 @@ public static partial class NotificationGatewayEndpoints
             if (userId is null) return Results.Unauthorized();
 
             var result = await ListInboxCore(db, userId.Value, type, status, page ?? 1, pageSize ?? 20, ct, category, q, summary ?? true, beforeAt, beforeId);
-            return Results.Ok(result);
+            return Results.Ok(IPop.Api.Notifications.InAppClient.Is(http) ? result : WithoutPasscodes(result));
         }).RequireAuthorization();
 
         MapInboxExisting(v1);

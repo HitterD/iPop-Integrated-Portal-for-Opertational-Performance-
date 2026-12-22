@@ -46,16 +46,20 @@ public partial class NotificationState
             catch { /* localStorage tidak tersedia — pakai default server */ }
         }
 
-        // Notifikasi dinonaktifkan → bersihkan banner yang sedang tampil agar tidak
+        // Notifikasi dinonaktifkan → bersihkan banner & chat popup yang sedang tampil agar tidak
         // tersisa di layar sampai timer-nya habis.
-        if (!_prefs.EnableNotifications && _activeBanners.Count > 0)
+        if (!_prefs.EnableNotifications)
         {
-            foreach (var b in _activeBanners.ToList())
+            if (_activeBanners.Count > 0)
             {
-                try { b.Cts.Cancel(); b.Cts.Dispose(); } catch { }
+                foreach (var b in _activeBanners.ToList())
+                {
+                    try { b.Cts.Cancel(); b.Cts.Dispose(); } catch { }
+                }
+                _activeBanners.Clear();
+                BannersChanged?.Invoke();
             }
-            _activeBanners.Clear();
-            BannersChanged?.Invoke();
+            DismissAllChatPopups();
         }
 
         PreferencesChanged?.Invoke();

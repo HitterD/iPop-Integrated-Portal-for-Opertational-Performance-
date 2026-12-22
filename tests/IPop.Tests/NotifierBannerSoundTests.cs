@@ -43,6 +43,9 @@ public class NotifierBannerSoundTests
         return (ctx, new NotificationState(auth, http, new ToastService(), ctx.JSInterop.JSRuntime, time), api, time);
     }
 
+    private static NotificationDeliveryState Mail() => new(Guid.NewGuid(), Guid.NewGuid(), "delivered", "signalr", 1, DateTime.UtcNow,
+        null, null, "New mail from Budi", "Tolong cek lampiran", "mail.new", "normal", $"/mail?mailId={Guid.NewGuid()}", Guid.NewGuid());
+
     private static NotificationDeliveryState Mention() => new(Guid.NewGuid(), Guid.NewGuid(), "delivered", "signalr", 1, DateTime.UtcNow,
         null, null, "Mention in Tim IT", "Budi: tolong cek", "chat.mention", "high", $"/chat/{Guid.NewGuid()}", Guid.NewGuid());
 
@@ -64,10 +67,12 @@ public class NotifierBannerSoundTests
         using var _ = ctx;
         await s.RefreshNotifierPresenceAsync();
 
+        s.OnNotificationReceived(Mail());
         s.OnNotificationReceived(Mention());
         s.ShowChatMessage(Chat(), "/home");
 
-        Assert.Equal(2, s.ActiveBanners.Count);
+        Assert.Single(s.ActiveBanners);
+        Assert.Empty(s.ChatPopups); // BIGIS #162: web chat popup suppressed when Notifier is active on same PC
         Assert.False(Sounded(ctx));
     }
 
@@ -78,9 +83,11 @@ public class NotifierBannerSoundTests
         using var _ = ctx;
         await s.RefreshNotifierPresenceAsync();
 
+        s.OnNotificationReceived(Mail());
         s.OnNotificationReceived(Mention());
 
         Assert.Single(s.ActiveBanners);
+        Assert.Single(s.ChatPopups);
         Assert.True(Sounded(ctx));
     }
 
@@ -90,11 +97,11 @@ public class NotifierBannerSoundTests
         var (ctx, s, api, time) = Make(thisPcOnline: true);
         using var _ = ctx;
 
-        s.OnNotificationReceived(Mention()); // never asked yet: asks in the background
+        s.OnNotificationReceived(Mail()); // never asked yet: asks in the background
         await api.FirstCall.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await s.PendingSound;
-        s.OnNotificationReceived(Mention());
-        s.OnNotificationReceived(Mention());
+        s.OnNotificationReceived(Mail());
+        s.OnNotificationReceived(Mail());
         Assert.Equal(1, api.MeCalls);
 
         time.Advance(NotifierHereProbe.MaxAge + TimeSpan.FromSeconds(1));
@@ -107,8 +114,8 @@ public class NotifierBannerSoundTests
     {
         var (ctx, s, api, _) = Make(thisPcOnline: true, gated: true);
         using var _ = ctx;
-        s.OnNotificationReceived(Mention()); // probe asked, answer not here yet
-        Assert.Single(s.ActiveBanners);       // the banner is not delayed
+        s.OnNotificationReceived(Mail());     // probe asked, answer not here yet
+        Assert.Single(s.ActiveBanners);       // the non-chat banner is not delayed
         Assert.False(Sounded(ctx));           // the sound is on hold
         api.Release();                        // the answer: "the Notifier is here"
         await s.PendingSound;
@@ -120,7 +127,7 @@ public class NotifierBannerSoundTests
     {
         var (ctx, s, api, _) = Make(thisPcOnline: false, gated: true);
         using var _ = ctx;
-        s.OnNotificationReceived(Mention());
+        s.OnNotificationReceived(Mail());
         Assert.False(Sounded(ctx));
         api.Release();
         await s.PendingSound;
@@ -132,7 +139,7 @@ public class NotifierBannerSoundTests
     {
         var (ctx, s, _, time) = Make(thisPcOnline: true, gated: true); // the answer never comes
         using var _ = ctx;
-        s.OnNotificationReceived(Mention());
+        s.OnNotificationReceived(Mail());
         Assert.False(Sounded(ctx));
         time.Advance(TimeSpan.FromSeconds(1));
         await s.PendingSound;

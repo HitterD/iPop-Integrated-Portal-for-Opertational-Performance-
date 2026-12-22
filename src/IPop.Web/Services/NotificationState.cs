@@ -51,8 +51,10 @@ public partial class NotificationState : IDisposable
     private readonly HttpClient _http;
 
     private readonly IJSRuntime? _js;
+    private readonly TimeProvider _time;
     private HubConnection? _hub;
     private IDisposable? _changedSub;
+    private IDisposable? _chatRoomsChangedSub;
     private readonly NotifierHereProbe _notifier;
     private readonly SoundPrefsSync _sounds;
     private CancellationTokenSource? _resyncCts;
@@ -82,6 +84,7 @@ public partial class NotificationState : IDisposable
         _http = http;
 
         _js = js;
+        _time = time ?? TimeProvider.System;
         _notifier = new NotifierHereProbe(auth, time);
         _sounds = new SoundPrefsSync(auth, js);
         _auth.SignedOut += () => _ = SignOutResetAsync();
@@ -96,11 +99,11 @@ public partial class NotificationState : IDisposable
             try { b.Cts.Cancel(); b.Cts.Dispose(); } catch { }
         }
         _activeBanners.Clear();
-        _chatBanners.Clear();
         _recentNotifications.Clear();
         UnreadCount = 0;
         _prefs = NotificationPrefs.Empty;
         _notifier.Reset();
+        ResetChatPopupsOnSignOut();
         BannersChanged?.Invoke();
         UnreadChanged?.Invoke();
         NotificationsChanged?.Invoke();
@@ -122,8 +125,9 @@ public partial class NotificationState : IDisposable
         _hub.On<NotificationDeliveryState>("notificationReceived", OnNotificationReceived);
         // The sound picks were changed on another browser / PC: take them over.
         _hub.On("soundsChanged", () => _ = _sounds.PullAsync());
-        // Read/cleared in another tab of this user (app hub) → re-fetch the bell.
-        _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, ScheduleResync);
+        // Read/cleared in another tab of this user (app hub) → re-fetch the bell and reconcile popups.
+        _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, OnNotificationsChangedSignal);
+        _chatRoomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, OnChatRoomsChangedSignal);
 
         var hub = _hub;
         _hub.Reconnecting += _ => Task.CompletedTask;
@@ -239,6 +243,12 @@ public partial class NotificationState : IDisposable
         }
         NotificationsChanged?.Invoke();
 
+        if (IsChatEventType(delivery.EventType) && TryExtractChatRoomId(delivery.TargetUrl) is { } chatRoomId)
+        {
+            HandleIncomingChatDelivery(delivery, chatRoomId);
+            return;
+        }
+
         // Add to floating banners queue (max 3 concurrent) — kecuali preferensi membisukan.
         // Prioritas diteruskan agar AllowImportant bisa menembus jam senyap untuk "high".
         var suppress = ShouldSuppress(delivery.EventType ?? "system", delivery.TargetUrl, item.Priority);
@@ -353,6 +363,7 @@ public partial class NotificationState : IDisposable
         {
             DismissBanner(b.Id);
         }
+        DismissNotificationBackedChatPopups();
 
         try
         {
@@ -379,6 +390,7 @@ public partial class NotificationState : IDisposable
     {
         _resyncCts?.Cancel();
         _changedSub?.Dispose(); _changedSub = null;
+        _chatRoomsChangedSub?.Dispose(); _chatRoomsChangedSub = null;
         if (_hub is null) return;
         try { await _hub.DisposeAsync(); } catch { }
         _hub = null;
@@ -391,6 +403,7 @@ public partial class NotificationState : IDisposable
             try { b.Cts.Cancel(); b.Cts.Dispose(); } catch { }
         }
         _activeBanners.Clear();
+        DisposeChatPopups();
         _ = DisposeHubAsync();
     }
 

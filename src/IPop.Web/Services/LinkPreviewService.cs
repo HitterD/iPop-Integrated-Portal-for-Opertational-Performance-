@@ -6,6 +6,8 @@ namespace IPop.Web.Services;
 /// at most <see cref="MaxConcurrent"/> requests at once so opening a long history never fires a
 /// burst. 204 / any failure resolves to null (no card) and is cached too, so it isn't retried
 /// on every re-render. Never throws.
+/// The URL travels in a query string, which proxies log: the fragment is dropped first (request and cache key), and an
+/// iPop meeting link (/calls/j/…#p=passcode) is never sent at all. Callers keep the original URL for the card's href.
 public sealed class LinkPreviewService
 {
     public const int MaxConcurrent = 3;
@@ -32,6 +34,8 @@ public sealed class LinkPreviewService
     public bool TryGetCached(string url, out LinkPreviewDto? preview)
     {
         preview = null;
+        if (LinkPrivacy.IsMeetingLink(url)) return true; // known: no preview
+        url = LinkPrivacy.WithoutFragment(url);
         if (!_cache.TryGetValue(url, out var t) || !t.IsCompletedSuccessfully) return false;
         preview = t.Result;
         return true;
@@ -39,7 +43,8 @@ public sealed class LinkPreviewService
 
     public Task<LinkPreviewDto?> GetAsync(string url)
     {
-        if (string.IsNullOrWhiteSpace(url)) return Task.FromResult<LinkPreviewDto?>(null);
+        if (string.IsNullOrWhiteSpace(url) || LinkPrivacy.IsMeetingLink(url)) return Task.FromResult<LinkPreviewDto?>(null);
+        url = LinkPrivacy.WithoutFragment(url);
         if (_cache.TryGetValue(url, out var existing)) return existing;
         var task = LoadAsync(url);
         _cache[url] = task;
