@@ -37,12 +37,6 @@ public partial class Directory
         await Reload(1, replace: true);
     }
 
-    private void BulkMessage()
-    {
-        if (selectedPeople.Count == 1) OpenChatWith(selectedPeople.Values.First().Key);
-        else Nav.NavigateTo("/chat");
-    }
-
     private void BulkCreateGroup() => Nav.NavigateTo($"/chat?new=group&members={PLinks.Tokens(SelectedKeys.Where(k => !IsMe(k)))}");
 
     private void BulkEmail() => Nav.NavigateTo($"/mail?to={PLinks.Tokens(SelectedKeys)}&compose=1");

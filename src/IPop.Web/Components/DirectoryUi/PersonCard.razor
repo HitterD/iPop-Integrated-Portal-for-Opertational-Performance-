@@ -11,7 +11,7 @@
         @if (!Dx.HasStatusLabel(Person)) { <span class="sr-only">Offline</span> }
     </div>
     <span class="dc-name" title="@name">@Dx.Mark(name, Query, Fuzzy)</span>
-    <span class="dc-pos" title="@unit">@Dx.Mark(unit, Query)</span>
+    <span class="dc-pos" title="@unit">@Dx.Mark(unit, Query, Fuzzy)</span>
     <span class="dc-meta">@Dx.Mark(Dx.Site(Person), Query)@if (Person.HasExtension) { <text> · Ext. @Person.Extension</text> }</span>
     <div class="dc-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
         <PersonActions Person="Person" Card="true" OnChat="OnChat" OnCall="OnCall" OnMenu="OnMenu" />

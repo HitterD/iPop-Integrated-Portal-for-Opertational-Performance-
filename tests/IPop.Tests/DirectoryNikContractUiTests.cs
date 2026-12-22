@@ -133,13 +133,14 @@ public class DirectoryNikContractUiTests : IDisposable
         var razor = File.ReadAllText(Web("Pages", "Directory.razor"));
         Assert.DoesNotContain(".Nik", razor);
         Assert.Contains("OpenChatWith(p.Key)", razor);
-        Assert.Contains("StartCallWith(p.Key)", razor);
+        Assert.Contains("CallPerson(p, ", razor);   // rows call through the offline question
         Assert.Contains("OpenMailWith(person.Key)", razor);
         Assert.Contains("MeetingUrl(person)", razor);
         // The row menu and the offline-call question act by the same key.
         var desktop = File.ReadAllText(Web("Pages", "Directory.Desktop.cs"));
         Assert.DoesNotContain(".Nik", desktop);
         Assert.Contains("OpenMailWith(person.Key)", desktop);
+        Assert.Contains("StartCallWith(person.Key)", desktop);
         Assert.Contains("MeetingUrl(person)", desktop);
         Assert.Contains("userIds: ids", desktop);
 
@@ -147,7 +148,6 @@ public class DirectoryNikContractUiTests : IDisposable
         Assert.DoesNotContain("SelectedNiks", selection);
         Assert.Contains("members={PLinks.Tokens(SelectedKeys.Where(k => !IsMe(k)))}", selection);
         Assert.Contains("/mail?to={PLinks.Tokens(SelectedKeys)}", selection);
-        Assert.Contains("OpenChatWith(selectedPeople.Values.First().Key)", selection);
         Assert.Contains("CalLinks.NewMeeting(userIds: [id]", selection);
 
         var profile = File.ReadAllText(Web("Pages", "EmployeeProfile.razor"));

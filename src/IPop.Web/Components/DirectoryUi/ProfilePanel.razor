@@ -7,6 +7,7 @@
 @{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); var site = Dx.Site(Person); }
 <aside class="card dx-panel" role="complementary" aria-label="Profile of @name">
     <div class="dx-ph">
+        @Menu
         <button type="button" class="dx-pi dx-star @(Favorite ? "on" : "")" data-fav-nik="@Person.Key" aria-pressed="@(Favorite ? "true" : "false")" title="Favorite" aria-label="@(Favorite ? "Remove from" : "Add to") favorites" @onclick="OnFavorite"><i data-lucide="star"></i></button>
         <button type="button" class="dx-pi dx-close" title="Close" aria-label="Close profile" @onclick="OnClose"><i data-lucide="x"></i></button>
     </div>
@@ -83,6 +84,8 @@
     [Parameter] public EventCallback OnSchedule { get; set; }
     [Parameter] public EventCallback<Employee> OnOpen { get; set; }
     [Parameter] public EventCallback<Employee> OnSeeAll { get; set; }
+    /// Extra header buttons (the phone's "…").
+    [Parameter] public RenderFragment? Menu { get; set; }
 
     private sealed record RelationsDto(DirectoryEmployeeDto? Manager);
     private sealed record Facts(string Nik, string? Position);

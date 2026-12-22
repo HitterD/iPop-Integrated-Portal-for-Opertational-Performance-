@@ -25,6 +25,7 @@ public static class Dx
     /// A text with what the search matched in <mark>.
     public static RenderFragment Mark(string text, string? query, bool fuzzy = false) => builder =>
     {
+        if (string.IsNullOrEmpty(query)) { builder.AddContent(4, text); return; } // most rows, while scrolling
         var at = 0;
         foreach (var (start, length) in DirectoryMatch.Spans(text, query, fuzzy))
         {

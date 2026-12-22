@@ -12,14 +12,17 @@ public partial class Directory
     private int requestGeneration, favoriteGeneration;
     private bool disposed, sheetSynced;
     private IJSObjectReference? sheetModule;
+    private DotNetObjectReference<Directory>? _selfRef;
     private string? navigationAccount;
     private string? justExpandedKey;
     private async Task CleanupSheet() { if (sheetModule is not null) { try { await sheetModule.InvokeVoidAsync("close"); await sheetModule.DisposeAsync(); } catch (JSException) { } } }
     private void OnAccountChanged() => _ = InvokeAsync(async () =>
     {
         if (navigationAccount == Auth.Me?.Nik) return;
-        requestGeneration++; favoriteGeneration++; phoneGeneration++; phoneBulkGeneration++;
-        phonePeople = []; phoneLoaded = phoneLoading = false; phoneQuery = ""; phoneDepartmentDetail = false;
+        requestGeneration++; favoriteGeneration++; phoneGeneration++;
+        phonePeople = []; fixPeople = []; phoneFacts.Clear(); view = null; phoneLoaded = phoneLoading = false;
+        phoneQuery = phoneShown = ""; phoneNode = null; phoneFix = orgOpen = moreOpen = false;
+        phoneFixGeneration++; phoneFixLoading = phoneFixError = false;
         people = []; favoritePeople = []; selected = null; selectedPeople.Clear(); phoneExpected = 0;
         navigation.Expanded.Clear(); navigation.SelectedKey = null; navigation.ShowEmpty = false; navigation.Search = "";
         selection = null; favOnly = false; searchQ = null; presenceFilter = ""; selectedSort = "name-asc";
@@ -70,7 +73,6 @@ public partial class Directory
     private async Task SetShowEmpty(ChangeEventArgs e) { navigation.ShowEmpty = e.Value is true; await SaveNavigation(); }
     private async Task SelectOccurrence(DirectoryNavNode node)
     {
-        phoneBulkGeneration++;
         navigation.SelectedKey = node.Key; SyncSelection(); selectedPeople.Clear(); dataFix = false; pop = null;
         await CloseTree(); await SaveNavigation(); await Reload(1, replace: true);
     }
