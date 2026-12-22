@@ -309,7 +309,14 @@ public partial class ChatState : IAsyncDisposable
             await RestoreOutboxAsync();
             await DrainOfflineQueueAsync();
             // A room opened before the hub was up (e.g. /chat/{room} straight from a push
-            // notification) had its MarkRead dropped; mark it now so the sender sees "read".
+            // notification): its history is older than the hub subscription, so subscribe and read
+            // page 1 again, or a message sent in between never shows in the open room.
+            if (ActiveRoomId is { } openRoom)
+            {
+                await _hub.InvokeAsync("JoinRoom", openRoom);
+                await LoadMessagesAsync(1);
+            }
+            // Its MarkRead was dropped too; mark it now so the sender sees "read".
             await MarkActiveRoomReadAsync();
         }
         catch
