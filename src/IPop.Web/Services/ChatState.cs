@@ -308,15 +308,8 @@ public partial class ChatState : IAsyncDisposable
             // Messages a previous tab/session never got confirmed: back into the outbox, then resent.
             await RestoreOutboxAsync();
             await DrainOfflineQueueAsync();
-            // A room opened before the hub was up (e.g. /chat/{room} straight from a push
-            // notification): its history is older than the hub subscription, so subscribe and read
-            // page 1 again, or a message sent in between never shows in the open room.
-            if (ActiveRoomId is { } openRoom)
-            {
-                await _hub.InvokeAsync("JoinRoom", openRoom);
-                await LoadMessagesAsync(1);
-            }
-            // Its MarkRead was dropped too; mark it now so the sender sees "read".
+            // A room opened before the hub was up missed the subscription and had its MarkRead dropped.
+            await CatchUpOpenRoomAsync();
             await MarkActiveRoomReadAsync();
         }
         catch
@@ -579,46 +572,6 @@ public partial class ChatState : IAsyncDisposable
         ActiveRoom = room;
         SetPartFailed(details: true, failed: false);
         StateChanged?.Invoke();
-    }
-
-    public Task LoadMessagesAsync(int page, CancellationToken ct = default)
-        => ActiveRoomId is { } roomId ? LoadMessagesCoreAsync(roomId, page, _roomGen, ct) : Task.CompletedTask;
-
-    private async Task LoadMessagesCoreAsync(Guid roomId, int page, int gen, CancellationToken ct)
-    {
-        GetResult<PagedResult<MessageDto>> res;
-        try { res = await _auth.GetResultAsync<PagedResult<MessageDto>>(MessagesUrl(roomId, page), ct); }
-        catch (OperationCanceledException) { return; }
-        if (ct.IsCancellationRequested || !IsCurrent(roomId, gen)) return;
-        if (res.IsGone) { HandleRoomGone(roomId, definitive: false); return; }
-        if (res is not { IsOk: true, Value: { Items: not null } result })
-        {
-            // History already on screen stays; MessagePage/HasOlder are untouched.
-            SetPartFailed(details: false, failed: true);
-            IsLoadingMessages = false;
-            StateChanged?.Invoke();
-            return;
-        }
-        if (page == 1)
-        {
-            // A fresh page 1 is authoritative for server rows; unconfirmed sends for this
-            // room are carried over by the outbox, never silently dropped.
-            ActiveMessages = ReconcileOptimisticHistory(roomId, result.Items);
-        }
-        else
-        {
-            // Offset pages shift as messages arrive; never let a re-served row duplicate an @key.
-            var known = ActiveMessages.Select(m => m.Id).ToHashSet();
-            ActiveMessages.InsertRange(0, result.Items.Where(m => known.Add(m.Id)));
-        }
-        MessagePage = page;
-        HasOlderMessages = page * result.PageSize < result.TotalCount;
-        IsLoadingMessages = false;
-        SetPartFailed(details: false, failed: false);
-        StateChanged?.Invoke();
-        // Group bubbles show reader avatars; the page payload only carries counts.
-        // (OpenRoomAsync fetches the room alongside page 1 and refreshes once both land.)
-        if (ActiveRoom is { Type: "group" } && _openingRoomId != roomId) _ = RefreshGroupReadCountsAsync(roomId, immediate: true);
     }
 
     /// Single-flight: a double click (or JumpToMessage looping while a click is in flight)
