@@ -530,6 +530,25 @@ public class NotificationChatPopupTests
     }
 
     [Fact]
+    public async Task Plain_chat_read_in_the_Notifier_closes_the_popup_via_its_history_row()
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var msg = MakeMsg(roomId);
+        h.Api.GroupRooms.Add(MakeRoom(roomId, unread: 1)); // the Notifier only marks the history row, not the room
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(msg, MakeRoom(roomId), false, false, false), "/mail");
+        h.Api.InboxItems.Add(new
+        {
+            id = Guid.NewGuid(), type = "chat", title = "IT Operations", body = "Rina: Hello", source = "chat",
+            at = msg.CreatedAt, isRead = true, priority = "normal", targetUrl = $"/chat/{roomId:D}"
+        });
+
+        await h.Notifs.ReconcileChatPopupsReadStateAsync(checkInbox: true);
+
+        Assert.Empty(h.Notifs.ChatPopups);
+    }
+
+    [Fact]
     public async Task Failed_mute_or_read_is_reported()
     {
         await using var h = await Harness.CreateAsync();
