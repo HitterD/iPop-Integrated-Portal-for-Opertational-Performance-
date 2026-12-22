@@ -168,7 +168,7 @@ public class BookingSheetTests
     }
 
     [Fact]
-    public void Repeat_shows_the_check_with_booked_count_and_Skip_or_Move_shape_the_payload()
+    public async System.Threading.Tasks.Task Repeat_shows_the_check_with_booked_count_and_Skip_or_Move_shape_the_payload()
     {
         var api = new Api { Days = { ["kalosi"] = MockupDay() } };
         var dates = Enumerable.Range(0, 6).Select(i => Day.AddDays(7 * (i + 1))).ToList();
@@ -186,9 +186,10 @@ public class BookingSheetTests
         var booked = new List<string>();
         var cut = Render(ctx, BookingSheet.ModeBook, At(13), booked: booked);
         cut.WaitForAssertion(() => Assert.Equal("Book", Primary(cut)));
-        cut.FindAll(".qc")[3].Click();
-        cut.Find(".bs-repeat .app-select-trigger").Click();
-        cut.FindAll(".bs-repeat .app-select-opt").Single(o => o.TextContent.Contains("Weekly on Tuesday · 4 times")).MouseDown();
+        // Each handler is awaited, its last render included: a Find during a render keeps dead event handler ids in bUnit's cache (#173).
+        await cut.FindAll(".qc")[3].ClickAsync(new());
+        await cut.Find(".bs-repeat .app-select-trigger").ClickAsync(new());
+        await cut.FindAll(".bs-repeat .app-select-opt").Single(o => o.TextContent.Contains("Weekly on Tuesday · 4 times")).MouseDownAsync(new());
         cut.Find(".bs-go").Click();
 
         cut.WaitForAssertion(() => Assert.Contains("2 of 6 dates are booked", cut.Find(".bs-sum").TextContent));
@@ -222,7 +223,7 @@ public class BookingSheetTests
 
     /// v3 gaps: "Move to" offers every room free on that date (a small menu with colour swatches), not just the first.
     [Fact]
-    public void Move_to_offers_every_free_room_and_the_button_counts_them()
+    public async System.Threading.Tasks.Task Move_to_offers_every_free_room_and_the_button_counts_them()
     {
         var api = new Api { Days = { ["kalosi"] = MockupDay() } };
         var dates = Enumerable.Range(0, 4).Select(i => Day.AddDays(7 * (i + 1))).ToList();
@@ -240,8 +241,8 @@ public class BookingSheetTests
         using var ctx = Context(api);
         var cut = Render(ctx, BookingSheet.ModeBook, At(13));
         cut.WaitForAssertion(() => Assert.Equal("Book", Primary(cut)));
-        cut.Find(".bs-repeat .app-select-trigger").Click();
-        cut.FindAll(".bs-repeat .app-select-opt")[2].MouseDown();
+        await cut.Find(".bs-repeat .app-select-trigger").ClickAsync(new());
+        await cut.FindAll(".bs-repeat .app-select-opt")[2].MouseDownAsync(new());
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".rp.clashed").Count));
         Assert.Equal("Skip clashes and book 2", Primary(cut));
@@ -255,29 +256,29 @@ public class BookingSheetTests
         var moveBtn = cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!;
         Assert.Equal("Move to…", moveBtn.TextContent.Trim());
         Assert.Equal("menu", moveBtn.GetAttribute("aria-haspopup"));
-        moveBtn.Click();
+        await moveBtn.ClickAsync(new());
         var opts = cut.FindAll(".bs-move-menu [role=menuitemradio]");
         Assert.Equal(["Toraja", "Robusta", "Arabika"], opts.Select(o => o.TextContent.Trim()).ToArray());
         Assert.Equal(["r-toraja", "r-robusta", "r-arabika"], opts.Select(o => o.QuerySelector(".sw")!.ClassList.First(c => c.StartsWith("r-"))).ToArray());
-        opts[1].Click();
+        await opts[1].ClickAsync(new());
         Assert.Empty(cut.FindAll(".bs-move-menu"));
         Assert.Equal("Move to Robusta", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim());
         Assert.Contains("on", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.ClassList);
         Assert.Equal("Book 3 · 1 in Robusta", Primary(cut));
 
-        cut.FindAll(".rp.clashed")[1].QuerySelectorAll(".seg2 button")[1].Click();
+        await cut.FindAll(".rp.clashed")[1].QuerySelectorAll(".seg2 button")[1].ClickAsync(new());
         Assert.Equal("Book 4 · 2 moved", Primary(cut));
 
         // Escape closes the menu without choosing; Skip undoes the move.
-        cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.Click();
-        cut.Find(".bs-move-menu").KeyDown("Escape");
+        await cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.ClickAsync(new());
+        await cut.Find(".bs-move-menu").KeyDownAsync("Escape");
         Assert.Empty(cut.FindAll(".bs-move-menu"));
-        cut.FindAll(".rp.clashed")[0].QuerySelectorAll(".seg2 button")[0].Click();
+        await cut.FindAll(".rp.clashed")[0].QuerySelectorAll(".seg2 button")[0].ClickAsync(new());
         Assert.Equal("Move to…", cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.TextContent.Trim());
         Assert.Equal("Book 3 · 1 in Kapal Api", Primary(cut));
 
-        cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.Click();
-        cut.FindAll(".bs-move-menu [role=menuitemradio]")[2].Click();
+        await cut.FindAll(".rp.clashed")[0].QuerySelector("button.bs-move")!.ClickAsync(new());
+        await cut.FindAll(".bs-move-menu [role=menuitemradio]")[2].ClickAsync(new());
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Single(api.EventBodies));
         var ov = JsonDocument.Parse(api.EventBodies.Single()).RootElement.GetProperty("overrides").EnumerateArray().ToList();
@@ -285,7 +286,7 @@ public class BookingSheetTests
     }
 
     [Fact]
-    public void Repeat_race_409_with_a_date_highlights_that_row()
+    public async System.Threading.Tasks.Task Repeat_race_409_with_a_date_highlights_that_row()
     {
         var api = new Api { Days = { ["kalosi"] = MockupDay() } };
         var d = Day.AddDays(7);
@@ -298,8 +299,8 @@ public class BookingSheetTests
         using var ctx = Context(api);
         var cut = Render(ctx, BookingSheet.ModeBook, At(13));
         cut.WaitForAssertion(() => Assert.Equal("Book", Primary(cut)));
-        cut.Find(".bs-repeat .app-select-trigger").Click();
-        cut.FindAll(".bs-repeat .app-select-opt")[2].MouseDown();
+        await cut.Find(".bs-repeat .app-select-trigger").ClickAsync(new());
+        await cut.FindAll(".bs-repeat .app-select-opt")[2].MouseDownAsync(new());
         cut.Find(".bs-go").Click();
         cut.WaitForAssertion(() => Assert.Contains("All 1 dates are free", cut.Find(".bs-sum").TextContent));
         cut.Find(".bs-go").Click();
