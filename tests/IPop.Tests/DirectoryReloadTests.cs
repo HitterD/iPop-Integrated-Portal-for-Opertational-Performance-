@@ -133,6 +133,38 @@ public sealed class DirectoryReloadTests
         Assert.Equal(["In Production 2", "Other departments 1"], Headings());
     }
 
+    /// Spec 380: while searching, the filter label names the chosen unit (the title says "Results"), not its parent.
+    [Fact]
+    public async Task The_filter_label_names_the_chosen_unit_while_the_title_does_not()
+    {
+        var (ctx, page, _, _) = Desktop();
+        using var __ = ctx;
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        void Set(string field, object? value) => typeof(DirectoryPage).GetField(field, Private)!.SetValue(page.Instance, value);
+        Task Draw() => page.InvokeAsync(() => { typeof(ComponentBase).GetMethod("StateHasChanged", Private)!.Invoke(page.Instance, null); });
+
+        var tree = (DirectoryNavigation)typeof(DirectoryPage).GetField("navigation", Private)!.GetValue(page.Instance)!;
+        tree.Load(new DirectoryStructureNodeDto([new("KRW", "Plant Karawang", 1, [new("PRD", "Production", 1, [])])], 0));
+        tree.SelectedKey = "site/KRW/dept/PRD";
+        Set("selection", Activator.CreateInstance(typeof(DirectoryPage).GetNestedType("TreeSelection", BindingFlags.NonPublic)!,
+            "dept", "PRD", "Production", "KRW"));
+        var label = () => (page.Find(".dx-ctx").TextContent.Trim(), page.Find(".dx-ctx").GetAttribute("title"));
+
+        await Draw();
+        Assert.Equal("Production", page.Find(".dx-head .card-title").TextContent);
+        Assert.Equal(("Plant Karawang", "Plant Karawang"), label());   // under the unit's name: where it is
+
+        Set("shownQ", "budi");
+        await Draw();
+        Assert.Equal("Results", page.Find(".dx-head .card-title").TextContent);
+        Assert.Equal(("Production", "Plant Karawang \u203a Production"), label());
+
+        Set("shownQ", null);
+        Set("favOnly", true);
+        await Draw();
+        Assert.Equal("Production", label().Item1);
+    }
+
     [Theory]
     [InlineData(0, 120)]
     [InlineData(121, 240)]

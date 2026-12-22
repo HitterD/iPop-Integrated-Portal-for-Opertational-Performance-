@@ -39,6 +39,13 @@ public partial class Directory
     private string SelectionPath => navigation.Selected is { } node && navigation.Path(node).SkipLast(1).ToList() is { Count: > 0 } above
         ? string.Join(" › ", above.Select(n => n.Name)) : "Site";
 
+    /// The filter label next to the title. Under the unit's own name it says where the unit is; under any other title
+    /// ("Results", "Favorites") it names the chosen unit, with the full path on hover.
+    private bool TitleIsUnit => !dataFix && !favOnly && shownQ is null;
+    private string FilterLabel => TitleIsUnit ? SelectionPath : selection?.Name ?? "";
+    private string FilterHint => TitleIsUnit || navigation.Selected is not { } node ? FilterLabel
+        : string.Join(" › ", navigation.Path(node).Select(n => n.Name));
+
     private string EmptyTitle => loadError ?? (shownQ is not null ? $"No one matches “{shownQ}”" : favOnly ? "No favorites yet"
         : dataFix ? "Nothing to fix" : "No one here right now");
 
