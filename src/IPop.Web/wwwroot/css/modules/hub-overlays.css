@@ -144,7 +144,7 @@
 .hubx .hb-discard .hb-db { padding: 20px 22px 6px; }
 
 /* the gate (a shared link to a topic I'm not in) */
-.hubx .hb-acc { width: 380px; text-align: center; }
+.hubx .hb-acc { width: min(380px, 100%); text-align: center; }
 .hubx .hb-acc-card { display: flex; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--surface-2); }
 .hubx .hb-acc-card .hb-b { font-weight: 650; font-size: 13.5px; }
 .hubx .hb-cnt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
