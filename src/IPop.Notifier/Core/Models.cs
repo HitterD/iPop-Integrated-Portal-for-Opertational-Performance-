@@ -25,6 +25,10 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
 {
     public bool NeedsAction => Tier == NotifierSettings.Act;
 
+    /// The Id was made up by the app (a live chat toast carries no request id): the popup looks up the conversation's
+    /// inbox row before it snoozes or marks read.
+    public bool Synthetic { get; init; }
+
     /// Module (icon + label) comes from the event type first: a system notice ("system.epop_import") stays "iPop"
     /// even when its link opens Mail.
     public static Notice From(Delivery d) => new(d.RequestId, NotifierSettings.ModuleOf(d.EventType), d.EventType ?? "system",
