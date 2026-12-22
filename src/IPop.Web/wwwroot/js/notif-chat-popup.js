@@ -56,3 +56,28 @@ export function focusElement(el) {
         // Ignore if element was detached before focus ran.
     }
 }
+
+let _coverObserver = null;
+
+// On phones CSS hides the card under an open sheet or dialog; its size drops to nothing, so the
+// auto-hide timer can wait until it is back.
+export function watchCovered(el, dotNetRef) {
+    unwatchCovered();
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const report = () => {
+        if (!el.isConnected) return; // removed, not covered
+        try {
+            dotNetRef?.invokeMethodAsync?.("OnPopupCovered", el.getClientRects().length === 0)?.catch?.(() => { });
+        } catch {
+            // Best-effort interop while circuit is shutting down.
+        }
+    };
+    _coverObserver = new ResizeObserver(report);
+    _coverObserver.observe(el);
+    report();
+}
+
+export function unwatchCovered() {
+    _coverObserver?.disconnect();
+    _coverObserver = null;
+}

@@ -16,6 +16,7 @@
     var remainingText = (Notifs.ChatPopupRemainingMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + "s left";
 
     <aside class="ncp-corner-stack"
+           @ref="_stackRef"
            aria-live="polite"
            aria-label="Chat notifications"
            @onmouseenter="() => Notifs.SetChatPopupHovered(true)"

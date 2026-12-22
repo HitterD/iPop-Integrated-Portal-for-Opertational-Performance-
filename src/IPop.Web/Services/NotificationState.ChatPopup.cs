@@ -37,7 +37,9 @@ public partial class NotificationState
     public bool IsChatPopupHovered { get; private set; }
     public bool IsChatPopupReplyActive { get; private set; }
     public bool IsChatPopupOthersExpanded { get; private set; }
-    public bool IsChatPopupPaused => IsChatPopupHovered || IsChatPopupReplyActive || IsChatPopupOthersExpanded;
+    /// Hidden under an open sheet or dialog (phones, notif-toast.css).
+    public bool IsChatPopupCovered { get; private set; }
+    public bool IsChatPopupPaused => IsChatPopupHovered || IsChatPopupReplyActive || IsChatPopupOthersExpanded || IsChatPopupCovered;
     public double ChatPopupRemainingMs { get; private set; } = ChatPopupAutoHideDuration.TotalMilliseconds;
     public double ChatPopupProgress => Math.Clamp(ChatPopupRemainingMs / ChatPopupAutoHideDuration.TotalMilliseconds, 0d, 1d);
 
@@ -145,6 +147,15 @@ public partial class NotificationState
         if (IsChatPopupHovered == hovered) return;
         FlushChatPopupElapsed();
         IsChatPopupHovered = hovered;
+        ChatPopupTimerTick?.Invoke();
+    }
+
+    /// Nobody can see a covered card, so its 8 s wait (an emergency must not run out unseen).
+    public void SetChatPopupCovered(bool covered)
+    {
+        if (IsChatPopupCovered == covered) return;
+        FlushChatPopupElapsed();
+        IsChatPopupCovered = covered;
         ChatPopupTimerTick?.Invoke();
     }
 

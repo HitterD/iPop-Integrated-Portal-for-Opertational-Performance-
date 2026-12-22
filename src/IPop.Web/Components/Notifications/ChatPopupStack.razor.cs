@@ -9,7 +9,7 @@ namespace IPop.Web.Components.Notifications;
 
 public partial class ChatPopupStack
 {
-    internal const string JsModulePath = "./js/notif-chat-popup.js?v=20261217-chatpopup";
+    internal const string JsModulePath = "./js/notif-chat-popup.js?v=20261223-ncpsheet";
 
     private DotNetObjectReference<ChatPopupStack>? _selfRef;
     private IJSObjectReference? _module;
@@ -57,6 +57,8 @@ public partial class ChatPopupStack
                 // Best-effort in SSR/unit tests without real ES modules.
             }
         }
+
+        await SyncCoverWatchAsync();
 
         if (_iconsDirty && Notifs.ActiveChatPopup is not null)
         {
@@ -268,6 +270,7 @@ public partial class ChatPopupStack
     {
         if (_disposed) return;
         _disposed = true;
+        Notifs.SetChatPopupCovered(false);
 
         Notifs.UnbindChatContext();
         Notifs.ChatPopupsChanged -= OnChatPopupsChanged;
@@ -279,6 +282,7 @@ public partial class ChatPopupStack
         if (_module is not null)
         {
             try { await _module.InvokeVoidAsync("unwatchTabFocus"); } catch { }
+            try { await _module.InvokeVoidAsync("unwatchCovered"); } catch { }
             try { await _module.DisposeAsync(); } catch { }
             _module = null;
         }
