@@ -34,6 +34,7 @@ public static partial class ApiBridge
         // BIGIS #162 chat popup: the room list (unread count per chat, 100 a page: direct + groups) and "Mark as read" on the chat itself.
         ("GET", R("^api/chat/rooms\\?tab=(direct|groups)&page=1&pageSize=\\d+$")),
         ("POST", R($"^api/chat/rooms/{G}/read$")),
+        ("POST", R($"^api/chat/rooms/{G}/mute$")), // Snooze on a chat popup: mute the room for 1 hour
         ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&]*$")),
         ("GET", R("^api/notifications/v1/unread-count$")),
         ("GET", R("^api/notifier/devices(\\?q=[^&]{0,80})?$")),

@@ -77,6 +77,30 @@
     return Promise.all(calls);
   }
 
+  // The card of a LIVE chat toast has an id the app made up (N.synthetic; no toast carries the request id), so the
+  // server answers 404 to it: snooze / read act on the conversation's real inbox row of the same kind instead. A row
+  // snoozed earlier is listed apart. null = no row (yet) or iPop unreachable.
+  async function rowId(api, n) {
+    if (!n.synthetic) return n.id;
+    for (const status of ['unread', 'snoozed']) {
+      const r = await api('GET', `api/notifications/v1/inbox?page=1&pageSize=100&type=chat&status=${status}&summary=false`);
+      const row = r.ok && (r.json?.items || []).find(x => x.eventType === n.eventType && x.targetUrl === n.targetUrl);
+      if (row) return row.id;
+    }
+    return null;
+  }
+
+  // Snooze on a chat popup = mute that room for 1 hour on every device, as on the web. extendOnly: a longer mute stays
+  // (applied:false, still a success). The conversation's inbox row is hidden for the same hour; the mute stands even
+  // when there is no row. false = the room could not be muted.
+  async function snoozeChat(api, n, room, until) {
+    const muted = await api('POST', `api/chat/rooms/${room}/mute`, { duration: '1h', extendOnly: true });
+    if (!muted.ok || muted.json?.success === false) return false;
+    const id = await rowId(api, n);
+    if (id) await api('POST', `api/notifications/v1/notifications/${id}/snooze`, { until });
+    return { text: muted.json?.applied === false ? 'Chat is already muted for longer' : 'Chat muted for 1 hour' };
+  }
+
   function make(ctx) {
     const { N, view, NIK, UID, api, id, G, openIPop, openTool, readTool, snoozeTool, closeOut, saveRead } = ctx;
     const manual = !!ctx.manual, me = { nik: NIK, userId: UID };
@@ -253,5 +277,5 @@
     });
   }
 
-  window.popupChat = { pick, pickLast, roomMap, readRoom, make, autoHide, bindAutoHide, drawOthers, wireOthers, stripHtml, drawBar };
+  window.popupChat = { pick, pickLast, roomMap, readRoom, roomOfUrl, rowId, snoozeChat, make, autoHide, bindAutoHide, drawOthers, wireOthers, stripHtml, drawBar };
 })();

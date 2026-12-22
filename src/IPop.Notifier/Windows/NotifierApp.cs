@@ -190,7 +190,7 @@ public sealed partial class NotifierApp : ApplicationContext
         var emergency = t.RequireInteraction || t.Tag.StartsWith("emergency:", StringComparison.Ordinal);
         if (!popups.ChatAlertAllowed(t.Url, t.MessageId, emergency)) { Log.Info("chat", "same chat event already shown; skipped"); return; } // a retry, or its @mention / emergency notification
         var n = new Notice(ChatNoticeId(t), "chat", emergency ? "chat.emergency" : "chat.message", t.Title, t.Body,
-            emergency ? "high" : "normal", t.Url, DateTime.UtcNow, t.SenderId).Classified(s, leaders);
+            emergency ? "high" : "normal", t.Url, DateTime.UtcNow, t.SenderId) { Synthetic = true }.Classified(s, leaders);
         if (n.NeedsAction) { popups.ShowChat(n); return; }
         if (s.HideMessageToasts) return;
         if (s.Popups != "on" || popups.Held(n, s)) return;
@@ -198,7 +198,7 @@ public sealed partial class NotifierApp : ApplicationContext
         Sounds.Play(Sounds.ForModule(t.Title.Contains(" · ") ? "group" : "dm"), s);
     }
 
-    /// A stable id per chat toast (PopupManager keeps one window per conversation anyway).
+    /// A stable id per chat toast (PopupManager keeps one window per conversation anyway). Not a request id: Synthetic.
     private static Guid ChatNoticeId(ToastPayload t) =>
         new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("chat|" + t.Tag + "|" + t.Url)));
 
