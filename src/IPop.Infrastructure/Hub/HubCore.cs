@@ -54,12 +54,13 @@ public sealed class HubCore(IPopDbContext db, INotificationGatewayService gatewa
     }
 
     public async Task NotifyAsync(List<Guid> to, string type, string title, string message, Guid? topicId, string priority, CancellationToken ct,
-        string? idempotencyKey = null)
+        string? idempotencyKey = null, Guid? postId = null)
     {
         if (to.Count == 0) return;
         try
         {
-            var url = topicId is { } id ? $"/hub/{id}" : "/hub";
+            // ?p= only says where to scroll; reading the topic still needs membership.
+            var url = topicId is not { } id ? "/hub" : postId is { } p ? $"/hub/{id}?p={p}" : $"/hub/{id}";
             var target = new NotificationTarget(UserIds: to);
             if (idempotencyKey is null) await gateway.PublishInternalAsync("hub", type, title, message, target, priority, url, ct);
             else await gateway.PublishInternalAsync("hub", type, title, message, target, idempotencyKey, priority, url, ct);

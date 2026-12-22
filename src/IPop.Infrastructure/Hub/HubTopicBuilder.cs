@@ -72,7 +72,7 @@ public sealed class HubTopicBuilder(HubCore core)
                 t.BestPostId == p.Id, p.ReplyToId,
                 replyTo?.AuthorId is { } ra && people.TryGetValue(ra, out var rap) ? rap.Name : null,
                 replyTo is null ? null : replyTo.DeletedAt is null ? HubCore.Preview(replyTo.Body) : "This reply was deleted.",
-                reacts, p.Event, p.EventNote, p.Holding);
+                reacts, p.Event, p.EventNote, p.Holding, gone ? null : p.QuotedPostId);
         }).ToList();
 
         var askDtos = asks.Select(a => new HubAskDto(a.Id, a.PostId, people[a.ToUserId], people[a.AskedById], a.Question, a.CreatedAt,

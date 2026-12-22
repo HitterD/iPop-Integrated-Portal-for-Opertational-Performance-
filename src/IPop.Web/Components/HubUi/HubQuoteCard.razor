@@ -1,0 +1,28 @@
+@* The quoted post as a small card (who, when, two lines). Clicking goes to it. A deleted post says only that. *@
+@{
+    var q = S.Tree.Find(Id);
+    var gone = q is null || q.Deleted;
+}
+<div class="hb2-quote @(gone ? "gone" : "")">
+    <button type="button" class="hb2-qgo" disabled="@gone" title="@(gone ? null : "Go to this post")" @onclick="() => S.Reveal(Id)">
+        @if (gone)
+        {
+            <span class="hb2-qx" @key='"gone"'>This reply was deleted</span>
+        }
+        else
+        {
+            <span class="hb2-qh" @key='"head"'><PersonAvatar Name="@(q!.Author?.Name)" UserId="@(q.Author?.Id)" Size="18" Decorative="true" />
+                <b>@(q.Author?.Name ?? "Former employee")</b><span>· @HubText.Relative(q.CreatedAt, DateTime.UtcNow)</span></span>
+            <span class="hb2-qx" @key='"text"'>@HubMentions.Plain(q!.Body)</span>
+        }
+    </button>
+    @if (OnRemove.HasDelegate)
+    {
+        <button type="button" class="hb-iconbtn x" aria-label="Remove the quote" @onclick="OnRemove"><i data-lucide="x" class="s14"></i></button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+    [Parameter] public EventCallback OnRemove { get; set; }
+}
