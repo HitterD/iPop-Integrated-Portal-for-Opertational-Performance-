@@ -138,7 +138,14 @@ public class GanttUnscheduledViewTests
             .Add(x => x.OnOpenTask, EventCallback.Factory.Create<Guid>(ctx, id => sink?.Add(id))));
 
     private static void Ready(IRenderedComponent<ProjectGanttView> cut) => cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".pv2g-bar")), Wait);
-    private static void OpenView(IRenderedComponent<ProjectGanttView> cut) { if (cut.FindAll(".pv2g-vmenu").Count == 0) cut.Find(".pv2g-viewbtn").Click(); }
+    private static void OpenView(IRenderedComponent<ProjectGanttView> cut)
+    {
+        if (cut.FindAll(".pv2g-vmenu").Count == 0)
+        {
+            cut.Find(".pv2g-viewbtn").Click();
+            cut.WaitForElement(".pv2g-vmenu", Wait);
+        }
+    }
 
     // ── Unscheduled section ──
     [Fact]
@@ -198,7 +205,7 @@ public class GanttUnscheduledViewTests
         Assert.Equal("4", cut.Find(".pv2g-vcount").TextContent.Trim());
         Assert.Empty(cut.FindAll(".pv2g-vmenu"));
         cut.Find(".pv2g-viewbtn").Click();
-        var menu = cut.Find(".pv2g-vmenu");
+        var menu = cut.WaitForElement(".pv2g-vmenu", Wait);
         foreach (var t in new[] { "Critical path", "Baseline", "Slack", "WBS numbers", "Unscheduled tasks", "Collapse all groups", "Expand all" })
             Assert.Contains(t, menu.TextContent);
         Assert.Equal(["crit", "base", "slack", "wbs", "unsched"], cut.FindAll(".pv2g-vm").Select(b => b.GetAttribute("data-layer")));

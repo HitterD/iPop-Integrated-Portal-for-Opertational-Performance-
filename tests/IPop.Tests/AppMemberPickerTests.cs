@@ -16,12 +16,18 @@ public class AppMemberPickerTests
     private sealed class SearchHandler : HttpMessageHandler
     {
         public int Calls;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        /// When set, the answer for this query waits until <see cref="Release"/>, so a test can act while it is in flight.
+        public string? HoldFor;
+        private readonly TaskCompletionSource held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => held.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Interlocked.Increment(ref Calls);
             var q = System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["q"] ?? "";
+            if (q == HoldFor) await held.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
             var rows = new[] { new MemberSearchRow("NIK-" + q, "Person " + q, "Staff", "IT") };
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(rows) });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(rows) };
         }
     }
 
@@ -43,7 +49,7 @@ public class AppMemberPickerTests
         var cut = ctx.Render<AppMemberPicker>(p => p.Add(c => c.ValueChanged, (MemberSearchRow? r) => picked.Add(r)));
 
         cut.Find("input").Input("budi");
-        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")));
 
         cut.Find("input").KeyDown("Enter");
 
@@ -53,19 +59,21 @@ public class AppMemberPickerTests
             Assert.Equal("NIK-budi", row!.Nik);
             Assert.Equal("", cut.Find("input").GetAttribute("value"));
             Assert.Empty(cut.FindAll(".member-picker-opt"));
-        }, TimeSpan.FromSeconds(3));
+        });
     }
 
     [Fact]
     public void Starting_a_new_query_drops_stale_results_and_Enter_waits_for_fresh_ones()
     {
-        var handler = new SearchHandler();
+        // The "bud" answer is held until after the Enter below. Without the hold a slow runner could finish the 180 ms
+        // debounce and the load before the Enter (CI on Dec 19), and that Enter rightly picks the fresh "Person bud".
+        var handler = new SearchHandler { HoldFor = "bud" };
         using var ctx = NewContext(handler);
         var picked = new List<MemberSearchRow?>();
         var cut = ctx.Render<AppMemberPicker>(p => p.Add(c => c.ValueChanged, (MemberSearchRow? r) => picked.Add(r)));
 
         cut.Find("input").Input("bu");
-        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")));
 
         // Typing more: the "bu" suggestions must disappear at once, and Enter during the
         // debounce/load must not pick the old "Person bu".
@@ -74,9 +82,10 @@ public class AppMemberPickerTests
         cut.Find("input").KeyDown("Enter");
         Assert.Empty(picked);
 
-        cut.WaitForAssertion(() => Assert.Contains("Person bud", cut.Find(".member-picker-opt").TextContent), TimeSpan.FromSeconds(3));
+        handler.Release();
+        cut.WaitForAssertion(() => Assert.Contains("Person bud", cut.Find(".member-picker-opt").TextContent));
         cut.Find("input").KeyDown("Enter");
-        cut.WaitForAssertion(() => Assert.Equal("NIK-bud", Assert.Single(picked)!.Nik), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => Assert.Equal("NIK-bud", Assert.Single(picked)!.Nik));
     }
 
     [Fact]
@@ -86,7 +95,7 @@ public class AppMemberPickerTests
         var cut = ctx.Render<AppMemberPicker>(p => p.Add(c => c.ValueChanged, (MemberSearchRow? _) => { }));
 
         cut.Find("input").Input("sari");
-        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")), TimeSpan.FromSeconds(3));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".member-picker-opt")));
 
         cut.Find("input").KeyDown("Escape");
 
@@ -94,7 +103,7 @@ public class AppMemberPickerTests
         {
             Assert.Equal("", cut.Find("input").GetAttribute("value"));
             Assert.Empty(cut.FindAll(".member-picker-opt"));
-        }, TimeSpan.FromSeconds(3));
+        });
     }
 
     [Theory]
