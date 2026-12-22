@@ -33,12 +33,12 @@
 .callx-window.vx-full .vx-mic { display: inline-grid; place-items: center; flex: none; width: calc(24 * var(--u)); height: calc(24 * var(--u)); border-radius: 50%; background: var(--vx-red); color: #fff; }
 .callx-window.vx-full .vx-mic svg.lucide { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
 .callx-window.vx-full .vx-tools { display: flex; align-items: center; gap: calc(8 * var(--u)); flex: none; }
-.callx-window.vx-full :is(.vx-net, .vx-low, .vx-ib) {
+.callx-window.vx-full :is(.vx-net, .vx-low, .vx-lowq, .vx-ib) {
   height: max(36px, calc(40 * var(--u))); box-sizing: border-box; border: 0; border-radius: 999px; background: var(--glass); color: #fff;
   box-shadow: 0 0 0 1px rgba(255,255,255,.14); font: inherit; font-size: max(12.5px, calc(13 * var(--u))); font-weight: 600; white-space: nowrap;
 }
 .callx-window.vx-full .vx-net { display: inline-flex; align-items: center; gap: calc(7 * var(--u)); padding: 0 calc(12 * var(--u)); }
-.callx-window.vx-full .vx-net svg.lucide, .callx-window.vx-full .vx-low svg.lucide { width: calc(18 * var(--u)); height: calc(18 * var(--u)); flex: none; }
+.callx-window.vx-full .vx-net svg.lucide, .callx-window.vx-full :is(.vx-low, .vx-lowq) svg.lucide { width: calc(18 * var(--u)); height: calc(18 * var(--u)); flex: none; }
 .callx-window.vx-full .vx-net.ok svg.lucide { color: #4cd787; }
 .callx-window.vx-full .vx-net:is(.fair, .warn) { background: rgba(110,72,8,.9); color: #fff0c2; }
 .callx-window.vx-full .vx-net:is(.fair, .warn) svg.lucide { color: #fbbf24; }
@@ -46,7 +46,8 @@
 .callx-window.vx-full .vx-net:is(.poor, .bad) svg.lucide { color: #fca5a5; }
 .callx-window.vx-full .vx-net .spin { animation: vx-spin 1s linear infinite; }
 @keyframes vx-spin { to { transform: rotate(360deg); } }
-.callx-window.vx-full .vx-low { display: inline-flex; align-items: center; gap: 6px; padding: 0 calc(12 * var(--u)); }
+.callx-window.vx-full :is(.vx-low, .vx-lowq) { display: inline-flex; align-items: center; gap: 6px; padding: 0 calc(12 * var(--u)); }
+.callx-window.vx-full .vx-lowq[hidden] { display: none; }
 .callx-window.vx-full .vx-ib { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: max(36px, calc(40 * var(--u))); padding: 0 calc(10 * var(--u)); cursor: pointer; }
 .callx-window.vx-full .vx-ib.vx-min { padding: 0 calc(16 * var(--u)) 0 calc(13 * var(--u)); }
 .callx-window.vx-full .vx-ib::after { content: ""; position: absolute; inset: -4px; border-radius: 999px; }   /* >= 44 px hit area */
@@ -57,6 +58,22 @@
 /* ---------- stage: their camera fills the screen (cover); their avatar when it is off ---------- */
 .callx-window.vx-full .vx-stage { position: absolute; inset: 0; z-index: 0; margin: 0; border-radius: 0; aspect-ratio: auto; background: var(--vx-bg); }
 .callx-window.vx-full .vx-remote .vx-feed { object-fit: cover; }
+
+/* Low-resolution picture (js/call-fit.js): a sharp box between the top bar and the button row on a blurred copy of itself,
+   or on plain dark when the device struggles. data-fit / data-bg and the box's left/top/width/height come from the script
+   (Blazor never renders them). Without the script none of this applies and the picture fills the screen as before. */
+.callx-window.vx-full .vx-remote[data-fit] { overflow: hidden; background: #0b1410; }
+.callx-window.vx-full .vx-remote[data-fit] .vx-feed {
+  position: absolute; z-index: 1; border-radius: 0; background: #0f1a14;
+  transition: left .45s cubic-bezier(.2,.8,.2,1), top .45s cubic-bezier(.2,.8,.2,1), width .45s cubic-bezier(.2,.8,.2,1), height .45s cubic-bezier(.2,.8,.2,1), border-radius .45s, box-shadow .45s;
+}
+.callx-window.vx-full .vx-remote[data-fit="box"] .vx-feed { border-radius: calc(18 * var(--u)); box-shadow: 0 0 0 1px rgba(255,255,255,.16), 0 30px 80px rgba(0,0,0,.55); }
+.callx-window.vx-full .vx-remote[data-snap] .vx-feed, .callx-window.vx-full .vx-remote[data-snap] .vx-fitbg { transition: none; }
+.callx-window.vx-full .vx-fitbg { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; opacity: 0; pointer-events: none; transition: opacity .45s; }
+.callx-window.vx-full .vx-remote[data-fit="box"][data-bg="blur"] .vx-fitbg { opacity: 1; }
+.callx-window.vx-full .vx-remote[data-fit="box"][data-bg="dark"] { background: radial-gradient(90% 85% at 50% 42%, #1c3a2d 0%, #11231b 58%, #0b1410 100%); }
+.callx-window.vx-full .vx-remote.frozen[data-fit] .vx-feed { filter: blur(14px) saturate(.7) brightness(.62); }
+.callx-window.vx-full .vx-chip, .callx-window.vx-full .vx-pause { z-index: 3; }
 .callx-window.vx-full .vx-remote.nocam { background: radial-gradient(90% 80% at 50% 40%, #24493a 0%, #12251c 55%, #0b1410 100%); }
 .callx-window.vx-full .vx-avbig { gap: calc(18 * var(--u)); margin-top: calc(-30 * var(--u)); }
 .callx-window.vx-full .vx-avbig .callx-avatar { width: calc(148 * var(--u)) !important; height: calc(148 * var(--u)) !important; font-size: calc(52 * var(--u)) !important; box-shadow: 0 0 0 calc(5 * var(--u)) rgba(255,255,255,.07), 0 20px 50px rgba(0,0,0,.4); }
@@ -159,5 +176,6 @@ body.vx-full-open .float-stack, body:has(.callx-window.vx-full) .float-stack { t
 
 @media (prefers-reduced-motion: reduce) {
   .callx-window.vx-full, .callx-window.vx-full .vx-stage, .callx-window.vx-full .vx-net .spin, .callx-window.vx-full .vx-overlay .spinner { animation: none; }
+  .callx-window.vx-full .vx-remote[data-fit] .vx-feed, .callx-window.vx-full .vx-fitbg { transition: none; }
   .callx-window.vx-full .vx-grip { transition: none; }
 }

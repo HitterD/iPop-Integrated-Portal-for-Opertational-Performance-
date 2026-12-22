@@ -49,6 +49,47 @@ public class CallVideoScreenTests
     }
 
     [Fact]
+    public void A_low_resolution_picture_gets_a_blur_canvas_and_a_hidden_chip_that_only_the_fit_script_shows()
+    {
+        using var ctx = Context(false, out var calls);
+        VideoOn(calls);
+        SetCurrent(calls, ActiveCall());
+        calls.OnVideoState(Capable with { PeerCameraOn = true });
+        var cut = Rendered(ctx, calls);
+
+        // the blurred copy sits behind their video, inside the remote block that js/call-fit.js styles
+        var remote = cut.Find(".vx-full .vx-stage.is-full .vx-remote");
+        var kids = remote.Children.Select(c => c.LocalName + "." + c.ClassName).ToList();
+        Assert.True(kids.IndexOf("canvas.vx-fitbg") >= 0 && kids.IndexOf("canvas.vx-fitbg") < kids.IndexOf("video.vx-feed"), string.Join(" ", kids));
+        Assert.Equal("true", cut.Find("canvas.vx-fitbg").GetAttribute("aria-hidden"));
+        // chip: English text, hidden until the script decides; no "Fill screen" control (owner decision)
+        var chip = cut.Find(".vx-top .vx-lowq");
+        Assert.True(chip.HasAttribute("hidden"));
+        Assert.Equal("Low video quality", chip.TextContent.Trim());
+        Assert.Equal("status", chip.GetAttribute("role"));
+        Assert.DoesNotContain("Fill screen", cut.Markup);
+        // the stage hands itself to the script once, and lets go again on close
+        Assert.Single(ctx.JSInterop.Invocations["ipopCallFit.attach"]);
+        cut.Find(".vx-top .vx-min").Click();
+        cut.WaitForAssertion(() => Assert.Single(ctx.JSInterop.Invocations["ipopCallFit.detach"]));
+        // my tile is let go of BEFORE the first await that can drop its reference: it keeps keyboard focus in the screen
+        var order = ctx.JSInterop.Invocations.Select(i => i.Identifier).ToList();
+        Assert.True(order.IndexOf("ipopCallCorners.detach") >= 0 && order.IndexOf("ipopCallCorners.detach") < order.IndexOf("ipopCallFit.detach"), string.Join(" ", order));
+    }
+
+    [Fact]
+    public void The_fit_script_is_loaded_and_never_touches_a_shared_screen()
+    {
+        var web = Path.Combine(NotifierLinkTests.RepoRoot(), "src", "IPop.Web", "wwwroot");
+        var index = File.ReadAllText(Path.Combine(web, "index.html"));
+        Assert.Contains("js/call-fit.js?v=", index);
+        // the script only measures the camera stage (is-full); a shared screen never goes through it
+        var js = File.ReadAllText(Path.Combine(web, "js", "call-fit.js"));
+        Assert.DoesNotContain("remote-screen", js);
+        Assert.DoesNotContain("filter: blur", js);   // never a CSS blur on a full-screen layer
+    }
+
+    [Fact]
     public void My_camera_off_keeps_my_tile_as_my_avatar_so_nothing_jumps()
     {
         using var ctx = Context(false, out var calls);
