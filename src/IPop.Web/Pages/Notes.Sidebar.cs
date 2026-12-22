@@ -448,15 +448,6 @@ public partial class Notes
 
     // ── Trash ────────────────────────────────────────────────────────────────
 
-    /// Pages this tab is moving to Trash right now. The server sends "noteAccessLost" to every live connection on them,
-    /// this one included, before or after it answers the DELETE.
-    private readonly HashSet<Guid> trashing = [];
-    /// The "unsaved" flag of a refusal held back meanwhile, said after all if the delete fails.
-    private bool? heldRefusal;
-
-    /// The open page, or a parent of it, is being moved to Trash by this tab.
-    private bool LeavingForTrash => note is { } n && (trashing.Contains(n.Id) || n.Breadcrumb.Any(c => trashing.Contains(c.Id)));
-
     /// Moves a page (and its sub-pages) to Trash with an Undo toast; leaves it if it was open.
     private async Task TrashById(Guid id)
     {
@@ -471,17 +462,17 @@ public partial class Notes
         trashing.Add(id);
         try
         {
-            var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}");
+            HttpResponseMessage? res = null;
+            try { res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}"); }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { /* no answer: a failed delete */ }
             if (disposed) return;
-            if (!res.IsSuccessStatusCode)
+            if (res is not { IsSuccessStatusCode: true })
             {
                 Toasts.Show("Couldn't delete the page", ToastKind.Error);
                 trashing.Remove(id);
-                // We deleted nothing, so whatever was held back is real: someone else took the page away.
-                if (heldRefusal is { } unsaved) { heldRefusal = null; OnRefused("not_found", unsaved); }
+                SayHeldRefusal();
                 return;
             }
-            heldRefusal = null;
             // Leave the page now: what the editor does later (its last snapshot gets a 404) must not look like lost access.
             if (LeavingForTrash) await UnmountAsync();
             await LeaveRowAsync(id);
@@ -493,7 +484,11 @@ public partial class Notes
                 Nav.NavigateTo(landedOn is { } targetId ? $"/notes/{targetId}" : "/notes");
             else await RefreshNoteAsync();
         }
-        finally { trashing.Remove(id); }
+        finally
+        {
+            trashing.Remove(id);
+            if (!LeavingForTrash) heldRefusal = null; // kept only while another delete still covers the open page
+        }
 
         Toasts.ShowUndo($"“{title}” moved to Trash", async () =>
         {

@@ -441,39 +441,6 @@ public partial class Notes
     /// The Lock button on a whiteboard page is the page lock (people keep viewing, commenting and voting).
     [JSInvokable] public Task OnBoardLockToggle() => ToggleLockAsync();
 
-    /// The server refused this page's edits for good (share removed, page deleted, or an update it will never accept).
-    /// The editor is already read-only; say why, and whether recent typing was lost, instead of a silent endless "Offline".
-    [JSInvokable]
-    public void OnRefused(string reason, bool unsaved)
-    {
-        // Our own Move to Trash, not someone taking the page away: TrashById speaks for it.
-        if (reason == "not_found" && LeavingForTrash) { heldRefusal = unsaved; return; }
-        if (pop is Pop.Style or Pop.Emoji or Pop.Template or Pop.Repeat) pop = Pop.None;
-        if (reason == "locked" && note is not null)
-        {
-            saveState = "locked";
-            note = note with { LockedAt = note.LockedAt ?? DateTime.UtcNow };
-        }
-        else if (reason == "forbidden" && note is not null)
-        {
-            saveState = "saved";
-            note = note with { Access = "view" };
-        }
-        else if (reason == "not_found" && note is not null)
-        {
-            pageError = "not_found";
-        }
-        var why = reason switch
-        {
-            "not_found" => "You no longer have access to this page",
-            "invalid_update" => "That change is too large to save — try pasting it in smaller parts",
-            "locked" => "This page was locked, so your last change wasn't saved",
-            _ => "You no longer have edit access to this page",
-        };
-        Toasts.Show(unsaved ? $"{why}. Your last changes were not saved — copy them before leaving." : why + ".", ToastKind.Error);
-        StateHasChanged();
-    }
-
     /// The owner changed this person's share level while the page was open (NotesEndpoints sends "noteAccessChanged"). The page
     /// used to keep the old level until a reload: an editor turned viewer kept typing into edits the server refused, a viewer
     /// made editor could not type. Reopen the page with the new level when it really changed for this person.

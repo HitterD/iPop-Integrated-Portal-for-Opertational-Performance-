@@ -113,6 +113,41 @@ public class NotesTrashAccessToastTests
         Assert.Contains(Lost, h.Toasts);
     }
 
+    [Fact]
+    public async Task A_refusal_held_for_one_page_is_not_said_on_the_page_opened_meanwhile()
+    {
+        await using var h = new Harness { DeleteStatus = HttpStatusCode.NotFound, DeleteGate = new() };
+        var a = h.AddPage("Page A");
+        var b = h.AddPage("Page B");
+        var cut = h.Open(a);
+        h.OnDelete = () => cut.Instance.OnRefused("not_found", false);
+        h.DeleteFromHeader(cut);
+
+        cut.Render(p => p.Add(x => x.Id, b.Id)); // the DELETE has not answered yet
+        cut.WaitForAssertion(() => Assert.Equal(2, h.Mounts));
+        await cut.InvokeAsync(h.DeleteGate.SetResult);
+
+        cut.WaitForAssertion(() => Assert.Contains("Couldn't delete the page", h.Toasts));
+        Assert.DoesNotContain(Lost, h.Toasts);
+        Assert.Empty(cut.FindAll(".nt-error"));
+    }
+
+    [Theory]
+    [InlineData(typeof(HttpRequestException))] // connection lost
+    [InlineData(typeof(TaskCanceledException))] // request timed out
+    public async Task A_delete_that_never_gets_an_answer_is_a_failed_delete(Type error)
+    {
+        await using var h = new Harness { DeleteError = (Exception)Activator.CreateInstance(error)! };
+        var page = h.AddPage("Mine");
+        var cut = h.Open(page);
+        h.OnDelete = () => cut.Instance.OnRefused("not_found", false);
+
+        h.DeleteFromHeader(cut);
+
+        cut.WaitForAssertion(() => Assert.Contains(Lost, h.Toasts));
+        Assert.Contains("Couldn't delete the page", h.Toasts);
+    }
+
     private sealed class Harness : HttpMessageHandler, IAsyncDisposable
     {
         private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -125,6 +160,9 @@ public class NotesTrashAccessToastTests
         public Action? OnDelete { get; set; }
         public Action? OnSidebarAfterDelete { get; set; }
         public HttpStatusCode DeleteStatus { get; init; } = HttpStatusCode.OK;
+        public TaskCompletionSource? DeleteGate { get; init; }
+        public Exception? DeleteError { get; init; }
+        public int Mounts => module.Invocations["mount"].Count;
         public List<string> Toasts => ctx.Services.GetRequiredService<ToastService>().Active.Select(t => t.Message).ToList();
         public string Url => ctx.Services.GetRequiredService<NavigationManager>().Uri;
 
@@ -193,12 +231,14 @@ public class NotesTrashAccessToastTests
                 "Olive", "", DateTime.UtcNow, DateTime.UtcNow, "Olive", 0, 0, 0, crumbs, [], []);
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
         {
             var path = r.RequestUri!.AbsolutePath;
             if (r.Method == HttpMethod.Delete)
             {
                 OnDelete?.Invoke();
+                if (DeleteGate is not null) await DeleteGate.Task;
+                if (DeleteError is not null) throw DeleteError;
                 deleted = DeleteStatus == HttpStatusCode.OK;
                 return Reply(DeleteStatus, "{}");
             }
@@ -212,8 +252,8 @@ public class NotesTrashAccessToastTests
             return Reply(HttpStatusCode.NotFound, "{}");
         }
 
-        private static Task<HttpResponseMessage> Reply(HttpStatusCode status, string json) =>
-            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        private static HttpResponseMessage Reply(HttpStatusCode status, string json) =>
+            new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
         public new async ValueTask DisposeAsync()
         {
