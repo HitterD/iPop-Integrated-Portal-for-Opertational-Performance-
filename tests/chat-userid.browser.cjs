@@ -85,7 +85,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   };
   const openChat = async (s, path = '/chat') => { await s.page.goto(BASE + path); await s.page.waitForSelector('.compose-btn', { timeout: 90000 }); };
 
-  const { NIK_SHAPE: NIK_TEXT } = require('./nik-shape.cjs');   // standalone-token match: a GUID piece like "19-0972" is not a NIK
+  const { findNik } = require('./nik-shape.cjs');   // finds any NIK the seed knows; whole GUIDs are ignored first (a GUID piece like "19-0972" is not a NIK)
   const dismissTour = s => s.page.click('.tut-x', { timeout: 3000 }).catch(() => {});
   const openRoom = async (s, name) => {
     await dismissTour(s);
@@ -98,7 +98,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   const msgByText = (s, text) => s.page.locator(`.msg:has-text("${text}")`).first();
   const bgOf = (loc) => loc.evaluate(e => ({ image: getComputedStyle(e).backgroundImage, color: getComputedStyle(e).backgroundColor }));
   const unique = () => Math.random().toString(36).slice(2, 8);
-  const noNikInPage = async (s) => { if (s.ordinary) assert.doesNotMatch(await s.page.evaluate(() => document.body.innerText), NIK_TEXT, 'no NIK text on screen'); };
+  const noNikInPage = async (s) => { if (s.ordinary) assert.equal(findNik(await s.page.evaluate(() => document.body.innerText)), undefined, 'no NIK text on screen'); };
   const readFrame = (s, ev) => s.wire.frames.filter(f => f.hub === '/hubs/chat').map(f => f.data).join('').split('\x1e').filter(f => f.includes(`"target":"${ev}"`));
 
   // ── 1. New chat → a click opens the DM by USER ID; people carry photo and tint ──
@@ -282,7 +282,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
       await s.page.waitForSelector('.contact-card .hero-invite a', { timeout: 20000 });
       const href = await s.page.getAttribute('.contact-card .hero-invite a', 'href');
       assert.match(href, /^\/calendar\?new=1&people=p[0-9a-f]+&/, `the profile drawer invites the person: ${href}`);
-      assert.doesNotMatch(href, NIK_TEXT, 'no NIK in the link');
+      assert.equal(findNik(href), undefined, 'no NIK in the link');
       // The invite really lands on the calendar form with that person in it.
       await s.page.click('.contact-card .hero-invite a');
       await s.page.waitForSelector(`:text("${other.name}")`, { timeout: 30000 });
@@ -299,7 +299,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     assert.ok((await opt0.getAttribute('class')).includes('voted'), 'my old vote (stored under my NIK) is ticked');
     assert.match(await opt0.innerText(), /\(3\)/, 'three voters on the first option');
     const raw = await s.page.locator('.msg:has-text("[poll]")').first().innerText();
-    assert.doesNotMatch(raw, NIK_TEXT, 'the forwarded raw text shows no NIK');
+    assert.equal(findNik(raw), undefined, 'the forwarded raw text shows no NIK');
     await noNikInPage(s);
   });
 
@@ -336,7 +336,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     await b.page.waitForSelector(`.msg.recv:has-text("${t}")`, { timeout: 30000 });
     assert.equal(await adm.page.locator(`.msg.recv:has-text("${t}")`).count(), 0, 'the admin\'s own message is never "received"');
     // Realtime is one payload for the whole room: even the admin's socket carries ids only (the REST answers above are the admin's NIK source).
-    assert.ok(readFrame(adm, 'newMessage').length > 0 && readFrame(adm, 'newMessage').every(f => !NIK_TEXT.test(f)), 'realtime frames hold no NIK, for the admin too');
+    assert.ok(readFrame(adm, 'newMessage').length > 0 && readFrame(adm, 'newMessage').every(f => findNik(f) === undefined), 'realtime frames hold no NIK, for the admin too');
     // The admin sees the real NIK wherever the server sends one: the payload (NIKs of others) is untouched.
     assert.ok(adm.wire.rest.some(r => r.path === `/api/chat/rooms/${seed.groupRoomId}` && r.body.includes('"nik":"19-0100"')), 'members carry NIKs for an admin');
   });
