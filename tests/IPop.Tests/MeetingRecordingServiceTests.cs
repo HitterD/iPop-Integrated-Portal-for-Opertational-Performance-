@@ -41,7 +41,9 @@ public class MeetingRecordingServiceTests
             OnStop?.Invoke(egressId);
             return Task.CompletedTask;
         }
-        public Task<LiveKitEgressInfo?> GetAsync(string egressId, CancellationToken ct) => Task.FromResult(Infos.GetValueOrDefault(egressId));
+        public Exception? GetThrows { get; set; }
+        public Task<LiveKitEgressInfo?> GetAsync(string egressId, CancellationToken ct) =>
+            GetThrows is null ? Task.FromResult(Infos.GetValueOrDefault(egressId)) : Task.FromException<LiveKitEgressInfo?>(GetThrows);
         public Exception? ListThrows { get; set; }
         public Task<IReadOnlyList<(string Id, LiveKitEgressInfo Info)>> ListForRoomAsync(string room, CancellationToken ct)
         {

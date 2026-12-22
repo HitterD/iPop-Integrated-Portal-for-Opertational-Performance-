@@ -45,7 +45,8 @@ public sealed class MeetingRecordingWorker(IServiceProvider services, ILogger<Me
         }
     }
 
-    public static async Task<int> FinishAsync(IServiceProvider sp, CancellationToken ct, ILogger<MeetingRecordingWorker>? logger = null)
+    public static async Task<int> FinishAsync(IServiceProvider sp, CancellationToken ct, ILogger<MeetingRecordingWorker>? logger = null,
+        DateTime? nowUtc = null)
     {
         using var scope = sp.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
@@ -59,7 +60,7 @@ public sealed class MeetingRecordingWorker(IServiceProvider services, ILogger<Me
         var nasRoot = (config["MeetingRooms:NasFolder"] ?? "/sja/SJA SPJ/ICT/recordings").TrimEnd('/');
         var media = scope.ServiceProvider.GetService<MeetingRoomMedia>() ?? new MeetingRoomMedia(config);
         var done = 0;
-        var now = DateTime.UtcNow;
+        var now = nowUtc ?? DateTime.UtcNow;
 
         var open = await db.MeetingRecordings.Include(r => r.Viewers)
             .Where(r => r.Status == MeetingRecordingStatus.Recording || r.Status == MeetingRecordingStatus.Processing)
@@ -80,8 +81,30 @@ public sealed class MeetingRecordingWorker(IServiceProvider services, ILogger<Me
                     }
                     continue;
                 }
-                var info = string.IsNullOrEmpty(row.EgressId) ? null : await egress.GetAsync(row.EgressId, ct);
+                var info = string.IsNullOrEmpty(row.EgressId) ? null : await RecordingBoundary.LookUpAsync(egress, row, now, ct);
                 if (info is not null && !RecordingBoundary.Belongs(media, row, info)) continue; // copied foreign Egress
+                if (info is null && !string.IsNullOrEmpty(row.EgressId) && row.Status == MeetingRecordingStatus.Recording)
+                {
+                    // LiveKit lost this recording's data: the row would hold a recorder slot of every room for ever.
+                    if (RecordingBoundary.IsLost(row, now) && await NobodyRecordedAsync(db, rooms, tracker, media, spool, row, now, ct)
+                        && await RecordingBoundary.ReleaseLostAsync(db, egress, row, now, ct))
+                    {
+                        logger?.LogWarning("Meeting recording {RecordingId}: LiveKit lost its data and no recorder has it", row.Id);
+                        await ClearBannerAsync(db, rooms, tracker, row, ct, media);
+                    }
+                    continue;
+                }
+                if (info is null && row.Error == RecordingBoundary.LostData && row.EndedAt <= now - RecordingBoundary.LostGrace)
+                {
+                    // Its data did not come back. A spool file stays: it may be the only copy.
+                    row.Status = MeetingRecordingStatus.Failed;
+                    await db.SaveChangesAsync(ct);
+                    RecordingBoundary.Forget(row);
+                    logger?.LogWarning("Meeting recording {RecordingId} failed: egress data lost, spool file {SpoolPath} kept if it exists", row.Id, row.SpoolPath);
+                    await NotifyFailedAsync(notify, row, ct);
+                    done++;
+                    continue;
+                }
                 if (info is null && !string.IsNullOrEmpty(row.EgressId)
                     && !(row.Status == MeetingRecordingStatus.Processing && row.EndedAt < now - UploadTimeout)) continue;
                 if (row.MeetingId is { } bookingId && row.Status == MeetingRecordingStatus.Recording)
@@ -217,6 +240,19 @@ public sealed class MeetingRecordingWorker(IServiceProvider services, ILogger<Me
     /// upload keeps being retried. Only a row with no spool file left fails.
     public static readonly TimeSpan UploadTimeout = TimeSpan.FromHours(6);
     public const string UploadDelayed = "upload delayed";
+
+    /// The booking is over, or its room is empty. The Redis that lost the Egress data also lost the participant list, so an
+    /// empty list alone is not believed while the recorder is still writing its file.
+    private static async Task<bool> NobodyRecordedAsync(IPopDbContext db, ILiveKitRoomAdmin rooms, RoomOccupancyTracker tracker,
+        MeetingRoomMedia media, string spool, MeetingRecording row, DateTime now, CancellationToken ct)
+    {
+        var current = (await IPop.Infrastructure.Hall.RoomAccess.BookingsAsync(db, row.RoomKey, now, tracker.Snapshot(row.RoomKey, now), ct)).Current;
+        if (current?.MeetingId != row.MeetingId) return true;
+        var people = await rooms.ListAsync(media.Room(row.RoomKey, row.MeetingId ?? Guid.Empty), ct);
+        if (people.Any(p => !p.Identity.StartsWith("EG_", StringComparison.Ordinal))) return false;
+        var file = string.IsNullOrEmpty(row.SpoolPath) ? null : RecordingPaths.LocalFile(spool, row.SpoolPath);
+        return file is null || !File.Exists(file) || File.GetLastWriteTimeUtc(file) <= now - RecordingBoundary.LostGrace;
+    }
 
     /// A failed recording's partial file in the spool folder is of no use: remove it (best effort).
     private static void DeleteSpool(string spool, MeetingRecording row)
