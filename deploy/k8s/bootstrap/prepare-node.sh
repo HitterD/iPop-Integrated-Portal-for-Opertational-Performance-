@@ -53,7 +53,7 @@ sysctl --system >/dev/null
 
 # 5. Firewall stays off (ufw inactive): cluster traffic is pod-to-pod across nodes. The LAN firewall
 #    is the boundary. If ufw is ever enabled, open: 6443, 2379-2380, 10250, 8472/udp, 51820-51821/udp,
-#    80, 443, 7881, 3478/udp, 50000-50400/udp.
+#    80, 443, 7881, 3478/udp, 50000-50600/udp.
 ufw disable >/dev/null 2>&1 || true
 
 # 6. Unattended upgrades: security patches only, never an automatic reboot (we drain nodes one by one).
