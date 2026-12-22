@@ -85,7 +85,7 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   };
   const openChat = async (s, path = '/chat') => { await s.page.goto(BASE + path); await s.page.waitForSelector('.compose-btn', { timeout: 90000 }); };
 
-  const NIK_TEXT = /19-0\d{3}|ME-1|ADM-1/;
+  const { NIK_SHAPE: NIK_TEXT } = require('./nik-shape.cjs');   // standalone-token match: a GUID piece like "19-0972" is not a NIK
   const dismissTour = s => s.page.click('.tut-x', { timeout: 3000 }).catch(() => {});
   const openRoom = async (s, name) => {
     await dismissTour(s);

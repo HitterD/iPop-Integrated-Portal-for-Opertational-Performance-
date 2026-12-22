@@ -18,7 +18,7 @@ const OUT = process.env.OUT;
 if (OUT) fs.mkdirSync(OUT, { recursive: true });
 
 const PHOTO_ID = '0f1e2d3c-4b5a-4968-8776-655443322110';   // seeded for Indah Permatasari (19-0999)
-const NIK_SHAPE = /19-0\d{3}|ME-1|ADM-1/;                   // every NIK the seed knows
+const { NIK_SHAPE } = require('./nik-shape.cjs');           // every NIK the seed knows, as a standalone token (a GUID piece like "19-0972" is not one)
 const ME = { nik: '0001', name: 'Demo User', position: null, department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ',
   manager: null, email: 'demo@example.test', extension: null, location: null, status: 'online', roles: ['Employee'], userId: '99999999-9999-4999-8999-999999999999' };
 // A valid 4x4 PNG so the photo background really loads.
