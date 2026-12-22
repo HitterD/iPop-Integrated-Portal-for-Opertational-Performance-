@@ -49,6 +49,11 @@ vm.max_map_count = 262144
 net.core.rmem_max = 5000000
 net.core.wmem_max = 5000000
 EOF
+# LiveKit's media ports (rtc.port_range in apps/ipop/media.yaml) sit inside the kernel's automatic range
+# (32768-60999). Reserved = never handed out automatically; LiveKit binds them by number, so it still can.
+cat > /etc/sysctl.d/91-ipop-livekit-ports.conf <<'EOF'
+net.ipv4.ip_local_reserved_ports = 50000-50600
+EOF
 sysctl --system >/dev/null
 
 # 5. Firewall stays off (ufw inactive): cluster traffic is pod-to-pod across nodes. The LAN firewall

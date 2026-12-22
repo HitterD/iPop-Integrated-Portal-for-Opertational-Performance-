@@ -59,6 +59,20 @@ dari PC user ke node LiveKit:
 Dalam satu LAN tidak ada yang perlu dibuka. Kalau ada firewall antar subnet/site (misalnya Karawang, Jatibening,
 Semarang), minta port di atas dibuka dari subnet-subnet itu ke dua IP tersebut.
 
+**Cadangkan port LiveKit di node (disarankan, tidak wajib).** Rentang port otomatis kernel (32768–60999) mencakup
+50000–50600, jadi program lain di node bisa sementara mengambil port LiveKit. LiveKit lalu mencoba port berikutnya,
+sehingga panggilan tetap jalan, tetapi jumlah port untuk peserta berkurang. `prepare-node.sh` memasang setelan ini di
+node baru. Untuk node yang sudah jalan, di ipop-01 dan ipop-02 (langsung aktif, tanpa restart):
+
+```bash
+sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports   # cek; kalau reserved sudah berisi, gabungkan dengan koma
+echo 'net.ipv4.ip_local_reserved_ports = 50000-50600' | sudo tee /etc/sysctl.d/91-ipop-livekit-ports.conf
+sudo sysctl -p /etc/sysctl.d/91-ipop-livekit-ports.conf
+```
+
+Rollback: `sudo rm /etc/sysctl.d/91-ipop-livekit-ports.conf && echo | sudo tee /proc/sys/net/ipv4/ip_local_reserved_ports`
+(atau isi lama, kalau sebelumnya tidak kosong). Kalau `rtc.port_range` diubah lagi, ubah juga setelan ini.
+
 ## 5. Cek setelah setting
 
 ```text
