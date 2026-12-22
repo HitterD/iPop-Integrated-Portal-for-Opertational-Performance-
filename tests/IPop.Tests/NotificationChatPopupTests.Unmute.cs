@@ -13,6 +13,18 @@ public partial class NotificationChatPopupTests
 {
     private static RoomListDto Muted(RoomListDto room) => room with { IsMuted = true };
 
+    /// The earliest a posted continuation may run: on another thread, finished before the caller moves on.
+    /// The browser has one thread; a test host does not.
+    private sealed class RunsPostsAtOnce : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            var other = new Thread(() => d(state));
+            other.Start();
+            other.Join();
+        }
+    }
+
     [Fact]
     public async Task Message_racing_an_unmute_from_another_device_pops_up_after_the_room_list_reloads()
     {
@@ -54,8 +66,10 @@ public partial class NotificationChatPopupTests
         Assert.DoesNotContain(h.Ctx.JSInterop.Invocations, i => i.Identifier.StartsWith("ipopSound.", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task A_reload_sent_before_the_message_was_stored_is_checked_again()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]  // a continuation that overtakes the caller must not lose the card
+    public async Task A_reload_sent_before_the_message_was_stored_is_checked_again(bool continuationOvertakes)
     {
         await using var h = await Harness.CreateAsync();
         var roomId = Guid.NewGuid();
@@ -63,7 +77,10 @@ public partial class NotificationChatPopupTests
         h.Api.GroupRooms.Add(room); // what the server answers by now
         h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), Muted(room), false, false, RoomMuted: true), "/mail");
 
-        h.Notifs.SyncRoomsSnapshot([room with { UnreadCount = 0 }]); // the reload that was already in flight
+        var previous = SynchronizationContext.Current;
+        if (continuationOvertakes) SynchronizationContext.SetSynchronizationContext(new RunsPostsAtOnce());
+        try { h.Notifs.SyncRoomsSnapshot([room with { UnreadCount = 0 }]); } // the reload that was already in flight
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
         await h.Notifs.PendingUnmuteRecheck;
 
         Assert.Single(h.Notifs.ChatPopups);
