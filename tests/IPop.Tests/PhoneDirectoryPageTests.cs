@@ -17,6 +17,9 @@ public sealed class PhoneDirectoryPageTests
 {
     private sealed class Company(Queue<TaskCompletionSource<HttpResponseMessage>>? dataFix = null, string first = "BUDI SANTOSO") : HttpMessageHandler
     {
+        /// Set to put Budi in Production and Citra in another department, both at Karawang.
+        public bool Units;
+
         public static DirectoryEmployeeDto Row(string name) => new("", name, null, null, null, null, null, null, "", null, null, "off", UserId: Guid.NewGuid());
 
         public static HttpResponseMessage Json<T>(T body) =>
@@ -25,6 +28,9 @@ public sealed class PhoneDirectoryPageTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (Units && path == "/api/directory/structure")
+                return Task.FromResult(Json(new DirectoryStructureNodeDto(
+                    [new("KRW", "Plant Karawang", 1, [new("PRD", "Production", 1, [])])], 0)));
             if (dataFix is not null && path == "/api/directory/structure")
                 return Task.FromResult(Json(new DirectoryStructureNodeDto([], 2, DataFix: 1)));
             if (path != "/api/directory/employees") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
@@ -35,6 +41,7 @@ public sealed class PhoneDirectoryPageTests
                 return answer.Task;
             }
             var people = new[] { Row(first), Row("CITRA DEWI") };
+            if (Units) people = [people[0] with { SiteCode = "KRW", DepartmentCode = "PRD" }, people[1] with { SiteCode = "KRW", DepartmentCode = "HRD" }];
             return Task.FromResult(Json(request.RequestUri.Query.Contains("favorites=true") ? new DirectoryPageDto(0, 1, 120, []) : new DirectoryPageDto(2, 1, 120, people)));
         }
     }
@@ -119,6 +126,28 @@ public sealed class PhoneDirectoryPageTests
         await cut.InvokeAsync(() => waiting.Dequeue().SetResult(Company.Json(new DirectoryPageDto(1, 1, 500, [Company.Row("333333")]))));
         Assert.Equal("All people", cut.Find(".dxm-head b").TextContent);
         Assert.Equal(2, cut.FindAll(".m-directory-row").Count);
+    }
+
+    /// Smoke test of #202: "Other departments 0 / No match in this department" under results that are all in the unit.
+    [Fact]
+    public void Search_inside_a_department_shows_the_other_departments_only_when_they_have_a_match()
+    {
+        var (ctx, cut) = Phone(new Company { Units = true });
+        using var _ = ctx;
+        cut.Find(".dxm-org").Click();
+        cut.WaitForElement(".m-directory-twist");
+        if (cut.FindAll("[data-node='site/KRW/dept/PRD']").Count == 0) cut.Find(".m-directory-twist").Click();
+        cut.WaitForElement("[data-node='site/KRW/dept/PRD']").Click();
+        string[] Headings() => [.. cut.FindAll(".m-directory-letter.group").Select(h => $"{h.FirstChild!.TextContent.Trim()} {h.QuerySelector("span")!.TextContent}")];
+
+        cut.Find(".m-directory-search input").Input("budi");
+        cut.WaitForAssertion(() => Assert.Equal(["In Production 1"], Headings()));
+        Assert.Empty(cut.FindAll(".m-directory-none"));
+
+        // The match is elsewhere: both groups, so the reader knows the unit itself has nobody.
+        cut.Find(".m-directory-search input").Input("citra");
+        cut.WaitForAssertion(() => Assert.Equal(["In Production 0", "Other departments 1"], Headings()));
+        Assert.Single(cut.FindAll(".m-directory-none"));
     }
 
     [Fact]

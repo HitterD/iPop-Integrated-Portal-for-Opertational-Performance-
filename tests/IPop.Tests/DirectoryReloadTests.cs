@@ -112,6 +112,27 @@ public sealed class DirectoryReloadTests
         Assert.Contains("pageSize=120", api.Lists[^1]);
     }
 
+    [Fact]
+    public async Task A_search_inside_a_unit_names_the_other_departments_only_when_they_have_a_match()
+    {
+        var (ctx, page, _, _) = Desktop();
+        using var __ = ctx;
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        void Set(string field, object? value) => typeof(DirectoryPage).GetField(field, Private)!.SetValue(page.Instance, value);
+        Task Draw() => page.InvokeAsync(() => { typeof(ComponentBase).GetMethod("StateHasChanged", Private)!.Invoke(page.Instance, null); });
+        string[] Headings() => [.. page.FindAll("tr.dir-unit-row").Select(h => string.Join(' ', h.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))];
+
+        Set("selection", Activator.CreateInstance(typeof(DirectoryPage).GetNestedType("TreeSelection", BindingFlags.NonPublic)!,
+            "dept", "PRD", "Production", "KRW"));
+        Set("shownInScope", 2);
+        await Draw();
+        Assert.Equal(["In Production 2"], Headings());
+
+        Set("total", 3);   // one more match outside the unit, not loaded yet
+        await Draw();
+        Assert.Equal(["In Production 2", "Other departments 1"], Headings());
+    }
+
     [Theory]
     [InlineData(0, 120)]
     [InlineData(121, 240)]

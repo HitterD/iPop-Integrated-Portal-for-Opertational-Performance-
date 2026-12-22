@@ -77,9 +77,11 @@ public partial class Directory
         // A stable sort: people with the same rank stay in the list's name order.
         var ranked = hits.OrderByDescending(h => h.Score + (h.Item.Status == "off" ? 0 : 0.5)).Select(h => h.Item).ToList();
         if (inUnit is null || ranked.Count == 0) return new(ranked, null, ranked.Count, fuzzy);
-        // Searching inside a unit: its people first, then everyone else.
-        return new(ranked, [new($"In {phoneNode!.Name}", ranked.Where(inUnit).ToList()), new("Other departments", ranked.Where(p => !inUnit(p)).ToList())],
-            ranked.Count, fuzzy);
+        // Searching inside a unit: its people first (also when that is nobody), then everyone else, if anyone.
+        List<PeoplePhone.Section> sections = [new($"In {phoneNode!.Name}", ranked.Where(inUnit).ToList())];
+        var others = ranked.Where(p => !inUnit(p)).ToList();
+        if (others.Count > 0) sections.Add(new("Other departments", others));
+        return new(ranked, sections, ranked.Count, fuzzy);
     }
 
     /// The same people the server's site / department (with sub-departments) / section filter would list.
