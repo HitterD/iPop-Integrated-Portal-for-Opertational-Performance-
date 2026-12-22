@@ -217,7 +217,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (!Guid.TryParse(sub, out var userId)) { ctx.Fail("no subject"); return; }
                 Guid? family = Guid.TryParse(ctx.Principal!.FindFirst(AccessTokenGuard.SessionClaim)?.Value, out var f) ? f : null;
                 var db = ctx.HttpContext.RequestServices.GetRequiredService<IPopDbContext>();
-                switch (await AccessTokenGuard.CheckAsync(db, userId, family, DateTime.UtcNow, ctx.HttpContext.RequestAborted))
+                AccessCheck check;
+                try { check = await AccessTokenGuard.CheckAsync(db, userId, family, DateTime.UtcNow, ctx.HttpContext.RequestAborted); }
+                catch (OperationCanceledException) when (ctx.HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    // The browser left mid-request (page closed): nobody is signed in and nobody reads the answer. Rethrowing would
+                    // only make the handler log an error.
+                    ctx.Fail("request aborted");
+                    return;
+                }
+                switch (check)
                 {
                     case AccessCheck.Rejected:
                         ctx.Fail("session revoked, account locked or deactivated");

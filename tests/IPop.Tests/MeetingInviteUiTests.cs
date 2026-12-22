@@ -211,6 +211,62 @@ public class MeetingInviteUiTests
         Assert.Single(cut.FindAll(".mr-people"));
     }
 
+    private static MeetingRoomState Inside(BunitContext ctx, bool locked = false)
+    {
+        var state = ctx.Services.GetRequiredService<MeetingRoomState>();
+        state.SetForTest(new("kalosi", "Kalosi", "hall-kalosi", "wss://x", "t", true, Me.ToString()));
+        var lockJson = locked ? $",\"locked\":{{\"at\":\"{DateTime.UtcNow:o}\",\"by\":\"Rina\"}}" : "";
+        state.OnRoomMetadata($$$"""{"booking":{"meetingId":"{{{Meeting}}}","organizerId":"{{{Guid.NewGuid()}}}","endAt":"{{{DateTime.UtcNow.AddHours(1):o}}}"{{{lockJson}}}}}""");
+        return state;
+    }
+
+    private static string MeetingWith(string passcode) =>
+        $$"""{"id":"{{Meeting}}","organizerId":"{{Guid.NewGuid()}}","roomPassword":"{{passcode}}","meetingCode":"482193706"}""";
+
+    /// Smoke of #171: the host changed the passcode and an invitee inside kept sharing the dead link.
+    [Fact]
+    public async Task Inside_the_meeting_a_changed_passcode_is_read_again_and_a_removed_person_loses_it()
+    {
+        var api = new Api { Invitation = Dto(), MeetingJson = MeetingWith("083920") };
+        using var ctx = Context(api);
+        var state = Inside(ctx);
+        async Task Until(Func<bool> ok) { for (var i = 0; i < 200 && !ok(); i++) await Task.Delay(10); Assert.True(ok()); }
+        await Until(() => state.RoomPassword == "083920");
+
+        (api.MeetingJson, api.Invitation) = (MeetingWith("555111"), Dto("555111"));
+        var asked = api.Paths.Count;
+        state.OnMeetingChanged(Guid.NewGuid());                 // someone else's meeting
+        Assert.Equal(asked, api.Paths.Count);
+        state.OnMeetingChanged(Meeting);
+        await Until(() => state.RoomPassword == "555111");
+
+        api.MeetingStatus = HttpStatusCode.InternalServerError; // a hiccup keeps what is known
+        asked = api.Paths.Count;
+        state.OnMeetingChanged(Meeting);
+        await Until(() => api.Paths.Count > asked);
+        await Task.Delay(50);
+        Assert.Equal("555111", state.RoomPassword);
+
+        api.MeetingStatus = HttpStatusCode.NotFound;            // removed from the invite, or declined
+        state.OnMeetingChanged(Meeting);
+        await Until(() => state.RoomPassword is null && state.MeetingCode is null);
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        Assert.Empty(cut.FindAll(".mr-invite"));
+        Assert.DoesNotContain("555", cut.Markup);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Phone_header_says_Locked_for_as_long_as_the_room_is_locked(bool locked)
+    {
+        using var ctx = Context(new Api { MeetingJson = MeetingWith("083920") });
+        ctx.Services.GetRequiredService<PhoneState>().OnPhoneChanged(true);
+        Inside(ctx, locked);
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        Assert.Equal(locked ? "Locked" : null, cut.FindAll(".m-meet-top .m-meet-locked").SingleOrDefault()?.TextContent.Trim());
+    }
+
     // ---------------------------------------------------------------- mail invitation
 
     [Theory]
@@ -277,6 +333,7 @@ public class MeetingInviteUiTests
         public MeetingInvitationDto? Invitation { get; set; }
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public string? MeetingJson { get; set; }
+        public HttpStatusCode MeetingStatus { get; set; } = HttpStatusCode.OK;
         public Guid? FailRoom { get; set; }
         private readonly List<string> paths = [];
         private readonly List<(Guid Room, string Body)> messages = [];
@@ -289,7 +346,7 @@ public class MeetingInviteUiTests
             lock (paths) paths.Add(uri.PathAndQuery);
             var path = uri.AbsolutePath;
             if (path.EndsWith("/invitation")) return Status == HttpStatusCode.OK ? Raw(Status, JsonSerializer.Serialize(Invitation, Web)) : Raw(Status, "{}");
-            if (path == $"/api/meetings/{Meeting}" && MeetingJson is { } m) return Raw(HttpStatusCode.OK, m);
+            if (path == $"/api/meetings/{Meeting}" && MeetingJson is { } m) return Raw(MeetingStatus, m);
             if (path == "/api/chat/rooms" && uri.Query.Contains("groups"))
                 return Raw(HttpStatusCode.OK, $$"""{"items":[{"id":"{{Room1}}","type":"group","name":"Ops","lastMessageAt":"2026-12-22T02:00:00Z"},{"id":"{{Room2}}","type":"group","name":"ICT","lastMessageAt":"2026-12-22T01:00:00Z"}],"total":2,"page":1,"pageSize":15}""");
             if (path == "/api/chat/rooms") return Raw(HttpStatusCode.OK, """{"items":[],"total":0,"page":1,"pageSize":15}""");

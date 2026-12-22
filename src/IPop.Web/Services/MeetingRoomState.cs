@@ -20,6 +20,9 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
         this.auth = auth; this.js = js; this.calls = calls; this.toasts = toasts;
         // A 1:1/group call or scheduled meeting is about to use the microphone: one at a time, so leave the room.
         calls.MediaStarting += OnCallMediaStartingAsync;
+        // The host changed the passcode, or an edit removed or invited me: what Invite shares must follow while I am inside.
+        meetingSub = auth.On<Guid>(IPop.Application.Realtime.RealtimeEvents.MeetingChanged, OnMeetingChanged);
+        auth.HubReconnected += RefreshRoomPassword;      // a change while the connection was down
     }
 
     private async Task OnCallMediaStartingAsync()
@@ -553,17 +556,27 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     /// to them (a password guest or anyone else gets null or 404). Never taken from room metadata.
     public string? RoomPassword { get; private set; }
     private Guid? passwordFor;
+    private int passwordLoad;
+    private readonly IDisposable meetingSub;
+
+    internal void OnMeetingChanged(Guid meetingId) { if (meetingId == passwordFor) RefreshRoomPassword(); }
+
+    /// Reads the passcode and Meeting ID again for the booking I am in; the server decides whether I still get them.
+    private void RefreshRoomPassword() { if (Room is not null && passwordFor is { } id) _ = LoadRoomPasswordAsync(id); }
 
     private sealed record MeetingPasswordDto(Guid Id, string? RoomPassword, string? MeetingCode = null);
 
     private async Task LoadRoomPasswordAsync(Guid meetingId)
     {
+        var load = ++passwordLoad;      // answers can cross: only the newest counts
         try
         {
-            var res = await auth.SendAsync(HttpMethod.Get, $"/api/meetings/{meetingId}");
-            if (!res.IsSuccessStatusCode) return;
-            var dto = await res.Content.ReadFromJsonAsync<MeetingPasswordDto>(ChatJson);
-            if (passwordFor != meetingId || Room is null) return;
+            using var res = await auth.SendAsync(HttpMethod.Get, $"/api/meetings/{meetingId}");
+            // 403/404: not (or no longer) invited, so nothing to share. Other failures keep what is known.
+            var refused = res.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound;
+            if (!res.IsSuccessStatusCode && !refused) return;
+            var dto = refused ? null : await res.Content.ReadFromJsonAsync<MeetingPasswordDto>(ChatJson);
+            if (load != passwordLoad || passwordFor != meetingId || Room is null) return;
             RoomPassword = dto?.RoomPassword is { Length: 6 } pw ? pw : null;
             MeetingCode = dto?.MeetingCode is { Length: 9 } code ? code : null;
             Raise();
@@ -607,6 +620,8 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         calls.MediaStarting -= OnCallMediaStartingAsync;
+        auth.HubReconnected -= RefreshRoomPassword;
+        meetingSub.Dispose();
         try { await LeaveAsync(); } catch (JSDisconnectedException) { } catch (TaskCanceledException) { }
         selfRef?.Dispose();
     }

@@ -555,7 +555,7 @@ public class MeetingRoomsTabV2Tests
         else
         {
             cut.WaitForAssertion(() => Assert.Equal(1, api.MeetingGets));
-            Assert.Empty(cut.FindAll(".mr-pw-row"));
+            Assert.Empty(cut.FindAll(".mr-invite"));
             Assert.DoesNotContain("482", cut.Markup);
         }
     }

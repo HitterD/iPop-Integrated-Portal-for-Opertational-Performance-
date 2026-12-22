@@ -19,7 +19,10 @@
         {
             <header class="m-meet-top">
                 <button type="button" aria-label="Minimize meeting" @onclick="Minimize"><i data-lucide="chevron-down"></i></button>
-                <b>@room.Name</b>
+                <div class="m-meet-name">
+                    <b>@room.Name</b>
+                    @if (Rooms.Locked) { <span class="m-meet-locked" role="status"><i data-lucide="lock"></i>Locked</span> }
+                </div>
                 @if (Recording) { <span class="m-meet-rec" role="status">REC</span> }
                 <button type="button" class="mx-gear" aria-label="Meeting settings" aria-haspopup="dialog" aria-expanded="@(audioOpen ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
                 @if (CanInvite) { <button type="button" class="m-meet-invite" aria-label="Invite people" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i></button> }
