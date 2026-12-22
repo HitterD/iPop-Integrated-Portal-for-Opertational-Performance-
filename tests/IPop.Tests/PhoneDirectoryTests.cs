@@ -100,11 +100,14 @@ public class PhoneDirectoryTests
     public void The_letter_index_draws_the_letter_before_scrolling_to_it()
     {
         using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var module = ctx.JSInterop.SetupModule(invocation => invocation.Identifier == "import");
+        module.Mode = JSRuntimeMode.Loose;
         string? jumped = null;
         var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()).Add(x => x.Jump, letter => jumped = letter));
         Assert.Empty(cut.FindAll("#directory-letter-Z"));
         cut.Find("a[aria-label='Jump to Z']").Click();
         cut.WaitForAssertion(() => Assert.Equal("Z", jumped));
+        cut.WaitForAssertion(() => Assert.Equal("Z", module.Invocations["land"].Single().Arguments[1]));
         Assert.NotEmpty(cut.FindAll("#directory-letter-Z"));
     }
 

@@ -153,7 +153,7 @@
         if (disposed) return;
         try
         {
-            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-phone-list.js?v=20261222-watch");
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-phone-list.js?v=20261222-land");
             // Left the page while the module was loading: DisposeAsync has already run and saw no module.
             if (disposed) { await module.DisposeAsync(); return; }
             self ??= DotNetObjectReference.Create(this);
@@ -171,6 +171,8 @@
         {
             pendingJump = null;
             await Jump.InvokeAsync(letter);
+            try { if (module is not null) await module.InvokeVoidAsync("land", watchKey, letter); }
+            catch { /* the smooth scroll alone */ }
         }
     }
 
@@ -178,7 +180,7 @@
     private RenderFragment Highlighted(string text) => builder => {
         var at = string.IsNullOrWhiteSpace(Query) ? -1 : text.IndexOf(Query, StringComparison.OrdinalIgnoreCase);
         if (at < 0) { builder.AddContent(0, text); return; }
-        builder.AddContent(1, text[..at]); builder.OpenElement(2, "mark"); builder.AddContent(3, text.Substring(at, Query!.Length)); builder.CloseElement(); builder.AddContent(4, text[(at + Query.Length)..]);
+        builder.AddContent(1, text[..at]); builder.OpenElement(2, "mark"); builder.AddAttribute(5, "class", "dir-hl"); builder.AddContent(6, text.Substring(at, Query!.Length)); builder.CloseElement(); builder.AddContent(7, text[(at + Query.Length)..]);
     };
 
     public async ValueTask DisposeAsync()

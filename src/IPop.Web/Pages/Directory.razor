@@ -84,7 +84,7 @@
                         }
                         @if (phoneScope is "All" or "People")
                         {
-                            <PeoplePhone People="PhonePeople" Query="phoneQuery" Selecting="phoneSelecting" Selected="selectedPeople.Keys" OnSelect="TogglePersonSelection" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Key)" OnCall="p => StartCallWith(p.Key)" Jump="PhoneJump" />
+                            <PeoplePhone People="PhonePeople" Query="@phoneQuery.Trim()" Selecting="phoneSelecting" Selected="selectedPeople.Keys" OnSelect="TogglePersonSelection" OnOpen="p => selected = p" OnChat="p => OpenChatWith(p.Key)" OnCall="p => StartCallWith(p.Key)" Jump="PhoneJump" />
                             @if (phoneLoadingMore) { <p class="m-directory-note" role="status">Loading everyone else…@(phoneQuery.Length > 0 ? " Results so far are shown." : "")</p> }
                         }
                         @if (phoneQuery.Length > 0 && phoneScope is "All" or "Departments" or "Sites")

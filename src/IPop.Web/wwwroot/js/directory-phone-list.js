@@ -50,6 +50,35 @@ function keepPlace(root, list) {
     }
 }
 
+// The letter index scrolls smoothly and aims once; chunks drawn on the way move the heading (Safari has no scroll
+// anchoring). Once the scrolling stops, put the heading back where it belongs. A touch on the list ends this at once.
+export function land(key, letter) {
+    const scroller = lists.get(key)?.scroller;
+    if (!scroller) return;
+    let last = -1, still = 0, frames = 0, done = false;
+    const end = () => {
+        done = true;
+        scroller.removeEventListener('touchstart', end);
+        scroller.removeEventListener('wheel', end);
+    };
+    scroller.addEventListener('touchstart', end, { passive: true });
+    scroller.addEventListener('wheel', end, { passive: true });
+    const tick = () => {
+        if (done || ++frames > 240 || !lists.has(key)) return end();
+        still = Math.abs(scroller.scrollTop - last) < 1 ? still + 1 : 0;
+        last = scroller.scrollTop;
+        if (still >= 8) {
+            const heading = document.getElementById('directory-letter-' + letter);
+            heading?.scrollIntoView({ block: 'start', behavior: 'instant' });
+            // Nothing left to move (on the spot, or the list ends first).
+            if (!heading || Math.abs(scroller.scrollTop - last) < 1) return end();
+            still = 0;
+        }
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+}
+
 export function stop(key) {
     lists.get(key)?.io.disconnect();
     lists.delete(key);
