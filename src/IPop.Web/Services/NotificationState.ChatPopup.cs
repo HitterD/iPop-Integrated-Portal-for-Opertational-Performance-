@@ -82,14 +82,13 @@ public partial class NotificationState
             if (room.IsMuted && _snoozedChatRooms.TryGetValue(room.Id, out var snooze) && snooze.ServerMuted)
                 _snoozedChatRooms.Remove(room.Id);
 
-        foreach (var room in list)
-        {
-            if (room.IsMuted || !_mutedArrivals.Remove(room.Id, out var held) || _time.GetUtcNow() - held.At > UnmuteCatchUpWindow)
-                continue;
-            if (room.UnreadCount > 0) ReplayMutedArrival(held.Message, room);
-            else PendingUnmuteRecheck = RecheckMutedArrivalAsync(held.Message, _chatSessionGen);
-        }
+        ApplyRoomsToChatPopups(list);
+        // Last, with nothing after it: a card raised here must not be judged by the snapshot that released it.
+        ReleaseMutedArrivals(list);
+    }
 
+    private void ApplyRoomsToChatPopups(List<RoomListDto> list)
+    {
         if (_chatPopups.Count == 0) return;
         var changed = false;
         foreach (var room in list)
@@ -120,13 +119,23 @@ public partial class NotificationState
         if (changed) OnChatPopupsMutated();
     }
 
+    private void ReleaseMutedArrivals(List<RoomListDto> list)
+    {
+        foreach (var room in list)
+        {
+            if (room.IsMuted || !_mutedArrivals.Remove(room.Id, out var held) || _time.GetUtcNow() - held.At > UnmuteCatchUpWindow)
+                continue;
+            if (room.UnreadCount > 0) ReplayMutedArrival(held.Message, room);
+            else PendingUnmuteRecheck = RecheckMutedArrivalAsync(held.Message, _chatSessionGen);
+        }
+    }
+
     private void ReplayMutedArrival(IncomingChatMessage m, RoomListDto room)
         => HandleIncomingChatMessage(m with { Room = room, RoomMuted = false }, _getCurrentPath?.Invoke() ?? "");
 
     /// "Unread 0" can be the answer of a reload sent before the message was stored: ask once more.
     private async Task RecheckMutedArrivalAsync(IncomingChatMessage m, int sessionGen)
     {
-        await Task.Yield(); // the snapshot being applied (still unread 0) must not take the new card away
         var room = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == m.Message.RoomId);
         if (sessionGen == _chatSessionGen && room is { IsMuted: false, UnreadCount: > 0 }) ReplayMutedArrival(m, room);
     }
