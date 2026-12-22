@@ -36,5 +36,5 @@ public static class MeetingLinkIcs
 
     /// RFC 5545 TEXT escaping; line folding is left to the reader (all lines here are short enough for common clients).
     private static string Text(string s) =>
-        s.Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace("\r\n", "\\n").Replace("\n", "\\n");
+        s.Replace("\\", "\\\\").Replace(";", "\\;").Replace(",", "\\,").Replace("\r\n", "\\n").Replace("\n", "\\n").Replace("\r", "");
 }

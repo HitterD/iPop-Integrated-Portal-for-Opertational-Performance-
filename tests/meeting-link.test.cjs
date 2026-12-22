@@ -56,3 +56,9 @@ test("keep only stores a 6-digit passcode for a valid Meeting ID; clearAll remov
   assert.strictEqual(api.take("482193706"), null);
   assert.strictEqual(store.get("ipop.refresh"), "keep-me");
 });
+
+test("the path is matched like the router: any letter case", () => {
+  const { store, replaced } = load("https://ipop.example/Calls/J/482193706#p=483920");
+  assert.strictEqual(store.get("ipop.meet.pc.482193706"), "483920");
+  assert.deepStrictEqual(replaced, ["/Calls/J/482193706"]);
+});

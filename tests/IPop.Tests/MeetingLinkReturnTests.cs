@@ -90,8 +90,47 @@ public class MeetingLinkReturnTests
     [InlineData("calls/j/482193706", null)]
     [InlineData("", null)]
     [InlineData(null, null)]
+    [InlineData("/calls/j/482193706\t", null)]
+    [InlineData("/calls?x=\n", null)]
     public void Only_local_calls_paths_come_back(string? url, string? expected) =>
         Assert.Equal(expected, IPop.Web.App.CallsReturn(url));
+
+    /// The URL parser drops tab/CR/LF, so "/\t/evil.example" would be read as "//evil.example" (another site).
+    [Theory]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("/\r/evil.example")]
+    [InlineData("/\u0000/evil.example")]
+    [InlineData("/sso/authorize?req=a\tb")]
+    public void Control_characters_never_come_back(string url)
+    {
+        Assert.Null(IPop.Web.App.SafeReturn(url));
+        Assert.Null(IPop.Web.App.CallsReturn(url));
+    }
+
+    [Theory]
+    [InlineData("/sso/authorize?req=abc")]
+    [InlineData("/notifier/connect?c=1")]
+    [InlineData("/calls/j/482193706?x=1")]
+    public void Real_return_paths_still_pass(string url) => Assert.Equal(url, IPop.Web.App.SafeReturn(url));
+
+    /// After the query is decoded: %09 %0A %0D in returnUrl never send the signed-in user anywhere but the Dashboard.
+    [Theory]
+    [InlineData("%2F%09%2Fevil.example")]
+    [InlineData("%2F%0A%2Fevil.example")]
+    [InlineData("%2F%0D%2Fevil.example")]
+    public void Login_with_a_control_character_return_goes_to_the_dashboard(string encoded)
+    {
+        using var ctx = Ctx(new Api(false), storedRefresh: null);
+        ctx.Services.GetRequiredService<BunitNavigationManager>().NavigateTo("/login?returnUrl=" + encoded);
+        var asked = Hold(ctx);
+        var cut = ctx.Render<Login>();
+        cut.Find("#nik").Change("20140312");
+        cut.Find("#pwd").Change("1234");
+        cut.Find("form").Submit();
+        cut.WaitForAssertion(() => Assert.Contains("/dashboard", asked));
+        Assert.DoesNotContain(asked, a => a.Contains("evil"));
+    }
 
     [Theory]
     [InlineData("/calls/j/482193706", "/login?returnUrl=%2Fcalls%2Fj%2F482193706")]

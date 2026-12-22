@@ -8,7 +8,7 @@
   var store = function () { try { return root.sessionStorage; } catch (e) { return null; } };
 
   function codeOf(path) {
-    var m = /^\/calls\/j\/([1-9][0-9]{8})\/?$/.exec(path || "");
+    var m = /^\/calls\/j\/([1-9][0-9]{8})\/?$/i.exec(path || "");
     return m ? m[1] : null;
   }
 

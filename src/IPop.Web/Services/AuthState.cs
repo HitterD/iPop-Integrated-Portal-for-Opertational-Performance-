@@ -447,6 +447,9 @@ public class AuthState(HttpClient http, IJSRuntime js)
             // retrying brings it back. Tear down the timer and the hub, then tell the shell — the
             // heartbeat used to keep firing against a corpse, which is what put the red error bar
             // on screen and left "Reconnecting…" up forever.
+            // A session that was live ends (forced sign-out): its meeting passcodes go too. Not on the boot restore of a
+            // signed-out tab, which is exactly when a meeting link waits for the sign-in.
+            if (IsAuthenticated) try { await js.InvokeVoidAsync("ipopMeetingLink.clearAll"); } catch { }
             await ClearAsync(spent: refresh);
             SessionEnded?.Invoke();
             return false;

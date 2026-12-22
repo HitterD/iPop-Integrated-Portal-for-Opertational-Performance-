@@ -198,7 +198,7 @@
   "js/mail-window.js": ["20261218-cw2","e216efbf36ff690b"],
   "js/meeting-audio.js": ["20261218-mset2","05a702748b15e56d"],
   "js/meeting-float.js": ["20261219-float3","ad310fc236de7ad4"],
-  "js/meeting-link.js": ["20261222-link2","fae38d13ccb94041"],
+  "js/meeting-link.js": ["20261222-link3","e60c004f685b2229"],
   "js/meeting-prep.js": ["20261222-link1","6f65533a36ecdbae"],
   "js/meeting-room.js": ["20261002-sounds","65203eedf7abb93a"],
   "js/meeting-rooms.js": ["20261218-mset2","190cf01994aab87a"],

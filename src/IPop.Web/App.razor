@@ -27,9 +27,10 @@
         && (query ?? "").TrimStart('?').Split('&').Any(p => p.StartsWith("token=", StringComparison.Ordinal) && p.Length > 6);
 
     /// Only same-site paths ("/sso/authorize?…"), never "//host" or "https://…", so a crafted link can't send a
-    /// freshly signed-in user to another site.
+    /// freshly signed-in user to another site. No control characters either: the URL parser drops tab/CR/LF, so
+    /// "/%09/evil.example" would become "//evil.example".
     public static string? SafeReturn(string? url) =>
-        url is { Length: > 1 } u && u[0] == '/' && u[1] != '/' && u[1] != '\\' && !u.Contains("://") ? u : null;
+        url is { Length: > 1 } u && u[0] == '/' && u[1] != '/' && u[1] != '\\' && !u.Contains("://") && !u.Any(char.IsControl) ? u : null;
 
     /// A return target for Calls & Meetings only: <see cref="SafeReturn"/> AND the path is exactly /calls or under /calls/
     /// (not /callsxyz). Meeting links (/calls/j/{id}) and old /calls?tab=rooms&join= links come back after the login and

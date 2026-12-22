@@ -130,6 +130,29 @@ public class MeetingLinkUiTests
     }
 
     [Fact]
+    public void An_old_link_shows_no_booking_header()
+    {
+        var api = new Api();
+        var old = new MeetingLinkDto(Guid.Empty, Code, "", "", "", default, default, Org, "Rina Kusuma", MeetingLinkState.OldPasscode, default, [], 0, 0, false);
+        api.Opens.Enqueue((HttpStatusCode.OK, JsonSerializer.Serialize(old, new JsonSerializerOptions(JsonSerializerDefaults.Web))));
+        using var ctx = Ctx(api);
+        var cut = Page(ctx);
+        cut.WaitForAssertion(() => Assert.Contains("This link no longer works", cut.Markup));
+        Assert.Empty(cut.FindAll(".ml-head"));
+        Assert.Contains("Message Rina", cut.Markup);
+    }
+
+    [Fact]
+    public void Calendar_file_text_has_no_stray_carriage_return()
+    {
+        var l = new MeetingLinkDto(MeetingId, Code, "kalosi", "Kalosi", "Ops\rsync, weekly", DateTime.UtcNow, DateTime.UtcNow.AddHours(1), Org, "Rina",
+            MeetingLinkState.Early, DateTime.UtcNow, [], 0, 20, false);
+        var ics = MeetingLinkIcs.Build(l, "http://localhost/");
+        Assert.Contains("SUMMARY:Opssync\\, weekly\r\n", ics);
+        Assert.DoesNotContain(Pc, ics);
+    }
+
+    [Fact]
     public void A_wrong_link_says_so_and_forgets_the_passcode()
     {
         var api = new Api();

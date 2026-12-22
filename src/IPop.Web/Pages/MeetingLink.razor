@@ -64,7 +64,8 @@
     else
     {
         <div class="ml-card">
-            @Head(link)
+            @* An old passcode gets no booking details from the server: no header then. *@
+            @if (link.State != MeetingLinkState.OldPasscode) { @Head(link) }
             <div class="ml-body">@StateBody(link)</div>
         </div>
     }
