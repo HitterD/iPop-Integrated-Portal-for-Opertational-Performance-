@@ -515,7 +515,7 @@
         Phone.Changed += OnPhoneChanged;
         Rooms.Changed += OnChanged;
         Rooms.Notice += OnNotice;
-        tick = new(_ => { if (Rooms.Room is not null && !Rooms.Minimized) _ = InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+        tick = new(_ => { if (Rooms.Room is not null && !Rooms.Minimized) _ = InvokeAsync(TickAsync); }, null, 1000, 1000);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

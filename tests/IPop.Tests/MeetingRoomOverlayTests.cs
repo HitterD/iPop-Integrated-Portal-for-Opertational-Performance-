@@ -392,6 +392,38 @@ public class MeetingRoomOverlayTests
     }
 
     [Fact]
+    public async Task A_record_menu_left_open_on_full_opens_up_when_a_recorder_is_free_again()
+    {
+        var api = new Recorders(full: true);
+        using var ctx = Context(out var state, out _, api);
+        state.SetForTest(new("arabika", "Arabika", "hall-arabika", "wss://x", "t", true, "me"));
+        var cut = ctx.Render<MeetingRoomOverlay>();
+        async Task TenSeconds() { for (var i = 0; i < 10; i++) await cut.InvokeAsync(cut.Instance.TickAsync); }
+
+        cut.Find("button.mr-rec").Click();
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        await TenSeconds();
+        Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled"));   // still full
+
+        api.Full = false;
+        await TenSeconds();
+        Assert.False(cut.Find(".mr-opt-srv").HasAttribute("disabled"));
+        Assert.DoesNotContain("Full right now", cut.Find(".mr-opt-srv").TextContent);
+
+        var asked = api.Asked;
+        await TenSeconds();
+        Assert.Equal(asked, api.Asked);   // free: nothing left to wait for
+        api.Full = true;
+        cut.Find("button.mr-rec").Click();   // close
+        cut.Find("button.mr-rec").Click();   // open: full again
+        cut.WaitForAssertion(() => Assert.True(cut.Find(".mr-opt-srv").HasAttribute("disabled")));
+        cut.Find("button.mr-rec").Click();
+        asked = api.Asked;
+        await TenSeconds();
+        Assert.Equal(asked, api.Asked);   // closed while full: no polling
+    }
+
+    [Fact]
     public void Losing_the_last_recorder_after_the_click_says_the_meeting_goes_on_and_offers_this_pc()
     {
         using var ctx = Context(out var state, out _, new Recorders(full: false));
@@ -409,13 +441,18 @@ public class MeetingRoomOverlayTests
 
     private sealed class Recorders(bool full) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(request.RequestUri!.AbsolutePath switch
+        public bool Full { get; set; } = full;
+        public int Asked { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/meeting-rooms/recorders") Asked++;
+            return Task.FromResult(request.RequestUri.AbsolutePath switch
             {
-                "/api/meeting-rooms/recorders" => Reply(HttpStatusCode.OK, full ? """{"full":true}""" : """{"full":false}"""),
+                "/api/meeting-rooms/recorders" => Reply(HttpStatusCode.OK, Full ? """{"full":true}""" : """{"full":false}"""),
                 "/api/meeting-rooms/arabika/recordings" => Reply(HttpStatusCode.Conflict, """{"code":"recorders_full"}"""),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound),
             });
+        }
         private static HttpResponseMessage Reply(HttpStatusCode code, string body) =>
             new(code) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
     }
