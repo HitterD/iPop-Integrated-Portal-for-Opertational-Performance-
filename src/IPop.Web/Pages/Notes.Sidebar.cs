@@ -448,6 +448,15 @@ public partial class Notes
 
     // ── Trash ────────────────────────────────────────────────────────────────
 
+    /// Pages this tab is moving to Trash right now. The server sends "noteAccessLost" to every live connection on them,
+    /// this one included, before or after it answers the DELETE.
+    private readonly HashSet<Guid> trashing = [];
+    /// The "unsaved" flag of a refusal held back meanwhile, said after all if the delete fails.
+    private bool? heldRefusal;
+
+    /// The open page, or a parent of it, is being moved to Trash by this tab.
+    private bool LeavingForTrash => note is { } n && (trashing.Contains(n.Id) || n.Breadcrumb.Any(c => trashing.Contains(c.Id)));
+
     /// Moves a page (and its sub-pages) to Trash with an Undo toast; leaves it if it was open.
     private async Task TrashById(Guid id)
     {
@@ -458,17 +467,33 @@ public partial class Notes
         var title = DisplayTitle(page?.Title ?? (note?.Id == id ? note.Title : null));
         var wasOpen = note is { } n && (n.Id == id || n.Breadcrumb.Any(c => c.Id == id));
         var openId = note?.Id;
-        var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}");
-        if (disposed) return;
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't delete the page", ToastKind.Error); return; }
-        await LeaveRowAsync(id);
-        await LoadSidebarAsync();
-        if (disposed) return;
-        var parent = page?.ParentId ?? (note?.Id == id ? note.ParentId : null);
-        var landedOn = parent is { } pid && sidebar?.Pages.Any(x => x.Id == pid) == true ? pid : (Guid?)null;
-        if (wasOpen)
-            Nav.NavigateTo(landedOn is { } targetId ? $"/notes/{targetId}" : "/notes");
-        else await RefreshNoteAsync();
+        Guid? landedOn;
+        trashing.Add(id);
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}");
+            if (disposed) return;
+            if (!res.IsSuccessStatusCode)
+            {
+                Toasts.Show("Couldn't delete the page", ToastKind.Error);
+                trashing.Remove(id);
+                // We deleted nothing, so whatever was held back is real: someone else took the page away.
+                if (heldRefusal is { } unsaved) { heldRefusal = null; OnRefused("not_found", unsaved); }
+                return;
+            }
+            heldRefusal = null;
+            // Leave the page now: what the editor does later (its last snapshot gets a 404) must not look like lost access.
+            if (LeavingForTrash) await UnmountAsync();
+            await LeaveRowAsync(id);
+            await LoadSidebarAsync();
+            if (disposed) return;
+            var parent = page?.ParentId ?? (note?.Id == id ? note.ParentId : null);
+            landedOn = parent is { } pid && sidebar?.Pages.Any(x => x.Id == pid) == true ? pid : null;
+            if (wasOpen)
+                Nav.NavigateTo(landedOn is { } targetId ? $"/notes/{targetId}" : "/notes");
+            else await RefreshNoteAsync();
+        }
+        finally { trashing.Remove(id); }
 
         Toasts.ShowUndo($"“{title}” moved to Trash", async () =>
         {

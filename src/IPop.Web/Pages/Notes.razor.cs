@@ -446,6 +446,8 @@ public partial class Notes
     [JSInvokable]
     public void OnRefused(string reason, bool unsaved)
     {
+        // Our own Move to Trash, not someone taking the page away: TrashById speaks for it.
+        if (reason == "not_found" && LeavingForTrash) { heldRefusal = unsaved; return; }
         if (pop is Pop.Style or Pop.Emoji or Pop.Template or Pop.Repeat) pop = Pop.None;
         if (reason == "locked" && note is not null)
         {
