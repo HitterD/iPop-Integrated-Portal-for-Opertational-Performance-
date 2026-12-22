@@ -18,7 +18,7 @@ public static class MeetingRoomEndpoints
     public record RetentionRequest(int Days);
     public record JoinRequest(string? Password);
     /// v3: EndAt (UTC) wins; Minutes is the v2 form (from the start). One of them is required.
-    public record UseNowRequest(int? Minutes, string? Title, IReadOnlyList<string>? AttendeeNiks, DateTime? EndAt = null);
+    public record UseNowRequest(int? Minutes, string? Title, IReadOnlyList<string>? AttendeeNiks, DateTime? EndAt = null, string? TimeZone = null);
     public record UseNowResponse(Guid MeetingId, MeetingRoomJoinDto? Join);
     public record ExtendResponse(DateTime EndAt);
     public record ChatRequest(string? Text);
@@ -50,6 +50,15 @@ public static class MeetingRoomEndpoints
                     req.Title, req.AttendeeNiks ?? [], ct)
                 : await rooms.UseNowAsync(me, key, req.Minutes!.Value, req.Title, req.AttendeeNiks ?? [], ct);
             if (error is not null) return UseNowError(error, max);
+            if (RoomBookingRules.KnownZone(req.TimeZone) is { } zone)   // the clock the invitation is written in
+            {
+                try { await db.Meetings.Where(x => x.Id == meetingId).ExecuteUpdateAsync(s => s.SetProperty(x => x.TimeZone, zone), ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    // The room is booked: the invitation then uses the organizer's saved zone.
+                    MeetingEndpoints.NotifyLog(http)?.LogWarning(e, "Meeting {Meeting}: time zone not saved", meetingId);
+                }
+            }
             await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             var invited = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId && a.UserId != me).Select(a => a.UserId).ToListAsync(ct);
             if (notifs is not null && invited.Count > 0)

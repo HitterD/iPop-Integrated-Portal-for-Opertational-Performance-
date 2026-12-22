@@ -35,6 +35,14 @@ public static class MeetingLinkEndpoints
             return MeetingRoomEndpoints.JoinResponse(join);
         });
 
+        // The invitation to share (Meeting ID, passcode, the booker's times): organizer and invitees only, 404 for anyone else.
+        g.MapGet("/meetings/{id:guid}/invitation", async (Guid id, HttpContext http, IPopDbContext db, IMeetingLinkService links, CancellationToken ct) =>
+        {
+            if (await MeetingRoomEndpoints.UserIdAsync(http, db, ct) is not { } me) return Results.Unauthorized();
+            http.Response.Headers.CacheControl = "no-store";
+            return await links.InvitationAsync(me, id, ct) is { } invitation ? Results.Ok(invitation) : Results.NotFound();
+        });
+
         // Lock room (organizer, while the meeting runs): nobody new joins, invited people included; people inside stay.
         g.MapPut("/meetings/{id:guid}/lock", async (Guid id, LockRequest req, HttpContext http, IPopDbContext db, IMeetingLinkService links,
             IRealtime realtime, CancellationToken ct) =>

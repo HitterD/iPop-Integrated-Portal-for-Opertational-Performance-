@@ -1,0 +1,188 @@
+@* Meeting rooms 10, PR B (mockup 3): the one Invite panel, used after booking, in the booking detail (Calls and Calendar), in a
+   mail invitation and inside the meeting. Copy invitation first; Copy link, iPop Chat, Email and WhatsApp under it. Every
+   button sends the same text and link (MeetingInvitationText). GET /api/meeting-rooms/meetings/{id}/invitation answers only the
+   organizer and invitees; it is read again when the meeting changes, so an old passcode is never shared. *@
+@implements IDisposable
+@using IPop.Application.Hall
+@using IPop.Application.MeetingRooms
+@using IPop.Application.Realtime
+@inject AuthState Auth
+@inject MailComposerHost Mail
+@inject NavigationManager Nav
+@inject PhoneState Phone
+@inject IJSRuntime JS
+
+@if (!(missing && Quiet))
+{
+<section class="minv" aria-label="Invite people" aria-busy="@(invitation is null && !failed && !missing ? "true" : null)">
+    @if (invitation is { } m)
+    {
+        @if (picking)
+        {
+            <MeetingInviteChat @key="@("chat")" Text="@MeetingInvitationText.Full(m, Nav.BaseUri)" OnClose="ChatClosed" />
+        }
+        else
+        {
+            <div class="minv-main" @key="@("main")">
+                <div class="minv-keys">
+                    <div class="minv-kv"><span>Meeting ID</span><b>@MeetingCodes.Format(m.MeetingCode)</b><button type="button" class="minv-ib" title="Copy Meeting ID" aria-label="Copy Meeting ID" @onclick="@(() => CopyAsync(MeetingCodes.Format(m.MeetingCode), "Meeting ID copied."))"><i data-lucide="copy"></i></button></div>
+                    <div class="minv-kv"><span>Passcode</span><b>@RoomPasswords.Format(m.Passcode)</b><button type="button" class="minv-ib" title="Copy passcode" aria-label="Copy passcode" @onclick="@(() => CopyAsync(m.Passcode, "Passcode copied."))"><i data-lucide="copy"></i></button></div>
+                </div>
+                <div class="minv-link"><i data-lucide="link"></i><span>@MeetingInvitationText.Link(m, Nav.BaseUri)</span></div>
+                <button type="button" class="minv-primary minv-copy" @onclick="@(() => CopyAsync(MeetingInvitationText.Full(m, Nav.BaseUri), "Invitation copied."))"><i data-lucide="clipboard-copy"></i>Copy invitation</button>
+                <div class="minv-share" role="group" aria-label="Share the invitation">
+                    <button type="button" class="minv-s-link" @onclick="@(() => CopyAsync(MeetingInvitationText.Link(m, Nav.BaseUri), "Link copied."))"><i data-lucide="link"></i><span>Copy link</span></button>
+                    <button type="button" class="minv-s-chat" @ref="chatRef" @onclick="OpenChat"><i data-lucide="messages-square"></i><span>iPop Chat</span></button>
+                    <button type="button" class="minv-s-mail" @onclick="EmailAsync"><i data-lucide="mail"></i><span>Email</span></button>
+                    <button type="button" class="minv-s-wa" @onclick="WhatsAppAsync"><svg class="minv-wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5l1.3-4.2A8.6 8.6 0 1 1 8 19.3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="M9 8.2c.5-.4 1-.2 1.2.3l.7 1.7-.8 1c.8 1.5 1.9 2.6 3.5 3.3l.9-1 1.8.9c.1 1.1-.8 2-2 2-3.3-.2-6.4-3.3-6.5-6.3 0-.8.5-1.5 1.2-1.9z" fill="currentColor" /></svg><span>WhatsApp</span></button>
+                </div>
+                <div class="minv-status" role="status" aria-live="polite">
+                    @if (status is not null) { <p class="@(statusOk ? "ok" : "bad")">@status</p> }
+                </div>
+                @if (manual is not null)
+                {
+                    <textarea class="minv-manual" readonly rows="6" aria-label="Text to copy">@manual</textarea>
+                }
+                <p class="minv-net"><i data-lucide="shield-check"></i><span>@MeetingInvitationText.NetworkNote Only people with an iPop account can join.</span></p>
+            </div>
+        }
+    }
+    else if (failed)
+    {
+        <div class="minv-err" role="status"><span>The invitation can't be loaded right now.</span><button type="button" class="minv-retry" @onclick="LoadAsync">Retry</button></div>
+    }
+    else if (missing)
+    {
+        <div class="minv-err" role="status"><span>This invitation is no longer available.</span></div>
+    }
+    else
+    {
+        <div class="minv-skel" aria-hidden="true"><i></i><i></i></div>
+    }
+</section>
+}
+
+@code {
+    [Parameter, EditorRequired] public Guid MeetingId { get; set; }
+    /// Anything that makes the invitation out of date for this viewer (the passcode the host just changed): a new value reads it again.
+    [Parameter] public string? Stamp { get; set; }
+    /// Shows nothing (instead of a note) when this viewer may not share the meeting: a mail recipient who is not invited.
+    [Parameter] public bool Quiet { get; set; }
+    /// Before the mail draft opens: the host closes its dialog or minimizes the meeting, so the draft is on top.
+    [Parameter] public EventCallback OnLeave { get; set; }
+
+    private MeetingInvitationDto? invitation;
+    private bool failed, missing, picking, statusOk, disposed;
+    private string? status, manual;
+    private (Guid, string?)? loaded;
+    private int version;
+    private ElementReference chatRef;
+    private bool focusChat;
+    private IDisposable? changedSub;
+
+    protected override void OnInitialized() =>
+        changedSub = Auth.On<Guid>(RealtimeEvents.MeetingChanged, id => { if (id == MeetingId) _ = InvokeAsync(LoadAsync); });
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded == (MeetingId, Stamp)) return;
+        if (loaded?.Item1 != MeetingId) { invitation = null; picking = false; status = manual = null; }
+        loaded = (MeetingId, Stamp);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var mine = ++version;
+        var id = MeetingId;
+        MeetingInvitationDto? next = null;
+        var error = false;
+        try
+        {
+            var r = await Auth.GetResultAsync<MeetingInvitationDto>($"/api/meeting-rooms/meetings/{id}/invitation");
+            next = r.Value;
+            error = r.Value is null && r.Status != GetStatus.NotFound;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { error = true; }
+        if (disposed || mine != version) return;
+        // A failed refresh keeps what is on screen only while nothing says it is wrong.
+        if (error && invitation is not null) return;
+        if (invitation is not null && next != invitation) status = manual = null;
+        (invitation, failed, missing) = (next, error, next is null && !error);
+        StateHasChanged();
+    }
+
+    private async Task<bool> TryCopyAsync(string text)
+    {
+        try { return await JS.InvokeAsync<bool>("ipopLinks.copy", text); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { return false; }
+    }
+
+    private async Task CopyAsync(string text, string done) => Tell(await TryCopyAsync(text), text, done);
+
+    private void Tell(bool ok, string text, string done)
+    {
+        statusOk = ok;
+        status = ok ? done : "Couldn't copy. Select the text below and copy it.";
+        manual = ok ? null : text;
+    }
+
+    /// The whole message goes to the clipboard first, so nothing is lost on a PC without the WhatsApp app: the page cannot
+    /// know whether the app opened, and the note stays on screen.
+    private async Task WhatsAppAsync()
+    {
+        if (invitation is not { } m) return;
+        var text = MeetingInvitationText.WhatsApp(m, Nav.BaseUri);
+        bool ok;
+        try { ok = await JS.InvokeAsync<bool>("ipopInvite.whatsApp", text, MeetingInvitationText.WhatsAppUri(m, Nav.BaseUri)); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { ok = false; }
+        Tell(ok, text, "Invitation copied. If WhatsApp doesn't open, paste it into your chat.");
+        if (!ok) status = "Opening WhatsApp. If it doesn't open, select the text below and copy it.";
+    }
+
+    /// A filled-in iPop Mail draft, handed over in memory: never through an address.
+    private async Task EmailAsync()
+    {
+        if (invitation is not { } m) return;
+        if (Mail.Instance is not { } composer) { Tell(false, MeetingInvitationText.Full(m, Nav.BaseUri), ""); return; }
+        await LeaveAsync();
+        composer.OpenNew(initialSubject: MeetingInvitationText.Subject(m), initialBody: MeetingInvitationText.Html(m, Nav.BaseUri));
+    }
+
+    /// Closes the host. On a phone its sheet takes back its history entry (history.back), and a composer that is already open
+    /// tucks itself away on any location change: wait for that change (or for none) before the draft opens.
+    private async Task LeaveAsync()
+    {
+        if (!Phone.IsPhone) { await OnLeave.InvokeAsync(); return; }
+        var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnMoved(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => moved.TrySetResult();
+        Nav.LocationChanged += OnMoved;
+        try
+        {
+            await OnLeave.InvokeAsync();
+            await Task.WhenAny(moved.Task, Task.Delay(500));
+        }
+        finally { Nav.LocationChanged -= OnMoved; }
+    }
+
+    private void OpenChat() { status = manual = null; picking = true; }
+
+    private void ChatClosed(string? result)
+    {
+        picking = false;
+        focusChat = true;
+        (status, statusOk, manual) = (result, true, null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (focusChat) { focusChat = false; await chatRef.FocusAsync(true); }
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    public void Dispose() { disposed = true; changedSub?.Dispose(); }
+}

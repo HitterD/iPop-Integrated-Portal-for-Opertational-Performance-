@@ -347,7 +347,7 @@ public static partial class CalendarEndpoints
                 Id = Guid.NewGuid(), Title = title, StartAt = start, EndAt = end, OrganizerId = userId, Status = "aktif",
                 RoomId = req.RoomId, Location = ev.Location, Link = ev.Link, Agenda = ev.Notes,
                 ReminderMinutes = ev.ReminderMinutes, Visibility = ev.Visibility, CreatedAt = DateTime.UtcNow, SentById = actedBy,
-                Kind = NewMeetingKind(req, ev.Location, ev.Link),
+                Kind = NewMeetingKind(req, ev.Location, ev.Link), TimeZone = BookerZone(req, actedBy),
             };
             await MeetingEndpoints.SyncRoomPasswordAsync(db, meeting, ct);
             db.Meetings.Add(meeting);
@@ -408,6 +408,7 @@ public static partial class CalendarEndpoints
             ApplyDetails(ev, req, title, start, end);
             ev.UpdatedById = actedBy;
             if (CalendarVisibility.IsEventLevel(req.Visibility)) m.Visibility = req.Visibility!;
+            m.TimeZone = BookerZone(req, actedBy) ?? m.TimeZone;
         }
         else
         {
@@ -432,7 +433,7 @@ public static partial class CalendarEndpoints
                     Id = Guid.NewGuid(), Title = title, StartAt = start, EndAt = end, OrganizerId = userId, Status = "aktif",
                     RoomId = req.RoomId, Location = ev.Location, Link = ev.Link, Agenda = ev.Notes,
                     ReminderMinutes = ev.ReminderMinutes, Visibility = ev.Visibility, CreatedAt = DateTime.UtcNow, SentById = actedBy,
-                    Kind = NewMeetingKind(req, ev.Location, ev.Link),
+                    Kind = NewMeetingKind(req, ev.Location, ev.Link), TimeZone = BookerZone(req, actedBy),
                 };
                 await MeetingEndpoints.SyncRoomPasswordAsync(db, meeting, ct);
                 db.Meetings.Add(meeting);
@@ -477,6 +478,11 @@ public static partial class CalendarEndpoints
         await db.SaveChangesAsync(ct);
         return (SaveResult.Ok, ev.Title, attendees);
     }
+
+    /// The booker's browser zone: only the clock a room invitation is written in, never the times or the rules. Unknown ids are
+    /// ignored; a delegate's zone is not the organizer's (their saved zone is used then).
+    private static string? BookerZone(SaveEventRequest req, Guid? actedBy) =>
+        actedBy is null ? IPop.Application.MeetingRooms.RoomBookingRules.KnownZone(req.TimeZone) : null;
 
     private static async Task<(bool Ok, List<Guid> Ids)> ResolveAttendeesAsync(IPopDbContext db, Guid userId, SaveEventRequest req, CancellationToken ct)
     {
@@ -637,7 +643,7 @@ public static partial class CalendarEndpoints
         string? Link = null, string? Notes = null, int? ReminderMinutes = null, IReadOnlyList<Guid>? AttendeeIds = null,
         Guid? RoomId = null, string? Type = null, IReadOnlyList<string>? AttendeeNiks = null, string? Visibility = null,
         string? OwnerNik = null, string? Recurrence = null, string? Kind = null, IReadOnlyList<OccurrenceOverride>? Overrides = null,
-        Guid? CustomTypeId = null, Guid? OwnerId = null)
+        Guid? CustomTypeId = null, Guid? OwnerId = null, string? TimeZone = null)
     {
         public bool HasAttendees => AttendeeIds is { Count: > 0 } || AttendeeNiks is { Count: > 0 };
         /// PUT only: the body had no "customTypeId" at all, so the event keeps the type it has (an explicit null clears it).

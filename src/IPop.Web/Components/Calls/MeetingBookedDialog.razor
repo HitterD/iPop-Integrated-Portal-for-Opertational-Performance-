@@ -1,0 +1,86 @@
+@* Right after a room is booked (mockup 3a): "Kalosi is booked" with the Invite panel. A dialog on desktop, a sheet on phones. *@
+@implements IDisposable
+@inject AuthState Auth
+@inject PhoneState Phone
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@if (Phone.IsPhone)
+{
+    <BottomSheet Open="true" OpenChanged="_ => OnClose.InvokeAsync()" Title="Room booked" Size="SheetSize.Tall" Class="minv-booked-phone">
+        <Trailing><button type="button" class="ph-txt" @onclick="OnClose">Done</button></Trailing>
+        <ChildContent><section class="@($"sheet2 bottom r-{Booked.RoomKey}")">@Head @Invite</section></ChildContent>
+    </BottomSheet>
+}
+else
+{
+    <div class="sheet2-scrim" @onclick="OnClose">
+        <section class="@($"sheet2 minv-booked r-{Booked.RoomKey}")" role="dialog" aria-modal="true" aria-labelledby="minv-booked-t" @onclick:stopPropagation="true" @onkeydown="KeyAsync">
+            @Head
+            @Invite
+            <div class="sh-f">
+                <button type="button" class="btn gray" @onclick="OpenCalendarAsync"><i data-lucide="calendar-check"></i>Open in Calendar</button><span class="spacer"></span>
+                <button type="button" class="btn filled minv-done" @ref="doneRef" @onclick="OnClose">Done</button>
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    /// What was booked, for the header (the panel reads the invitation itself).
+    public sealed record Info(Guid MeetingId, string RoomKey, string RoomName, string Title, string When);
+
+    /// From the answer to POST /api/calendar/events (it carries meetingId); null when it cannot be read: the booking stands, only
+    /// the panel is not shown.
+    public static async Task<Info?> ReadAsync(HttpResponseMessage res, string roomKey, string roomName, string title, string when)
+    {
+        try
+        {
+            var body = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            return body.ValueKind == System.Text.Json.JsonValueKind.Object && body.TryGetProperty("meetingId", out var v)
+                && v.ValueKind == System.Text.Json.JsonValueKind.String && v.TryGetGuid(out var id) && id != Guid.Empty
+                ? new Info(id, roomKey, roomName, title, when) : null;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or NotSupportedException or HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    [Parameter, EditorRequired] public Info Booked { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference doneRef;
+    private bool focused;
+
+    private RenderFragment Head => @<div class="sh-h">
+        <span class="sw"><i data-lucide="calendar-check"></i></span>
+        <span><b id="minv-booked-t">@Booked.RoomName is booked</b><small>@Booked.Title · @Booked.When</small></span>
+        @if (!Phone.IsPhone) { <button type="button" class="x" title="Close" aria-label="Close" @onclick="OnClose"><i data-lucide="x"></i></button> }
+    </div>;
+
+    private RenderFragment Invite => @<div class="sh-b"><MeetingInvitePanel MeetingId="Booked.MeetingId" OnLeave="OnClose" /></div>;
+
+    protected override void OnInitialized() => Phone.Changed += OnPhoneChanged;
+    private void OnPhoneChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private Task KeyAsync(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    private sealed record EventRef(Guid EventId, DateTime StartAt);
+
+    private async Task OpenCalendarAsync()
+    {
+        var r = await Auth.GetAsync<EventRef>($"/api/calendar/meetings/{Booked.MeetingId}/event");
+        await OnClose.InvokeAsync();
+        Nav.NavigateTo(r is null ? "/calendar" : CalendarLinks.Event(r.EventId, r.StartAt));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (!focused && !Phone.IsPhone) { focused = true; await doneRef.FocusAsync(); }
+            await JS.InvokeVoidAsync("ipop.icons");
+        }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
+
+    public void Dispose() => Phone.Changed -= OnPhoneChanged;
+}

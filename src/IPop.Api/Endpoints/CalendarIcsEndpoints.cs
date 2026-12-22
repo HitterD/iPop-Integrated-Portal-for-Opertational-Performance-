@@ -59,7 +59,7 @@ public static class CalendarIcsEndpoints
         app.MapGet(FeedPath + "{file}", async (string file, HttpContext http, IPopDbContext db, ExternalCalendarOptions options, CancellationToken ct) =>
         {
             var token = file.EndsWith(".ics", StringComparison.OrdinalIgnoreCase) ? file[..^4] : file;
-            var body = await RenderAsync(db, token, HostOf(options, http), DateTime.UtcNow, ct);
+            var body = await RenderAsync(db, token, HostOf(options, http), DateTime.UtcNow, ct, options.PublicWebUrl);
             if (body is null) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["X-Robots-Tag"] = "noindex";
@@ -69,7 +69,8 @@ public static class CalendarIcsEndpoints
     }
 
     /// The owner's ICS text for an active token, or null (unknown, revoked, malformed). Records the fetch time.
-    public static async Task<string?> RenderAsync(IPopDbContext db, string token, string host, DateTime nowUtc, CancellationToken ct)
+    public static async Task<string?> RenderAsync(IPopDbContext db, string token, string host, DateTime nowUtc, CancellationToken ct,
+        string? webUrl = null)
     {
         if (token.Length is < 20 or > 100) return null;
         var hash = HashToken(token);
@@ -81,7 +82,7 @@ public static class CalendarIcsEndpoints
             feed.LastFetchedAt = nowUtc;
             await db.SaveChangesAsync(ct);
         }
-        return CalendarIcsWriter.Write(items, feed.IncludeDetails, host, nowUtc);
+        return CalendarIcsWriter.Write(items, feed.IncludeDetails, host, nowUtc, webUrl);
     }
 
     /// A new token for the user; any earlier feed is revoked (Regenerate). Details stay as they were (default Busy only).

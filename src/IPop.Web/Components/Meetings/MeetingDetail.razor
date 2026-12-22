@@ -81,7 +81,12 @@
     </div>
 
     <div class="acts">
-        @if (m.JoinHref is not null && !m.Cancelled)
+        @if (m.ShowsPassword && !ended)
+        {
+            @* A room booking is shared with its own link: the Invite panel below (Meeting rooms 10). *@
+            <button type="button" class="act invite" @ref="inviteRef" @onclick="ShowInviteAsync"><i><i data-lucide="user-plus"></i></i>Invite</button>
+        }
+        else if (m.JoinHref is not null && !m.Cancelled)
         {
             <button type="button" class="act copy" @onclick="() => CopyAsync(m.JoinHref!, true)"><i><i data-lucide="link"></i></i>Copy link</button>
         }
@@ -253,6 +258,14 @@
     [Parameter] public EventCallback OnClose { get; set; }
     /// In-person meetings: Going / Maybe / Can't go in the header (accept | maybe | decline).
     [Parameter] public EventCallback<string> OnRespond { get; set; }
+
+    private ElementReference inviteRef;
+
+    private async Task ShowInviteAsync()
+    {
+        try { await JS.InvokeVoidAsync("ipopInvite.reveal", inviteRef); }
+        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+    }
 
     private static readonly (string Value, string Label, string? Icon)[] Answers =
         [("accept", "Going", "check"), ("maybe", "Maybe", null), ("decline", "Can't go", null)];

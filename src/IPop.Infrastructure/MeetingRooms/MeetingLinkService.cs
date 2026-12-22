@@ -134,6 +134,23 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
         }
     }
 
+    public async Task<MeetingInvitationDto?> InvitationAsync(Guid userId, Guid meetingId, CancellationToken ct)
+    {
+        var m = await db.Meetings.AsNoTracking()
+            .Where(x => x.Id == meetingId && x.Status != MeetingStatus.Cancelled
+                && (x.OrganizerId == userId || x.Attendees.Any(a => a.UserId == userId && a.RsvpStatus != "decline")))
+            .Select(x => new { x.MeetingCode, x.RoomPassword, x.Title, x.Location, x.StartAt, x.EndAt, x.OrganizerId, x.TimeZone,
+                Organizer = x.Organizer.Name, OrganizerZone = x.Organizer.TimeZoneId })
+            .FirstOrDefaultAsync(ct);
+        if (m is not { MeetingCode: { } code, RoomPassword: { } passcode } || HallBooking.RoomKey(m.Location) is not { } key) return null;
+        var name = await db.HallRooms.AsNoTracking().Where(r => r.Key == key).Select(r => r.Name).FirstOrDefaultAsync(ct) ?? key;
+        var start = Utc(m.StartAt);
+        // The zone of the browser that booked it, else the organizer's saved zone, else the office's (WIB).
+        var zone = RoomBookingRules.ResolveZone(string.IsNullOrWhiteSpace(m.TimeZone) ? m.OrganizerZone : m.TimeZone);
+        return new MeetingInvitationDto(meetingId, code, passcode, m.Title, key, name, start, Utc(m.EndAt), m.OrganizerId, m.Organizer,
+            (int)zone.GetUtcOffset(start).TotalMinutes);
+    }
+
     public async Task<string?> SetLockAsync(Guid userId, Guid meetingId, bool locked, CancellationToken ct)
     {
         var m = await db.Meetings.FirstOrDefaultAsync(x => x.Id == meetingId, ct);

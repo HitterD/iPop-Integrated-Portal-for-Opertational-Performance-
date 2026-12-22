@@ -297,7 +297,8 @@ public class MeetingKitTests
         Assert.Empty(attendee.FindAll(".ir .change"));
         Assert.Single(attendee.FindAll(".act.host"));
         Assert.Single(attendee.FindAll(".act.calendar"));
-        Assert.Single(attendee.FindAll(".act.copy"));
+        Assert.Single(attendee.FindAll(".act.invite"));   // a room is shared with its invitation, not with a room address
+        Assert.Empty(attendee.FindAll(".act.copy"));
 
         int edits = 0, cancels = 0, changes = 0, opens = 0;
         var organizer = ctx.Render<MeetingDetail>(p => p
@@ -358,14 +359,14 @@ public class MeetingKitTests
         using var ctx = Context(api, Me);
         var start = DateTime.UtcNow.AddDays(1);
         var invited = Detail(ctx, Meeting("room", start), DateTime.UtcNow);
-        invited.WaitForAssertion(() => Assert.Single(invited.FindAll(".mrt-pw-box")));
+        invited.WaitForAssertion(() => Assert.Single(invited.FindAll(".minv-copy")));
 
         // Someone who opens it through a calendar share but is not on the invite: no box, no request.
         var outsider = Guid.NewGuid();
         var gets = api.MeetingGets;
         var cut = Detail(ctx, Meeting("room", start), DateTime.UtcNow, me: outsider);
         Thread.Sleep(80);
-        Assert.Empty(cut.FindAll(".mrt-pw-box"));
+        Assert.Empty(cut.FindAll(".minv"));
         Assert.Equal(gets, api.MeetingGets);
 
         // Declined: not shown either. Voice: never.
@@ -430,6 +431,8 @@ public class MeetingKitTests
         ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton<PeopleLinks>();
         ctx.Services.AddScoped<PhotoViewerState>();
+        ctx.Services.AddScoped<MailComposerHost>();
+        ctx.Services.AddSingleton(new PhoneState(ctx.JSInterop.JSRuntime));
         return ctx;
     }
 
@@ -442,6 +445,10 @@ public class MeetingKitTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var seg = request.RequestUri!.AbsolutePath.Split('/');
+            if (seg[^1] == "invitation" && Meetings.ContainsKey(Guid.Parse(seg[^2])))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                    $$"""{"meetingId":"{{seg[^2]}}","meetingCode":"482193706","passcode":"482917","title":"Weekly ICT","roomKey":"kalosi","roomName":"Kalosi","startAt":"2026-12-22T03:00:00Z","endAt":"2026-12-22T04:00:00Z","organizerId":"{{Host}}","organizerName":"Alphin Host","utcOffsetMinutes":420}""",
+                    Encoding.UTF8, "application/json") });
             if (request.Method == HttpMethod.Get && request.RequestUri.AbsolutePath.StartsWith("/api/meetings/") && Guid.TryParse(seg[^1], out var mid))
             {
                 Interlocked.Increment(ref meetingGets);

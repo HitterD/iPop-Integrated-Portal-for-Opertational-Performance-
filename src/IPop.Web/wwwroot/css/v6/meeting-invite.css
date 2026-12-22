@@ -1,0 +1,95 @@
+/* Meeting rooms 10, PR B (mockup 3): the Invite panel (.minv) after booking, in the booking detail, in a mail invitation and
+   inside the meeting, its iPop Chat picker (.minv-chat) and the in-meeting popover (.mr-invpop, always dark). */
+.minv { container-type:inline-size; display:flex; flex-direction:column; text-align:left; color:var(--ink); min-width:0;
+  --mi-tray:color-mix(in srgb, var(--ink) 6%, transparent); --mi-btn:var(--surface); --mi-ink3:var(--ink-3); --mi-line:var(--line); --mi-ok:var(--success-ink); --mi-bad:var(--danger); }
+.minv-main, .minv-chat { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.minv button { font-family:inherit; cursor:pointer; border:0; }
+.minv button:disabled { cursor:default; opacity:.55; }
+.minv button:focus-visible, .minv textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.minv .lucide { width:16px; height:16px; flex:none; }
+
+.minv-keys { display:grid; grid-template-columns:1.15fr 1fr; gap:8px; }
+.minv-kv { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; padding:9px 8px 9px 12px; border-radius:12px; background:var(--mi-tray); }
+.minv-kv span { grid-column:1; font-size:12px; font-weight:600; color:var(--mi-ink3); }
+.minv-kv b { grid-column:1; font-size:18px; font-weight:700; letter-spacing:.02em; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--ink); }
+.minv .minv-ib { grid-column:2; grid-row:1 / span 2; width:32px; height:32px; padding:0; border-radius:50%; display:grid; place-items:center; background:var(--mi-btn); color:var(--ink-2); box-shadow:0 0 0 .5px var(--mi-line); }
+.minv-link { display:flex; align-items:center; gap:8px; padding:0 2px; font-size:12.5px; color:var(--mi-ink3); min-width:0; }
+.minv-link span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all; }
+.minv .minv-primary { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:44px; padding:0 18px; border-radius:12px; background:#2e9e5b; color:#fff; font-size:15px; font-weight:650; }
+.minv .minv-primary:not(:disabled):hover { background:#278a4f; }
+.minv-share { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px; }
+.minv .minv-share button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; min-height:58px; padding:0 2px; border-radius:12px; background:var(--mi-tray); color:var(--ink); font-size:12px; font-weight:600; white-space:nowrap; }
+.minv .minv-share button:hover, .minv .minv-ib:hover { background:color-mix(in srgb, var(--ink) 12%, transparent); }
+.minv-share .lucide, .minv-wa { width:19px; height:19px; color:var(--mi-ok); }
+.minv-status:empty { display:none; }
+.minv-status p { margin:0; font-size:13px; line-height:1.4; font-weight:600; color:var(--mi-ok); }
+.minv-status p.bad, .minv-note.bad { color:var(--mi-bad); }
+.minv-manual { width:100%; box-sizing:border-box; resize:vertical; border:1px solid var(--mi-line); border-radius:12px; padding:10px 12px; background:var(--mi-tray); color:var(--ink); font:13px/1.45 inherit; user-select:text; }
+.minv-net { display:flex; align-items:flex-start; gap:8px; margin:0; font-size:12px; line-height:1.45; color:var(--mi-ink3); }
+.minv .minv-net .lucide { width:14px; height:14px; margin-top:2px; }
+.minv-err { display:flex; align-items:center; gap:12px; justify-content:space-between; font-size:13.5px; color:var(--ink-2); }
+.minv .minv-retry { min-height:34px; padding:0 14px; border-radius:999px; background:var(--mi-tray); color:var(--ink); font-size:13px; font-weight:650; }
+.minv-skel { display:grid; gap:10px; }
+.minv-skel i { height:58px; border-radius:12px; background:var(--mi-tray); }
+.minv-skel i + i { height:44px; }
+
+/* narrow places (Calendar drawer, meeting popover, phones): the 9 digits and their button both fit */
+@container (max-width: 390px) {
+  .minv-keys { grid-template-columns:1.25fr 1fr; gap:6px; }
+  .minv-kv { padding:8px 6px 8px 10px; }
+  .minv-kv b { font-size:15.5px; letter-spacing:0; }
+  .minv .minv-ib { width:28px; height:28px; }
+  .minv .minv-ib .lucide { width:14px; height:14px; }
+}
+
+/* booking detail and mail */
+.minv-h { margin:14px 4px 7px; font-size:13.5px; font-weight:650; color:var(--ink); }
+.minv-card:not(:has(.minv)) { display:none; }
+.minv-card { padding:12px; border-radius:16px; background:var(--surface); box-shadow:0 0 0 1px var(--line); }
+.minv-in-mail { max-width:460px; margin-top:10px; }
+
+/* after booking */
+.sheet2.minv-booked { max-width:460px; }
+
+/* iPop Chat picker */
+.minv-chat-h { display:flex; align-items:center; gap:6px; }
+.minv-chat-h b { font-size:15px; }
+.minv .minv-back { width:32px; height:32px; margin-left:-6px; padding:0; border-radius:50%; display:grid; place-items:center; background:none; color:var(--ink-2); }
+.minv .minv-back .lucide { width:20px; height:20px; }
+.minv-search { display:flex; align-items:center; gap:8px; height:40px; padding:0 12px; border-radius:12px; background:var(--mi-tray); color:var(--mi-ink3); }
+.minv-search:focus-within { box-shadow:0 0 0 2px var(--accent); }
+.minv-search input, .minv-search input:focus { flex:1; min-width:0; height:100%; padding:0; border:0; outline:0; box-shadow:none; background:none; color:var(--ink); font:inherit; font-size:14px; }
+.minv-list { display:flex; flex-direction:column; max-height:264px; overflow-y:auto; overscroll-behavior:contain; }
+.minv .minv-pick { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:6px; border-radius:10px; background:none; color:var(--ink); text-align:left; flex:none; }
+.minv .minv-pick:hover { background:var(--mi-tray); }
+.minv .minv-pick:focus-visible { outline-offset:-2px; }
+.minv-gav { width:32px; height:32px; flex:none; border-radius:10px; display:grid; place-items:center; background:#0f766e; color:#fff; }
+.minv-pt { flex:1; min-width:0; display:flex; flex-direction:column; }
+.minv-pt b { font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.minv-pt small { font-size:12px; color:var(--mi-ink3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.minv-ck { flex:none; width:22px; height:22px; border-radius:50%; display:grid; place-items:center; box-shadow:inset 0 0 0 1.5px var(--mi-ink3); color:transparent; }
+.minv-pick.on .minv-ck { background:#2e9e5b; box-shadow:none; color:#fff; }
+.minv .minv-ck .lucide { width:13px; height:13px; stroke-width:3; }
+.minv-note { margin:0; padding:8px 4px; font-size:13px; color:var(--mi-ink3); }
+
+/* inside the meeting: always dark, whatever the theme */
+.mr-meet .minv { --ink:#fff; --ink-2:#e5e5ea; --mi-tray:rgba(255,255,255,.09); --mi-btn:rgba(255,255,255,.12); --mi-ink3:#b4b4ba; --mi-line:rgba(255,255,255,.16); --mi-ok:#5fd08a; --mi-bad:#ff8a80; --accent:#64d2ff; color:#fff; }
+.mr-meet .minv button { color:#fff; }
+.mr-meet .mr-gbtn.mr-invite.on { background:#fff !important; color:#1d1d1f; }
+.mr-invpop { position:absolute; top:66px; right:22px; width:392px; max-width:calc(100vw - 44px); max-height:calc(100% - 190px); overflow-y:auto; box-sizing:border-box; z-index:10; padding:14px; border-radius:18px; color:#fff;
+  background:#232326; box-shadow:0 24px 60px -16px rgba(0,0,0,.7), 0 0 0 .5px rgba(255,255,255,.18); }
+.mr-invpop:focus { outline:none; }
+.mr-invpop-h { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.mr-invpop-h b { font-size:15px; }
+.mr-meet .mr-invpop-h button { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:rgba(255,255,255,.12); color:#fff; }
+.mr-meet .mr-invpop-h svg.lucide { width:15px; height:15px; }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .minv-search input, .minv-search input:focus { font-size:16px; }
+  .minv-list { max-height:46vh; }
+  .minv-in-mail { max-width:none; }
+  .minv-booked-phone .sheet2.bottom { border:0; box-shadow:none; background:none; }
+  .mr-meet .m-meet-invite-sheet { height:auto; max-height:calc(100dvh - var(--m-safe-t, 0px) - 10px); background:#1c1c1e; color:#f5f5f7; }
+  .mr-meet .m-meet-invite-sheet .ph-txt { color:#64d2ff; }
+  .m-meet-invite-sheet .minv { padding:8px 16px calc(20px + env(safe-area-inset-bottom, 0px)); }
+}

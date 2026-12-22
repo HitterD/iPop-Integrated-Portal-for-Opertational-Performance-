@@ -14,11 +14,6 @@ public sealed partial class MeetingRoomState
     /// Lock room is on (room metadata). Everyone in the room sees it; only the organizer can change it.
     public bool Locked => Booking?.LockedAt is not null;
 
-    /// The per-meeting link, with the passcode in the fragment (never sent to a server). Null for people who do not have it.
-    public string? MeetingLink(string baseUri) =>
-        MeetingCode is { } code && RoomPassword is { } pc
-            ? new Uri(new Uri(baseUri), IPop.Application.Hall.MeetingCodes.LinkPath(code).TrimStart('/')) + "#p=" + pc : null;
-
     /// Joins through POST /api/meeting-rooms/links/join. Errors as <see cref="JoinAsync"/>, plus a link state that is not
     /// "ready" (early, ended, cancelled, locked, old_passcode) and "wrong" / "too_many_attempts".
     public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinByLinkAsync(string key, string code, string passcode) =>

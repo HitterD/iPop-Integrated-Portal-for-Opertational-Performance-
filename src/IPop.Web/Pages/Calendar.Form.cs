@@ -239,6 +239,7 @@ public partial class Calendar
             recurrence = form.Id is null ? RepeatRule : null,
             overrides,
             customTypeId = form.CustomTypeId,
+            timeZone = TimeZoneInfo.Local.Id,
         };
         var scope = "this";
         if (form.Id is not null && InSeries)

@@ -144,4 +144,9 @@
 .mr-locked { display:inline-flex; align-items:center; gap:5px; height:26px; margin-left:12px; padding:0 10px; border-radius:999px;
   background:rgba(255,214,10,.16); color:#ffd60a; font-size:13px; font-weight:700; white-space:nowrap; }
 .mr-locked .lucide { width:14px; height:14px; }
+/* phone header: under the room name, so it stays in sight without taking room from the buttons */
+.m-meet-name { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:center; line-height:1.25; }
+.m-meet-top .m-meet-name b { flex:none; }
+.m-meet-locked { display:flex; align-items:center; gap:4px; color:#ffd60a; font-size:12px; font-weight:700; }
+.mr-meet .m-meet-locked svg.lucide { width:13px; height:13px; }
 @media (prefers-reduced-motion: reduce) { .mhc-switch, .mhc-switch::after { transition:none; } }

@@ -230,12 +230,16 @@
 
 @if (sheet is { } sh)
 {
-    <IPop.Web.Components.Meetings.BookingSheet RoomKey="@sh.Key" Mode="@sh.Mode" PrefillStart="sh.Start" Now="Now" OnClose="CloseSheet" OnJoin="BookedNowAsync" OnBooked="BookedLaterAsync" />
+    <IPop.Web.Components.Meetings.BookingSheet RoomKey="@sh.Key" Mode="@sh.Mode" PrefillStart="sh.Start" Now="Now" OnClose="CloseSheet" OnJoin="BookedNowAsync" OnBooked="BookedLaterAsync" OnInvite="ShowInvite" />
 }
 @if (slot is { } sl)
 {
-    <RoomSlotSheet Room="sl.Room" Day="sl.Day" Start="sl.Start" Minutes="sl.Minutes" Now="Now" OnClose="() => slot = null" OnBooked="BookedLaterAsync" OnConflict="_ => dayVersion++"
+    <RoomSlotSheet Room="sl.Room" Day="sl.Day" Start="sl.Start" Minutes="sl.Minutes" Now="Now" OnClose="() => slot = null" OnBooked="BookedLaterAsync" OnInvite="ShowInvite" OnConflict="_ => dayVersion++"
                    OnMore="start => { slot = null; sheet = new(sl.Room.Key, IPop.Web.Components.Meetings.BookingSheet.ModeBook, start); }" />
+}
+@if (booked is { } bk)
+{
+    <MeetingBookedDialog Booked="bk" OnClose="() => booked = null" />
 }
 
 @code {
@@ -289,6 +293,8 @@
     // Calls clarity §3: a free slot on the board opens the quick sheet; bookings bump dayVersion so the board reloads.
     private RoomsTodayBoard.SlotPick? slot;
     private int dayVersion, pollTicks;
+    private MeetingBookedDialog.Info? booked;
+    private void ShowInvite(MeetingBookedDialog.Info info) { booked = info; StateHasChanged(); }
     private void OpenSlot(RoomsTodayBoard.SlotPick pick) => slot = pick;
 
     // Recordings: delete (v2 §2.8) and the player's chat (v2 §2.10)
