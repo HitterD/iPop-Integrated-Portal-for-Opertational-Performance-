@@ -392,3 +392,25 @@ test('after failed tries on a narrow link, the link coming back still climbs L3 
   assert.equal(st.level, 0);
   assert.ok(t * 5 <= 100, `took ${t * 5} s`);
 });
+
+test('a failed try with two downs in a row (the queue not yet drained) still doubles the wait', () => {
+  // A link that only fits L2, no availableOutgoingBitrate (Firefox / Safari): above L2 the loss is bad, and it lasts
+  // three samples after each try (the queue drains), so a try ends in two downs in a row. Was 240 switches in 60 min.
+  let lag = 0;
+  const at = st => { if (st.level < 2) lag = 3; const loss = lag > 0 ? 0.1 : 0; if (lag > 0) lag--; return { aob: null, loss, rtt: 0.02 }; };
+  let st = { ...q.ladderStart(false), level: 2 }, n = 0;
+  const waits = [];
+  for (let i = 0; i < 720; i++) {   // 60 min
+    const was = st.level; st = q.ladderNext(st, at(st), WIFI);
+    if (st.level !== was) n++;
+    if (st.level > was) waits.push(st.probeEvery);
+  }
+  assert.ok(n <= 40, `${n} switches in 60 min`);
+  assert.ok(waits.every((w, i) => i === 0 || w >= waits[i - 1]), `the wait never shrinks back: ${waits}`);
+  // Two downs in a row right after a try: the second one does not reset the wait.
+  let s2 = { ...q.ladderStart(false), level: 1, probeEvery: 8, sinceUp: 0, grace: 3 };
+  for (let i = 0; i < 2; i++) s2 = q.ladderNext(s2, { aob: null, loss: 0.2, rtt: 0.02 }, WIFI);
+  assert.deepEqual([s2.level, s2.probeEvery], [2, 16]);
+  for (let i = 0; i < 2; i++) s2 = q.ladderNext(s2, { aob: null, loss: 0.2, rtt: 0.02 }, WIFI);
+  assert.deepEqual([s2.level, s2.probeEvery], [3, 16], 'the second down keeps the doubled wait');
+});

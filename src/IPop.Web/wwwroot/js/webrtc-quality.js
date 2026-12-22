@@ -127,7 +127,7 @@
   /// (CPU limits are left to the browser's balanced degradation: qualityLimitationReason is not used at all.)
   function ladderNext(st, s, { metered: m, warm }) {
     const R = RULES, best = top(m), bottom = LADDER.length - 1, cap = i => LADDER[i].maxBitrate;
-    const n = { ...st, sinceUp: st.sinceUp + 1 };
+    const n = { ...st, sinceUp: st.sinceUp + 1, sinceDown: (st.sinceDown ?? Infinity) + 1 };
     if (n.level < best) n.level = best;
     const bad = (typeof s.loss === 'number' && s.loss > R.maxLoss) || (typeof s.rtt === 'number' && s.rtt > R.maxRtt);
     const trust = !warm && n.grace <= 0 && typeof s.aob === 'number';
@@ -140,8 +140,10 @@
     if (n.down >= R.downSamples && n.level < bottom) {
       let to = n.level + 1;
       if (narrow && !bad) while (to < bottom && s.aob < R.downAt * cap(to)) to++;
-      const failedTry = n.sinceUp <= R.tryHeld;
-      return { ...n, level: to, down: 0, up: 0, clean: 0, grace: 0, ref: null, sinceUp: Infinity, probeEvery: failedTry ? Math.min(n.probeEvery * 2, R.probeMax) : R.probe };
+      // A second down right after the one that ended a try (the queue had not drained yet) keeps the doubled wait.
+      const failedTry = n.sinceUp <= R.tryHeld, stillFalling = n.sinceDown <= R.grace + R.downSamples + 1;
+      return { ...n, level: to, down: 0, up: 0, clean: 0, grace: 0, ref: null, sinceUp: Infinity, sinceDown: 0,
+        probeEvery: failedTry ? Math.min(n.probeEvery * 2, R.probeMax) : stillFalling ? n.probeEvery : R.probe };
     }
     n.clean = !bad && !narrow && !warm ? n.clean + 1 : 0;
     // An estimate already wide enough counts during the grace too: a real climb is one step per 15 s.
