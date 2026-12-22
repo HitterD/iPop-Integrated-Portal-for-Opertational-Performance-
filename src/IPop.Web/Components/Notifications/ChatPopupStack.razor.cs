@@ -159,10 +159,12 @@ public partial class ChatPopupStack
         _replyText = e.Value?.ToString() ?? "";
         _replyError = null;
         Notifs.SetChatPopupReplyActive(true);
+        if (_replyRoomId is { } rid) Notifs.SetChatPopupDraft(rid, !string.IsNullOrWhiteSpace(_replyText));
     }
 
     private async Task OnReplyKeyDown(KeyboardEventArgs e)
     {
+        if (e.IsComposing) return; // Enter / Escape there belong to the input method
         if (e.Key == "Escape")
         {
             CloseReply();
@@ -213,10 +215,13 @@ public partial class ChatPopupStack
 
     private async Task HandleSnoozeAsync(Guid roomId)
     {
-        if (await Notifs.SnoozeChatPopupAsync(roomId, TimeSpan.FromHours(1)))
-            Toasts.Show("Chat muted for 1 hour", ToastKind.Info);
-        else
-            Toasts.Show("Couldn't mute the chat. Popups are hidden in this tab only.", ToastKind.Error);
+        var result = await Notifs.SnoozeChatPopupAsync(roomId, TimeSpan.FromHours(1));
+        Toasts.Show(result switch
+        {
+            ChatPopupSnooze.Muted => "Chat muted for 1 hour",
+            ChatPopupSnooze.KeptLongerMute => "Chat stays muted as before",
+            _ => "Couldn't mute the chat. Popups are hidden in this tab only."
+        }, result == ChatPopupSnooze.MuteFailed ? ToastKind.Error : ToastKind.Info);
     }
 
     private void ToggleOthersExpanded() => SetOthersExpanded(!Notifs.IsChatPopupOthersExpanded);

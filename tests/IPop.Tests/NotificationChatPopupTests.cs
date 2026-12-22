@@ -411,6 +411,7 @@ public class NotificationChatPopupTests
         Assert.Contains(h.Api.Requests, r => r.Method == "POST" && r.Path == "/api/notifications/v1/read-by-target");
 
         // Snooze suppresses normal chat for 1h while emergency still breaks through
+        h.Api.GroupRooms.Add(MakeRoom(roomId));
         var req2 = Guid.NewGuid();
         h.Notifs.OnNotificationReceived(MakeChatDelivery(roomId, "chat.mention", requestId: req2));
         await h.Notifs.SnoozeChatPopupAsync(roomId, TimeSpan.FromHours(1));
@@ -552,10 +553,73 @@ public class NotificationChatPopupTests
     public async Task Failed_mute_or_read_is_reported()
     {
         await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        h.Api.GroupRooms.Add(MakeRoom(roomId));
         h.Api.FailWrites = true;
 
-        Assert.False(await h.Notifs.SnoozeChatPopupAsync(Guid.NewGuid()));
-        Assert.False(await h.Notifs.MarkChatPopupReadAsync(Guid.NewGuid()));
+        Assert.Equal(ChatPopupSnooze.MuteFailed, await h.Notifs.SnoozeChatPopupAsync(roomId));
+        Assert.False(await h.Notifs.MarkChatPopupReadAsync(roomId));
+        // The server has no mute, so this tab keeps its own even when a later list says otherwise.
+        h.Notifs.SyncRoomsSnapshot([MakeRoom(roomId) with { IsMuted = true }]);
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), MakeRoom(roomId), false, false, false), "/mail");
+        Assert.Empty(h.Notifs.ChatPopups);
+    }
+
+    [Fact]
+    public async Task Snooze_leaves_the_mute_alone_when_it_cannot_be_read()
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+
+        Assert.Equal(ChatPopupSnooze.MuteFailed, await h.Notifs.SnoozeChatPopupAsync(roomId));
+        Assert.DoesNotContain(h.Api.Requests, r => r.Path.EndsWith("/mute", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)] // the room list shows the mute after the server answered
+    [InlineData(true)]  // ... or already did
+    public async Task Unmuting_in_Chat_after_a_Snooze_brings_popups_back(bool listAlreadyMuted)
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var room = MakeRoom(roomId);
+        h.Api.GroupRooms.Add(room);
+        var clientList = listAlreadyMuted ? room with { IsMuted = true, MuteExpiresAt = DateTime.UtcNow.AddMinutes(1) } : room;
+        h.Notifs.BindChatContext(() => null, () => "/mail", _ => clientList);
+
+        Assert.Equal(ChatPopupSnooze.Muted, await h.Notifs.SnoozeChatPopupAsync(roomId));
+        h.Notifs.SyncRoomsSnapshot([room with { IsMuted = true }]);
+        h.Notifs.SyncRoomsSnapshot([room]); // unmuted in Chat
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), room, false, false, false), "/mail");
+
+        Assert.Single(h.Notifs.ChatPopups);
+    }
+
+    [Fact]
+    public async Task Half_typed_reply_survives_a_read_on_another_device()
+    {
+        await using var h = await Harness.CreateAsync();
+        h.Ctx.Services.AddSingleton(h.Auth);
+        h.Ctx.Services.AddSingleton(h.Chat);
+        h.Ctx.Services.AddSingleton(h.Notifs);
+        h.Ctx.Services.AddSingleton(h.Toasts);
+        var roomId = Guid.NewGuid();
+        h.Notifs.ShowChatMessage(new IncomingChatMessage(MakeMsg(roomId), MakeRoom(roomId), false, false, false), "/mail");
+        var cut = h.Ctx.Render<ChatPopupStack>();
+        Assert.Equal("true", cut.Find(".ncp-timer-row").GetAttribute("aria-hidden"));
+        await cut.Find(".ncp-act-btn.ncp-primary").ClickAsync(new());
+        await cut.Find(".ncp-reply-input").InputAsync(new ChangeEventArgs { Value = "Half typed" });
+
+        await cut.InvokeAsync(() => h.Notifs.SyncRoomsSnapshot([MakeRoom(roomId, unread: 0)]));
+        Assert.Equal("Half typed", cut.Find(".ncp-reply-input").GetAttribute("value"));
+
+        // Enter that only confirms an input-method composition sends nothing
+        await cut.Find(".ncp-reply-input").KeyDownAsync(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Enter", IsComposing = true });
+        Assert.DoesNotContain(h.Api.Requests, r => r.Method == "POST" && r.Path.EndsWith("/messages", StringComparison.Ordinal));
+
+        // Cancelling closes the card: it was already read
+        await cut.Find(".ncp-reply-cancel").ClickAsync(new());
+        Assert.Empty(cut.FindAll(".ncp-card"));
     }
 
     [Fact]
@@ -577,6 +641,28 @@ public class NotificationChatPopupTests
         var card = Assert.Single(h.Notifs.ChatPopups);
         Assert.Equal(1, card.TotalUnreadCount);
         Assert.Equal("New one", Assert.Single(card.VisibleMessages).Text);
+    }
+
+    [Theory]
+    [InlineData(null, false)] // muted forever
+    [InlineData(480, false)]  // 8 h left
+    [InlineData(10080, false)] // 1 week left
+    [InlineData(30, true)]    // ends sooner than the Snooze would: extended to 1 h
+    [InlineData(0, true)]     // not muted
+    public async Task Snooze_never_shortens_a_longer_room_mute(int? muteMinutesLeft, bool mutes)
+    {
+        await using var h = await Harness.CreateAsync();
+        var roomId = Guid.NewGuid();
+        var reqId = Guid.NewGuid();
+        DateTime? expires = muteMinutesLeft is { } min ? h.Time.GetUtcNow().UtcDateTime.AddMinutes(min) : null;
+        h.Api.GroupRooms.Add(MakeRoom(roomId) with { IsMuted = muteMinutesLeft != 0, MuteExpiresAt = expires });
+        h.Notifs.OnNotificationReceived(MakeChatDelivery(roomId, "chat.emergency", requestId: reqId));
+
+        await h.Notifs.SnoozeChatPopupAsync(roomId);
+
+        Assert.Empty(h.Notifs.ChatPopups);
+        Assert.Contains(h.Api.Requests, r => r.Path == $"/api/notifications/v1/notifications/{reqId:D}/snooze");
+        Assert.Equal(mutes, h.Api.Requests.Any(r => r.Method == "POST" && r.Path == $"/api/chat/rooms/{roomId:D}/mute"));
     }
 
     [Fact]

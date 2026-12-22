@@ -14,7 +14,9 @@ public partial class NotificationState
 
     private readonly List<ChatPopupRoom> _chatPopups = [];
     private readonly Dictionary<Guid, int> _roomClearVersion = [];
-    private readonly Dictionary<Guid, DateTimeOffset> _snoozedChatRooms = [];
+    /// Popups hidden in this tab. ServerMuted: the server has the mute too, the entry only waits for the room list to show it.
+    private readonly Dictionary<Guid, (DateTimeOffset Until, bool ServerMuted)> _snoozedChatRooms = [];
+    private Guid? _chatDraftRoomId;
     private Func<Guid?>? _getActiveRoomId;
     private Func<string>? _getCurrentPath;
     private Func<Guid, RoomListDto?>? _getRoomById;
@@ -69,9 +71,15 @@ public partial class NotificationState
 
     public void SyncRoomsSnapshot(IEnumerable<RoomListDto> rooms)
     {
+        var list = rooms.ToList();
+        // Once the list shows the server mute it alone decides, so unmuting in Chat brings popups back.
+        foreach (var room in list)
+            if (room.IsMuted && _snoozedChatRooms.TryGetValue(room.Id, out var snooze) && snooze.ServerMuted)
+                _snoozedChatRooms.Remove(room.Id);
+
         if (_chatPopups.Count == 0) return;
         var changed = false;
-        foreach (var room in rooms)
+        foreach (var room in list)
         {
             var idx = _chatPopups.FindIndex(p => p.RoomId == room.Id);
             if (idx < 0) continue;
@@ -81,6 +89,7 @@ public partial class NotificationState
             {
                 // Thread mentions never count as room unread: their read state comes from the inbox.
                 if (!popup.SawRoomUnread && popup.NotificationRequestIds.Count > 0) continue;
+                if (HoldForDraft(popup)) continue;
                 RemoveChatPopupAt(idx);
                 changed = true;
                 continue;
@@ -111,7 +120,25 @@ public partial class NotificationState
         if (IsChatPopupReplyActive == active) return;
         FlushChatPopupElapsed();
         IsChatPopupReplyActive = active;
+        if (!active) EndChatPopupReply();
         ChatPopupTimerTick?.Invoke();
+    }
+
+    /// The reply box of this room holds unsent text (or no longer does).
+    public void SetChatPopupDraft(Guid roomId, bool hasText) => _chatDraftRoomId = hasText ? roomId : null;
+
+    /// Read on another device while a reply is half typed: the card (and the text) stays.
+    private bool HoldForDraft(ChatPopupRoom popup)
+    {
+        if (popup.RoomId != _chatDraftRoomId) return false;
+        popup.ReadElsewhere = true;
+        return true;
+    }
+
+    private void EndChatPopupReply()
+    {
+        _chatDraftRoomId = null;
+        foreach (var p in _chatPopups.Where(p => p.ReadElsewhere).ToList()) DismissChatPopup(p.RoomId);
     }
 
     public void SetChatPopupOthersExpanded(bool expanded)
@@ -295,6 +322,7 @@ public partial class NotificationState
             popup = new ChatPopupRoom(roomId, roomName, isGroup, targetUrl, msg.At, nowUtc);
         }
 
+        popup.ReadElsewhere = false;
         if (isMention) popup.HasMention = true;
         if (isEmergency) popup.IsEmergency = true;
 
@@ -420,8 +448,8 @@ public partial class NotificationState
 
     private bool IsRoomSnoozed(Guid roomId)
     {
-        if (!_snoozedChatRooms.TryGetValue(roomId, out var until)) return false;
-        if (_time.GetUtcNow() < until) return true;
+        if (!_snoozedChatRooms.TryGetValue(roomId, out var snooze)) return false;
+        if (_time.GetUtcNow() < snooze.Until) return true;
         _snoozedChatRooms.Remove(roomId);
         return false;
     }

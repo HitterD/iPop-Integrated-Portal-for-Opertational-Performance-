@@ -16,6 +16,9 @@ public sealed record ChatPopupMessage(
 /// <summary>Outcome of an inline reply sent directly from a chat popup card.</summary>
 public sealed record ChatPopupReplyResult(bool Success, string? ErrorMessage = null);
 
+/// <summary>What Snooze did to the room mute on the server.</summary>
+public enum ChatPopupSnooze { Muted, KeptLongerMute, MuteFailed }
+
 /// <summary>Per-room state backing the bottom-right chat popup stack.</summary>
 public sealed class ChatPopupRoom(
     Guid roomId,
@@ -39,6 +42,8 @@ public sealed class ChatPopupRoom(
     public HashSet<Guid> NotificationRequestIds { get; } = [];
     /// The room list has counted this conversation as unread (a thread mention never does).
     public bool SawRoomUnread { get; set; }
+    /// Read elsewhere while a reply was half typed: closed once that reply is sent or cancelled.
+    public bool ReadElsewhere { get; set; }
 
     public IReadOnlyList<ChatPopupMessage> VisibleMessages
         => Messages.Count <= NotificationState.ChatPopupMaxVisibleMessages

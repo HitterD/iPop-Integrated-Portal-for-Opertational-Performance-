@@ -26,6 +26,7 @@ public partial class NotificationState
         }
         IsChatPopupOthersExpanded = false;
         IsChatPopupReplyActive = false;
+        EndChatPopupReply();
         RestartChatPopupTimer();
         ChatPopupsChanged?.Invoke();
 
@@ -102,25 +103,42 @@ public partial class NotificationState
         await SendQuietlyAsync(HttpMethod.Post, "/api/notifications/v1/read-by-target", new { kind = "chat", id = roomId });
     }
 
-    /// Hides this chat here for the duration and mutes the room on the server (so the other devices
-    /// follow). False when the server mute failed. Emergencies still break through.
-    public async Task<bool> SnoozeChatPopupAsync(Guid roomId, TimeSpan? duration = null)
+    /// Hides this chat here and mutes the room on the server (so the other devices follow), never
+    /// shortening a longer mute. Emergencies still break through.
+    public async Task<ChatPopupSnooze> SnoozeChatPopupAsync(Guid roomId, TimeSpan? duration = null)
     {
         var dur = duration ?? TimeSpan.FromHours(1);
         var untilUtc = _time.GetUtcNow().Add(dur);
-        _snoozedChatRooms[roomId] = untilUtc;
+        _snoozedChatRooms[roomId] = (untilUtc, false);
 
         var reqIds = _chatPopups.FirstOrDefault(p => p.RoomId == roomId)?.NotificationRequestIds.ToList() ?? [];
         DismissChatPopup(roomId);
 
-        if (!_auth.IsAuthenticated || roomId == Guid.Empty) return true;
+        if (!_auth.IsAuthenticated || roomId == Guid.Empty) return ChatPopupSnooze.Muted;
 
         var snoozes = reqIds.Select(reqId => SendQuietlyAsync(HttpMethod.Post,
             $"/api/notifications/v1/notifications/{reqId:D}/snooze", new { until = untilUtc.UtcDateTime })).ToList();
-        var muted = await SendQuietlyAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId:D}/mute",
-            new { duration = dur.TotalHours >= 8 ? "8h" : "1h" });
+        var result = await MuteUnlessLongerAsync(roomId, untilUtc, dur.TotalHours >= 8 ? "8h" : "1h");
         await Task.WhenAll(snoozes);
-        return muted;
+        return result;
+    }
+
+    private async Task<ChatPopupSnooze> MuteUnlessLongerAsync(Guid roomId, DateTimeOffset untilUtc, string duration)
+    {
+        // The mute endpoint overwrites the expiry. When the current one can't be read (list unavailable,
+        // archived room), leave it alone rather than risk turning "forever" into an hour.
+        var room = (await FetchChatRoomsAsync()).FirstOrDefault(r => r.Id == roomId);
+        if (room is null) return ChatPopupSnooze.MuteFailed;
+        if (room.IsMuted && (room.MuteExpiresAt is not { } end || end.ToUniversalTime() >= untilUtc.UtcDateTime))
+        {
+            _snoozedChatRooms.Remove(roomId);
+            return ChatPopupSnooze.KeptLongerMute;
+        }
+        if (!await SendQuietlyAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId:D}/mute", new { duration }))
+            return ChatPopupSnooze.MuteFailed;
+        if (_getRoomById?.Invoke(roomId) is { IsMuted: true }) _snoozedChatRooms.Remove(roomId);
+        else _snoozedChatRooms[roomId] = (untilUtc, true);
+        return ChatPopupSnooze.Muted;
     }
 
     private async Task<bool> SendQuietlyAsync(HttpMethod method, string url, object body)
@@ -196,7 +214,8 @@ public partial class NotificationState
             if (rows.Any(r => !r.IsRead && (!mentionOrEmergencyOnly || p.NotificationRequestIds.Contains(r.Id)))) continue;
             // A row is evidence only when it is this popup's own, or at least as new as its newest message.
             var newest = p.LastActivityAt.ToUniversalTime().AddSeconds(-1);
-            if (mentionOrEmergencyOnly || rows.Any(r => p.NotificationRequestIds.Contains(r.Id) || r.At.ToUniversalTime() >= newest))
+            if ((mentionOrEmergencyOnly || rows.Any(r => p.NotificationRequestIds.Contains(r.Id) || r.At.ToUniversalTime() >= newest))
+                && !HoldForDraft(p))
                 DismissChatPopup(p.RoomId);
         }
     }
@@ -236,7 +255,7 @@ public partial class NotificationState
         var changed = false;
         for (var i = _chatPopups.Count - 1; i >= 0; i--)
         {
-            if (_chatPopups[i].NotificationRequestIds.Count > 0)
+            if (_chatPopups[i].NotificationRequestIds.Count > 0 && !HoldForDraft(_chatPopups[i]))
             {
                 RemoveChatPopupAt(i);
                 changed = true;
@@ -248,6 +267,7 @@ public partial class NotificationState
     private void RemoveChatPopupAt(int index)
     {
         if (index == 0) IsChatPopupReplyActive = false; // the card being replied to is gone
+        if (_chatPopups[index].RoomId == _chatDraftRoomId) _chatDraftRoomId = null;
         BumpRoomClearVersion(_chatPopups[index].RoomId);
         _chatPopups.RemoveAt(index);
     }
@@ -289,6 +309,7 @@ public partial class NotificationState
         IsChatPopupHovered = false;
         IsChatPopupReplyActive = false;
         IsChatPopupOthersExpanded = false;
+        _chatDraftRoomId = null;
         ChatPopupRemainingMs = ChatPopupAutoHideDuration.TotalMilliseconds;
     }
 
