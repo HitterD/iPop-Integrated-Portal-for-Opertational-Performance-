@@ -61,11 +61,13 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
                 return (null, row);
             }
             // The attempt stays spent: an old passcode is still a wrong one, it only gets a clearer page.
+            // Only the state and who to ask: an old passcode shows no booking details.
             if (RoomPasswords.Matches(row.Previous, passcode))
             {
-                var old = await DescribeAsync(row, userId, ct, peopleToo: false);
-                return (new MeetingLinkResult(old with { State = MeetingLinkState.OldPasscode, People = [] }, null,
-                    limiter.Status(userId, RoomPasswordLimiter.AnyMeeting).Left), null);
+                var organizer = await db.Users.AsNoTracking().Where(u => u.Id == row.OrganizerId).Select(u => u.Name).FirstOrDefaultAsync(ct) ?? "";
+                var old = new MeetingLinkDto(Guid.Empty, row.Code, "", "", "", default, default, row.OrganizerId, organizer,
+                    MeetingLinkState.OldPasscode, default, [], 0, 0, false);
+                return (new MeetingLinkResult(old, null, limiter.Status(userId, RoomPasswordLimiter.AnyMeeting).Left), null);
             }
         }
         return (Refused(userId), null);
@@ -79,7 +81,7 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
             : new MeetingLinkResult(null, "too_many_attempts", 0, Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)));
     }
 
-    private async Task<MeetingLinkDto> DescribeAsync(Row m, Guid userId, CancellationToken ct, bool peopleToo = true)
+    private async Task<MeetingLinkDto> DescribeAsync(Row m, Guid userId, CancellationToken ct)
     {
         var key = HallBooking.RoomKey(m.Location)!;
         var room = await db.HallRooms.AsNoTracking().Where(r => r.Key == key).Select(r => new { r.Name, r.Capacity }).FirstOrDefaultAsync(ct);
@@ -98,7 +100,7 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
         else if ((await RoomAccess.BookingsAsync(db, key, now, occupancy.Snapshot(key, now), ct)).Current?.MeetingId == m.Id)
         {
             state = MeetingLinkState.Ready;
-            if (peopleToo) people = await PeopleAsync(key, m.Id, ct);
+            people = await PeopleAsync(key, m.Id, ct);
             var inside = people.Any(p => p.UserId == userId);
             if (m.LockedAt is not null && m.OrganizerId != userId && !inside) state = MeetingLinkState.Locked;
         }
@@ -153,6 +155,26 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
         try { await RoomMetadata.PublishAsync(db, liveKit, occupancy, key, DateTime.UtcNow, ct, mediaRooms: media); }
         catch (Exception e) when (!ct.IsCancellationRequested) { log?.LogWarning(e, "Meeting room {Room}: metadata update failed", key); }
         return null;
+    }
+
+    public async Task<int> ForgetGuestsOutsideAsync(Guid meetingId, CancellationToken ct)
+    {
+        var location = await db.Meetings.AsNoTracking().Where(m => m.Id == meetingId).Select(m => m.Location).FirstOrDefaultAsync(ct);
+        if (HallBooking.RoomKey(location) is not { } key) return 0;
+        if (!await db.MeetingRoomGuests.AnyAsync(g => g.MeetingId == meetingId, ct)) return 0;
+        if (!liveKit.IsConfigured) return 0;
+        List<Guid> inside;
+        try
+        {
+            inside = (await liveKit.ListAsync(media.Room(key, meetingId), ct))
+                .Select(p => Guid.TryParse(p.Identity, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+        {
+            log?.LogWarning(e, "Meeting {Meeting}: guests kept after a passcode change (LiveKit not reachable)", meetingId);
+            return 0;
+        }
+        return await db.MeetingRoomGuests.Where(g => g.MeetingId == meetingId && !inside.Contains(g.UserId)).ExecuteDeleteAsync(ct);
     }
 
     private static DateTime Utc(DateTime t) => t.Kind == DateTimeKind.Utc ? t : DateTime.SpecifyKind(t, DateTimeKind.Utc);

@@ -270,11 +270,13 @@ public static partial class MeetingEndpoints
 
         // POST /api/meetings/{id}/room-password — organizer sets a new hall-room password (old one stops working).
         g.MapPost("/{id:guid}/room-password", async (Guid id, HttpContext http, IPopDbContext db, IRealtime realtime,
-            INotificationGatewayService? notifs, CancellationToken ct) =>
+            INotificationGatewayService? notifs, IPop.Application.MeetingRooms.IMeetingLinkService? links, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var (result, password) = await ApplyNewRoomPasswordAsync(db, id, userId.Value, ct);
+            // Guests admitted with the old passcode who are not inside now must use the new one (people inside stay).
+            if (result == RoomPasswordResult.Applied && links is not null) await links.ForgetGuestsOutsideAsync(id, ct);
             switch (result)
             {
                 case RoomPasswordResult.NotFound: return Results.NotFound();
@@ -489,7 +491,7 @@ public static partial class MeetingEndpoints
             ReminderMinutes = reminder, CreatedAt = DateTime.UtcNow,
             Visibility = await CalendarSharingEndpoints.DefaultEventVisibilityAsync(db, userId, ct),
         };
-        SyncRoomPassword(meeting);
+        await SyncRoomPasswordAsync(db, meeting, ct);
         db.Meetings.Add(meeting);
 
         // Match Calendar's current group membership; explicit attendees are unioned below.
@@ -648,15 +650,16 @@ public static partial class MeetingEndpoints
             await IPop.Infrastructure.Hall.RoomAccess.BookingsAsync(db, originalRoom, DateTime.UtcNow,
                 IPop.Infrastructure.Hall.RoomOccupancy.Empty, ct);
         var timeChanged = AsUtc(req.StartAt) != m.StartAt || AsUtc(req.EndAt) != m.EndAt;
+        var startChanged = AsUtc(req.StartAt) != m.StartAt;
         m.Title = title;
         m.StartAt = AsUtc(req.StartAt);
         m.EndAt = AsUtc(req.EndAt);
         m.Location = location;
         m.Kind = kind;
         // Room: a password (kept while it stays a room); any other kind: none (v3 review focus 6).
-        SyncRoomPassword(m);
-        // A lock belongs to the running meeting: a new time starts unlocked.
-        if (timeChanged) (m.RoomLockedAt, m.RoomLockedById) = (null, null);
+        await SyncRoomPasswordAsync(db, m, ct);
+        // A lock belongs to the running meeting: a new start time starts unlocked (Extend 15 min only moves the end: stays locked).
+        if (startChanged) (m.RoomLockedAt, m.RoomLockedById) = (null, null);
         m.Link = link;
         m.Agenda = string.IsNullOrWhiteSpace(req.Agenda) ? null : req.Agenda.Trim();
         if (req.ReminderMinutes is not null) m.ReminderMinutes = req.ReminderMinutes > 0 ? req.ReminderMinutes : null;

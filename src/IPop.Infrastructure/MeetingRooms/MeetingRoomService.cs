@@ -173,10 +173,10 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
                 return new(null, "media_unavailable", []);
             if (verifiedMeetingId is { } wanted && wanted != admitted.MeetingId) return new(null, "no_booking", []);
             // Lock room: nobody new, invited people included; the organizer and whoever is inside now (a reconnect) pass.
-            if (admitted.OrganizerId != userId && people.All(p => p.Identity != me)
-                && await db.Meetings.AsNoTracking().AnyAsync(m => m.Id == admitted.MeetingId && m.RoomLockedAt != null, ct))
-                return new(null, "room_locked", []);
-            if (await AdmitAsync(userId, key, occupancy.Observe(key, people.Count > 0, DateTime.UtcNow), password, verifiedMeetingId, ct) is { } refused)
+            // Checked inside AdmitAsync AFTER the passcode, so the lock is not told to someone without it.
+            var lockedOut = admitted.OrganizerId != userId && people.All(p => p.Identity != me)
+                && await db.Meetings.AsNoTracking().AnyAsync(m => m.Id == admitted.MeetingId && m.RoomLockedAt != null, ct);
+            if (await AdmitAsync(userId, key, occupancy.Observe(key, people.Count > 0, DateTime.UtcNow), password, verifiedMeetingId, lockedOut, ct) is { } refused)
                 return new(null, refused, []);
             var others = people.Count(p => p.Identity != me);
             if (others >= room.Capacity)
@@ -207,11 +207,11 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
     /// Null = may enter. The passcode is only looked at for outsiders; the right one admits a guest for this booking.
     /// <paramref name="verifiedMeetingId"/>: the Meeting ID + passcode were already checked (MeetingLinkService) for it.
     private async Task<string?> AdmitAsync(Guid userId, string key, RoomOccupancy occupied, string? password, Guid? verifiedMeetingId,
-        CancellationToken ct)
+        bool lockedOut, CancellationToken ct)
     {
         var access = await RoomAccess.ForAsync(db, key, userId, DateTime.UtcNow, occupied, ct);
         if (access.Current is not { } booking) return "no_booking";
-        if (RoomAccess.MayEnter(access.Role)) return null;
+        if (RoomAccess.MayEnter(access.Role)) return lockedOut ? "room_locked" : null;
         if (verifiedMeetingId != booking.MeetingId)
         {
             if (string.IsNullOrWhiteSpace(password)) return "password_required";
@@ -221,6 +221,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
             if (!RoomPasswords.Matches(booking.Password, password)) return "wrong_password";
             passwordLimiter.Refund(userId, RoomPasswordLimiter.AnyMeeting);
         }
+        if (lockedOut) return "room_locked";   // right passcode, but no new guest while locked
         db.MeetingRoomGuests.Add(new MeetingRoomGuest { MeetingId = booking.MeetingId, UserId = userId, AdmittedAt = DateTime.UtcNow });
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException) { db.ChangeTracker.Clear(); }   // a parallel join admitted the same guest first

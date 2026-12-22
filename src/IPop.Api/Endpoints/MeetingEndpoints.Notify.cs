@@ -36,6 +36,16 @@ public static partial class MeetingEndpoints
         }
     }
 
+    /// <see cref="SyncRoomPassword"/> plus a Meeting ID that no other meeting has (the unique index would turn the rare clash
+    /// of two random 9-digit IDs into a failed save).
+    public static async Task SyncRoomPasswordAsync(IPopDbContext db, Meeting m, CancellationToken ct)
+    {
+        SyncRoomPassword(m);
+        for (var i = 0; i < 5 && m.MeetingCode is { } code
+            && await db.Meetings.AsNoTracking().AnyAsync(x => x.MeetingCode == code && x.Id != m.Id, ct); i++)
+            m.MeetingCode = IPop.Application.Hall.MeetingCodes.New();
+    }
+
     /// Change passcode (Meeting rooms 10): the invitees' iPop invitation is updated with the new passcode (people already
     /// inside stay connected; the old link stops working). Delegates are not told: the passcode is for the invitees.
     public static async Task PublishPasscodeChangedAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log, Guid meetingId,

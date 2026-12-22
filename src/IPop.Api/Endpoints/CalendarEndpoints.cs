@@ -349,7 +349,7 @@ public static partial class CalendarEndpoints
                 ReminderMinutes = ev.ReminderMinutes, Visibility = ev.Visibility, CreatedAt = DateTime.UtcNow, SentById = actedBy,
                 Kind = NewMeetingKind(req, ev.Location, ev.Link),
             };
-            MeetingEndpoints.SyncRoomPassword(meeting);
+            await MeetingEndpoints.SyncRoomPasswordAsync(db, meeting, ct);
             db.Meetings.Add(meeting);
             foreach (var uid in ids)
                 db.MeetingAttendees.Add(new MeetingAttendee
@@ -434,7 +434,7 @@ public static partial class CalendarEndpoints
                     ReminderMinutes = ev.ReminderMinutes, Visibility = ev.Visibility, CreatedAt = DateTime.UtcNow, SentById = actedBy,
                     Kind = NewMeetingKind(req, ev.Location, ev.Link),
                 };
-                MeetingEndpoints.SyncRoomPassword(meeting);
+                await MeetingEndpoints.SyncRoomPasswordAsync(db, meeting, ct);
                 db.Meetings.Add(meeting);
                 foreach (var uid in ids)
                     db.MeetingAttendees.Add(new MeetingAttendee

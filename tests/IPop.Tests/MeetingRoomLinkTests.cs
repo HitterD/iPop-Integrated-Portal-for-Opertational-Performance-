@@ -247,6 +247,87 @@ public class MeetingRoomLinkTests
     }
 
     [Fact]
+    public async Task Extend_15_minutes_keeps_the_room_locked()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1");
+        var kit = Make(t);
+        var m = Book(t, org.Id, Now.AddMinutes(-5), 30);
+        Assert.Null(await kit.Links.SetLockAsync(org.Id, m.Id, true, default));
+        var (_, endAt, error) = await kit.Rooms.ExtendAsync(org.Id, "kalosi", default);
+        Assert.Null(error);
+        var row = t.Verify().Meetings.Single(q => q.Id == m.Id);
+        Assert.Equal(endAt!.Value, DateTime.SpecifyKind(row.EndAt, DateTimeKind.Utc), TimeSpan.FromSeconds(1));
+        Assert.NotNull(row.RoomLockedAt);
+        Assert.Equal(org.Id, row.RoomLockedById);
+    }
+
+    [Fact]
+    public async Task A_locked_room_is_only_told_to_someone_with_the_right_passcode_and_admits_no_new_guest()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1"); var x = t.AddUser("X1");
+        var kit = Make(t);
+        var m = Book(t, org.Id, Now.AddMinutes(-5), 60);
+        Assert.Null(await kit.Links.SetLockAsync(org.Id, m.Id, true, default));
+        Assert.Equal("password_required", (await kit.Rooms.JoinAsync(x.Id, "kalosi", null, default)).Error);
+        Assert.Equal("wrong_password", (await kit.Rooms.JoinAsync(x.Id, "kalosi", Wrong(m.RoomPassword!), default)).Error);
+        Assert.Equal("room_locked", (await kit.Rooms.JoinAsync(x.Id, "kalosi", m.RoomPassword, default)).Error);
+        Assert.Empty(t.Verify().MeetingRoomGuests);
+    }
+
+    [Fact]
+    public async Task A_passcode_change_forgets_guests_who_are_not_inside_and_keeps_the_ones_inside()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1"); var inside = t.AddUser("I1"); var gone = t.AddUser("G1");
+        var kit = Make(t);
+        var m = Book(t, org.Id, Now.AddMinutes(-5), 60);
+        Assert.Null((await kit.Rooms.JoinAsync(inside.Id, "kalosi", m.RoomPassword, default)).Error);
+        Assert.Null((await kit.Rooms.JoinAsync(gone.Id, "kalosi", m.RoomPassword, default)).Error);
+        kit.LiveKit.PutIn(FakeRoomAdmin.Media("kalosi", m.Id), inside.Id.ToString());
+        Assert.Equal(1, await kit.Links.ForgetGuestsOutsideAsync(m.Id, default));
+        Assert.Equal([inside.Id], t.Verify().MeetingRoomGuests.Where(g => g.MeetingId == m.Id).Select(g => g.UserId).ToList());
+        // The one who left needs the new passcode now; the one inside is still a guest (the booking worker keeps them).
+        Assert.Equal("password_required", (await kit.Rooms.JoinAsync(gone.Id, "kalosi", null, default)).Error);
+    }
+
+    [Fact]
+    public async Task Guests_are_kept_when_LiveKit_cannot_say_who_is_inside()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1"); var g = t.AddUser("G1");
+        var kit = Make(t);
+        var m = Book(t, org.Id, Now.AddMinutes(-5), 60);
+        Assert.Null((await kit.Rooms.JoinAsync(g.Id, "kalosi", m.RoomPassword, default)).Error);
+        kit.LiveKit.Throws = true;
+        Assert.Equal(0, await kit.Links.ForgetGuestsOutsideAsync(m.Id, default));
+        Assert.Single(t.Verify().MeetingRoomGuests);
+    }
+
+    [Fact]
+    public async Task An_old_passcode_tells_only_the_state_and_the_organizer()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1"); var x = t.AddUser("X1");
+        var kit = Make(t);
+        var m = Book(t, org.Id, Now.AddMinutes(-5), 60);
+        var old = m.RoomPassword!;
+        await MeetingEndpoints.ApplyNewRoomPasswordAsync(t.Verify(), m.Id, org.Id, default);
+        var link = (await kit.Links.OpenAsync(x.Id, m.MeetingCode, old, default)).Link!;
+        Assert.Equal(MeetingLinkState.OldPasscode, link.State);
+        Assert.Equal((org.Id, org.Name), (link.OrganizerId, link.OrganizerName));
+        Assert.Equal(("", "", "", Guid.Empty, default(DateTime)), (link.Title, link.RoomKey, link.RoomName, link.MeetingId, link.StartAt));
+    }
+
+    [Fact]
+    public async Task A_clashing_Meeting_ID_is_replaced_before_saving()
+    {
+        using var t = new TestDb(); var org = t.AddUser("O1");
+        var a = Book(t, org.Id, Now.AddHours(2), 30);
+        var b = new Meeting { Id = Guid.NewGuid(), Title = "B", StartAt = Now.AddHours(4), EndAt = Now.AddHours(5), Location = "SJA Hall · Toraja",
+            OrganizerId = org.Id, MeetingCode = a.MeetingCode };
+        await MeetingEndpoints.SyncRoomPasswordAsync(t.Verify(), b, default);
+        Assert.NotEqual(a.MeetingCode, b.MeetingCode);
+        Assert.Matches("^[1-9][0-9]{8}$", b.MeetingCode!);
+    }
+
+    [Fact]
     public async Task A_new_time_starts_unlocked()
     {
         using var t = new TestDb(); var org = t.AddUser("O1");

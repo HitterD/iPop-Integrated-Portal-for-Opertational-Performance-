@@ -16,8 +16,8 @@ public static class MeetingLinkState
     public const string OldPasscode = "old_passcode";
 }
 
-/// One booking as its link shows it. Only sent after a right Meeting ID + passcode (or the previous passcode, for
-/// <see cref="MeetingLinkState.OldPasscode"/>). Times are UTC. People are by user id and name: never a NIK.
+/// One booking as its link shows it. Only sent after a right Meeting ID + passcode. For the previous passcode
+/// (<see cref="MeetingLinkState.OldPasscode"/>) only the state, the Meeting ID and the organizer are filled in. Times are UTC. People are by user id and name: never a NIK.
 /// <paramref name="InvitedCount"/>: non-declined attendees. <paramref name="LockedByName"/>/<paramref name="LockedAt"/> only
 /// while locked.
 public record MeetingLinkDto(Guid MeetingId, string MeetingCode, string RoomKey, string RoomName, string Title, DateTime StartAt,
@@ -39,4 +39,8 @@ public interface IMeetingLinkService
     /// Organizer only. Locking needs the booking to hold the room now; unlocking always works.
     /// Errors: "not_found", "forbidden", "cancelled", "not_hall_room", "not_running".
     Task<string?> SetLockAsync(Guid userId, Guid meetingId, bool locked, CancellationToken ct);
+    /// After a passcode change: removes the admitted guests of that booking who are not in the room now, so the old
+    /// passcode cannot bring them back from the Rooms tab. People inside stay. Nothing is removed when LiveKit cannot say
+    /// who is inside (removing them would let the booking worker drop people who are inside). Returns the rows removed.
+    Task<int> ForgetGuestsOutsideAsync(Guid meetingId, CancellationToken ct);
 }
