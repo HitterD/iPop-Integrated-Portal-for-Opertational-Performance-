@@ -8,6 +8,7 @@ import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table
 import { COLORS, cap, el, esc, loadBlob } from './nodes.js';
 import { place } from './menus.js';
 import { withPersonHints } from './people-label.js';
+import { previewPath } from './link-preview.js';
 
 const SNAPS = [33, 60, 100];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -312,22 +313,24 @@ export function parseEmbed(url) {
 const previewCaches = new WeakMap();
 const PREVIEW_TTL = 5 * 60 * 1000;
 function linkPreview(host, url) {
+  const path = previewPath(url);   // also the cache key: two fragments of one page are one preview
+  if (!path) return Promise.resolve(null);
   let previewCache = previewCaches.get(host);
   if (!previewCache) { previewCache = new Map(); previewCaches.set(host, previewCache); }
-  const cached = previewCache.get(url);
-  if (cached && cached.expires <= Date.now()) previewCache.delete(url);
-  if (!previewCache.has(url)) {
+  const cached = previewCache.get(path);
+  if (cached && cached.expires <= Date.now()) previewCache.delete(path);
+  if (!previewCache.has(path)) {
     const p = (async () => {
-      const r = await host.fetch(`/api/link-preview?url=${encodeURIComponent(url)}`);
+      const r = await host.fetch(path);
       if (r.status === 204) return null;
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
     })();
     const entry = { promise: p, expires: Date.now() + PREVIEW_TTL };
-    previewCache.set(url, entry);
-    p.catch(() => { if (previewCache.get(url) === entry) previewCache.delete(url); });
+    previewCache.set(path, entry);
+    p.catch(() => { if (previewCache.get(path) === entry) previewCache.delete(path); });
   }
-  return previewCache.get(url).promise;
+  return previewCache.get(path).promise;
 }
 const navigate = path => { try { window.Blazor.navigateTo(path); } catch { location.assign(path); } };
 const INTERNAL_ICON = { news: '📰', project: '📁', task: '☑', page: '📄' };

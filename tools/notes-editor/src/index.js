@@ -8,6 +8,7 @@ import { restoreScenes } from './restore-scenes.js';
 import { PageLink, pageLinkIds } from './page-link.js';
 import { listPopup } from './menus.js';
 import { createDrawPeople } from './draw-people.js';
+import { createDrawLinkPreview } from './link-preview.js';
 import { NoteDraw, mountScene, newDrawId, setAllReadOnly, refreshBoards } from './draw-block.js';
 // Built-in stickers (wwwroot/stickers/fluent, the same set Chat uses).
 const FLUENT_STICKERS = ['thumbs-up', 'red-heart', 'face-with-tears-of-joy', 'party-popper', 'fire', 'hundred-points', 'clapping-hands', 'folded-hands', 'raising-hands', 'ok-hand', 'flexed-biceps', 'victory-hand', 'waving-hand', 'thumbs-down', 'check-mark-button', 'light-bulb', 'rocket', 'trophy', 'sparkles', 'star-struck', 'eyes', 'thinking-face', 'smiling-face-with-heart-eyes', 'smiling-face-with-sunglasses', 'beaming-face-with-smiling-eyes', 'winking-face', 'hugging-face', 'partying-face', 'nerd-face', 'saluting-face', 'exploding-head', 'astonished-face', 'face-screaming-in-fear', 'loudly-crying-face', 'pleading-face', 'grimacing-face', 'face-with-rolling-eyes', 'face-with-steam-from-nose', 'pouting-face', 'hot-face', 'cold-face', 'sleeping-face', 'zany-face', 'upside-down-face', 'face-with-hand-over-mouth', 'face-blowing-a-kiss', 'smiling-face-with-hearts', 'rolling-on-the-floor-laughing', 'skull', 'ghost', 'hot-beverage', 'birthday-cake'];
@@ -340,13 +341,7 @@ export async function mount(el, opts) {
         return '';
       },
     },
-    // Web link cards: the same preview service as Chat (title, site, picture). Internal iPop links come back without a fetch.
-    drawLinkPreview: async url => {
-      const r = await api(`/api/link-preview?url=${encodeURIComponent(url)}`);
-      if (r.status !== 200) return null;
-      const p = await r.json();
-      return { title: p.title || p.internal?.title || null, site: p.siteName || (p.kind === 'internal' ? 'iPop' : null), image: p.image || null };
-    },
+    drawLinkPreview: createDrawLinkPreview(api),
     drawPreviewImage: async path => { const r = await fetch(apiBase + path); if (!r.ok) throw new Error(String(r.status)); const b = await r.blob(); return await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); }); },
     // The whiteboard page is the board: locking it is the page lock (owner and editors; everyone keeps view/comment/vote).
     drawBoardLock: {
