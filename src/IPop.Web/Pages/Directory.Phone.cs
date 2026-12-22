@@ -12,10 +12,18 @@ public partial class Directory
     private List<Employee> phonePeople = [];
     private int phoneGeneration, phoneBulkGeneration;
     private static readonly IReadOnlyList<IPop.Web.Components.Phone.SegmentItem> phoneTabs = [new("people", "People"), new("departments", "Departments")];
-    private IReadOnlyList<Employee> PhonePeople => phonePeople.Where(p =>
-        (!favOnly || Favorites.IsFavorite(p.Key)) &&
-        (presenceFilter.Length == 0 || p.Status == presenceFilter) &&
-        (phoneQuery.Trim().Length == 0 || $"{p.Name} {p.Department} {p.Section} {p.Site} {p.Extension}".Contains(phoneQuery.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+    // The markup reads the list several times per render; filtering 5,000+ people once per render is enough.
+    private List<Employee>? phoneFiltered;
+    protected override bool ShouldRender() { phoneFiltered = null; return true; }
+    private IReadOnlyList<Employee> PhonePeople => !favOnly && presenceFilter.Length == 0 && phoneQuery.Trim().Length == 0 ? phonePeople : phoneFiltered ??= FilterPhonePeople();
+    private List<Employee> FilterPhonePeople()
+    {
+        var query = phoneQuery.Trim();
+        return phonePeople.Where(p =>
+            (!favOnly || p.UserId is { } id && Favorites.IsFavorite(id)) &&
+            (presenceFilter.Length == 0 || p.Status == presenceFilter) &&
+            (query.Length == 0 || $"{p.Name} {p.Department} {p.Section} {p.Site} {p.Extension}".Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
     private IEnumerable<DirectoryNavNode> PhoneMatches => phoneQuery.Trim().Length == 0 ? [] : navigation.Nodes.Where(n => n.Count > 0 && n.Name.Contains(phoneQuery.Trim(), StringComparison.OrdinalIgnoreCase));
     private IEnumerable<DirectoryNavNode> PhoneNodes => PhoneMatches.Where(n => phoneScope switch { "Sites" => n.Kind == "site", "Departments" => n.Kind != "site", _ => true });
     private int PhoneScopeCount(string scope) => scope switch { "People" => PhonePeople.Count, "Departments" => PhoneMatches.Count(n => n.Kind != "site"), "Sites" => PhoneMatches.Count(n => n.Kind == "site"), _ => PhonePeople.Count + PhoneMatches.Count() };
@@ -52,10 +60,11 @@ public partial class Directory
             phoneLoading = false;
             phoneLoadingMore = true;
             await InvokeAsync(StateHasChanged);
+            // Small pages: reading one 3 MB answer froze a phone for seconds, taps and typing included.
             var loaded = new List<Employee>();
             for (var p = 1; ; p++)
             {
-                var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={p}&pageSize=5000&sort=name");
+                var result = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?page={p}&pageSize=500&sort=name");
                 if (disposed || generation != phoneGeneration || account != Auth.Me?.Nik) return;
                 if (result is null) return; // keep the first page; the next visit retries
                 loaded.AddRange(result.Items.Select(Map));
@@ -90,7 +99,8 @@ public partial class Directory
         if (members is null) { Toasts.Show("Could not load all members.", ToastKind.Error); return; }
         if (members.Count == 0) return;
         // members are Employee keys (user ids); Chat's group link drops "me" by NIK only, so it is dropped here.
-        var tokens = PLinks.Tokens(action == "chat" ? members.Where(k => !IsMe(k)) : members);
+        var tokens = PLinks.Tokens((action == "chat" ? members.Where(k => !IsMe(k)) : members)
+            .Select(k => Guid.TryParse(k, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty));
         if (!IsCurrent()) return;
         Nav.NavigateTo(action switch { "chat" => $"/chat?new=group&members={tokens}", "mail" => $"/mail?compose=1&to={tokens}", _ => CalLinks.NewMeeting(niks: members, from: $"Meeting with {selectedName}") });
     }

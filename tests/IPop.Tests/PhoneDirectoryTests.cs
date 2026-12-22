@@ -77,6 +77,56 @@ public class PhoneDirectoryTests
         Assert.True(favorite);
     }
 
+    /// 100 people, A..Z, in name order; the whole company must never be drawn at once.
+    private static List<Employee> Company() => Enumerable.Range(0, 100)
+        .Select(i => Person($"{(char)('A' + i * 26 / 100)} PERSON {i:000}") with { Nik = $"N{i:000}" }).ToList();
+
+    [Fact]
+    public async Task Only_chunks_near_the_screen_are_drawn_and_the_others_keep_their_height()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
+        Assert.Equal(48, cut.FindAll(".m-directory-row").Count);
+        Assert.Equal(3, cut.FindAll(".m-directory-gap").Count);
+        Assert.Equal("A", cut.Find(".m-directory-letter").TextContent);
+
+        await cut.InvokeAsync(() => cut.Instance.OnChunks([new(0, false, 2112.5), new(4, true, 0)]));
+        Assert.Equal(24 + 4, cut.FindAll(".m-directory-row").Count);
+        Assert.Equal("height:2112.5px", cut.Find("[data-chunk='0']").GetAttribute("style"));
+        Assert.Contains("Z Person 099", cut.Find("[data-chunk='4']").TextContent);
+    }
+
+    [Fact]
+    public void The_letter_index_draws_the_letter_before_scrolling_to_it()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        string? jumped = null;
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()).Add(x => x.Jump, letter => jumped = letter));
+        Assert.Empty(cut.FindAll("#directory-letter-Z"));
+        cut.Find("a[aria-label='Jump to Z']").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Z", jumped));
+        Assert.NotEmpty(cut.FindAll("#directory-letter-Z"));
+    }
+
+    [Fact]
+    public void A_presence_change_in_the_same_list_shows_without_a_new_list()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var people = Company();
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, people));
+        people[0] = people[0] with { Status = "busy" };
+        cut.Render(p => p.Add(x => x.People, people));
+        Assert.NotNull(cut.Find(".m-directory-row .m-directory-presence.busy"));
+    }
+
+    [Fact]
+    public void Without_the_scroll_watcher_everyone_is_still_listed()
+    {
+        using var ctx = new BunitContext(); ctx.Services.AddScoped<PhotoViewerState>(); // strict JS: the module cannot load
+        var cut = ctx.Render<PeoplePhone>(p => p.Add(x => x.People, Company()));
+        cut.WaitForAssertion(() => Assert.Equal(100, cut.FindAll(".m-directory-row").Count));
+    }
+
     [Fact]
     public void Departments_keep_site_occurrences_and_expand_separately_from_selection()
     {
