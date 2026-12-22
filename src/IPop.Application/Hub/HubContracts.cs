@@ -77,7 +77,7 @@ public sealed record HubPostDto(Guid Id, Guid? ParentId, HubPersonDto? Author, s
     bool IsNew, IReadOnlyList<HubFileDto> Files, Guid? AskTo, string? AskToName, bool AskAnswered,
     DateTime? EditedAt = null, bool Deleted = false, IReadOnlyList<string>? NotedBy = null, bool NotedByMe = false, bool Pinned = false,
     Guid? ReplyToId = null, string? ReplyToName = null, string? ReplyQuote = null, IReadOnlyList<HubReactionDto>? Reactions = null,
-    string? Event = null, string? EventNote = null, bool Holding = false);
+    string? Event = null, string? EventNote = null, bool Holding = false, Guid? QuotedPostId = null);
 
 /// Who in the topic has read it up to the latest post ("Seen by 3 of 4"), and who hasn't yet.
 public sealed record HubSeenDto(int Seen, int Total, IReadOnlyList<string> NotYet, IReadOnlyList<Guid>? SeenIds = null);
@@ -97,7 +97,8 @@ public sealed record HubTopicDto(
 
 public sealed record CreateHubTopicRequest(string? Kind, string? Title, string? Need, DateTime? DueDate, IReadOnlyList<Guid>? People,
     IReadOnlyList<Guid>? AttachmentIds = null, Guid? AskUserId = null);
-public sealed record CreateHubPostRequest(string? Body, Guid? ParentId, Guid? AskUserId, IReadOnlyList<Guid>? AttachmentIds, bool Holding = false);
+public sealed record CreateHubPostRequest(string? Body, Guid? ParentId, Guid? AskUserId, IReadOnlyList<Guid>? AttachmentIds, bool Holding = false,
+    Guid? QuotedPostId = null);
 public sealed record EditHubPostRequest(string? Body);
 public sealed record HubPinRequest(Guid? PostId);
 public sealed record HubReactRequest(string? Emoji);

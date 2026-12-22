@@ -1,39 +1,55 @@
-@* One post, Threads/X style: avatar rail with the thread line, name · department · time, "Replying to @name" + a
-   short quote for answers to answers, text, attachments, the question chip, reactions, and the action bar
-   (reply, react, quote, share, more). *@
+@* One post, Threads style: avatar rail with the line to the next reply, name · department · time, "Replying to @name"
+   only when the answered post isn't right above, a quote card, text, attachments, the question line, reactions and
+   the action bar. Focus = the large post at the top of the focused view. *@
 @{
     var p = Post;
     var mine = p.Author?.Id == S.Me;
     var t = S.Topic!;
     var ask = Op ? t.Asks.FirstOrDefault(a => a.PostId == p.Id) : null;
-    var replyTo = p.ReplyToName ?? (Kid ? Parent()?.Author?.Name : null);
+    var to = Kid && Above is not null ? S.Tree.ReplyingTo(p, Above) : null;
+    var line = !Kid && Line ? "has-kids" : Kid && !Line ? "last" : "";
 }
 @if (p.Deleted)
 {
-    <article class="hb-post gone @(HasKids ? "has-kids" : "")" id="hb-p-@p.Id"><div class="hb-rail"><span class="hb-goneic"><i data-lucide="trash-2"></i></span></div>
-        <div class="hb-min"><div class="hb-body muted">This reply was deleted by @(p.Author?.Name ?? "its author").</div></div></article>
+    <article class="@(Focus ? "hb2-focus" : Kid ? "hb-kid" : "hb-post") gone @line" data-post="@p.Id">
+        @if (!Focus) { <div class="hb-rail"><span class="hb-goneic"><i data-lucide="trash-2"></i></span></div> }
+        <div class="hb-min"><div class="hb-body muted">This reply was deleted</div></div></article>
     return;
 }
-<article class="@(Kid ? "hb-kid" : "hb-post") @(Op ? "op" : "") @(HasKids ? "has-kids" : "") @(Last ? "last" : "") @(p.Pinned ? "pinned" : "") @(p.IsNew ? "isnew" : "")" id="hb-p-@p.Id">
-    <div class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" UserId="@(p.Author?.Id)" Size="40" Viewable="false" /></div>
+<article class="@(Focus ? "hb2-focus" : Kid ? "hb-kid" : "hb-post") @(Op ? "op" : "") @line @(S.Highlight == p.Id ? "hb2-hl" : "")" data-post="@p.Id">
+    @if (!Focus) { <div class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" UserId="@(p.Author?.Id)" Size="40" Viewable="false" /></div> }
     <div class="hb-min">
         @if (p.Pinned)
         {
             <div class="hb-pinlbl"><i data-lucide="pin" class="s14"></i><span>Pinned answer</span>
+                @if (PinnedBy is { } by) {<span class="hb-sep">·</span><span class="hb-muted2">pinned by @by</span>}
                 @if (InResolution) {<span class="hb-sep">·</span><span class="hb-muted2">In the resolution</span>}</div>
         }
-        <div class="hb-ph1"><b>@(p.Author?.Name ?? "Former employee")</b><span class="hb-dept">@p.Author?.Department</span>
-            <span class="hb-t" title="@HubText.Full(p.CreatedAt)">· @HubText.Relative(p.CreatedAt, DateTime.UtcNow)</span>
-            @if (p.EditedAt is { } ed) { <span class="hb-t" title="Edited @HubText.Full(ed)">· edited</span> }
-            @if (p.IsNew) { <span class="hb-pill new tiny">New</span> }
-            @if (p.Holding) { <span class="hb-pill ongoing tiny"><i data-lucide="hourglass"></i>Needs more time</span> }
-        </div>
-        @if (Kid && replyTo is not null)
+        @if (Focus)
         {
-            <div class="hb-replying">Replying to <a @onclick="() => Flash(p.ReplyToId ?? p.ParentId)">@("@" + replyTo)</a></div>
-            @if ((p.ReplyQuote ?? Parent()?.Body) is { Length: > 0 } quote) { <div class="hb-qt">@HubMentions.Plain(quote)</div> }
+            <div class="hb2-fh"><PersonAvatar Name="@(p.Author?.Name)" UserId="@(p.Author?.Id)" Size="40" Viewable="false" />
+                <div class="hb-min"><b>@(p.Author?.Name ?? "Former employee")</b>
+                    <span title="@HubText.Full(p.CreatedAt)">@(p.Author?.Department is { } d ? $"{d} · " : "")@HubText.Relative(p.CreatedAt, DateTime.UtcNow)@(p.EditedAt is null ? "" : " · edited")</span></div>
+                @Flags(p)
+            </div>
         }
-        @if (S.EditingPost == p.Id)
+        else
+        {
+            <div class="hb-ph1"><b>@(p.Author?.Name ?? "Former employee")</b><span class="hb-dept">@p.Author?.Department</span>
+                <span class="hb-t" title="@HubText.Full(p.CreatedAt)">· @HubText.Relative(p.CreatedAt, DateTime.UtcNow)</span>
+                @if (p.EditedAt is { } ed) { <span class="hb-t" title="Edited @HubText.Full(ed)">· edited</span> }
+                @Flags(p)
+            </div>
+        }
+        @if (to is not null)
+        {
+            <div class="hb-replying">Replying to <button type="button" class="hb2-to" @onclick="() => S.Reveal(to.Id)">@(to.Deleted ? "a deleted reply" : "@" + (to.Author?.Name ?? "them"))</button></div>
+        }
+        @if (p.QuotedPostId is { } quoted)
+        {
+            <HubQuoteCard Id="quoted" />
+        }
+        @if (S.EditingPost == p.Id && S.EditingDepth == Depth)
         {
             <HubPostEdit Post="p" />
         }
@@ -44,13 +60,15 @@
         <HubAttachments Files="p.Files" Post="p" />
         @if (ask is not null || (!Op && p.AskTo is not null))
         {
-            var to = ask?.To.Id ?? p.AskTo!.Value;
+            var asked = ask?.To.Id ?? p.AskTo!.Value;
             var answered = ask?.AnsweredAt is not null || (ask is null && p.AskAnswered);
             var name = ask?.To.Name ?? p.AskToName;
-            <div class="hb-opmeta">
-                <span class="hb-ask @(answered ? "done" : "")"><PersonAvatar Name="@name" UserId="@to" Size="20" Decorative="true" />
-                    Asked @(to == S.Me ? "you" : name) · <span class="hb-st">@(answered ? "Answered" : "Waiting for an answer")</span></span>
-                @if (to == S.Me && !answered && S.CanWrite)
+            <div class="hb2-ask @(answered ? "done" : "")">
+                <PersonAvatar Name="@name" UserId="@asked" Size="20" Decorative="true" />
+                <span>Asked <b>@(asked == S.Me ? "you" : name)</b></span>
+                @if (answered) { <span class="hb2-wait" @key='"answered"'><i data-lucide="check"></i>Answered</span> }
+                else { <span class="hb2-wait" @key='"waiting"'><i data-lucide="clock"></i>Waiting for an answer</span> }
+                @if (asked == S.Me && !answered && S.CanWrite)
                 {
                     <button type="button" class="hb-btn sm ghost" @onclick="MoreTimeAsync"><i data-lucide="hourglass" class="s14"></i>I need more time</button>
                 }
@@ -71,9 +89,9 @@
                 }
             </div>
         }
-        @if (!S.Solved && S.IsMember && p.Id != Guid.Empty)
+        @if (S.IsMember && p.Id != Guid.Empty)
         {
-            <HubPostActions Post="p" Op="Op" Replies="Replies" />
+            <HubPostActions Post="p" Op="Op" />
         }
     </div>
 </article>
@@ -81,16 +99,26 @@
 @code {
     [Parameter, EditorRequired] public HubPostDto Post { get; set; } = default!;
     [Parameter] public bool Op { get; set; }
+    /// A reply inside a group (under its head).
     [Parameter] public bool Kid { get; set; }
-    [Parameter] public bool HasKids { get; set; }
-    [Parameter] public bool Last { get; set; }
-    [Parameter] public int Replies { get; set; }
+    /// The avatar line goes on to the post below.
+    [Parameter] public bool Line { get; set; }
+    /// The post right above in the group.
+    [Parameter] public HubPostDto? Above { get; set; }
+    [Parameter] public bool Focus { get; set; }
+    [CascadingParameter(Name = "HubDepth")] public int Depth { get; set; }
 
     private bool InResolution => S.Topic!.Resolution.Points.Any(x => x.SourcePostId == Post.Id);
 
-    private HubPostDto? Parent() => Post.ParentId is { } id ? S.Topic!.Posts.FirstOrDefault(x => x.Id == id) : null;
+    /// Who pinned it, from the newest "pinned" timeline line ("Dimas pinned their own reply as the answer").
+    private string? PinnedBy => S.Topic!.Posts.LastOrDefault(x => x.Event == "pinned")?.Body is { } line
+        && line.IndexOf(" pinned ", StringComparison.Ordinal) is var i && i > 0 ? HubText.First(line[..i]) : null;
 
-    private void Flash(Guid? id) { S.FlashPost = id; S.Notify(); }
+    private RenderFragment Flags(HubPostDto p) => __builder =>
+    {
+        @if (S.NewIds.Contains(p.Id)) { <span class="hb-pill new tiny">New</span> }
+        @if (p.Holding) { <span class="hb-pill ongoing tiny"><i data-lucide="hourglass"></i>Needs more time</span> }
+    };
 
     private async Task ReactAsync(string emoji)
     {

@@ -84,7 +84,7 @@
 
     private void Edit() { S.NewPointDraft = null; S.EditingPoint = Point.Id; S.Menu = null; S.Notify(); }
 
-    private void Jump(Guid? post) { S.Menu = null; S.FlashPost = post; S.Notify(); }
+    private void Jump(Guid? post) { S.Menu = null; if (post is { } id) S.Reveal(id); }
 
     private async Task RemoveAsync()
     {

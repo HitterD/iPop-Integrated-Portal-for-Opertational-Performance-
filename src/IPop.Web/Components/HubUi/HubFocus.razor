@@ -1,0 +1,81 @@
+@* The focused view of one reply (BIGIS 359): Back, what it answers (small), the reply itself (large), then its own
+   replies in groups. It lies over the thread, so Back finds the thread where it was. *@
+@{
+    var tree = S.Tree;
+    var post = tree.Find(Id);
+}
+<CascadingValue Name="HubDepth" Value="Depth" IsFixed="true">
+<div class="hb2-view hb2-focusview @(Active ? "on" : "")">
+    <div class="hb-ph hb2-fph">
+        <div class="hb-ph-r1">
+            <button type="button" class="hb-btn ghost hb2-back" @onclick="S.BackFocus"><i data-lucide="arrow-left"></i>Back</button>
+            <div class="hb-min hb2-fhead"><h3>Reply</h3><span class="hb2-in">@S.Topic!.Title</span></div>
+            <button type="button" class="hb-iconbtn" data-tip="Copy link" aria-label="Copy link" @onclick="CopyAsync"><i data-lucide="link"></i></button>
+        </div>
+    </div>
+    <div class="hb-scroll">
+        <div class="hb-col">
+            @if (post is not null)
+            {
+                var chain = tree.Chain(Id);
+                var count = tree.Count(Id);
+                <div class="hb2-chain">
+                    @if (chain.Count == 0)
+                    {
+                        @Context(S.Topic.Posts.FirstOrDefault(p => p.Kind == "op"), "Topic")
+                    }
+                    else if (chain.Count <= 2 || S.ShowEarlier)
+                    {
+                        @foreach (var c in chain) { @Context(c, null) }
+                    }
+                    else
+                    {
+                        var hidden = chain.Count - 2;
+                        @Context(chain[0], null)
+                        <div class="hb2-earlier"><div></div><button type="button" @onclick="() => { S.ShowEarlier = true; S.Notify(); }">Show @hidden earlier @(hidden == 1 ? "reply" : "replies")</button></div>
+                        @Context(chain[^1], null)
+                    }
+                </div>
+                <HubPostView Post="post" Focus="true" @key="post.Id" />
+                @if (count > 0) { <div class="hb2-bar"><b>@HubText.Plural(count, "reply", "replies")</b><span>Oldest first</span></div> }
+                else { <div class="hb2-none"><i data-lucide="message-circle"></i><b>No replies yet</b></div> }
+                @foreach (var child in tree.Children(Id)) { <HubGroup Head="child" @key="child.Id" /> }
+                <div class="hb-endline"></div>
+            }
+        </div>
+    </div>
+    @if (post is not null)
+    {
+        <HubNewReplies Under="Id" />
+    }
+</div>
+</CascadingValue>
+
+@code {
+    [Parameter, EditorRequired] public Guid Id { get; set; }
+    [Parameter] public bool Active { get; set; }
+    /// 1 for the first focused view over the topic, 2 for the one over that.
+    [Parameter] public int Depth { get; set; }
+
+    private RenderFragment Context(HubPostDto? p, string? tag) => __builder =>
+    {
+        if (p is null) return;
+        if (p.Deleted)
+        {
+            <div class="hb2-ctx gone" @key="p.Id" data-post="@p.Id"><div class="hb-rail"><span class="hb-goneic sm"><i data-lucide="trash-2"></i></span></div>
+                <div class="hb-min"><div class="hb-body muted">This reply was deleted</div></div></div>
+            return;
+        }
+        var topic = p.Kind == "op";
+        <button type="button" class="hb2-ctx" @key="p.Id" data-post="@p.Id" title="@(topic ? "Back to the topic" : "Open this reply")"
+                @onclick="() => { if (topic) S.LeaveFocus(); else S.OpenFocus(p.Id); }">
+            <span class="hb-rail"><PersonAvatar Name="@(p.Author?.Name)" UserId="@(p.Author?.Id)" Size="28" Decorative="true" /></span>
+            <span class="hb-min">
+                <span class="hb-ph1">@if (tag is not null) { <span class="hb2-tag">@tag</span> }<b>@(p.Author?.Name ?? "Former employee")</b><span class="hb-t">· @HubText.Relative(p.CreatedAt, DateTime.UtcNow)</span></span>
+                <span class="hb2-cx">@HubMentions.Plain(p.Body)</span>
+            </span>
+        </button>
+    };
+
+    private Task CopyAsync() => S.CopyLinkAsync($"{S.TopicLink(S.Topic!.Id)}?p={Id}");
+}

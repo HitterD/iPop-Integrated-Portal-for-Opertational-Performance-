@@ -2,7 +2,7 @@
 //  • mount(root, dotnet): icons + pictures for anything Blazor adds under the Hub root (one MutationObserver),
 //    attention (tab visible AND window focused → read marking, like Chat), Esc, and the compact
 //    Resolution bar once the full panel scrolls out of view.
-//  • after(postId): scroll to and flash the post that just arrived or was just sent.
+//  • after(postId): scroll to and flash a post (sent, linked, jumped to) in the view on screen.
 //  • open(): fetch a file with the bearer token, then open it in a tab or save it.
 window.ipopHub = (() => {
   let st = null;
@@ -19,7 +19,7 @@ window.ipopHub = (() => {
     if (!st) return;
     const comp = st.root.querySelector('.hb-comp');
     const limit = comp ? comp.getBoundingClientRect().top : innerHeight;
-    st.root.querySelectorAll('#hb-scroll .hb-pop:not([data-hb-fit])').forEach(p => {
+    st.root.querySelectorAll('.hb-scroll .hb-pop:not([data-hb-fit])').forEach(p => {
       p.setAttribute('data-hb-fit', '1');
       if (p.getBoundingClientRect().bottom > limit - 6) p.classList.add('hb-up');
     });
@@ -32,6 +32,10 @@ window.ipopHub = (() => {
     st.attentive = now;
     st.dotnet.invokeMethodAsync('OnAttention', now).catch(() => {});
   }
+
+  // Capture phase: the mention popup is looked up before anything gets a chance to close it. Blazor's own key
+  // listener may run before ours (it does on a second visit to the page).
+  function onKeyFirst(e) { if (st && e.key === 'Escape') st.mentionOpen = !!document.querySelector('.hb-mbox'); }
 
   function onKey(e) {
     if (!st || e.defaultPrevented) return;
@@ -50,6 +54,10 @@ window.ipopHub = (() => {
         return;
       }
     }
+    // Only the popup closes (the composer does it).
+    if (e.key === 'Escape' && st.mentionOpen && e.target && e.target.matches && e.target.matches('textarea[data-hb-mention]')) return;
+    // An edit box closes itself on Esc; passing it on would also step back a view.
+    if (e.key === 'Escape' && e.target && e.target.matches && e.target.matches('.hb-edit-post textarea, .hb-pt.editing textarea')) return;
     const viewer = document.querySelector('.hb-viewer');
     if (viewer && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target && e.target.matches && e.target.matches('input,textarea'))) {
       const b = viewer.querySelector(e.key === 'ArrowLeft' ? '.hb-nav-a.l' : '.hb-nav-a.r');
@@ -65,11 +73,21 @@ window.ipopHub = (() => {
     if (!st) return;
     const sc = st.root.querySelector('#hb-scroll'), res = st.root.querySelector('#hb-res'), pane = st.root.querySelector('.hb-pane');
     if (st.io) { st.io.disconnect(); st.io = null; }
+    st.watched = res;
     if (!sc || !res || !pane) { if (pane) pane.classList.remove('res-out'); return; }
     st.io = new IntersectionObserver(([e]) => pane.classList.toggle('res-out', !e.isIntersecting && e.boundingClientRect.top < e.rootBounds.top + 4),
       { root: sc, threshold: 0 });
     st.io.observe(res);
-    st.watched = res;
+  }
+
+  // Scrolls the view on screen (the topic, or the focused reply lying over it) to the first match.
+  function scrollIn(selector, gap) {
+    const box = document.querySelector('.hubx .hb2-view.on .hb-scroll');
+    const el = box && box.querySelector(selector);
+    if (!el) return null;
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    box.scrollTo({ top: Math.max(0, top - gap), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    return el;
   }
 
   return {
@@ -94,6 +112,7 @@ window.ipopHub = (() => {
       window.addEventListener('focus', attention);
       window.addEventListener('blur', st.later);
       document.addEventListener('visibilitychange', attention);
+      document.addEventListener('keydown', onKeyFirst, true);
       document.addEventListener('keydown', onKey);
       hydrate();
       watchResolution();
@@ -108,19 +127,20 @@ window.ipopHub = (() => {
       window.removeEventListener('focus', attention);
       window.removeEventListener('blur', st.later);
       document.removeEventListener('visibilitychange', attention);
+      document.removeEventListener('keydown', onKeyFirst, true);
       document.removeEventListener('keydown', onKey);
       st = null;
     },
     attentive() { return document.visibilityState === 'visible' && document.hasFocus(); },
     toTop() { const sc = document.getElementById('hb-scroll'); if (sc) sc.scrollTo({ top: 0, behavior: 'smooth' }); },
+    toReplies() { scrollIn('.hb2-bar, .hb2-none', 12); },
     after(postId) {
       if (!postId) return;
-      const el = document.getElementById('hb-p-' + postId);
-      const box = document.getElementById('hb-scroll');
-      if (!el || !box) return;
-      const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-      box.scrollTo({ top: Math.max(0, top - 90), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+      // A frame later: the pieces that open a folded group render after the page asked.
+      requestAnimationFrame(() => {
+        const el = scrollIn('[data-post="' + postId + '"]', 90);
+        if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+      });
     },
     focus(id, end) {
       const el = typeof id === 'string' ? document.getElementById(id) : id;

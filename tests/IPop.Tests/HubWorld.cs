@@ -17,10 +17,12 @@ public sealed record HubWorld(TestDb T, HubService Hub, HubResolutionService Res
     public sealed class Gateway : INotificationGatewayService
     {
         public List<(string Type, string Title, string Message, List<Guid> To)> Sent { get; } = [];
+        public List<(string Type, string? Url)> Urls { get; } = [];
         public Task<NotificationEnqueueResult> PublishInternalAsync(string clientSlug, string eventType, string title, string message,
             NotificationTarget target, string priority = "normal", string? targetUrl = null, CancellationToken ct = default)
         {
             Sent.Add((eventType, title, message, target.UserIds?.ToList() ?? []));
+            Urls.Add((eventType, targetUrl));
             return Task.FromResult(new NotificationEnqueueResult(true, null, null, Guid.NewGuid(), "delivered", 1, DateTime.UtcNow));
         }
         public Task<NotificationGatewayClientInfo?> AuthenticateClientAsync(string clientId, string secret, string? remoteIp, CancellationToken ct) => throw new NotImplementedException();

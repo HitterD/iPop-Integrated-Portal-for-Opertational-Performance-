@@ -31,11 +31,21 @@ public sealed partial class HubService
             if (p.Kind != "op") { parent = p.ParentId ?? p.Id; replyTo = p.Id; }
         }
 
+        // A quote points at a live post of this topic; anything else gets the same answer, so it says nothing about other topics.
+        Guid? quotedAuthor = null;
+        if (req.QuotedPostId is { } qid)
+        {
+            var q = await db.HubPosts.AsNoTracking().Where(x => x.Id == qid && x.TopicId == topicId && x.DeletedAt == null && (x.Kind == "op" || x.Kind == "reply"))
+                .Select(x => new { x.AuthorId }).FirstOrDefaultAsync(ct);
+            if (q is null) return HubCore.Fail<HubTopicDto>("invalid", "The quoted post isn't there any more. Remove the quote and try again.");
+            quotedAuthor = q.AuthorId;
+        }
+
         var now = DateTime.UtcNow;
         var post = new HubPost
         {
             Id = Guid.NewGuid(), TopicId = topicId, AuthorId = me, ParentId = parent, ReplyToId = replyTo, Body = body, Kind = "reply",
-            CreatedAt = now, Holding = req.Holding,
+            CreatedAt = now, Holding = req.Holding, QuotedPostId = req.QuotedPostId,
         };
         db.HubPosts.Add(post);
 
@@ -68,11 +78,14 @@ public sealed partial class HubService
         var mentioned = await MentionedMembersAsync(body, everyone, ct);
         mentioned.Remove(me);
         if (ask is not null) mentioned.Remove(ask.ToUserId);
-        var others = everyone.Where(id => id != me && id != ask?.ToUserId && !mentioned.Contains(id)).ToList();
+        // The person quoted hears it like a mention, unless they already get the question or a mention.
+        var quoted = quotedAuthor is { } qa && qa != me && qa != ask?.ToUserId && !mentioned.Contains(qa) && everyone.Contains(qa) ? (Guid?)qa : null;
+        var others = everyone.Where(id => id != me && id != ask?.ToUserId && id != quoted && !mentioned.Contains(id)).ToList();
         var line = $"{HubCore.Preview(body)} · {topic.Title}";
-        if (ask is not null) await core.NotifyAsync([ask.ToUserId], "hub.ask", $"{name} needs your answer", line, topicId, "high", ct);
-        await core.NotifyAsync(mentioned.ToList(), "hub.mention", $"{name} mentioned you in The Hub", line, topicId, "high", ct);
-        await core.NotifyAsync(others, "hub.reply", $"{name} replied in The Hub", line, topicId, "normal", ct);
+        if (ask is not null) await core.NotifyAsync([ask.ToUserId], "hub.ask", $"{name} needs your answer", line, topicId, "high", ct, postId: post.Id);
+        await core.NotifyAsync(mentioned.ToList(), "hub.mention", $"{name} mentioned you in The Hub", line, topicId, "high", ct, postId: post.Id);
+        if (quoted is { } to2) await core.NotifyAsync([to2], "hub.mention", $"{name} quoted you in The Hub", line, topicId, "high", ct, postId: post.Id);
+        await core.NotifyAsync(others, "hub.reply", $"{name} replied in The Hub", line, topicId, "normal", ct, postId: post.Id);
         await core.PushChangedAsync(topicId, ct);
         if (answered.Count > 0) await core.PushBadgeAsync([me], ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, now, ct));
@@ -218,7 +231,7 @@ public sealed partial class HubService
         ask.LastRemindedAt = now;
         await db.SaveChangesAsync(ct);
         var name = await core.NameAsync(me, ct);
-        await core.NotifyAsync([ask.ToUserId], "hub.remind", $"{name} is waiting for your answer", $"{HubCore.Preview(ask.Question)} · {topic.Title}", topicId, "high", ct);
+        await core.NotifyAsync([ask.ToUserId], "hub.remind", $"{name} is waiting for your answer", $"{HubCore.Preview(ask.Question)} · {topic.Title}", topicId, "high", ct, postId: ask.PostId);
         await core.PushChangedAsync(topicId, ct);
         return HubResult<bool>.Ok(true);
     }
@@ -254,7 +267,7 @@ public sealed partial class HubService
             {
                 a.LastRemindedAt = now;
                 await core.NotifyAsync([a.ToUserId], "hub.remind", "Someone is waiting for your answer", $"{HubCore.Preview(a.Question)} · {x.Title}", a.TopicId, "high", ct,
-                    $"hub-remind-{a.Id}");
+                    $"hub-remind-{a.Id}", a.PostId);
                 sent++;
             }
         }
