@@ -500,7 +500,7 @@
     return [
       ...(withFive ? [{ label: 'In 5 minutes', icon: 'clock-2', at: new Date(+now + 5 * 60000), say: () => 'Snoozed for 5 minutes' }] : []),
       { label: 'In 15 minutes', icon: 'clock-3', at: new Date(+now + 15 * 60000) },
-      { label: 'In 1 hour', icon: 'clock', at: new Date(+now + 3600000) },
+      { label: 'In 1 hour', icon: 'clock', at: new Date(+now + 3600000), hour: true },
       { label: 'Tomorrow 08:00', icon: 'sunrise', at: t, day: true },
     ].map(x => Object.assign(x, { text: x.say ? x.say() : 'Snoozed until ' + (x.day ? 'tomorrow 08:00' : hm(x.at)) }));
   }
@@ -508,7 +508,7 @@
     document.querySelectorAll('.menu').forEach(m => m.remove());
     // A chat popup: Snooze mutes its room (popup-chat.js snoozeChat), 1 hour only.
     const n = N, room = n.module === 'chat' ? window.popupChat.roomOfUrl(n.targetUrl) : null;
-    const opts = snoozeTimes(withFive).filter(o => !room || o.label === 'In 1 hour');
+    const opts = snoozeTimes(withFive).filter(o => !room || o.hour);
     // A chat card doesn't close itself while the person is choosing (the menu sits outside the card: no hover there).
     const held = ah, free = () => held?.release('menu', true);
     if (held) held.hold('menu');
@@ -524,7 +524,7 @@
       const o = opts[+b.dataset.sn];
       const until = o.at.toISOString();
       const done = room ? await window.popupChat.snoozeChat(api, n, room, until) : (await onRow('snooze', { until })).ok && o;
-      if (done) finish(done.text, 'snooze', until); else { free(); snack("Couldn't snooze. Try again."); }
+      if (done) finish(done.text, done.again === false ? 'done' : 'snooze', until); else { free(); snack("Couldn't snooze. Try again."); }
     };
     setTimeout(() => document.addEventListener('click', () => { if (m.isConnected) { m.remove(); free(); } }, { once: true }), 0);
   }

@@ -71,13 +71,17 @@ function fakeApi(rows, { down = false } = {}) {
   };
   const UNTIL = "2026-12-22T11:00:00.000Z";
   let c = chatApi();
-  assert.equal((await C.snoozeChat(c.api, live, ROOM, UNTIL)).text, "Chat muted for 1 hour");
+  const fresh = await C.snoozeChat(c.api, live, ROOM, UNTIL);
+  assert.equal(fresh.text, "Chat muted for 1 hour");
+  assert.equal(fresh.again, true, "the card comes back when the hour is over");
   assert.deepEqual(JSON.parse(JSON.stringify(c.posts().map(x => [x.path, x.body]))), [
     [`api/chat/rooms/${ROOM}/mute`, { duration: "1h", extendOnly: true }],
     ["api/notifications/v1/notifications/mine/snooze", { until: UNTIL }]]);
-  // A longer mute is kept: still a success.
+  // A longer mute is kept: still a success, but the card must not come back while the room is still muted.
   c = chatApi({ mute: { ok: true, json: { success: true, applied: false } } });
-  assert.equal((await C.snoozeChat(c.api, live, ROOM, UNTIL)).text, "Chat is already muted for longer");
+  const kept = await C.snoozeChat(c.api, live, ROOM, UNTIL);
+  assert.equal(kept.text, "Chat is already muted for longer");
+  assert.equal(kept.again, false);
   assert.equal(c.posts().length, 2);
   // No row: the mute alone is the snooze.
   c = chatApi({ rows: {} });
@@ -106,7 +110,17 @@ function fakeApi(rows, { down = false } = {}) {
   assert.match(popup, /const markRead = \(\) => onRow\('read'\)/);
   assert.match(popup, /await onRow\('snooze', \{ until \}\)/);
   assert.match(popup, /window\.popupChat\.snoozeChat\(api, n, room, until\)/);
-  assert.match(popup, /filter\(o => !room \|\| o\.label === 'In 1 hour'\)/, "a chat popup offers 1 hour only");
+  assert.match(popup, /filter\(o => !room \|\| o\.hour\)/, "a chat popup offers 1 hour only, picked by its mark, not its label");
+  // The choices actually built: exactly one carries the mark, and it is the 1 hour one (also on a meeting reminder).
+  const snoozeTimes = vm.runInNewContext(`(${/function snoozeTimes\(withFive\) \{[\s\S]*?\n  \}/.exec(popup.replace(/\r/g, ""))[0]})`, { Date });
+  for (const withFive of [false, true]) {
+    const marked = snoozeTimes(withFive).filter(o => o.hour);
+    assert.equal(marked.length, 1);
+    assert.ok(Math.abs(marked[0].at - Date.now() - 3600000) < 5000);
+  }
+  // Only the "snooze" action brings a card back (PopupManager.SnoozeAgain); a kept longer mute closes it as "done".
+  assert.match(popup, /finish\(done\.text, done\.again === false \? 'done' : 'snooze', until\)/);
+  assert.match(read("src/IPop.Notifier/Windows/PopupManager.cs"), /if \(action == "snooze"\) SnoozeAgain\(w\.Notice, until\);/);
   assert.match(popup, /held\.hold\('menu'\)/);
 
   console.log("notifier popup live snooze: ok");
