@@ -83,6 +83,7 @@ public partial class HubRemoveNotificationsTests
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Going_out_clears_every_kind_for_that_person_and_that_topic_only(bool leave)
     {
         var w = HubWorld.Make();
@@ -122,21 +123,9 @@ public partial class HubRemoveNotificationsTests
         Assert.DoesNotContain(w.Rt.Events, e => e.Evt == RealtimeEvents.BadgeChanged && e.Payload is RealtimeArgs a && Equals(a.Values[0], "notif"));
     }
 
-    [Fact]
-    public async Task Leaving_keeps_the_notifications()
-    {
-        var w = HubWorld.Make();
-        var s = Over(w, w.T.Db);
-        var topic = await TopicAsync(w, s, w.Dedi.Id);
-        var before = await InboxAsync(w, w.Dedi.Id);
-        Assert.NotEmpty(before);
-        Assert.True((await s.People.LeaveAsync(w.Dedi.Id, topic, default)).Success);
-        Assert.Equal(before, await InboxAsync(w, w.Dedi.Id));
-        Assert.Equal(0, Refreshes(w, "1002"));
-    }
-
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Invited_again_starts_with_the_new_invitation_only(bool leave)
     {
         var w = HubWorld.Make();
@@ -156,6 +145,8 @@ public partial class HubRemoveNotificationsTests
     [Theory]
     [InlineData("HubMembers", false)]
     [InlineData("NotificationDeliveries", false)]
+    [InlineData("HubMembers", true)]
+    [InlineData("NotificationDeliveries", true)]
     public async Task Membership_and_notifications_go_together_or_not_at_all(string failing, bool leave)
     {
         var w = HubWorld.Make();
@@ -176,6 +167,7 @@ public partial class HubRemoveNotificationsTests
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task A_waiting_push_is_not_sent_to_someone_who_is_out(bool leave)
     {
         var w = HubWorld.Make();
@@ -199,6 +191,7 @@ public partial class HubRemoveNotificationsTests
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Someone_who_is_out_already_gets_nothing(bool leave)
     {
         var w = HubWorld.Make();

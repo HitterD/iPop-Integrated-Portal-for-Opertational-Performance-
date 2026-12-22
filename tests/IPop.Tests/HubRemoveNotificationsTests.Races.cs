@@ -34,6 +34,7 @@ public partial class HubRemoveNotificationsTests
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Out_while_the_notification_is_being_written_leaves_no_copy(bool leave)
     {
         var w = HubWorld.Make();
@@ -50,6 +51,7 @@ public partial class HubRemoveNotificationsTests
     /// Yuli goes out while the send status of the question to her is saved: Dedi still gets the reply, inbox and push.
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Out_while_the_send_status_is_saved_does_not_cost_the_others_theirs(bool leave)
     {
         var w = HubWorld.Make();
@@ -69,6 +71,7 @@ public partial class HubRemoveNotificationsTests
     /// The same request reaches several people and one of them goes out: the rest of that request goes on.
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task Out_while_a_shared_notification_is_saved_keeps_it_for_the_rest(bool leave)
     {
         var w = HubWorld.Make();
@@ -104,6 +107,7 @@ public partial class HubRemoveNotificationsTests
     /// The person clears one of these notifications (or retention does) between reading and saving: they still go out.
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]
     public async Task A_copy_deleted_at_the_same_moment_does_not_keep_them_in_the_topic(bool leave)
     {
         var w = HubWorld.Make();
