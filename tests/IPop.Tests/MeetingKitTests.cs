@@ -432,6 +432,7 @@ public class MeetingKitTests
         ctx.Services.AddSingleton<PeopleLinks>();
         ctx.Services.AddScoped<PhotoViewerState>();
         ctx.Services.AddScoped<MailComposerHost>();
+        ctx.Services.AddSingleton(new PhoneState(ctx.JSInterop.JSRuntime));
         return ctx;
     }
 

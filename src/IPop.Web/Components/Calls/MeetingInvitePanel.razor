@@ -9,6 +9,7 @@
 @inject AuthState Auth
 @inject MailComposerHost Mail
 @inject NavigationManager Nav
+@inject PhoneState Phone
 @inject IJSRuntime JS
 
 @if (!(missing && Quiet))
@@ -144,8 +145,24 @@
     {
         if (invitation is not { } m) return;
         if (Mail.Instance is not { } composer) { Tell(false, MeetingInvitationText.Full(m, Nav.BaseUri), ""); return; }
-        await OnLeave.InvokeAsync();
+        await LeaveAsync();
         composer.OpenNew(initialSubject: MeetingInvitationText.Subject(m), initialBody: MeetingInvitationText.Html(m, Nav.BaseUri));
+    }
+
+    /// Closes the host. On a phone its sheet takes back its history entry (history.back), and a composer that is already open
+    /// tucks itself away on any location change: wait for that change (or for none) before the draft opens.
+    private async Task LeaveAsync()
+    {
+        if (!Phone.IsPhone) { await OnLeave.InvokeAsync(); return; }
+        var moved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnMoved(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => moved.TrySetResult();
+        Nav.LocationChanged += OnMoved;
+        try
+        {
+            await OnLeave.InvokeAsync();
+            await Task.WhenAny(moved.Task, Task.Delay(500));
+        }
+        finally { Nav.LocationChanged -= OnMoved; }
     }
 
     private void OpenChat() { status = manual = null; picking = true; }
