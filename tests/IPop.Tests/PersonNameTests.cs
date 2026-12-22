@@ -27,4 +27,20 @@ public class PersonNameTests
     [InlineData(null, "")]
     public void Short_is_first_two_words_after_prefix(string? raw, string expected) =>
         Assert.Equal(expected, PersonName.Short(raw));
+
+    [Theory]
+    [InlineData("A. MUIN SYAHPUTRA", "Muin")]
+    [InlineData("A MUIN SYAHPUTRA", "Muin")]          // an initial typed without its dot
+    [InlineData("M. R. HIDAYAT", "Hidayat")]
+    [InlineData("M.R. HIDAYAT", "Hidayat")]
+    [InlineData("M.RIZKY PRATAMA", "M.Rizky")]        // the name is glued to the initial
+    [InlineData("MOH. ADI", "Adi")]
+    [InlineData("A. MU'IN SYAHPUTRA", "Mu'in")]
+    [InlineData("'IZZUDDIN AL FARUQ", "'Izzuddin")]  // the apostrophe is how the name is spelled
+    [InlineData("' AHMAD FAUZI", "Ahmad")]           // a stray mark on its own is not a name
+    [InlineData("Beny", "Beny")]
+    [InlineData("A. M.", "A. M.")]                   // only initials: better whole than one letter
+    [InlineData(null, "")]
+    public void First_is_the_first_word_that_is_a_name(string? raw, string expected) =>
+        Assert.Equal(expected, PersonName.First(raw));
 }

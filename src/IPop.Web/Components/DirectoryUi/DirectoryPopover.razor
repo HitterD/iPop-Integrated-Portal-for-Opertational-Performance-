@@ -4,7 +4,7 @@
 @if (Kind == "call")
 {
     <div class="dx-pop dx-off" role="dialog" aria-label="@name is offline" data-dx-for="@Anchor" @key="Anchor">
-        <b>@Dx.ShortName(Person) is offline</b>
+        <b>@name is offline</b>
         <p>The call may not be answered.</p>
         <div>
             <button type="button" class="dx-b1" @onclick='() => OnPick.InvokeAsync("chat")'><i data-lucide="message-circle"></i>Send chat</button>

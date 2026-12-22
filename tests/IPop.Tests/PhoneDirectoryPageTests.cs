@@ -15,7 +15,7 @@ namespace IPop.Tests;
 /// The Directory page as a phone renders it: what the page hands to its phone list.
 public sealed class PhoneDirectoryPageTests
 {
-    private sealed class Company(Queue<TaskCompletionSource<HttpResponseMessage>>? dataFix = null) : HttpMessageHandler
+    private sealed class Company(Queue<TaskCompletionSource<HttpResponseMessage>>? dataFix = null, string first = "BUDI SANTOSO") : HttpMessageHandler
     {
         public static DirectoryEmployeeDto Row(string name) => new("", name, null, null, null, null, null, null, "", null, null, "off", UserId: Guid.NewGuid());
 
@@ -34,7 +34,7 @@ public sealed class PhoneDirectoryPageTests
                 dataFix.Enqueue(answer);
                 return answer.Task;
             }
-            var people = new[] { Row("BUDI SANTOSO"), Row("CITRA DEWI") };
+            var people = new[] { Row(first), Row("CITRA DEWI") };
             return Task.FromResult(Json(request.RequestUri.Query.Contains("favorites=true") ? new DirectoryPageDto(0, 1, 120, []) : new DirectoryPageDto(2, 1, 120, people)));
         }
     }
@@ -122,18 +122,28 @@ public sealed class PhoneDirectoryPageTests
     }
 
     [Fact]
+    public void Calling_someone_offline_asks_first_with_the_full_name()
+    {
+        var (ctx, cut) = Phone(new Company(first: "M. R. HIDAYAT"));
+        using var _ = ctx;
+        cut.FindAll(".m-directory-person")[0].Click();
+        cut.WaitForElement("button[data-dx-anchor^='pcall-']").Click();
+        cut.WaitForAssertion(() => Assert.Equal("M. R. Hidayat is offline", cut.Find(".dxm-ask h2").TextContent));
+    }
+
+    [Fact]
     public void Select_mode_has_its_bar_and_no_export_and_the_header_has_no_export_either()
     {
         var (ctx, cut) = Phone();
         using var _ = ctx;
         cut.Find(".dxm-sel").Click();
-        Assert.Equal(["Group chat", "Email", "Meeting", "Favorite"], cut.FindAll(".dxm-bulk nav button").Select(b => b.TextContent.Trim()));
+        cut.WaitForAssertion(() => Assert.Equal(["Group chat", "Email", "Meeting", "Favorite"], cut.FindAll(".dxm-bulk nav button").Select(b => b.TextContent.Trim())));
         Assert.All(cut.FindAll(".dxm-bulk nav button"), b => Assert.True(b.HasAttribute("disabled")));
         cut.FindAll(".m-directory-person")[0].Click();
-        Assert.Equal("1 selected", cut.Find(".dxm-bulk b").TextContent);
+        cut.WaitForAssertion(() => Assert.Equal("1 selected", cut.Find(".dxm-bulk b").TextContent));
         Assert.True(cut.FindAll(".dxm-bulk nav button")[0].HasAttribute("disabled"));   // a group needs two people
         cut.FindAll(".m-directory-person")[1].Click();
-        Assert.False(cut.FindAll(".dxm-bulk nav button")[0].HasAttribute("disabled"));
+        cut.WaitForAssertion(() => Assert.False(cut.FindAll(".dxm-bulk nav button")[0].HasAttribute("disabled")));
         Assert.DoesNotContain("Export", cut.Markup);
     }
 }
