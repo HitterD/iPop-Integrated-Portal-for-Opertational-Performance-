@@ -200,16 +200,11 @@ public sealed partial class ChatService
         var now = DateTime.UtcNow;
         var roomType = tab == RoomTab.Direct ? "dm" : "group";
 
-        // Auto-unmute rooms whose mute period has expired
-        var expiredMutes = await db.ChatRoomUserSettings
+        // Auto-unmute rooms whose mute period has expired. One conditional UPDATE (the WHERE is checked by the database when it
+        // writes), not read-then-save: a snooze that lands in between used to be wiped by the stale IsMuted=false.
+        await db.ChatRoomUserSettings
             .Where(s => s.UserId == userId && s.IsMuted && s.MuteExpiresAt != null && s.MuteExpiresAt < now)
-            .ToListAsync(ct);
-        foreach (var expired in expiredMutes)
-        {
-            expired.IsMuted = false;
-            expired.MuteExpiresAt = null;
-        }
-        if (expiredMutes.Count > 0) await db.SaveChangesAsync(ct);
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsMuted, false).SetProperty(x => x.MuteExpiresAt, (DateTime?)null), ct);
 
         // Get room IDs the user is a member of (active)
         var memberRoomIds = db.ChatRoomMembers

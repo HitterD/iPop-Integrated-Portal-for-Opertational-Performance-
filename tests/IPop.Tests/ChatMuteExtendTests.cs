@@ -220,6 +220,75 @@ public class ChatMuteExtendTests
         finally { foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + "*")) try { File.Delete(f); } catch { } }
     }
 
+    /// Opening the room list clears mutes that ran out. That used to read them and save IsMuted=false later, so a snooze that landed
+    /// in between was wiped (answer applied:true, room not muted). The snooze is fired by a command interceptor right before the
+    /// clean-up's UPDATE reaches the database, i.e. exactly in the gap, from another connection.
+    [Fact]
+    public async Task A_snooze_landing_in_the_gap_of_the_expired_mute_cleanup_survives()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"ipop-mute-gap-{Guid.NewGuid():N}.db");
+        try
+        {
+            var plain = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>()
+                .UseSqlite($"Data Source={file};Pooling=False;Default Timeout=30").Options;
+            Guid me, room;
+            using (var setup = new IPop.Infrastructure.Persistence.IPopDbContext(plain))
+            {
+                await setup.Database.EnsureCreatedAsync();
+                var u = new User { Id = Guid.NewGuid(), Nik = "GAP-1", Name = "G1", Email = "g1@t.co", IsActive = true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+                var rm = new ChatRoom { Id = Guid.NewGuid(), Type = "group", Name = "g", IsActive = true, CreatedAt = DateTime.UtcNow, LastMessageAt = DateTime.UtcNow };
+                setup.Users.Add(u); setup.ChatRooms.Add(rm);
+                setup.ChatRoomMembers.Add(new ChatRoomMember { RoomId = rm.Id, UserId = u.Id, Role = "member", JoinedAt = DateTime.UtcNow });
+                setup.ChatRoomUserSettings.Add(new ChatRoomUserSettings { UserId = u.Id, RoomId = rm.Id, IsMuted = true, MuteExpiresAt = DateTime.UtcNow.AddMinutes(-5) });
+                await setup.SaveChangesAsync();
+                me = u.Id; room = rm.Id;
+            }
+
+            var gap = new SnoozeInTheGap(async () =>
+            {
+                await using var other = new IPop.Infrastructure.Persistence.IPopDbContext(plain);
+                var r = await new ChatService(other).SetMuteAsync(me, room, MuteDuration.OneHour, true, default);
+                Assert.True(r.Applied); // the old mute had ended, so this snooze really is accepted
+            });
+            var withGap = new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>()
+                .UseSqlite($"Data Source={file};Pooling=False;Default Timeout=30").AddInterceptors(gap).Options;
+            await using (var ctx = new IPop.Infrastructure.Persistence.IPopDbContext(withGap))
+                await new ChatService(ctx).GetRoomsAsync(me, RoomTab.Groups, 1, 20, default);
+
+            Assert.True(gap.Fired, "the snooze was never fired into the gap: the test would prove nothing");
+            using var check = new IPop.Infrastructure.Persistence.IPopDbContext(plain);
+            var row = check.ChatRoomUserSettings.AsNoTracking().Single(s => s.UserId == me && s.RoomId == room);
+            Assert.True(row.IsMuted, "the clean-up wiped the snooze that arrived after it read the expired mute");
+            NearlyIn(row.MuteExpiresAt, TimeSpan.FromHours(1));
+        }
+        finally { foreach (var f in Directory.GetFiles(Path.GetTempPath(), Path.GetFileName(file) + "*")) try { File.Delete(f); } catch { } }
+    }
+
+    /// Runs `snooze` once, just before the first UPDATE of ChatRoomUserSettings is sent (the clean-up's write).
+    private sealed class SnoozeInTheGap(Func<Task> snooze) : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public bool Fired { get; private set; }
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken ct = default)
+        { await MaybeFire(command); return result; }
+
+        // SaveChanges sends its UPDATE as a reader (it reads the affected-row count back).
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken ct = default)
+        { await MaybeFire(command); return result; }
+
+        private async Task MaybeFire(System.Data.Common.DbCommand command)
+        {
+            if (!Fired && command.CommandText.TrimStart().StartsWith("UPDATE \"ChatRoomUserSettings\"", StringComparison.OrdinalIgnoreCase))
+            {
+                Fired = true;
+                await snooze();
+            }
+        }
+    }
+
     // ── The real endpoint ──
 
     private static async Task<(HttpStatusCode Code, JsonElement Json, string Raw)> Post(HttpClient c, string nik, Guid room, object body)
