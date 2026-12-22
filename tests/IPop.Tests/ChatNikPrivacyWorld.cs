@@ -33,6 +33,8 @@ internal sealed class ChatNikPrivacyWorld : IDisposable
     public readonly ChatRoom Dm, Group;
     public readonly ChatMessage Hello, Mention, Thread, ThreadReply, LegacyPoll, ForwardedPoll, WithPhoto;
     public readonly bool HideNik;
+    /// Every per-user realtime event the endpoints sent (nik, event name), for tests that need to know who was told.
+    public readonly System.Collections.Concurrent.ConcurrentQueue<(string Nik, string Evt)> UserEvents = new();
 
     public ChatNikPrivacyWorld(bool hideNik = true)
     {
@@ -77,7 +79,7 @@ internal sealed class ChatNikPrivacyWorld : IDisposable
         b.Services.AddScoped<IChatService>(sp => new ChatService(sp.GetRequiredService<IPopDbContext>(), null, sp.GetRequiredService<ICalendarLeaveService>()));
         b.Services.AddSingleton<IPermissionEvaluator>(new AllowAll());
         b.Services.AddSingleton<IChatNotifier>(new NoopNotifier());
-        b.Services.AddSingleton<IRealtime>(new NoopRealtime());
+        b.Services.AddSingleton<IRealtime>(new NoopRealtime(UserEvents));
         foreach (var t in new[] { typeof(Microsoft.AspNetCore.SignalR.IHubContext<IPop.Api.Notes.NotesHub>), typeof(IPop.Application.Notes.INoteService),
             typeof(IPop.Application.Files.IFileAccessService), typeof(INotificationGateway) })
             b.Services.AddSingleton(t, typeof(DispatchProxy).GetMethod("Create", 2, Type.EmptyTypes)!.MakeGenericMethod(t, typeof(Unused)).Invoke(null, null)!);
@@ -110,10 +112,10 @@ internal sealed class ChatNikPrivacyWorld : IDisposable
         public Task<bool> IsAllowedAsync(Guid userId, string permissionCode, string? departmentCode, CancellationToken ct = default) => Task.FromResult(true);
     }
 
-    private sealed class NoopRealtime : IRealtime
+    private sealed class NoopRealtime(System.Collections.Concurrent.ConcurrentQueue<(string Nik, string Evt)> sent) : IRealtime
     {
         public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
-        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) { sent.Enqueue((nik, evt)); return Task.CompletedTask; }
         public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
         public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
     }
