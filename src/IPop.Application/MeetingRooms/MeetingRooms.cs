@@ -228,6 +228,15 @@ public static class RoomBookingRules
         return (from < dayStart ? dayStart : from, to > dayEnd ? dayEnd : to);
     }
 
+    /// A time zone id sent by a client, or null when it is empty, too long for the column or not a zone this server knows.
+    public static string? KnownZone(string? id)
+    {
+        id = id?.Trim();
+        if (id is not { Length: > 0 and <= 64 } || id.Contains("..") || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '-' or '+' or ' ' or '.')) return null;
+        try { return TimeZoneInfo.FindSystemTimeZoneById(id) is null ? null : id; }
+        catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException or System.Security.SecurityException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// The user's time zone, falling back to the office zone (Asia/Jakarta, WIB).
     public static TimeZoneInfo ResolveZone(string? id)
     {

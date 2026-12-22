@@ -42,6 +42,8 @@ else
     [Parameter] public EventCallback OnClose { get; set; }
     /// Booked: the tab reloads its rooms and today's bookings.
     [Parameter] public EventCallback<string> OnBooked { get; set; }
+    /// The booking's invitation, shown by the tab instead of the toast.
+    [Parameter] public EventCallback<MeetingBookedDialog.Info> OnInvite { get; set; }
     /// Someone else took this time meanwhile (409 room_booked): the tab reloads today's bookings on the board.
     [Parameter] public EventCallback<string> OnConflict { get; set; }
     /// "Change date or repeat…": the full booking sheet on this start.
@@ -168,9 +170,10 @@ else
                 title = string.IsNullOrWhiteSpace(title) ? DefaultTitle : title.Trim(),
                 startAt = StartUtc, endAt = EndUtc,
                 location = HallBooking.Location(Room.Name), kind = MeetingKinds.Room,
-                attendeeNiks = people.Select(p => p.Key).ToList(), reminderMinutes = ReminderMinutes,
+                attendeeNiks = people.Select(p => p.Key).ToList(), reminderMinutes = ReminderMinutes, timeZone = Tz.Id,
             };
             HttpResponseMessage? res;
+            MeetingBookedDialog.Info? invite = null;
             try { res = await Auth.SendAsync(HttpMethod.Post, "/api/calendar/events", body); }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { res = null; }
             using (res)
@@ -183,9 +186,13 @@ else
                     if (code == "room_booked") await RefreshDayAsync();
                     return;
                 }
+                if (OnInvite.HasDelegate)
+                    invite = await MeetingBookedDialog.ReadAsync(res, Room.Key, Room.Name, string.IsNullOrWhiteSpace(title) ? DefaultTitle : title.Trim(),
+                        $"{Local(StartUtc).ToString("ddd d MMM", En)} · {TimeText}");
             }
-            Toasts.Show($"{Room.Name} is booked {DayWord()}, {TimeText}.", ToastKind.Success);
+            if (invite is null) Toasts.Show($"{Room.Name} is booked {DayWord()}, {TimeText}.", ToastKind.Success);
             await OnBooked.InvokeAsync(Room.Key);
+            if (invite is not null) await OnInvite.InvokeAsync(invite);
         }
         finally
         {

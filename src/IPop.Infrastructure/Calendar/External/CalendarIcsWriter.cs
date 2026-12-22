@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using IPop.Application.Hall;
+using IPop.Application.MeetingRooms;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +16,8 @@ public static class CalendarIcsWriter
     public const int PastDays = 30;
     public const int AheadDays = 180;
 
-    public sealed record IcsItem(string Uid, string Title, DateTime StartAt, DateTime EndAt, bool AllDay, string? Location, string? Notes);
+    public sealed record IcsItem(string Uid, string Title, DateTime StartAt, DateTime EndAt, bool AllDay, string? Location, string? Notes,
+        string? MeetingCode = null);
 
     public static async Task<List<IcsItem>> LoadAsync(IPopDbContext db, Guid userId, DateTime nowUtc, CancellationToken ct)
     {
@@ -30,15 +33,17 @@ public static class CalendarIcsWriter
                 && (m.OrganizerId == userId || m.Attendees.Any(a => a.UserId == userId && a.RsvpStatus != "decline")))
             .Select(m => new
             {
-                m.Id, m.Title, m.StartAt, m.EndAt, m.Location,
+                m.Id, m.Title, m.StartAt, m.EndAt, m.Location, m.MeetingCode,
                 AllDay = db.CalendarEvents.Where(e => e.MeetingId == m.Id).Select(e => e.AllDay).FirstOrDefault(),
             })
             .ToListAsync(ct);
-        events.AddRange(meetings.Select(m => new IcsItem("meeting-" + m.Id, m.Title, m.StartAt, m.EndAt, m.AllDay, m.Location, null)));
+        events.AddRange(meetings.Select(m => new IcsItem("meeting-" + m.Id, m.Title, m.StartAt, m.EndAt, m.AllDay, m.Location, null, m.MeetingCode)));
         return events.OrderBy(e => e.StartAt).ToList();
     }
 
-    public static string Write(IEnumerable<IcsItem> items, bool includeDetails, string host, DateTime nowUtc)
+    /// <paramref name="webUrl"/>: the site a hall-room meeting's link points to. Owner rule (Meeting rooms 10): calendars outside
+    /// iPop get the Meeting ID and the link without the passcode, and only with details on; the passcode is never read here.
+    public static string Write(IEnumerable<IcsItem> items, bool includeDetails, string host, DateTime nowUtc, string? webUrl = null)
     {
         var sb = new StringBuilder();
         void Line(string s) => Fold(sb, s);
@@ -68,6 +73,12 @@ public static class CalendarIcsWriter
             Line("SUMMARY:" + Escape(includeDetails ? e.Title : "Busy"));
             if (includeDetails && !string.IsNullOrWhiteSpace(e.Location)) Line("LOCATION:" + Escape(e.Location));
             if (includeDetails && !string.IsNullOrWhiteSpace(e.Notes)) Line("DESCRIPTION:" + Escape(e.Notes));
+            if (includeDetails && e.MeetingCode is { } code && Uri.TryCreate(webUrl, UriKind.Absolute, out _))
+            {
+                var link = MeetingInvitationText.LinkWithoutPasscode(code, webUrl);
+                Line("URL:" + link);
+                Line("DESCRIPTION:" + Escape($"Meeting ID: {MeetingCodes.Format(code)}\nJoin: {link}\n{MeetingInvitationText.NetworkNote}"));
+            }
             Line("CLASS:" + (includeDetails ? "PUBLIC" : "PRIVATE"));
             Line("TRANSP:OPAQUE");
             Line("END:VEVENT");

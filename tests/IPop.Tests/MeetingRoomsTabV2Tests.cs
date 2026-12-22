@@ -374,16 +374,16 @@ public class MeetingRoomsTabV2Tests
         if (!box)
         {
             cut.WaitForAssertion(() => Assert.Equal(1, api.MeetingGets));
-            Assert.Empty(cut.FindAll(".mrt-pw-box"));
+            Assert.Empty(cut.FindAll(".minv"));
             return;
         }
-        cut.WaitForAssertion(() => Assert.Equal("482 917", cut.Find(".mrt-pw-box .mrt-pw-v").TextContent.Trim()));
-        Assert.Equal("Passcode", cut.Find(".mrt-pw-box .mrt-pw-k").TextContent.Trim());
-        Assert.NotNull(cut.Find(".mrt-pw-box button[title='Copy']"));
+        // Meeting rooms 10, PR B: the Invite panel took the place of the passcode box.
+        cut.WaitForAssertion(() => Assert.Equal("482 917", cut.FindAll(".minv-kv b")[1].TextContent.Trim()));
+        Assert.NotNull(cut.Find(".minv-copy"));
         // Meeting rooms 10: the organizer's Host controls replace the old "New password" button.
         Assert.Equal(regenerate, cut.FindAll(".mhc").Count == 1);
         Assert.Empty(cut.FindAll("button[title='New password']"));
-        Assert.Contains("Invited people don’t need it.", cut.Markup);
+        Assert.Contains("Invited people don’t need the passcode.", cut.Markup);
     }
 
     [Theory]
@@ -399,7 +399,7 @@ public class MeetingRoomsTabV2Tests
             .Add(c => c.MeetingId, meetingId).Add(c => c.Location, location).Add(c => c.MeetingStatus, status));
         Thread.Sleep(100);
         Assert.Equal(0, api.MeetingGets);
-        Assert.Empty(cut.FindAll(".mrt-pw-box"));
+        Assert.Empty(cut.FindAll(".minv"));
     }
 
     [Fact]
@@ -411,15 +411,14 @@ public class MeetingRoomsTabV2Tests
         api.NewPassword = "105330";
         using var ctx = Context(api, Organizer);
         ctx.JSInterop.Setup<bool>("ipopLinks.copy", _ => true).SetResult(true);
-        var toasts = ctx.Services.GetRequiredService<ToastService>();
         var cut = ctx.Render<CalendarRoomPassword>(p => p
             .Add(c => c.MeetingId, meetingId).Add(c => c.Location, "SJA Hall · Toraja").Add(c => c.MeetingStatus, "scheduled"));
-        cut.WaitForAssertion(() => cut.Find(".mrt-pw-box"));
-        Assert.Contains("482 193 706", cut.Find(".mrt-pw-box").TextContent);
+        cut.WaitForAssertion(() => cut.Find(".minv-copy"));
+        Assert.Contains("482 193 706", cut.Find(".minv-keys").TextContent);
 
-        cut.Find(".mrt-pw-box button[title='Copy']").Click();
+        cut.Find(".minv button[title='Copy passcode']").Click();
         cut.WaitForAssertion(() => Assert.Equal("482917", Assert.Single(ctx.JSInterop.Invocations["ipopLinks.copy"]).Arguments[0]));
-        cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "Passcode copied."));
+        cut.WaitForAssertion(() => Assert.Contains("Passcode copied.", cut.Find(".minv-status").TextContent));
 
         // Change passcode says what happens first; Cancel changes nothing.
         cut.Find(".mhc .mhc-row .mhc-btn").Click();
@@ -430,7 +429,7 @@ public class MeetingRoomsTabV2Tests
 
         cut.Find(".mhc .mhc-row .mhc-btn").Click();
         cut.Find(".mhc-confirm .mhc-btn.primary").Click();
-        cut.WaitForAssertion(() => Assert.Equal("105 330", cut.FindAll(".mrt-pw-box .mrt-pw-v")[^1].TextContent.Trim()));
+        cut.WaitForAssertion(() => Assert.Equal("105 330", cut.FindAll(".minv-kv b")[1].TextContent.Trim()));
         Assert.Equal([meetingId], api.PasswordPosts);
     }
 
@@ -588,6 +587,8 @@ public class MeetingRoomsTabV2Tests
         ctx.Services.AddSingleton(new ConfirmService());
         ctx.Services.AddSingleton<PeopleLinks>();
         ctx.Services.AddSingleton<CalendarLinks>();
+        ctx.Services.AddScoped<MailComposerHost>();
+        ctx.Services.AddScoped<HubApi>();
         ctx.Services.AddSingleton(new InviteApi(auth));
         ctx.Services.AddSingleton(new MeetingDraftHandoff());
         ctx.Services.AddScoped<PhotoViewerState>();
@@ -660,6 +661,9 @@ public class MeetingRoomsTabV2Tests
                 Interlocked.Increment(ref meetingGets);
                 return Meetings.TryGetValue(mid, out var m) ? Raw(HttpStatusCode.OK, m) : new HttpResponseMessage(HttpStatusCode.NotFound);
             }
+            if (request.Method == HttpMethod.Get && path.EndsWith("/invitation"))
+                return Json(new MeetingInvitationDto(Guid.Parse(seg[^2]), "482193706", PasswordPosts.Count > 0 ? NewPassword : "482917", "Sync", "toraja", "Toraja",
+                    Now, Now.AddHours(1), Organizer, "Me", 420));
             if (request.Method == HttpMethod.Post && path.EndsWith("/room-password"))
             {
                 lock (PasswordPosts) PasswordPosts.Add(Guid.Parse(seg[^2]));

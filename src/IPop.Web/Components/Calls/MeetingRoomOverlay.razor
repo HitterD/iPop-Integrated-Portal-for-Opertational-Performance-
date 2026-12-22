@@ -22,6 +22,7 @@
                 <b>@room.Name</b>
                 @if (Recording) { <span class="m-meet-rec" role="status">REC</span> }
                 <button type="button" class="mx-gear" aria-label="Meeting settings" aria-haspopup="dialog" aria-expanded="@(audioOpen ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
+                @if (CanInvite) { <button type="button" class="m-meet-invite" aria-label="Invite people" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i></button> }
                 <button type="button" aria-label="Participants" @onclick="TogglePeople"><i data-lucide="users"></i></button>
             </header>
         }
@@ -49,7 +50,14 @@
                 }
                 <button type="button" id="@CallAudioPanel.ButtonId(true, true)" class="mr-gbtn mx-ib @(audioOpen && audioFromTop ? "on" : "")" aria-label="Meeting settings" title="Meeting settings"
                         aria-haspopup="dialog" aria-expanded="@(audioOpen && audioFromTop ? "true" : "false")" @onclick="OpenSettings"><i data-lucide="settings"></i></button>
-                <button type="button" class="mr-gbtn mr-copy" @onclick="CopyLinkAsync"><i data-lucide="link"></i>Copy link</button>
+                @if (CanInvite)
+                {
+                    <button type="button" class="mr-gbtn mr-invite @(inviteOpen ? "on" : "")" aria-haspopup="dialog" aria-expanded="@(inviteOpen ? "true" : "false")" @onclick="ToggleInvite"><i data-lucide="user-plus"></i>Invite</button>
+                }
+                else
+                {
+                    <button type="button" class="mr-gbtn mr-copy" @onclick="CopyLinkAsync"><i data-lucide="link"></i>Copy link</button>
+                }
                 <button type="button" class="mr-gbtn mr-minimize" @onclick="Minimize"><i data-lucide="minimize-2"></i>Minimize</button>
             </div>
         </header>
@@ -113,6 +121,24 @@
                 </BottomSheet>
             }
             else { @MeetingChat }
+        }
+
+        @if (inviteOpen && CanInvite && Rooms.Booking is { } inviteTo)
+        {
+            @if (Phone.IsPhone)
+            {
+                <BottomSheet Open="true" OpenChanged="_ => inviteOpen = false" Title="Invite people" Size="SheetSize.Tall" Class="m-meet-invite-sheet">
+                    <Trailing><button type="button" class="ph-txt" @onclick="ToggleInvite">Done</button></Trailing>
+                    <ChildContent><MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" /></ChildContent>
+                </BottomSheet>
+            }
+            else
+            {
+                <div class="mr-invpop" role="dialog" aria-label="Invite people" tabindex="-1" @ref="inviteRef" @onkeydown="InviteKey">
+                    <div class="mr-invpop-h"><b>Invite people</b><button type="button" aria-label="Close" title="Close" @onclick="ToggleInvite"><i data-lucide="x"></i></button></div>
+                    <MeetingInvitePanel MeetingId="inviteTo.MeetingId" Stamp="@Rooms.RoomPassword" OnLeave="LeaveForMail" />
+                </div>
+            }
         }
 
         @if (peopleOpen)
@@ -282,14 +308,6 @@
                 {
                     <MeetingHostControls Locked="Rooms.Locked" Passcode="@Rooms.RoomPassword" OnLock="SetLockAsync" OnChangePasscode="ChangePasscodeAsync" />
                 }
-                else if (Rooms.RoomPassword is { } roomPw)
-                {
-                    @* Organizer and invitees only (the API gives nobody else the passcode): share it with a guest. *@
-                    <div class="mr-pw-row">
-                        <i data-lucide="key-round"></i><span>Passcode <b>@IPop.Application.Hall.RoomPasswords.Format(roomPw)</b></span>
-                        <button type="button" class="mr-pw-copy" @onclick="CopyPasswordAsync">Copy</button>
-                    </div>
-                }
                 @foreach (var p in Rooms.People)
                 {
                     <div class="mr-p @(p.Speaking ? "speaking" : "")">
@@ -389,26 +407,34 @@
     {
         audioOpen = open;
         if (!open) return;
-        menuOpen = false;
+        menuOpen = inviteOpen = false;
         // On a phone the chat / people sheets and this one would stack: one at a time.
         if (Phone.IsPhone) { peopleOpen = false; CloseChat(); }
     }
 
     private void ToggleChat()
     {
-        peopleOpen = false; menuOpen = false; audioOpen = false;
+        peopleOpen = menuOpen = audioOpen = inviteOpen = false;
         Rooms.SetChatOpen(!Rooms.ChatOpen);
         if (!Rooms.ChatOpen) emojiOpen = false;
     }
 
-    private async Task CopyPasswordAsync()
+    /// The organizer and invitees have the meeting's passcode; a guest who joined with it does not share it on.
+    private bool CanInvite => Rooms is { MeetingCode: not null, RoomPassword: not null, Booking.MeetingId: var id } && id != Guid.Empty;
+
+    private void ToggleInvite()
     {
-        if (Rooms.RoomPassword is not { } pw) return;
-        bool ok;
-        try { ok = await JS.InvokeAsync<bool>("ipopLinks.copy", pw); }
-        catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException) { ok = false; }
-        ShowToast(ok ? "Passcode copied." : $"Couldn't copy. The passcode is {IPop.Application.Hall.RoomPasswords.Format(pw)}.", "key-round");
+        inviteOpen = !inviteOpen;
+        if (!inviteOpen) return;
+        focusInvite = !Phone.IsPhone;
+        peopleOpen = menuOpen = audioOpen = false;
+        if (Rooms.ChatOpen) CloseChat();
     }
+
+    private void InviteKey(KeyboardEventArgs e) { if (e.Key == "Escape") inviteOpen = false; }
+
+    /// The mail draft opens over the app, so the meeting goes to its floating window.
+    private void LeaveForMail() { inviteOpen = false; Minimize(); }
 
     private async Task SetLockAsync(bool locked)
     {
@@ -426,7 +452,7 @@
     private void TogglePeople()
     {
         peopleOpen = !peopleOpen;
-        if (peopleOpen) audioOpen = false;
+        if (peopleOpen) audioOpen = inviteOpen = false;
         if (peopleOpen && Rooms.ChatOpen) { Rooms.SetChatOpen(false); emojiOpen = false; }
     }
 
@@ -504,7 +530,8 @@
     }
 
     private bool menuOpen;
-    private bool peopleOpen;
+    private bool peopleOpen, inviteOpen, focusInvite;
+    private ElementReference inviteRef;
     private bool audioOpen, audioFromTop;
     private string? takeoverName;
     private Island? island;
@@ -566,6 +593,12 @@
             catch (TaskCanceledException) { }
         }
         else if (!Rooms.ChatOpen) renderedChat = 0;
+        if (focusInvite && inviteOpen)
+        {
+            focusInvite = false;
+            try { await inviteRef.FocusAsync(true); }      // Escape closes it from here
+            catch (Exception e) when (e is JSException or InvalidOperationException or TaskCanceledException or JSDisconnectedException) { }
+        }
         try { await JS.InvokeVoidAsync("ipop.icons"); }
         catch (JSException) { }
         catch (JSDisconnectedException) { }
@@ -574,7 +607,7 @@
 
     private void OnChanged()
     {
-        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
+        if (Rooms.Room is null) { menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false; takeoverName = null; draft = ""; toast = null; bannerDismissedFor = null; }
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -633,13 +666,13 @@
         old.Dispose();
     }
 
-    private void Minimize() { menuOpen = emojiOpen = audioOpen = false; minimizedByUser = true; Rooms.Minimized = true; }
+    private void Minimize() { menuOpen = emojiOpen = audioOpen = inviteOpen = false; minimizedByUser = true; Rooms.Minimized = true; }
     private void Restore() { minimizedByUser = false; Rooms.Minimized = false; }
     private bool minimizedByUser;
 
     private async Task LeaveAsync()
     {
-        menuOpen = peopleOpen = emojiOpen = audioOpen = false;
+        menuOpen = peopleOpen = emojiOpen = audioOpen = inviteOpen = false;
         takeoverName = null;
         if (Rooms.RecordingPc) await Rooms.StopPcRecordingAsync();
         await Rooms.LeaveAsync();
@@ -648,8 +681,8 @@
     private async Task CopyLinkAsync()
     {
         if (Rooms.Room is not { } room) return;
-        // The meeting's own link when this person has its passcode (organizer, invitees); else the room's.
-        var link = Rooms.MeetingLink(Nav.BaseUri) ?? new Uri(new Uri(Nav.BaseUri), $"calls?tab=rooms&join={Uri.EscapeDataString(room.Key)}").ToString();
+        // Only for someone without the passcode (CanInvite shows the Invite panel to the others): the room's address.
+        var link = new Uri(new Uri(Nav.BaseUri), $"calls?tab=rooms&join={Uri.EscapeDataString(room.Key)}").ToString();
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", link);

@@ -36,6 +36,9 @@ public interface IMeetingLinkService
     /// The same check, then joins when the state is <see cref="MeetingLinkState.Ready"/>. Otherwise Join is null and the
     /// state says why (Check.Link.State). Join errors are the room's (room_full, room_locked, media_unavailable, …).
     Task<(MeetingLinkResult Check, MeetingRoomJoinResult? Join)> JoinAsync(Guid userId, string? code, string? passcode, CancellationToken ct);
+    /// The invitation of a hall-room booking for the organizer or an invitee who did not decline; null for anyone else, a
+    /// cancelled meeting and one without a Meeting ID. The times carry the booker's zone.
+    Task<MeetingInvitationDto?> InvitationAsync(Guid userId, Guid meetingId, CancellationToken ct);
     /// Organizer only. Locking needs the booking to hold the room now; unlocking always works.
     /// Errors: "not_found", "forbidden", "cancelled", "not_hall_room", "not_running".
     Task<string?> SetLockAsync(Guid userId, Guid meetingId, bool locked, CancellationToken ct);
