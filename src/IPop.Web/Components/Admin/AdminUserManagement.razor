@@ -432,9 +432,7 @@ else
 
     private async Task LoadSessions(string nik)
     {
-        var refresh = await JS.InvokeAsync<string?>("localStorage.getItem", "ipop.refresh");
-        var res = await Auth.GetAsync<List<AdminSessionRowDto>>($"/api/admin/users/{Uri.EscapeDataString(nik)}/sessions"
-            + (string.IsNullOrEmpty(refresh) ? "" : $"?refreshToken={Uri.EscapeDataString(refresh)}"));
+        var res = await Auth.GetAsync<List<AdminSessionRowDto>>($"/api/admin/users/{Uri.EscapeDataString(nik)}/sessions");
         if (sel?.Nik != nik) return;
         sessions = res ?? [];
         StateHasChanged();

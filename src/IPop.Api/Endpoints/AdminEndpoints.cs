@@ -113,101 +113,7 @@ public static class AdminEndpoints
             return Results.Ok(new AdminUserStats(total, active, admins, online, locked, total - active, hr));
         });
 
-        g.MapGet("/sessions", async (string? refreshToken, ITokenService tokens, IPopDbContext db, CancellationToken ct) =>
-        {
-            var now = DateTime.UtcNow;
-            var currentHash = !string.IsNullOrWhiteSpace(refreshToken) ? tokens.HashRefreshToken(refreshToken) : null;
-            var items = await db.AuthSessions.AsNoTracking()
-                .Where(s => s.RevokedAt == null && s.ExpiresAt > now)
-                .OrderByDescending(s => s.CreatedAt).Take(200)
-                .Select(s => new AdminSessionRow(s.Id, s.User.Nik, s.User.Name,
-                    s.DeviceFingerprint, s.IpAddress, s.CreatedAt, s.ExpiresAt,
-                    currentHash != null && s.RefreshTokenHash == currentHash))
-                .ToListAsync(ct);
-            return Results.Ok(items);
-        });
-
-        // One person's live sessions, for the user inspector (the global list caps at 200).
-        g.MapGet("/{nik}/sessions", async (string nik, string? refreshToken, ITokenService tokens,
-            IPopDbContext db, CancellationToken ct) =>
-        {
-            var now = DateTime.UtcNow;
-            var currentHash = !string.IsNullOrWhiteSpace(refreshToken) ? tokens.HashRefreshToken(refreshToken) : null;
-            var items = await db.AuthSessions.AsNoTracking()
-                .Where(s => s.User.Nik == nik && s.RevokedAt == null && s.ExpiresAt > now)
-                .OrderByDescending(s => s.CreatedAt).Take(50)
-                .Select(s => new AdminSessionRow(s.Id, s.User.Nik, s.User.Name,
-                    s.DeviceFingerprint, s.IpAddress, s.CreatedAt, s.ExpiresAt,
-                    currentHash != null && s.RefreshTokenHash == currentHash))
-                .ToListAsync(ct);
-            return Results.Ok(items);
-        });
-
-        g.MapPost("/sessions/revoke-others", async (RevokeOthersRequest? req, ITokenService tokens,
-            IPopDbContext db, HttpContext http, CancellationToken ct) =>
-        {
-            var now = DateTime.UtcNow;
-            var callerNik = CallerNik(http);
-            var currentHash = !string.IsNullOrWhiteSpace(req?.CurrentRefreshToken)
-                ? tokens.HashRefreshToken(req.CurrentRefreshToken)
-                : null;
-
-            // The caller's own sign-in always survives: its session family comes from the access
-            // token itself, so an empty body can no longer sign the admin out with everyone else.
-            Guid? ownFamily = Guid.TryParse(http.User.FindFirst(IPop.Infrastructure.Auth.AccessTokenGuard.SessionClaim)?.Value, out var fam) ? fam : null;
-            if (ownFamily is null && req?.CurrentSessionId is null && currentHash is null)
-                return Results.BadRequest(new { code = "current_session_unknown", message = "Sign in again, then retry." });
-
-            var query = db.AuthSessions.Where(s => s.RevokedAt == null && s.ExpiresAt > now);
-            if (ownFamily is { } own)
-                query = query.Where(s => s.FamilyId != own);
-            if (req?.CurrentSessionId is not null)
-                query = query.Where(s => s.Id != req.CurrentSessionId.Value);
-            else if (currentHash is not null)
-                query = query.Where(s => s.RefreshTokenHash != currentHash);
-
-            var count = await query.ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
-            Audit(db, callerNik, "admin.session.revoke-others", "revoked=" + count, now);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { count });
-        });
-
-        // Headless browsers (screenshots, test runs) pile up sessions; sign them out in one go.
-        g.MapPost("/sessions/revoke-automated", async (RevokeOthersRequest? req, ITokenService tokens,
-            IPopDbContext db, HttpContext http, CancellationToken ct) =>
-        {
-            var now = DateTime.UtcNow;
-            var currentHash = !string.IsNullOrWhiteSpace(req?.CurrentRefreshToken)
-                ? tokens.HashRefreshToken(req.CurrentRefreshToken)
-                : null;
-            var count = await RevokeAutomatedSessions(db, currentHash, now, ct);
-            Audit(db, CallerNik(http), "admin.session.revoke-automated", "revoked=" + count, now);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { count });
-        });
-
-        g.MapPost("/sessions/{id:guid}/revoke", async (Guid id, IPopDbContext db,
-            HttpContext http, CancellationToken ct) =>
-        {
-            var changed = await db.AuthSessions
-                .Where(s => s.Id == id && s.RevokedAt == null)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, DateTime.UtcNow), ct);
-            if (changed == 0) return Results.NotFound();
-            Audit(db, CallerNik(http), "admin.session.revoke", id.ToString(), DateTime.UtcNow);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok();
-        });
-
-        g.MapPost("/{nik}/sessions/revoke-all", async (string nik, IPopDbContext db,
-            HttpContext http, CancellationToken ct) =>
-        {
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct);
-            if (user is null) return Results.NotFound();
-            await RevokeSessions(db, user.Id, DateTime.UtcNow, ct);
-            Audit(db, CallerNik(http), "admin.session.revoke-all", nik, DateTime.UtcNow);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok();
-        });
+        g.MapAdminSessions();
 
         // Create lands directly on the default-password flow — no auth code written.
         g.MapPost("", async Task<IResult> (CreateUserRequest req, IPopDbContext db,
@@ -1148,19 +1054,11 @@ public static class AdminEndpoints
         return System.Net.Mail.MailAddress.TryCreate(v, out var a) && a.Address == v && a.Host.Contains('.');
     }
 
-    private static string? CallerNik(HttpContext http) => http.User.FindFirst("nik")?.Value;
+    internal static string? CallerNik(HttpContext http) => http.User.FindFirst("nik")?.Value;
 
-    private static Task RevokeSessions(IPopDbContext db, Guid userId, DateTime now,
+    internal static Task RevokeSessions(IPopDbContext db, Guid userId, DateTime now,
         CancellationToken ct) => db.AuthSessions
         .Where(s => s.UserId == userId && s.RevokedAt == null)
-        .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
-
-    // Same "Headless" marker AdminHumanize.ParseDevice uses to label a session Automated.
-    internal static Task<int> RevokeAutomatedSessions(IPopDbContext db, string? keepHash, DateTime now,
-        CancellationToken ct) => db.AuthSessions
-        .Where(s => s.RevokedAt == null && s.ExpiresAt > now
-            && s.DeviceFingerprint != null && s.DeviceFingerprint.Contains("Headless")
-            && (keepHash == null || s.RefreshTokenHash != keepHash))
         .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
 
     internal static void Audit(IPopDbContext db, string? actor, string action,
@@ -1176,9 +1074,6 @@ public static class AdminEndpoints
         string Status, DateTime UpdatedAt, string? Division = null, string? DivisionCode = null,
         bool IsLocked = false, DateTime? LastSignInAt = null, string? Extension = null);
     public record AdminUserStats(int Total, int Active, int Admins, int Online, int Locked = 0, int Inactive = 0, int Hr = 0);
-    public record AdminSessionRow(Guid Id, string Nik, string Name, string? DeviceFingerprint,
-        string? IpAddress, DateTime CreatedAt, DateTime ExpiresAt, bool IsCurrent = false);
-    public record RevokeOthersRequest(string? CurrentRefreshToken = null, Guid? CurrentSessionId = null);
     public record CreateUserRequest(string Nik, string Name, string Email, string? Position,
         string? Location, string? DepartmentCode = null, string? SiteCode = null);
     public record EditUserRequest(string? Name, string? Email, string? Position, string? Location,
