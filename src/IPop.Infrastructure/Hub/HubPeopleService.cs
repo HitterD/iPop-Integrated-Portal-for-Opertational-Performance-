@@ -113,10 +113,13 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         if (!await db.HubMembers.AnyAsync(m => m.TopicId == topicId && m.UserId == userId, ct)) return HubCore.Fail<HubTopicDto>("invalid", "That person isn't in this topic.");
         var now = DateTime.UtcNow;
         await DropMemberAsync(topicId, userId, ct);
+        // Being removed (not leaving) also empties their inbox of this topic, in the same save.
+        var cleared = await core.StageClearNotificationsAsync(topicId, userId, ct);
         core.AddSystem(topicId, "removed", $"{await core.NameAsync(me, ct)} removed {await core.NameAsync(userId, ct)}", now);
         topic.LastActivityAt = now;
         await core.TouchReadAsync(me, topicId, now, ct);
         await db.SaveChangesAsync(ct);
+        await core.ClearNotificationsAsync(topicId, [userId], ct, refresh: cleared > 0);
         await core.PushChangedAsync(topicId, ct, userId);
         await core.PushBadgeAsync([userId], ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, now, ct));

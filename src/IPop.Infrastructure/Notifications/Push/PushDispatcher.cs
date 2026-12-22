@@ -495,6 +495,9 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
 
         var candidates = Restrict(ParseIds(job.UserIds), only);
         var users = await db.Users.AsNoTracking().Where(u => candidates.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
+        // No copy in the inbox any more (deleted, or access to a private topic was taken away): no toast either.
+        users = await db.NotificationDeliveries.AsNoTracking()
+            .Where(d => d.RequestId == req.Id && users.Contains(d.UserId)).Select(d => d.UserId).ToListAsync(ct);
         // Chat notifications share the room's tag so they replace that room's message toast.
         var roomId = isChat ? ChatRoomOf(req.TargetUrl) : null;
         if (roomId is { } rid)

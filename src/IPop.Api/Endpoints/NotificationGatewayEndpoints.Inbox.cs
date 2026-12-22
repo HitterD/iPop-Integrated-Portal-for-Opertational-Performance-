@@ -8,6 +8,11 @@ namespace IPop.Api.Endpoints;
 /// The recipient inbox query (GET /api/notifications/v1/inbox), split out of NotificationGatewayEndpoints.cs unchanged (file size).
 public static partial class NotificationGatewayEndpoints
 {
+    /// The given requests that this user still has in the inbox.
+    internal static Task<List<Guid>> ExistingCoreAsync(IPopDbContext db, Guid userId, IReadOnlyList<Guid> requestIds, CancellationToken ct) =>
+        db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId && requestIds.Contains(d.RequestId))
+            .Select(d => d.RequestId).ToListAsync(ct);
+
     /// <summary>
     /// Per-user inbox query. The delivery's request carries the event metadata (title, body,
     /// priority, event type); the delivery row carries the per-user state (read/acknowledged,
