@@ -458,17 +458,37 @@ public partial class Notes
         var title = DisplayTitle(page?.Title ?? (note?.Id == id ? note.Title : null));
         var wasOpen = note is { } n && (n.Id == id || n.Breadcrumb.Any(c => c.Id == id));
         var openId = note?.Id;
-        var res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}");
-        if (disposed) return;
-        if (!res.IsSuccessStatusCode) { Toasts.Show("Couldn't delete the page", ToastKind.Error); return; }
-        await LeaveRowAsync(id);
-        await LoadSidebarAsync();
-        if (disposed) return;
-        var parent = page?.ParentId ?? (note?.Id == id ? note.ParentId : null);
-        var landedOn = parent is { } pid && sidebar?.Pages.Any(x => x.Id == pid) == true ? pid : (Guid?)null;
-        if (wasOpen)
-            Nav.NavigateTo(landedOn is { } targetId ? $"/notes/{targetId}" : "/notes");
-        else await RefreshNoteAsync();
+        Guid? landedOn;
+        trashing.Add(id);
+        try
+        {
+            HttpResponseMessage? res = null;
+            try { res = await Auth.SendAsync(HttpMethod.Delete, $"/api/notes/{id}"); }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { /* no answer: a failed delete */ }
+            if (disposed) return;
+            if (res is not { IsSuccessStatusCode: true })
+            {
+                Toasts.Show("Couldn't delete the page", ToastKind.Error);
+                trashing.Remove(id);
+                SayHeldRefusal();
+                return;
+            }
+            // Leave the page now: what the editor does later (its last snapshot gets a 404) must not look like lost access.
+            if (LeavingForTrash) await UnmountAsync();
+            await LeaveRowAsync(id);
+            await LoadSidebarAsync();
+            if (disposed) return;
+            var parent = page?.ParentId ?? (note?.Id == id ? note.ParentId : null);
+            landedOn = parent is { } pid && sidebar?.Pages.Any(x => x.Id == pid) == true ? pid : null;
+            if (wasOpen)
+                Nav.NavigateTo(landedOn is { } targetId ? $"/notes/{targetId}" : "/notes");
+            else await RefreshNoteAsync();
+        }
+        finally
+        {
+            trashing.Remove(id);
+            if (!LeavingForTrash) heldRefusal = null; // kept only while another delete still covers the open page
+        }
 
         Toasts.ShowUndo($"“{title}” moved to Trash", async () =>
         {
