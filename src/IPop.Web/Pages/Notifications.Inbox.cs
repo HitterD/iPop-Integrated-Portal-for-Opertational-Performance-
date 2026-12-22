@@ -208,9 +208,12 @@ public partial class Notifications
         if (missing.Count == 0) return missing;
         try
         {
-            using var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/inbox/existing", new { requestIds = missing });
-            if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<List<Guid>>() is not { } existing) return [];
-            missing.ExceptWith(existing);
+            foreach (var ids in missing.Chunk(200).ToList())   // the server answers for at most 200 at once
+            {
+                using var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/inbox/existing", new { requestIds = ids });
+                if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<List<Guid>>() is not { } existing) return [];
+                missing.ExceptWith(existing);
+            }
             return missing;
         }
         catch { return []; }

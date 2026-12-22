@@ -99,6 +99,7 @@ public class NotificationsUnreadPreviewTests
                 if (ExistingFails) return new HttpResponseMessage(HttpStatusCode.InternalServerError);
                 using var doc = System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
                 var asked = doc.RootElement.GetProperty("requestIds").EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
+                if (asked.Count > 200) return new HttpResponseMessage(HttpStatusCode.BadRequest);   // the server's limit
                 return JsonOk(Rows.Where(r => asked.Contains(r.Id)).Select(r => r.Id));
             }
 
@@ -340,6 +341,24 @@ public class NotificationsUnreadPreviewTests
         });
         Assert.Equal(1, notifs.UnreadCount);
         Assert.Equal(1, badges["notif"]);
+    }
+
+    [Fact]
+    public void A_long_list_asks_in_parts_the_server_accepts()
+    {
+        var gone = Enumerable.Range(1, 250).Select(i => MailRow($"Gone {i}", "x", i)).ToArray();
+        var (ctx, api, notifs, _) = CreateContext([MailRow("Stays", "y", 0), .. gone]);
+        using var _ = ctx;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.Equal(251, cut.FindAll(".notifs-row").Count));
+        cut.FindAll(".notifs-row")[1].Click();                   // an open row stays unless the server says it is gone
+        cut.WaitForAssertion(() => Assert.Equal("Gone 1", cut.Find(".notifs-dt-title").TextContent));
+
+        api.Rows.RemoveAll(r => r.Title.StartsWith("Gone"));
+        cut.InvokeAsync(() => notifs.SetUnread(1));
+
+        cut.WaitForAssertion(() => Assert.Equal(["Stays"], cut.FindAll(".notifs-row .notifs-row-title").Select(e => e.TextContent)));
+        Assert.Equal(2, api.Calls.Count(c => c.EndsWith("/inbox/existing")));
     }
 
     [Fact]

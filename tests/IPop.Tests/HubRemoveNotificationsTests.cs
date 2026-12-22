@@ -10,16 +10,15 @@ using IPop.Infrastructure.Notifications.Push;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace IPop.Tests;
 
-/// Removing someone from a topic empties their inbox of that topic (BIGIS 376): only theirs, only that topic, every kind,
-/// in the same save as the membership, and nothing sent at the same moment gets through. Leaving keeps the notifications.
+/// Being removed from a topic, or leaving it, empties that person's inbox of that topic (BIGIS 376): only theirs, only that
+/// topic, every kind, in the same save as the membership, and nothing sent at the same moment gets through.
 /// Real notification gateway and push worker over the Hub test world.
-public class HubRemoveNotificationsTests
+public partial class HubRemoveNotificationsTests
 {
     private sealed class Hasher : IPasswordHasher
     {
@@ -40,17 +39,6 @@ public class HubRemoveNotificationsTests
         {
             Sent.Add((sub.UserId, JsonSerializer.Deserialize<PushPayload>(json, PushDispatcher.Json)!.Url));
             return Task.FromResult(PushSendOutcome.Accepted);
-        }
-    }
-
-    /// Runs once, just before new inbox copies are written: the moment between the membership check and the save.
-    private sealed class BeforeDeliveries(Func<Task> run) : SaveChangesInterceptor
-    {
-        private bool done;
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData e, InterceptionResult<int> result, CancellationToken ct = default)
-        {
-            if (!done && e.Context!.ChangeTracker.Entries<NotificationDelivery>().Any(x => x.State == EntityState.Added)) { done = true; await run(); }
-            return result;
         }
     }
 
@@ -77,6 +65,11 @@ public class HubRemoveNotificationsTests
         Assert.True(r.Success, r.Message);
     }
 
+    /// Yuli is out of the topic: she leaves, or Rina (the starter) removes her.
+    private static async Task OutAsync(HubWorld w, Services s, Guid topic, bool leave) =>
+        Assert.True(leave ? (await s.People.LeaveAsync(w.Yuli.Id, topic, default)).Success
+            : (await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default)).Success);
+
     /// The inbox as (event, link) pairs, newest state from the database.
     private static async Task<List<(string Type, string? Url)>> InboxAsync(HubWorld w, Guid user)
     {
@@ -88,8 +81,9 @@ public class HubRemoveNotificationsTests
     private static int Refreshes(HubWorld w, string nik) =>
         w.Rt.Events.Count(e => e.Evt == RealtimeEvents.NotificationsChanged && e.To.SequenceEqual([nik]));
 
-    [Fact]
-    public async Task Removing_clears_every_kind_for_that_person_and_that_topic_only()
+    [Theory]
+    [InlineData(false)]
+    public async Task Going_out_clears_every_kind_for_that_person_and_that_topic_only(bool leave)
     {
         var w = HubWorld.Make();
         var s = Over(w, w.T.Db);
@@ -117,7 +111,7 @@ public class HubRemoveNotificationsTests
         var requests = await before.NotificationRequests.CountAsync();
         Assert.Equal(0, Refreshes(w, "1003"));
 
-        Assert.True((await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default)).Success);
+        await OutAsync(w, s, topic, leave);
 
         Assert.Equal(yuli.Where(n => !Here(n)).Order(), (await InboxAsync(w, w.Yuli.Id)).Order());
         Assert.Contains((await InboxAsync(w, w.Yuli.Id)), n => n.Url!.StartsWith($"/hub/{other}"));
@@ -141,14 +135,15 @@ public class HubRemoveNotificationsTests
         Assert.Equal(0, Refreshes(w, "1002"));
     }
 
-    [Fact]
-    public async Task Invited_again_starts_with_the_new_invitation_only()
+    [Theory]
+    [InlineData(false)]
+    public async Task Invited_again_starts_with_the_new_invitation_only(bool leave)
     {
         var w = HubWorld.Make();
         var s = Over(w, w.T.Db);
         var topic = await TopicAsync(w, s, w.Dedi.Id, w.Yuli.Id);
         await SayAsync(w, s, topic, "Before");
-        await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default);
+        await OutAsync(w, s, topic, leave);
         await SayAsync(w, s, topic, "While away");
         Assert.Empty(await InboxAsync(w, w.Yuli.Id));
 
@@ -159,9 +154,9 @@ public class HubRemoveNotificationsTests
     }
 
     [Theory]
-    [InlineData("HubMembers")]
-    [InlineData("NotificationDeliveries")]
-    public async Task Membership_and_notifications_go_together_or_not_at_all(string failing)
+    [InlineData("HubMembers", false)]
+    [InlineData("NotificationDeliveries", false)]
+    public async Task Membership_and_notifications_go_together_or_not_at_all(string failing, bool leave)
     {
         var w = HubWorld.Make();
         var topic = await TopicAsync(w, Over(w, w.T.Db), w.Dedi.Id, w.Yuli.Id);
@@ -171,7 +166,7 @@ public class HubRemoveNotificationsTests
 #pragma warning restore EF1002
 
         await using var db = w.T.Verify();
-        await Assert.ThrowsAsync<DbUpdateException>(() => Over(w, db).People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default));
+        await Assert.ThrowsAsync<DbUpdateException>(() => OutAsync(w, Over(w, db), topic, leave));
 
         await using var v = w.T.Verify();
         Assert.True(await v.HubMembers.AnyAsync(m => m.TopicId == topic && m.UserId == w.Yuli.Id));
@@ -179,8 +174,9 @@ public class HubRemoveNotificationsTests
         Assert.Equal(0, Refreshes(w, "1003"));
     }
 
-    [Fact]
-    public async Task A_waiting_push_is_not_sent_to_the_removed_person()
+    [Theory]
+    [InlineData(false)]
+    public async Task A_waiting_push_is_not_sent_to_someone_who_is_out(bool leave)
     {
         var w = HubWorld.Make();
         var s = Over(w, w.T.Db);
@@ -192,7 +188,7 @@ public class HubRemoveNotificationsTests
         await w.T.Db.SaveChangesAsync();
         var topic = await TopicAsync(w, s, w.Dedi.Id, w.Yuli.Id);
         await SayAsync(w, s, topic, "Secret");
-        await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default);
+        await OutAsync(w, s, topic, leave);
 
         var tr = new Transport();
         await new PushDispatcher(w.T.Verify(), tr, new EphemeralDataProtectionProvider(), NullLogger<PushDispatcher>.Instance).ProcessAsync(DateTime.UtcNow, default);
@@ -201,37 +197,19 @@ public class HubRemoveNotificationsTests
         Assert.All(tr.Sent, x => Assert.Equal(w.Dedi.Id, x.User));
     }
 
-    [Fact]
-    public async Task Someone_who_is_out_already_gets_nothing()
+    [Theory]
+    [InlineData(false)]
+    public async Task Someone_who_is_out_already_gets_nothing(bool leave)
     {
         var w = HubWorld.Make();
         var s = Over(w, w.T.Db);
         var topic = await TopicAsync(w, s, w.Dedi.Id, w.Yuli.Id);
-        await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default);
+        await OutAsync(w, s, topic, leave);
 
         // A reply that had read its recipients before the removal.
         await s.Core.NotifyAsync([w.Yuli.Id, w.Dedi.Id], "hub.reply", "T", "late", topic, "normal", default, postId: Guid.NewGuid());
 
         Assert.Empty(await InboxAsync(w, w.Yuli.Id));
         Assert.Contains(await InboxAsync(w, w.Dedi.Id), n => n.Type == "hub.reply");
-    }
-
-    [Fact]
-    public async Task Removed_while_the_notification_is_being_written_leaves_no_copy()
-    {
-        var w = HubWorld.Make();
-        var topic = await TopicAsync(w, Over(w, w.T.Db), w.Dedi.Id, w.Yuli.Id);
-        var race = new BeforeDeliveries(async () =>
-        {
-            await using var other = w.T.Verify();
-            Assert.True((await Over(w, other).People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default)).Success);
-        });
-        await using var db = new IPopDbContext(new DbContextOptionsBuilder<IPopDbContext>(w.T.Options).AddInterceptors(race).Options);
-
-        await Over(w, db).Core.NotifyAsync([w.Yuli.Id, w.Dedi.Id], "hub.reply", "T", "race", topic, "normal", default, postId: Guid.NewGuid());
-
-        Assert.Empty(await InboxAsync(w, w.Yuli.Id));
-        Assert.Contains(await InboxAsync(w, w.Dedi.Id), n => n.Type == "hub.reply");
-        Assert.Equal(2, Refreshes(w, "1003"));                   // the removal itself, then the late copy
     }
 }

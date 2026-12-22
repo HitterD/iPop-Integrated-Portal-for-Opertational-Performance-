@@ -1,6 +1,8 @@
+using System.Threading.RateLimiting;
 using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Api.Endpoints;
@@ -8,6 +10,24 @@ namespace IPop.Api.Endpoints;
 /// The recipient inbox query (GET /api/notifications/v1/inbox), split out of NotificationGatewayEndpoints.cs unchanged (file size).
 public static partial class NotificationGatewayEndpoints
 {
+    public const string ExistingRateLimitPolicy = "inbox-existing";
+    public const int ExistingMaxIds = 200, ExistingPerMinute = 120;
+
+    internal static void AddExistingRateLimit(RateLimiterOptions o) => o.AddPolicy(ExistingRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
+        http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = ExistingPerMinute, Window = TimeSpan.FromMinutes(1) }));
+
+    /// Which of these (at most 200) are still in my inbox? An open list keeps rows its filter no longer returns (read
+    /// ones in Unread); this tells it which of them were really deleted.
+    internal static void MapInboxExisting(IEndpointRouteBuilder v1) =>
+        v1.MapPost("/inbox/existing", async (BulkNotificationActionRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            if (await GetUserIdAsync(http, db, ct) is not { } userId) return Results.Unauthorized();
+            var ids = req.RequestIds ?? [];
+            return ids.Count > ExistingMaxIds ? Results.BadRequest(new { message = $"Ask about at most {ExistingMaxIds} notifications at once." })
+                : Results.Ok(await ExistingCoreAsync(db, userId, ids, ct));
+        }).RequireAuthorization().RequireRateLimiting(ExistingRateLimitPolicy);
+
     /// The given requests that this user still has in the inbox.
     internal static Task<List<Guid>> ExistingCoreAsync(IPopDbContext db, Guid userId, IReadOnlyList<Guid> requestIds, CancellationToken ct) =>
         db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId && requestIds.Contains(d.RequestId))

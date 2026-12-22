@@ -374,13 +374,15 @@ public sealed class NotificationGatewayService(
                 d.Status, d.UserId, d.Channel, d.RequestId);
         }
 
-        await db.SaveChangesAsync(ct);
+        // Someone's copy can be deleted meanwhile (removed from a private topic): the others still get theirs.
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        deliveries.RemoveAll(d => db.Entry(d).State == EntityState.Detached);
 
         // Request aggregate status mirrors delivery outcome. Success only when every
         // delivery made it; any dead-lettered delivery flips the request to Failed.
         var requestToUpdate = await db.NotificationRequests.FirstAsync(r => r.Id == requestId, ct);
         requestToUpdate.DeliveredAt = now;
-        if (deliveries.Count > 0 && deliveries.All(d => d.Status == NotificationStatus.Delivered))
+        if (deliveries.All(d => d.Status == NotificationStatus.Delivered))   // also when every copy was deleted meanwhile
         {
             requestToUpdate.Status = NotificationStatus.Delivered;
         }

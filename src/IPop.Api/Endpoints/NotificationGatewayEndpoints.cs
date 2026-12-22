@@ -521,13 +521,7 @@ public static partial class NotificationGatewayEndpoints
             return Results.Ok(result);
         }).RequireAuthorization();
 
-        // Which of these are still in my inbox? An open list keeps rows its filter no longer returns (read ones in
-        // Unread); this tells it which of them were really deleted.
-        v1.MapPost("/inbox/existing", async (BulkNotificationActionRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
-        {
-            var userId = await GetUserIdAsync(http, db, ct);
-            return userId is null ? Results.Unauthorized() : Results.Ok(await ExistingCoreAsync(db, userId.Value, req.RequestIds ?? [], ct));
-        }).RequireAuthorization();
+        MapInboxExisting(v1);
 
         return app;
     }

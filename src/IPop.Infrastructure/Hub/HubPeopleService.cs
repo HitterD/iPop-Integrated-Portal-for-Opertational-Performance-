@@ -1,6 +1,7 @@
 using IPop.Application;
 using IPop.Application.Hub;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -118,7 +119,7 @@ public sealed class HubPeopleService(IPopDbContext db, HubCore core, HubTopicBui
         core.AddSystem(topicId, "removed", $"{await core.NameAsync(me, ct)} removed {await core.NameAsync(userId, ct)}", now);
         topic.LastActivityAt = now;
         await core.TouchReadAsync(me, topicId, now, ct);
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await core.ClearNotificationsAsync(topicId, [userId], ct, refresh: cleared > 0);
         await core.PushChangedAsync(topicId, ct, userId);
         await core.PushBadgeAsync([userId], ct);
