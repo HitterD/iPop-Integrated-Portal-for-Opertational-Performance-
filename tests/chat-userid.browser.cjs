@@ -169,8 +169,15 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
     await openChat(a, roomPath(seed.groupRoomId)); await openChat(b, roomPath(seed.groupRoomId));
     await a.page.waitForSelector('.msg', { timeout: 30000 }); await b.page.waitForSelector('.msg', { timeout: 30000 });
     await composer(a).click();
-    await a.page.keyboard.type('typing something', { delay: 40 });
-    await b.page.waitForSelector('.typing-indicator:has-text("Demo User")', { timeout: 15000 });
+    // Startup no longer waits for the hubs (#199), so the room can show before B's chat hub is connected and in the
+    // room's group. A sends at most one typing event every 3 s, and the first one then reaches nobody (Build and
+    // deploy on 60445ac). Keep typing in bursts more than 3 s apart, as a person would, until B shows it.
+    const typing = b.page.locator('.typing-indicator:has-text("Demo User")');
+    for (let burst = 1; ; burst++) {
+      await a.page.keyboard.type(burst === 1 ? 'typing something' : ' more', { delay: 40 });
+      try { await typing.waitFor({ timeout: 3500 }); break; }
+      catch (e) { if (burst >= 6) throw e; }
+    }
     assert.equal(await a.page.locator('.typing-indicator').count(), 0, 'no echo to the typist');
     const frames = readFrame(b, 'typingStarted').join('');
     assert.ok(frames.includes(ME.id), 'the typing event carries the user id');
