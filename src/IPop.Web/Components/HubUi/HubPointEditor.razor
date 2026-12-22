@@ -87,6 +87,8 @@
     private async Task OnKeyAsync(KeyboardEventArgs e)
     {
         if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey)) await SaveAsync();
+        // hub.js leaves Esc to the box (so it can't also step back a view): an open menu first, then the editor.
+        else if (e.Key == "Escape") { if (S.Menu is null) Cancel(); else S.CloseMenus(); }
     }
 
     private async Task SaveAsync()
