@@ -113,6 +113,44 @@ public class PhoneDashboardTests
         Assert.EndsWith(", " + shown, ctx.Render<DashboardPhone>(p => p.Add(x => x.Name, name)).Find(".m-dash-hero h2").TextContent);
     }
 
+    private static IPop.Web.Pages.Dashboard.DashboardDto Payload(params (string Kind, string Title, Guid? Ref)[] rows) => new("Me",
+        new(0, 0, 0, 0, 0, 0, null, null, null, 0, 0), [],
+        IPop.Web.Pages.Dashboard.WithKeys(rows.Select(r => new IPop.Web.Pages.Dashboard.AttentionDto(r.Kind, r.Title, "Today, 08:12", "Call back", "/calls", RefId: r.Ref))),
+        [], [], [], [], [], 0, [], [], [], false);
+
+    [Fact]
+    public void Attention_keys_are_unique_even_for_look_alike_rows_without_a_ref_id()
+    {
+        // A payload stored before RefId existed: two missed calls from one person in the same minute (Blazor throws on equal keys).
+        var same = Guid.NewGuid();
+        var keys = Payload(("missed-call", "Missed call from Ani", null), ("missed-call", "Missed call from Ani", null), ("missed-call", "Missed call from Ani", null),
+            ("mention", "Ani mentioned you", same), ("mention", "Ani mentioned you", same)).Attention.Select(a => a.Key).ToList();
+        Assert.Equal(5, keys.Distinct().Count());
+        // Completing a task finds its overdue row by this key.
+        Assert.Equal($"overdue-{same:N}", Payload(("overdue", "Late", same)).Attention[0].Key);
+    }
+
+    [Fact]
+    public void Any_change_of_rows_or_order_counts_as_moving_but_new_text_does_not()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        var shown = Payload(("missed-call", "A", a), ("missed-call", "B", b));
+        bool Moves(IPop.Web.Pages.Dashboard.DashboardDto next) => IPop.Web.Pages.Dashboard.Moves("att", shown, next);
+        Assert.True(Moves(Payload(("missed-call", "B", b))));                                  // gone
+        Assert.True(Moves(Payload(("missed-call", "B", b), ("missed-call", "A", a))));         // reordered
+        Assert.True(Moves(Payload(("missed-call", "A", a), ("missed-call", "B", b), ("ack", "C", null)))); // added
+        Assert.False(Moves(Payload(("missed-call", "A, renamed", a), ("missed-call", "B", b))));
+    }
+
+    [Fact]
+    public void Live_reads_are_spread_over_4_seconds_also_after_the_gap()
+    {
+        TimeSpan Delay(int reads, double since, double random) => IPop.Web.Pages.Dashboard.LiveDelay(reads, TimeSpan.FromSeconds(since), random);
+        Assert.Equal((2d, 6d), (Delay(0, 60, 0).TotalSeconds, Delay(0, 60, 1).TotalSeconds));
+        Assert.Equal((4d, 8d), (Delay(0, 1, 0).TotalSeconds, Delay(0, 1, 1).TotalSeconds));
+        Assert.Equal((17d, 21d), (Delay(4, 0, 0).TotalSeconds, Delay(4, 0, 1).TotalSeconds));
+    }
+
     [Fact]
     public void Live_reads_slow_down_when_badges_keep_changing()
     {

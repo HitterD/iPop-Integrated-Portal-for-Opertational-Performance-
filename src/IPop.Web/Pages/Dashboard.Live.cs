@@ -10,7 +10,7 @@ namespace IPop.Web.Pages;
 /// Live: a changed sidebar badge (chat, mail, calls, tickets, news, notifications) or calendar re-reads /api/dashboard.
 /// Many people keep this page open and one group message changes a badge for all of them, so reads are spread out,
 /// spaced (<see cref="LiveGap"/>) and skipped while the tab is hidden.
-/// Rows never move under the pointer or the keyboard: new ones wait behind an "n new" button.
+/// Rows never move under the pointer or the keyboard: any change of rows or order waits behind a button.
 public partial class Dashboard
 {
     [Inject] private BadgeState Badges { get; set; } = default!;
@@ -52,8 +52,11 @@ public partial class Dashboard
 
     private async Task WatchTabAsync()
     {
-        selfRef = DotNetObjectReference.Create(this);
-        await JS.InvokeVoidAsync("ipopDash.watch", selfRef);
+        // The first render may finish after the page was left: Dispose ran already and would never release this.
+        if (stopped) return;
+        var mine = selfRef = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("ipopDash.watch", mine);
+        if (stopped) { await StopWatchAsync(); mine.Dispose(); }
     }
 
     private async Task StopWatchAsync() { try { await JS.InvokeVoidAsync("ipopDash.unwatch"); } catch (Exception) { /* the page is going away */ } }
@@ -83,6 +86,14 @@ public partial class Dashboard
     /// Time between two live reads: quick when little happens, wide while a busy group chat keeps changing the badge.
     internal static TimeSpan LiveGap(int readsInLastMinute) => TimeSpan.FromSeconds(readsInLastMinute < 4 ? 3 : 15);
 
+    /// Every open Dashboard hears a group message at the same moment, so each waits its own random 2–6 s,
+    /// on top of whatever is left of the gap (otherwise they would all read again when the gap ends).
+    internal static TimeSpan LiveDelay(int readsInLastMinute, TimeSpan sinceLastRead, double random)
+    {
+        var left = LiveGap(readsInLastMinute) - sinceLastRead;
+        return (left > TimeSpan.Zero ? left : TimeSpan.Zero) + TimeSpan.FromSeconds(2 + 4 * random);
+    }
+
     private void QueueLive()
     {
         if (liveQueued || stopped) return;
@@ -92,16 +103,13 @@ public partial class Dashboard
             try
             {
                 while (liveReads.TryPeek(out var old) && DateTime.UtcNow - old > TimeSpan.FromMinutes(1)) liveReads.Dequeue();
-                var wait = LiveGap(liveReads.Count) - (DateTime.UtcNow - loadedAt);
-                var spread = TimeSpan.FromMilliseconds(Random.Shared.Next(250, 1200));
-                await Task.Delay(wait > spread ? wait : spread, lifetime.Token);
-                liveQueued = false;
+                await Task.Delay(LiveDelay(liveReads.Count, DateTime.UtcNow - loadedAt, Random.Shared.NextDouble()), lifetime.Token);
+                liveQueued = false; // from here a change queues its own read, also while this one is running
                 if (await JsBoolAsync("ipopDash.hidden")) { dirty = true; return; }
                 liveReads.Enqueue(DateTime.UtcNow);
                 await LoadAsync(live: true);
             }
             catch (OperationCanceledException) { }
-            finally { liveQueued = false; }
         });
     }
 
@@ -134,15 +142,16 @@ public partial class Dashboard
         held = null;
         if (live && !Phone.IsPhone)
         {
-            var holdAtt = newAtt.Count > 0 && await JsBoolAsync("ipopDash.busy", "att");
-            var holdChat = newChats.Count > 0 && await JsBoolAsync("ipopDash.busy", "chat");
+            var hold = new HashSet<string>();
+            foreach (var card in HoldableCards)
+                if (Moves(card, old, next) && await JsBoolAsync("ipopDash.busy", card)) hold.Add(card);
             if (stopped) return;
-            if (holdAtt || holdChat)
+            if (hold.Count > 0)
             {
                 held = next;
-                next = next with { Attention = holdAtt ? old.Attention : next.Attention, Chats = holdChat ? old.Chats : next.Chats };
-                if (holdAtt) newAtt = [];
-                if (holdChat) newChats = [];
+                foreach (var card in hold) next = WithRows(card, next, old);
+                if (hold.Contains("att")) newAtt = [];
+                if (hold.Contains("chat")) newChats = [];
             }
         }
         data = next;
@@ -185,18 +194,49 @@ public partial class Dashboard
         else if (next.Kpis.MailUnread > old.Kpis.MailUnread) announce = $"{next.Kpis.MailUnread} unread mail";
     }
 
-    private int HeldCount(string card) => held is not { } h || data is not { } d ? 0
-        : card == "att" ? NewAttention(d, h).Count : NewChats(d, h).Count;
+    // Cards whose rows can be clicked to act or open: added, removed and reordered rows all wait while someone is in them.
+    private static readonly string[] HoldableCards = ["att", "task", "chat"];
 
-    /// Shows the rows that waited: on "n new", or once the pointer left the card (unless the keyboard is still in it).
+    private static IEnumerable<string> RowKeys(string card, DashboardDto d) => card switch
+    {
+        "att" => InOrder(d.Attention).Select(AttKey),
+        "task" => d.MyTasks.Select(t => TaskKey(t.Id)),
+        _ => d.Chats.Select(c => ChatKey(c.Id)),
+    };
+
+    /// True when going from one payload to the other would put another row under a pointer that rests on the card.
+    internal static bool Moves(string card, DashboardDto from, DashboardDto to) => !RowKeys(card, from).SequenceEqual(RowKeys(card, to));
+
+    private static DashboardDto WithRows(string card, DashboardDto d, DashboardDto rows) => card switch
+    {
+        "att" => d with { Attention = rows.Attention },
+        "task" => d with { MyTasks = rows.MyTasks },
+        _ => d with { Chats = rows.Chats },
+    };
+
+    private bool IsHeld(string card) => held is { } h && data is { } d && Moves(card, d, h);
+
+    /// The button that brings the waiting rows in; null when nothing waits. Rows that only left or moved are not "new".
+    private string? HeldLabel(string card)
+    {
+        if (!IsHeld(card)) return null;
+        var n = NewRows(card, data!, held!).Count;
+        return n > 0 ? $"{n} new" : "Update";
+    }
+
+    private static List<string> NewRows(string card, DashboardDto from, DashboardDto to) =>
+        card == "chat" ? NewChats(from, to) : RowKeys(card, to).Except(RowKeys(card, from)).ToList();
+
+    /// Shows the rows that waited: on the button, or once the pointer left the card (unless the keyboard is still in it).
     private async Task Release(string card, bool force = false)
     {
-        if (HeldCount(card) == 0) return;
+        if (!IsHeld(card)) return;
         if (!force && await JsBoolAsync("ipopDash.busy", card)) return;
         if (held is not { } h || data is not { } d) return;
-        var keys = card == "att" ? NewAttention(d, h) : NewChats(d, h);
-        entering.Clear(); entering.UnionWith(keys); fresh.UnionWith(keys);
-        data = card == "att" ? d with { Attention = h.Attention } : d with { Chats = h.Chats };
+        var keys = NewRows(card, d, h);
+        entering.Clear(); entering.UnionWith(keys);
+        if (card != "task") fresh.UnionWith(keys);
+        data = WithRows(card, d, h);
         StateHasChanged();
     }
 
@@ -206,7 +246,21 @@ public partial class Dashboard
 
     private static string TaskKey(Guid id) => $"task-{id:N}";
     private static string ChatKey(Guid id) => $"chat-{id:N}";
-    private static string AttKey(AttentionDto a) => a.Kind + "-" + (a.RefId is { } id ? id.ToString("N") : a.Title + a.Sub);
+    private static string AttKey(AttentionDto a) => a.Key;
+
+    /// Gives every attention row its own key. Rows without a RefId (a payload stored by an older version, an older API)
+    /// can look exactly alike, two missed calls from one person in the same minute, and Blazor refuses equal keys.
+    internal static List<AttentionDto> WithKeys(IEnumerable<AttentionDto> rows)
+    {
+        var used = new HashSet<string>();
+        return rows.Select(a =>
+        {
+            var plain = a.Kind + "-" + (a.RefId is { } id ? id.ToString("N") : a.Title + a.Sub);
+            var key = plain;
+            for (var n = 2; !used.Add(key); n++) key = $"{plain}-{n}";
+            return a with { Key = key };
+        }).ToList();
+    }
 
     private string RowClass(string key) => string.Join(' ', new[]
     {
@@ -215,7 +269,9 @@ public partial class Dashboard
     }.Where(x => x is not null));
 
     /// What can be done right here comes first, then what needs opening.
-    private IEnumerable<AttentionDto> AttentionRows => (data?.Attention ?? []).OrderBy(a => a.Kind switch
+    private IEnumerable<AttentionDto> AttentionRows => InOrder(data?.Attention ?? []);
+
+    private static IEnumerable<AttentionDto> InOrder(IEnumerable<AttentionDto> rows) => rows.OrderBy(a => a.Kind switch
     {
         "missed-call" => 0, "ticket" => 1, "overdue" => 2, "mention" => 3, "note" => 4, _ => 5,
     });

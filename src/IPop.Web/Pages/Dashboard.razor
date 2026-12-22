@@ -80,7 +80,7 @@ else
     @* 3 · Main work left, support right (css/v6/dashboard-v2.css places the columns by the page's own width) *@
     <div class="dx-grid @(data is { Agenda.Count: <= 2, MyTasks.Count: 0 } ? "calm" : "")">
         <div class="dx-a">
-            @if (data is { Attention.Count: 0 } && HeldCount("att") == 0)
+            @if (data is { Attention.Count: 0 } && !IsHeld("att"))
             {
                 <DashSlim Key="att" Class="m-memo ok" Icon="circle-check" Title="Needs your attention" Action="Notifications" Href="/notifications">You're all caught up.</DashSlim>
             }
@@ -155,15 +155,16 @@ else
             }
 
             <div class="dx-pair">
-                @if (data is { MyTasks.Count: 0 })
+                @if (data is { MyTasks.Count: 0 } && !IsHeld("task"))
                 {
                     <DashSlim Key="task" Class="m-project" Icon="circle-check" Title="My tasks" Action="New task" ActionIcon="list-plus" Href="/projects?newTask=1">No open tasks assigned to you.</DashSlim>
                 }
                 else
                 {
-                    <section class="dw-card m-project" data-w="task">
+                    <section class="dw-card m-project" data-w="task" @onmouseleave="@(() => Release("task"))">
                         <header class="dw-ch"><span class="ic"><i data-lucide="circle-check"></i></span><h3>My tasks</h3>
                             @if (data is not null) { <span class="ct">@data.Kpis.OpenTasks</span> }
+                            @Held("task")
                             <a class="more" href="/projects">View all <i data-lucide="chevron-right"></i></a></header>
                         @if (data is null) { <DashSkeleton Rows="4" /> }
                         else
@@ -180,7 +181,7 @@ else
                     </section>
                 }
 
-                @if (data is { Chats.Count: 0 })
+                @if (data is { Chats.Count: 0 } && !IsHeld("chat"))
                 {
                     <DashSlim Key="chat" Class="m-chat" Icon="message-circle" Title="Recent messages" Action="New chat" ActionIcon="message-circle-plus" Href="/chat?new=dm">No conversations yet.</DashSlim>
                 }
@@ -412,26 +413,26 @@ else
 
     private DashboardDto? data;
 
-    private record DashboardDto(string FirstName, KpisDto Kpis, List<AgendaDto> Agenda, List<AttentionDto> Attention,
+    internal record DashboardDto(string FirstName, KpisDto Kpis, List<AgendaDto> Agenda, List<AttentionDto> Attention,
         List<TaskDto> MyTasks, List<ProjectDto> Projects, List<ChatDto> Chats, List<NewsDto> News,
         List<PersonDto> Online, int OnlineCount, List<StatusDto> Status,
         List<NoteDto> Notes, List<TransferDto> Transfers, bool IsAdmin, bool CanPostNews = false);
-    private record KpisDto(int MailUnread, int MailInbox, int ChatUnread, int ChatRooms, int OpenTasks, int OverdueTasks,
+    internal record KpisDto(int MailUnread, int MailInbox, int ChatUnread, int ChatRooms, int OpenTasks, int OverdueTasks,
         DateTime? NextMeetingAt, string? NextMeetingTitle, Guid? NextMeetingId, int AckPending, int MissedCalls);
-    private record AgendaDto(string Kind, Guid Id, string Title, string Sub, DateTime? StartAt, DateTime? EndAt,
+    internal record AgendaDto(string Kind, Guid Id, string Title, string Sub, DateTime? StartAt, DateTime? EndAt,
         bool Ended, bool Overdue, string Url, string? RoomName, bool AllDay = false, string? Source = null);
-    private record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, Guid? PeerUserId = null,
-        Guid? RefId = null, string? ActionUrl = null);
-    private record TaskDto(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue,
+    internal record AttentionDto(string Kind, string Title, string Sub, string Cta, string Url, Guid? PeerUserId = null,
+        Guid? RefId = null, string? ActionUrl = null, string Key = "");
+    internal record TaskDto(Guid Id, Guid ProjectId, string Title, string ProjectName, DateTime? DueDate, bool Overdue,
         string Status = "todo", Guid? StatusOptionId = null);
-    private record ProjectDto(Guid Id, string Name, string Status, int Done, int Total, int Progress);
-    private record ChatDto(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor, Guid? PeerUserId = null);
-    private record NewsDto(Guid Id, string Type, string Title, DateTime? PublishedAt, bool NeedsAck);
+    internal record ProjectDto(Guid Id, string Name, string Status, int Done, int Total, int Progress);
+    internal record ChatDto(Guid Id, string Type, string Name, string? LastMessage, DateTime? LastMessageAt, int Unread, string? AvatarColor, Guid? PeerUserId = null);
+    internal record NewsDto(Guid Id, string Type, string Title, DateTime? PublishedAt, bool NeedsAck);
     internal record PersonDto(Guid UserId, string Name, string Status);
     private record DashboardOnlineDto(List<PersonDto> Online, int OnlineCount);
-    private record StatusDto(string Label, string State, string Note);
-    private record NoteDto(Guid Id, string Title, string? Emoji, string EditedBy, DateTime UpdatedAt, bool Favorite);
-    private record TransferDto(Guid Id, string Kind, string Status, int TotalFiles, int CompletedFiles, int FailedFiles,
+    internal record StatusDto(string Label, string State, string Note);
+    internal record NoteDto(Guid Id, string Title, string? Emoji, string EditedBy, DateTime UpdatedAt, bool Favorite);
+    internal record TransferDto(Guid Id, string Kind, string Status, int TotalFiles, int CompletedFiles, int FailedFiles,
         string Server, string? DestDir, DateTime? FinishedAt);
 
     private static string Greeting => DateTime.Now.Hour switch
@@ -530,6 +531,7 @@ else
     // An older API build omits the newer lists; treat them as empty rather than crash the page.
     private static DashboardDto? Normalize(DashboardDto? d) => d is null ? null : d with
     {
+        Attention = WithKeys(d.Attention),
         Notes = d.Notes ?? [],
         Transfers = d.Transfers ?? [],
     };
@@ -565,9 +567,9 @@ else
             }
         </div>;
 
-    /// "2 new": rows that arrived while the pointer or the keyboard was in the card.
+    /// "2 new" (or "Update"): changes that arrived while the pointer or the keyboard was in the card.
     private RenderFragment Held(string card) =>
-        @<text>@if (HeldCount(card) is > 0 and var n) { <button type="button" class="dx-held" @onclick="() => Release(card, true)">@n new</button> }</text>;
+        @<text>@if (HeldLabel(card) is { } label) { <button type="button" class="dx-held" @onclick="() => Release(card, true)">@label</button> }</text>;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
