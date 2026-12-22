@@ -77,6 +77,8 @@ public partial class ChatState
         if (res is not { IsOk: true, Value: { Items: not null } result })
         {
             // History already on screen stays; MessagePage/HasOlder are untouched.
+            // Live messages now pile up after whatever this reload should have filled: older rows stop being trusted.
+            if (page == 1) _serverList = null;
             SetPartFailed(details: false, failed: true);
             IsLoadingMessages = false;
             StateChanged?.Invoke();
@@ -114,11 +116,14 @@ public partial class ChatState
         for (var i = 0; i < items.Count; i++)
             if (current.FirstOrDefault(m => m.Id == items[i].Id) is { } mine && IsAhead(mine, items[i])) items[i] = mine;
 
-        var oldest = items.Count > 0 ? items[0].CreatedAt : DateTime.MinValue;
+        var first = items.MinBy(m => m.CreatedAt);
+        var oldest = first?.CreatedAt ?? DateTime.MinValue;
         var arrived = current.Where(m => !heldAtRequest.Contains(m.Id) && !ids.Contains(m.Id) && m.CreatedAt > oldest).ToList();
-        // No row in common means more than a page is new: older rows would leave a hole "load older" cannot fill.
-        // And with nothing beyond this page on the server (history cleared), there is nothing older to keep.
-        var older = ReferenceEquals(ActiveMessages, _serverList) && page.TotalCount > items.Count && ids.Overlaps(heldAtRequest)
+        // Older rows join up only if the page reaches back to a row already held. Sharing a newer one (a live message past
+        // a gap) is not enough: they would leave a hole "load older" cannot fill. And with nothing beyond this page on
+        // the server (history cleared), there is nothing older to keep.
+        var older = ReferenceEquals(ActiveMessages, _serverList) && page.TotalCount > items.Count
+            && first is not null && heldAtRequest.Contains(first.Id)
             ? current.Where(m => m.CreatedAt <= oldest && !ids.Contains(m.Id)).ToList()
             : [];
 

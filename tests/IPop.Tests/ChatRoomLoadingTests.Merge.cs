@@ -146,6 +146,38 @@ public partial class ChatRoomLoadingTests
     }
 
     [Fact]
+    public async Task A_hub_message_past_the_gap_does_not_count_as_joining_up()
+    {
+        using var rig = new Rig();
+        var (room, _) = await OpenNewest(rig);
+        // The hub was down while more than a page arrived (m101..m170); m150 then came live, before page 1 was asked for.
+        var latest = Run(room, 121, 170);
+        rig.Chat.OnNewMessage(latest[29]);
+        rig.Http.On(Page1Url(room), () => Json(PageOf(170, latest)));
+
+        await rig.Chat.LoadMessagesAsync(1);
+
+        Assert.Equal(latest.Select(m => m.Content), Texts(rig));   // no m51..m100 with m101..m120 silently missing
+        Assert.True(rig.Chat.HasOlderMessages);
+    }
+
+    [Fact]
+    public async Task Older_rows_go_after_a_failed_reload_because_the_hole_may_be_on_screen_already()
+    {
+        using var rig = new Rig();
+        var (room, _) = await OpenNewest(rig);
+        rig.Http.On(Page1Url(room), Status(HttpStatusCode.InternalServerError));   // the reload after a reconnect fails
+        await rig.Chat.LoadMessagesAsync(1);
+        var latest = Run(room, 121, 170);                                          // m101..m120 were missed, then a page came live
+        foreach (var m in latest) rig.Chat.OnNewMessage(m);
+        rig.Http.On(Page1Url(room), () => Json(PageOf(170, latest)));
+
+        await rig.Chat.RetryActiveRoomAsync();
+
+        Assert.Equal(latest.Select(m => m.Content), Texts(rig));
+    }
+
+    [Fact]
     public async Task Older_rows_go_when_the_page_is_all_the_server_has_left()
     {
         using var rig = new Rig();
