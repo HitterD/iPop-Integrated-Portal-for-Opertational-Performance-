@@ -209,7 +209,7 @@ public sealed class PracticeSandbox
             return (mine, () =>
             {
                 var who = room == RoomDimas ? Dimas : room == RoomMaya ? Maya : Rina;
-                var reply = Msg(room, who, $"Got it, thanks! (sample reply from {who.Name.Split(' ')[0]})", 0);
+                var reply = Msg(room, who, $"Got it, thanks! (sample reply from {IPop.Application.PersonName.First(who.Name)})", 0);
                 Messages(room).Add(reply);
                 return reply;
             });

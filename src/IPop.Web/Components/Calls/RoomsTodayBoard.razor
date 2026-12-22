@@ -257,7 +257,7 @@ else
         var n = r.People.Count;
         var inside = n == 0 ? null : r.Seats is > 0 ? $"{n} of {r.Seats}" : $"{n} of {r.Capacity}";
         if (r.People.FirstOrDefault(p => p.Sharing) is { } sharer)
-            inside = Join(inside ?? "", $"{sharer.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()} is sharing a screen").TrimStart(' ', '·');
+            inside = Join(inside ?? "", $"{IPop.Application.PersonName.First(sharer.Name)} is sharing a screen").TrimStart(' ', '·');
         if (r.Recording is not null || r.People.Any(p => p.RecordingToPc)) return ("Recording", inside, true);
         if (r.Access == MeetingRoomAccess.Starting && r.Now is { } soon && n == 0)
             return soon.IsOrganizer ? (Yours, $"starts {Hm(soon.StartAt)}", false) : ($"Starts {Hm(soon.StartAt)}", null, false);

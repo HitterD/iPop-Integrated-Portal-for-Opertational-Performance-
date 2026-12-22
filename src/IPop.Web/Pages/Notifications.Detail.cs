@@ -72,11 +72,14 @@ public partial class Notifications
         (n.Category is "chat" or "mention" && ChatRoomOf(n.TargetUrl) is not null && n.EventType != "chat.emergency")
         || (n.Category == "tickets" && TicketOf(n.TargetUrl) is not null);
 
-    private static string ReplyPlaceholder(NotificationItemDto n) => n.Category == "tickets"
+    internal static string ReplyPlaceholder(NotificationItemDto n) => n.Category == "tickets"
         ? "Reply in the ticket…"
-        : $"Reply to {(n.EventType == "chat.message" ? FirstName(RowTitle(n)) : n.ActorName is { } a ? FirstName(a) : "the chat")}…";
+        : $"Reply to {(n.EventType == "chat.message" ? ChatName(n) : n.ActorName is { } a ? IPop.Application.PersonName.First(a) : "the chat")}…";
 
-    private static string FirstName(string s) => s.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? s;
+    /// A chat row is titled with the person in a direct chat, or with the group's name: that one is not a person's name.
+    private static string ChatName(NotificationItemDto n) => RowTitle(n) == n.ActorName
+        ? IPop.Application.PersonName.First(n.ActorName)
+        : RowTitle(n).Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? RowTitle(n);
 
     private async Task LoadDetailAsync(NotificationItemDto n)
     {
@@ -186,7 +189,7 @@ public partial class Notifications
                 return;
             }
             replyText = "";
-            var to = n.Category == "tickets" ? "the ticket" : n.EventType == "chat.message" ? FirstName(RowTitle(n)) : n.ActorName ?? "the chat";
+            var to = n.Category == "tickets" ? "the ticket" : n.EventType == "chat.message" ? ChatName(n) : n.ActorName ?? "the chat";
             Toasts.ShowDetailed("Sent", $"Your reply went to {to}.", ToastKind.Success, "send");
             if (!n.IsRead) await MarkReadAsync(n.Id);
             await LoadDetailAsync(n);

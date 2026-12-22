@@ -88,5 +88,5 @@
     /// Before typing: up to 5 recent searches; with no results: the 3 latest.
     private List<SearchHistoryItemDto> Recent => History.Take(NoResultsFor is null ? 5 : 3).ToList();
 
-    public static string FirstName(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    public static string FirstName(string name) => IPop.Application.PersonName.First(name);
 }

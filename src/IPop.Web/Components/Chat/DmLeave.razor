@@ -9,7 +9,7 @@
 {
     if (Strip)
     {
-        var first = other.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? other.Name;
+        var first = IPop.Application.PersonName.First(other.Name);
         var back = LeaveLabel.Day(other.BackOn);
         <div class="lv-strip" role="note"><i data-lucide="tree-palm" aria-hidden="true"></i><span><b>@first is on leave</b>@(back is null ? "" : $" · back {back}"). Replies may be slow.</span></div>
     }

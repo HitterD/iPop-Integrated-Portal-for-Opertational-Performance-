@@ -126,7 +126,7 @@ public class ProjectGanttV2Tests
 
     private static GanttRowDto Row(Guid id, Guid g, string wbs, string title, DateTime? s, DateTime? e, bool crit = false, IReadOnlyList<GanttLinkDto>? deps = null, int? slack = null) =>
         new(id, g, null, wbs, title, "Working on it", null, "doing", "normal", s, e, 3, 40,
-            [new GanttAssigneeDto(Guid.NewGuid(), "Andi Wijaya", "0002")], crit, slack, null, null, null, null, null, null, deps ?? []);
+            [new GanttAssigneeDto(Guid.NewGuid(), "A. Andi Wijaya", "0002")], crit, slack, null, null, null, null, null, null, deps ?? []);
 
     private static GanttV2Dto Dto(bool withDates = true) => new(
         new GanttV2ProjectDto(Guid.NewGuid(), "ERP", null, null), new GanttWindowDto(Mon, Mon.AddDays(20)),

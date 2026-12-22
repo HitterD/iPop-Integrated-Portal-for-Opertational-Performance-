@@ -152,7 +152,7 @@ public static partial class TicketNotificationText
     }
 
     public static string? FirstName(string? name) =>
-        Clean(name) is { } n ? Nice(n).Split(' ', StringSplitOptions.RemoveEmptyEntries)[0] : null;
+        Clean(name) is { } n ? IPop.Application.PersonName.First(n) : null;
 
     private static readonly TimeSpan Wib = TimeSpan.FromHours(7);
     private static string Day(DateTime utc) => (utc + Wib).ToString("d MMM", CultureInfo.InvariantCulture);

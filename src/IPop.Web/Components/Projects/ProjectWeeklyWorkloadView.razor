@@ -276,7 +276,7 @@
         $"W{ISOWeek.GetWeekOfYear(w.Start)} · {w.Start.ToString("d MMM", CultureInfo.InvariantCulture)}";
 
     private static string Hrs(decimal h) => h.ToString("0.#", CultureInfo.InvariantCulture);
-    private static string First(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? name;
+    private static string First(string name) => IPop.Application.PersonName.First(name);
     private static string RoleLabel(string role) => role switch { "owner" => "Project lead", "manager" => "Manager", "member" => "Team member", "viewer" => "Viewer", _ => role };
 
     private string CellLabel(WorkloadPersonDto p, WorkloadCellDto c, int i)
