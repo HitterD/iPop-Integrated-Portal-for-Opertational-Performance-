@@ -61,6 +61,8 @@ spec:
           enabled: false
     additionalArguments:
       - "--providers.kubernetesingress.ingressendpoint.ip=192.168.2.89"
+      # Query strings carry tokens (/hubs, /rtc, media tickets): log the path only. The chart has no value for this.
+      - "--accesslog.fields.queryparameters.defaultmode=drop"
     logs:
       access:
         enabled: true
