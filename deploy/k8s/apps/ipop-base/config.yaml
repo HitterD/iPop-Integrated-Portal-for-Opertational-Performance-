@@ -82,6 +82,7 @@ data:
   MeetingRooms__EgressOutDir: "/out"
   MeetingRooms__SpoolDir: "/data/recordings-spool"
   MeetingRooms__CacheDir: "/data/recordings-cache"
+  MeetingRooms__ServerRecorders: "1"   # server recordings at once (load test 2026-12-22: Egress refused the 2nd); more = "full" message. Restart the API to apply
   Fcm__ProjectId: "ipop-santos"
   Fcm__ServiceAccountPath: "/secrets/firebase/service-account.json"
   Fcm__ApplicationId: "1:866594314599:android:566901a5fb27c2c4b977c2"
