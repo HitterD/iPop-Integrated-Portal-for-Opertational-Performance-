@@ -68,6 +68,10 @@ public class LinkPreviewPasscodeTests
     [InlineData("https://ipop.santos.co.id/calls/j/482193706/?x=1#p=" + Pc)]
     [InlineData("HTTPS://IPOP.SANTOS.CO.ID/Calls/J/482193706#p=" + Pc)]
     [InlineData("http://192.168.2.89:8080/calls/j/482193706#p=" + Pc)]
+    // The sign-in page carries the whole link in its query, where a fragment is no longer private.
+    [InlineData("https://ipop.santos.co.id/login?returnUrl=%2Fcalls%2Fj%2F482193706%23p%3D" + Pc)]
+    [InlineData("https://ipop.santos.co.id/login?returnUrl=%252Fcalls%252Fj%252F482193706%2523p%253D" + Pc)]
+    [InlineData("https://ipop.santos.co.id/login?returnUrl=/calls/j/482193706%23p=" + Pc)]
     [InlineData("https://ipop-staging.example/calls/j/482193706#p=" + Pc)]
     [InlineData("https://ipop.santos.co.id/calls/j/482193706%23p=" + Pc)]
     [InlineData("https://ipop.santos.co.id/%63alls/j/482193706#p=" + Pc)]
@@ -135,4 +139,11 @@ public class LinkPreviewPasscodeTests
     {
         public bool TryResolve(Guid id, out string nik, out string name, out bool active) { nik = name = ""; active = false; return false; }
     }
+
+    [Theory]
+    [InlineData("see https://x/login?returnUrl=%2Fcalls%2Fj%2F482193706%23p%3D483920, now", "see https://x/login?returnUrl=%2Fcalls%2Fj%2F482193706, now")]
+    [InlineData("https://x/login?returnUrl=%252Fcalls%252Fj%252F482193706%2523p%253D483920", "https://x/login?returnUrl=%252Fcalls%252Fj%252F482193706")]
+    [InlineData("https://x/login?returnUrl=%2Fcalls%3Ftab%3Drooms%23p%3D1", "https://x/login?returnUrl=%2Fcalls%3Ftab%3Drooms%23p%3D1")]
+    public void A_meeting_link_inside_a_sign_in_address_loses_its_passcode_in_text(string text, string expected) =>
+        Assert.Equal(expected, LinkPrivacy.WithoutMeetingPasscodes(text));
 }

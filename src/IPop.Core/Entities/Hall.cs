@@ -1,6 +1,6 @@
 namespace IPop.Core.Entities;
 
-/// One of the five SJA Hall meeting rooms. The same rooms are used by Calls & Meetings → Meeting Rooms and
+/// One of the SJA Hall meeting rooms (five; ten with MeetingRooms:TenRooms). The same rooms are used by Calls & Meetings → Meeting Rooms and
 /// (on sja-hall) by the 3D hall; LiveKit room "hall-{Key}".
 public class HallRoom
 {

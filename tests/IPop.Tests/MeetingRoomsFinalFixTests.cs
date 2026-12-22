@@ -407,7 +407,7 @@ public class MeetingRoomsFinalFixTests : IDisposable
         Assert.Null(prod.Parse(qa.Room("kalosi", id)));
         Assert.Null(prod.Parse("hall-kalosi"));                       // v1 / sja-hall physical room
         Assert.Null(prod.Parse("call-" + id.ToString("N")));
-        Assert.Throws<ArgumentException>(() => prod.Room("gayo", id));
+        Assert.Throws<ArgumentException>(() => prod.Room("bourbon", id));
         Assert.Throws<InvalidOperationException>(() => new MeetingRoomMedia(Cfg(("MeetingRooms:MediaNamespace", "QA hall/../x"))));
         Assert.True(prod.BookingWorkerEnabled);
         Assert.False(new MeetingRoomMedia(Cfg(("MeetingRooms:BookingWorkerEnabled", "false"))).BookingWorkerEnabled);

@@ -19,7 +19,7 @@ public static class MeetingKinds
 
     /// Room name for a hall key ("kapal-api" → "Kapal Api"), null for an unknown key.
     public static string? RoomName(string? roomKey) =>
-        roomKey is null ? null : HallBooking.Rooms.FirstOrDefault(r => r.Key == roomKey).Name;
+        HallBooking.NameOf(roomKey);
 
     /// Colour class: r-{key} for a known room (an unknown room falls back to the voice colour rather than failing),
     /// k-voice, k-person, or k-event for a plain event.

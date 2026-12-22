@@ -191,7 +191,7 @@
         $"{l.StartAt.ToLocalTime():ddd d MMM} · {l.StartAt.ToLocalTime():HH:mm}–{l.EndAt.ToLocalTime():HH:mm} · {l.OrganizerName}";
 
     private RenderFragment Head(MeetingLinkDto l) => @<header class="ml-head r-@l.RoomKey grad">
-        <span class="ml-art" aria-hidden="true"><i data-lucide="door-open"></i></span>
+        <span class="ml-art" aria-hidden="true"><IPop.Web.Components.Meetings.RoomArt Key="@l.RoomKey" Bare="true" /></span>
         <div><small>@l.RoomName · Meeting room</small><h1>@l.Title</h1><span>@When(l)</span></div>
     </header>;
 

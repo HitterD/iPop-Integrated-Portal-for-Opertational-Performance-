@@ -47,13 +47,13 @@ public class MeetingRoomsTabTests
 
         var tiles = cut.FindAll(".mrt-room-row");
         Assert.Equal("Join", tiles[0].QuerySelector(".mrt-act")!.TextContent.Trim());               // invited, nobody inside yet
-        Assert.Contains("6 inside", tiles[1].TextContent);                                         // no seats filled in: no "of N"
+        Assert.Contains("6 of 20", tiles[1].TextContent);                                         // no seats filled in: no "of N"
         Assert.Contains("In use", tiles[1].QuerySelector(".cx-stat")!.TextContent);
         Assert.Equal("mic", tiles[2].QuerySelector(".mrt-act i")!.GetAttribute("data-lucide"));     // audio-only room
         var full = tiles[3].QuerySelector(".mrt-act")!;
         Assert.Equal("Room is full", full.TextContent.Trim());
         Assert.True(full.HasAttribute("disabled"));
-        Assert.Contains("20 inside", tiles[3].QuerySelector(".cx-stat")!.TextContent);
+        Assert.Contains("20 of 20", tiles[3].QuerySelector(".cx-stat")!.TextContent);
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public class MeetingRoomsTabTests
         var processing = new MeetingRecordingDto(Guid.NewGuid(), "arabika", "Arabika", "Production review", "Budi", Now.AddHours(-1),
             null, null, 7, "processing", Now.AddDays(30));
         using var ctx = Context(new Api { Rooms = FiveRooms(), Recordings = [processing, ready] });
-        var cut = ctx.Render<MeetingRoomsTab>();
+        var cut = ctx.Render<MeetingRecordings>();
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".mrt-rec").Count));
 
         var rows = cut.FindAll(".mrt-rec");
@@ -166,10 +166,11 @@ public class MeetingRoomsTabTests
     {
         var ready = new MeetingRecordingDto(Guid.NewGuid(), "robusta", "Robusta", "Weekly ICT sync", "Bagastyo", Now.AddDays(-2),
             3760, 418L * 1024 * 1024, 9, "ready", Now.AddDays(28));
-        var api = new Api { Rooms = FiveRooms(), Recordings = [ready] };
+        var unfinished = ready with { Id = Guid.NewGuid(), Status = "processing", StartedAt = Now };   // keeps the list polling
+        var api = new Api { Rooms = FiveRooms(), Recordings = [ready, unfinished] };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromMilliseconds(60)));
-        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromMilliseconds(60)));
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".mrt-rec").Count));
 
         cut.Find("button.mrt-play").Click();
         cut.WaitForAssertion(() => cut.Find(".mrt-player video"));
@@ -178,8 +179,8 @@ public class MeetingRoomsTabTests
         Assert.Equal($"{src}&download=1", cut.Find(".mrt-player a.mrt-download").GetAttribute("href"));
         Assert.DoesNotContain("access_token", cut.Markup);
 
-        var gets = api.RoomGets;
-        cut.WaitForAssertion(() => Assert.True(api.RoomGets >= gets + 3), TimeSpan.FromSeconds(3));   // several polls re-rendered
+        var gets = api.RecordingGets;
+        cut.WaitForAssertion(() => Assert.True(api.RecordingGets >= gets + 3), TimeSpan.FromSeconds(3));   // several polls re-rendered
         Assert.Equal(src, cut.Find(".mrt-player video").GetAttribute("src"));
         Assert.Equal([ready.Id], api.Tickets);                                                        // fetched once
     }
@@ -191,7 +192,7 @@ public class MeetingRoomsTabTests
             3760, 418L * 1024 * 1024, 9, "ready", Now.AddDays(28));
         var api = new Api { Rooms = FiveRooms(), Recordings = [ready] };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         Assert.Empty(api.Tickets);   // nothing asked before the click
 
@@ -210,7 +211,7 @@ public class MeetingRoomsTabTests
         var api = new Api { Rooms = FiveRooms(), Recordings = [ready], TicketStatus = HttpStatusCode.NotFound };
         using var ctx = Context(api);
         var toasts = ctx.Services.GetRequiredService<ToastService>();
-        var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".mrt-rec")));
         cut.Find("button.mrt-play").Click();
         cut.WaitForAssertion(() => Assert.Contains(toasts.Active, t => t.Message == "This recording can't be opened right now."));
@@ -248,7 +249,7 @@ public class MeetingRoomsTabTests
     public void Empty_recordings_show_the_hint_and_the_default_retention()
     {
         using var ctx = Context(new Api { Rooms = FiveRooms() });
-        var cut = ctx.Render<MeetingRoomsTab>();
+        var cut = ctx.Render<MeetingRecordings>();
         cut.WaitForAssertion(() => Assert.Contains("No recordings yet. Server recordings you attend appear here.", cut.Markup));
         Assert.Contains("after 90 days", cut.Find(".mrt-foot").TextContent);
     }
@@ -284,7 +285,7 @@ public class MeetingRoomsTabTests
         api.Rooms = rooms;
         for (var i = 0; i < 10; i++) state.OnRoomPeople([]);
 
-        cut.WaitForAssertion(() => Assert.Contains("3 inside", cut.FindAll(".mrt-room-row")[0].TextContent));
+        cut.WaitForAssertion(() => Assert.Contains("3 of 20", cut.FindAll(".mrt-room-row")[0].TextContent));
         Thread.Sleep(900);                    // let any trailing reload of the burst finish
         // One reload straight away plus at most one trailing reload for the rest of the burst, never ten.
         Assert.InRange(api.RoomGets, 2, 3);
@@ -298,7 +299,7 @@ public class MeetingRoomsTabTests
             status == "ready" ? 600 : null, status == "ready" ? 10L * 1024 * 1024 : null, 4, status, Now.AddDays(90));
         var api = new Api { Rooms = FiveRooms(), Recordings = [Rec("processing")] };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(p => p
+        var cut = ctx.Render<MeetingRecordings>(p => p
             .Add(c => c.RecordingId, id)
             .Add(c => c.PollInterval, TimeSpan.FromMilliseconds(80)));
         cut.WaitForAssertion(() => Assert.Contains("mrt-target", cut.Find($"#mrt-rec-{id}").ClassName));
@@ -353,18 +354,17 @@ public class MeetingRoomsTabTests
     }
 
     [Fact]
-    public void Retry_reloads_rooms_and_recordings()
+    public void Retry_reloads_the_recordings()
     {
         var api = new Api { Rooms = FiveRooms(), RoomsStatus = HttpStatusCode.InternalServerError, RecordingsStatus = HttpStatusCode.InternalServerError };
         using var ctx = Context(api);
-        var cut = ctx.Render<MeetingRoomsTab>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
+        var cut = ctx.Render<MeetingRecordings>(p => p.Add(c => c.PollInterval, TimeSpan.FromHours(1)));
         cut.WaitForAssertion(() => Assert.Contains("Recordings can't be loaded right now.", cut.Find(".mrt-recs-error").TextContent));
         Assert.DoesNotContain("No recordings yet", cut.Markup);
 
         api.RoomsStatus = HttpStatusCode.OK;
         api.RecordingsStatus = HttpStatusCode.OK;
         cut.Find(".mrt-recs-error button.mrt-retry").Click();
-        cut.WaitForAssertion(() => Assert.Equal(5, cut.FindAll(".mrt-room-row").Count));
         cut.WaitForAssertion(() => Assert.Contains("No recordings yet. Server recordings you attend appear here.", cut.Markup));
         Assert.Empty(cut.FindAll(".mrt-error"));
     }

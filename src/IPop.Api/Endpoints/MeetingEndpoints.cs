@@ -577,6 +577,8 @@ public static partial class MeetingEndpoints
     /// there or moved there, kept while it stays, and dropped when the meeting moves elsewhere.
     public static void SyncRoomPassword(Meeting m)
     {
+        // A booking in a room that is closed for now keeps its passcode and Meeting ID: they work again when the room opens.
+        if (IPop.Application.Hall.HallBooking.IsClosedRoom(m.Location)) return;
         if (IPop.Application.Hall.HallBooking.RoomKey(m.Location) is null)
             (m.RoomPassword, m.RoomPasswordPrevious, m.MeetingCode, m.RoomLockedAt, m.RoomLockedById) = (null, null, null, null, null);
         else

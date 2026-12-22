@@ -42,7 +42,7 @@ public class MeetingKitTests
     public void KindBadge_unknown_room_falls_back_to_voice_colour_and_null_kind_renders_nothing()
     {
         using var ctx = Context(new Api());
-        var cut = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "room").Add(c => c.RoomKey, "gayo"));
+        var cut = ctx.Render<KindBadge>(p => p.Add(c => c.Kind, "room").Add(c => c.RoomKey, "bourbon"));
         Assert.Equal("kb k-voice", cut.Find("span.kb").GetAttribute("class"));
         Assert.Equal("Meeting room", cut.Find("span.kb").TextContent.Trim());
         Assert.Empty(cut.FindAll(".sw"));
@@ -73,7 +73,7 @@ public class MeetingKitTests
         Assert.Equal("k-event", MeetingKinds.CssClass(null, null));
         Assert.Equal("calendar", MeetingKinds.Icon(null));
         Assert.Equal("Kapal Api", MeetingKinds.RoomName("kapal-api"));
-        Assert.Null(MeetingKinds.RoomName("gayo"));
+        Assert.Null(MeetingKinds.RoomName("bourbon"));
         Assert.Equal("1 h 30 min", MeetingKinds.Duration(TimeSpan.FromMinutes(90)));
         Assert.Equal("40 min", MeetingKinds.Duration(TimeSpan.FromMinutes(40)));
         Assert.Equal("2 h", MeetingKinds.Duration(TimeSpan.FromHours(2)));

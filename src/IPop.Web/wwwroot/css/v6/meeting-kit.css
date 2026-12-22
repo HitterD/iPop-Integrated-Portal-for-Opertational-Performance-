@@ -3,11 +3,17 @@
    --fill-2 -> --tray, --red -> --danger, --green-sys -> --success. Detail rules are scoped under .mk-detail. */
 
 /* ---------- kind + room colours (gradient pairs) ---------- */
-.r-robusta { --a:#9a6849; --b:#3d251a; }
-.r-arabika { --a:#e2a965; --b:#8e5228; }
-.r-kalosi { --a:#86bf8b; --b:#255a3e; }
-.r-kapal-api { --a:#f37758; --b:#9c2318; }
-.r-toraja { --a:#8b98ea; --b:#2b3683; }
+/* .r- shared, .mr-r- in-room view, .mrt-r- Meeting Rooms tab. The same ten as HallBooking.All and recording/recording.js. */
+.r-robusta, .mr-r-robusta, .mrt-r-robusta { --a:#9a6849; --b:#3d251a; }
+.r-arabika, .mr-r-arabika, .mrt-r-arabika { --a:#e2a965; --b:#8e5228; }
+.r-kalosi, .mr-r-kalosi, .mrt-r-kalosi { --a:#86bf8b; --b:#255a3e; }
+.r-kapal-api, .mr-r-kapal-api, .mrt-r-kapal-api { --a:#f37758; --b:#9c2318; }
+.r-toraja, .mr-r-toraja, .mrt-r-toraja { --a:#8b98ea; --b:#2b3683; }
+.r-gayo, .mr-r-gayo, .mrt-r-gayo { --a:#54b9ae; --b:#105a57; }
+.r-mandailing, .mr-r-mandailing, .mrt-r-mandailing { --a:#c180b8; --b:#632460; }
+.r-kintamani, .mr-r-kintamani, .mrt-r-kintamani { --a:#63aedd; --b:#165580; }
+.r-flores, .mr-r-flores, .mrt-r-flores { --a:#ea8aa3; --b:#922c50; }
+.r-liberika, .mr-r-liberika, .mrt-r-liberika { --a:#b5ae54; --b:#525317; }
 .k-voice { --a:#8583ff; --b:#3634a3; --kind:#5e5ce6; }
 .k-person { --a:#45c4c6; --b:#0b5f61; --kind:#0f8b8d; }
 .k-event { --a:#7cb5ff; --b:#1c5fc0; }
@@ -47,7 +53,7 @@
 .mk-detail button { font:inherit; border:0; cursor:pointer; }
 .mk-detail .band { position:relative; isolation:isolate; overflow:hidden; padding:18px 20px; color:#fff; background:radial-gradient(120% 140% at 0% 0%, var(--a) 0%, var(--b) 78%); }
 .mk-detail .band::after { content:""; position:absolute; inset:0; z-index:-1; background:radial-gradient(70% 60% at 100% 100%, rgba(255,255,255,.14), transparent 70%); }
-.mk-detail .band .bean { position:absolute; right:-30px; top:-14px; width:170px; height:170px; opacity:.13; z-index:-1; transform:rotate(-24deg); }
+.mk-detail .band .room-draw { position:absolute; right:-14px; top:-22px; width:170px; height:170px; opacity:.17; z-index:-1; pointer-events:none; }
 .mk-detail .band-top { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
 .mk-detail .gcap { display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px 0 8px; border-radius:999px; font-size:12px; font-weight:650; white-space:nowrap;
   background:rgba(255,255,255,.2); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); border:.5px solid rgba(255,255,255,.3); }

@@ -58,7 +58,7 @@ public interface IMeetingRoomService
         IReadOnlyList<string> attendeeNiks, CancellationToken ct);
     /// The room's bookings on <paramref name="date"/> (the viewer's local day), titles per the privacy rule. Null = unknown room.
     Task<RoomDayDto?> DayAsync(Guid viewerId, string key, DateOnly date, CancellationToken ct);
-    /// All five rooms, free or not for [from, to). <paramref name="exceptMeetingId"/>: the meeting being edited does not count.
+    /// Every open room, free or not for [from, to). <paramref name="exceptMeetingId"/>: the meeting being edited does not count.
     Task<IReadOnlyList<RoomFreeDto>> FreeAtAsync(Guid viewerId, DateTime fromUtc, DateTime toUtc, Guid? exceptMeetingId, CancellationToken ct);
     /// Organizer only: the current booking ends 15 minutes later (through the normal meeting update path).
     /// Errors: "unknown_room", "no_booking" (nothing current), "forbidden" (not the organizer), "room_booked" (the new end
@@ -89,8 +89,11 @@ public record MeetingRecordingDto(Guid Id, string RoomKey, string RoomName, stri
 public record MeetingRecordingResult(MeetingRecordingDto? Recording, string? Error);
 public interface IMeetingRecordingService
 {
-    /// Errors: "unknown_room", "not_in_room", "already_recording", "egress_unavailable".
+    /// Errors: "unknown_room", "not_in_room", "already_recording", "recorders_full" (other meetings use every server recorder),
+    /// "egress_unavailable".
     Task<MeetingRecordingResult> StartAsync(Guid userId, string key, CancellationToken ct);
+    /// True when a server recording would be refused now because other meetings use every recorder (the Record menu says so first).
+    Task<bool> RecordersFullAsync(CancellationToken ct);
     /// Anyone in the room may stop it. Errors: "not_found", "not_in_room".
     Task<MeetingRecordingResult> StopAsync(Guid userId, Guid recordingId, CancellationToken ct);
     /// Ready/Processing recordings the user was present for (viewers only; Admins are not merged in).
@@ -149,7 +152,8 @@ public record RoomDayDto(string Key, string Name, int Capacity, DateOnly Date, D
 /// Whether a room is free for a time range. BusyTitle: null when free, else the clashing booking's title for the viewer
 /// ("Booked" when they may not see it).
 public record RoomFreeDto(string Key, string Name, int Capacity, bool Free, string? BusyTitle);
-public record BookingLimits(int MinMinutes, int MaxMinutes, int MaxDaysAhead);
+/// <paramref name="RoomKeys"/>: the rooms that are open, in hall order.
+public record BookingLimits(int MinMinutes, int MaxMinutes, int MaxDaysAhead, IReadOnlyList<string>? RoomKeys = null);
 
 /// v3 booking limits for room meetings (server enforced; the 15-minute snap is UI only).
 public static class RoomBookingRules

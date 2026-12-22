@@ -3,6 +3,7 @@
    and the "Key" line for the patterns the grid uses (awaiting reply, tentative, someone else's busy block). *@
 @namespace IPop.Web.Components.Meetings
 @using IPop.Web.Components.Calendar
+@inject AuthState Auth
 
 <div class="cal-lg cal-lg-fold @(Open ? "open" : "")">
     <div class="cal-rail-title cal-src-head cal-lg-t">
@@ -15,7 +16,7 @@
         <div id="cal-lg-body" class="cal-lg-body">
             <div class="cal-lg-row k-event"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="calendar"></i></span><span>Event<small>Just a time on the calendar</small></span></div>
             <div class="cal-lg-row r-kalosi"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="video"></i></span><span>Meeting room<small>Colour of the room</small></span>
-                <span class="cal-lg-sws" aria-hidden="true">@foreach (var (key, _) in IPop.Application.Hall.HallBooking.Rooms) {<i class="@($"r-{key}")"></i>}</span></div>
+                <span class="cal-lg-sws" aria-hidden="true">@foreach (var key in rooms) {<i class="@($"r-{key}")"></i>}</span></div>
             <div class="cal-lg-row k-voice"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="headphones"></i></span><span>Group call<small>Audio only</small></span></div>
             <div class="cal-lg-row k-person"><span class="cal-lg-ki" aria-hidden="true"><i data-lucide="map-pin"></i></span><span>In person<small>Place, no call link</small></span></div>
             @if (Types.Count > 0)
@@ -37,6 +38,16 @@
 
 @code {
     [Parameter] public bool Open { get; set; }
+    private IReadOnlyList<string> rooms = OpenRooms.FirstFive;
+    private bool asked;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Open || asked) return;
+        asked = true;
+        rooms = await OpenRooms.LoadAsync(Auth);
+    }
+
     [Parameter] public EventCallback OnToggle { get; set; }
     /// Admin's enabled event types (#206).
     [Parameter] public IReadOnlyList<EventTypeDto> Types { get; set; } = [];

@@ -194,7 +194,7 @@ public class CallsScheduledTests
         Assert.Empty(rows[0].QuerySelectorAll(".sch-rec"));
         var rec = rows[2].QuerySelector("a.sch-rec")!;
         Assert.Equal("Recording · 52 min", rec.TextContent.Trim());
-        Assert.Equal($"/calls?tab=rooms&recording={recId}", rec.GetAttribute("href"));
+        Assert.Equal($"/calls?tab=recordings&recording={recId}", rec.GetAttribute("href"));
         Assert.Empty(rows[0].QuerySelectorAll(".cd"));
 
         var more = cut.Find(".sch-more");
@@ -234,7 +234,7 @@ public class CallsScheduledTests
         Assert.Equal("Ended", cut.Find(".gcap.state").TextContent.Trim());
         var watch = cut.Find("a.bigjoin.watch");
         Assert.Contains("Watch recording", watch.TextContent);
-        Assert.Equal($"/calls?tab=rooms&recording={recId}", watch.GetAttribute("href"));
+        Assert.Equal($"/calls?tab=recordings&recording={recId}", watch.GetAttribute("href"));
         Assert.Contains("5 attended", cut.Find(".sub-h").TextContent);
 
         var bare = ctx.Render<MeetingDetail>(p => p.Add(c => c.Model, MeetingDetailModel.FromMeeting(m, Me)).Add(c => c.Now, NowUtc));

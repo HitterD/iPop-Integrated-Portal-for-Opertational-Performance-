@@ -38,7 +38,7 @@ public class CalendarKindTests
         var cut = Picker(ctx, "", kinds: kinds);
         var tiles = cut.FindAll(".mkp-ktile");
         Assert.Equal(["Event", "Group call", "Meeting room", "In person"], tiles.Select(t => t.QuerySelector("b")!.TextContent.Trim()).ToArray());
-        Assert.Equal(["Just a time on the calendar", "Audio only, join from anywhere", "One of 5 rooms · video, share, record", "A place, no call link"],
+        Assert.Equal(["Just a time on the calendar", "Audio only, join from anywhere", "Video, share, record", "A place, no call link"],
             tiles.Select(t => t.QuerySelector(".mkp-ks")!.TextContent.Trim()).ToArray());
         Assert.Equal(["k-event", "k-voice", "r-kalosi", "k-person"], tiles.Select(t => t.QuerySelector(".mk-kt")!.ClassList.Last()).ToArray());
         Assert.Equal("true", tiles[0].GetAttribute("aria-checked"));
@@ -134,7 +134,7 @@ public class CalendarKindTests
     {
         Assert.Equal(("room", "kalosi"), CalendarKinds.FromQuery("room", "kalosi"));
         Assert.Equal(("voice", (string?)null), CalendarKinds.FromQuery("voice", null));
-        Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("room", "gayo"));
+        Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("room", "bourbon"));
         Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery("weird", null));
         Assert.Equal(((string?)null, (string?)null), CalendarKinds.FromQuery(null, Guid.NewGuid().ToString()));
     }

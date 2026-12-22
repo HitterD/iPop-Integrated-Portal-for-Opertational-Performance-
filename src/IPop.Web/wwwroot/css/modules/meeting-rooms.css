@@ -12,12 +12,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", system-ui, sans-serif;
   letter-spacing: -.011em; -webkit-font-smoothing: antialiased;
 }
-/* Room roast tones (same hue as the SJA Hall rooms). */
-.mr-r-robusta { --a: #9a6849; --b: #3d251a; }
-.mr-r-arabika { --a: #e2a965; --b: #8e5228; }
-.mr-r-kalosi { --a: #86bf8b; --b: #255a3e; }
-.mr-r-kapal-api { --a: #f37758; --b: #9c2318; }
-.mr-r-toraja { --a: #8b98ea; --b: #2b3683; }
+/* Room colours (.mr-r-*, .mrt-r-*, .r-*): css/v6/meeting-kit.css. */
 
 .mr-meet {
   position: fixed; inset: 0; z-index: 1100; overflow: hidden;
@@ -379,11 +374,6 @@ body:has(.mr-meet:not(.mr-hidden)) .toast-host { z-index: 1190; }
 .mrt-page { padding: 12px 24px 40px; }
 .mrt button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
 .mrt :focus-visible, .mrt-scrim :focus-visible { outline: 3px solid rgba(10,132,255,.55); outline-offset: 2px; border-radius: 10px; }
-.mrt-r-robusta { --a: #9a6849; --b: #3d251a; }
-.mrt-r-arabika { --a: #e2a965; --b: #8e5228; }
-.mrt-r-kalosi { --a: #86bf8b; --b: #255a3e; }
-.mrt-r-kapal-api { --a: #f37758; --b: #9c2318; }
-.mrt-r-toraja { --a: #8b98ea; --b: #2b3683; }
 
 .mrt-section-h { display: flex; align-items: baseline; gap: 12px; margin: 0 2px 14px; flex-wrap: wrap; }
 .mrt-section-h h2 { font-size: 22px; font-weight: 700; letter-spacing: -.025em; margin: 0; color: var(--ink); }

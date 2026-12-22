@@ -46,6 +46,8 @@ function dynamicImports() {
       if (!/\.(cs|razor)$/i.test(e.name)) continue;
       const text = fs.readFileSync(path.join(dir, e.name), 'utf8');
       for (const m of text.matchAll(/"\.\/(js\/[^"?]+)\?v=([^"]+)"/g)) if (!found.has(m[1])) found.set(m[1], m[2]);
+      // "img/rooms.svg?v=…": a sprite that a component pins itself (RoomArt.razor).
+      for (const m of text.matchAll(/"(img\/[^"?]+\.svg)\?v=([^"#]+)"/g)) if (!found.has(m[1])) found.set(m[1], m[2]);
     }
   };
   walk(path.join(__dirname, '../src/IPop.Web'));

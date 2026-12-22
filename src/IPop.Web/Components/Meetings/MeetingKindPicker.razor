@@ -1,5 +1,5 @@
 @* Meeting scheduling v3 §6 (mockup screen 6 "New event"): the kind tiles Event / Voice call / Meeting room / In person
-   that replace the old Online/Room switch. Meeting room shows the 5 room tiles with Free/Busy for the chosen time
+   that replace the old Online/Room switch. Meeting room shows a tile per open room with Free/Busy for the chosen time
    (GET /api/meeting-rooms/free) and the chosen room's day timeline (drag changes the form's times); Voice call shows
    the join note; In person asks for the place. The host owns the values (two-way). *@
 @namespace IPop.Web.Components.Meetings
@@ -47,7 +47,7 @@
     {
         <div class="mkp-gh">Room · for @WhenText</div>
         <div class="mkp-rtiles" role="radiogroup" aria-label="Meeting room">
-            @foreach (var (key, name) in HallBooking.Rooms)
+            @foreach (var (key, name) in RoomTiles)
             {
                 var k = key;
                 var f = free.FirstOrDefault(x => x.Key == k);
@@ -55,7 +55,7 @@
                 var on = RoomKey == k;
                 <button type="button" role="radio" aria-checked="@(on ? "true" : "false")" class="@($"mkp-rtile r-{k} {(busyNow ? "busy" : "")} {(on ? "on" : "")}")"
                         title="@(busyNow ? $"{name} is booked at this time" : name)" @onclick="() => SetRoomAsync(k)">
-                    <svg class="bean" viewBox="0 0 100 100" aria-hidden="true"><path fill="#fff" d="M50 4c22 0 40 20 40 46S72 96 50 96 10 76 10 50 28 4 50 4Zm-6 10c-8 10-6 22 0 34s8 24-2 36c14-2 22-14 18-30-3-12-12-22-10-34 0-2-2-6-6-6Z"/></svg>
+                    <RoomArt Key="@k" Bare="true" />
                     <b>@name</b><small>up to @(f?.Capacity ?? HallLimits.RoomCapacity)</small>
                     <span class="mkp-fs">@(f is null ? "…" : f.Free ? "Free" : "Busy")</span>
                 </button>
@@ -112,11 +112,14 @@
     [
         ("", "k-event", "calendar", "Event", "Just a time on the calendar"),
         (MeetingKinds.Voice, "k-voice", "headphones", "Group call", "Audio only, join from anywhere"),
-        (MeetingKinds.Room, "r-kalosi", "video", "Meeting room", "One of 5 rooms · video, share, record"),
+        (MeetingKinds.Room, "r-kalosi", "video", "Meeting room", "Video, share, record"),
         (MeetingKinds.InPerson, "k-person", "map-pin", "In person", "A place, no call link"),
     ];
 
     private List<RoomFreeDto> free = [];
+    /// The rooms the server says are open (its /free answer), the first five until it answers.
+    private IEnumerable<(string Key, string Name)> RoomTiles =>
+        free.Count > 0 ? free.Select(f => (f.Key, f.Name)) : HallBooking.All.Take(5);
     private RoomDayDto? day;
     private bool dayError;
     private string freeKey = "", dayKey = "";

@@ -144,7 +144,7 @@
                         @if (p.Attended is { } n) { <span class="sch-att"><i data-lucide="users"></i>@n attended</span> }
                         @foreach (var r in p.Recordings)
                         {
-                            <a class="sch-rec" href="@($"/calls?tab=rooms&recording={r.Id}")" @onclick:stopPropagation="true"><i data-lucide="play"></i>Recording@(r.DurationSeconds is { } s ? " · " + MeetingKinds.Duration(TimeSpan.FromSeconds(s)) : "")</a>
+                            <a class="sch-rec" href="@($"/calls?tab=recordings&recording={r.Id}")" @onclick:stopPropagation="true"><i data-lucide="play"></i>Recording@(r.DurationSeconds is { } s ? " · " + MeetingKinds.Duration(TimeSpan.FromSeconds(s)) : "")</a>
                         }
                     }
                     else

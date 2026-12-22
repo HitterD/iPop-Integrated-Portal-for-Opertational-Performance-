@@ -10,19 +10,46 @@ public static class HallLimits
 public static class HallBooking
 {
     public const string Prefix = "SJA Hall · ";
-    public static readonly (string Key, string Name)[] Rooms =
-        [("robusta", "Robusta"), ("arabika", "Arabika"), ("kalosi", "Kalosi"), ("kapal-api", "Kapal Api"), ("toraja", "Toraja")];
+    /// Config key of the switch for rooms 6–10 (env MeetingRooms__TenRooms). Only the value "true" opens them.
+    public const string TenRoomsKey = "MeetingRooms:TenRooms";
+
+    /// Every room iPop knows, open or not: names, colours and drawings (a saved recording keeps its room's name). In hall order.
+    public static readonly (string Key, string Name)[] All =
+    [
+        ("robusta", "Robusta"), ("arabika", "Arabika"), ("kalosi", "Kalosi"), ("kapal-api", "Kapal Api"), ("toraja", "Toraja"),
+        ("gayo", "Gayo"), ("mandailing", "Mandailing"), ("kintamani", "Kintamani"), ("flores", "Flores"), ("liberika", "Liberika"),
+    ];
+    private static readonly (string Key, string Name)[] FirstFive = All[..5];
+
+    /// Rooms 6–10 stay closed until the load test passes. The API sets it once at startup from <see cref="TenRoomsKey"/>; while
+    /// false the new rooms do not exist for any endpoint, booking or worker. The web client sets it to recognise every room's
+    /// location, and lists only the rooms the API answers.
+    public static bool TenRoomsOpen { get; set; }
+
+    /// The rooms that are open.
+    public static (string Key, string Name)[] Rooms => TenRoomsOpen ? All : FirstFive;
+
+    /// The room's name whether it is open or not; null for an unknown key.
+    public static string? NameOf(string? key) => All.FirstOrDefault(r => r.Key == key).Name;
 
     public static string Location(string roomName) => Prefix + roomName;
 
     /// The hall room key for a meeting location, or null when it is not a hall room. Case and spacing are forgiven.
-    public static string? RoomKey(string? location)
+    public static string? RoomKey(string? location) => KeyIn(Rooms, location);
+
+    /// The same for every room iPop knows, also one that is closed now (<see cref="TenRoomsOpen"/>).
+    public static string? KnownRoomKey(string? location) => KeyIn(All, location);
+
+    /// A place that names a room which exists but is closed: nobody can book it, by any kind of event.
+    public static bool IsClosedRoom(string? location) => KnownRoomKey(location) is not null && RoomKey(location) is null;
+
+    private static string? KeyIn((string Key, string Name)[] rooms, string? location)
     {
         if (string.IsNullOrWhiteSpace(location)) return null;
         var l = string.Join(' ', location.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         if (!l.StartsWith("SJA Hall", StringComparison.OrdinalIgnoreCase)) return null;
         var name = l["SJA Hall".Length..].TrimStart(' ', '·', '-', ':', '•').Trim();
-        return Rooms.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).Key;
+        return rooms.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).Key;
     }
 
     /// Canonical location string for a hall room location typed in any of the forgiven forms; other text unchanged.
