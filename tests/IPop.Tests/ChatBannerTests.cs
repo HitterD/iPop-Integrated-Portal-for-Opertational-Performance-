@@ -32,100 +32,100 @@ public class ChatBannerTests
     }
 
     [Fact]
-    public void Busy_shows_no_chat_banner_until_back_online()
+    public async Task Busy_shows_no_chat_banner_until_back_online()
     {
         using var ctx = new BunitContext();
-        var auth = new AuthState(new HttpClient { BaseAddress = new Uri("http://localhost/") }, ctx.JSInterop.JSRuntime);
+        var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
+        var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var s = new NotificationState(auth, new HttpClient { BaseAddress = new Uri("http://localhost/") }, new ToastService(), ctx.JSInterop.JSRuntime);
+        var s = new NotificationState(auth, http, new ToastService(), ctx.JSInterop.JSRuntime);
+        await s.RefreshNotifierPresenceAsync();
 
         auth.MyStatus = "busy";
         s.ShowChatMessage(In(Msg("sst")), "/home");
-        Assert.Empty(s.ActiveBanners);
+        Assert.Empty(s.ChatPopups);
         Assert.DoesNotContain(ctx.JSInterop.Invocations, i => i.Identifier.StartsWith("ipopSound"));
 
         auth.MyStatus = "on";
         s.ShowChatMessage(In(Msg("halo")), "/home");
-        Assert.Single(s.ActiveBanners);
+        Assert.Single(s.ChatPopups);
     }
 
     [Fact]
-    public void Room_open_on_chat_page_is_skipped_but_shows_elsewhere()
-    {
-        var m = In(active: true);
-        Assert.False(NotificationState.ShouldBannerChat(m, $"/chat/{RoomId}"));
-        Assert.False(NotificationState.ShouldBannerChat(m, "/chat"));
-        // ActiveRoomId lingers after leaving /chat — the user can't see that room any more.
-        Assert.True(NotificationState.ShouldBannerChat(m, "/mail"));
-        Assert.True(NotificationState.ShouldBannerChat(In(active: false), "/chat"));
-    }
-
-    [Fact]
-    public void Muted_rooms_mentions_and_system_messages_are_skipped()
-    {
-        Assert.False(NotificationState.ShouldBannerChat(In(muted: true), "/home"));
-        // Mentions/emergencies arrive as server notifications already.
-        Assert.False(NotificationState.ShouldBannerChat(In(mention: true), "/home"));
-        Assert.False(NotificationState.ShouldBannerChat(In(Msg(type: "emergency")), "/home"));
-        Assert.False(NotificationState.ShouldBannerChat(In(Msg(type: "system")), "/home"));
-    }
-
-    [Fact]
-    public void Group_card_names_the_room_and_sender_dm_card_names_the_person()
-    {
-        var g = NotificationState.BuildChatItem(In(), 1);
-        Assert.Equal("Tim Ops", g.Title);
-        Assert.Equal("Budi: Halo tim", g.Body);
-        Assert.Equal($"/chat/{RoomId:D}", g.TargetUrl);
-
-        var d = NotificationState.BuildChatItem(In(room: Dm()), 1);
-        Assert.Equal("Budi", d.Title);
-        Assert.Equal("Halo tim", d.Body);
-    }
-
-    [Fact]
-    public void Attachment_only_message_gets_a_readable_preview()
-    {
-        var m = Msg("") with { Attachments = [new AttachmentDto(Guid.NewGuid(), "a.pdf", 10, "application/pdf", null)] };
-        Assert.Equal("Budi: Sent an attachment", NotificationState.BuildChatItem(In(m), 1).Body);
-    }
-
-    [Fact]
-    public void Messages_from_one_room_fold_into_one_card()
+    public async Task Muted_rooms_mentions_and_system_messages_raise_no_popup()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
+
+        s.ShowChatMessage(In(muted: true), "/home");
+        // Mentions/emergencies arrive as server notifications already.
+        s.ShowChatMessage(In(mention: true), "/home");
+        s.ShowChatMessage(In(Msg(type: "emergency")), "/home");
+        s.ShowChatMessage(In(Msg(type: "system")), "/home");
+
+        Assert.Empty(s.ChatPopups);
+    }
+
+    [Fact]
+    public async Task Dm_card_is_named_after_the_person_and_attachment_only_gets_a_preview()
+    {
+        using var ctx = new BunitContext();
+        var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
+        var m = Msg("") with { Attachments = [new AttachmentDto(Guid.NewGuid(), "a.pdf", 10, "application/pdf", null)] };
+
+        s.ShowChatMessage(In(m, Dm()), "/home");
+
+        var card = Assert.Single(s.ChatPopups);
+        Assert.Equal("Budi", card.RoomName);
+        Assert.Equal("Sent a.pdf", Assert.Single(card.VisibleMessages).Text);
+        Assert.Equal($"/chat/{RoomId:D}", card.TargetUrl);
+    }
+
+    [Fact]
+    public async Task Messages_from_one_room_fold_into_one_card()
+    {
+        using var ctx = new BunitContext();
+        var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
 
         s.ShowChatMessage(In(Msg("satu")), "/home");
         s.ShowChatMessage(In(Msg("dua")), "/home");
         s.ShowChatMessage(In(Msg("tiga")), "/home");
 
-        var card = Assert.Single(s.ActiveBanners);
-        Assert.Equal("Tim Ops · 3 new messages", card.Item.Title);
-        Assert.Equal("Budi: tiga", card.Item.Body);
-        Assert.Empty(s.RecentNotifications); // banner only, never the bell
+        var card = Assert.Single(s.ChatPopups);
+        Assert.Equal("Tim Ops", card.RoomName);
+        Assert.Equal(3, card.TotalUnreadCount);
+        Assert.Equal(3, card.VisibleMessages.Count);
+        Assert.Equal("tiga", card.VisibleMessages[^1].Text);
+        Assert.Empty(s.RecentNotifications); // popup only, never the bell
     }
 
     [Fact]
-    public void Other_rooms_get_their_own_card_and_opening_a_room_clears_it()
+    public async Task Other_rooms_get_their_own_card_and_opening_a_room_clears_it()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
         var other = Guid.NewGuid();
 
         s.ShowChatMessage(In(Msg()), "/home");
         s.ShowChatMessage(In(Msg(room: other), room: Group("Finance") with { Id = other }), "/home");
-        Assert.Equal(2, s.ActiveBanners.Count);
+        Assert.Equal(2, s.ChatPopups.Count);
+        Assert.Equal("Finance", s.ActiveChatPopup?.RoomName);
+        Assert.Single(s.OtherChatPopups);
 
         s.ClearChatBanner(RoomId);
-        Assert.Equal("Finance", Assert.Single(s.ActiveBanners).Item.Title);
+        Assert.Equal("Finance", Assert.Single(s.ChatPopups).RoomName);
     }
 
     [Fact]
-    public void Chat_banner_leaves_windows_toasts_to_web_push()
+    public async Task Chat_banner_leaves_windows_toasts_to_web_push()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
 
         s.ShowChatMessage(In(Msg("satu")), "/home");
         s.ShowChatMessage(In(Msg("dua")), "/home");
@@ -146,16 +146,19 @@ public class ChatBannerTests
     }
 
     [Fact]
-    public void Dismissed_card_starts_counting_again()
+    public async Task Dismissed_card_starts_counting_again()
     {
         using var ctx = new BunitContext();
         var s = State(ctx);
+        await s.RefreshNotifierPresenceAsync();
 
         s.ShowChatMessage(In(Msg()), "/home");
-        s.DismissBanner(s.ActiveBanners[0].Id);
+        s.DismissChatPopup(RoomId);
         s.ShowChatMessage(In(Msg("lagi")), "/home");
 
-        Assert.Equal("Tim Ops", Assert.Single(s.ActiveBanners).Item.Title);
+        var card = Assert.Single(s.ChatPopups);
+        Assert.Equal("Tim Ops", card.RoomName);
+        Assert.Equal(1, card.TotalUnreadCount);
     }
     [Fact]
     public async Task Chat_burst_plays_the_room_sound_once()
@@ -189,6 +192,7 @@ public class ChatBannerTests
         s.ShowChatMessage(In(active: true), $"/chat/{RoomId}");
 
         Assert.Empty(s.ActiveBanners);
+        Assert.Empty(s.ChatPopups);
         Assert.Empty(ctx.JSInterop.Invocations["ipopSound.playFor"]);
         Assert.Equal("tick", Assert.Single(ctx.JSInterop.Invocations["ipopSound.play"]).Arguments[0]);
     }

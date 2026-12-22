@@ -39,6 +39,7 @@
         </div>
     }
 </div>
+<ChatPopupStack />
 
 @code {
     protected override void OnInitialized()
@@ -68,9 +69,7 @@
     private async Task HandleClick(ShellNotificationBanner banner)
     {
         var targetUrl = NotificationState.GetRedirectUrl(banner.Item);
-        // Chat cards are client-only (no inbox row to mark read); opening the room clears them.
-        if (NotificationState.IsLocalOnly(banner.Item)) Notifs.DismissBanner(banner.Id);
-        else await Notifs.MarkReadAsync(banner.Id);
+        await Notifs.MarkReadAsync(banner.Id);
         Nav.NavigateTo(targetUrl);
     }
 

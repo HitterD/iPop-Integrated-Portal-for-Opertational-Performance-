@@ -90,10 +90,10 @@ public partial class Notifications
             if (ChatRoomOf(n.TargetUrl) is { } room && n.Category is "chat" or "mention")
             {
                 var page = await Auth.GetAsync<PagedResult<MessageDto>>($"/api/chat/rooms/{room}/messages?page=1&pageSize=6");
-                var me = Auth.Me?.Nik;
+                var me = Auth.Me?.UserId;
                 var msgs = (page?.Items ?? []).Where(m => !m.IsDeleted && m.Type != "system" && m.ThreadParentId == null)
                     .OrderBy(m => m.CreatedAt).TakeLast(5)
-                    .Select(m => new DetailMsg(m.SenderName, me is not null && m.SenderNik == me,
+                    .Select(m => new DetailMsg(m.SenderName, m.SenderId == me,
                         IPop.Application.Chat.Mentions.MentionPlainText.Project(m.Content ?? "", 400) is { Length: > 0 } t ? t
                             : m.Attachments.Count > 0 ? "📎 Attachment" : m.Type == "sticker" ? "🎨 Sticker" : "",
                         m.CreatedAt))
@@ -213,6 +213,6 @@ public partial class Notifications
     private record TicketPerson(string Name);
     private record TicketMessagesDto(IReadOnlyList<TicketMessage> Messages);
     private record TicketMessage(string Id, string? Sender, bool Mine, string Content, DateTime CreatedAt);
-    private record MessageDto(Guid Id, string SenderName, string SenderNik, string Type, string? Content, DateTime CreatedAt, bool IsDeleted,
+    private record MessageDto(Guid Id, string SenderName, Guid SenderId, string Type, string? Content, DateTime CreatedAt, bool IsDeleted,
         Guid? ThreadParentId, IReadOnlyList<object> Attachments);
 }
