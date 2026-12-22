@@ -35,13 +35,21 @@ public static class HallBooking
     public static string Location(string roomName) => Prefix + roomName;
 
     /// The hall room key for a meeting location, or null when it is not a hall room. Case and spacing are forgiven.
-    public static string? RoomKey(string? location)
+    public static string? RoomKey(string? location) => KeyIn(Rooms, location);
+
+    /// The same for every room iPop knows, also one that is closed now (<see cref="TenRoomsOpen"/>).
+    public static string? KnownRoomKey(string? location) => KeyIn(All, location);
+
+    /// A place that names a room which exists but is closed: nobody can book it, by any kind of event.
+    public static bool IsClosedRoom(string? location) => KnownRoomKey(location) is not null && RoomKey(location) is null;
+
+    private static string? KeyIn((string Key, string Name)[] rooms, string? location)
     {
         if (string.IsNullOrWhiteSpace(location)) return null;
         var l = string.Join(' ', location.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         if (!l.StartsWith("SJA Hall", StringComparison.OrdinalIgnoreCase)) return null;
         var name = l["SJA Hall".Length..].TrimStart(' ', '·', '-', ':', '•').Trim();
-        return Rooms.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).Key;
+        return rooms.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).Key;
     }
 
     /// Canonical location string for a hall room location typed in any of the forgiven forms; other text unchanged.

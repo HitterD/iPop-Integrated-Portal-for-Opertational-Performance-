@@ -24,9 +24,12 @@ public static class HallRoomRows
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException e)
         {
-            // Another API replica starting at the same moment added them first.
             db.ChangeTracker.Clear();
-            log?.LogInformation(e, "Hall rooms were added by another instance");
+            var now = await db.HallRooms.IgnoreQueryFilters().AsNoTracking().Select(r => r.Key).ToListAsync(ct);
+            // Another API replica starting at the same moment may have added them first; anything else is a real failure. The
+            // API still starts: the rooms without a row are just not listed.
+            if (missing.All(r => now.Contains(r.Key))) log?.LogInformation("Hall rooms were added by another instance");
+            else log?.LogWarning(e, "Hall rooms could not be added: {Rooms}", string.Join(", ", missing.Select(r => r.Key).Except(now)));
             return 0;
         }
         log?.LogInformation("Added {Count} hall rooms", missing.Count);

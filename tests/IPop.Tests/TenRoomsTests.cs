@@ -88,6 +88,60 @@ public sealed class TenRoomsTests : IDisposable
         Assert.Equal(("gayo", a.Id), new MeetingRoomMedia().Parse(new MeetingRoomMedia().Room("gayo", a.Id)));
     }
 
+    /// Closed: the name typed as a plain place would skip the double-booking check, so every kind of event refuses it.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("event")]
+    [InlineData("inperson")]
+    [InlineData("room")]
+    public async Task A_closed_room_cannot_be_typed_as_a_place(string? kind)
+    {
+        using var t = new TestDb(); var a = t.AddUser("A1");
+        var s = SafeBookingTime.Start;
+        foreach (var place in new[] { "SJA Hall · Gayo", "sja hall - gayo" })
+        {
+            Assert.Equal(CalendarEndpoints.SaveResult.RoomRequired, (await CalendarEndpoints.CreateEventAsync(t.Db, a.Id,
+                new CalendarEndpoints.SaveEventRequest("X", s, s.AddHours(1), Location: place, Kind: kind), default)).Item1);
+            Assert.Equal(MeetingEndpoints.CreateResult.RoomRequired, (await MeetingEndpoints.ApplyCreateAsync(t.Db, a.Id,
+                new MeetingEndpoints.CreateMeetingRequest("X", s, s.AddHours(1), null, place, null, null, null, null, null, Kind: kind), default)).Result);
+        }
+        Assert.Empty(t.Verify().Meetings); Assert.Empty(t.Verify().CalendarEvents);
+
+        // An ordinary event cannot be moved there either; other places are untouched.
+        var (r, ev, _) = await CalendarEndpoints.CreateEventAsync(t.Db, a.Id,
+            new CalendarEndpoints.SaveEventRequest("Desk", s, s.AddHours(1), Location: "Gayo coffee corner", Kind: "event"), default);
+        Assert.Equal(CalendarEndpoints.SaveResult.Ok, r);
+        Assert.Equal(CalendarEndpoints.SaveResult.RoomRequired, (await CalendarEndpoints.UpdateEventAsync(t.Db, ev!.Id, a.Id,
+            new CalendarEndpoints.SaveEventRequest("Desk", s, s.AddHours(1), Location: "SJA Hall · Gayo", Kind: "event"), default)).Item1);
+    }
+
+    [Fact]
+    public async Task A_booking_keeps_its_passcode_and_meeting_id_while_its_room_is_closed()
+    {
+        using var t = new TestDb(); var a = t.AddUser("A1");
+        var s = SafeBookingTime.Start;
+        HallBooking.TenRoomsOpen = true;
+        var (made, id, _) = await MeetingEndpoints.ApplyCreateAsync(t.Db, a.Id,
+            new MeetingEndpoints.CreateMeetingRequest("Ops", s, s.AddHours(1), null, "SJA Hall · Gayo", null, null, null, null, null), default);
+        Assert.Equal(MeetingEndpoints.CreateResult.Created, made);
+        var before = await t.Verify().Meetings.SingleAsync(m => m.Id == id);
+        Assert.NotNull(before.RoomPassword); Assert.NotNull(before.MeetingCode);
+        HallBooking.TenRoomsOpen = false;
+
+        foreach (var kind in new[] { null, "event", "room" })
+            Assert.Equal(MeetingEndpoints.UpdateResult.RoomRequired, (await MeetingEndpoints.ApplyUpdateAsync(t.Verify(), id!.Value, a.Id,
+                new MeetingEndpoints.UpdateMeetingRequest("Ops 2", s, s.AddHours(1), "SJA Hall · Gayo", null, null, null, null, kind), default)).Result);
+        var m = await t.Db.Meetings.SingleAsync(x => x.Id == id);
+        MeetingEndpoints.SyncRoomPassword(m);   // whatever else saves the row
+        Assert.Equal((before.RoomPassword, before.MeetingCode), (m.RoomPassword, m.MeetingCode));
+
+        // Moving it to an open room works and keeps the link.
+        Assert.Equal(MeetingEndpoints.UpdateResult.Applied, (await MeetingEndpoints.ApplyUpdateAsync(t.Db, id!.Value, a.Id,
+            new MeetingEndpoints.UpdateMeetingRequest("Ops", s, s.AddHours(1), "SJA Hall · Kalosi", null, null, null, null, "room"), default)).Result);
+        var moved = await t.Verify().Meetings.SingleAsync(x => x.Id == id);
+        Assert.Equal((before.RoomPassword, before.MeetingCode), (moved.RoomPassword, moved.MeetingCode));
+    }
+
     // ---------------------------------------------------------------- "server recording is full"
 
     [Fact]

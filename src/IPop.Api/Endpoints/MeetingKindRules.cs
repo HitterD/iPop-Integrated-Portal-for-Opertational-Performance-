@@ -46,6 +46,8 @@ public static class MeetingKindRules
         var hall = IPop.Application.Hall.HallBooking.RoomKey(location) is not null;
         var k = kind ?? MeetingKind.Infer(location, hasAttendees);
         if (k == MeetingKind.Voice && kind is not null) return (KindResult.Ok, k, MeetingKind.OnlineLocation, null);
+        // A room that is closed cannot be the place of any event: as plain text it would skip the double-booking check.
+        if (IPop.Application.Hall.HallBooking.IsClosedRoom(location)) return (KindResult.RoomRequired, null, location, link);
         if (k == MeetingKind.Room && !hall) return (KindResult.RoomRequired, null, location, link);
         if (k is MeetingKind.InPerson or MeetingKind.Event && hall) k = MeetingKind.Room;
         return (KindResult.Ok, k, location, link);
