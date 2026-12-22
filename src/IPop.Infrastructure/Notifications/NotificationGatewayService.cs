@@ -85,7 +85,8 @@ public sealed class NotificationGatewayService(
             IdempotencyKey = req.IdempotencyKey,
             Priority = req.Priority,
             EventType = req.EventType,
-            // Goes to push services and the Notifier: no meeting passcode (chat, mail, comments quoted by a module).
+            // A quoted chat, mail or comment never brings a meeting link along. A passcode written for invitees stays here
+            // and is hidden on the way out (PasscodeMask).
             Title = MeetingLinkMask.Hide(req.Title),
             Body = MeetingLinkMask.Hide(req.Body),
             WebhookUrl = req.WebhookUrl,
