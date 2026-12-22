@@ -2,7 +2,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Bunit;
-using Bunit.Rendering;
 using IPop.Application.Projects;
 using IPop.Web.Components.Phone.Projects;
 using IPop.Web.Components.Projects;
@@ -74,26 +73,14 @@ public class ProjectStatusSetUiTests
         return cut;
     }
 
-    private static void ChooseSet(IRenderedComponent<ProjectStatusesModal> cut, string name)
+    /// Opens the select and picks a set, waiting for each click handler to end, its last render included.
+    /// AppSelect renders again about 30 ms after the click, on another thread. bUnit 2.9 drops its cached DOM before it
+    /// has the new markup, so a Find in between caches the old DOM again, and it stays until the next render: every
+    /// later Find returns dead event handler ids and no retry gets past that. So never look things up during a render.
+    private static async System.Threading.Tasks.Task ChooseSet(IRenderedComponent<ProjectStatusesModal> cut, string name)
     {
-        cut.Find(".pa-set .app-select-trigger").Click();
-        // AppSelect opens in two renders: one on the click, and one when its click handler ends after a 30 ms wait that
-        // anchors the list. That second render gives the options new event handler ids, so an option looked up just
-        // before it can carry a stale id (CI on Dec 19 failed twice on this). bUnit refuses a stale id before any
-        // handler runs, so nothing is picked twice: look the option up again and pick it then.
-        var deadline = DateTime.UtcNow + BunitContext.DefaultWaitTimeout;
-        while (true)
-        {
-            try
-            {
-                cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDown();
-                return;
-            }
-            catch (UnknownEventHandlerIdException) when (DateTime.UtcNow < deadline)
-            {
-                Thread.Sleep(20);
-            }
-        }
+        await cut.Find(".pa-set .app-select-trigger").ClickAsync(new());
+        await cut.FindAll(".pa-set .app-select-opt").Single(o => o.TextContent.Contains(name)).MouseDownAsync(new());
     }
 
     // ---------- Statuses modal: Status set row ----------
@@ -113,7 +100,7 @@ public class ProjectStatusSetUiTests
     }
 
     [Fact]
-    public void Choosing_a_set_previews_how_many_tasks_change_and_applying_posts_it_and_shows_the_result()
+    public async System.Threading.Tasks.Task Choosing_a_set_previews_how_many_tasks_change_and_applying_posts_it_and_shows_the_result()
     {
         var api = new Api();
         var approval = new[]
@@ -126,7 +113,7 @@ public class ProjectStatusSetUiTests
         List<ProjectStatusOptionDto>? saved = null;
         var cut = RenderModal(ctx, saved: l => saved = l);
 
-        ChooseSet(cut, "Approval");
+        await ChooseSet(cut, "Approval");
         cut.WaitForAssertion(() => Assert.Contains("Apply “Approval”?", cut.Find(".pa-setpanel").TextContent));
         var panel = cut.Find(".pa-setpanel");
         Assert.Contains("Apply “Approval”?", panel.TextContent);
@@ -146,20 +133,20 @@ public class ProjectStatusSetUiTests
     }
 
     [Fact]
-    public void Cancel_keeps_the_statuses_and_a_refused_apply_shows_the_reason()
+    public async System.Threading.Tasks.Task Cancel_keeps_the_statuses_and_a_refused_apply_shows_the_reason()
     {
         var api = new Api { ApplyStatus = HttpStatusCode.Forbidden, ApplyReply = """{"code":"forbidden","message":"forbidden"}""" };
         using var ctx = NewContext(api);
         var cut = RenderModal(ctx);
 
-        ChooseSet(cut, "Simple");
+        await ChooseSet(cut, "Simple");
         cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Cancel").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pa-setpanel")));
         Assert.DoesNotContain(api.Calls, c => c.Url.EndsWith("/statuses/apply"));
         Assert.Equal(5, cut.FindAll(".pa-sel").Count);
 
-        ChooseSet(cut, "Simple");
+        await ChooseSet(cut, "Simple");
         cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         cut.Find(".pa-setpanel .pv2-btn.pri").Click();
         cut.WaitForAssertion(() => Assert.Contains("Only the project owner or a manager", cut.Find(".pa-setbar .pv2-err").TextContent));
@@ -203,19 +190,19 @@ public class ProjectStatusSetUiTests
     }
 
     [Fact]
-    public void Only_my_own_set_offers_delete_and_a_built_in_never_does()
+    public async System.Threading.Tasks.Task Only_my_own_set_offers_delete_and_a_built_in_never_does()
     {
         var api = new Api();
         using var ctx = NewContext(api);
         var cut = RenderModal(ctx);
 
-        ChooseSet(cut, "Simple");
+        await ChooseSet(cut, "Simple");
         cut.WaitForAssertion(() => Assert.Contains("Apply “Simple”?", cut.Find(".pa-setpanel").TextContent));
         Assert.DoesNotContain(cut.FindAll(".pa-setpanel .pv2-btn"), b => b.TextContent == "Delete set");
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Cancel").Click();
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".pa-setpanel")));
 
-        ChooseSet(cut, "ICT standard");
+        await ChooseSet(cut, "ICT standard");
         cut.WaitForAssertion(() => Assert.Contains("Apply “ICT standard”?", cut.Find(".pa-setpanel").TextContent));
         cut.FindAll(".pa-setpanel .pv2-btn").Single(b => b.TextContent == "Delete set").Click();
         cut.WaitForAssertion(() => Assert.Contains("Projects that already use it keep their statuses", cut.Find(".pa-setpanel").TextContent));
