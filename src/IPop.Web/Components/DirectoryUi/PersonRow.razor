@@ -1,0 +1,67 @@
+@using IPop.Application
+@* One person in the desktop table. *@
+@{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); var site = Dx.Site(Person); }
+<tr class="dx-row @(Open ? "sel" : "") @(Checked ? "ticked" : "")" tabindex="0" data-dx-row aria-label="@name" @onclick="OnOpen" @onkeydown="Key">
+    <td class="td-check" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+        <button type="button" class="v6-cb @(Checked ? "on" : "")" role="checkbox" aria-checked="@(Checked ? "true" : "false")" aria-label="Select @name" @onclick="OnCheck"><i data-lucide="check"></i></button>
+    </td>
+    <td class="td-person">
+        <div class="cell-person">
+            <div class="av-wrap">
+                <span data-fav-av="@Person.Key"><PersonAvatar UserId="@Person.UserId" Name="@name" Size="34" Color="@Person.Color" Decorative="true" /></span>
+                <span class="presence @Person.Status"></span>
+            </div>
+            <div class="cp-text">
+                <div class="n" title="@name">@Dx.Mark(name, Query, Fuzzy)</div>
+                <div class="dx-sub">
+                    @if (Reason is not null) { <span>@Reason</span> }
+                    else if (ShowEmail) { <span>@Dx.Mark(Person.Email, Query)</span> }
+                    else
+                    {
+                        @if (unit.Length > 0) { <span class="dx-dept" title="@unit">@Dx.Mark(unit, Query)</span> }
+                        @if (site.Length > 0) { <span class="dx-site">@Dx.Mark(site, Query)</span> }
+                    }
+                    @if (Person.HasExtension) { <span class="dx-ext">Ext. @Dx.Mark(Person.Extension, Query)</span> }
+                </div>
+            </div>
+        </div>
+    </td>
+    <td class="td-dept">@if (unit.Length > 0) { <span class="div-chip" title="@unit">@Dx.Mark(unit, Query)</span> } else { <span class="dim">No department</span> }</td>
+    <td class="td-status">@if (Dx.HasStatusLabel(Person)) { <span class="st-pill @Person.Status"><span class="d"></span>@Person.StatusLabel</span> }</td>
+    <td class="td-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+        <div class="row-acts dx-acts">
+            @if (Reason is not null)
+            {
+                <a class="ghost-btn dx-open" href="/admin/users?q=@Uri.EscapeDataString(Person.Name)">Open in Admin</a>
+            }
+            else
+            {
+                <PersonActions Person="Person" Star="true" Favorite="Favorite" OnFavorite="OnFavorite" OnChat="OnChat" OnCall="OnCall" OnMenu="OnMenu" />
+            }
+        </div>
+    </td>
+</tr>
+
+@code {
+    [Parameter, EditorRequired] public Employee Person { get; set; } = default!;
+    [Parameter] public string? Query { get; set; }
+    [Parameter] public bool Fuzzy { get; set; }
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public bool Checked { get; set; }
+    [Parameter] public bool Favorite { get; set; }
+    /// "Data to fix": why the account is not a person; the row then only offers Admin.
+    [Parameter] public string? Reason { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnCheck { get; set; }
+    [Parameter] public EventCallback OnFavorite { get; set; }
+    [Parameter] public EventCallback OnChat { get; set; }
+    [Parameter] public EventCallback OnCall { get; set; }
+    [Parameter] public EventCallback OnMenu { get; set; }
+
+    /// The search matched only the address: show it, or the row would look unrelated to what was typed.
+    private bool ShowEmail => Query is { Length: > 0 } && DirectoryMatch.Spans(Person.Name, Query, Fuzzy).Count == 0
+        && DirectoryMatch.Spans($"{Person.Placement} {Person.Site} {Person.Extension}", Query).Count == 0
+        && DirectoryMatch.Spans(Person.Email, Query).Count > 0;
+
+    private Task Key(KeyboardEventArgs e) => e.Key is "Enter" or " " ? OnOpen.InvokeAsync() : Task.CompletedTask;
+}

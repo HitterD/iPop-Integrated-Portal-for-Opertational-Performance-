@@ -2,10 +2,13 @@ using IPop.Api.Presence;
 using IPop.Api.Rbac;
 using IPop.Application;
 using IPop.Application.Hris;
+using IPop.Application.Search;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Search;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace IPop.Api.Endpoints;
 
@@ -33,7 +36,7 @@ public static class DirectoryEndpoints
         app.MapGet("/api/directory/me", async (IPopDbContext db, HttpContext http, ICalendarLeaveService leave, CancellationToken ct) =>
         {
             var nik = http.User.FindFirst("nik")?.Value;
-            var me = await db.Users.Include(u => u.Department).Include(u => u.Site)
+            var me = await db.Users.Include(u => u.Department).Include(u => u.Site).Include(u => u.Division)
                 .Include(u => u.UserRoles).ThenInclude(ur => ur.Role)
                 .AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct);
             var (meOnLeave, meBackOn) = me is null ? (false, null) : (await leave.GetEveryoneOnLeaveAsync(ct)).For(me.Id);
@@ -43,7 +46,8 @@ public static class DirectoryEndpoints
                     me.Department?.Code, me.Site?.Name, me.Site?.Code, null, me.Email, me.Extension,
                     me.Location, PresenceStatus.ComputeStatusWithLeave(me.PresenceLastSeenAt,
                         me.PresenceManualStatus, DateTime.UtcNow, me.PresenceIsIdle, meOnLeave),
-                    me.UserRoles.Select(ur => ur.Role.Name).ToArray(), me.PhotoPath, UserId: me.Id, BackOn: meBackOn));
+                    me.UserRoles.Select(ur => ur.Role.Name).ToArray(), me.PhotoPath, UserId: me.Id, BackOn: meBackOn,
+                    DivisionCode: me.Division?.Code));
         }).RequireAuthorization();
 
         // GET /api/me/permissions — permission codes the signed-in user holds, so the client can show
@@ -137,7 +141,7 @@ public static class DirectoryEndpoints
         app.MapGet("/api/directory/employees", async (HttpContext http, string? q, string? departmentCode,
             string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page,
             int? pageSize, bool? favorites, bool? grouped, bool? picker, bool? scopeFirst, bool? dataFix, IPopDbContext db,
-            ICalendarLeaveService leave, CancellationToken ct) =>
+            ICalendarLeaveService leave, IMemoryCache cache, CancellationToken ct) =>
         {
             // Item 230 step C: NIK and manager NIK for an Admin only; rows carry UserId / ManagerId for everyone.
             var admin = await DirectoryPeople.CanSeeNikAsync(http, db, ct);
@@ -145,18 +149,21 @@ public static class DirectoryEndpoints
                 return Results.Json(new { code = "forbidden", message = "Only an administrator can see this list." }, statusCode: 403);
             var result = await EmployeesCore(q, departmentCode, siteCode, divisionCode, presence, manager, sort, desc,
                 page, pageSize, http.User.FindFirst("nik")?.Value, db, ct, favorites, grouped, leave, admin,
-                picker == true, scopeFirst == true, dataFix == true);
+                picker == true, scopeFirst == true, dataFix == true,
+                picker == true ? null : await HiddenAccounts.IdsAsync(db, ct, cache));
             return Results.Ok(admin ? result : result with { Items = result.Items.Select(e => DirectoryPeople.ForViewer(e, false)).ToArray() });
         }).RequireAuthorization().RequirePermission("directory.read");
 
         // Structure tree: Site ▸ Department ▸ Division with live member counts, for the
         // Directory master-detail nav. A (Site, Department) pairing only appears if an active
         // Division links them — a Department can thus appear under more than one Site.
-        app.MapGet("/api/directory/structure", async (HttpContext http, IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
+        app.MapGet("/api/directory/structure", async (HttpContext http, IPopDbContext db, ICalendarLeaveService leave, IMemoryCache cache,
+            CancellationToken ct) =>
         {
-            var structure = await GetStructureCore(db, ct, leave);
+            var hidden = await HiddenAccounts.IdsAsync(db, ct, cache);
+            var structure = await GetStructureCore(db, ct, leave, hidden);
             return Results.Ok(await DirectoryPeople.CanSeeNikAsync(http, db, ct)
-                ? structure with { DataFix = (await DirectoryFind.NonPersonIdsAsync(db, ct)).Count }
+                ? structure with { DataFix = hidden.Count }
                 : structure);
         }).RequireAuthorization().RequirePermission("directory.read");
 
@@ -174,8 +181,8 @@ public static class DirectoryEndpoints
         // Division search: which divisions contain a name/NIK match, with per-division match
         // counts. Same ILIKE-escaping as /employees and /member-search. Npgsql-only ILike;
         // see SearchDivisionsCore for why this path is untestable on the SQLite TestDb seam.
-        app.MapGet("/api/directory/divisions", async (string? q, IPopDbContext db, CancellationToken ct) =>
-            Results.Ok(await SearchDivisionsCore(q, db, ct))
+        app.MapGet("/api/directory/divisions", async (string? q, IPopDbContext db, IMemoryCache cache, CancellationToken ct) =>
+            Results.Ok(await SearchDivisionsCore(q, db, ct, cache))
         ).RequireAuthorization().RequirePermission("directory.read");
 
         // Member picker: every people picker (Mail, Calendar, Calls, Projects, News) and the /admin pickers (full=true).
@@ -244,8 +251,9 @@ public static class DirectoryEndpoints
         string? divisionCode, string? presence, string? manager, string? sort, bool? desc, int? page, int? pageSize,
         string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
         ICalendarLeaveService? leave = null, bool admin = false, bool picker = false, bool scopeFirst = false,
-        bool dataFix = false)
+        bool dataFix = false, List<Guid>? hidden = null)
     {
+        q = PeopleSearch.NormalizeQuery(q);
         var p = Math.Max(1, page ?? 1);
         var size = Math.Clamp(pageSize ?? 120, 1, 5000);
         // The ordinary alphabetical list is the hot path. Previously it materialized every active
@@ -255,19 +263,23 @@ public static class DirectoryEndpoints
             && string.IsNullOrWhiteSpace(siteCode) && string.IsNullOrWhiteSpace(divisionCode)
             && string.IsNullOrWhiteSpace(presence) && string.IsNullOrWhiteSpace(manager)
             && favorites != true && grouped != true && !dataFix && !string.Equals(sort, "status", StringComparison.OrdinalIgnoreCase))
-            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct, leave, picker);
+            return await AlphabeticalEmployeePage(db, callerNik, p, size, desc == true, ct, leave, picker, hidden);
         var set = await FilteredSetCore(q, departmentCode, siteCode, divisionCode, presence, manager,
-            sort, desc, callerNik, db, ct, favorites, grouped, leave, admin, picker, scopeFirst, dataFix);
+            sort, desc, callerNik, db, ct, favorites, grouped, leave, admin, picker, scopeFirst, dataFix, hidden);
         return new DirectoryPage(set.Items.Length, p, size,
             set.Items.Skip((int)Math.Min((long)(p - 1) * size, int.MaxValue)).Take(size).ToArray(), set.InScope, set.Fuzzy);
     }
 
     private static async Task<DirectoryPage> AlphabeticalEmployeePage(IPopDbContext db, string? callerNik,
-        int page, int size, bool descending, CancellationToken ct, ICalendarLeaveService? leave = null, bool everyAccount = false)
+        int page, int size, bool descending, CancellationToken ct, ICalendarLeaveService? leave = null, bool everyAccount = false,
+        List<Guid>? hidden = null)
     {
         var active = db.Users.AsNoTracking().Where(u => u.IsActive);
-        if (!everyAccount && await DirectoryFind.NonPersonIdsAsync(db, ct) is { Count: > 0 } hidden)
-            active = active.Where(u => !hidden.Contains(u.Id));
+        if (!everyAccount)
+        {
+            hidden ??= await HiddenAccounts.IdsAsync(db, ct);
+            if (hidden.Count > 0) active = active.Where(u => !hidden.Contains(u.Id));
+        }
         var total = await active.CountAsync(ct);
         // A leading apostrophe is not a letter (PersonName.SortKey).
         var ordered = descending ? active.OrderByDescending(u => u.Name.TrimStart('\'')).ThenBy(u => u.Id)
@@ -318,20 +330,21 @@ public static class DirectoryEndpoints
         string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites = null, bool? grouped = null,
         ICalendarLeaveService? leave = null, bool admin = false, bool picker = false, bool dataFix = false)
         => (await FilteredSetCore(q, departmentCode, siteCode, divisionCode, presence, manager, sort, desc, callerNik,
-            db, ct, favorites, grouped, leave, admin, picker, scopeFirst: false, dataFix)).Items;
+            db, ct, favorites, grouped, leave, admin, picker, scopeFirst: false, dataFix, hidden: null)).Items;
 
     private static async Task<FilteredSet> FilteredSetCore(string? q, string? departmentCode,
         string? siteCode, string? divisionCode, string? presence, string? manager, string? sort, bool? desc,
         string? callerNik, IPopDbContext db, CancellationToken ct, bool? favorites, bool? grouped,
-        ICalendarLeaveService? leave, bool admin, bool picker, bool scopeFirst, bool dataFix)
+        ICalendarLeaveService? leave, bool admin, bool picker, bool scopeFirst, bool dataFix, List<Guid>? hidden)
     {
+        q = PeopleSearch.NormalizeQuery(q);
         var query = db.Users.Include(u => u.Department).Include(u => u.Site)
             .Include(u => u.Division).ThenInclude(d => d!.Site)
             .Include(u => u.Division).ThenInclude(d => d!.Department)
             .AsNoTracking().Where(u => u.IsActive);
         if (!picker)
         {
-            var hidden = await DirectoryFind.NonPersonIdsAsync(db, ct);
+            hidden ??= await HiddenAccounts.IdsAsync(db, ct);
             if (dataFix) query = query.Where(u => hidden.Contains(u.Id));
             else if (hidden.Count > 0) query = query.Where(u => !hidden.Contains(u.Id));
         }
@@ -406,8 +419,8 @@ public static class DirectoryEndpoints
         var ordered = (sort?.ToLowerInvariant()) switch
         {
             "status" => desc == true
-                ? rows.OrderByDescending(x => PresenceRank(x.Status)).ThenBy(x => x.User.Name).ThenBy(x => x.User.Id)
-                : rows.OrderBy(x => PresenceRank(x.Status)).ThenBy(x => x.User.Name).ThenBy(x => x.User.Id),
+                ? rows.OrderByDescending(x => PresenceRank(x.Status)).ThenBy(x => PersonName.SortKey(x.User.Name)).ThenBy(x => x.User.Id)
+                : rows.OrderBy(x => PresenceRank(x.Status)).ThenBy(x => PersonName.SortKey(x.User.Name)).ThenBy(x => x.User.Id),
             // Searching with the default order: best match first, people who are reachable now before the others.
             _ when scores is not null && desc != true => rows.OrderByDescending(x => scores[x.User.Id] + (x.Status == "off" ? 0 : 0.5))
                 .ThenBy(x => PersonName.SortKey(x.User.Name)).ThenBy(x => x.User.Id),
@@ -477,12 +490,13 @@ public static class DirectoryEndpoints
     // that hosts one of its subtree's active Divisions. Member counts come from active users per
     // active Division and roll up; users on an inactive Division are neither in the tree nor in
     // NoDivisionCount (they have a non-null DivisionId).
-    internal static async Task<DirectoryStructure> GetStructureCore(IPopDbContext db, CancellationToken ct, ICalendarLeaveService? leave = null)
+    internal static async Task<DirectoryStructure> GetStructureCore(IPopDbContext db, CancellationToken ct, ICalendarLeaveService? leave = null,
+        List<Guid>? hidden = null)
     {
         var sites = await db.Sites.AsNoTracking().Where(s => s.IsActive).ToListAsync(ct);
         var departments = await db.Departments.AsNoTracking().Where(d => d.IsActive).ToListAsync(ct);
         var divisions = await db.Divisions.AsNoTracking().Where(d => d.IsActive).ToListAsync(ct);
-        var hidden = await DirectoryFind.NonPersonIdsAsync(db, ct);
+        hidden ??= await HiddenAccounts.IdsAsync(db, ct);
         var people = db.Users.Where(u => u.IsActive && !hidden.Contains(u.Id));
         var counts = await people.Where(u => u.DivisionId != null)
             .GroupBy(u => u.DivisionId!.Value)
@@ -612,12 +626,15 @@ public static class DirectoryEndpoints
     // predicate itself is a one-line pass-through identical to the already-untested /employees
     // and /member-search call sites. ponytail: add a Postgres-backed integration test to cover the
     // ILIKE branch if search-filter regressions ever surface.
-    internal static async Task<DirectoryDivisionMatch[]> SearchDivisionsCore(string? q, IPopDbContext db, CancellationToken ct)
+    internal static async Task<DirectoryDivisionMatch[]> SearchDivisionsCore(string? q, IPopDbContext db, CancellationToken ct,
+        IMemoryCache? cache = null)
     {
-        if (string.IsNullOrWhiteSpace(q)) return [];
+        q = PeopleSearch.NormalizeQuery(q);
+        if (q.Length == 0) return [];
         var pat = LikePattern(q);
+        var hidden = await HiddenAccounts.IdsAsync(db, ct, cache);
         var matches = await db.Users.AsNoTracking()
-            .Where(u => u.IsActive && u.Division != null && u.Division.IsActive
+            .Where(u => u.IsActive && !hidden.Contains(u.Id) && u.Division != null && u.Division.IsActive
                 && u.Division.Department != null && u.Division.Department.IsActive
                 && u.Division.Site != null && u.Division.Site.IsActive)
             .Where(u => EF.Functions.ILike(u.Name, pat, @"\") || EF.Functions.ILike(u.Email, pat, @"\"))

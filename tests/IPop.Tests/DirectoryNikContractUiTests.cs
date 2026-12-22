@@ -134,8 +134,14 @@ public class DirectoryNikContractUiTests : IDisposable
         Assert.DoesNotContain(".Nik", razor);
         Assert.Contains("OpenChatWith(p.Key)", razor);
         Assert.Contains("StartCallWith(p.Key)", razor);
-        Assert.Contains("OpenMailWith(p.Key)", razor);
-        Assert.Contains("MeetingUrl(p)", razor);
+        Assert.Contains("OpenMailWith(person.Key)", razor);
+        Assert.Contains("MeetingUrl(person)", razor);
+        // The row menu and the offline-call question act by the same key.
+        var desktop = File.ReadAllText(Web("Pages", "Directory.Desktop.cs"));
+        Assert.DoesNotContain(".Nik", desktop);
+        Assert.Contains("OpenMailWith(person.Key)", desktop);
+        Assert.Contains("MeetingUrl(person)", desktop);
+        Assert.Contains("userIds: ids", desktop);
 
         var selection = File.ReadAllText(Web("Pages", "Directory.Selection.cs"));
         Assert.DoesNotContain("SelectedNiks", selection);

@@ -26,10 +26,8 @@ public partial class Directory
 
     private void ToggleSelectAllPeople()
     {
-        if (DisplayedPeople.Count > 0 && selectedPeople.Count == DisplayedPeople.Count)
-            selectedPeople.Clear();
-        else
-            selectedPeople = DisplayedPeople.DistinctBy(p => p.Key).ToDictionary(p => p.Key, StringComparer.OrdinalIgnoreCase);
+        if (AllShownSelected) selectedPeople.Clear();
+        else foreach (var person in people) selectedPeople[person.Key] = person;
     }
 
     private async Task ToggleFavOnly()
@@ -49,11 +47,15 @@ public partial class Directory
 
     private void BulkEmail() => Nav.NavigateTo($"/mail?to={PLinks.Tokens(SelectedKeys)}&compose=1");
 
+    /// Adds only: someone who is already a favorite stays one.
     private async Task BulkFavorite()
     {
-        foreach (var person in selectedPeople.Values.ToArray()) await Favorites.ToggleAsync(person.Key);
-        Toasts.Show($"Updated favorites for {selectedPeople.Count} people.", ToastKind.Success);
-        selectedPeople.Clear();
+        await Favorites.EnsureLoadedAsync();
+        var added = 0;
+        foreach (var id in selectedPeople.Values.Select(p => p.UserId).OfType<Guid>().ToArray())
+            if (!Favorites.IsFavorite(id) && id != Auth.Me?.UserId && await Favorites.ToggleAsync(id)) added++;
+        Toasts.Show(added == 1 ? "1 person added to favorites." : $"{added} people added to favorites.", ToastKind.Success);
+        EndSelecting();
     }
 
     // Selection is always drawn from loaded rows, so the CSV is built client-side
@@ -101,14 +103,15 @@ public partial class Directory
 
     private async Task ToggleFavorite(Employee person)
     {
-        var nowFav = await Favorites.ToggleAsync(person.Key);
+        if (person.UserId is not { } id) return;
+        var nowFav = await Favorites.ToggleAsync(id);
         StateHasChanged();
         // #3 star pops; #36 a new favorite's avatar arcs into the Favorites panel (only when it is on screen).
         try { await JS.InvokeVoidAsync("ipopDirMotion.favorite", person.Key, nowFav); } catch (JSException) { }
     }
 
     /// The profile page reads user ids (PeopleLinks.UserId) and still falls back to a NIK.
-    private string ProfileUrl(Employee person) => person.UserId is { } id ? PLinks.Profile(id) : PLinks.Profile(person.Nik);
+    private string ProfileUrl(Employee person) => person.UserId is { } id ? PLinks.Profile(id) : "/directory";
 
     /// Calendar → New meeting with this person, by user id (Calendar resolves either key).
     private string MeetingUrl(Employee person) => person.UserId is { } id
@@ -116,10 +119,10 @@ public partial class Directory
         : CalLinks.NewMeeting(niks: [person.Nik], from: $"Meeting with {person.Name}");
 
     /// The calendar person page and /api/calendar/* accept user ids (#99).
-    private string CalendarUrl(Employee person) => person.UserId is { } id ? PLinks.Calendar(id) : PLinks.Calendar(person.Nik);
+    private string CalendarUrl(Employee person) => person.UserId is { } id ? PLinks.Calendar(id) : "/calendar";
 
     internal static Employee Map(DirectoryEmployeeDto d) => new(d.Name, d.Position ?? "—", d.Nik, d.Extension ?? "—", d.Location ?? "—",
         d.Department ?? "—", d.DepartmentCode, d.Site ?? "—", d.SiteCode, d.Manager ?? "—", d.Email, d.Status,
         AvatarPalette.For(d.UserId is { } id ? AvatarPhotos.Key(id) : d.Nik), d.PhotoPath, d.ManagerNik, d.Section, d.LastSeenAt,
-        d.UnitKey, d.UnitName, d.UserId, d.ManagerId);
+        d.UnitKey, d.UnitName, d.UserId, d.ManagerId, d.DivisionCode);
 }

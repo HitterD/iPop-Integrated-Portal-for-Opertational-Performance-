@@ -21,7 +21,8 @@ public record Employee(
     string? UnitKey = null,
     string? UnitName = null,
     Guid? UserId = null,
-    Guid? ManagerId = null)
+    Guid? ManagerId = null,
+    string? DivisionCode = null)
 {
     /// The person key for favorites, selection and avatars (item 230): the user id ("D" format) when known,
     /// else the NIK for callers that still build an Employee without one (Chat's contact card).

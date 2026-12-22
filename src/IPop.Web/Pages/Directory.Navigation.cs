@@ -23,15 +23,17 @@ public partial class Directory
         people = []; favoritePeople = []; selected = null; selectedPeople.Clear(); phoneExpected = 0;
         navigation.Expanded.Clear(); navigation.SelectedKey = null; navigation.ShowEmpty = false; navigation.Search = "";
         selection = null; favOnly = false; searchQ = null; presenceFilter = ""; selectedSort = "name-asc";
+        shownQ = null; shownInScope = null; shownFuzzy = false; dataFix = false; selectMode = false; pop = null;
         await CloseTree();
         await RestoreNavigation(); await LoadFavoritesAsync(); await Reload(1, replace: true);
     });
     private string NavigationKey => $"ipop.directory.navigation.v1.{Uri.EscapeDataString(Auth.Me?.Nik ?? "anonymous")}";
     private sealed record NavigationSaved(string? SelectedKey, string[] Expanded, bool ShowEmpty);
     private string QueryParameters => SelectionParam
-        + (searchQ is null ? "" : $"&q={Uri.EscapeDataString(searchQ)}")
+        + (searchQ is null ? "" : $"&q={Uri.EscapeDataString(searchQ)}&scopeFirst=true")
+        + (dataFix ? "&dataFix=true" : "")
         + (string.IsNullOrEmpty(presenceFilter) ? "" : $"&presence={presenceFilter}")
-        + $"&sort={selectedSort.Split('-')[0]}&desc={(selectedSort == "name-desc" ? "true" : "false")}&favorites={(favOnly ? "true" : "false")}&grouped={(selection is not null ? "true" : "false")}";
+        + $"&sort={selectedSort.Split('-')[0]}&desc={(selectedSort == "name-desc" ? "true" : "false")}&favorites={(favOnly ? "true" : "false")}&grouped={(selection is not null && searchQ is null ? "true" : "false")}";
     private void SyncSelection() => selection = navigation.Selected is { } node ? new(node.Kind, node.Code, node.Name, node.SiteCode) : null;
     private async Task RestoreNavigation()
     {
@@ -69,7 +71,7 @@ public partial class Directory
     private async Task SelectOccurrence(DirectoryNavNode node)
     {
         phoneBulkGeneration++;
-        navigation.SelectedKey = node.Key; SyncSelection(); selectedPeople.Clear();
+        navigation.SelectedKey = node.Key; SyncSelection(); selectedPeople.Clear(); dataFix = false; pop = null;
         await CloseTree(); await SaveNavigation(); await Reload(1, replace: true);
     }
     private Task ToggleTree() { treeOpen = !treeOpen; return Task.CompletedTask; }

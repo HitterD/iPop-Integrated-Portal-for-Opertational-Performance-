@@ -1,0 +1,24 @@
+@* Chat, Call and "…" (plus the star on a table row), shared by the desktop row and card. *@
+@if (Star)
+{
+    <button type="button" class="ra fav dx-star @(Favorite ? "on" : "")" data-fav-nik="@Person.Key" aria-pressed="@(Favorite ? "true" : "false")"
+            title="Favorite" aria-label="@(Favorite ? "Remove from" : "Add to") favorites: @Dx.Name(Person)" @onclick="OnFavorite"><i data-lucide="star"></i></button>
+}
+<button type="button" class="@ButtonClass" title="Chat" aria-label="Chat with @Dx.Name(Person)" @onclick="OnChat"><i data-lucide="message-circle"></i>@ChatText</button>
+<button type="button" class="@IconClass" title="Call" aria-label="Call @Dx.Name(Person)" data-dx-anchor="call-@Person.Key" @onclick="OnCall"><i data-lucide="phone"></i></button>
+<button type="button" class="@IconClass dx-more" title="More" aria-haspopup="menu" aria-label="More for @Dx.Name(Person)" data-dx-anchor="menu-@Person.Key" @onclick="OnMenu"><i data-lucide="more-horizontal"></i></button>
+
+@code {
+    [Parameter, EditorRequired] public Employee Person { get; set; } = default!;
+    [Parameter] public bool Star { get; set; }
+    [Parameter] public bool Favorite { get; set; }
+    [Parameter] public bool Card { get; set; }
+    [Parameter] public EventCallback OnFavorite { get; set; }
+    [Parameter] public EventCallback OnChat { get; set; }
+    [Parameter] public EventCallback OnCall { get; set; }
+    [Parameter] public EventCallback OnMenu { get; set; }
+
+    private string ButtonClass => Card ? "dc-msg" : "ra";
+    private string IconClass => Card ? "dc-ic" : "ra";
+    private string? ChatText => Card ? "Chat" : null;
+}

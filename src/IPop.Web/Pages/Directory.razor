@@ -14,12 +14,14 @@
 @inject PhoneState Phone
 @inject IPop.Web.Services.PageCache Cache
 @using IPop.Web.Components.Phone.Directory
+@using IPop.Web.Components.DirectoryUi
+@using IPop.Application
 
 @if (Phone.IsPhone)
 {
     @if (selected is not null)
     {
-        <PersonPhone Person="selected" Favorite="Favorites.IsFavorite(selected.Key)" OnFavorite="() => ToggleFavorite(selected)"
+        <PersonPhone Person="selected" Favorite="IsFav(selected)" OnFavorite="() => ToggleFavorite(selected)"
             CalendarUrl="@CalendarUrl(selected)" MeetingUrl="@MeetingUrl(selected)"
             OnBack="() => selected = null" OnChat="() => OpenChatWith(selected.Key)" OnCall="() => StartCallWith(selected.Key)" OnVideoCall="@(CallSvc.VideoFeature ? EventCallback.Factory.Create(this, () => StartVideoCallWith(selected.Key)) : default)" OnMail="() => OpenMailWith(selected.Key)">
             <Organization><a href="@ProfileUrl(selected)">View organization &amp; direct reports<i data-lucide="chevron-right"></i></a></Organization>
@@ -118,45 +120,31 @@
 }
 else
 {
-<div class="toolbar dir-toolbar">
-    <div class="apple-segmented">
-        <button type="button" class="seg-btn @(presenceFilter == "" ? "active" : "")" @onclick='() => SetPresenceFilter("")'>
-            <span>All</span>
-            <span class="seg-count">@PresenceCounts.All.ToString("N0")</span>
-        </button>
-        <button type="button" class="seg-btn @(presenceFilter == "on" ? "active" : "")" @onclick='() => SetPresenceFilter("on")'>
-            <span class="seg-dot on"></span>
-            <span>Online</span>
-            <span class="seg-count">@PresenceCounts.Online.ToString("N0")</span>
-        </button>
-        <button type="button" class="seg-btn @(presenceFilter == "busy" ? "active" : "")" @onclick='() => SetPresenceFilter("busy")'>
-            <span class="seg-dot busy"></span>
-            <span>Busy</span>
-            <span class="seg-count">@PresenceCounts.Busy.ToString("N0")</span>
-        </button>
-        <button type="button" class="seg-btn @(presenceFilter == "away" ? "active" : "")" @onclick='() => SetPresenceFilter("away")'>
-            <span class="seg-dot away"></span>
-            <span>Away</span>
-            <span class="seg-count">@PresenceCounts.Away.ToString("N0")</span>
-        </button>
-        <button type="button" class="seg-btn @(presenceFilter == "off" ? "active" : "")" @onclick='() => SetPresenceFilter("off")'>
-            <span class="seg-dot off"></span>
-            <span>Offline</span>
-            <span class="seg-count">@PresenceCounts.Offline.ToString("N0")</span>
-        </button>
+<div class="toolbar dir-toolbar dx-bar @(Auth.IsAdmin ? "adm" : "")">
+    <div class="apple-segmented dx-seg" role="group" aria-label="Status">
+        <span class="dx-thumb" aria-hidden="true"></span>
+        @foreach (var (status, label, count) in StatusTabs)
+        {
+            <button type="button" class="seg-btn @(presenceFilter == status ? "active" : "")" aria-pressed="@(presenceFilter == status ? "true" : "false")" @onclick="() => SetPresenceFilter(status)">
+                @if (status.Length > 0) { <span class="seg-dot @status"></span> }
+                <span>@label</span>
+                <span class="seg-count">@count.ToString("N0")</span>
+            </button>
+        }
     </div>
     <div class="push flex center gap-8">
-        <div class="v6-search">
+        <div class="v6-search dx-search @(searching ? "busy" : "")">
             <i data-lucide="search"></i>
-            <input type="search" placeholder="Search name or ext." aria-label="Search people" value="@Layout.SearchQuery" @oninput="e => Layout.SetSearch(e.Value?.ToString())" />
+            <input type="search" placeholder="Name, ext., department, email" aria-label="Search people by name, extension, department, site or email" autocomplete="off" spellcheck="false" value="@Layout.SearchQuery" @oninput="e => Layout.SetSearch(e.Value?.ToString())" />
+            <span class="dx-prog" aria-hidden="true"></span>
         </div>
         <div class="apple-segmented view-seg">
             <button type="button" class="seg-btn @(!isGridView ? "active" : "")" title="List view" aria-label="List view" @onclick="() => isGridView = false"><i data-lucide="list"></i></button>
             <button type="button" class="seg-btn @(isGridView ? "active" : "")" title="Grid view" aria-label="Grid view" @onclick="() => isGridView = true"><i data-lucide="layout-grid"></i></button>
         </div>
         <div class="dir-sort">
-            <button type="button" class="ghost-btn" @onclick="() => sortOpen = !sortOpen" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true" aria-haspopup="menu" aria-expanded="@(sortOpen ? "true" : "false")">
-                <i data-lucide="arrow-up-down"></i>@SortLabel(selectedSort)<i data-lucide="chevron-down" class="chev"></i>
+            <button type="button" class="ghost-btn" @onclick="() => sortOpen = !sortOpen" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true" aria-haspopup="menu" aria-expanded="@(sortOpen ? "true" : "false")" title="Sort">
+                <i data-lucide="arrow-up-down"></i><span class="tx">@SortLabel(selectedSort)</span><i data-lucide="chevron-down" class="chev"></i>
             </button>
             @if (sortOpen)
             {
@@ -173,22 +161,28 @@ else
                 </div>
             }
         </div>
-        <button type="button" class="ghost-btn @(favOnly ? "on" : "")" title="Show favorites only" aria-pressed="@(favOnly ? "true" : "false")" @onclick="ToggleFavOnly">
-            <i data-lucide="star"></i>Favorites <span class="cnt">@FavoritePeople.Count</span>
+        <button type="button" class="ghost-btn dx-favonly @(favOnly ? "on" : "")" title="Show favorites only" aria-pressed="@(favOnly ? "true" : "false")" @onclick="ToggleFavOnly">
+            <i data-lucide="star"></i><span class="tx">Favorites</span> <span class="cnt">@FavoritePeople.Count</span>
         </button>
         @if (Auth.IsAdmin)
         {
-            <button type="button" class="ghost-btn" title="Export search/filter results to CSV" disabled="@exporting" @onclick="ExportCsv"><i data-lucide="download"></i>@(exporting ? "Exporting…" : "Export")</button>
+            @if (dirStructure?.DataFix is > 0 || dataFix)
+            {
+                <button type="button" class="ghost-btn dx-fix @(dataFix ? "on" : "")" aria-pressed="@(dataFix ? "true" : "false")" title="Accounts that are not a person" @onclick="ToggleDataFix">
+                    <i data-lucide="wrench"></i>Data to fix <span class="cnt">@(dirStructure?.DataFix ?? 0)</span>
+                </button>
+            }
+            <button type="button" class="ghost-btn dx-export" title="Export search/filter results to CSV" aria-label="Export" disabled="@exporting" @onclick="ExportCsv"><i data-lucide="download"></i><span class="tx">@(exporting ? "Exporting…" : "Export")</span></button>
         }
     </div>
 </div>
 
-<div class="body dir-body @(treeOpen ? "m-tree-open" : "")">
-    @* Phone only: the Structure/Favorites column collapses behind this toggle. *@
+<div class="body dir-body dx-body @(treeOpen ? "m-tree-open" : "")">
+    @* Phone only: the Structure column collapses behind this toggle. *@
     <button type="button" class="m-dir-filter @(selection is not null ? "on" : "")" aria-label="Departments" aria-expanded="@(treeOpen ? "true" : "false")" @onclick="ToggleTree">
         <i data-lucide="network"></i>
         <span class="lbl">Departments</span>
-        <span class="v6-count-pill">@DisplayedPeople.Count</span>
+        <span class="v6-count-pill">@total</span>
         <i data-lucide="@(treeOpen ? "chevron-up" : "chevron-down")" class="chev"></i>
     </button>
     @if (notice is not null)
@@ -203,7 +197,7 @@ else
         </div>
     }
 
-    <div class="cols dir-cols">
+    <div class="cols dir-cols dx-cols @(selected is not null ? "has-panel" : "") @(Selecting ? "selecting" : "")">
         @if (treeOpen) { <div class="dir-tree-backdrop" @onclick="CloseTree"></div> }
         <div class="col gap-14 dir-side" id="directory-departments" tabindex="-1" @onkeydown="OnTreeKey">
         <div class="dir-sheet-head"><strong>Departments</strong><button type="button" aria-label="Close departments" @onclick="CloseTree"><i data-lucide="x"></i></button></div>
@@ -247,231 +241,135 @@ else
             <label class="dir-show-empty"><input type="checkbox" checked="@navigation.ShowEmpty" @onchange="SetShowEmpty" /> Show empty</label>
         </div>
 
-        @if (FavoritePeople.Count > 0)
-        {
-            <div class="card dir-favs">
-                <div class="card-head">
-                    <div class="card-title">Favorites</div>
-                    <span class="card-meta" style="margin-left:auto">@FavoritePeople.Count</span>
-                </div>
-                <div class="fav-list">
-                    @foreach (var p in FavoritePeople)
-                    {
-                        <div class="fav-row" tabindex="0" @onkeydown="e => OnCardKey(e, p)" @onclick="() => selected = p">
-                            <div class="av-wrap">
-                                <div class="av" style="@IPop.Web.Models.AvatarPhotos.Style(p.UserId)">@p.Initials</div>
-                                <span class="presence @p.Status"></span>
-                            </div>
-                            <span class="n">@p.Name</span>
-                            <button type="button" class="act" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true"><i data-lucide="message-circle"></i></button>
-                        </div>
-                    }
-                </div>
-            </div>
-        }
         </div>
 
-        <!-- People Section -->
-        <div class="col gap-14" style="min-width:0">
-            <nav class="dir-breadcrumb" aria-label="Organization path"><button type="button" @onclick="ClearDivisionFilter">All people</button>@foreach (var node in navigation.Path(navigation.Selected)) { <i data-lucide="chevron-right"></i><button type="button" @onclick="() => SelectOccurrence(node)" aria-current="@(node.Key == navigation.SelectedKey ? "page" : null)">@node.Name</button> }</nav>
-            <div class="card dir-people">
-                @if (selectedPeople.Count > 0)
+        <div class="card dir-people dx-people">
+            <div class="dir-scroll dx-scroll" @ref="scroller">
+                @if (ShowQuick)
                 {
-                    <div class="dir-bulk-bar">
-                        <button type="button" class="v6-cb on" role="checkbox" aria-checked="true" aria-label="Clear selection" @onclick="() => selectedPeople.Clear()">
-                            <i data-lucide="minus"></i>
-                        </button>
-                        <span class="dbb-count">@selectedPeople.Count selected</span>
-                        <div style="flex:1"></div>
-                        <button type="button" class="dbb-btn" @onclick="BulkMessage"><i data-lucide="message-circle"></i>Message</button>
-                        <button type="button" class="dbb-btn" @onclick="BulkCreateGroup"><i data-lucide="users"></i>Create group</button>
-                        <button type="button" class="dbb-btn" @onclick="BulkEmail"><i data-lucide="mail"></i>Email</button>
-                        <button type="button" class="dbb-btn fav" @onclick="BulkFavorite"><i data-lucide="star"></i>Favorite</button>
-                        @if (Auth.IsAdmin) { <button type="button" class="dbb-btn plain" @onclick="BulkExport"><i data-lucide="download"></i>Export</button> }
-                        <button type="button" class="dbb-clear" @onclick="() => selectedPeople.Clear()">Clear</button>
+                    <QuickPeople Favorites="FavoritePeople" OnOpen="OpenPerson" OnChat="p => OpenChatWith(p.Key)" />
+                }
+                <div class="card-head dx-head">
+                    <span class="card-title">@ListTitle</span>
+                    @if (!loading) { <span class="v6-count-pill">@total.ToString("N0")</span> }
+                    @if (selection is not null)
+                    {
+                        <span class="dx-ctx" title="@SelectionPath">@SelectionPath<button type="button" aria-label="Clear department" @onclick="ClearDivisionFilter"><i data-lucide="x"></i></button></span>
+                    }
+                    @if (shownFuzzy && shownQ is not null) { <span class="dx-ctx plain">Closest to “@shownQ”</span> }
+                    <button type="button" class="ghost-btn dx-selbtn" @onclick="() => selectMode = true"><i data-lucide="list-checks"></i>Select</button>
+                </div>
+                @if (!loading && !structureLoading && people.Count == 0)
+                {
+                    <div class="dx-empty" role="status">
+                        <i data-lucide="users"></i>
+                        <b>@EmptyTitle</b>
+                        <p>@EmptyText</p>
+                        <div>
+                            @if (shownQ is not null) { <button type="button" class="ghost-btn" @onclick="ClearSearch">Clear search</button> }
+                            @if (HasFilters) { <button type="button" class="ghost-btn" @onclick="ClearFilters">Clear filters</button> }
+                        </div>
+                    </div>
+                }
+                else if (isGridView && !dataFix)
+                {
+                    <div class="emp-grid">
+                        @if (loading || structureLoading)
+                        {
+                            @for (var i = 0; i < 8; i++) { <div class="skel dx-sk-card" style="--i:@i"></div> }
+                        }
+                        else
+                        {
+                            @foreach (var entry in Rows())
+                            {
+                                if (entry.Heading is not null)
+                                {
+                                    <div class="dir-unit-heading" @key="entry.Key">@entry.Heading <span>@entry.Count.ToString("N0")</span>@if (entry.Count == 0) { <em>No match in this department</em> }</div>
+                                }
+                                else if (entry.Person is { } p)
+                                {
+                                    <PersonCard @key="p.Key" Person="p" Query="@shownQ" Fuzzy="shownFuzzy" Checked="selectedPeople.ContainsKey(p.Key)" Favorite="IsFav(p)"
+                                        OnOpen="() => OpenPerson(p)" OnCheck="() => TogglePersonSelection(p)" OnFavorite="() => ToggleFavorite(p)"
+                                        OnChat="() => OpenChatWith(p.Key)" OnCall='() => CallPerson(p, $"call-{p.Key}")' OnMenu="() => OpenMenu(p)" />
+                                }
+                            }
+                        }
                     </div>
                 }
                 else
                 {
-                    <div class="card-head">
-                        <span class="card-title">@(favOnly ? "Favorites" : selection?.Name ?? "All people")</span>
-                        <span class="v6-count-pill">@DisplayedPeople.Count shown</span>
-                        <span class="card-meta" style="margin-left:auto">Click a person to open their profile</span>
-                    </div>
-                }
-                <div class="dir-scroll">
-                @if (isGridView)
-                {
-                    @if (loading || structureLoading)
-                    {
-                        <div style="padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">
-                            @for (var i = 0; i < 8; i++)
-                            {
-                                <div class="skel" style="height:140px;border-radius:14px"></div>
-                            }
-                        </div>
-                    }
-                    else if (DisplayedPeople.Count == 0)
-                    {
-                        <div style="text-align:center;padding:32px;color:var(--ink-3)">@(loadError ?? "No one found.")</div>
-                    }
-                    else
-                    {
-                        <div class="emp-grid">
-                            @foreach (var p in DisplayedPeople)
-                            {
-                                @if (selection is not null && searchQ is null && IsGroupStart(p)) { <div class="dir-unit-heading">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></div> }
-                                var isFav = Favorites.IsFavorite(p.Key);
-                                var isChecked = selectedPeople.ContainsKey(p.Key);
-                                <div class="dir-card @(isFav ? "fav" : "") @(isChecked ? "checked" : "")" tabindex="0" @onkeydown="e => OnCardKey(e, p)" @onclick="() => selected = p">
-                                    <div class="dc-top" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                        <button type="button" class="v6-cb @(isChecked ? "on" : "")"
-                                                role="checkbox" aria-checked="@(isChecked ? "true" : "false")"
-                                                aria-label="Select @p.Name" @onclick="() => TogglePersonSelection(p)">
-                                            @if (isChecked) { <i data-lucide="check"></i> }
-                                        </button>
-                                        <button type="button" class="dc-star @(isFav ? "on" : "")" data-fav-nik="@p.Key" title="@(isFav ? "Remove favorite" : "Add favorite")" @onclick="() => ToggleFavorite(p)">
-                                            <i data-lucide="star"></i>
-                                        </button>
-                                    </div>
-                                    <div class="dc-av" data-fav-av="@p.Key" style="@IPop.Web.Models.AvatarPhotos.Style(p.UserId)">@p.Initials<span class="presence @p.Status"></span></div>
-                                    <span class="dc-name" title="@p.Name">@Highlight(p.Name)</span>
-                                    <span class="dc-pos" title="@p.Placement">@p.Placement</span>
-                                    <span class="dc-meta">@(p.HasExtension ? $"Ext. {p.Extension}" : p.Site)</span>
-                                    <div class="dc-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                        <button type="button" class="dc-msg" @onclick="() => OpenChatWith(p.Key)"><i data-lucide="message-circle"></i>Message</button>
-                                        <button type="button" class="dc-ic" title="Call" aria-label="Call @p.Name" @onclick="() => StartCallWith(p.Key)"><i data-lucide="phone"></i></button>
-                                        <button type="button" class="dc-ic" title="Email" aria-label="Email @p.Name" @onclick="() => OpenMailWith(p.Key)"><i data-lucide="mail"></i></button>
-                                        <a class="dc-ic" href="@CalendarUrl(p)" title="Calendar" aria-label="View @p.Name's calendar"><i data-lucide="calendar-search"></i></a>
-                                        <a class="dc-ic" href="@MeetingUrl(p)" title="Invite to meeting" aria-label="Invite @p.Name to a meeting"><i data-lucide="calendar-plus"></i></a>
-                                    </div>
-                                </div>
-                            }
-                        </div>
-                    }
-                }
-                else
-                {
-                    var allSelected = DisplayedPeople.Count > 0 && selectedPeople.Count == DisplayedPeople.Count;
-                    <table class="tbl">
+                    <table class="tbl dx-tbl">
                         <thead>
                             <tr>
-                                <th style="width:32px">
-                                    <button type="button" class="v6-cb @(allSelected ? "on" : "")"
-                                            role="checkbox" aria-checked="@(allSelected ? "true" : "false")"
-                                            aria-label="Select all" @onclick="ToggleSelectAllPeople">
-                                        @if (allSelected)
-                                        {
-                                            <i data-lucide="check"></i>
-                                        }
-                                    </button>
-                                </th>
+                                <th class="td-check"><span class="sr-only">Select</span></th>
                                 <th>Name</th>
-                                <th>Department</th>
-                                <th>Ext.</th>
-                                <th>Status</th>
-                                <th class="th-acts">Actions</th>
+                                <th class="td-dept">Department</th>
+                                <th class="td-status">Status</th>
+                                <th class="th-acts td-acts">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             @if (loading || structureLoading)
                             {
-                                @for (var i = 0; i < 7; i++)
-                                {
-                                    <tr>
-                                        <td colspan="6"><div class="skel" style="height:26px;border-radius:6px"></div></td>
-                                    </tr>
-                                }
-                            }
-                            else if (DisplayedPeople.Count == 0)
-                            {
-                                <tr>
-                                    <td colspan="6" style="text-align:center;padding:32px;color:var(--ink-3)">@(loadError ?? "No one in this department yet.")</td>
-                                </tr>
+                                @for (var i = 0; i < 12; i++) { <SkeletonRow Index="i" /> }
                             }
                             else
                             {
-                                @foreach (var p in DisplayedPeople)
+                                @foreach (var entry in Rows())
                                 {
-                                    @if (selection is not null && searchQ is null && IsGroupStart(p)) { <tr class="dir-unit-row"><td colspan="6">@GroupLabel(p) <span>@GroupLoaded(p) loaded</span></td></tr> }
-                                    var isFav = Favorites.IsFavorite(p.Key);
-                                    var isSel = (selected?.Key ?? people.FirstOrDefault()?.Key) == p.Key;
-                                    var isChecked = selectedPeople.ContainsKey(p.Key);
-                                    <tr class="@(isSel ? "sel" : "")" tabindex="0" @onkeydown="e => OnCardKey(e, p)" @onclick="() => selected = p">
-                                        <td @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                            <button type="button" class="v6-cb @(isChecked ? "on" : "")"
-                                                    role="checkbox" aria-checked="@(isChecked ? "true" : "false")"
-                                                    aria-label="Select @p.Name" @onclick="() => TogglePersonSelection(p)">
-                                                @if (isChecked) { <i data-lucide="check"></i> }
-                                            </button>
-                                        </td>
-                                        <td>
-                                            <div class="cell-person">
-                                                <div class="av-wrap">
-                                                    <div class="av" data-fav-av="@p.Key" style="@IPop.Web.Models.AvatarPhotos.Style(p.UserId)">@p.Initials</div>
-                                                    <span class="presence @p.Status"></span>
-                                                </div>
-                                                <div class="cp-text">
-                                                    <div class="n" title="@p.Name">@Highlight(p.Name)</div>
-                                                    @* Compact desktop (≤1536 px) only: Department and Ext. move under the name so it keeps its width. *@
-                                                    @if (p.Department != "—" || p.HasExtension)
-                                                    {
-                                                        <div class="s dir-sub" title="@p.Placement">@if (p.Department != "—") { <span>@p.Placement</span> }@if (p.HasExtension) { <span class="dir-sub-ext">Ext. @p.Extension</span> }</div>
-                                                    }
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td class="td-dept">@if (p.Department != "—") { <span class="div-chip" title="@p.Placement">@p.Placement</span> } else { <span class="dim">—</span> }</td>
-                                        <td class="td-ext">@if (p.HasExtension) { <span class="ext-num" title="IP phone extension"><i data-lucide="phone"></i>@p.Extension</span> } else { <span class="dim">—</span> }</td>
-                                        <td>
-                                            <span class="st-pill @p.Status"><span class="d"></span>@p.StatusLabel</span>
-                                        </td>
-                                        <td>
-                                            <div class="row-acts">
-                                                <button type="button" class="ra" title="Chat" aria-label="Chat with @p.Name" @onclick="() => OpenChatWith(p.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                                    <i data-lucide="message-circle"></i>
-                                                </button>
-                                                <button type="button" class="ra" title="Call" aria-label="Call @p.Name" @onclick='() => StartCallWith(p.Key)' @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                                    <i data-lucide="phone"></i>
-                                                </button>
-                                                <a class="ra" href="@CalendarUrl(p)" title="Calendar" aria-label="View @p.Name's calendar" @onclick:stopPropagation="true">
-                                                    <i data-lucide="calendar-search"></i>
-                                                </a>
-                                                <a class="ra" href="@MeetingUrl(p)" title="Invite to meeting" aria-label="Invite @p.Name to a meeting" @onclick:stopPropagation="true">
-                                                    <i data-lucide="calendar-plus"></i>
-                                                </a>
-                                                <button type="button" class="ra fav @(isFav ? "on" : "")" data-fav-nik="@p.Key"
-                                                        title="@(isFav ? "Remove from favorites" : "Add to favorites")"
-                                                        @onclick="() => ToggleFavorite(p)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                                    <i data-lucide="star"></i>
-                                                </button>
-                                                @* Phone only: calendar, invite and favourite live in the contact card. *@
-                                                <button type="button" class="ra ra-more" title="More" aria-label="More for @p.Name" @onclick="() => selected = p" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
-                                                    <i data-lucide="more-horizontal"></i>
-                                                </button>
-                                            </div>
-                                        </td>
-                                    </tr>
+                                    if (entry.Heading is not null)
+                                    {
+                                        <tr class="dir-unit-row" @key="entry.Key"><td colspan="5">@entry.Heading <span>@entry.Count.ToString("N0")</span>@if (entry.Count == 0) { <em>No match in this department</em> }</td></tr>
+                                    }
+                                    else if (entry.Person is { } p)
+                                    {
+                                        <PersonRow @key="p.Key" Person="p" Query="@shownQ" Fuzzy="shownFuzzy" Open="selected?.Key == p.Key" Checked="selectedPeople.ContainsKey(p.Key)" Favorite="IsFav(p)"
+                                            Reason="@(dataFix ? DirectoryAccounts.NotAPersonReason(p.Name) : null)"
+                                            OnOpen="() => OpenPerson(p)" OnCheck="() => TogglePersonSelection(p)" OnFavorite="() => ToggleFavorite(p)"
+                                            OnChat="() => OpenChatWith(p.Key)" OnCall='() => CallPerson(p, $"call-{p.Key}")' OnMenu="() => OpenMenu(p)" />
+                                    }
                                 }
                             }
                         </tbody>
                     </table>
                 }
-                @if (!loading && page < TotalPages)
+                @if (!loading && page < TotalPages && loadError is not null)
                 {
-                    <div style="padding:14px 20px;text-align:center">
-                        <button type="button" class="ghost-btn" style="margin:0 auto" @onclick="LoadMore">Show more (@(total - people.Count) remaining)</button>
+                    <div class="dx-retry" role="alert">Could not load more people. <button type="button" class="ghost-btn" @onclick="() => { loadError = null; return LoadNext(); }">Retry</button></div>
+                }
+                else if (!loading && page < TotalPages)
+                {
+                    <div class="dx-endless" role="status" aria-label="Loading more people">
+                        @for (var i = 0; i < 3; i++) { <div class="dx-endless-row"><span class="skel dx-sk-av"></span><span class="skel"></span></div> }
                     </div>
                 }
-                </div>
-                <div class="dir-foot">
-                    <span>Showing @DisplayedPeople.Count.ToString("N0") of @total.ToString("N0") · @(string.IsNullOrEmpty(presenceFilter) ? "All statuses" : PresenceFilterLabel(presenceFilter))</span>
-                    <span>Sorted by @(searchQ is not null && selectedSort == "name-asc" ? "best match" : SortLabel(selectedSort))</span>
-                </div>
             </div>
+            @if (Selecting)
+            {
+                <div class="dir-bulk-bar dx-bulk" role="toolbar" aria-label="Selected people">
+                    <button type="button" class="v6-cb @(selectedPeople.Count > 0 ? "on" : "")" role="checkbox" aria-checked="@(AllShownSelected ? "true" : "false")" aria-label="Select all shown" @onclick="ToggleSelectAllPeople"><i data-lucide="check"></i></button>
+                    <span class="dbb-count">@(selectedPeople.Count > 0 ? $"{selectedPeople.Count} selected" : "Select people")</span>
+                    <div style="flex:1"></div>
+                    <button type="button" class="dbb-btn" disabled="@(selectedPeople.Count < 2)" title="Create a group chat" @onclick="BulkCreateGroup"><i data-lucide="users"></i><span class="tx">Group chat</span></button>
+                    <button type="button" class="dbb-btn" disabled="@(selectedPeople.Count == 0)" @onclick="BulkEmail"><i data-lucide="mail"></i><span class="tx">Email</span></button>
+                    <button type="button" class="dbb-btn" disabled="@(selectedPeople.Count == 0)" @onclick="BulkSchedule"><i data-lucide="calendar-plus"></i><span class="tx">Schedule meeting</span></button>
+                    <button type="button" class="dbb-btn fav" disabled="@(selectedPeople.Count == 0)" title="Add to favorites" aria-label="Add to favorites" @onclick="BulkFavorite"><i data-lucide="star"></i></button>
+                    @if (Auth.IsAdmin) { <button type="button" class="dbb-btn plain" disabled="@(selectedPeople.Count == 0)" title="Export selected" aria-label="Export selected" @onclick="BulkExport"><i data-lucide="download"></i></button> }
+                    <button type="button" class="dbb-clear" @onclick="EndSelecting">Done</button>
+                </div>
+            }
         </div>
+        @if (selected is { } person)
+        {
+            <ProfilePanel Person="person" IsAdmin="Auth.IsAdmin" Favorite="IsFav(person)" OnClose="CloseProfile" OnFavorite="() => ToggleFavorite(person)"
+                OnChat="() => OpenChatWith(person.Key)" OnCall='() => CallPerson(person, $"pcall-{person.Key}")' OnMail="() => OpenMailWith(person.Key)"
+                OnSchedule="() => Nav.NavigateTo(MeetingUrl(person))" OnOpen="p => selected = p" OnSeeAll="ShowUnitOf" />
+        }
     </div>
 </div>
 
-<ProfileDrawer Person="selected" OnClose="() => selected = null" />
+@if (pop is { } shown)
+{
+    <DirectoryPopover Kind="@shown.Kind" Anchor="@shown.Anchor" Person="shown.Person" OnPick="PickFromPopover" />
+}
 }

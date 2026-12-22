@@ -1,0 +1,161 @@
+@using System.Text.Json
+@inject AuthState Auth
+@inject IJSRuntime JS
+@inject ToastService Toasts
+
+@* The desktop profile: a column of its own beside the list, so the list stays usable. *@
+@{ var name = Dx.Name(Person); var unit = Dx.Unit(Person); var site = Dx.Site(Person); }
+<aside class="card dx-panel" role="complementary" aria-label="Profile of @name">
+    <div class="dx-ph">
+        <button type="button" class="dx-pi dx-star @(Favorite ? "on" : "")" data-fav-nik="@Person.Key" aria-pressed="@(Favorite ? "true" : "false")" title="Favorite" aria-label="@(Favorite ? "Remove from" : "Add to") favorites" @onclick="OnFavorite"><i data-lucide="star"></i></button>
+        <button type="button" class="dx-pi dx-close" title="Close" aria-label="Close profile" @onclick="OnClose"><i data-lucide="x"></i></button>
+    </div>
+    <div class="dx-pb" @key="Person.Key">
+        <div class="dx-hero">
+            <div class="av-wrap">
+                <PersonAvatar UserId="@Person.UserId" Name="@name" Size="72" Color="@Person.Color" Viewable="true" />
+                <span class="presence @Person.Status"></span>
+            </div>
+            <h2>@name</h2>
+            <div class="dx-pst @Person.Status"><i class="@Person.Status"></i>@Person.StatusLabel</div>
+            <p>@if (unit.Length > 0) { <span>@unit</span><br /> }@site</p>
+        </div>
+        <div class="dx-pacts">
+            <button type="button" @onclick="OnChat"><span><i data-lucide="message-circle"></i></span>Chat</button>
+            <button type="button" data-dx-anchor="pcall-@Person.Key" @onclick="OnCall"><span><i data-lucide="phone"></i></span>Call</button>
+            <button type="button" @onclick="OnMail"><span><i data-lucide="mail"></i></span>Email</button>
+            <button type="button" @onclick="OnSchedule"><span><i data-lucide="calendar-plus"></i></span>Schedule</button>
+        </div>
+        <div class="inset-box dx-box">
+            <div class="inset-row"><span class="inset-k">Email</span><span class="inset-v">@Person.Email</span><button type="button" class="inset-copy" title="Copy email" aria-label="Copy email" @onclick='() => Copy(Person.Email, "Email")'><i data-lucide="copy"></i></button></div>
+            @if (Person.HasExtension)
+            {
+                <div class="inset-row"><span class="inset-k">Extension</span><span class="inset-v num">@Person.Extension</span><button type="button" class="inset-copy" title="Copy extension" aria-label="Copy extension" @onclick='() => Copy(Person.Extension, "Extension")'><i data-lucide="copy"></i></button></div>
+            }
+            @if (Person.Location != "—")
+            {
+                <div class="inset-row"><span class="inset-k">Location</span><span class="inset-v">@Person.Location</span></div>
+            }
+        </div>
+        @if (manager is { } boss)
+        {
+            <div class="inset-box dx-box">
+                <button type="button" class="dx-prow" @onclick="() => OnOpen.InvokeAsync(boss)">
+                    <PersonAvatar UserId="@boss.UserId" Name="@Dx.Name(boss)" Size="32" Color="@boss.Color" Decorative="true" />
+                    <span><b>@Dx.Name(boss)</b><small>Reports to</small></span>
+                </button>
+            </div>
+        }
+        @if (IsAdmin && facts is { } admin)
+        {
+            <h3>Admin only</h3>
+            <div class="inset-box dx-box">
+                <div class="inset-row"><span class="inset-k">NIK</span><span class="inset-v num">@admin.Nik</span></div>
+                <div class="inset-row"><span class="inset-k">Position</span><span class="inset-v">@(string.IsNullOrWhiteSpace(admin.Position) ? "—" : admin.Position)</span></div>
+            </div>
+        }
+        @if (mates.Count > 0)
+        {
+            <h3>Same department</h3>
+            <div class="inset-box dx-box">
+                @foreach (var mate in mates.Take(4))
+                {
+                    <button type="button" class="dx-prow" @key="mate.Key" @onclick="() => OnOpen.InvokeAsync(mate)">
+                        <PersonAvatar UserId="@mate.UserId" Name="@Dx.Name(mate)" Size="32" Color="@mate.Color" Decorative="true" />
+                        <span><b>@Dx.Name(mate)</b><small>@Line(mate)</small></span>
+                    </button>
+                }
+                @if (unitTotal > 5) { <button type="button" class="dx-prow all" @onclick="() => OnSeeAll.InvokeAsync(Person)">See all @unitTotal.ToString("N0") people</button> }
+            </div>
+        }
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public Employee Person { get; set; } = default!;
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public bool Favorite { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnFavorite { get; set; }
+    [Parameter] public EventCallback OnChat { get; set; }
+    [Parameter] public EventCallback OnCall { get; set; }
+    [Parameter] public EventCallback OnMail { get; set; }
+    [Parameter] public EventCallback OnSchedule { get; set; }
+    [Parameter] public EventCallback<Employee> OnOpen { get; set; }
+    [Parameter] public EventCallback<Employee> OnSeeAll { get; set; }
+
+    private sealed record RelationsDto(DirectoryEmployeeDto? Manager);
+    private sealed record Facts(string Nik, string? Position);
+
+    private string? loadedKey;
+    private Employee? manager;
+    private List<Employee> mates = [];
+    private int unitTotal;
+    private Facts? facts;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = Person.Key;
+        if (loadedKey == key) return;
+        loadedKey = key;
+        manager = null; mates = []; unitTotal = 0; facts = null;
+        await Task.WhenAll(LoadManager(key), LoadMates(key, Person), LoadFacts(key, Person.UserId));
+    }
+
+    private async Task LoadManager(string key)
+    {
+        try
+        {
+            var relations = await Auth.GetAsync<RelationsDto>($"/api/directory/employees/{Uri.EscapeDataString(key)}/relations");
+            if (loadedKey == key && relations?.Manager is { } m) manager = IPop.Web.Pages.Directory.Map(m);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { }
+    }
+
+    private async Task LoadMates(string key, Employee person)
+    {
+        if (QuickPeople.UnitQuery(person.DivisionCode, person.DepartmentCode, person.SiteCode) is not { } unit) return;
+        try
+        {
+            var page = await Auth.GetAsync<DirectoryPageDto>($"/api/directory/employees?{unit}&sort=status&pageSize=8");
+            if (loadedKey != key || page is null) return;
+            unitTotal = page.Total;
+            mates = page.Items.Where(e => e.UserId != person.UserId).Select(IPop.Web.Pages.Directory.Map).ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { }
+    }
+
+    /// NIK and position: the server answers them to an Admin only.
+    private async Task LoadFacts(string key, Guid? userId)
+    {
+        if (!IsAdmin || userId is not { } id) return;
+        try
+        {
+            using var response = await Auth.SendAsync(HttpMethod.Post, "/api/directory/member-lookup", new { userIds = new[] { id } });
+            if (!response.IsSuccessStatusCode) return;
+            var rows = await response.Content.ReadFromJsonAsync<MemberSearchRow[]>();
+            if (loadedKey == key && rows is [var row, ..]) facts = new(row.Nik, row.Position);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException) { }
+    }
+
+    private static string Line(Employee mate) => string.Join(" · ",
+        new[] { Dx.HasStatusLabel(mate) ? mate.StatusLabel : null, mate.HasExtension ? $"Ext. {mate.Extension}" : null, Dx.HasStatusLabel(mate) || mate.HasExtension ? null : "Offline" }
+            .Where(x => x is not null));
+
+    private async Task Copy(string text, string label)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            Toasts.Show($"{label} copied to clipboard", ToastKind.Success);
+        }
+        catch (JSException) { Toasts.Show("Could not copy to the clipboard.", ToastKind.Error); }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try { await JS.InvokeVoidAsync("ipop.icons"); }
+        catch (JSException) { }
+    }
+}
