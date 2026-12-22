@@ -139,8 +139,10 @@
         CallSvc.StateChanged -= OnState;
         try
         {
-            if (fitted) await JS.InvokeVoidAsync("ipopCallFit.detach", root);
+            // Corners first: after any await this component is gone and `self` is no longer a usable reference, and
+            // call-corners.js keeps focus in the screen when the tile that had it disappears.
             if (cornered) await JS.InvokeVoidAsync("ipopCallCorners.detach", self);
+            if (fitted) await JS.InvokeVoidAsync("ipopCallFit.detach", root);
             await JS.InvokeVoidAsync("ipopCallVideo.watch", (object?)null);
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException) { }

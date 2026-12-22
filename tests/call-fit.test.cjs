@@ -156,7 +156,7 @@ test('blur falls back to dark on a struggling device and comes back after 30 s o
   for (let i = 0; i < 4; i++) st = F.nextTier(st, bad, (t += 1000));
   assert.equal(st.tier, 'blur', 'a good second in between resets the count');
   st = F.nextTier(st, ok, (t += 1000));
-  for (let i = 0; i < 5; i++) st = F.nextTier(st, bad, (t += 1000));
+  for (let i = 0; i < 6; i++) st = F.nextTier(st, bad, (t += 1000));
   assert.equal(st.tier, 'dark');
   for (let i = 0; i < 29; i++) st = F.nextTier(st, ok, (t += 1000));
   assert.equal(st.tier, 'dark', '29 calm seconds are not enough');
@@ -167,7 +167,7 @@ test('blur falls back to dark on a struggling device and comes back after 30 s o
   for (let i = 0; i < 5; i++) slow = F.nextTier(slow, { drop: 0, cost: 20, reduced: false }, 1000 * (i + 1));
   assert.equal(slow.tier, 'dark');
   // a second fall, then it stays dark for the rest of the call
-  for (let i = 0; i < 5; i++) st = F.nextTier(st, bad, (t += 1000));
+  for (let i = 0; i < 6; i++) st = F.nextTier(st, bad, (t += 1000));
   assert.equal(st.tier, 'dark'); assert.equal(st.falls, 2);
   for (let i = 0; i < 90; i++) st = F.nextTier(st, ok, (t += 1000));
   assert.equal(st.tier, 'dark');
@@ -179,4 +179,28 @@ test('prefers-reduced-transparency means dark straight away, and the blur may co
   st = F.nextTier(st, { drop: 0, cost: 0, reduced: false }, 1000);
   for (let t = 2000; t <= 40000; t += 1000) st = F.nextTier(st, { drop: 0, cost: 0, reduced: false }, t);
   assert.equal(st.tier, 'blur');
+});
+
+test('the dark fallback counts clock time, not calls: 500 ms ticks plus resize events still take 5 s', () => {
+  const bad = { drop: 0.3, cost: 1, reduced: false };
+  let st = null, calls = 0, t = 0;
+  // a call every 500 ms and an extra one 100 ms after each (a ResizeObserver event): 4 calls per second
+  for (; t < 4900; t += 100) { if (t % 500 === 0 || t % 500 === 100) { st = F.nextTier(st, bad, t); calls++; } }
+  assert.equal(st.tier, 'blur', `still blur after ${calls} calls in 4.9 s`);
+  st = F.nextTier(st, bad, 4999);
+  assert.equal(st.tier, 'blur');
+  st = F.nextTier(st, bad, 5000);
+  assert.equal(st.tier, 'dark', 'dark at 5 s');
+  // and a 500 ms cadence needs 11 calls, not 5
+  let s2 = null, n = 0;
+  for (let t2 = 0; s2 === null || s2.tier === 'blur'; t2 += 500) { s2 = F.nextTier(s2, bad, t2); n++; }
+  assert.equal(n, 11);
+  // a good reading in the middle restarts the 5 s
+  let s3 = null;
+  for (let t3 = 0; t3 < 4000; t3 += 500) s3 = F.nextTier(s3, bad, t3);
+  s3 = F.nextTier(s3, { drop: 0, cost: 1, reduced: false }, 4000);
+  for (let t3 = 4500; t3 < 9000; t3 += 500) s3 = F.nextTier(s3, bad, t3);
+  assert.equal(s3.tier, 'blur');
+  s3 = F.nextTier(s3, bad, 9500);
+  assert.equal(s3.tier, 'dark');
 });

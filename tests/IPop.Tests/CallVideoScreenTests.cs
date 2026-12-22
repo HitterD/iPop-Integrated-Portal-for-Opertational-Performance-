@@ -72,6 +72,9 @@ public class CallVideoScreenTests
         Assert.Single(ctx.JSInterop.Invocations["ipopCallFit.attach"]);
         cut.Find(".vx-top .vx-min").Click();
         cut.WaitForAssertion(() => Assert.Single(ctx.JSInterop.Invocations["ipopCallFit.detach"]));
+        // my tile is let go of BEFORE the first await that can drop its reference: it keeps keyboard focus in the screen
+        var order = ctx.JSInterop.Invocations.Select(i => i.Identifier).ToList();
+        Assert.True(order.IndexOf("ipopCallCorners.detach") >= 0 && order.IndexOf("ipopCallCorners.detach") < order.IndexOf("ipopCallFit.detach"), string.Join(" ", order));
     }
 
     [Fact]

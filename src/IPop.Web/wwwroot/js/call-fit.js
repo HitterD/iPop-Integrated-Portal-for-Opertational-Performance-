@@ -93,19 +93,21 @@
     return { x: (cw - dw) / 2, y: (ch - dh) / 2, w: dw, h: dh };
   }
 
-  /// Blur <-> plain dark background. st = { tier, bad, calmSince, falls }; s = { drop (0..1), cost (ms), reduced (bool) }.
-  /// Down after HEAVY_SECONDS bad seconds in a row; back only after CALM_MS without a bad second, at most twice per call.
+  /// Blur <-> plain dark background. st = { tier, badSince, calmSince, falls }; s = { drop (0..1), cost (ms), reduced (bool) }.
+  /// Down once the device has been bad for HEAVY_SECONDS of CLOCK time (now - badSince, so it does not matter how often
+  /// this is called: ticks, resize events); back only after CALM_MS without a bad moment, at most twice per call.
   function nextTier(st, s, now) {
-    st = st || { tier: 'blur', bad: 0, calmSince: null, falls: 0 };
-    if (s.reduced) return { tier: 'dark', bad: 0, calmSince: now, falls: st.falls, locked: true };
+    st = st || { tier: 'blur', badSince: null, calmSince: null, falls: 0 };
+    if (s.reduced) return { tier: 'dark', badSince: null, calmSince: now, falls: st.falls, locked: true };
     const bad = s.drop > FIT.HEAVY_DROP || s.cost > FIT.HEAVY_COST_MS;
     if (st.tier === 'blur') {
-      const n = bad ? st.bad + 1 : 0;
-      return n >= FIT.HEAVY_SECONDS ? { tier: 'dark', bad: 0, calmSince: now, falls: st.falls + 1 } : { ...st, bad: n };
+      if (!bad) return st.badSince == null ? st : { ...st, badSince: null };
+      const since = st.badSince == null ? now : st.badSince;
+      return now - since >= FIT.HEAVY_SECONDS * 1000 ? { tier: 'dark', badSince: null, calmSince: now, falls: st.falls + 1 } : { ...st, badSince: since };
     }
     if (st.locked) return { ...st, locked: false, calmSince: now };
     if (bad) return { ...st, calmSince: now };
-    if (st.falls < FIT.MAX_FALLBACKS && now - (st.calmSince == null ? now : st.calmSince) >= FIT.CALM_MS) return { tier: 'blur', bad: 0, calmSince: null, falls: st.falls };
+    if (st.falls < FIT.MAX_FALLBACKS && now - (st.calmSince == null ? now : st.calmSince) >= FIT.CALM_MS) return { tier: 'blur', badSince: null, calmSince: null, falls: st.falls };
     return st;
   }
 
@@ -116,7 +118,7 @@
   const TICK_MS = 500, DRAW_MS = 200, CANVAS_H = 36, GAP_PX = 10;
   let root = null, timer = 0, drawTimer = 0, ro = null;
   let sizes = [], size = { used: null, pend: null }, mode = { mode: null, since: null }, tier = null;
-  let last = null, prevQ = null, cost = 0, lastWH = '', ctx = null, drawn = false, snapTimer = 0;
+  let last = null, prevQ = null, lastDrop = 0, cost = 0, lastWH = '', ctx = null, drawn = false, snapTimer = 0;
 
   const reduced = () => { try { return !!window.matchMedia && window.matchMedia('(prefers-reduced-transparency: reduce)').matches; } catch { return false; } };
   const els = () => {
@@ -127,7 +129,7 @@
   };
 
   function reset(e) {
-    sizes = []; size = { used: null, pend: null }; mode = { mode: null, since: null }; last = null; prevQ = null; lastWH = ''; drawn = false;
+    sizes = []; size = { used: null, pend: null }; mode = { mode: null, since: null }; last = null; prevQ = null; lastDrop = 0; lastWH = ''; drawn = false;
     if (e && e.remote) { delete e.remote.dataset.fit; delete e.remote.dataset.bg; delete e.remote.dataset.snap; }
     if (e && e.video) ['left', 'top', 'width', 'height'].forEach(p => e.video.style.removeProperty(p));
     if (e && e.chip) e.chip.hidden = true;
@@ -175,11 +177,16 @@
     if (e.chip) e.chip.hidden = !isLow(u, l.full);
 
     // blur or dark background: dropped frames of the picture itself + how long the last drawing took
-    let drop = 0;
+    // (measured over at least 1 s: a resize event right after a tick would be a handful of frames; between two
+    // measurements the last answer stands, so the clock in nextTier sees one steady reading)
     try {
       const q = e.video.getVideoPlaybackQuality && e.video.getVideoPlaybackQuality();
-      if (q) { if (prevQ && q.totalVideoFrames > prevQ.t) drop = (q.droppedVideoFrames - prevQ.d) / Math.max(1, q.totalVideoFrames - prevQ.t); prevQ = { t: q.totalVideoFrames, d: q.droppedVideoFrames }; }
+      if (q && (!prevQ || now - prevQ.at >= 1000)) {
+        if (prevQ && q.totalVideoFrames > prevQ.t) lastDrop = (q.droppedVideoFrames - prevQ.d) / Math.max(1, q.totalVideoFrames - prevQ.t);
+        prevQ = { t: q.totalVideoFrames, d: q.droppedVideoFrames, at: now };
+      }
     } catch { }
+    const drop = lastDrop;
     const wasDark = tier && tier.tier === 'dark';
     tier = nextTier(tier, { drop: Math.max(0, drop), cost: drawing() ? cost : 0, reduced: reduced() || !canvasOk(e) }, now);
     e.remote.dataset.bg = tier.tier;
