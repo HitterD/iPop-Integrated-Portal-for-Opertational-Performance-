@@ -6,8 +6,8 @@ namespace IPop.Infrastructure.Hub;
 
 // "Needs action" of a topic (notification contract section 4). A mention ends once the topic is read past its post; a question
 // ends once it no longer waits for the person (answered, deleted, or the topic solved), as in the Hub badge. Both share one
-// row per topic (hub:{topicId}), so the row waits as long as either does. What the post that starts a topic mentions or asks
-// arrives as "hub.topic_new", which waits for nothing by itself (RequireOpeningAsync).
+// row per topic (hub:{topicId}), so the row waits as long as either does. A question in the post that starts a topic can
+// arrive as "hub.topic_new", which waits for nothing by itself (RequireOpeningAsync).
 public sealed partial class HubCore
 {
     /// Call after the change is committed; <paramref name="people"/> null = everyone the topic still waits for.
@@ -33,8 +33,8 @@ public sealed partial class HubCore
             var posts = await db.HubPosts.AsNoTracking().Where(p => linked.Contains(p.Id) && p.TopicId == topicId && p.DeletedAt == null)
                 .ToDictionaryAsync(p => p.Id, p => p.CreatedAt);
 
-            // "hub.topic_new" links to no post. With a time limit it is a mention in the opening post (RequireOpeningAsync),
-            // without one a question.
+            // "hub.topic_new" links to no post. Without a time limit it is a question; with one it is an opening mention
+            // written before those arrived as "hub.mention" (they live 7 days).
             DateTime? opened = !rows.Any(r => r.EventType == "hub.topic_new" && r.NeedsUntil != null) ? null
                 : await db.HubPosts.AsNoTracking().Where(p => p.TopicId == topicId && p.Kind == "op").Select(p => (DateTime?)p.CreatedAt).FirstOrDefaultAsync();
 
@@ -51,21 +51,14 @@ public sealed partial class HubCore
             await needs.ResolveAsync(done, key, NotificationNeed.Reply, looked, CancellationToken.None);
         });
 
-    /// Call after "hub.topic_new" is written; takes no request token and a failure is only logged. The question waits until
-    /// answered, a mention (of an invited person) as long as any other mention.
-    public async Task RequireOpeningAsync(Guid topicId, Guid? askedId, string need, List<Guid> invited)
+    /// Call after the opening post is notified; takes no request token and a failure is only logged. A mention waits by
+    /// itself ("hub.mention"); a question waits until answered, with no time limit, also when the person was named too.
+    public async Task RequireOpeningAsync(Guid topicId, Guid? askedId, IReadOnlyCollection<Guid> named)
     {
         if (needs is null) return;
-        var key = NotificationTargetKey.For("hub", topicId);
-        List<Guid> waiting = askedId is { } a ? [a] : [];
-        await needs.RequireAsync(waiting, key, NotificationNeed.Reply, null, CancellationToken.None);   // first: it needs no lookup
-        await NeedsHelper.QuietlyAsync(log, "Hub opening mention", async () =>
-        {
-            var named = (await MentionedAsync(need, invited, CancellationToken.None)).Except(waiting).ToList();
-            await needs.RequireAsync(named, key, NotificationNeed.Reply, DateTime.UtcNow + NotificationRules.MentionFor, CancellationToken.None);
-            waiting.AddRange(named);
-        });
-        await CloseNeedsAsync(topicId, waiting);   // read or answered in the meantime
+        List<Guid> asked = askedId is { } a ? [a] : [];
+        await needs.RequireAsync(asked, NotificationTargetKey.For("hub", topicId), NotificationNeed.Reply, null, CancellationToken.None);
+        await CloseNeedsAsync(topicId, [.. named.Union(asked)]);   // read or answered in the meantime
     }
 
     private static Guid? PostOf(string? url) =>

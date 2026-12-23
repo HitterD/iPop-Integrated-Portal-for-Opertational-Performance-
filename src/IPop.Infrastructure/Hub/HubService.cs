@@ -171,9 +171,13 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
 
         var name = await core.NameAsync(me, ct);
         var invited = others.Select(o => o.Id).ToList();
-        await core.NotifyAsync(invited, "hub.topic_new",
-            $"{name} needs you in The Hub", $"{title}{Due(topic.DueDate)}", topic.Id, "high", ct);
-        await core.RequireOpeningAsync(topic.Id, req.AskUserId, need, invited);
+        // A mention gets through "Important only", so those named hear it as one and the rest as a new topic: one each.
+        // No request token: a browser closing between the two must not leave the second group without it.
+        var named = await core.MentionedAsync(need, invited, CancellationToken.None);
+        var (heading, line) = ($"{name} needs you in The Hub", $"{title}{Due(topic.DueDate)}");
+        await core.NotifyAsync(named.ToList(), "hub.mention", heading, line, topic.Id, "high", CancellationToken.None, postId: op.Id);
+        await core.NotifyAsync(invited.Where(id => !named.Contains(id)).ToList(), "hub.topic_new", heading, line, topic.Id, "high", CancellationToken.None);
+        await core.RequireOpeningAsync(topic.Id, req.AskUserId, named);
         await core.PushChangedAsync(topic.Id, ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topic.Id, now, ct));
     }
