@@ -125,7 +125,10 @@ public class ProjectNotificationCleanupTests
     {
         await using var h = await ProjectDHost.StartAsync();
         var task = await TaskAsync(h);
-        void Remove(User u) => Assert.True(Projects(h.T).RemoveMemberAsync(h.Owner.Id, h.P, u.Id, default).GetAwaiter().GetResult().Success);
+        // The broadcast (the hook) only runs for people who are online.
+        h.T.Verify().Users.ExecuteUpdate(s => s.SetProperty(u => u.PresenceLastSeenAt, DateTime.UtcNow));
+        var ran = 0;
+        void Remove(User u) { ran++; Assert.True(Projects(h.T).RemoveMemberAsync(h.Owner.Id, h.P, u.Id, default).GetAwaiter().GetResult().Success); }
 
         Assert.True((await Projects(h.T, () => Remove(h.Member)).AssignUserAsync(h.Owner.Id, task, h.Member.Id, null, default)).Success);
         Assert.Empty(Inbox(h.T, h.Member));
@@ -135,6 +138,7 @@ public class ProjectNotificationCleanupTests
         Assert.Equal([("project.task_mention", "Message deleted")], Inbox(h.T, h.Manager));
         await CommentAsync(h, task, _ => Remove(h.Viewer), h.Viewer);
         Assert.Empty(Inbox(h.T, h.Viewer));
+        Assert.Equal(3, ran);
     }
 
     [Fact]
