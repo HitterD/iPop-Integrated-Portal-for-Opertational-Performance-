@@ -267,7 +267,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Take(3)
             .Select(d => new { d.Id, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
             .ToListAsync(ct);
-        attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", n.Title,
+        // The title carries the page name, typed by people: hidden like the Notifications page's row title.
+        attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", PasscodeMask.Title(n.Title),
             $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes", RefId: n.Id)));
 
         attention.AddRange(sortedTasks.Where(t => IsOverdue(t.DueDate)).Take(3).Select(t => new DashboardAttentionItem("overdue",
