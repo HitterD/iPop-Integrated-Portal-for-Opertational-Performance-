@@ -55,7 +55,8 @@
                 }
                 else
                 {
-                    <div class="apple-notif-list">
+                    @* Space opens a row; without this it would scroll the list as well. *@
+                    <div class="apple-notif-list" onkeydown="if (event.key === ' ' && event.target.classList.contains('apple-notif-row')) event.preventDefault()">
                         @foreach (var item in rows)
                         {
                             var row = item;

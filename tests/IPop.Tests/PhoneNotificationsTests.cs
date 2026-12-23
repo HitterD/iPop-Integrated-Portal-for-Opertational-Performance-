@@ -115,13 +115,21 @@ public class PhoneNotificationsTests
     public void Prefs_are_one_grouped_list_with_instant_switches_and_no_save_button()
     {
         using var ctx = Ctx();
+        // "What interrupts you" reads and saves itself; signed out here, it asks for nothing.
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
+        var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
+        var toasts = new ToastService();
+        ctx.Services.AddSingleton(auth);
+        ctx.Services.AddSingleton(toasts);
+        ctx.Services.AddSingleton(new NotificationState(auth, http, toasts, ctx.JSInterop.JSRuntime));
         var toggled = new List<string>(); var dnd = 0; var more = 0;
         var cats = new List<PhoneNotifCategory> { new("mention", "Mentions", "at-sign", true), new("chat", "Chat", "message-circle", false) };
         var cut = ctx.Render<NotificationPrefsPhone>(p => p.Add(x => x.Dnd, false).Add(x => x.Categories, cats)
             .Add(x => x.OnDnd, () => dnd++).Add(x => x.OnCategory, (string c) => toggled.Add(c)).Add(x => x.OnMore, () => more++));
 
-        Assert.Equal(["Quiet hours", "Categories"], cut.FindAll(".ph-sec").Select(s => s.TextContent.Trim()).Take(2).ToList());
-        var sw = cut.FindAll("[role=switch]");
+        Assert.Equal(["What interrupts you", "Not urgent from", "Quiet hours", "Categories"], cut.FindAll(".ph-sec").Select(s => s.TextContent.Trim()).ToList());
+        var sw = cut.FindAll("[role=switch]:not([data-a=imp])");
         Assert.Equal(3, sw.Count);
         Assert.Equal("false", sw[0].GetAttribute("aria-checked"));
         Assert.Equal("true", sw[1].GetAttribute("aria-checked"));

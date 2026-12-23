@@ -281,6 +281,13 @@
 .nf-group-txt small { font-size:13px; color:var(--ink-3); }
 .nf-group-label { margin:8px 0 -6px 16px; font-size:13px; font-weight:600; color:var(--ink-3); }
 .nf-group-foot { margin:-6px 16px 6px; font-size:13px; line-height:1.45; color:var(--ink-3); }
+.notifs-dt-body > .nf-group { flex-shrink:0; }   /* the pane scrolls; a squeezed group would cut its rows */
+.nf-focus .nf-group-row { padding:10px 16px; }
+.nf-focus .nf-group-txt small { line-height:1.45; }
+.notifs-v6 button.apple-switch:disabled { opacity:.5; cursor:default; }
+.notifs-dt-body .nf-remove { flex:none; min-height:32px; padding:0 8px; border:0; border-radius:8px; background:none; color:var(--nf-green); font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+.notifs-dt-body .nf-remove:hover { background:var(--nf-green-soft); }
+.notifs-dt-body .nf-remove:focus-visible { outline:2px solid var(--nf-green); outline-offset:1px; }
 .nf-group-link { cursor:pointer; transition:background .15s; }
 .nf-group-link:hover { background:rgba(118,118,128,.16); }
 .nf-chev { width:16px; height:16px; color:var(--ink-3); }

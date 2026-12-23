@@ -106,6 +106,7 @@ public partial class NotificationState : IDisposable
         _prefs = NotificationPrefs.Empty;
         _notifier.Reset();
         ResetChatPopupsOnSignOut();
+        ResetFocus();
         BannersChanged?.Invoke();
         UnreadChanged?.Invoke();
         NotificationsChanged?.Invoke();
@@ -127,6 +128,7 @@ public partial class NotificationState : IDisposable
         _hub.On<NotificationDeliveryState>("notificationReceived", OnNotificationReceived);
         // The sound picks were changed on another browser / PC: take them over.
         _hub.On("soundsChanged", () => _ = _sounds.PullAsync());
+        _hub.On("focusChanged", OnFocusChangedElsewhere);
         // Read/cleared in another tab of this user (app hub) → re-fetch the bell and reconcile popups.
         _changedSub ??= _auth.On(RealtimeEvents.NotificationsChanged, OnNotificationsChangedSignal);
         _chatRoomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, OnChatRoomsChangedSignal);
@@ -134,7 +136,7 @@ public partial class NotificationState : IDisposable
         var hub = _hub;
         _hub.Reconnecting += _ => Task.CompletedTask;
         // Anything pushed while disconnected was missed: re-seed count + recent list.
-        _hub.Reconnected += _ => { ScheduleResync(); return Task.CompletedTask; };
+        _hub.Reconnected += _ => { ScheduleResync(); OnFocusChangedElsewhere(); return Task.CompletedTask; };
         _hub.Closed += ex =>
         {
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended, ScheduleResync);
@@ -145,13 +147,14 @@ public partial class NotificationState : IDisposable
         {
             await _hub.StartAsync();
             await LoadPreferencesAsync();
+            _ = LoadFocusAsync();
             _ = _notifier.RefreshAsync();
             _ = _sounds.PullAsync();
         }
         catch
         {
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended,
-                () => { ScheduleResync(); _ = LoadPreferencesAsync(); });
+                () => { ScheduleResync(); _ = LoadPreferencesAsync(); _ = LoadFocusAsync(); });
         }
     }
 
@@ -265,10 +268,18 @@ public partial class NotificationState : IDisposable
 
         // The banner is the single on-screen surface for incoming notifications; toasts are
         // reserved for feedback on the user's own actions, so the two never duplicate.
-        AddBanner(item);
+        AddBanner(delivery.HideContent ? Hidden(item, delivery.EventType) : item);
         if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
-        PlaySound("ipopSound.playFor", module, urgent);
+        if (delivery.Sound == "long") PlaySound("ipopSound.playFor", module, urgent, true);   // URGENT: heard longer
+        else PlaySound("ipopSound.playFor", module, urgent);
+    }
+
+    /// Hide content: the pop-up says who or which app, not what. The list and the page still show it.
+    private static ShellNotificationItem Hidden(ShellNotificationItem item, string? eventType)
+    {
+        var (title, body) = NotificationHiddenText.Of(eventType, item.TargetUrl, item.Title, item.Body);
+        return item with { Title = title, Body = body };
     }
 
     internal static bool IsEmergency(string? eventType) =>

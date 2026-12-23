@@ -127,8 +127,10 @@ public partial class NotificationChatPopupTests
                 });
             }
 
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
+            return Other?.Invoke(request, path + query) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
         }
+
+        public Func<HttpRequestMessage, string, HttpResponseMessage?>? Other { get; set; }
 
         private static HttpResponseMessage JsonOk(object value) =>
             new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };

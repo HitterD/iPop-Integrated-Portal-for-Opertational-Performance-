@@ -1,0 +1,39 @@
+@* Phone twin of NotificationFocusSettings: here so the phone kit's ph-* classes stay with the phone components. *@
+@using IPop.Web.Components.Notifications
+@inherits NotificationFocusBase
+
+<div class="ph-sec">What interrupts you</div>
+<div class="ph-group nf-focus">
+    <div class="ph-row m-nf-prow wrap">
+        <span class="ph-row-lead"><span class="ph-ico ph-ico-s" style="background:#2e9e5b"><i data-lucide="bell-ring"></i></span></span>
+        <span class="ph-row-main"><span class="ph-row-title">Important only</span><span class="ph-row-sub">@ImportantText</span></span>
+        <button type="button" class="ph-sw @(ImportantOnly ? "on" : "")" role="switch" aria-checked="@(ImportantOnly ? "true" : "false")" aria-label="Important only" data-a="imp" disabled="@(Notifs.Focus is null)" @onclick="ToggleImportant"><i></i></button>
+    </div>
+    @if (Notifs.Focus is { HideContentAvailable: true } hidePhone)
+    {
+        <div class="ph-row m-nf-prow wrap">
+            <span class="ph-row-lead"><span class="ph-ico ph-ico-s" style="background:#6f8290"><i data-lucide="eye-off"></i></span></span>
+            <span class="ph-row-main"><span class="ph-row-title">Hide content</span><span class="ph-row-sub">@HiddenText</span></span>
+            <button type="button" class="ph-sw @(hidePhone.HideContent ? "on" : "")" role="switch" aria-checked="@(hidePhone.HideContent ? "true" : "false")" aria-label="Hide content" data-a="hide" @onclick="ToggleHide"><i></i></button>
+        </div>
+    }
+</div>
+<div class="ph-sec">Not urgent from</div>
+<div class="ph-group nf-senders">
+    @if (failed)
+    {
+        <div class="ph-row m-nf-prow"><span class="ph-row-main"><span class="ph-row-sub" role="alert">Couldn’t load this list.</span></span><button type="button" class="nf-remove" data-a="retry" @onclick="LoadSenders">Try again</button></div>
+    }
+    else if (senders is { Count: > 0 })
+    {
+        @foreach (var s in senders)
+        {
+            var sender = s;
+            <div class="ph-row m-nf-prow" @key="sender.UserId">
+                <span class="ph-row-main"><span class="ph-row-title">@sender.Name</span><span class="ph-row-sub">@sender.Department</span></span>
+                <button type="button" class="nf-remove" aria-label="@($"Remove {sender.Name}")" @onclick="() => Remove(sender)">Remove</button>
+            </div>
+        }
+    }
+</div>
+<p class="ph-note">@SenderNote</p>
