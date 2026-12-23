@@ -96,6 +96,9 @@ public static partial class MeetingEndpoints
     internal static ILogger? NotifyLog(HttpContext http) =>
         http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("IPop.Api.Endpoints.MeetingNotifications");
 
+    /// Needs action of invitations (<see cref="IPop.Infrastructure.Meetings.MeetingNeeds"/>); null in tests without it.
+    internal static INotificationNeeds? NeedsOf(HttpContext http) => http.RequestServices.GetService<INotificationNeeds>();
+
     public enum CancelResult { Applied, AlreadyCancelled, NotFound, Forbidden }
 
     /// Live refresh for a meeting: meetingChanged(meetingId) + calendarChanged to the organizer,

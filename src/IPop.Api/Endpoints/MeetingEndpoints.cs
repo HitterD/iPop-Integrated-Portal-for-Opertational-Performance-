@@ -3,6 +3,7 @@ using IPop.Api.Rbac;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Meetings;
 using static IPop.Api.Endpoints.MeetingKindRules;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -35,6 +36,7 @@ public static partial class MeetingEndpoints
                 case CreateResult.InvalidKind: return KindError(KindResult.InvalidKind);
                 case CreateResult.RoomRequired: return KindError(KindResult.RoomRequired);
             }
+            await MeetingNeeds.InvitedByMailAsync(db, NeedsOf(http), meetingId!.Value, invited, NotifyLog(http));
             await NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             var dto = await LoadMeetingDto(meetingId!.Value, userId.Value, db, ct);
             // A mail invitation (SourceMailId) already notified its recipients through mail.new; a hall room still sends the
@@ -74,6 +76,7 @@ public static partial class MeetingEndpoints
             var (attendee, actedBy, denied) = await CalendarDelegateEndpoints.ResolveOwnerAsync(db, userId.Value, req.OnBehalfOf, DelegateLevel.Full, ct);
             if (denied is not null) return denied;
             var result = await ApplyRsvpAsync(db, id, attendee, req.Response, req.Note, ct, actedBy);
+            if (result == RsvpResult.Applied) await MeetingNeeds.AnsweredAsync(db, NeedsOf(http), id, attendee, NotifyLog(http));
             if (result == RsvpResult.Applied) await NotifyMeetingChangedAsync(db, realtime, id, [userId.Value], ct);
             return result switch
             {
@@ -210,11 +213,13 @@ public static partial class MeetingEndpoints
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
 
+            var events = await MeetingNeeds.EventsOfMeetingAsync(db, id, ct);
             var (result, meeting, attendeeUserIds) = await ApplyCancelAsync(db, id, userId.Value, ct);
             if (result == CancelResult.NotFound) return Results.NotFound();
             if (result == CancelResult.Forbidden)
                 return Results.Json(new { code = "forbidden", message = "Only the organizer can cancel this meeting." }, statusCode: 403);
 
+            if (result == CancelResult.Applied) await MeetingNeeds.CancelledAsync(db, NeedsOf(http), events, NotifyLog(http));
             if (result == CancelResult.Applied) await NotifyMeetingChangedAsync(db, realtime, id, [], ct);
 
             if (result == CancelResult.Applied && notifs != null && attendeeUserIds.Count > 0)
@@ -250,6 +255,7 @@ public static partial class MeetingEndpoints
                 case UpdateResult.InvalidKind: return KindError(KindResult.InvalidKind);
                 case UpdateResult.RoomRequired: return KindError(KindResult.RoomRequired);
             }
+            await MeetingNeeds.RemovedAsync(db, NeedsOf(http), id, before, NotifyLog(http));
             await NotifyMeetingChangedAsync(db, realtime, id, before, ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
             var dto = await LoadMeetingDto(id, userId.Value, db, ct);

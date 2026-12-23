@@ -1,7 +1,9 @@
 using IPop.Api.Calls;
 using IPop.Api.Rbac;
 using IPop.Application.Calls;
+using IPop.Application.Notifications;
 using IPop.Application.Realtime;
+using IPop.Infrastructure.Calls;
 using IPop.Infrastructure.Notifications.Push;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
@@ -30,6 +32,7 @@ public static class CallEndpoints
             var result = await svc.CreateCallAsync(userId.Value, req, ct);
             if (result.Room is null)
                 return Results.Json(new { code = result.ErrorCode, message = result.Error }, statusCode: 422);
+            await CallBackNeeds.CalledAsync(db, http.RequestServices.GetService<INotificationNeeds>(), result.Room, userId.Value, NeedsLog(http));
 
             // Real-time: notify both participants' hub groups so a connected peer
             // sees the incoming call card without reloading (SignalR only reacts on
@@ -51,6 +54,7 @@ public static class CallEndpoints
                 return Results.Json(new { code = CallErrors.MediaUnavailable, message = "The group call media server isn't configured." }, statusCode: 503);
             var result = await svc.StartGroupCallAsync(userId.Value, chatRoomId, ct);
             if (result.Room is null) return GroupError(result);
+            await CallBackNeeds.CalledAsync(db, http.RequestServices.GetService<INotificationNeeds>(), result.Room, userId.Value, NeedsLog(http));
             await BroadcastGroupAsync(hub, db, result.Room, ct, push);
             return Results.Ok(await WithTokenAsync(result.Room, userId.Value, db, liveKit, ct));
         });
@@ -316,6 +320,9 @@ public static class CallEndpoints
             await realtime.ToUserAsync(nik, RealtimeEvents.NotificationsChanged, ct: ct);
         return Results.Ok(new { count });
     }
+
+    private static ILogger? NeedsLog(HttpContext http) =>
+        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("IPop.Api.Endpoints.CallNeeds");
 
     private static async Task<Guid?> GetUserIdAsync(HttpContext http, IPopDbContext db, CancellationToken ct)
     {
