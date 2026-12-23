@@ -1,5 +1,5 @@
-// Tickets — My tickets list + detail (Mail-style split). Approved mockup: docs/mockups/ipop-apple/tickets.html
-// (tabs 1, 4, 5, 6). Cached-first: the last list renders at once, then the iPop mirror, then a sync
+// Tickets — My tickets list + detail (Mail-style split; the detail is chat left, details right).
+// Replying lives in Tickets.Reply.cs. Cached-first: the last list renders at once, then the iPop mirror, then a sync
 // with iDesk. "tickets.changed" { id } from the hub re-reads the list (and the open ticket) and
 // plays the live-update motion: rows move section (FLIP), pills pop, new activity flashes.
 using IPop.Application.Tickets;
@@ -30,14 +30,16 @@ public partial class Tickets
 
     [Inject] private PhoneState Phone { get; set; } = default!;
     private bool phoneMore, phoneDetailPushed;
-    private string? phoneListError, phoneDetailError, phoneMessagesError;
+    private string? phoneListError, phoneDetailError, messagesError;
     private DotNetObjectReference<Tickets>? phoneRef;
     private void PhoneChanged() => _ = InvokeAsync(StateHasChanged);
     private string FollowUpUrl(TicketDetailDto t) => CalLinks.NewMeeting($"Follow up: {t.Title}", start: DateTime.Today.AddDays(1).AddHours(9), minutes: 30, notes: Nav.ToAbsoluteUri($"/tickets/{t.Id}").ToString(), from: $"From ticket “{t.Title}”");
     private async Task PhoneBack()
     {
         phoneMore = false;
-        if (phoneDetailPushed) { phoneDetailPushed = false; await JS.InvokeVoidAsync("ipop.mobile.popDetail"); }
+        // The browser's Back runs MobileBack; popping and navigating at once would land on the ticket again.
+        if (phoneDetailPushed && await JS.InvokeAsync<bool>("ipop.mobile.backDetail")) return;
+        phoneDetailPushed = false;
         BackToList();
     }
     [JSInvokable] public Task MobileBack() { phoneDetailPushed = false; BackToList(); return Task.CompletedTask; }
@@ -97,6 +99,7 @@ public partial class Tickets
         Layout?.SetHeader("Tickets", "ICT tickets via iDesk");
         sub = Auth.On<TicketChanged>(TicketEvents.Changed, e => _ = InvokeAsync(() => OnLiveChangedAsync(e?.Id)));
         await Auth.LoadMeAsync();
+        KeepReplies();
         list = Cache.Peek<TicketListDto>(CacheKey);
         var mirror = await Api.ListAsync();
         if (mirror.Value is { } m) Apply(m);
@@ -111,6 +114,8 @@ public partial class Tickets
         retryNote = null;
         copied = false;
         needGlide = true;
+        chatToEnd = true;
+        replySent = false;
         if (Id is not { } id) { detail = null; detailMissing = false; return; }
         // Selecting a closed ticket from a link while "Open" is on switches to "All" so it is visible.
         if (!showAll && list?.Tickets.FirstOrDefault(t => t.Id == id) is { } row && !TicketStatus.IsOpen(row.Status)) showAll = true;
@@ -131,6 +136,7 @@ public partial class Tickets
             if (flipPending) { flipPending = false; await JS.InvokeVoidAsync("ipopTickets.flipPlay", RowsSel); }
             else if (needGlide || glideInstant) { await JS.InvokeVoidAsync("ipopTickets.glide", RowsSel, glideInstant); }
             if (list is not null) { needGlide = false; glideInstant = false; }
+            await SettleChatAsync();
         }
         catch (JSDisconnectedException) { }
         catch (InvalidOperationException) { } // prerender / tests without JS
@@ -224,8 +230,10 @@ public partial class Tickets
         StateHasChanged();
         var r = await Api.GetMessagesAsync(id);
         if (msgsFor != id) return;
-        if (r.Value is not { } m) { phoneMessagesError = "Couldn't load iDesk messages."; StateHasChanged(); return; }
-        phoneMessagesError = null;
+        if (r.Value is not { } m) { messagesError = "Couldn't load iDesk messages."; StateHasChanged(); return; }
+        messagesError = null;
+        if (msgs is null || m.Messages.Count > msgs.Messages.Count) chatToEnd = true;
+        if (!m.Offline) replies.Settle(id, m.Messages);
         msgsUnread = Math.Max(m.Unread, msgs is null ? 0 : msgsUnread);
         msgs = m;
         if (m.Unread > 0 && list is not null)

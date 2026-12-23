@@ -37,7 +37,7 @@ else { @FormContent }
 
     </text>;
     private RenderFragment FormContent => @<text>
-<div class="tk-formwrap" id="tk-form" data-attach-scope>
+<div class="tk-formwrap tk2-new" data-attach-scope>
     <div class="tk-form-h">
         <a class="tk-btn ghost sm" href="/tickets"><i data-lucide="chevron-left"></i>Tickets</a>
         <span class="sp"></span>
@@ -47,7 +47,9 @@ else { @FormContent }
         </span>
     </div>
 
+    <div class="tk2-fs" id="tk-form-scroll">
     <div class="tk-form @(fadeKey > 0 ? "mi-fade-in" : "")" @key="fadeKey">
+        <div class="tk2-t">
         <div class="tk-collapse @(notRegistered ? "open" : "")">
             <div>
                 <div class="tk-callout tk-nr @(nrFlash ? "flash" : "")" style="margin-top:4px">
@@ -69,6 +71,9 @@ else { @FormContent }
         {
             <div class="tk-callout err mi-rise"><i data-lucide="alert-triangle"></i><div><b>@formError.Value.Title</b><p style="margin:0">@formError.Value.Body</p></div></div>
         }
+        </div>
+
+        <div class="tk2-l">
 
         <div class="fs-t">Where should it go?</div>
         @if (modules is null)
@@ -111,9 +116,12 @@ else { @FormContent }
                             {
                                 var c = mod.Categories[i];
                                 var on = c == s.Category;
-                                <button type="button" class="chip @(on ? "on" : "") @(catStagger ? "mi-rise" : "")" style="@(catStagger ? $"animation-delay:{i * 35}ms" : "")"
+                                var help = mod.CategoryDescriptions?.GetValueOrDefault(c);
+                                <button type="button" class="@(help is null ? "chip" : "tk2-hi") @(on ? "on" : "") @(catStagger ? "mi-rise" : "")" style="@(catStagger ? $"animation-delay:{i * 35}ms" : "")"
                                         role="radio" aria-checked="@(on ? "true" : "false")" @onclick="() => PickCategory(c)">
-                                    <i data-lucide="@TicketUi.CategoryIcon(c)"></i>@TicketUi.CategoryLabel(c)
+                                    <i data-lucide="@TicketUi.CategoryIcon(c)"></i>
+                                    @if (help is null) { <text>@TicketUi.CategoryLabel(c)</text> }
+                                    else { <span><b>@TicketUi.CategoryLabel(c)</b><small>@help</small></span> }
                                 </button>
                             }
                         </div>
@@ -130,7 +138,12 @@ else { @FormContent }
             </div>
 
             @if (Phone.IsPhone) { @QuickTemplates }
+        }
+        </div>
 
+        <div class="tk2-rr">
+        @if (modules is not null)
+        {
             <div class="tk-collapse @(IsInstall ? "open" : "")">
                 <div>
                     <div class="fs-t">Installation</div>
@@ -262,16 +275,31 @@ else { @FormContent }
                 </div>
             </div></div>
 
+        }
+        </div>
+    </div>
+    </div>
+
+    @if (modules is not null)
+    {
+        <div class="tk2-bar">
             <div class="tk-submitbar">
-                <small>Filed as <b>@MyName</b> · from your iPop account</small>
+                @if (errKey is not null)
+                {
+                    <small class="tk2-be" role="status"><i data-lucide="circle-alert"></i>@BarError</small>
+                }
+                else
+                {
+                    <small>Filed as <b>@MyName</b> · from your iPop account</small>
+                }
                 <span class="sp"></span>
                 <button type="button" class="tk-btn" @onclick="DiscardDraftAsync" disabled="@submitting">Discard draft</button>
                 <button type="button" class="tk-btn pri" @onclick="SubmitAsync" disabled="@submitting">
                     @if (submitting) { <span class="tk-spin"></span><span>Sending…</span> } else { <i data-lucide="send"></i><span>Submit ticket</span> }
                 </button>
             </div>
-        }
-    </div>
+        </div>
+    }
 
     @if (sheet is { } done)
     {

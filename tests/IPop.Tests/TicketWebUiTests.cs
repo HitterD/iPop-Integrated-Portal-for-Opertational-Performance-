@@ -95,10 +95,11 @@ public class TicketWebUiTests
             new("resolved", "IN_PROGRESS", "RESOLVED", "Rizky", t0.AddHours(2)),
         ]);
         var rows = TicketUi.Activity(t, t0.AddDays(2));
-        Assert.Equal(["check", "play", "user", "send"], rows.Select(r => r.Icon));
+        // The ticket changed after its last event (a day later), so that shows on top.
+        Assert.Equal(["refresh-cw", "check", "play", "user", "send"], rows.Select(r => r.Icon));
         Assert.Contains("Submitted from iPop", rows[^1].Text.Value);
         Assert.Contains("IPOP-ICT-2026-000042", rows[^1].Sub);
-        Assert.Contains("&lt;Aditya&gt;", rows[2].Text.Value); // assignee names are encoded
+        Assert.Contains("&lt;Aditya&gt;", rows[3].Text.Value); // assignee names are encoded
     }
 
     [Fact]

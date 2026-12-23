@@ -962,6 +962,13 @@ public sealed partial class TicketService(
             remote = ticketRef; ideskId = ticketRef;   // an iDesk ticket id (agent side)
         }
         if (remote is null) return new(TicketReplyKind.NotFound, null);
+        // Closed and Cancelled are final in iDesk, so any copy of this ticket that says so is enough.
+        var finished = await db.Tickets.AsNoTracking()
+            .Where(x => (x.Id == mirrorId || x.IdeskTicketId == ideskId && ideskId != null)
+                && (x.Status == TicketStatus.Closed || x.Status == TicketStatus.Cancelled))
+            .Select(x => x.Status).FirstOrDefaultAsync(ct);
+        if (finished is not null)
+            return new(TicketReplyKind.Rejected, finished == TicketStatus.Closed ? "This ticket is closed." : "This ticket was cancelled.");
 
         var r = await idesk.ReplyAsync(remote, nik, text, ct);
         if (r.Ok)

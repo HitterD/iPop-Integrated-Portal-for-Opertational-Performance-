@@ -1,0 +1,168 @@
+/* Ticket detail in two columns (chat left, details right) and the two-column New ICT ticket form.
+   Loaded after tickets.css. Phone rules are in css/mobile/tickets.css. */
+
+/* ── detail: header, chat column, details panel ── */
+.tk-det.tk2 { container: tk2 / inline-size; display: flex; flex-direction: column; overflow: hidden; }
+.tk2 .tk-det-h { position: static; flex: none; }
+.tk2 .tk-det-h .crumb { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.tk2-g { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(272px, 27cqi, 344px); }
+.tk2-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.tk2-top { flex: none; padding: 16px 24px 14px; border-bottom: 1px solid var(--line); }
+.tk2-top h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.012em; line-height: 1.25; overflow-wrap: anywhere; }
+.tk2-top .tk-steps { margin: 14px 0 0; }
+.tk-steps .st, .tk-steps .st small { color: var(--ink-2); }
+.tk-steps .st.cur { color: var(--ink); }
+.tk2-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #f4f6f2 url('../../images/chat/coffee-light-faint.webp') center / 1120px 1190px; }
+[data-theme="dark"] .tk2-conv { background: #16231b url('../../images/chat/coffee-dark-faint.webp') center / 1120px 1190px; }
+.tk2-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.tk2-col { width: 100%; max-width: 860px; box-sizing: border-box; margin: 0 auto; padding: 16px 24px 6px; display: flex; flex-direction: column; gap: 10px; }
+.tk2-col > .tk-callout { margin: 0; }
+.tk2-col > .tk-callout.err { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+.tk2-col > .tk-callout.info { background: color-mix(in srgb, var(--info) 12%, var(--surface)); }
+.tk2-req { padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; }
+.tk2-req b { font-size: 12px; font-weight: 650; color: var(--ink-2); }
+.tk2-req p { margin: 3px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.tk2-req .tk-files { margin: 10px 0 0; }
+.tk2-col > :is(.tk-msgs-empty, .tk-msgs-off) { align-self: center; background: var(--surface); border-radius: 10px; padding: 7px 12px; }
+.tk2-col > .skel { flex: none; height: 38px; width: 60%; border-radius: 12px; }
+.tk2-col > .skel.r { align-self: flex-end; width: 45%; }
+
+/* ── bubbles ── */
+.tk2-day { align-self: center; }
+.tk2-day span { display: block; padding: 3px 12px; border-radius: 999px; background: var(--surface); font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.tk2-col .tk-msg { max-width: min(86%, 620px); }
+.tk-msg.cont { margin-top: -4px; }
+.tk-msg.cont .av { visibility: hidden; height: 0; }
+.tk2-bw { min-width: 0; }
+.tk2-col .tk-msg .bub { font-size: 13.5px; }
+.tk-msg time { color: var(--ink-2); font-size: 11px; white-space: nowrap; }
+.tk-msg.mine .bub { background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }
+.tk-msg .file { flex-wrap: wrap; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.tk-msg .file span { overflow-wrap: anywhere; min-width: 0; }
+.tk-msg.wait { opacity: .65; }
+.tk-msg.fail .bub { border-color: var(--danger); background: var(--danger-soft); }
+.tk2-fail { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-top: 5px; padding: 3px 6px 3px 10px; border-radius: 10px; background: var(--surface); font-size: 12.5px; }
+.tk2-fail > span, .tk2-fail > i { padding: 3px 0; color: var(--danger); }
+.tk2-fail > i { display: flex; }
+.tk2-fail .lucide { width: 14px; height: 14px; }
+.tk2-fail button { height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: var(--surface-3); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.tk2-fail button:hover { background: var(--line-2); }
+
+/* ── resolved, reply box, finished ── */
+.tk2-foot { flex: none; padding: 8px 24px 16px; }
+.tk2-foot > * { max-width: 812px; margin-inline: auto; box-sizing: border-box; }
+.tk2-confirm { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); align-items: center; flex-wrap: wrap; margin-bottom: 10px; padding: 11px 14px; }
+.tk2-confirm > div { flex: 1 1 200px; min-width: 0; }
+.tk2-confirm p { margin: 0; }
+.tk2-lk { color: var(--accent-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.tk2-conf { flex: none; }
+.tk2-cmp { display: flex; align-items: flex-end; gap: 4px; padding: 4px 5px; border: 1px solid var(--line-2); border-radius: 21px; background: var(--surface); transition: border-color .15s, box-shadow .15s; }
+.tk2-cmp:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.tk2-cmp textarea { flex: 1; min-width: 0; min-height: 32px; max-height: 140px; box-sizing: border-box; padding: 6px 4px; border: 0; outline: none; resize: none; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; }
+.tk2-cmp textarea::placeholder { color: var(--ink-3); }
+.tk2-clip, .tk2-send { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-2); cursor: pointer; transition: background-color .18s, color .18s; }
+.tk2-clip:hover { background: var(--surface-3); }
+:is(.tk2-clip, .tk2-send) .lucide { width: 17px; height: 17px; display: block; }
+.tk2-send { background: var(--tk-a6, var(--accent)); color: #fff; }
+[data-theme="dark"] .tk2-send { background: var(--accent); color: #06210f; }
+.tk2-send:disabled, [data-theme="dark"] .tk2-send:disabled { background: var(--surface-3); color: var(--ink-3); cursor: default; }
+.tk2-cnt { align-self: center; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.tk2-done { display: flex; align-items: center; gap: 9px; min-height: 52px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink); }
+.tk2-done > span { flex: 1; }
+.tk2-done > i { display: flex; }
+.tk2-done > i .lucide { width: 18px; height: 18px; color: var(--ink-2); }
+
+/* ── details panel ── */
+.tk2-side { min-height: 0; overflow-y: auto; padding: 18px 20px 24px; border-left: 1px solid var(--line); background: var(--surface); }
+.tk2-side h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.tk2-side dl { margin: 0; }
+.tk2-side dl + h3 { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.tk2-r { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; padding: 5px 0; font-size: 13px; line-height: 1.4; }
+.tk2-r dt { color: var(--ink-2); font-weight: 400; }
+.tk2-r dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.tk2-r small { display: block; font-size: 12px; color: var(--ink-2); }
+.tk2-r .pd { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; }
+.tk2-p { display: flex; align-items: center; gap: 7px; }
+.tk2-p .av { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 7px; color: #fff; font-size: 10px; font-weight: 600; }
+.tk2-side .tk-tl { margin-top: 8px; }
+.tk2-side .tk-tl .ev:last-child { margin-bottom: 0; }
+.tk-tl .ev small { color: var(--ink-2); }
+.sla-ok { color: var(--accent-ink); }
+:root:not([data-theme="dark"]) .sla-warn { color: #a34f00; }
+
+/* ── nothing selected ── */
+.tk2-empty { box-sizing: border-box; background: #f4f6f2 url('../../images/chat/coffee-light-faint.webp') center / 1120px 1190px; }
+[data-theme="dark"] .tk2-empty { background: #16231b url('../../images/chat/coffee-dark-faint.webp') center / 1120px 1190px; }
+.tk2-empty > div { padding: 36px 44px 32px; border-radius: 24px; background: var(--surface); box-shadow: 0 1px 2px rgba(20, 30, 24, .05), 0 18px 44px -28px rgba(20, 40, 30, .35); }
+[data-theme="dark"] .tk2-empty > div { box-shadow: 0 0 0 1px var(--line); }
+.tk2-empty .big { width: 60px; height: 60px; color: #fff; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, #fff), var(--accent)); }
+.tk2-empty h3 { font-size: 19px; font-weight: 700; }
+.tk2-empty p { font-size: 14px; max-width: 300px; color: var(--ink-2); }
+.tk2-empty .acts { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.tk2-empty .tk-btn { height: 36px; border-radius: 999px; padding: 0 16px; }
+
+@media (min-width: 901px) and (max-width: 1440px) { .tk-page { grid-template-columns: 320px minmax(0, 1fr); } }
+@media (min-width: 1800px) { .tk-page { grid-template-columns: 420px minmax(0, 1fr); } }
+/* Narrow detail: one column again, details above the chat. */
+@container tk2 (max-width: 719px) {
+  .tk2-g { display: flex; flex-direction: column; overflow-y: auto; }
+  .tk2-main { display: contents; }
+  .tk2-top { order: 0; }
+  .tk2-side { order: 1; flex: none; overflow: visible; border-left: 0; }
+  .tk2-conv { order: 2; flex: none; }
+  .tk2-scroll { overflow: visible; }
+  .tk2-foot { position: sticky; bottom: 0; }
+}
+@container tk2 (max-width: 640px) { .tk2 .tk-det-h .ghost span { display: none; } }
+
+/* ── New ICT ticket: two columns, the submit bar always in view ── */
+.tk2-new { display: flex; flex-direction: column; overflow: hidden; }
+.tk2-new .tk-form-h { position: static; flex: none; }
+.tk2-fs { flex: 1; min-height: 0; overflow-y: auto; }
+.tk2-new .tk-form { max-width: 1440px; padding: 20px 32px 32px; box-sizing: border-box; display: grid; grid-template-columns: minmax(424px, 5fr) minmax(0, 8fr); gap: 0 32px; align-items: start; }
+.tk2-t { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 16px; }
+.tk2-t > .tk-collapse.open, .tk2-t > .tk-callout { flex-basis: 100%; }
+.tk2-t > .tk-collapse:not(.open) { display: none; }
+.tk2-t > .tk-callout { margin: 10px 0 0; }
+.tk2-new .tk2-t h1 { margin: 0; font-size: 22px; }
+.tk2-new .tk-form .lead { margin: 0; }
+.tk2-l { position: sticky; top: 16px; min-width: 0; }
+.tk2-rr { min-width: 0; }
+.tk2-new .tk-form .fs-t { margin: 20px 2px 8px; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--ink-2); }
+.tk2-l > .fs-t:first-child, .tk2-rr > .fs-t:first-child, .tk2-rr > .tk-collapse:not(.open):first-child + .fs-t, .tk2-rr > .tk-collapse.open .fs-t { margin-top: 0 !important; }
+.tk2-new .tk-modg { grid-template-columns: 1fr 1fr; }
+.tk2-new .tk-mod { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 9px; align-content: start; padding: 10px; }
+.tk2-new .tk-mod .ic { grid-row: 1 / 3; width: 32px; height: 32px; margin: 0; }
+.tk2-new .tk-mod .ic .lucide { width: 18px; height: 18px; display: block; }
+.tk2-new .tk-mod b { margin: 0; line-height: 1.3; }
+.tk2-new .tk-mod > span:not(.ic) { align-self: start; font-size: 11.5px; line-height: 1.3; color: var(--ink-2); }
+.tk2-new .tk-mod.on { border-color: var(--accent); background: var(--tk-sel); box-shadow: 0 0 0 1px var(--accent); }
+.tk2-new .tk-card .f { padding-inline: 14px; }
+.tk2-l .tk-card .f { padding: 12px; }
+/* A category with helper text from iDesk gets its own wide choice. */
+.tk2-hi { flex-basis: 100%; display: flex; align-items: center; gap: 11px; padding: 9px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: border-color .18s, background-color .18s; }
+.tk2-hi:hover { background: var(--surface-3); }
+.tk2-hi > i { display: flex; }
+.tk2-hi .lucide { width: 17px; height: 17px; color: var(--ink-2); }
+.tk2-hi b { display: block; font-size: 13px; font-weight: 500; }
+.tk2-hi small { display: block; font-size: 12px; line-height: 1.35; color: var(--ink-2); }
+.tk2-hi.on { border-color: var(--accent); background: var(--tk-sel); box-shadow: 0 0 0 1px var(--accent); }
+.tk2-hi.on b { font-weight: 650; }
+.tk2-new :is(.hint, .opt, .tk-drop, .slots-l), .tk2-new .tk-sugg button:not(.on) { color: var(--ink-2); }
+.tk2-new .tk-drop b { color: var(--accent-ink); }
+.tk2-new .tk-cal .s, .tk2-new .tk-slot.on { background: var(--tk-a6); border-color: var(--tk-a6); }
+[data-theme="dark"] .tk2-new .tk-cal .s, [data-theme="dark"] .tk2-new .tk-slot.on { background: var(--accent); color: #06210f; }
+.tk2-bar { flex: none; border-top: 1px solid var(--line); background: var(--surface); }
+.tk2-bar .tk-submitbar { max-width: 1440px; margin: 0 auto; padding: 11px 32px; box-sizing: border-box; }
+.tk2-bar small { color: var(--ink-2); }
+.tk2-bar .tk-btn { height: 36px; }
+.tk2-be { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.tk2-bar small.tk2-be { color: var(--danger); }
+.tk2-be i { display: flex; }
+.tk2-be .lucide { width: 15px; height: 15px; }
+@media (min-width: 1500px) { .tk2-new .tk-form .inp.ta { height: 190px; } }
+@media (max-width: 1100px) {
+  .tk2-new .tk-form { grid-template-columns: minmax(0, 1fr); }
+  .tk2-l { position: static; }
+  .tk2-new .tk-form .tk2-rr > .fs-t:first-child, .tk2-new .tk-form .tk2-rr > .tk-collapse:not(.open):first-child + .fs-t { margin-top: 20px !important; }
+}
