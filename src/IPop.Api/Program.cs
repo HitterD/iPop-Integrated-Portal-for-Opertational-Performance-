@@ -415,6 +415,7 @@ builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>(
 builder.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.IDesktopToastSink, IPop.Api.Notifications.DesktopToastSink>();
 builder.Services.AddScoped<IPop.Infrastructure.Notifications.Push.PushDispatcher>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Notifications.Push.PushWorker>();
+if (outboundWorkers) builder.Services.AddHostedService<NotificationDigestWorker>();
 
 // News & Memos module (single table with type enum: news/announcement/memo)
 builder.Services.AddScoped<IPop.Application.News.INewsService, IPop.Infrastructure.News.NewsService>();

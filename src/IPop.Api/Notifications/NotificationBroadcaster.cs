@@ -19,6 +19,9 @@ public class NotificationBroadcaster(Microsoft.AspNetCore.SignalR.IHubContext<No
         return Task.WhenAll(deliveries.Select(d => SendAsync(d, ct)));
     }
 
+    public Task DigestAsync(Guid userId, NotificationDigest digest, CancellationToken ct = default) =>
+        hub.Clients.User(userId.ToString()).SendAsync("notificationDigest", new { digest.At, digest.Total, digest.ByCategory }, ct);
+
     /// A meeting passcode goes only to iPop open in a browser; the Notifier gets the same notice without it.
     private Task SendAsync(NotificationDeliveryState d, CancellationToken ct)
     {

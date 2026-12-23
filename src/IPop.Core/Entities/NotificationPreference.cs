@@ -32,7 +32,7 @@ public class NotificationPreference
     public bool? HideContent { get; set; }
     /// Tag filter last used, comma separated ("urgent,sign").
     public string? TagFilter { get; set; }
-    /// Slot of the last 08:00/13:00 summary, so only one server sends it.
+    /// When the last 08:00/13:00 summary went out: the next one counts from here, and only one server sends each.
     public DateTime? LastDigestAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

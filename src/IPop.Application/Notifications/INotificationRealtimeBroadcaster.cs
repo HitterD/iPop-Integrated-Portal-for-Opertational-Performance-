@@ -11,4 +11,7 @@ public interface INotificationRealtimeBroadcaster
     /// Callers pass the deliveries that just became Delivered/Read; the payload is
     /// the per-recipient state so the client can update its badge/list immediately.
     Task BroadcastAsync(IReadOnlyList<NotificationDeliveryState> deliveries, CancellationToken ct = default);
+
+    /// Sends "notificationDigest" to this person's connections (test fakes: nothing).
+    Task DigestAsync(Guid userId, NotificationDigest digest, CancellationToken ct = default) => Task.CompletedTask;
 }

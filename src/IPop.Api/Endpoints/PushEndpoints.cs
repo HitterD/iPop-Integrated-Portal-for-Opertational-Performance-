@@ -211,12 +211,7 @@ public static class PushEndpoints
         {
             var userId = await MyId(http, db, ct);
             if (userId is null) return Results.Unauthorized();
-            var p = await db.NotificationPreferences.FirstOrDefaultAsync(x => x.UserId == userId, ct);
-            if (p is null)
-            {
-                p = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value };
-                db.NotificationPreferences.Add(p);
-            }
+            var p = await IPop.Infrastructure.Notifications.NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
             p.PushShowPreview = req.ShowPreview;
             if (p.HideContent is not null) p.HideContent = !req.ShowPreview;   // the newer setting says the same for every module
             p.UpdatedAt = DateTime.UtcNow;

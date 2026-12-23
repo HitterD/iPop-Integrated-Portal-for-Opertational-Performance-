@@ -61,14 +61,25 @@ public static class NotificationQuiet
             var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (NotificationCategory.IsMuted(muted, eventType, targetUrl, NotificationGatewayService.ClassifyEventType(eventType))) return Muted;
         }
-        if (pref.QuietHoursEnabled && !(priority == "high" && pref.AllowImportant))
-        {
-            TimeZoneInfo tz;
-            try { tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId ?? "SE Asia Standard Time"); }
-            catch (TimeZoneNotFoundException) { tz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
-            if (NotificationGatewayService.IsInQuietHours(pref, now, tz)) return QuietHours;
-        }
+        if (pref.QuietHoursEnabled && !(priority == "high" && pref.AllowImportant)
+            && NotificationGatewayService.IsInQuietHours(pref, now, ZoneOf(timeZoneId))) return QuietHours;
         return null;
+    }
+
+    /// The person's time zone; WIB when they have none or it is unknown here.
+    internal static TimeZoneInfo ZoneOf(string? timeZoneId)
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById(string.IsNullOrWhiteSpace(timeZoneId) ? "SE Asia Standard Time" : timeZoneId); }
+        catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { return TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
+    }
+
+    /// Who must not be disturbed right now at all: quiet hours or Busy.
+    internal static async Task<HashSet<Guid>> HeldAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, DateTime now, CancellationToken ct)
+    {
+        var held = (await BusyAsync(db, userIds, now, ct)).ToHashSet();
+        foreach (var x in await db.NotificationPreferences.AsNoTracking().Where(p => userIds.Contains(p.UserId) && p.QuietHoursEnabled).Select(p => new { Pref = p, p.User.TimeZoneId }).ToListAsync(ct))
+            if (NotificationGatewayService.IsInQuietHours(x.Pref, now, ZoneOf(x.TimeZoneId))) held.Add(x.Pref.UserId);
+        return held;
     }
 
     /// People whose pop-ups must not show what a notification says. Until Hide content is switched on for every module this

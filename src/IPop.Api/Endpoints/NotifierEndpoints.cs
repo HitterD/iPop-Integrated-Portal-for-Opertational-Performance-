@@ -20,9 +20,6 @@ public record NotifierDeviceRow(Guid Id, string MachineName, string? WindowsUser
     string? Alias = null, string? Group = null, bool AlwaysAsk = false, string? UnattendedPermissions = null, string? AllowedPermissions = null,
     bool Excluded = false, string? Monitors = null);
 
-/// A leader of the signed-in person for the Notifier's priority inbox. Reason = why ("Manager", "General Manager",
-/// "BOD / GM level"). Never NIK or position (office rule).
-
 /// iPop Notifier desktop app (docs/notifier/PLAN.md):
 ///   POST /api/notifier/devices/register  — the app reports this PC (sign-in and every heartbeat)
 ///   GET  /api/notifier/devices           — ICT/IT department or Admin: every PC for remote help (mockup v2 §3)
