@@ -12,7 +12,8 @@ namespace IPop.Infrastructure.Hub;
 
 /// What the Hub services share: membership checks, names, system lines, notifications and realtime pushes.
 /// Notifications and pushes are best effort: a failed push never fails the request.
-public sealed class HubCore(IPopDbContext db, INotificationGatewayService gateway, IRealtime realtime, ILogger<HubCore> log)
+public sealed partial class HubCore(IPopDbContext db, INotificationGatewayService gateway, IRealtime realtime, ILogger<HubCore> log,
+    INotificationNeeds? needs = null)
 {
     public IPopDbContext Db => db;
     public IRealtime Realtime => realtime;

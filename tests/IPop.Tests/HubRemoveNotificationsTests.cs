@@ -42,12 +42,12 @@ public partial class HubRemoveNotificationsTests
         }
     }
 
-    private sealed record Services(HubCore Core, HubService Hub, HubPeopleService People);
+    internal sealed record Services(HubCore Core, HubService Hub, HubPeopleService People);
 
-    private static Services Over(HubWorld w, IPopDbContext db)
+    internal static Services Over(HubWorld w, IPopDbContext db)
     {
         var gateway = new NotificationGatewayService(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new Quiet(), new PushQueue());
-        var core = new HubCore(db, gateway, w.Rt, NullLogger<HubCore>.Instance);
+        var core = new HubCore(db, gateway, w.Rt, NullLogger<HubCore>.Instance, new NotificationNeeds(db, NullLogger<NotificationNeeds>.Instance, w.Rt));
         var builder = new HubTopicBuilder(core);
         return new Services(core, new HubService(db, core, builder), new HubPeopleService(db, core, builder));
     }
@@ -66,7 +66,7 @@ public partial class HubRemoveNotificationsTests
     }
 
     /// Yuli is out of the topic: she leaves, or Rina (the starter) removes her.
-    private static async Task OutAsync(HubWorld w, Services s, Guid topic, bool leave) =>
+    internal static async Task OutAsync(HubWorld w, Services s, Guid topic, bool leave) =>
         Assert.True(leave ? (await s.People.LeaveAsync(w.Yuli.Id, topic, default)).Success
             : (await s.People.RemoveAsync(w.Rina.Id, topic, w.Yuli.Id, default)).Success);
 

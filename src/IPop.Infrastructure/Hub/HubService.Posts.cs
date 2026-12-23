@@ -72,6 +72,7 @@ public sealed partial class HubService
         topic.UpdatedAt = now;
         await core.TouchReadAsync(me, topicId, now, ct);
         await db.SaveChangesAsync(ct);
+        await core.CloseNeedsAsync(topicId, [me]);
 
         var name = await core.NameAsync(me, ct);
         var everyone = await core.MemberIdsAsync(topicId, ct);
@@ -85,6 +86,8 @@ public sealed partial class HubService
         if (ask is not null) await core.NotifyAsync([ask.ToUserId], "hub.ask", $"{name} needs your answer", line, topicId, "high", ct, postId: post.Id);
         await core.NotifyAsync(mentioned.ToList(), "hub.mention", $"{name} mentioned you in The Hub", line, topicId, "high", ct, postId: post.Id);
         if (quoted is { } to2) await core.NotifyAsync([to2], "hub.mention", $"{name} quoted you in The Hub", line, topicId, "high", ct, postId: post.Id);
+        // Someone with the topic open may have read or answered the post before their notification was written.
+        await core.CloseNeedsAsync(topicId, [.. mentioned, .. new[] { quoted, ask?.ToUserId }.OfType<Guid>()]);
         await core.NotifyAsync(others, "hub.reply", $"{name} replied in The Hub", line, topicId, "normal", ct, postId: post.Id);
         await core.PushChangedAsync(topicId, ct);
         if (answered.Count > 0) await core.PushBadgeAsync([me], ct);
@@ -136,6 +139,7 @@ public sealed partial class HubService
         var topic = await db.HubTopics.FirstAsync(t => t.Id == topicId, ct);
         if (topic.BestPostId == postId) topic.BestPostId = null;
         await db.SaveChangesAsync(ct);
+        await core.CloseNeedsAsync(topicId);
         await core.PushChangedAsync(topicId, ct);
         if (open.Count > 0) await core.PushBadgeAsync(open.Select(a => a.ToUserId), ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, now, ct));
