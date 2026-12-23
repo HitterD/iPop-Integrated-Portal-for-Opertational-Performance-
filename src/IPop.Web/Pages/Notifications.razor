@@ -329,7 +329,7 @@
 
                                 @if (MailOf(n) is { } mail)
                                 {
-                                    <p class="notifs-dt-text">@Shown(n, mail.Text)</p>
+                                    <p class="notifs-dt-text">@MailText(n, mail)</p>
                                 }
                                 else if (detail?.Messages is { Count: > 0 } msgs)
                                 {

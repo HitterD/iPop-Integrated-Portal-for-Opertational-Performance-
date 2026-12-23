@@ -12,7 +12,8 @@ public partial class Notifications
     private sealed record DetailMsg(string Name, bool Mine, string Text, DateTime At, bool Deleted = false);
     private sealed record TicketFacts(string? Number, string Status, string? Priority, string? Assignee);
     private sealed record Update(string Icon, string Text, DateTime At, bool IsNew);
-    private sealed record MailPreview(string Subject, string Text, string From, string? Department, string? To, IReadOnlyList<string> Attachments);
+    /// <param name="Text">Passcodes hidden; <paramref name="Original"/> is what "Show passcode" puts in its place.</param>
+    private sealed record MailPreview(string Subject, string Text, string Original, string From, string? Department, string? To, IReadOnlyList<string> Attachments);
     private sealed record DetailData(string Key, IReadOnlyList<DetailMsg>? Messages, TicketFacts? Ticket, string? UnavailableNote = null)
     {
         public IReadOnlyList<Update>? Updates { get; init; }
@@ -37,13 +38,15 @@ public partial class Notifications
     private string Shown(NotificationItemDto n, string text) => Revealed(n) ? text : Masked(text);
     private bool HasSecret(NotificationItemDto n)
     {
-        if (MailOf(n) is { } mail) return Masked(mail.Text) != mail.Text || Masked(mail.Subject, title: true) != mail.Subject;
+        if (MailOf(n) is { } mail) return Masked(mail.Text) != mail.Original || Masked(mail.Subject) != mail.Subject;
         return detail?.Key == n.Key && detail.Messages is { Count: > 0 } msgs
             ? msgs.Any(m => Masked(m.Text) != m.Text)
             : Masked(BodyText(n)) != BodyText(n);
     }
 
     private MailPreview? MailOf(NotificationItemDto n) => detail?.Key == n.Key ? detail.Mail : null;
+
+    private string MailText(NotificationItemDto n, MailPreview mail) => Revealed(n) ? mail.Original : Masked(mail.Text);
 
     /// The big heading: a mail's subject (its title is the sender, who already heads the preview), else the title.
     private string Heading(NotificationItemDto n) =>
@@ -158,12 +161,14 @@ public partial class Notifications
 
     /// The mail itself, from the mail API: it answers only a participant, and reading it here does not mark it read
     /// (that is a separate call, which only the Mail page makes). Null = not mine, gone, or it could not be read.
-    private async Task<MailPreview?> LoadMailAsync(Guid mailId)
+    private async Task<MailPreview?> LoadMailAsync(Guid mailId, int seq)
     {
         var res = await Auth.GetResultAsync<MailDto>($"/api/mail/{mailId}");
-        if (!res.IsOk || res.Value is not { } mail) return null;
+        // The reader may be on another row by now: nothing more to ask for this one.
+        if (seq != detailSeq || !res.IsOk || res.Value is not { } mail) return null;
         var sender = await Auth.GetResultAsync<PersonDto>($"/api/chat/users/{mail.SenderId}");
-        return new MailPreview(mail.Subject, MailPreviewText.From(mail.Body), IPop.Application.PersonName.Display(mail.SenderName),
+        var (text, original) = MailPreviewText.Both(mail.Body);
+        return new MailPreview(mail.Subject, text, original, IPop.Application.PersonName.Display(mail.SenderName),
             sender.IsOk ? sender.Value?.Department : null, ToLine(mail), mail.Attachments?.Select(a => a.FileName).ToList() ?? []);
     }
 
@@ -225,7 +230,7 @@ public partial class Notifications
             {
                 d = await LoadIdeskAgentDetailAsync(n, agentRef.Ref);
             }
-            else if (mailId is { } id && await LoadMailAsync(id) is { } mail)
+            else if (mailId is { } id && await LoadMailAsync(id, seq) is { } mail)
             {
                 d = new DetailData(n.Key, null, null) { Mail = mail };
             }

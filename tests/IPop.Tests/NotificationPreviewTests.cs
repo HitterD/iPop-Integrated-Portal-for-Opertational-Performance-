@@ -106,6 +106,36 @@ public class NotificationPreviewTests
         Assert.Contains("482913", cut.Find(".nf-dt-m .notifs-dt-text").TextContent);
     }
 
+    /// A password in a table, or on the line under its name, is as secret as one written after a colon (review of #281).
+    [Theory]
+    [InlineData("<table><tr><td>Username</td><td>mia</td></tr><tr><td><b>Password</b></td><td>Santos2026</td></tr></table>")]
+    [InlineData("<div>Password</div><div>Santos2026</div>")]
+    [InlineData("<p>Password:</p><p><span>Santos2026</span></p>")]
+    public async Task A_password_in_its_own_cell_or_line_is_hidden_until_asked(string body)
+    {
+        var (ctx, _, cut) = await Open(a => { a.Rows.Add(MailRow()); a.Mail = Mail(body); });
+        using var _ = ctx;
+        cut.WaitForAssertion(() => Assert.Contains("hidden", cut.Find(".nf-dt-m .notifs-dt-text").TextContent));
+        Assert.DoesNotContain("Santos2026", cut.Markup);
+        cut.Find("[data-a=show]").Click();
+        Assert.Contains("Santos2026", cut.Find(".nf-dt-m .notifs-dt-text").TextContent);
+    }
+
+    [Theory]
+    [InlineData("<div>Your PIN</div><div>4821</div>", "Your PIN\nhidden")]
+    [InlineData("<p><b>Kata sandi</b></p><p>123 456</p>", "Kata sandi\n\nhidden")]
+    [InlineData("Username<br>mia<br>Password<br>Santos2026<br>Thanks", "Username\nmia\nPassword\nhidden\nThanks")]
+    [InlineData("<div>Pin</div><div>Board meeting at 9</div>", "Pin\nBoard meeting at 9")]
+    [InlineData("<div>Spin</div><div>2026</div>", "Spin\n2026")]
+    public void A_value_on_the_line_under_its_name_is_hidden(string html, string shown) => Assert.Equal(shown, MailPreviewText.Both(html).Masked);
+
+    [Theory]
+    [InlineData("<table><tr><th>Qty</th><td>12</td><td>Pump</td></tr><tr><td>1</td></tr></table>", "Qty 12 Pump\n1")]
+    [InlineData("Hi all,<p>The alarm</p>", "Hi all,\nThe alarm")]
+    [InlineData("Hi<div>there</div>and<ul><li>one</li></ul>after<h3>Title</h3>text<blockquote>quoted</blockquote>end", "Hi\nthere\nand\n• one\n\nafter\nTitle\ntext\nquoted\n\nend")]
+    [InlineData("<div>Regards</div><div>Dimas</div>", "Regards\nDimas")]
+    public void Cells_and_blocks_do_not_run_into_each_other(string html, string text) => Assert.Equal(text, MailPreviewText.From(html));
+
     [Fact]
     public async Task A_mail_that_is_gone_or_not_mine_keeps_what_the_notification_says()
     {
