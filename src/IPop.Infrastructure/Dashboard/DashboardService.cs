@@ -232,7 +232,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Select(m => new DashboardAttentionItem("missed-call",
                 $"Missed call from {m.Caller!.Name}", LocalLabel(m.StartedAt, tz, localToday), "Call back", "/calls", PeopleViewer.Nik(isAdmin, m.Caller.Nik), m.Caller.UserId, m.CallId)));
 
-        // Tickets iDesk marked resolved wait for the requester (same rule as TicketsBadgeProvider). Confirming happens in iDesk.
+        // Tickets iDesk marked resolved wait for the requester (same rule as TicketsBadgeProvider).
         var confirmTickets = await db.Tickets.AsNoTracking()
             .Where(x => x.UserId == userId && x.RemovedAt == null && x.Status == IPop.Application.Tickets.TicketStatus.Resolved)
             .OrderByDescending(x => x.ResolvedAt ?? x.UpdatedAt)

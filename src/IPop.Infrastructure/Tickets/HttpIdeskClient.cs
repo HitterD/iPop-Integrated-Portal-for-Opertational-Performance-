@@ -208,6 +208,15 @@ public sealed class HttpIdeskClient : IIdeskClient
         return new(outcome, outcome == IdeskOutcome.Ok, msg);
     }
 
+    public async Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
+    {
+        // The signature covers the body only, so the signed body names the ticket too.
+        var body = JsonSerializer.Serialize(new { nik, ticketId = ideskTicketId });
+        var (outcome, json, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ideskTicketId) + "/confirm-resolution",
+            body, ct, once: true, confirming: true);
+        return outcome == IdeskOutcome.Ok ? ParseOne(json!) : new(outcome, null, msg);
+    }
+
     public async Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default)
     {
         var path = $"zoom-bookings?nik={Uri.EscapeDataString(nik)}&from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}";
@@ -226,7 +235,8 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
     }
 
-    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, bool once = false)
+    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct,
+        bool once = false, bool confirming = false)
     {
         if (!_options.IsConfigured)
         {
@@ -269,7 +279,9 @@ public sealed class HttpIdeskClient : IIdeskClient
         return code switch
         {
             // A proxy also answers 404 while iDesk is down: only iDesk's own answer means "no such thing".
-            404 when IsIdeskNotFound(json) => (IdeskOutcome.NotFound, null, message),
+            404 when IsIdeskAnswer(json, 404) => (IdeskOutcome.NotFound, null, message),
+            403 when confirming && IsIdeskAnswer(json, 403) => (IdeskOutcome.Forbidden, null, message),
+            409 when confirming => (IdeskOutcome.Conflict, null, message),
             422 => (IdeskOutcome.NotRegistered, null, message),
             // 401/403 = clock or secret mismatch, 408/429/5xx = transient: none is the user's fault.
             401 or 403 or 404 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
@@ -378,13 +390,14 @@ public sealed class HttpIdeskClient : IIdeskClient
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
 
-    private static bool IsIdeskNotFound(string json)
+    /// iDesk's own error body names its status; a proxy in between answers something else.
+    private static bool IsIdeskAnswer(string json, int status)
     {
         try
         {
             using var doc = JsonDocument.Parse(json);
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("statusCode", out var s)
-                && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var code) && code == 404;
+                && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var code) && code == status;
         }
         catch (JsonException) { return false; }
     }

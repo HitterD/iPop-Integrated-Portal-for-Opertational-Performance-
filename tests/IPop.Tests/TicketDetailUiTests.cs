@@ -170,15 +170,6 @@ public class TicketDetailUiTests
     }
 
     [Fact]
-    public void Resolved_says_honestly_that_confirming_happens_in_idesk()
-    {
-        var (ctx, cut, _) = Open(a => a.Ticket = Detail("RESOLVED")); using var __ = ctx;
-        var confirm = cut.Find("a.tk2-conf");
-        Assert.Equal(("Confirm in iDesk", "https://idesk.example/t/1"), (confirm.TextContent.Trim(), confirm.GetAttribute("href")));
-        Assert.Contains("Reopen it in iDesk", cut.Find(".tk-callout").TextContent);
-    }
-
-    [Fact]
     public void Side_panel_shows_the_requested_time_and_hides_rows_without_data()
     {
         var (ctx, cut, _) = Open(a => a.Ticket = Detail("TODO", "2026-10-13", "09:00")); using var __ = ctx;

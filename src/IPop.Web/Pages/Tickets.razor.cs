@@ -112,6 +112,7 @@ public partial class Tickets
         if (Id == loadedId) return;
         loadedId = Id;
         retryNote = null;
+        confirmFailed = null;
         copied = false;
         needGlide = true;
         chatToEnd = true;

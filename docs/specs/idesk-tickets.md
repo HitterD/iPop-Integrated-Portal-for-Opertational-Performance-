@@ -11,7 +11,9 @@ HC ticketing comes later through the same page; for now there is one provider (i
 
 - One page `/tickets`, thin `ITicketProvider`-style seam; HC tab hidden until a second provider exists.
 - Requester is always the signed-in user (their NIK). Everyone sees only their own tickets, admins too.
-- No cancel/edit/confirm after creation. Text replies can be sent from the ticket (files stay in iDesk);
+- The requester confirms a RESOLVED ticket from the Dashboard or the ticket page (`POST /api/tickets/{id}/confirm`, no body):
+  the server sends iDesk the signed-in user's own NIK. A lost answer is settled by reading the ticket, never by confirming twice.
+- No cancel/edit after creation. Text replies can be sent from the ticket (files stay in iDesk);
   Closed and Cancelled tickets take none. "Open in iDesk" for the rest.
 - Replies carry no idempotency key (iDesk's iPop endpoint takes none): iPop never resends by itself, and
   "Try again" / "Edit" first re-read the chat and drop the reply if it is already there.

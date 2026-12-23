@@ -54,6 +54,7 @@
 .tk2-confirm { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); align-items: center; flex-wrap: wrap; margin-bottom: 10px; padding: 11px 14px; }
 .tk2-confirm > div { flex: 1 1 200px; min-width: 0; }
 .tk2-confirm p { margin: 0; }
+.tk2-confirm .tk2-cerr { color: var(--danger); font-weight: 600; }
 .tk2-lk { color: var(--accent-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .tk2-conf { flex: none; }
 .tk2-cmp { display: flex; align-items: flex-end; gap: 4px; padding: 4px 5px; border: 1px solid var(--line-2); border-radius: 21px; background: var(--surface); transition: border-color .15s, box-shadow .15s; }

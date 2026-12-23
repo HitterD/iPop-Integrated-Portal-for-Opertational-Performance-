@@ -279,14 +279,14 @@ public partial class Dashboard
     private bool IsDirect(AttentionDto a) => a.Kind switch
     {
         "missed-call" => a.PeerUserId is not null,
-        "ticket" => true,
+        "ticket" => CanConfirm(a),
         "overdue" => OverdueTask(a) is not null,
         _ => false,
     };
 
     private TaskDto? OverdueTask(AttentionDto a) => a.RefId is { } id ? data?.MyTasks.FirstOrDefault(t => t.Id == id) : null;
 
-    private string CtaOf(AttentionDto a) => a.Kind == "overdue" && IsDirect(a) ? "Complete" : a.Cta;
+    private string CtaOf(AttentionDto a) => a.Kind == "overdue" && IsDirect(a) ? "Complete" : a.Kind == "ticket" && !CanConfirm(a) ? "Open" : a.Cta;
 
     private static string AttIcon(string kind) => kind switch
     {
@@ -323,6 +323,7 @@ public partial class Dashboard
             finally { working.Remove(key); }
             return;
         }
+        if (a.Kind == "ticket" && CanConfirm(a)) { await ConfirmTicket(a); return; }
         if (a.Kind == "overdue" && OverdueTask(a) is { } task) { await CompleteTask(task); return; }
         Nav.NavigateTo(a.Url);
     }

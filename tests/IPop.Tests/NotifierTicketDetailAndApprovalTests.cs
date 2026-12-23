@@ -172,6 +172,7 @@ public class NotifierTicketDetailAndApprovalTests
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(Messages.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskMessages>(IdeskOutcome.NotFound));
         public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default) => throw new NotImplementedException();
     }
 
