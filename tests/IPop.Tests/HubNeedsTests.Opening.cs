@@ -10,13 +10,59 @@ using static IPop.Tests.HubRemoveNotificationsTests;
 
 namespace IPop.Tests;
 
-/// A mention in the post that starts a topic (BIGIS 473): it arrives as "hub.topic_new" and waits like any mention.
+/// A mention in the post that starts a topic (BIGIS 473): it arrives as "hub.mention" and waits like any mention.
 public partial class HubNeedsTests
 {
     private static async Task<List<DateTime?>> UntilAsync(HubWorld w, Guid user)
     {
         await using var db = w.T.Verify();
         return await db.NotificationDeliveries.Where(d => d.UserId == user && d.Needs == NotificationNeed.Reply).Select(d => d.NeedsUntil).ToListAsync();
+    }
+
+    /// Owner decision: a mention always gets through "Important only". Whoever is named when the topic starts hears it as a
+    /// mention, the rest of the topic as a new topic, nobody twice and nobody outside it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_those_named_in_the_opening_post_get_a_pop_up_under_Important_only(bool byDepartment)
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        foreach (var user in new[] { w.Dedi.Id, w.Yuli.Id })
+            w.T.Db.NotificationPreferences.Add(new NotificationPreference { Id = Guid.NewGuid(), UserId = user, ImportantOnly = true });
+        await w.T.Db.SaveChangesAsync();
+        var (named, other) = byDepartment ? (w.Dedi, w.Yuli) : (w.Yuli, w.Dedi);
+        var token = byDepartment ? HubMentions.Token(new HubSegment.Department(w.Dedi.DepartmentId!.Value, "PPIC")) : At(w.Yuli);
+
+        var topic = await TopicAsync(w, s, need: $"{token} {At(w.Lina)} how much is left?");   // Lina isn't invited
+
+        await using var v = w.T.Verify();
+        var rows = await v.NotificationDeliveries
+            .Select(d => new { d.UserId, d.Request.EventType, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.QuietReason }).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        var mention = Assert.Single(rows, r => r.UserId == named.Id);
+        var news = Assert.Single(rows, r => r.UserId == other.Id);
+        Assert.Equal(("hub.mention", (string?)null), (mention.EventType, mention.QuietReason));
+        Assert.Equal(("hub.topic_new", (string?)"important_only"), (news.EventType, news.QuietReason));
+        Assert.Equal((news.Title, news.Body), (mention.Title, mention.Body));   // the words don't change
+        var op = await v.HubPosts.Where(p => p.TopicId == topic && p.Kind == "op").Select(p => p.Id).SingleAsync();
+        Assert.Equal($"/hub/{topic}?p={op}", mention.TargetUrl);
+        Assert.Equal($"/hub/{topic}", news.TargetUrl);
+    }
+
+    /// Before this change the opening mention arrived as "hub.topic_new" with a time limit; those rows still wait to be read.
+    [Fact]
+    public async Task An_opening_mention_written_as_a_new_topic_still_waits_to_be_read()
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        var topic = await TopicAsync(w, s, need: $"{At(w.Yuli)} how much is left?");
+        await using var db = w.T.Verify();
+        await db.NotificationRequests.Where(r => r.EventType == "hub.mention")
+            .ExecuteUpdateAsync(x => x.SetProperty(r => r.EventType, "hub.topic_new").SetProperty(r => r.TargetUrl, $"/hub/{topic}"));
+        var post = await PostAsync(s, w.Rina.Id, topic, "Extra");
+        Assert.True((await s.Hub.DeletePostAsync(w.Rina.Id, topic, post, default)).Success);
+        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        await ReadAsync(s, w.Yuli.Id, topic);
+        Assert.Empty(await OpenAsync(w, w.Yuli.Id));
     }
 
     [Theory]
@@ -29,12 +75,12 @@ public partial class HubNeedsTests
         var w = HubWorld.Make(); var s = Over(w, w.T.Db);
         var before = DateTime.UtcNow;
         var topic = await TopicAsync(w, s, need: $"{At(w.Yuli)} how much is left?");
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
         Assert.Empty(await OpenAsync(w, w.Dedi.Id));      // not mentioned
         var until = Assert.Single(await UntilAsync(w, w.Yuli.Id));
         Assert.InRange(until!.Value, before + NotificationRules.MentionFor, DateTime.UtcNow + NotificationRules.MentionFor);
         await s.Hub.GetAsync(w.Yuli.Id, topic, markRead: false, default);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
 
         if (how == "read") await ReadAsync(s, w.Yuli.Id, topic);
         else if (how == "open") await s.Hub.GetAsync(w.Yuli.Id, topic, markRead: true, default);
@@ -49,7 +95,7 @@ public partial class HubNeedsTests
         var w = HubWorld.Make(); var s = Over(w, w.T.Db);
         var ppic = HubMentions.Token(new HubSegment.Department(w.Dedi.DepartmentId!.Value, "PPIC"));
         await TopicAsync(w, s, need: $"{ppic} {At(w.Lina)} how much is left?");
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Dedi.Id));
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
         await using var v = w.T.Verify();
         Assert.False(await v.NotificationDeliveries.AnyAsync(d => d.UserId == w.Head.Id || d.UserId == w.Lina.Id));
@@ -66,7 +112,7 @@ public partial class HubNeedsTests
         var res = new HubResolutionService(w.T.Db, s.Core, new HubTopicBuilder(s.Core), HubWorld.Projects.New().Service);
         Assert.True((await res.AddPointAsync(w.Rina.Id, topic, new HubPointRequest(HubPointKinds.Decision, "Stop buying.", null, null), default)).Success);
         Assert.True((await res.SolveAsync(w.Rina.Id, topic, new HubSolveRequest(false, null), default)).Success);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
         await ReadAsync(s, w.Yuli.Id, topic);
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
     }
@@ -79,7 +125,7 @@ public partial class HubNeedsTests
         var topic = await TopicAsync(w, s, ask: w.Yuli.Id, need: $"{At(w.Yuli)} how much is left?");
         Assert.Null(Assert.Single(await UntilAsync(w, w.Yuli.Id)));
         await ReadAsync(s, w.Yuli.Id, topic);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
         await PostAsync(s, w.Yuli.Id, topic, "40 rolls");
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
     }
@@ -105,7 +151,7 @@ public partial class HubNeedsTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Hub.CreateAsync(w.Rina.Id,
             new CreateHubTopicRequest("change", "Mocca 25g", $"{ppic} how much is left?", null, [w.Dedi.Id, w.Yuli.Id], AskUserId: w.Yuli.Id), request.Token));
         Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Dedi.Id));
     }
 
     /// The mention is what was written when the topic started: it stays until that person looks.
@@ -119,7 +165,7 @@ public partial class HubNeedsTests
         Assert.True((await s.Hub.EditPostAsync(w.Rina.Id, topic, op, new EditHubPostRequest("How much is left?"), default)).Success);
         var post = await PostAsync(s, w.Rina.Id, topic, "Extra");
         Assert.True((await s.Hub.DeletePostAsync(w.Rina.Id, topic, post, default)).Success);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
     }
 
     [Fact]
