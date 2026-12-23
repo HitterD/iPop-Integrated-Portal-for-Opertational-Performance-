@@ -52,7 +52,7 @@ public static partial class PasscodeMask
         return wholeText ? TypedCut().Replace(TypedWord().Replace(text, "${n} hidden"), "${n} hidden") : text;
     }
 
-    /// A chat message as the Notifier may show it. Cards stored as JSON ([poll], [note]) are not text and stay as they are.
+    /// A chat message as the Notifier may show it. Poll and note cards are JSON, not text, and stay as they are.
     public static string Message(string? content) =>
-        content is { Length: > 0 } && content[0] is not ('{' or '[') ? Body(content) : content ?? "";
+        IPop.Application.Chat.ChatPreviewText.IsCard(content) ? content! : Body(content);
 }

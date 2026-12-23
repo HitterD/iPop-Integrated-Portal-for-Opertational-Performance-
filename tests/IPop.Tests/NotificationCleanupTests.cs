@@ -108,6 +108,19 @@ public class NotificationCleanupTests
         Assert.Contains(w.Web.Sent, s => s.P.Title.Contains("mentioned") && s.P.MessageId == m.Id);
     }
 
+    /// A device whose sign-in ended gets no new push (PushSessions), but what it still shows must go.
+    [Fact]
+    public async Task A_toast_on_a_signed_out_device_is_closed_too()
+    {
+        using var w = new World();
+        var m = await w.Say(Secret);
+        await w.T.Verify().AuthSessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, DateTime.UtcNow));
+        var shown = w.Web.Sent.Count;
+        await w.Chat.DeleteMessageAsync(w.Sam.Id, m.Id, false, default);
+        await w.Say("after sign-out");
+        Assert.Equal(["close", "close"], w.Web.Sent.Skip(shown).Select(s => s.P.Kind));
+    }
+
     [Fact]
     public async Task A_newer_message_keeps_its_text_and_its_toast()
     {

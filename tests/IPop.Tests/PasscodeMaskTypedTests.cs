@@ -90,14 +90,19 @@ public class PasscodeMaskTypedTests
     [InlineData("Sandi Pratama · 12 new messages", "Sandi Pratama · 12 new messages")]
     public void Titles(string text, string expected) => Assert.Equal(expected, PasscodeMask.Title(text));
 
-    [Fact]
-    public void Cards_stored_as_JSON_and_empty_text_are_not_touched()
-    {
-        const string poll = "{\"type\":\"poll\",\"question\":\"PIN: 123456?\"}";
-        Assert.Equal(poll, PasscodeMask.Message(poll));
-        Assert.Equal("", PasscodeMask.Message(null));
-        Assert.Equal("Password hidden", PasscodeMask.Message("Password: aB3xY9"));
-    }
+    [Theory]
+    [InlineData("[poll]{\"Question\":\"PIN: 123456?\",\"Options\":[\"a\"]}")]
+    [InlineData("[forwarded] [poll]{\"Question\":\"PIN: 123456?\"}")]
+    [InlineData("[note]{\"title\":\"Password: aB3xY9\"}")]
+    public void Poll_and_note_cards_stay_whole(string card) => Assert.Equal(card, PasscodeMask.Message(card));
+
+    [Theory]
+    [InlineData("[IT] PIN: 4821", "[IT] PIN hidden")]
+    [InlineData("[forwarded] Password: aB3xY9", "[forwarded] Password hidden")]
+    [InlineData("{server} Password: aB3xY9", "{server} Password hidden")]
+    [InlineData("Password: aB3xY9", "Password hidden")]
+    [InlineData(null, "")]
+    public void Any_other_message_is_text(string? text, string expected) => Assert.Equal(expected, PasscodeMask.Message(text));
 
     [Fact]
     public void A_long_hostile_text_is_quick()
