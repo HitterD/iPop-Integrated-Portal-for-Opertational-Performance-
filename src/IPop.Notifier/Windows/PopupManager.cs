@@ -72,7 +72,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (s.HideMessageToasts) continue;
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
-            Toasts.ShowNotice(newest with { Title = title }, api.Server);
+            Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
         }
         foreach (var n in fresh.Where(n => n.NeedsAction)) backlog.Enqueue(n);
         backlogTotal = backlogShown + backlog.Count + (backlogWindow is null ? 0 : 1);
@@ -80,6 +80,9 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         NextBacklog();
         CountChanged?.Invoke();
     }
+
+    private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
+        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
 
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");
@@ -142,7 +145,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Toasts.ShowNotice(n, api.Server); Sounds.Play(Sounds.For(n), s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(Sounds.For(n), s); }
             }
             state.Save();
             CountChanged?.Invoke();
@@ -185,9 +188,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
 
     private void SnoozeAgain(Notice n, DateTime? until)
     {
-        if (!snoozed.Add(n.Id)) return;
         var now = DateTime.UtcNow;
-        var due = until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor;
+        Schedule(n, until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor);
+    }
+
+    private void Schedule(Notice n, DateTime due)
+    {
+        if (!snoozed.Add(n.Id)) return;
         dueAgain.Add((n, due));
         snoozeTimer ??= new System.Windows.Forms.Timer { Interval = 15_000 };
         snoozeTimer.Tick -= OnSnoozeTick;
@@ -311,6 +318,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         waiting.Clear();
         backlog.Clear();
         ResetChat();
+        seenOpen.Clear();
         actCount = 0;
         foreach (var w in open.ToList()) w.Close();
     }

@@ -65,17 +65,30 @@ public static class Toasts
         Show(b, t.Tag);
     }
 
-    /// A module set to "Toast" in Settings (short form; the full message is in the Inbox / iPop).
-    public static void ShowNotice(Notice n, Uri server)
+    /// A tag as Windows keeps it.
+    public static string TagOf(string tag) => tag.Length > 64 ? tag[..64] : tag;
+
+    /// Takes one of the app's own toasts off the screen and out of the Action Center.
+    public static void Remove(string tag, string group)
     {
-        if (n.Module == "tickets") { ShowTicket(n); return; }
+        if (group == "idesk") try { ToastNotificationManager.History.Remove(tag, group, IdeskAumid); } catch { }
+        try { ToastNotificationManagerCompat.History.Remove(tag, group); } catch { }
+    }
+
+    /// A module set to "Toast" in Settings (short form; the full message is in the Inbox / iPop). Returns its tag and
+    /// group, to take it down again when the notification is dealt with elsewhere.
+    public static (string Tag, string Group) ShowNotice(Notice n, Uri server)
+    {
+        if (n.Module == "tickets") return ShowTicket(n);
         var b = new ToastContentBuilder()
             .AddArgument("url", n.TargetUrl ?? "/notifications")
             .AddAppLogoOverride(Logo, ToastGenericAppLogoCrop.Default)
             .AddAttributionText("iPop · " + ModuleName(n.Module))
             .AddText(n.Title, hintMaxLines: 1)
             .AddText(n.Body.Length > 200 ? n.Body[..200] + "…" : n.Body);
-        Show(b, "n" + n.Id.ToString("N")[..16]);
+        var tag = "n" + n.Id.ToString("N")[..16];
+        Show(b, tag);
+        return (tag, "ipop");
     }
 
     /// Signed in from the browser (or moved to another account by it): always said out loud.
@@ -92,7 +105,7 @@ public static class Toasts
 
     /// iDesk ticket notifications, from the "iDesk" identity. A chat message gets a reply box and "Open in iDesk";
     /// one toast per ticket, replaced by the next message (the title carries the running count).
-    public static void ShowTicket(Notice n)
+    public static (string Tag, string Group) ShowTicket(Notice n)
     {
         var ticket = TicketRefOf(n.TargetUrl);
         var chat = n.EventType == "ticket.message_created" && ticket is not null;
@@ -115,22 +128,20 @@ public static class Toasts
         // Same tag per ticket: a newer message replaces the toast instead of stacking another.
         var tag = chat ? "t" + Hash(ticket!) : "n" + n.Id.ToString("N")[..16];
         Show(b, tag, ideskIdentity: true);
+        return (tag, "idesk");
     }
 
     /// Hides the toast of a ticket whose chat was just read or answered.
     public static void RemoveTicket(string ticketRef)
     {
-        var tag = "t" + Hash(ticketRef);
-        try { ToastNotificationManager.History.Remove(tag, "idesk", IdeskAumid); } catch { }
-        try { ToastNotificationManagerCompat.History.Remove(tag, "idesk"); } catch { }
+        Remove("t" + Hash(ticketRef), "idesk");
     }
 
     /// Hides the Windows toast of a chat room that was just read elsewhere ("chatRead"). The toast's tag is "chat:{room}"
     /// (an emergency's is "emergency:{message}", which can't be matched to a room, so those stay until dealt with).
     public static void RemoveChat(string roomId)
     {
-        var tag = "chat:" + roomId.ToLowerInvariant();
-        try { ToastNotificationManagerCompat.History.Remove(tag, "ipop"); } catch { }
+        Remove("chat:" + roomId.ToLowerInvariant(), "ipop");
     }
 
     private static void Show(ToastContentBuilder b, string tag, bool ideskIdentity = false)
@@ -141,7 +152,7 @@ public static class Toasts
             b.AddArgument("account", Account);
             // Sound is played by the app (iPop's own sounds), so the toast itself stays silent.
             b.AddAudio(new ToastAudio { Silent = true });
-            tag = tag.Length > 64 ? tag[..64] : tag;
+            tag = TagOf(tag);
             if (ideskIdentity && IdeskRegistered)
             {
                 var toast = new ToastNotification(b.GetToastContent().GetXml()) { Tag = tag, Group = "idesk" };

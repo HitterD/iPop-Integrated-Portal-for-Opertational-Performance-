@@ -55,6 +55,11 @@ public sealed class NoticeWindow : BridgedWindow
     public void MakeManual() { Manual = true; AutoHideMs = 0; }
     /// The person is typing a reply here: a newer chat from another conversation waits behind "+N other chats".
     public bool Replying { get; private set; }
+    /// An action from this window is being saved (<see cref="Writing"/>) or was saved (<see cref="Acted"/>): then the
+    /// window's own flow closes it, not the sync with what happened elsewhere.
+    public bool Writing => writes > 0;
+    public bool Acted { get; private set; }
+    private int writes;
     /// "Open chat" / "Mark as read" on one of the "+N other chats": that conversation is dealt with (url = /chat/{room}).
     public event Action<NoticeWindow, string>? ChatDropped;
     private object[] others = [];
@@ -77,6 +82,7 @@ public sealed class NoticeWindow : BridgedWindow
     public void Update(Notice next)
     {
         Notice = next;
+        Acted = false;
         Text = next.Title.Length > 80 ? next.Title[..80] + "…" : next.Title;
         OnReady();
     }
@@ -105,6 +111,9 @@ public sealed class NoticeWindow : BridgedWindow
     {
         switch (type)
         {
+            case "api" when msg is not null && !string.Equals(msg["method"]?.GetValue<string>() ?? "GET", "GET", StringComparison.OrdinalIgnoreCase):
+                _ = WriteAsync(msg);
+                break;
             case "size":
                 // Window style: one fixed size (only the message area scrolls). Stacked card: height follows the content.
                 if (Style != "stack") break;
@@ -138,6 +147,16 @@ public sealed class NoticeWindow : BridgedWindow
                 base.HandleMessage(type, msg);
                 break;
         }
+    }
+
+    private async Task WriteAsync(JsonNode msg)
+    {
+        writes++;
+        object result;
+        try { result = await ApiBridge.CallAsync(Api, msg); }
+        finally { writes--; }
+        if (System.Text.Json.JsonSerializer.SerializeToNode(result)?["status"]?.GetValue<int>() is >= 200 and < 300) Acted = true;
+        if (!IsDisposed) Send(result);
     }
 
     /// Mail reply attachment: same upload as iPop's composer (/api/mail/attachments/upload), returns its id.

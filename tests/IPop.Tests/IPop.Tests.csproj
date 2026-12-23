@@ -34,6 +34,7 @@
     <Compile Include="..\..\src\IPop.Notifier\Core\TicketLinks.cs" Link="Notifier\TicketLinks.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\ChatReadEvent.cs" Link="Notifier\ChatReadEvent.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\ChatStack.cs" Link="Notifier\ChatStack.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\PopupSync.cs" Link="Notifier\PopupSync.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\TokenUser.cs" Link="Notifier\TokenUser.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\IncomingFiles.cs" Link="Notifier\IncomingFiles.cs" />
