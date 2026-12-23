@@ -1,0 +1,60 @@
+@* The light actions of the /notifications preview (owner, 2026-12-23): answer a meeting invitation, confirm a memo,
+   complete a task. Everything goes through the module's own API and its access checks; a success is shown only when the
+   server says so. *@
+@using IPop.Web.Services
+
+<div class="nf-quick" aria-busy="@(busy ? "true" : "false")">
+    @if (loading)
+    {
+        <div class="notifs-msgs-skel" role="status" aria-label="Loading"><div class="skel"></div><div class="skel"></div></div>
+    }
+    else
+    {
+        @if (Kind != QuickKind.Memo && Facts is { Rows.Count: > 0 } top)
+        {
+            <NotificationFacts Title="@top.Title" Rows="top.Rows" />
+        }
+        @if (!string.IsNullOrWhiteSpace(Text))
+        {
+            <p class="notifs-dt-text">@Text</p>
+        }
+        @if (HiddenValue)
+        {
+            <button type="button" class="nf-link nf-show" data-a="quick-show" aria-pressed="@(revealed ? "true" : "false")" @onclick="() => revealed = !revealed"><i data-lucide="@(revealed ? "eye-off" : "eye")"></i>@(revealed ? "Hide passcode" : "Show passcode")</button>
+        }
+
+        @if (state is not null)
+        {
+            <p class="notifs-hint nf-state" role="status"><i data-lucide="@state.Icon"></i>@state.Text</p>
+        }
+        @if (error is not null)
+        {
+            <p class="notifs-hint nf-error" role="alert"><i data-lucide="circle-alert"></i>@error</p>
+        }
+
+        @if (CanAnswer)
+        {
+            <div class="notifs-acts">
+                <button type="button" class="nf-primary" data-a="accept" @onclick='() => Answer("accept")'><i data-lucide="check"></i><span>Accept</span></button>
+                <button type="button" class="nf-soft" data-a="decline" @onclick='() => Answer("decline")'><i data-lucide="x"></i><span>Decline</span></button>
+            </div>
+        }
+        else if (CanConfirm)
+        {
+            <div class="notifs-acts">
+                <button type="button" class="nf-primary" data-a="confirm" @onclick="Confirm"><i data-lucide="book-open-check"></i><span>Confirm I’ve read this</span></button>
+            </div>
+        }
+        else if (CanComplete)
+        {
+            <div class="notifs-acts">
+                <button type="button" class="nf-primary" data-a="complete" @onclick="Complete"><i data-lucide="circle-check"></i><span>Mark task complete</span></button>
+            </div>
+        }
+
+        @if (Kind == QuickKind.Memo && Facts is { Rows.Count: > 0 } below)
+        {
+            <NotificationFacts Title="@below.Title" Rows="below.Rows" />
+        }
+    }
+</div>

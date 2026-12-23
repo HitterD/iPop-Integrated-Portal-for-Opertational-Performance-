@@ -259,6 +259,12 @@
 
 .notifs-acts { display:flex; flex-wrap:wrap; gap:10px; }
 .notifs-acts:empty { display:none; }
+/* Light actions in the preview (accept, confirm, complete). */
+.nf-quick { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.nf-quick .nf-state { font-size:14.5px; color:var(--ink-2); }
+.nf-quick .nf-error { color:var(--nf-red); font-size:14.5px; }
+.nf-quick .nf-error .lucide { color:var(--nf-red); }
+.nf-quick[aria-busy="true"] .notifs-acts { opacity:.6; }
 .notifs-hint { margin:0; display:flex; align-items:center; gap:8px; font-size:13.5px; color:var(--ink-3); }
 .notifs-hint .lucide { width:16px; height:16px; color:var(--nf-green); flex:none; }
 
