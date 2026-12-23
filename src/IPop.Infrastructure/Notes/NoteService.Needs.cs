@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notes;
 
-/// Needs action of a mention: closed once the person opens the note or replies, and when the note is deleted for good
-/// (notification contract section 4). Losing access removes the notifications themselves (NoteService.Notifications.cs).
+/// Needs action of a mention: closed once the person opens the note or replies, and when the note goes to Trash
+/// or is deleted for good (notification contract section 4). A restore does not reopen it. Losing access removes the notifications themselves (NoteService.Notifications.cs).
 public sealed partial class NoteService
 {
     /// Call after the change is committed. Never throws and ignores the request's token: what the person did is already saved.
@@ -17,8 +17,8 @@ public sealed partial class NoteService
         catch (Exception ex) { LogNeedsFailure(pageId, ex); }
     }
 
-    /// Nobody can open or answer these pages any more. Same rules as ResolveMentionsAsync.
-    private async Task ResolvePurgedAsync(Guid topId, IReadOnlyCollection<Guid> pageIds)
+    /// Nobody can open or answer these pages now: they are in Trash or gone. Same rules as ResolveMentionsAsync.
+    private async Task ResolveClosedAsync(Guid topId, IReadOnlyCollection<Guid> pageIds)
     {
         if (needs is null) return;
         try

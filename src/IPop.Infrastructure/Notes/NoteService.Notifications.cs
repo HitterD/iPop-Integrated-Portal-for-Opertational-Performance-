@@ -88,6 +88,7 @@ public sealed partial class NoteService
             if (commentId is { } id && !await db.NoteComments.AnyAsync(c => c.Id == id, ct))
                 staged += (await NotificationCleanup.StageMessageDeletedAsync(db, NotificationClient, CommentKey(id), ct)).Count;
             if (staged > 0) await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+            if ((await ChainAsync(pageId, ct)).Any(n => n.DeletedAt != null)) await ResolveClosedAsync(pageId, [pageId]);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

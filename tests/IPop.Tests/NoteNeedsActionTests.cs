@@ -5,6 +5,7 @@ using IPop.Infrastructure.Notes;
 using IPop.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using World = IPop.Tests.NoteNotificationCleanupTests.World;
 
@@ -98,6 +99,49 @@ public sealed class NoteNeedsActionTests
         Assert.Equal(1, Waiting(w, w.Rina, page));
     }
 
+    [Fact]
+    public async Task A_note_in_Trash_asks_nobody_any_more_and_a_restore_does_not_ask_again()
+    {
+        await using var w = await World.StartAsync();
+        var root = await SharedPage(w); var child = await w.Page("Child", root); var kept = await SharedPage(w, "Kept");
+        foreach (var p in new[] { root, child, kept }) { await w.Comment(p, Text, w.Rina); await MentionOnPage(w, p, w.Rina, w.Budi); }
+
+        await w.Send(w.Maya, HttpMethod.Delete, $"/{root}");
+
+        void Closed() { foreach (var u in new[] { w.Rina, w.Budi }) foreach (var p in new[] { root, child }) Assert.Equal(0, Waiting(w, u, p)); }
+        Closed();
+        Assert.Equal((2, 1), (Waiting(w, w.Rina, kept), Waiting(w, w.Budi, kept)));
+        Assert.Equal([Text, Text], w.Texts(w.Rina, child));                        // still in the list, with its text
+
+        await w.Send(w.Maya, HttpMethod.Post, $"/{root}/restore");
+        Closed();
+        await w.Comment(child, "new", w.Rina);                                     // access was never taken away
+        Assert.Equal(1, Waiting(w, w.Rina, child));
+    }
+
+    /// Published at the same moment as the note went to Trash: the re-check after publishing closes it.
+    [Fact]
+    public async Task A_mention_that_lands_just_after_the_note_went_to_Trash_does_not_wait()
+    {
+        await using var w = await World.StartAsync();
+        var root = await SharedPage(w); var child = await w.Page("Child", root);
+        await w.Send(w.Maya, HttpMethod.Delete, $"/{root}");
+        await NoteNotificationCleanupTests.Gateway(w.T.Verify()).PublishInternalAsync("notes", "note.mention", "T", Text, new NotificationTarget(UserId: w.Rina.Id),
+            actorUserId: null, idempotencyKey: "late", targetUrl: $"/notes/{child}");
+        Assert.Equal(1, Waiting(w, w.Rina, child));
+
+        await WithNeeds(w).RecheckNotificationsAsync(child, [w.Rina.Id], null, default);
+
+        Assert.Equal(0, Waiting(w, w.Rina, child));
+        Assert.Equal([Text], w.Texts(w.Rina, child));
+    }
+
+    private static NoteService WithNeeds(World w)
+    {
+        var db = w.T.Verify();
+        return new NoteService(db, needs: new NotificationNeeds(db, NullLogger<NotificationNeeds>.Instance));
+    }
+
     [Theory]
     [InlineData("owner")]
     [InlineData("expired")]
@@ -106,15 +150,11 @@ public sealed class NoteNeedsActionTests
         await using var w = await World.StartAsync();
         var root = await SharedPage(w); var child = await w.Page("Child", root); var kept = await SharedPage(w, "Kept");
         foreach (var p in new[] { root, child, kept }) { await w.Comment(p, Text, w.Rina); await MentionOnPage(w, p, w.Rina, w.Budi); }
-        await w.Send(w.Maya, HttpMethod.Delete, $"/{root}");
+        await w.Notes.TrashAsync(w.Maya.Id, root, default);                        // trashed before Trash closed mentions
+        Assert.Equal(2, Waiting(w, w.Rina, child));
 
         if (how == "owner") await w.Send(w.Maya, HttpMethod.Delete, $"/{root}/purge");
-        else
-        {
-            var db = w.T.Verify();
-            await new NoteService(db, needs: new NotificationNeeds(db, Microsoft.Extensions.Logging.Abstractions.NullLogger<NotificationNeeds>.Instance))
-                .PurgeExpiredTrashAsync(TimeSpan.FromSeconds(-5), 10, default);
-        }
+        else await WithNeeds(w).PurgeExpiredTrashAsync(TimeSpan.FromSeconds(-5), 10, default);
 
         Assert.False(w.T.Verify().NotePages.Any(p => p.Id == root || p.Id == child));
         foreach (var u in new[] { w.Rina, w.Budi }) foreach (var p in new[] { root, child }) Assert.Equal(0, Waiting(w, u, p));
@@ -157,7 +197,8 @@ public sealed class NoteNeedsActionTests
             default: await NoteNotificationCleanupTests.OutOfRoom(w.T.Verify(), w, how); break;
         }
 
-        Assert.Equal((0, 2), (Waiting(w, w.Rina, page), Waiting(w, w.Budi, page)));
+        // These two go through Trash, which closes the mentions for everyone.
+        Assert.Equal((0, how is "restore" or "purge" ? 0 : 2), (Waiting(w, w.Rina, page), Waiting(w, w.Budi, page)));
     }
 
     /// Budi may add sub-notes to Maya's page, so one of them is Budi's own.
@@ -170,6 +211,8 @@ public sealed class NoteNeedsActionTests
     [InlineData("open", true)]
     [InlineData("reply", false)]
     [InlineData("reply", true)]
+    [InlineData("trash", false)]
+    [InlineData("trash", true)]
     [InlineData("purge", false)]
     [InlineData("purge", true)]
     public async Task Resolves_after_the_change_without_the_request_token_and_a_failure_is_only_logged(string how, bool fails)
@@ -177,7 +220,7 @@ public sealed class NoteNeedsActionTests
         await using var w = await World.StartAsync();
         var page = await SharedPage(w); var (thread, _) = await w.Comment(page, "no mention");
         await MentionOnPage(w, page, w.Rina);
-        if (how == "purge") await w.Notes.TrashAsync(w.Maya.Id, page, default);
+        if (how == "purge") await w.Notes.TrashAsync(w.Maya.Id, page, default);    // without Needs, so the mention still waits
         Assert.Equal(1, Waiting(w, w.Rina, page));
         using var logs = new ChatLogCapture();
         using var factory = new LoggerFactory([logs]);
@@ -189,6 +232,7 @@ public sealed class NoteNeedsActionTests
         {
             "open" => (await notes.GetPageAsync(w.Rina.Id, page, request.Token)).Success,
             "reply" => (await notes.ReplyAsync(w.Rina.Id, page, thread, new NoteReplyRequest("ok", null), request.Token)).Success,
+            "trash" => (await notes.TrashAsync(w.Maya.Id, page, request.Token)).Success,
             _ => (await notes.PurgeAsync(w.Maya.Id, page, request.Token)).Success,
         });
 
@@ -198,6 +242,7 @@ public sealed class NoteNeedsActionTests
         {
             "open" => after.NoteVisits.Any(v => v.PageId == page && v.UserId == w.Rina.Id),
             "reply" => after.NoteComments.Any(c => c.ThreadId == thread && c.AuthorId == w.Rina.Id),
+            "trash" => after.NotePages.Any(p => p.Id == page && p.DeletedAt != null),
             _ => !after.NotePages.Any(p => p.Id == page),
         });
         Assert.Equal(fails ? 1 : 0, logs.Lines.Count(l => l.Text.Contains("Needs action")));
