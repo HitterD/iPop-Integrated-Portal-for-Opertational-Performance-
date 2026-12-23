@@ -12,11 +12,11 @@ namespace IPop.Tests;
 
 /// Needs action of The Hub (BIGIS 473): a mention waits until its post is read or answered, a question until it is answered,
 /// deleted, or the topic solved. Real gateway and INotificationNeeds over the Hub test world.
-public class HubNeedsTests
+public partial class HubNeedsTests
 {
-    private static async Task<Guid> TopicAsync(HubWorld w, Services s, Guid? ask = null)
+    private static async Task<Guid> TopicAsync(HubWorld w, Services s, Guid? ask = null, string need = "How much is left?")
     {
-        var r = await s.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("change", "Mocca 25g", "How much is left?", null, [w.Dedi.Id, w.Yuli.Id], AskUserId: ask), default);
+        var r = await s.Hub.CreateAsync(w.Rina.Id, new CreateHubTopicRequest("change", "Mocca 25g", need, null, [w.Dedi.Id, w.Yuli.Id], AskUserId: ask), default);
         Assert.True(r.Success, r.Message);
         return r.Value!.Id;
     }
