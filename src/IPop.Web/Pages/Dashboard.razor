@@ -42,11 +42,11 @@
 else
 {
 <div class="dw @(painted ? "painted" : "")">
-<div class="dw-in dx">
+<div class="dw-in dashx">
     @* 1 · Hero: one compact band *@
-    <div class="dw-hero dx-hero">
+    <div class="dw-hero dashx-hero">
         <div>
-            <div class="dx-top"><span class="xm-banner"><i data-lucide="sparkles"></i>Season's greetings</span><span class="dw-date">@DateTime.Now.ToString("dddd, d MMMM")</span></div>
+            <div class="dashx-top"><span class="xm-banner"><i data-lucide="sparkles"></i>Season's greetings</span><span class="dw-date">@DateTime.Now.ToString("dddd, d MMMM")</span></div>
             <h2>@Greeting, @(Auth.Me?.Roles.Contains("Admin") == true ? "Administrator" : data?.FirstName ?? (IPop.Application.PersonName.Display(Auth.Me?.Name) is { Length: > 0 } me ? me : "there"))</h2>
             @if (data is not null) { <p>@((MarkupString)Summary())</p> } else { <p class="sk-p"><i class="sk"></i></p> }
         </div>
@@ -62,10 +62,10 @@ else
     </div>
 
     @* 2 · KPIs: a thin strip; a zero steps back *@
-    <div class="dw-kpis dx-kpis">
+    <div class="dw-kpis dashx-kpis">
         @if (data is null)
         {
-            @for (var i = 0; i < 4; i++) { <div class="dw-card dx-kpi" aria-hidden="true"><i class="sk a"></i><i class="sk b"></i><span class="tt"><i class="sk c"></i><i class="sk d"></i></span></div> }
+            @for (var i = 0; i < 4; i++) { <div class="dw-card dashx-kpi" aria-hidden="true"><i class="sk a"></i><i class="sk b"></i><span class="tt"><i class="sk c"></i><i class="sk d"></i></span></div> }
         }
         else
         {
@@ -78,15 +78,15 @@ else
     </div>
 
     @* 3 · Main work left, support right (css/v6/dashboard-v2.css places the columns by the page's own width) *@
-    <div class="dx-grid @(data is { Agenda.Count: <= 2, MyTasks.Count: 0 } ? "calm" : "")">
-        <div class="dx-a">
+    <div class="dashx-grid @(data is { Agenda.Count: <= 2, MyTasks.Count: 0 } ? "calm" : "")">
+        <div class="dashx-a">
             @if (data is { Attention.Count: 0 } && !IsHeld("att"))
             {
                 <DashSlim Key="att" Class="m-memo ok" Icon="circle-check" Title="Needs your attention" Action="Notifications" Href="/notifications">You're all caught up.</DashSlim>
             }
             else
             {
-                <section class="dw-card m-memo dx-main" data-w="att" @onmouseleave="@(() => Release("att"))">
+                <section class="dw-card m-memo dashx-main" data-w="att" @onmouseleave="@(() => Release("att"))">
                     <header class="dw-ch"><span class="ic"><i data-lucide="bell-ring"></i></span><h3>Needs your attention</h3>
                         @if (data is not null) { <span class="ct">@data.Attention.Count</span> }
                         @Held("att")
@@ -97,7 +97,7 @@ else
                         @foreach (var a in AttentionRows.Take(showAll ? int.MaxValue : AttentionTop)) { @AttentionRow(a) }
                         @if (data.Attention.Count > AttentionTop)
                         {
-                            <button type="button" class="dx-more" aria-expanded="@(showAll ? "true" : "false")" @onclick="() => showAll = !showAll">@(showAll ? "Show less" : $"Show {data.Attention.Count - AttentionTop} more")</button>
+                            <button type="button" class="dashx-more" aria-expanded="@(showAll ? "true" : "false")" @onclick="() => showAll = !showAll">@(showAll ? "Show less" : $"Show {data.Attention.Count - AttentionTop} more")</button>
                         }
                     }
                 </section>
@@ -154,7 +154,7 @@ else
                 </section>
             }
 
-            <div class="dx-pair">
+            <div class="dashx-pair">
                 @if (data is { MyTasks.Count: 0 } && !IsHeld("task"))
                 {
                     <DashSlim Key="task" Class="m-project" Icon="circle-check" Title="My tasks" Action="New task" ActionIcon="list-plus" Href="/projects?newTask=1">No open tasks assigned to you.</DashSlim>
@@ -172,7 +172,7 @@ else
                             @foreach (var t in data.MyTasks)
                             {
                                 <div class="li @RowClass(TaskKey(t.Id))" data-k="@TaskKey(t.Id)" @key="t.Id">
-                                    <button type="button" class="dx-chk" title="Complete" aria-label="Complete @t.Title" @onclick="() => CompleteTask(t)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-8" /></svg></button>
+                                    <button type="button" class="dashx-chk" title="Complete" aria-label="Complete @t.Title" @onclick="() => CompleteTask(t)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 12.5l3.6 3.6 7.4-8" /></svg></button>
                                     <a class="tx" href="/projects/@t.ProjectId?task=@t.Id"><b>@t.Title</b><span>@t.ProjectName</span></a>
                                     <span class="due @DueClass(t)">@DueLabel(t)</span>
                                 </div>
@@ -215,7 +215,7 @@ else
             </div>
         </div>
 
-        <div class="dx-b">
+        <div class="dashx-b">
             @if (data is { Projects.Count: 0 })
             {
                 <DashSlim Key="proj" Class="m-project" Icon="kanban" Title="Projects" Action="View all" Href="/projects">No active projects.</DashSlim>
@@ -266,7 +266,7 @@ else
             }
         </div>
 
-        <div class="dx-c">
+        <div class="dashx-c">
             @if (data is { News.Count: 0 })
             {
                 <DashSlim Key="news" Class="m-news" Icon="newspaper" Title="Latest news" Action="News & Memos" Href="/news">No posts yet.</DashSlim>
@@ -363,7 +363,7 @@ else
 </div>
 </div>
 }
-<div class="dx-say" role="status">@announce</div>
+<div class="dashx-say" role="status">@announce</div>
 
 @code {
     private IReadOnlyList<string> phoneOrder = [];
@@ -541,7 +541,7 @@ else
     private record KpiTile(string Key, string Module, string Icon, string Url, int Value, string Label, string Sub, bool Bad = false);
 
     private RenderFragment Kpi(KpiTile t) =>
-        @<a class="dw-card dx-kpi @t.Module @(t.Value == 0 ? "zero" : "") @(bumps.ContainsKey(t.Key) ? "bump" : "")" href="@t.Url" aria-label="@t.Value @t.Label, @t.Sub">
+        @<a class="dw-card dashx-kpi @t.Module @(t.Value == 0 ? "zero" : "") @(bumps.ContainsKey(t.Key) ? "bump" : "")" href="@t.Url" aria-label="@t.Value @t.Label, @t.Sub">
             <span class="ic"><i data-lucide="@t.Icon"></i></span>
             <span class="v" data-count="@t.Value"></span>
             <span class="tt"><b>@t.Label</b><small class="@(t.Bad ? "bad" : "")">@t.Sub</small></span>
@@ -550,26 +550,26 @@ else
         </a>;
 
     private RenderFragment AttentionRow(AttentionDto a) =>
-        @<div class="li dx-att @AttModule(a.Kind) @RowClass(AttKey(a))" data-k="@AttKey(a)" @key="AttKey(a)" @onmouseenter="() => Seen(AttKey(a))">
+        @<div class="li dashx-att @AttModule(a.Kind) @RowClass(AttKey(a))" data-k="@AttKey(a)" @key="AttKey(a)" @onmouseenter="() => Seen(AttKey(a))">
             <span class="sq"><i data-lucide="@AttIcon(a.Kind)"></i></span>
             <a class="tx" href="@a.Url"><b>@a.Title</b><span>@a.Sub</span></a>
             @if (a is { Kind: "ticket", ActionUrl: { Length: > 0 } idesk })
             {
-                <a class="dx-do" href="@idesk" target="_blank" rel="noopener noreferrer" aria-label="@($"Confirm in iDesk: {a.Title}")"><i data-lucide="external-link"></i><span>Confirm</span></a>
+                <a class="dashx-do" href="@idesk" target="_blank" rel="noopener noreferrer" aria-label="@($"Confirm in iDesk: {a.Title}")"><i data-lucide="external-link"></i><span>Confirm</span></a>
             }
             else if (IsDirect(a))
             {
-                <button type="button" class="dx-do" aria-label="@($"{CtaOf(a)}: {a.Title}")" @onclick="() => OpenAttention(a)"><i class="i0" data-lucide="@(a.Kind == "missed-call" ? "phone" : "check")"></i><i class="i1" data-lucide="loader-circle"></i><span>@CtaOf(a)</span></button>
+                <button type="button" class="dashx-do" aria-label="@($"{CtaOf(a)}: {a.Title}")" @onclick="() => OpenAttention(a)"><i class="i0" data-lucide="@(a.Kind == "missed-call" ? "phone" : "check")"></i><i class="i1" data-lucide="loader-circle"></i><span>@CtaOf(a)</span></button>
             }
             else
             {
-                <a class="dx-go" href="@a.Url" aria-label="@($"{CtaOf(a)}: {a.Title}")">@CtaOf(a)<i data-lucide="chevron-right"></i></a>
+                <a class="dashx-go" href="@a.Url" aria-label="@($"{CtaOf(a)}: {a.Title}")">@CtaOf(a)<i data-lucide="chevron-right"></i></a>
             }
         </div>;
 
     /// "2 new" (or "Update"): changes that arrived while the pointer or the keyboard was in the card.
     private RenderFragment Held(string card) =>
-        @<text>@if (HeldLabel(card) is { } label) { <button type="button" class="dx-held" @onclick="() => Release(card, true)">@label</button> }</text>;
+        @<text>@if (HeldLabel(card) is { } label) { <button type="button" class="dashx-held" @onclick="() => Release(card, true)">@label</button> }</text>;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
