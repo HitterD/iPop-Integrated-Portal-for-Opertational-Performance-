@@ -68,12 +68,12 @@ public static class StickerEndpoints
                 buffered.Position = 0;
                 return await StoreAsync(buffered, userId.Value, svc, fileSvc, cfg, env, logs, ct);
             }
-            catch (SynoException) { return Error("storage_unavailable", 502); }
+            catch (SynoException) { return Error("storage_unavailable", 503); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A disk error quotes the stored path, which ends in the sender's file name.
                 logs.CreateLogger("IPop.Chat.Stickers").LogWarning("Sticker from attachment {AttachmentId} failed: {Error}", attachmentId, ChatLogText.Failure(ex));
-                return Error("storage_unavailable", 502);
+                return Error("storage_unavailable", 503);
             }
         });
 
@@ -233,7 +233,11 @@ public static class StickerEndpoints
                 await fileSvc.UploadAsServiceAsync(dir, name, ms, ct);
                 stored = new StickerFile(fileSvc.ServiceServer!, $"{dir}/{name}");
             }
-            catch (SynoException) { /* fall back to local disk below */ }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Not only SynoException: a proxy's HTML page with status 200 fails as JsonException. Fall back to local disk below.
+                logs.CreateLogger("IPop.Chat.Stickers").LogWarning("Sticker upload by user {UserId}: NAS upload failed, storing on local disk: {Error}", userId, ChatLogText.Failure(ex));
+            }
         }
         if (stored is null)
         {

@@ -63,6 +63,23 @@ public class StickerStorageFailureTests : IDisposable
         await AssertRefused(res);
     }
 
+    /// A proxy that answers 200 with an HTML page makes the NAS upload throw JsonException, not SynoException.
+    [Fact]
+    public async Task NAS_upload_that_fails_in_an_unexpected_way_falls_back_to_local_disk()
+    {
+        var (app, client) = await Start(ChatLogNas.Fake(upload: (dir, file) => new JsonException($"'<' is an invalid start of a value. {dir}/{Name}")));
+        await using var running = app;
+
+        var res = await client.SendAsync(Upload());
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var row = Assert.Single(_w.T.Verify().ChatStickers);
+        Assert.Equal("local", row.StorageServer);
+        Assert.True(File.Exists(Path.Combine(_root, row.StoragePath)));
+        Assert.Contains(_log.Chat(), l => l.Contains("JsonException"));
+        foreach (var (_, text) in _log.Lines) Assert.DoesNotContain(Name, text);
+    }
+
     [Fact]
     public async Task Upload_to_a_working_disk_still_stores_the_sticker()
     {
