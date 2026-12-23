@@ -134,7 +134,7 @@
     ['mailmass', 'mail', 'Mass mail & “All staff”', 'Broadcasts to many people'],
     ['ticketassigned', 'tickets', 'iDesk — assigned to me / reopened', ''],
     ['ticketchat', 'tickets', 'iDesk — replies', 'Ticket chat messages'],
-    ['tickets', 'tickets', 'iDesk — status updates', 'Resolved, closed, visit changed…'],
+    ['tickets', 'tickets', 'iDesk — status updates', 'Resolved, closed, requested time changed…'],
     ['meetingsoon', 'calendar', 'Meeting starting soon', 'A few minutes before'],
     ['calendar', 'calendar', 'Invites & changes', ''],
     ['projects', 'projects', 'Comments, mentions & tasks for me', ''],

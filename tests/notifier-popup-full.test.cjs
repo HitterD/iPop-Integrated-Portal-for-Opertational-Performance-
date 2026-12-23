@@ -84,6 +84,11 @@ const tk = F.render({ loaded: true, me: "Rudi", files, N: N({ module: "tickets",
 assert.match(tk, /Reply to Ursula/);
 assert.match(tk, /halo/);
 assert.doesNotMatch(tk, /class="steps"/, "a chat message on the technician side has no known step");
+const moved = F.render({ loaded: true, me: "Rudi", files, N: N({ module: "tickets", eventType: "ticket.visit_changed" }), view: { src: { kind: "ticket", msgs: [],
+  x: { title: "PC", who: null, sentence: "", number: "#1" },
+  t: { id: "t1", title: "PC installation", status: "TODO", createdAt: "2026-11-21T02:00:00Z", events: [{ kind: "visit_changed", occurredAt: "2026-11-21T03:00:00Z" }] } } } });
+assert.match(moved, /Requested time changed/, "same words as the web timeline");
+assert.doesNotMatch(moved, /Visit changed/);
 assert.equal(F.render({ loaded: false, N: N({}), view: {}, files }).includes("skel"), true, "skeleton while loading");
 // Meeting: the place is Location; MeetingDto.RoomName is the LiveKit room id ("meeting-<guid>") and never shown.
 const mt = { id: "m1", title: "Budget", startAt: "2026-11-21T15:58:00Z", endAt: "2026-11-21T16:58:00Z", location: "Ruang Rapat Lt. 2",
