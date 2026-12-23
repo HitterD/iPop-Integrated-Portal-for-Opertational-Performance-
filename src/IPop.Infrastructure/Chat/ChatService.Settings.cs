@@ -221,6 +221,8 @@ public sealed partial class ChatService
         while (await db.ChatMessages.Where(m => m.RoomId == roomId && m.ThreadParentId != null
                    && !db.ChatMessages.Any(c => c.ThreadParentId == m.Id)).ExecuteDeleteAsync(ct) > 0) { }
         await db.ChatRooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct);
+        foreach (var member in memberIds) await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, member, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
 
         return new DeleteRoomResultDto(true, null, memberIds, orphans);
     }

@@ -251,7 +251,8 @@ async function onPush(e) {
   try { d = e.data.json(); } catch { return; }
 
   if (d.kind === "close") {
-    for (const n of await self.registration.getNotifications({ tag: d.tag })) n.close();
+    for (const n of await self.registration.getNotifications({ tag: d.tag }))
+      if (!d.messageId || !n.data?.messageId || n.data.messageId === d.messageId) n.close();   // a deleted message: not a newer one's toast
     return;
   }
 
@@ -276,7 +277,7 @@ async function onPush(e) {
     return;
   }
 
-  const data = { url: d.url || "/", kind: d.kind, callId: d.callId, token: d.actionToken, apiBase: d.apiBase, more: 0 };
+  const data = { url: d.url || "/", kind: d.kind, callId: d.callId, token: d.actionToken, apiBase: d.apiBase, messageId: d.messageId, more: 0 };
   let body = d.body || "";
 
   let alert = true;

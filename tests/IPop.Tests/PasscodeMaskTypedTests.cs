@@ -1,0 +1,115 @@
+using IPop.Application.Notifications;
+using Xunit;
+
+namespace IPop.Tests;
+
+/// Audit 2026-12-23, S4: the whole table, then what must stay readable.
+public class PasscodeMaskTypedTests
+{
+    private const string Zoom = "https://us02web.zoom.us/j/98765432100?pwd=";
+
+    [Theory]
+    // The table, forms that were already hidden:
+    [InlineData("Passcode: 123456", "Passcode hidden")]
+    [InlineData("Passcode : 123456", "Passcode hidden")]
+    [InlineData("Passcode:\n123456", "Passcode hidden")]
+    [InlineData("Meeting ID : 987 654 321\nPasscode : 123456", "Meeting ID : 987 654 321\nPasscode hidden")]
+    [InlineData("passcodenya 123 456", "passcode hidden")]
+    [InlineData("Passcode: 1234", "Passcode hidden")]
+    [InlineData("Passcode: 12345", "Passcode hidden")]
+    // and those that got through:
+    [InlineData("passcode nya adalah 123456", "passcode hidden")]
+    [InlineData("Passcode rapat: 123456", "Passcode hidden")]
+    [InlineData("Passcode Zoom: 123456", "Passcode hidden")]
+    [InlineData("Kode sandi: 123456", "Kode sandi hidden")]
+    [InlineData("Kode akses: 123456", "Kode akses hidden")]
+    [InlineData("Sandi: 123456", "Sandi hidden")]
+    [InlineData("PIN: 123456", "PIN hidden")]
+    [InlineData("pwd: 123456", "pwd hidden")]
+    [InlineData("pass: 123456", "pass hidden")]
+    [InlineData("Passcode: aB3xY9", "Passcode hidden")]
+    [InlineData("Password: Santos2026!", "Password hidden!")]
+    [InlineData("Passcode: 12345678", "Passcode hidden")]
+    [InlineData("Passcode: 1 2 3 4 5 6", "Passcode hidden")]
+    [InlineData("Passcode: 12 34 56", "Passcode hidden")]
+    [InlineData(Zoom + "aB3xY9kLm.1", Zoom + "hidden")]
+    // OTP and the same shapes inside a sentence:
+    [InlineData("OTP: 8842", "OTP hidden")]
+    [InlineData("kode OTP anda 884213, jangan dibagikan", "kode OTP hidden, jangan dibagikan")]
+    [InlineData("kode verifikasi: 8842 ya", "kode verifikasi hidden ya")]
+    [InlineData("PIN ATM saya: 4821 ok", "PIN hidden ok")]
+    [InlineData("password wifi kantor=tamu1234 silakan", "password hidden silakan")]
+    [InlineData("kata sandi server = Rahasia-9981 mohon diganti", "kata sandi hidden mohon diganti")]
+    [InlineData("password is aB3xY9 for now", "password hidden for now")]
+    [InlineData("*Password:* `aB3xY9`", "Password hidden")]
+    [InlineData("Password: rahasia\nMeeting jam 10:00", "Password hidden\nMeeting jam 10:00")]
+    [InlineData("@Sari Karawang Password (server): Santos2026", "@Sari Karawang Password hidden")]
+    [InlineData("Join " + Zoom + "abc&uname=Budi now", "Join " + Zoom + "hidden&uname=Budi now")]
+    [InlineData("https://ipop.test/go?u=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3x", "https://ipop.test/go?u=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3Dhidden")]
+    [InlineData("https://teams.test/join?passcode=Xy12Zz", "https://teams.test/join?passcode=hidden")]
+    // Cut by a preview:
+    [InlineData("Password server: San…", "Password hidden…")]
+    [InlineData("Kode akses: 4", "Kode akses hidden")]
+    public void Hidden(string text, string expected) => Assert.Equal(expected, PasscodeMask.Body(text));
+
+    [Theory]
+    [InlineData("Tiket 123456 sudah selesai")]
+    [InlineData("No. tiket: 2026-00123")]
+    [InlineData("Reset password tiket 102938")]
+    [InlineData("Reset password tiket: 102938")]
+    [InlineData("Password reset untuk tiket #102938 selesai")]
+    [InlineData("Rapat 24/12/2026 10:00 di Kalosi")]
+    [InlineData("Password berlaku sampai 24/12/2026")]
+    [InlineData("Password berlaku sampai: 2026-12-24")]
+    [InlineData("PIN: 24-12-2026 terakhir diganti")]
+    [InlineData("Total: Rp 1.250.000 untuk 3 PO")]
+    [InlineData("Invoice 123456 Rp125.000")]
+    [InlineData("Biaya reset PIN: Rp50.000 per kartu")]
+    [InlineData("Telp: 081234567890")]
+    [InlineData("Lupa password? Hubungi 0215551234")]
+    [InlineData("Lupa PIN: 081234567890 (ICT)")]
+    [InlineData("Pin lokasi: 0215551234")]
+    [InlineData("Meeting ID: 987 654 321")]
+    [InlineData("Password changed by 120 people")]
+    [InlineData("Password: wajib 8 karakter")]
+    [InlineData("Password: minimal 8 karakter")]
+    [InlineData("Password expired 2026-12-24")]
+    [InlineData("Sandi: ok, besok jam 10")]
+    [InlineData("Sandi Pratama: 5000 pcs siap kirim")]
+    [InlineData("shipping: 123456, compass: 123456")]
+    [InlineData("Tolong pin 3 pesan ini")]
+    [InlineData("Passcode dikirim jam 10:30 ke 25 orang")]
+    [InlineData("https://ipop.test/news?p=123456&page=2")]
+    public void Left_alone(string text) => Assert.Equal(text, PasscodeMask.Body(text));
+
+    [Theory]
+    [InlineData("Undangan: Zoom, passcode rapat: 123456", "Undangan: Zoom, passcode hidden")]
+    [InlineData("Budi Password: 2026 · Tim IT", "Budi Password hidden · Tim IT")]
+    [InlineData("New passcode: 2026", "New passcode: 2026")]
+    [InlineData("New passcode: Password: Workshop", "New passcode: Password: Workshop")]
+    [InlineData("Sandi Pratama · 12 new messages", "Sandi Pratama · 12 new messages")]
+    public void Titles(string text, string expected) => Assert.Equal(expected, PasscodeMask.Title(text));
+
+    [Theory]
+    [InlineData("[poll]{\"Question\":\"PIN: 123456?\",\"Options\":[\"a\"]}")]
+    [InlineData("[forwarded] [poll]{\"Question\":\"PIN: 123456?\"}")]
+    [InlineData("[note]{\"title\":\"Password: aB3xY9\"}")]
+    public void Poll_and_note_cards_stay_whole(string card) => Assert.Equal(card, PasscodeMask.Message(card));
+
+    [Theory]
+    [InlineData("[IT] PIN: 4821", "[IT] PIN hidden")]
+    [InlineData("[forwarded] Password: aB3xY9", "[forwarded] Password hidden")]
+    [InlineData("{server} Password: aB3xY9", "{server} Password hidden")]
+    [InlineData("Password: aB3xY9", "Password hidden")]
+    [InlineData(null, "")]
+    public void Any_other_message_is_text(string? text, string expected) => Assert.Equal(expected, PasscodeMask.Message(text));
+
+    [Fact]
+    public void A_long_hostile_text_is_quick()
+    {
+        var text = string.Concat(Enumerable.Repeat("password a b ( * ", 240)) + string.Concat(Enumerable.Repeat("1 ", 200));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 20; i++) PasscodeMask.Body(text);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
+    }
+}
