@@ -2,6 +2,7 @@ using IPop.Application.Auth;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -131,6 +132,8 @@ public static partial class NotificationGatewayEndpoints
             delivery.ReadAt = null;
             delivery.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
+            // Unread again = back in the list, with everything about the same thing.
+            await NotificationGroupActions.ApplyAsync(db, userId.Value, "undone", [NotificationGroupQuery.KeyOf(delivery.TargetKey, requestId)], null, null, DateTime.UtcNow, ct);
             await NotifyChangedAsync(http, realtime, ct);
             return Results.Ok(new { requestId, status = "unread" });
         }).RequireAuthorization();
@@ -142,11 +145,7 @@ public static partial class NotificationGatewayEndpoints
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
             var now = DateTime.UtcNow;
-            var unread = await db.NotificationDeliveries.AsNoTracking()
-                .CountAsync(d => d.UserId == userId.Value
-                    && d.Status != NotificationStatus.Read
-                    && d.Status != NotificationStatus.Acknowledged
-                    && (d.SnoozedUntil == null || d.SnoozedUntil <= now), ct);
+            var unread = await db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId.Value).Badge(now).CountAsync(ct);
             return Results.Ok(new { unread });
         }).RequireAuthorization();
 
@@ -518,17 +517,18 @@ public static partial class NotificationGatewayEndpoints
         // paginated, newest first. This backs /notifications/inbox in Blazor.
         // ────────────────────────────────────────────────────────────────────────
         // summary=false (the Notifier): only the page and its total, no unread / per-category / snoozed counts.
-        v1.MapGet("/inbox", async (string? type, string? status, int? page, int? pageSize, string? category, string? q, bool? summary,
+        v1.MapGet("/inbox", async (string? type, string? status, int? page, int? pageSize, string? category, string? q, string? tag, bool? summary,
             DateTime? beforeAt, Guid? beforeId, HttpContext http, IPopDbContext db, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
 
-            var result = await ListInboxCore(db, userId.Value, type, status, page ?? 1, pageSize ?? 20, ct, category, q, summary ?? true, beforeAt, beforeId);
+            var result = await ListInboxCore(db, userId.Value, type, status, page ?? 1, pageSize ?? 20, ct, category, q, summary ?? true, beforeAt, beforeId, tag);
             return Results.Ok(IPop.Api.Notifications.InAppClient.Is(http) ? result : WithoutPasscodes(result));
         }).RequireAuthorization();
 
         MapInboxExisting(v1);
+        MapGroups(v1);
 
         return app;
     }
