@@ -401,13 +401,15 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
     /// rows), so it is never shown raw: "Poll: <question>", or just "Poll" when there is no readable question.
     private static string? ChatSnip(string? content, int max)
     {
-        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(content, max);
+        if (content is null) return null;
+        // Mention tokens read as "@Name" (Chat's own flattening), flattened before the cut so no half token or id is left.
+        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(IPop.Application.Chat.Mentions.MentionPlainText.Project(content), max);
         string? question = null;
         try
         {
-            if (System.Text.Json.Nodes.JsonNode.Parse(content![IPop.Application.Chat.PollVotes.Prefix.Length..]) is System.Text.Json.Nodes.JsonObject poll
+            if (System.Text.Json.Nodes.JsonNode.Parse(content[IPop.Application.Chat.PollVotes.Prefix.Length..]) is System.Text.Json.Nodes.JsonObject poll
                 && poll["Question"] is System.Text.Json.Nodes.JsonValue q && q.TryGetValue<string>(out var text))
-                question = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                question = string.Join(' ', IPop.Application.Chat.Mentions.MentionPlainText.Project(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         }
         catch (Exception) { /* not valid JSON, or too deep: fall back to plain "Poll" */ }
         return string.IsNullOrEmpty(question) ? "Poll" : Snip("Poll: " + question, max);
