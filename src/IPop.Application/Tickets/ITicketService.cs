@@ -24,6 +24,11 @@ public enum TicketWebhookKind { Applied, Duplicate, UnknownRequester, Invalid }
 public enum TicketReplyKind { Sent, Invalid, NotFound, NotSent, Rejected, NotConfigured, Unreachable }
 public sealed record TicketReplyOutcome(TicketReplyKind Kind, string? Message);
 
+/// NotResolved: not waiting for a confirmation (already closed, or reopened). StillRunning: the hardware/access request
+/// behind the ticket is not finished. Rejected: any other no from iDesk.
+public enum TicketConfirmKind { Confirmed, NotFound, NotResolved, NotRequester, StillRunning, NotRegistered, Rejected, NotConfigured, Unreachable }
+public sealed record TicketConfirmOutcome(TicketConfirmKind Kind, TicketDetailDto? Ticket = null, string? Message = null);
+
 public enum IdeskPreviewKind { Ok, NotFound, NotConfigured, Unreachable }
 public sealed record IdeskPreviewOutcome(IdeskPreviewKind Kind, IdeskTicketPreviewDto? Preview = null, string? Message = null);
 public sealed record IdeskDetailOutcome(IdeskPreviewKind Kind, IdeskTicketDetailDto? Detail = null, string? Message = null);
@@ -46,6 +51,8 @@ public interface ITicketService
     Task<TicketDiscardKind> DiscardAsync(Guid userId, Guid id, CancellationToken ct = default);
     /// A text reply from the iPop Notifier: ticketRef is my ticket's id, or (assigned agent) the iDesk ticket id.
     Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, CancellationToken ct = default);
+    /// The requester confirms that their RESOLVED ticket is solved; iDesk closes it. userId = the signed-in user.
+    Task<TicketConfirmOutcome> ConfirmAsync(Guid userId, Guid id, CancellationToken ct = default);
     /// The body must already be signature-checked.
     Task<TicketWebhookKind> ApplyWebhookAsync(string body, CancellationToken ct = default);
     /// One outbox pass: resend due SENDING tickets, give up on those older than 24 h. Returns tickets touched.

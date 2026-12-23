@@ -325,12 +325,19 @@ else
             <i data-lucide="hand"></i>
             <div>
                 <b>ICT marked this as resolved</b>
-                <p>Check that it works, then confirm to close the ticket.
-                    @if (!string.IsNullOrEmpty(t.Url)) { <text>Still broken? </text> <a class="tk2-lk" href="@t.Url" target="_blank" rel="noopener noreferrer">Reopen it in iDesk</a> }</p>
+                <p>@if (confirmFailed is { } why) { <span class="tk2-cerr" role="alert">@TicketConfirmText.Failed(why)</span> }
+                    else { <text>Check that it works, then confirm to close the ticket.</text> }
+                    @if (!string.IsNullOrEmpty(t.Url)) { <text> Still broken? </text><a class="tk2-lk" href="@t.Url" target="_blank" rel="noopener noreferrer">Reopen it in iDesk</a> }</p>
             </div>
-            @if (!string.IsNullOrEmpty(t.Url))
+            @if (confirmFailed == TicketCallStatus.StillRunning && !string.IsNullOrEmpty(t.Url))
             {
-                <a class="tk-btn pri tk2-conf" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Confirm in iDesk</a>
+                <a class="tk-btn pri tk2-conf" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Open in iDesk</a>
+            }
+            else if (confirmFailed != TicketCallStatus.NotRequester)
+            {
+                <button type="button" class="tk-btn pri tk2-conf" disabled="@(confirming == t.Id)" @onclick="() => ConfirmResolvedAsync(t)">
+                    @if (confirming == t.Id) { <span class="tk-spin"></span><span>Confirming…</span> } else { <i data-lucide="check"></i><span>Confirm</span> }
+                </button>
             }
         </div>
     };

@@ -10,6 +10,10 @@ public enum IdeskOutcome
     NotRegistered,
     /// 404 on a single ticket: deleted in iDesk.
     NotFound,
+    /// 403 from iDesk itself, confirming only: this person is not the ticket's requester.
+    Forbidden,
+    /// 409 from iDesk itself, confirming only: the request behind the ticket is still running.
+    Conflict,
     /// Timeout, network error, 5xx, 429 or auth trouble: worth trying again later.
     Unreachable,
     /// IDesk:ClientSecret missing or shorter than 32 chars: nothing is sent (fail closed).
@@ -95,6 +99,9 @@ public interface IIdeskClient
     /// Posts a text reply to the ticket's public chat as the person with this NIK (requester side or the
     /// assigned agent; iDesk enforces it). ticketRef = ticket number or iDesk ticket id.
     Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default);
+    /// The requester confirms a RESOLVED ticket; Ok carries it, now CLOSED. nik must come from the signed-in session:
+    /// iDesk trusts iPop for who this is. Never resent: after an unknown outcome read the ticket first.
+    Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default);
     /// Zoom bookings the user booked or is invited to, dates inclusive in WIB, at most 92 days.
     Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default);
 }

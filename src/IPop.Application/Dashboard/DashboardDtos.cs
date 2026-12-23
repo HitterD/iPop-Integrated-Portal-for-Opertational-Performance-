@@ -33,7 +33,7 @@ public record DashboardAgendaItem(string Kind, Guid Id, string Title, string Sub
 
 /// Kind: "ack" | "missed-call" | "mention" | "note" | "overdue" | "ticket" (iDesk marked it resolved, waits for my confirmation).
 /// RefId: the post, call, message, delivery, task or ticket behind the row (its stable identity between two reads).
-/// ActionUrl: where the button goes when that is not Url (the ticket in iDesk).
+/// ActionUrl: the ticket in iDesk, for when its button can't confirm it here.
 /// PeerUserId: the caller of a missed call (avatar, call back). PeerNik is the legacy key, admins only (null for everyone else).
 public record DashboardAttentionItem(string Kind, string Title, string Sub, string Cta, string Url, string? PeerNik = null, Guid? PeerUserId = null,
     Guid? RefId = null, string? ActionUrl = null);

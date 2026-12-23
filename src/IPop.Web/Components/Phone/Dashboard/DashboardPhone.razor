@@ -156,7 +156,7 @@
 @code {
     public record Item(string Title, string Subtitle, string Url);
     public record AgendaItem(string Time, string Title, string Subtitle, string Url, string Kind, bool Done);
-    /// Direct: the button acts here (OnAttention) instead of opening Url. ExternalUrl: the button opens the ticket in iDesk.
+    /// Direct: the button acts here (OnAttention) instead of opening Url. ExternalUrl: the button opens the ticket in iDesk instead (it can't be confirmed here).
     /// State: row classes for new / working / done (Pages/Dashboard.Live.cs).
     public record AttentionItem(int Key, string Id, string Module, string Icon, string Title, string Subtitle, string Cta, string Url,
         bool Direct = false, string? ExternalUrl = null, string State = "");

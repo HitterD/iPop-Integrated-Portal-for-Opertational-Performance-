@@ -109,6 +109,25 @@ public static class TicketEndpoints
                 };
             }));
 
+        // The requester confirms a resolved ticket (Dashboard and ticket page). No body: who confirms is the signed-in user.
+        g.MapPost("/{id:guid}/confirm", (Guid id, HttpContext http, ITicketService svc, CancellationToken ct) =>
+            Run(http, async me =>
+            {
+                var r = await svc.ConfirmAsync(me, id, ct);
+                return r.Kind switch
+                {
+                    TicketConfirmKind.Confirmed => Results.Ok(r.Ticket),
+                    TicketConfirmKind.NotFound => NotFound(),
+                    TicketConfirmKind.NotResolved => Results.Json(new { code = "not_resolved", message = r.Message }, statusCode: 400),
+                    TicketConfirmKind.NotRequester => Results.Json(new { code = "not_requester", message = "Only the person who reported this ticket can confirm it." }, statusCode: 403),
+                    TicketConfirmKind.StillRunning => Results.Json(new { code = "still_running", message = "The request behind this ticket is still running." }, statusCode: 409),
+                    TicketConfirmKind.NotRegistered => NotRegistered("Your iDesk account isn't active."),
+                    TicketConfirmKind.Rejected => Results.Json(new { code = "rejected", message = "iDesk didn't accept the confirmation." }, statusCode: 400),
+                    TicketConfirmKind.NotConfigured => NotConfigured(),
+                    _ => Unreachable(),
+                };
+            }));
+
         g.MapPost("", (CreateTicketRequest req, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me =>
             {

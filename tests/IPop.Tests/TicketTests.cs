@@ -63,6 +63,14 @@ public partial class TicketTests
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(MessagesResult);
 
+        public List<(string Id, string Nik)> Confirms { get; } = [];
+        public Func<string, IdeskResult<IdeskTicket>> Confirm { get; set; } = _ => new(IdeskOutcome.Unreachable);
+        public Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
+        {
+            Confirms.Add((ideskTicketId, nik));
+            return Task.FromResult(Confirm(ideskTicketId));
+        }
+
         public List<(string Ref, string Nik, string Content)> Replies { get; } = [];
         public IdeskOutcome ReplyOutcome { get; set; } = IdeskOutcome.Ok;
         public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)

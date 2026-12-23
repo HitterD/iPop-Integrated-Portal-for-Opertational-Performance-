@@ -374,7 +374,7 @@ else
     private IReadOnlyList<DashboardPhone.Item> PhoneNews => data?.News.Select(n => new DashboardPhone.Item(n.Title,
         (n.NeedsAck ? "Needs acknowledgement · " : "") + (n.PublishedAt is { } at ? Local(at).ToString("d MMM") : n.Type), $"/news?post={n.Id}")).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.AttentionItem> PhoneAttention => AttentionRows.Select((a, i) => new DashboardPhone.AttentionItem(i,
-        AttKey(a), AttModule(a.Kind), AttIcon(a.Kind), a.Title, a.Sub, CtaOf(a), a.Url, IsDirect(a), a.Kind == "ticket" ? a.ActionUrl : null, RowClass(AttKey(a)))).ToList();
+        AttKey(a), AttModule(a.Kind), AttIcon(a.Kind), a.Title, a.Sub, CtaOf(a), a.Url, IsDirect(a), IdeskLinkOf(a), RowClass(AttKey(a)))).ToList();
     private IReadOnlyList<DashboardPhone.TaskItem> PhoneTasks => data?.MyTasks.Select((t, i) => new DashboardPhone.TaskItem(i, t.Title, t.ProjectName,
         $"/projects/{t.ProjectId}?task={t.Id}", DueLabel(t), t.Overdue || t.DueDate?.Date == DateTime.Today, TaskKey(t.Id), RowClass(TaskKey(t.Id)))).ToList() ?? [];
     private IReadOnlyList<DashboardPhone.ChatItem> PhoneChats => data?.Chats.Select(c => new DashboardPhone.ChatItem(c.Name,
@@ -553,9 +553,9 @@ else
         @<div class="li dashx-att @AttModule(a.Kind) @RowClass(AttKey(a))" data-k="@AttKey(a)" @key="AttKey(a)" @onmouseenter="() => Seen(AttKey(a))">
             <span class="sq"><i data-lucide="@AttIcon(a.Kind)"></i></span>
             <a class="tx" href="@a.Url"><b>@a.Title</b><span>@a.Sub</span></a>
-            @if (a is { Kind: "ticket", ActionUrl: { Length: > 0 } idesk })
+            @if (IdeskLinkOf(a) is { } idesk)
             {
-                <a class="dashx-do" href="@idesk" target="_blank" rel="noopener noreferrer" aria-label="@($"Confirm in iDesk: {a.Title}")"><i data-lucide="external-link"></i><span>Confirm</span></a>
+                <a class="dashx-do" href="@idesk" target="_blank" rel="noopener noreferrer" aria-label="@($"{CtaOf(a)} in iDesk: {a.Title}")"><i data-lucide="external-link"></i><span>@CtaOf(a)</span></a>
             }
             else if (IsDirect(a))
             {
