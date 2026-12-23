@@ -12,6 +12,8 @@ const fs = require('node:fs');
 
 const BASE = process.env.BASE || 'http://127.0.0.1:5173';
 const SHOT = process.env.SHOT_DIR;
+// The effect texts are hidden until notifications follow the tags; the checks follow the same switch.
+const LIVE = /bool Live = true;/.test(fs.readFileSync(require('node:path').join(__dirname, '../src/IPop.Web/Services/MailTagEffect.cs'), 'utf8'));
 const SHOTS_ONLY = process.env.SHOTS_ONLY === '1';   // pictures of an older build: no checks
 if (SHOT) fs.mkdirSync(SHOT, { recursive: true });
 
@@ -67,6 +69,8 @@ async function open(browser, { phone = false, theme = 'light', width = 1366, hei
 const chips = page => page.$$eval('.mc-subj-in .mtag', els => els.map(e => e.textContent.trim()));
 const subject = page => page.inputValue('.mc-subj .subject-input');
 const item = (page, name) => page.locator('.mc-tagpop-it').filter({ has: page.locator('.mtag', { hasText: new RegExp(`^${name}$`) }) });
+// The line under the subject (only when the switch is on).
+const effect = (page, text) => LIVE ? page.waitForFunction(t => document.querySelector('.mc-eff')?.textContent.trim() === t, text) : null;
 const settle = page => page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState !== 'running'), null, { timeout: 5000 }).catch(() => {});
 const shot = async (page, name) => { if (SHOT) { await settle(page); await page.screenshot({ path: `${SHOT}/${name}.png` }); } };
 const lastWith = async (page, sent, test) => { for (let i = 0; i < 100; i++) { const hit = sent.findLast(test); if (hit) return hit; await page.waitForTimeout(100); } throw new Error('not sent: ' + JSON.stringify(sent.map(s => [s.path, s.subject, s.officialTagIds]))); };
@@ -95,7 +99,9 @@ async function desktop(browser, theme, width, height) {
 
   const effects = await page.$$eval('.mc-tagpop-it', els => els.map(e => [e.querySelector('.mtag').textContent, e.querySelector('em')?.textContent ?? null]));
   assert.deepEqual(effects, [['KPI', 'Shows a quiet pop-up, no sound'], ['SIGN', 'Notifies, and stays in Needs action until signed'],
-    ['INFO', 'Goes to the list only, no pop-up'], ['URGENT', 'Notifies recipients immediately'], ['Line 4', null]]);
+    ['INFO', 'Goes to the list only, no pop-up'], ['URGENT', 'Notifies recipients immediately'], ['Line 4', null]].map(([n, e]) => [n, LIVE ? e : null]));
+  assert.equal(await page.locator('.mc-tagpop', { hasText: 'no effect on notifications' }).count(), LIVE ? 1 : 0);
+  assert.match(await page.locator('.mc-tagpop').innerText(), /Needs attention today/);
   const box = await page.locator('.mc-tagpop').boundingBox();
   assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, 'the menu stays on the screen');
   assert.equal(await page.$eval('.mc-tagpop', e => e.scrollWidth > e.clientWidth), false, 'no sideways scroll');
@@ -103,11 +109,12 @@ async function desktop(browser, theme, width, height) {
   // Real keyboard: Space picks, focus stays, Escape closes the menu but not the window.
   await item(page, 'INFO').focus();
   await page.keyboard.press('Space');
-  await page.waitForFunction(() => document.querySelector('.mc-eff')?.textContent.trim() === 'Goes to the list only, no pop-up');
+  await effect(page, 'Goes to the list only, no pop-up');
+  await page.waitForFunction(() => [...document.querySelectorAll('.mc-subj-in .mtag')].some(e => e.textContent.trim() === 'INFO'));
   await item(page, 'Line 4').click();
   await item(page, 'URGENT').click();
-  await page.waitForFunction(() => document.querySelector('.mc-eff.hot')?.textContent.trim() === 'Notifies recipients immediately');
-  assert.equal(await page.locator('.mc-eff').count(), 1);
+  await effect(page, 'Notifies recipients immediately');
+  assert.equal(await page.locator('.mc-eff').count(), LIVE ? 1 : 0);
   await item(page, 'INFO').click(); await item(page, 'Line 4').click();
   await page.keyboard.press('Escape');
   await page.waitForSelector('.mc-tagpop', { state: 'detached' });
@@ -165,10 +172,13 @@ async function phone(browser, theme) {
   await page.keyboard.type('Changeover today');
   await page.locator('.mc-tagq .mtag', { hasText: 'URGENT' }).tap();
   if (!SHOTS_ONLY) {
-    await page.waitForSelector('.mc-eff.hot');
-    const eff = await page.locator('.mc-eff').boundingBox(), row = await page.locator('.mc-tagq').boundingBox();
-    assert.ok(eff.y + eff.height <= row.y + 1, 'the line sits above the tag row');
-    assert.equal(await page.$eval('.mc-eff', e => getComputedStyle(e).animationName), 'none', 'reduced motion');
+    await page.waitForFunction(() => document.querySelector('.mc-subj-in .mtag')?.textContent.trim() === 'URGENT');
+    assert.equal(await page.locator('.mc-eff').count(), LIVE ? 1 : 0);
+    if (LIVE) {
+      const eff = await page.locator('.mc-eff').boundingBox(), row = await page.locator('.mc-tagq').boundingBox();
+      assert.ok(eff.y + eff.height <= row.y + 1, 'the line sits above the tag row');
+      assert.equal(await page.$eval('.mc-eff', e => getComputedStyle(e).animationName), 'none', 'reduced motion');
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
     assert.deepEqual((await lastWith(page, sent, s => s.subject === '[URGENT] Changeover today')).officialTagIds, [tagId(4)]);
     assert.deepEqual(errors, []);
