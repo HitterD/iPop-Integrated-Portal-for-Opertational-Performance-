@@ -112,7 +112,6 @@
      instead, so keep the bar permanently out of the way rather than letting it
      flash on tap-hold. */
   .msg-hover-actions { display:none; }
-  .quick-switcher { top:12vh;padding:0 12px; }
 }
 
 /* Coarse pointers (touch laptops, tablets) get the same treatment for the same

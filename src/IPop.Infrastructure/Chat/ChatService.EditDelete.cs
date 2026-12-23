@@ -9,7 +9,7 @@ public sealed partial class ChatService
 {
     public async Task<MessageResultDto> EditMessageAsync(Guid userId, Guid messageId, string newContent, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(newContent))
+        if (newContent is null)
             return new MessageResultDto(false, null, "content_required");
 
         if (newContent.Length > 4000)
@@ -38,19 +38,25 @@ public sealed partial class ChatService
 
         if (message.SenderId != userId)
             return new MessageResultDto(false, null, "forbidden");
-        // Only plain text is editable: system lines ("X removed Y"), stickers, polls and note
-        // cards must not be rewritten into arbitrary text by their sender.
-        if (message.Type != "text"
-            || PollVotes.IsPollLike(message.Content)
-            || message.Content.StartsWith("[note]", StringComparison.Ordinal))
+        // Only typed text and captions are editable: system lines ("X removed Y"), stickers, polls,
+        // note cards, voice notes and bare files must not be rewritten into arbitrary text.
+        if (!ChatEditRules.IsEditable(message.Type, message.Content, message.Attachments.Count > 0, message.EditedAt))
             return new MessageResultDto(false, null, "not_editable");
         // Someone who left (or was removed from) the room no longer changes what its members read.
         if (!await db.ChatRoomMembers.AsNoTracking().AnyAsync(m => m.RoomId == message.RoomId && m.UserId == userId && m.LeftAt == null, ct))
             return new MessageResultDto(false, null, "forbidden");
 
         var now = DateTime.UtcNow;
-        if ((now - message.CreatedAt).TotalHours >= 24)
+        if (now - message.CreatedAt >= ChatEditRules.Window)
             return new MessageResultDto(false, null, "edit_window_expired");
+
+        // A caption may be emptied; a text message still needs text.
+        if (string.IsNullOrWhiteSpace(newContent))
+        {
+            if (message.Attachments.Count == 0)
+                return new MessageResultDto(false, null, "content_required");
+            newContent = "";
+        }
 
         // Save edit history
         db.ChatMessageEdits.Add(new ChatMessageEdit

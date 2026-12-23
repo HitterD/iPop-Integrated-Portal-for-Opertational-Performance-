@@ -153,7 +153,7 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a}
       await ctx.close();
     });
 
-    await run(`thread: a reply's photo stays at the bottom of its reply, in a first row and in a continuation row (${tag})`, async () => {
+    await run(`thread: a reply's photo stays beside the top of its reply, in a first row and in a continuation row (${tag})`, async () => {
       const { ctx, page } = await open(fixture('thread'), { width, height: 2400 }, opts);
       const measure = () => page.evaluate(() => [...document.querySelectorAll('#list .thread-reply')].map(el => {
         const a = el.querySelector('.msg-avatar').getBoundingClientRect(), b = el.querySelector('.bubble-wrap').getBoundingClientRect(), s = getComputedStyle(el.querySelector('.msg-avatar'));
@@ -163,10 +163,10 @@ const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a}
         assert.equal(m.length, 2, `${where}: two replies`);
         const [long, short] = m;
         assert.ok(long.bBottom - long.bTop > 2 * long.h, `${where}: the long reply is much taller than its photo (so top and bottom differ)`);
-        near(long.aBottom, long.bBottom, 1.5, `${where}: photo bottom meets the reply's bottom (not top-aligned like a run photo)`);
-        assert.ok(long.aTop - long.bTop > 10, `${where}: photo is not at the top of a tall reply`);
-        assert.ok(/end/.test(long.alignSelf) && /end/.test(short.alignSelf), 'align-self ' + long.alignSelf + ' / ' + short.alignSelf);
-        assert.equal(long.w, 20); assert.equal(long.h, 20); assert.equal(long.hidden, 'visible');
+        near(long.aTop, long.bTop, 4, `${where}: photo is top-aligned with a tall reply (mockup ipop-chat-tickets)`);
+        assert.ok(long.bBottom - long.aBottom > 10, `${where}: photo is not at the bottom of a tall reply`);
+        assert.ok(/start/.test(long.alignSelf) && /start/.test(short.alignSelf), 'align-self ' + long.alignSelf + ' / ' + short.alignSelf);
+        assert.equal(long.w, 26); assert.equal(long.h, 26); assert.equal(long.hidden, 'visible');
       };
       check(await measure(), 'thread under the first message of a run');
       // The same panel under a continuation row (.grouped): its photos must not vanish or move either.

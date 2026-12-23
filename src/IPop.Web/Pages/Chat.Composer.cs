@@ -19,6 +19,8 @@ public partial class Chat
 
     private async Task OnComposerInput()
     {
+        // An edit is not a message being written: no link card, draft or typing signal.
+        if (edit is not null) { await CheckMentionAsync(); await GrowComposer(); return; }
         ScheduleComposerLink();
         StageComposerDraft();
         await ChatSvc.SendTypingAsync();
@@ -46,7 +48,7 @@ public partial class Chat
     /// The card is shown only while the debounced link is still the composer's first link, so
     /// clearing or editing the text hides a stale card immediately.
     private string? ComposerPreviewUrl =>
-        composerLinkUrl is { } u && u != composerLinkOff && ComposerFirstLink() == u ? u : null;
+        edit is null && composerLinkUrl is { } u && u != composerLinkOff && ComposerFirstLink() == u ? u : null;
 
     private void ScheduleComposerLink()
     {
@@ -209,6 +211,7 @@ public partial class Chat
 
     private async Task SendMessage()
     {
+        if (edit is not null) { await SaveEdit(); return; }   // Enter in the composer saves
         var hasText = !string.IsNullOrWhiteSpace(messageText);
         var hasAttachments = pendingAttachments.Count > 0;
         if (!hasText && !hasAttachments) return;

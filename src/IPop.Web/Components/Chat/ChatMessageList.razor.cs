@@ -28,10 +28,11 @@ public partial class ChatMessageList : IAsyncDisposable
     [Parameter] public Guid? MToolsMsgId { get; set; }
     [Parameter] public Guid? ReactPickerMsgId { get; set; }
     [Parameter] public Guid? EditingMsgId { get; set; }
+    /// The message whose edit was just saved (a short outline).
+    [Parameter] public Guid? FlashMsgId { get; set; }
     [Parameter] public Guid? ExpandedThreadId { get; set; }
     [Parameter] public bool IsPhone { get; set; }
     [Parameter] public string[] ReactEmojis { get; set; } = [];
-    [Parameter] public RenderFragment<MessageDto>? EditTemplate { get; set; }
 
     [Parameter] public Func<DateTime, string> FormatDateSep { get; set; } = dt => dt.ToString("MMM d");
     [Parameter] public Func<Guid, bool> IsFresh { get; set; } = _ => false;

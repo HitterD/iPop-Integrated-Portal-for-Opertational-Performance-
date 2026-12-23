@@ -20,7 +20,7 @@
      @onclick="() => OnToggleMobileTools.InvokeAsync(Message.Id)"
      @oncontextmenu="e => OnCtx.InvokeAsync((Message.Id, e))"
      @oncontextmenu:preventDefault>
-    @if (Message.Type != "system" && Message.Type != "emergency" && !IsEditing && (IsToolsActive || IsMTools || IsKeepTools))
+    @if (Message.Type != "system" && Message.Type != "emergency" && (IsToolsActive || IsMTools || IsKeepTools))
     {
         <div class="msg-hover-actions v6-msg-tools @(IsKeepTools ? "keep" : "")">
             <button type="button" class="act-btn" data-mi-tip="React" aria-label="React"
@@ -57,41 +57,34 @@
         </div>
     }
 
-    @if (IsEditing && EditContent is not null)
+    <MessageBubble Message="Message" Bare="true"
+                   ContinuesPrev="IsGrouped"
+                   IsPinned="IsPinned"
+                   IsGroup="@(RoomType == "group" && Message.Type != "system" && !Message.IsDeleted)"
+                   OnCtx="OnCtx"
+                   OnProfile="OnOpenProfile"
+                   OnReact="OnQuickReact"
+                   OnThread="OnOpenThread"
+                   OnForwardOpen="OnOpenForward"
+                   OnReplyOpen="OnOpenReply"
+                   OnAttachmentOpen="a => OnOpenAttachment.InvokeAsync((a, Message.Attachments))" />
+
+    @if (IsSent && !IsPending && !IsFailed && !Message.IsDeleted && Message.Type != "system" && RoomType == "group")
     {
-        @EditContent
+        <SeenIndicator @key="Message.Id" Message="Message" CurrentUserId="@CurrentUserId" RoomType="@RoomType" />
     }
-    else
+
+    @if (IsFailed)
     {
-        <MessageBubble Message="Message" Bare="true"
-                       ContinuesPrev="IsGrouped"
-                       IsPinned="IsPinned"
-                       IsGroup="@(RoomType == "group" && Message.Type != "system" && !Message.IsDeleted)"
-                       OnCtx="OnCtx"
-                       OnProfile="OnOpenProfile"
-                       OnReact="OnQuickReact"
-                       OnThread="OnOpenThread"
-                       OnForwardOpen="OnOpenForward"
-                       OnReplyOpen="OnOpenReply"
-                       OnAttachmentOpen="a => OnOpenAttachment.InvokeAsync((a, Message.Attachments))" />
-
-        @if (IsSent && !IsPending && !IsFailed && !Message.IsDeleted && Message.Type != "system" && RoomType == "group")
-        {
-            <SeenIndicator @key="Message.Id" Message="Message" CurrentUserId="@CurrentUserId" RoomType="@RoomType" />
-        }
-
-        @if (IsFailed)
-        {
-            <div class="msg-retry" role="alert">
-                <span>@(FailureText ?? "Not sent")</span>
-                <button type="button" @onclick="() => OnRetryFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
-                    <i data-lucide="rotate-ccw"></i> Retry
-                </button>
-                <button type="button" @onclick="() => OnRestoreFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
-                    <i data-lucide="pencil"></i> Edit
-                </button>
-            </div>
-        }
+        <div class="msg-retry" role="alert">
+            <span>@(FailureText ?? "Not sent")</span>
+            <button type="button" @onclick="() => OnRetryFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
+                <i data-lucide="rotate-ccw"></i> Retry
+            </button>
+            <button type="button" @onclick="() => OnRestoreFailed.InvokeAsync(Message.Id)" @onclick:stopPropagation>
+                <i data-lucide="pencil"></i> Edit
+            </button>
+        </div>
     }
 
     @if (IsThreadOpen)
@@ -120,10 +113,10 @@
     [Parameter] public bool IsKeepTools { get; set; }
     [Parameter] public bool IsToolsActive { get; set; }
     [Parameter] public bool IsEditing { get; set; }
+    [Parameter] public bool IsFlash { get; set; }
     [Parameter] public bool IsThreadOpen { get; set; }
     [Parameter] public string A11yLabel { get; set; } = "";
     [Parameter] public string[] ReactEmojis { get; set; } = [];
-    [Parameter] public RenderFragment? EditContent { get; set; }
 
     [Parameter] public EventCallback<Guid> OnActivateTools { get; set; }
     [Parameter] public EventCallback<Guid> OnToggleMobileTools { get; set; }
@@ -161,22 +154,24 @@
             if (IsFresh) cls += " fresh";
             if (IsMTools) cls += " m-tools";
             if (IsKeepTools) cls += " keep-tools";
-            if (IsEditing) cls += " editing";
+            if (IsEditing) cls += " is-editing";
+            if (IsFlash) cls += " just-saved";
             return cls;
         }
     }
 
-    private (MessageDto, Guid, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, int)? _drawn;
+    private (MessageDto, Guid, string, bool, bool, bool, bool, bool, bool, bool, bool, bool, string?, bool, bool, bool, bool, bool, bool, int)? _drawn;
 
     protected override bool ShouldRender()
     {
-        if (IsEditing || IsThreadOpen)
+        if (IsThreadOpen)
         {
             _drawn = null;
             return true;
         }
         var now = (Message, CurrentUserId, RoomType, IsGrouped, ContinuesNext, StartsNewDay, StartsUnread,
             IsFresh, IsPinned, CanPin, IsPending, IsFailed, FailureText, IsPhone, IsMTools, IsKeepTools, IsToolsActive,
+            IsEditing, IsFlash,
             IPop.Web.Models.AvatarPhotos.Version);   // a photo map that lands after the row was drawn (deep link) redraws the first bubble of a run
         if (_drawn is { } d && d.Equals(now)) return false;
         _drawn = now;

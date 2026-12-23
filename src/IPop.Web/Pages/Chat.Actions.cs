@@ -52,6 +52,12 @@ public partial class Chat
 
     private void StartReply(Guid msgId)
     {
+        ctxMsgId = null;
+        _ = GuardDiscard(() => { EndEdit(); ReplyTo(msgId); return Task.CompletedTask; });
+    }
+
+    private void ReplyTo(Guid msgId)
+    {
         replyToMsg = ChatSvc.ActiveMessages.FirstOrDefault(m => m.Id == msgId);
         ctxMsgId = null;
         // The click left focus on the Reply button (or on <body> once the menu closed);
@@ -66,60 +72,12 @@ public partial class Chat
         focusComposerPending = true;
     }
 
-    // ---- Edit & Delete (Task 13.3) ----
-
-    private void StartEdit(Guid msgId)
-    {
-        var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        if (m is not null)
-        {
-            editingMsgId = msgId;
-            // Mentions show as readable "@Name"; SaveEdit turns them back into tokens.
-            (editText, editPickedMentions) = ComposerMentionModel.FromWire(m.Content);
-            focusEditPending = true;
-        }
-        ctxMsgId = null;
-    }
-
-    private async Task SaveEdit()
-    {
-        if (editingMsgId is null) return;
-        var wire = ComposerMentionModel.ToWire(editText, ComposerMentionModel.Prune(editText, editPickedMentions));
-        await Auth.SendAsync(HttpMethod.Put, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/messages/{editingMsgId}", new { content = wire });
-        editingMsgId = null;
-        editText = "";
-        editPickedMentions = [];
-        focusComposerPending = true;
-    }
-
-    /// Mentions carried by the message being edited (see StartEdit / SaveEdit).
-    private List<IPop.Application.Chat.Mentions.MentionSegment> editPickedMentions = [];
-
-    /// Ctrl/Cmd+Enter saves; plain Enter keeps adding lines. Esc is handled by the chat
-    /// escape chain (HandleChatEscape → CancelEdit).
-    private async Task OnEditKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey))
-            await SaveEdit();
-    }
-
-    private void CancelEdit()
-    {
-        editingMsgId = null;
-        editText = "";
-        focusComposerPending = true;
-    }
+    // ---- Delete (Task 13.3; editing lives in Chat.Edit.cs) ----
 
     private async Task ConfirmDelete(Guid msgId)
     {
         ctxMsgId = null;
         await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/messages/{msgId}");
-    }
-
-    private bool CanEditMsg(Guid msgId)
-    {
-        var m = ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId);
-        return m is not null && ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && (DateTime.UtcNow - m.CreatedAt).TotalHours < 24;
     }
 
     // ---- Forward (Task 13.4) ----

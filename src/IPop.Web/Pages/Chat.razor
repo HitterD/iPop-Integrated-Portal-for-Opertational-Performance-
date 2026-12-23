@@ -27,6 +27,11 @@
 <PageTitle>Messages — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="=/chat" OnRefresh="ChatSvc.LoadRoomsAsync" />
 <div class="chat-live-status" role="status" aria-live="polite" aria-atomic="true">@A11yLiveText</div>
+@* Desktop only, and only with unsaved text: Blazor's lock breaks the phone's Back layers (ipop.mobile history entries). *@
+@if (!Phone.IsPhone && EditDirty)
+{
+    <NavigationLock OnBeforeInternalNavigation="OnBeforeNavigation" />
+}
 
 <div class="chat-area @(mobileRoomsOpen ? "rooms-open" : "") @(ChatSvc.ActiveRoomId is not null && !newChatOpen ? "m-detail" : "") @(drawerOpen ? "with-drawer" : "") @(globalDrawerView is not null ? "with-global-drawer" : "")" @onclick="CloseCtx">
     @* ============ ROOM PANE ============ *@
@@ -146,7 +151,7 @@
                 @foreach (var room in pinned)
                 {
                     var isActiveP = room.Id == ChatSvc.ActiveRoomId;
-                    <div class="room-item @(isActiveP ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @((isActiveP && ChatSvc.IsOpening ? "busy" : "") + (Phone.IsPhone ? " m-pinned" : ""))" @onclick="() => OpenRoom(room.Id)">
+                    <div class="room-item @(isActiveP ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @((isActiveP && ChatSvc.IsOpening ? "busy" : "") + (Phone.IsPhone ? " m-pinned" : ""))" @onclick="() => OpenRoom(room.Id)" tabindex="0" role="button" @onkeydown="e => OnRoomKeyDown(e, room.Id)">
                         <div class="room-av-wrap">
                             <div class="room-av @(room.Type == "dm" ? "person-av" : "group-av")" style="background:@GetRoomColor(room)">
                                 @if (room.AvatarUrl is not null) { <img class="room-photo" src="@PhotoUrl(room.AvatarUrl)" alt="" style="width:100%;height:100%;border-radius:inherit" /> }
@@ -166,7 +171,7 @@
                                 <span class="room-preview @(room.HasUnreadMention ? "mention-hl" : "") @(string.IsNullOrEmpty(room.LastMessage) ? "empty-preview" : "")">
                                     @(string.IsNullOrEmpty(room.LastMessage) ? "No messages yet" : room.LastMessage)
                                 </span>
-                                <div class="room-badges" style="position:relative">
+                                <div class="room-badges" style="position:relative" @onkeydown:stopPropagation="true">
                                     <button type="button" class="icon-btn room-pin-btn" style="border:none;background:transparent;padding:0;width:16px;height:16px;color:var(--accent);cursor:pointer" title="Unpin conversation" @onclick="() => TogglePin(room)" @onclick:stopPropagation="true">
                                         <i data-lucide="arrow-up-to-line" class="room-pin-ic"></i>
                                     </button>
@@ -220,7 +225,7 @@
                 @foreach (var room in recent)
                 {
                     var isActiveR = room.Id == ChatSvc.ActiveRoomId;
-                    <div class="room-item @(isActiveR ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @(isActiveR && ChatSvc.IsOpening ? "busy" : "")" @onclick="() => OpenRoom(room.Id)">
+                    <div class="room-item @(isActiveR ? "active" : "") @(menuRoomId == room.Id ? "menu-open" : "") @(isActiveR && ChatSvc.IsOpening ? "busy" : "")" @onclick="() => OpenRoom(room.Id)" tabindex="0" role="button" @onkeydown="e => OnRoomKeyDown(e, room.Id)">
                         <div class="room-av-wrap">
                             <div class="room-av @(room.Type == "dm" ? "person-av" : "group-av")" style="background:@GetRoomColor(room)">
                                 @if (room.AvatarUrl is not null) { <img class="room-photo" src="@PhotoUrl(room.AvatarUrl)" alt="" style="width:100%;height:100%;border-radius:inherit" /> }
@@ -240,7 +245,7 @@
                                 <span class="room-preview @(room.HasUnreadMention ? "mention-hl" : "") @(string.IsNullOrEmpty(room.LastMessage) ? "empty-preview" : "")">
                                     @(string.IsNullOrEmpty(room.LastMessage) ? "No messages yet" : room.LastMessage)
                                 </span>
-                                <div class="room-badges" style="position:relative">
+                                <div class="room-badges" style="position:relative" @onkeydown:stopPropagation="true">
                                     <button type="button" class="icon-btn room-pin-hover" style="border:none;background:transparent;padding:0;width:16px;height:16px;color:var(--ink-4);cursor:pointer" title="Pin conversation" @onclick="() => TogglePin(room)" @onclick:stopPropagation="true">
                                         <i data-lucide="arrow-up-to-line" style="width:12px;height:12px"></i>
                                     </button>
@@ -538,6 +543,7 @@
                     <div class="date-float-veil" aria-hidden="true"></div>
                     <canvas class="xm-snow" aria-hidden="true"></canvas>
                     <div class="messages" @ref="messagesRef">
+                        <CascadingValue TValue="IChatThreadEditHost" Value="this">
                         <ChatMessageList @ref="msgList"
                                          ListElement="messagesRef"
                                          RoomId="ChatSvc.ActiveRoomId"
@@ -557,7 +563,8 @@
                                          UnreadDividerMsgId="unreadDividerMsgId"
                                          MToolsMsgId="mToolsMsgId"
                                          ReactPickerMsgId="reactPickerMsgId"
-                                         EditingMsgId="editingMsgId"
+                                         EditingMsgId="edit?.Message.Id"
+                                         FlashMsgId="flashMsgId"
                                          ExpandedThreadId="expandedThreadId"
                                          IsPhone="Phone.IsPhone"
                                          ReactEmojis="ReactEmoji"
@@ -585,20 +592,8 @@
                                          OnOpenReply="OpenReplyOrigin"
                                          OnOpenAttachment="t => OpenAttachment(t.Item1, t.Item2)"
                                          OnRetryFailed="id => ChatSvc.RetryAsync(id)"
-                                         OnRestoreFailed="RestoreFailedMessage">
-                            <EditTemplate Context="_">
-                                @* stopPropagation: taps and right-clicks inside the editor must not toggle the
-                                   message tools or swallow the textarea's native context menu. *@
-                                <div class="bubble-wrap edit-wrap" @onclick:stopPropagation @oncontextmenu:stopPropagation>
-                                    <textarea @ref="editRef" class="input-wrap edit-textarea" aria-label="Edit message"
-                                              @bind="editText" @bind:event="oninput" @onkeydown="OnEditKeyDown"></textarea>
-                                    <div class="edit-actions">
-                                        <button class="comp-btn" @onclick="SaveEdit">Save</button>
-                                        <button class="comp-btn" @onclick="CancelEdit">Cancel</button>
-                                    </div>
-                                </div>
-                            </EditTemplate>
-                        </ChatMessageList>
+                                         OnRestoreFailed="RestoreFailedMessage" />
+                        </CascadingValue>
                         <DmLeave Room="ChatSvc.ActiveRoom" CurrentUserId="@GetCurrentUserId()" Strip="true" />
                     </div>
 
@@ -617,7 +612,7 @@
                         <div class="at-toast" role="status"><i data-lucide="circle-alert"></i><span><b>@man.Lead</b> @man.Text</span></div>
                     }
                     @* ---- Apple-style Composer ---- *@
-                    <div class="composer-wrap" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")">
+                    <div class="composer-wrap @(edit is null ? "" : "is-edit")" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")">
                         @* v6: emoji popover (smile inside the input) and the "+" menu; stickers live under "+". *@
                         @if (pickerOpen)
                         {
@@ -717,7 +712,11 @@
                             </div>
                         }
 
-                        @if (replyToMsg is not null)
+                        @if (edit is not null)
+                        {
+                            <IPop.Web.Components.Chat.EditBar Session="edit" Quote="@EditQuote(edit.Message)" OnGo="GoToEdited" OnCancel="CancelEdit" OnRetry="SaveEdit" />
+                        }
+                        else if (replyToMsg is not null)
                         {
                             <div class="reply-bar">
                                 <i data-lucide="reply" class="reply-bar-ic"></i>
@@ -737,11 +736,14 @@
                             </div>
                         }
 
-                        <IPop.Web.Components.Chat.ComposerPendingStrip Items="pendingAttachments"
-                                                                        Uploading="uploading"
-                                                                        UploadingCount="uploadingFiles"
-                                                                        OnRemove="RemovePending"
-                                                                        OnOpenOverlayAt="OpenOverlayAt" />
+                        @if (edit is null)
+                        {
+                            <IPop.Web.Components.Chat.ComposerPendingStrip Items="pendingAttachments"
+                                                                            Uploading="uploading"
+                                                                            UploadingCount="uploadingFiles"
+                                                                            OnRemove="RemovePending"
+                                                                            OnOpenOverlayAt="OpenOverlayAt" />
+                        }
 
                         @if (ComposerWireText().Length >= 3500)
                         {
@@ -777,17 +779,21 @@
                             else
                             {
                                 var hasDraft = !string.IsNullOrWhiteSpace(messageText) || pendingAttachments.Count > 0;
-                                <button type="button" class="v6-plus @(plusMenuOpen ? "on" : "") @(uploading ? "busy" : "")"
-                                        title="Attach, sticker, more" aria-label="More composer actions" aria-haspopup="menu" aria-expanded="@(plusMenuOpen ? "true" : "false")"
-                                        disabled="@uploading"
-                                        @onclick="() => { plusMenuOpen = !plusMenuOpen; pickerOpen = false; stickerOpen = false; }" @onclick:stopPropagation>
-                                    <i data-lucide="@(uploading ? "loader" : "plus")"></i>
-                                </button>
+                                @if (edit is null)
+                                {
+                                    <button type="button" class="v6-plus @(plusMenuOpen ? "on" : "") @(uploading ? "busy" : "")"
+                                            title="Attach, sticker, more" aria-label="More composer actions" aria-haspopup="menu" aria-expanded="@(plusMenuOpen ? "true" : "false")"
+                                            disabled="@uploading"
+                                            @onclick="() => { plusMenuOpen = !plusMenuOpen; pickerOpen = false; stickerOpen = false; }" @onclick:stopPropagation>
+                                        <i data-lucide="@(uploading ? "loader" : "plus")"></i>
+                                    </button>
+                                }
                                 <div class="v6-input">
                                     <textarea @ref="composerRef" class="input-wrap"
                                               data-mention-open="@(MentionListVisible ? "1" : "0")"
                                               aria-autocomplete="list" aria-expanded="@(MentionListVisible ? "true" : "false")"
-                                              placeholder="@ComposerPlaceholder" aria-label="@ComposerPlaceholder"
+                                              placeholder="@(edit?.Placeholder ?? ComposerPlaceholder)" aria-label="@(edit?.Placeholder ?? ComposerPlaceholder)"
+                                              readonly="@(edit?.Busy == true)"
                                               @bind="messageText"
                                               @bind:event="oninput"
                                               @bind:after="OnComposerInput"
@@ -797,7 +803,14 @@
                                             @onmousedown:preventDefault @onclick="ToggleEmojiPicker" @onclick:stopPropagation>
                                         <i data-lucide="smile"></i>
                                     </button>
-                                    @if (hasDraft || uploading || sendFlying)
+                                    @if (edit is not null)
+                                    {
+                                        <button type="button" class="v6-send on eb-save @(edit.Busy ? "mi-send-busy" : "")" title="Save" aria-label="Save edit"
+                                                disabled="@(!CanSaveEdit)" @onclick="SaveEdit">
+                                            <i data-lucide="check"></i>
+                                        </button>
+                                    }
+                                    else if (hasDraft || uploading || sendFlying)
                                     {
                                         @* Micro #15: a ring spins while uploads are pending; the arrow flies out on send. *@
                                         <button type="button" @ref="sendBtnRef" class="v6-send on @(uploading ? "mi-send-busy" : "") @(sendFlying ? "mi-send-fly" : "")" title="@(uploading ? "Uploading…" : "Send")" aria-label="@(uploading ? "Uploading attachments" : "Send message")" disabled="@uploading" @onclick="SendMessage">
@@ -1538,18 +1551,8 @@
         else
         {
             @* ---- Empty state ---- *@
-            <div class="empty-state chat-empty">
-                <span class="ce-glyph"><i data-lucide="message-circle"></i></span>
-                <div class="title">No conversation selected</div>
-                <div class="sub">Pick a chat from the list, or start a new one.</div>
-                <div class="empty-acts">
-                    <button type="button" class="ghost mobile-only" @onclick="() => mobileRoomsOpen = true">
-                        <i data-lucide="list"></i> Browse conversations
-                    </button>
-                    <button type="button" class="ce-primary" @onclick="StartNewDm"><i data-lucide="square-pen"></i> New chat</button>
-                    <button type="button" @onclick="StartNewGroup"><i data-lucide="users"></i> New group</button>
-                </div>
-            </div>
+            <ChatEmptyState Unread="UnreadRoomCount" Mentions="UnreadMentionCount" Loaded="ChatSvc.RoomsLoaded"
+                            OnShowUnread="ShowUnreadRooms" OnNewChat="StartNewDm" OnNewGroup="StartNewGroup" OnBrowse="() => mobileRoomsOpen = true" />
         }
     </div>
 
@@ -1650,68 +1653,18 @@
                   OnForward="ViewerForward" OnTogglePin="ViewerTogglePin"
                   IsMessagePinned="IsMsgPinned" CanTogglePin="CanTogglePin" />
 
-@* ---- Ctrl+K Quick Switcher ---- *@
-@if (qsOpen)
+@* ---- Thread reply menu, and the unsaved-edit question (Chat.Edit.cs) ---- *@
+@if (threadMenu is { } tm)
 {
-    <div class="quick-switcher" @onclick="CloseQuickSwitcher">
-        <div class="qs-panel" @onclick:stopPropagation>
-            <div class="qs-input-row">
-                <i data-lucide="search"></i>
-                <input @ref="qsInputRef" type="text" placeholder="Jump to a conversation..." value="@qsQuery" @oninput="OnQsInput" @onkeydown="OnQsKey" />
-                <span class="qs-kbd">ESC</span>
-            </div>
-            <div class="qs-list">
-                @{
-                    var matches = QsMatches.ToList();
-                    var direct = matches.Where(m => m.IsDirect).ToList();
-                    var groups = matches.Where(m => !m.IsDirect).ToList();
-                }
-                @if (direct.Any())
-                {
-                    <div class="qs-section">Direct</div>
-                    @for (int i = 0; i < direct.Count; i++)
-                    {
-                        var m = direct[i];
-                        var idx = matches.IndexOf(m);
-                        <button type="button" class="qs-row @(idx == qsSel ? "sel" : "")" @onclick="() => OpenFromQs(m.Room)">
-                            <div class="avatar @(m.Room.Type == "dm" ? "round" : "")" style="background:@GetRoomColor(m.Room)">@GetRoomInitials(m.Room)</div>
-                            <div class="qs-name">@m.Room.Name</div>
-                            @if (m.Room.UnreadCount > 0)
-                            {
-                                <span class="qs-unread">@m.Room.UnreadCount</span>
-                            }
-                        </button>
-                    }
-                }
-                @if (groups.Any())
-                {
-                    <div class="qs-section">Groups</div>
-                    @for (int i = 0; i < groups.Count; i++)
-                    {
-                        var m = groups[i];
-                        var idx = matches.IndexOf(m);
-                        <button type="button" class="qs-row @(idx == qsSel ? "sel" : "")" @onclick="() => OpenFromQs(m.Room)">
-                            <div class="avatar" style="background:@GetRoomColor(m.Room)">@GetRoomInitials(m.Room)</div>
-                            <div class="qs-name">@m.Room.Name</div>
-                            @if (m.Room.UnreadCount > 0)
-                            {
-                                <span class="qs-unread">@m.Room.UnreadCount</span>
-                            }
-                        </button>
-                    }
-                }
-                @if (!matches.Any())
-                {
-                    <div class="qs-empty">No matches. Try a different name.</div>
-                }
-            </div>
-            <div class="qs-foot">
-                <span class="qs-hint"><span class="qs-kbd">↑↓</span> navigate</span>
-                <span class="qs-hint"><span class="qs-kbd">↵</span> open</span>
-                <span class="qs-hint"><span class="qs-kbd">ESC</span> close</span>
-            </div>
-        </div>
+    <div class="ctx-menu-backdrop" @onclick="() => threadMenu = null" @oncontextmenu="() => threadMenu = null" @oncontextmenu:preventDefault></div>
+    <div class="ctx-menu on" role="menu" @ref="threadMenuRef" style="position:fixed;top:@(tm.Y)px;left:@(tm.X)px;z-index:9999" @onclick:stopPropagation>
+        <button type="button" role="menuitem" @onclick="() => BeginEdit(tm.Reply)"><i data-lucide="pencil"></i> Edit</button>
+        <button type="button" role="menuitem" @onclick="async () => { threadMenu = null; await CopyMessageText(tm.Reply.Content); }"><i data-lucide="copy"></i> Copy text</button>
     </div>
+}
+@if (afterDiscard is not null)
+{
+    <DiscardEditDialog OnKeep="KeepEditing" OnDiscard="DiscardEdit" />
 }
 
 @* ---- Context Menu ---- *@
