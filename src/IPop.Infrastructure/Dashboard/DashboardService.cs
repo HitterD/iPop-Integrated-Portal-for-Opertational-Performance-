@@ -258,7 +258,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
         var noteNotes = await db.NotificationDeliveries.AsNoTracking()
-            .Where(d => d.UserId == userId && d.ReadAt == null && d.CreatedAt >= now.AddDays(-7)
+            .Where(d => d.UserId == userId && d.ReadAt == null && d.DoneAt == null && d.CreatedAt >= now.AddDays(-7)
                 && (d.Request.EventType == "note.mention" || d.Request.EventType == "note.comment"))
             .OrderByDescending(d => d.CreatedAt)
             .Take(3)

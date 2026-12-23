@@ -102,7 +102,7 @@ public class ChatLogPrivacyPathsTests : IDisposable
 
         var res = await client.SendAsync(ChatNikPrivacyWorld.Req(HttpMethod.Post, $"/api/chat/stickers/from-attachment/{a.Id}", ChatNikPrivacyWorld.MeNik));
 
-        await AssertRefused(res, HttpStatusCode.BadGateway, a.Id.ToString());
+        await AssertRefused(res, HttpStatusCode.ServiceUnavailable, a.Id.ToString());
     }
 
     // ── Files kept on the server moving to the NAS ──

@@ -112,6 +112,7 @@ public sealed class NotificationGatewayService(
         };
         db.NotificationRequests.Add(request);
 
+        string? targetKey = null;
         foreach (var userId in recipients)
         {
             var delivery = new NotificationDelivery
@@ -125,6 +126,7 @@ public sealed class NotificationGatewayService(
                 UpdatedAt = now,
             };
             NotificationFocus.Stamp(request, delivery, now, meta);
+            targetKey = delivery.TargetKey;
             db.NotificationDeliveries.Add(delivery);
         }
 
@@ -145,6 +147,8 @@ public sealed class NotificationGatewayService(
             }
             throw;
         }
+
+        await NotificationGroupActions.BringBackAsync(db, recipients, targetKey, request.Id, logger, ct);
 
         // ── Process in-line (v1 stub; v2 moves this to a worker) ────────────────
         request.Status = NotificationStatus.Processing;
@@ -179,6 +183,7 @@ public sealed class NotificationGatewayService(
             .Where(d => d.UserId == userId &&
                         d.Status != NotificationStatus.Read &&
                         d.Status != NotificationStatus.Acknowledged &&
+                        d.DoneAt == null &&
                         (d.SnoozedUntil == null || d.SnoozedUntil <= now))
             .ToListAsync(ct);
         if (deliveries.Count == 0) return 0;

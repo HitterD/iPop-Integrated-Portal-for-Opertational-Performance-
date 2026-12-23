@@ -9,8 +9,8 @@ namespace IPop.Infrastructure.Notifications;
 
 /// <summary>
 /// Background worker to purge expired notifications and deliveries (v6 retention requirement).
-/// Purges read/acknowledged and failed deliveries older than 90 days, along with any
-/// parent requests that no longer have deliveries.
+/// Done, read and failed notifications go 90 days after that, unread ones 180 days after they arrived, read chat history and
+/// missed calls after 30 days, along with any parent requests that no longer have deliveries.
 /// </summary>
 public class NotificationRetentionWorker(
     IServiceScopeFactory scopes,
@@ -19,6 +19,7 @@ public class NotificationRetentionWorker(
     private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
     public const int SessionRetentionDays = 30;
     public const int ChatHistoryRetentionDays = 30;
+    public const int ReadRetentionDays = 90, UnreadRetentionDays = 180;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -49,13 +50,20 @@ public class NotificationRetentionWorker(
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
 
-            var cutoff = DateTime.UtcNow.AddDays(-90);
+            var now = DateTime.UtcNow;
+            var (cutoff, unreadCutoff) = (now.AddDays(-ReadRetentionDays), now.AddDays(-UnreadRetentionDays));
 
-            // Delete deliveries older than the cutoff: read/acknowledged/failed ones, and push deliveries that were delivered but
-            // never opened (mostly broadcasts; 107k of 112k rows on prod were these and nothing ever removed them).
-            var deletedDeliveries = await db.NotificationDeliveries
-                .Where(d => (d.Status == "read" || d.Status == "acknowledged" || d.Status == "failed" || (d.Status == "delivered" && d.Channel == "push"))
-                            && (d.DeliveredAt != null ? d.DeliveredAt < cutoff : d.UpdatedAt < cutoff))
+            var deletedDeliveries = await db.NotificationDeliveries.Where(d => d.DoneAt != null && d.DoneAt < cutoff).ExecuteDeleteAsync(ct);
+            // Read, but still in Needs action (a mail to sign): it keeps the unread term.
+            var waiting = db.NotificationDeliveries.Where(NotificationViews.NeedsOpen(now));
+            deletedDeliveries += await db.NotificationDeliveries
+                .Where(d => d.DoneAt == null && (d.Status == "read" || d.Status == "acknowledged" || d.Status == "failed")
+                            && (d.ReadAt ?? d.DeliveredAt ?? d.UpdatedAt) < cutoff && !waiting.Any(w => w.Id == d.Id))
+                .ExecuteDeleteAsync(ct);
+            // Whatever is left of 180 days ago was never opened or never finished (most rows on prod are broadcasts like that).
+            deletedDeliveries += await db.NotificationDeliveries
+                .Where(d => d.DoneAt == null && (d.DeliveredAt ?? d.UpdatedAt) < unreadCutoff && (d.ReadAt == null || d.ReadAt < cutoff)
+                            && (d.SnoozedUntil == null || d.SnoozedUntil < now))
                 .ExecuteDeleteAsync(ct);
 
             // Chat history rows ("Ursula · 3 new messages") and missed calls: read ones go after 30 days — the
