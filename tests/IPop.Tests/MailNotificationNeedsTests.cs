@@ -208,8 +208,11 @@ public sealed class MailNotificationNeedsTests : IDisposable
         await Reply(bea, urgent);
         await Mail().DeleteAsync(cal.Id, urgent, default);
         await Mail().DeleteAsync(cal.Id, sign, default);
-        await Mail().DeleteAsync(cal.Id, sign, default);   // for good
+        var gone = await Send("[SIGN] y", Sign);
+        await Mail().DeleteAsync(cal.Id, gone, default);
+        await Mail().DeleteAsync(cal.Id, gone, default);   // for good: no longer a recipient, so never notified
         await Notify();
+        Assert.DoesNotContain(t.Verify().NotificationDeliveries, d => d.UserId == cal.Id && d.TargetKey == $"mail:{gone:D}");
         Assert.False(Open(bea, urgent));
         Assert.False(Open(cal, urgent));
         Assert.False(Open(cal, sign));
