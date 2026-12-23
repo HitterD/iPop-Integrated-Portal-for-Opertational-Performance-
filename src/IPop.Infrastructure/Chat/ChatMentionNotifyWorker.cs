@@ -73,6 +73,9 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                             await gateway.SendMentionNotificationAsync(mention.UserId, senderName, roomName, preview, true, stoppingToken,
                                 mention.MessageId, mention.Message.RoomId, mention.Message.SenderId);
                             await IPop.Infrastructure.Notifications.ChatNotificationCleanup.RecheckAsync(db, mention.MessageId, [mention.UserId], stoppingToken);
+                            // Read before this pass got to it (the chat was open): nothing left to wait for.
+                            await ChatMentionNeeds.ResolveIfReadAsync(db, scope.ServiceProvider.GetService<IPop.Application.Notifications.INotificationNeeds>(),
+                                mention.UserId, mention.Message.RoomId, log);
                             mention.NotifiedAt = DateTime.UtcNow;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

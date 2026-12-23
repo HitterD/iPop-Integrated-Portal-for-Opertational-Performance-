@@ -13,7 +13,8 @@ namespace IPop.Api.Chat;
 /// Handles messaging, typing indicators, delivery/read receipts.
 /// </summary>
 public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbContext db, IPermissionEvaluator perms, IRealtime realtime,
-    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null) : Hub
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null,
+    IPop.Application.Notifications.INotificationNeeds? needs = null) : Hub
 {
     // Typing state: roomId → { userId → lastTypingBroadcast }
     private static readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, DateTime>> TypingState = new();
@@ -219,6 +220,9 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
         if (readRoom != Guid.Empty && await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, readRoom, Context.ConnectionAborted)
             && GetNik() is { } nik2)
             await realtime.ToUserAsync(nik2, RealtimeEvents.NotificationsChanged, ct: Context.ConnectionAborted);
+
+        // Mentions the reader has now passed no longer wait for a reply (also with read receipts off, and on a re-read).
+        await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, readRoom, log);
 
         // Build reader info for seen update notification
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, Context.ConnectionAborted);
