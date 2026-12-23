@@ -7,8 +7,8 @@ public sealed record MailTagEffect(string Icon, string Text, bool Hot = false)
 {
     /// The one switch for every text that promises an effect (Tag menu, "no effect on notifications", the line under the subject).
     /// The texts say what the server does (NotificationQuiet, NotificationEffects, MailService.Needs) and no more: URGENT is held
-    /// back in quiet hours and Busy, so not "immediately"; KPI is sent with sound "none", but no app reads that
-    /// yet, so not "no sound".
+    /// back in quiet hours and Busy, so not "immediately"; KPI is sent with sound "none", which iPop in the
+    /// browser follows, but the Windows Notifier and the Android app still play one, so not "no sound".
     public static readonly bool Live = true;
 
     /// Null for personal tags and for official tags Admin added: they have no effect on notifications.

@@ -91,6 +91,24 @@ public class NotifierBannerSoundTests
         Assert.True(Sounded(ctx));
     }
 
+    [Theory]
+    [InlineData("none", false)]   // a KPI mail
+    [InlineData("normal", true)]
+    [InlineData("long", true)]
+    [InlineData(null, true)]
+    public async Task A_notification_sent_with_sound_none_shows_its_banner_without_a_sound(string? sound, bool heard)
+    {
+        var (ctx, s, _, _) = Make(thisPcOnline: false);
+        using var _ = ctx;
+        await s.RefreshNotifierPresenceAsync();
+
+        s.OnNotificationReceived(Mail() with { Sound = sound });
+
+        Assert.Single(s.ActiveBanners);
+        Assert.Equal(1, s.UnreadCount);
+        Assert.Equal(heard, Sounded(ctx));
+    }
+
     [Fact]
     public async Task A_fresh_answer_is_not_asked_again_at_once_but_a_stale_one_is()
     {
