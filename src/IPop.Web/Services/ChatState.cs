@@ -195,6 +195,8 @@ public partial class ChatState : IAsyncDisposable
     public event Action? MembersChanged;
     public event Action? PinnedChanged;
     public event Action<MessageDto>? ThreadReplyReceived;
+    /// The Chat tab is visible and focused again.
+    public event Action? BecameAttentive;
     /// Someone else's message landed in a room that isn't on screen — the shell turns it into a banner.
     public event Action<IncomingChatMessage>? IncomingMessage;
     public event Action<Guid>? RoomOpened;
@@ -719,6 +721,7 @@ public partial class ChatState : IAsyncDisposable
         if (!attentive) { _inattentiveSince ??= DateTime.UtcNow; return Task.CompletedTask; }
         var away = _inattentiveSince is { } since ? DateTime.UtcNow - since : TimeSpan.Zero;
         _inattentiveSince = null;
+        if (!was) BecameAttentive?.Invoke();
         // A long-hidden tab can keep a socket that silently missed events (sleep, throttling):
         // re-read instead of trusting it. The resync marks read itself.
         if (away >= ResyncAfterHidden && _hub?.State == HubConnectionState.Connected)
