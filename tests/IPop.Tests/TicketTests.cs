@@ -138,10 +138,11 @@ public partial class TicketTests
         new(module, category, priority, title, "Tidak bisa konek sejak pagi.", criticalReason, "Laptop", null, hardwareType, date, time, attachments);
 
     private static string Webhook(string id, string evt, IdeskTicket t, string? previousStatus = null, object? message = null,
-        object? visit = null, string[]? recipients = null, string? reader = null) =>
+        object? visit = null, string[]? recipients = null, string? reader = null, string? previousAssigneeNik = null) =>
         JsonSerializer.Serialize(new
         {
-            id, @event = evt, occurredAt = DateTime.UtcNow.ToString("O"), previousStatus, message,
+            id, @event = evt, occurredAt = DateTime.UtcNow.ToString("O"), previousStatus, message, previousAssigneeNik,
+            previousAssignee = previousAssigneeNik is null ? null : "Somebody",
             recipients = recipients?.Select(n => new { nik = n }).ToArray(),
             reader = reader is null ? null : new { nik = reader },
             ticket = new

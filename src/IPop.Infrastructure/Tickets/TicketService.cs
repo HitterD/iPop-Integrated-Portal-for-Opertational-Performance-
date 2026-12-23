@@ -521,8 +521,7 @@ public sealed partial class TicketService(
             if (!forRequester) return TicketWebhookKind.Applied;
         }
         var kind = evt.StartsWith("ticket.", StringComparison.Ordinal) ? evt["ticket.".Length..] : evt;
-        if (kind == "message_created") { if (message is { FromRequester: false }) await AnsweredInIdeskAsync(it, message); }
-        else if (IsOver(it.Status)) await EndAgentNeedsAsync(it.TicketId);   // also when the requester has no iPop account
+        await SettleTechnicianAsync(eventId, kind, it, message, facts.PreviousAssignee?.Nik, ct);
         // The assigned technician (assignee.nik, newer iDesk only): assigned / reopened / confirmed / visit moved,
         // never their own change. They have no mirror, so the receipt table dedupes it like the agent chat.
         if (kind is "assigned" or "status_changed" or "closed" or "visit_changed" && it.AssigneeNik is not null

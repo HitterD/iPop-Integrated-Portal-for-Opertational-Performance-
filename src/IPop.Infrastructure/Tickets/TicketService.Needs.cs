@@ -53,6 +53,28 @@ public sealed partial class TicketService
         if (people.Count > 0) await needs.ResolveAsync(people, key, NotificationNeed.Reply, CancellationToken.None);
     });
 
+    /// What a webhook means for the technician, also when the requester has no iPop account. Claimed by event id where
+    /// a redelivery could otherwise close a question asked since.
+    private async Task SettleTechnicianAsync(string eventId, string kind, IdeskTicket it, WebhookMessage? message,
+        string? previousNik, CancellationToken ct)
+    {
+        if (kind == "message_created")
+        {
+            if (message is { FromRequester: false } answer)
+                await ClaimAndRunAsync("answer:" + eventId, () => AnsweredInIdeskAsync(it, answer), ct);
+        }
+        else if (IsOver(it.Status)) await EndAgentNeedsAsync(it.TicketId);
+        else if (kind == "assigned" && previousNik is not null && previousNik != it.AssigneeNik)
+            await ClaimAndRunAsync("handover:" + eventId, () => HandedOverAsync(it.TicketId, previousNik), ct);
+    }
+
+    /// The ticket moved to somebody else: the previous technician no longer owes an answer.
+    private Task HandedOverAsync(string ideskTicketId, string previousNik) => NeedsHelper.QuietlyAsync(_log, "ticket handed over", async () =>
+    {
+        if (await db.Users.AsNoTracking().Where(u => u.Nik == previousNik).Select(u => (Guid?)u.Id).FirstOrDefaultAsync() is { } previous)
+            await ResolveReplyAsync(previous, AgentKey(ideskTicketId));
+    });
+
     /// A reply sent from iPop or the toast. The requester's reply to a resolved ticket is not the confirmation.
     private Task RepliedAsync(Guid userId, Guid? mirrorId, string? mirrorStatus, string? ideskTicketId) =>
         NeedsHelper.QuietlyAsync(_log, "ticket reply", async () =>

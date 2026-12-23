@@ -134,6 +134,37 @@ public partial class TicketTests
         Assert.True(await x.IWait());
     }
 
+    [Fact]
+    public async Task A_redelivered_technician_answer_is_ignored_also_when_the_requester_has_no_ipop_account()
+    {
+        var x = SetupNeedy(); using var _ = x.T;
+        var theirs = x.Ticket with { RequesterNik = "99999999" };
+        Task Asks(string id) => x.Svc.ApplyWebhookAsync(Webhook(id, "ticket.message_created", theirs, message: MsgWith("Halo", "Budi", true), recipients: [Agent]));
+        Task Answers() => x.Svc.ApplyWebhookAsync(Webhook("a1", "ticket.message_created", theirs, message: MsgWith("Cek", "Rizky Aditya", false), recipients: ["99999999"]));
+
+        await Asks("q1");
+        await Answers();
+        Assert.False(await x.TechWaits());
+        await Asks("q2");
+        await Answers();
+
+        Assert.True(await x.TechWaits());
+    }
+
+    [Fact]
+    public async Task A_ticket_handed_over_stops_waiting_for_the_previous_technician()
+    {
+        var x = SetupNeedy(); using var _ = x.T;
+        await x.TechAsked("q1");
+        await x.Asked("q2", "Dedi");
+        var next = x.Ticket with { AssigneeName = "Dedi", AssigneeNik = "00070000", UpdatedAt = DateTime.UtcNow };
+
+        await x.Svc.ApplyWebhookAsync(Webhook("h1", "ticket.assigned", next, previousAssigneeNik: Agent));
+
+        Assert.False(await x.TechWaits());
+        Assert.True(await x.IWait());   // the question to me is still unanswered
+    }
+
     // ── Resolved, waiting for confirmation ───────────────────────────────
 
     [Theory]
