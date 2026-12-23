@@ -14,7 +14,7 @@ public static class ProjectEndpoints
     {
         var g = app.MapGroup("/api/projects").RequireAuthorization().RequirePermission("projects.read");
         // NIK and position are admin-only: every response here is masked for everyone else.
-        g.AddEndpointFilter(ProjectNikPrivacy.Filter);
+        g.AddEndpointFilter(ProjectNikPrivacy.Filter).AddEndpointFilter(IPop.Api.Notifications.OutsideProjectFilter.Filter);
         ProjectNikPrivacy.MapMeetingInvitees(g);
         ProjectStatusSetEndpoints.Map(g);
         ProjectTemplatePreviewEndpoints.Map(g);

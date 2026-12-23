@@ -56,7 +56,7 @@ public static partial class ChatEndpoints
             return room is not null
                 ? Results.Ok(room)
                 : Results.Json(new { code = "room_not_found", message = "Room does not exist or you are not a member." }, statusCode: 404);
-        });
+        }).AddEndpointFilter<IPop.Api.Notifications.OutsidePasscodeFilter>();
 
         // POST /api/chat/rooms/dm — { recipientId }
         g.MapPost("/rooms/dm", async (CreateDmRequest req,

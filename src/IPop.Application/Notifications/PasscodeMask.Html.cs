@@ -166,6 +166,13 @@ public static partial class PasscodeMask
         return result.Append(html, at, html.Length - at).ToString();
     }
 
+    [GeneratedRegex(@"(?<=[?&])(?:pwd|passcode|password|passwd|pin)=[^&#\s]*(?:&|(?=#|\s|$))", Opt)]
+    private static partial Regex UrlParameter();
+
+    /// A join link without its passcode, still a working address: the parameter goes instead of reading "hidden".
+    public static string? JoinLink(string? url) => url is null ? null
+        : UrlParameter().Replace(MeetingFragment().Replace(url, ""), "") is var clean && clean != url ? clean.TrimEnd('?', '&') : url;
+
     /// Text from outside systems that may carry simple markup.
     public static string TextOrHtml(string? text) => text is not null && text.Contains("</", StringComparison.Ordinal) ? Html(text) : Body(text);
 

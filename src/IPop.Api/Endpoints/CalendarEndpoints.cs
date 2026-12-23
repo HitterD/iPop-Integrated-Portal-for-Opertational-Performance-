@@ -16,7 +16,7 @@ public static partial class CalendarEndpoints
 {
     public static IEndpointRouteBuilder MapCalendar(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/calendar").RequireAuthorization();
+        var g = app.MapGroup("/api/calendar").RequireAuthorization().AddEndpointFilter(IPop.Api.Notifications.OutsideCalendarFilter.Filter);
 
         // GET /api/calendar/feed?from=&to= — item dari semua sumber yang boleh dilihat.
         g.MapGet("/feed", async (DateTime? from, DateTime? to, HttpContext http, IPopDbContext db, IPermissionEvaluator perms, CancellationToken ct) =>

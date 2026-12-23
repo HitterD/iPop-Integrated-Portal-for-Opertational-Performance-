@@ -16,7 +16,7 @@ public static partial class MeetingEndpoints
 {
     public static IEndpointRouteBuilder MapMeetings(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/meetings").RequireAuthorization();
+        var g = app.MapGroup("/api/meetings").RequireAuthorization().AddEndpointFilter(IPop.Api.Notifications.OutsideCalendarFilter.Filter);
 
         // POST /api/meetings — buat rapat + peserta + pengingat, lalu kabari undangan (meeting.invited).
         g.MapPost("/", async (CreateMeetingRequest req, HttpContext http, IPopDbContext db,
