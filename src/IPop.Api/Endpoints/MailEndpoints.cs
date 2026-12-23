@@ -4,6 +4,8 @@ using IPop.Application.Files;
 using IPop.Application.Mail;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Mail;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
@@ -990,7 +992,9 @@ public static class MailEndpoints
             db.MailRecipients.RemoveRange(mail.Recipients.Where(r => r.RecipientType != "from" && r.UserId != mail.SenderId));
             mail.Status = "recalled";
             mail.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
+            await MailRecallNotifications.StageAsync(db, mail.Id, now, ct);
+            await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+            http.RequestServices.GetService<MailNotifySignal>()?.Notify();
 
             // Recalled mail leaves the recipients' inboxes: resync their lists + badges, and the
             // sender's other tabs. Best-effort — a hub failure never fails the recall.
