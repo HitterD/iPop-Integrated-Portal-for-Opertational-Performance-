@@ -35,8 +35,11 @@ public partial class Chat : IChatThreadEditHost
     private bool CanEditMsg(Guid msgId)
         => ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId) is { } m && CanEdit(m);
 
+    /// Not while the room is still opening: cached history paints before the draft is loaded, and an edit
+    /// begun then would store an empty draft over it and be overwritten by the load.
     public bool CanEdit(MessageDto m)
-        => ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && !isRecordingVoice
+        => !openingRoom && openedRoomId == m.RoomId
+           && ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && !isRecordingVoice
            && !ChatSvc.IsPending(m.Id) && !ChatSvc.IsFailed(m.Id)
            && DateTime.UtcNow - m.CreatedAt < ChatEditRules.Window
            && ChatEditRules.IsEditable(m.Type, m.Content, m.Attachments.Count > 0, m.EditedAt);

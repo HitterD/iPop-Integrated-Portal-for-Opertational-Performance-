@@ -51,6 +51,7 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
       if (p === '/api/me/permissions') return json(['chat.read', 'chat.write', 'chat.send', 'hub.use', 'directory.read']);
       if (p.startsWith('/hubs/')) return r.continue();
       if (p.startsWith('/api/chat') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) {
+        if (s.hold && req.method() === 'GET' && p === s.hold.path) await s.hold.until;   // a slow history fetch
         if (req.method() === 'PUT' && /\/messages\/[0-9a-f-]+$/.test(p)) {
           s.puts.push(req.postData());
           if (s.failPut > 0) { s.failPut--; return json({ code: 'error' }, 500); }
@@ -191,6 +192,51 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await s.page.waitForSelector('.conv-header .header-name:has-text("Line 2 Daily")');
     assert.equal(await ask(s).count(), 0);
     assert.equal(await bar(s).count(), 0);
+  });
+
+  await run('A room still loading offers no Edit: the draft and the typed text survive', async () => {
+    const s = await open(ME); await openRoom(s, seed.dmRoomId);
+    const tag = 'slow-' + unique();
+    await send(s, tag);
+    await type(s, 'draft to keep');
+    await s.page.click('.room-item:has-text("Line 2 Daily")');
+    await s.page.waitForSelector('.conv-header .header-name:has-text("Line 2 Daily")');
+    let release;
+    s.hold = { path: `/api/chat/rooms/${seed.dmRoomId}/messages`, until: new Promise(r => release = r) };
+    await s.page.click('.room-item:has-text("Ratna Wulandari")');
+    await row(s, tag).waitFor();                                 // the cached history is on screen already
+    await box(s).click(); await s.page.keyboard.press('ArrowUp');
+    await s.page.waitForTimeout(600);
+    assert.equal(await bar(s).count(), 0, 'ArrowUp does not start an edit yet');
+    await openMenu(s, row(s, tag));
+    assert.ok(!(await menuItems(s)).includes('Edit'), 'the menu offers no Edit yet');
+    await s.page.keyboard.press('Escape');
+    await s.page.locator('.ctx-menu').waitFor({ state: 'detached' });
+    release(); s.hold = null;
+    await eventually(async () => (await value(s)) === 'draft to keep', 'the draft is there after the load');
+    await openMenu(s, row(s, tag));
+    await s.page.locator('.ctx-menu button:has-text("Edit")').click();
+    await bar(s).waitFor();
+    await eventually(async () => (await value(s)) === tag, 'editing works once the room has loaded');
+    await s.page.locator('.edit-bar .close-reply').click();
+    await eventually(async () => (await value(s)) === 'draft to keep', 'and the draft is still there');
+    await box(s).fill('');
+  });
+
+  await run('Dark mode: "Discard" is white on red, also under the pointer', async () => {
+    const s = await open(ME, { theme: 'dark' }); await openRoom(s, seed.dmRoomId);
+    const tag = 'dark-' + unique();
+    await send(s, tag);
+    await s.page.keyboard.press('ArrowUp'); await bar(s).waitFor();
+    await s.page.keyboard.type(' x');
+    await s.page.keyboard.press('Escape');
+    const yes = s.page.locator('.ask-card button:has-text("Discard")');
+    const look = () => yes.evaluate(e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]);
+    await yes.waitFor();
+    assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'rgb(196, 39, 28)']);
+    await yes.hover(); await s.page.waitForTimeout(400);
+    assert.deepEqual(await look(), ['rgb(255, 255, 255)', 'rgb(196, 39, 28)'], 'hover');
+    await yes.click();
   });
 
   await run('A failed save keeps the text and offers Try again', async () => {

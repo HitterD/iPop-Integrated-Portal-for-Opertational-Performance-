@@ -60,7 +60,8 @@
 .ask-card .confirm-title { margin: 0; font-size: 16px; }
 .ask-card .confirm-actions > button { min-height: 36px; width: auto; padding: 0 16px; font-size: 13px; border-radius: 999px; }
 .ask-card .confirm-cancel { border: 1px solid var(--line-2); color: var(--ink); background: var(--surface); }
-.ask-card .ask-yes { background: #c4271c; border-color: #c4271c; color: #fff; }
+/* Stronger than dialogs.css ".cm-btn.primary" in dark mode and on hover. */
+.confirm-card.ask-card .confirm-actions > .ask-yes { background: #c4271c; border-color: #c4271c; color: #fff; }
 .ask-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- No conversation selected ---------- */

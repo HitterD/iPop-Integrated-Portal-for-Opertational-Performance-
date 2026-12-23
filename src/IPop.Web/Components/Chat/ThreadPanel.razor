@@ -74,18 +74,29 @@
     {
         if (!ParentId.HasValue) return;
         loading = replies.Count == 0; error = null;
+        var before = replies.Select(r => r.Id).ToHashSet();
         try
         {
             var res = await Auth.GetAsync<PagedResult<MessageDto>>($"/api/chat/messages/{ParentId.Value}/thread?pageSize=50");
             if (res != null)
             {
-                replies = res.Items.ToList(); seenKeys = replies.Select(r => r.IdempotencyKey).ToHashSet();
-                loadedUpTo = res.TotalCount > replies.Count ? replies.LastOrDefault()?.Id : null;
+                loadedUpTo = res.TotalCount > res.Items.Count ? res.Items.LastOrDefault()?.Id : null;
+                replies = Merge(res.Items, before);
+                seenKeys = replies.Select(r => r.IdempotencyKey).ToHashSet();
             }
         }
         catch (Exception ex) { error = ex.Message; }
         finally { loading = false; }
         await ReportSeen();
+    }
+
+    /// The answer, plus what the hub delivered while it was on its way: new replies and newer edits.
+    private List<MessageDto> Merge(IReadOnlyList<MessageDto> answer, HashSet<Guid> before)
+    {
+        var merged = answer.Select(a => replies.FirstOrDefault(r => r.Id == a.Id) is { EditedAt: { } edited } r
+            && (a.EditedAt is null || edited > a.EditedAt) ? r : a).ToList();
+        merged.AddRange(replies.Where(r => !before.Contains(r.Id) && answer.All(a => a.Id != r.Id)));
+        return merged;
     }
 
     /// Tells the server a mention of me in this thread was seen: only from an attended page, and only up to what is shown.

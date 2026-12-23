@@ -293,7 +293,8 @@ public partial class Chat
             if (roomId == openedRoomId)
                 {
                     var draft = await SafeLoadDraftAsync(roomId);
-                    if (openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
+                    // Never over an edit: its text is in the composer and the draft is with the session.
+                    if (edit is null && openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
                         LoadComposerFromWire(draft);
                 }
             scrollToBottom = true;
