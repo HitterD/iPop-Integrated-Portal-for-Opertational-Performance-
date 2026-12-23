@@ -230,7 +230,7 @@ public partial class TicketTests
     [InlineData(HttpStatusCode.Unauthorized, IdeskOutcome.Unreachable)]
     public async Task Client_maps_status_codes(HttpStatusCode status, IdeskOutcome expected)
     {
-        var (c, _) = Client(status, "{\"message\":[\"title must be longer\"]}");
+        var (c, _) = Client(status, $"{{\"statusCode\":{(int)status},\"message\":[\"title must be longer\"]}}");
         var r = await c.CreateTicketAsync("{}");
         Assert.Equal(expected, r.Outcome);
         if (expected == IdeskOutcome.Rejected) Assert.Equal("title must be longer", r.Message);

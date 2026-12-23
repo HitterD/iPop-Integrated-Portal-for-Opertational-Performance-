@@ -117,10 +117,11 @@ public sealed partial class TicketService(
         await Task.WhenAll(warm, list);
         var r = await list;
         var changed = false;
+        var unlisted = new List<Guid>();
         switch (r.Outcome)
         {
             case IdeskOutcome.Ok:
-                changed = await MergeListAsync(userId, r.Value!, ct);
+                changed = await MergeListAsync(userId, r.Value!, unlisted, ct);
                 state.SyncedAt = DateTime.UtcNow; state.Offline = false; state.NotRegistered = false;
                 break;
             case IdeskOutcome.NotRegistered:
@@ -132,12 +133,15 @@ public sealed partial class TicketService(
         }
         await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         if (changed) await ChangedAsync(userId, nik, null, ct);
+        // Only "no such ticket" removes one of these; an error leaves it as it is.
+        foreach (var id in unlisted) await RefreshAsync(id, ct);
         return await ListAsync(userId, openOnly, ct);
     }
 
     /// Upserts the full ?state=all answer and soft-deletes what iDesk no longer has. iDesk caps the
     /// list at 100 newest, so with a full page only tickets inside the returned window can be judged.
-    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, CancellationToken ct)
+    /// <paramref name="unlisted"/>: filled with tickets whose absence from the list proves nothing.
+    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, List<Guid> unlisted, CancellationToken ct)
     {
         var mine = await db.Tickets.Where(t => t.UserId == userId).ToListAsync(ct);
         var ids = remote.Select(x => x.TicketId).ToList();
@@ -173,6 +177,9 @@ public sealed partial class TicketService(
         foreach (var gone in mine.Where(t => t.RemovedAt == null && t.IdeskTicketId != null && !IsPending(t.Status)
                      && !seen.Contains(t.Id) && t.CreatedAt >= windowStart))
         {
+            // iDesk's list leaves out installation tickets, also the ones filed here, whatever their category is by
+            // now: ask for the ticket itself.
+            if (gone.Origin == OriginIpop) { unlisted.Add(gone.Id); continue; }
             gone.RemovedAt = DateTime.UtcNow; changed = true;
             if (calendar is not null) await calendar.SyncVisitAsync(gone, ct);
         }

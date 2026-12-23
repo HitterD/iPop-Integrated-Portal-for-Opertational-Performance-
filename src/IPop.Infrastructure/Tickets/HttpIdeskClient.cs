@@ -262,10 +262,11 @@ public sealed class HttpIdeskClient : IIdeskClient
         _logger.LogWarning("iDesk {Method} {Path} answered {Status}", method, endpoint.AbsolutePath, code);
         return code switch
         {
-            404 => (IdeskOutcome.NotFound, null, message),
+            // A proxy also answers 404 while iDesk is down: only iDesk's own answer means "no such thing".
+            404 when IsIdeskNotFound(json) => (IdeskOutcome.NotFound, null, message),
             422 => (IdeskOutcome.NotRegistered, null, message),
             // 401/403 = clock or secret mismatch, 408/429/5xx = transient: none is the user's fault.
-            401 or 403 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
+            401 or 403 or 404 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
             _ => (IdeskOutcome.Rejected, null, message ?? "iDesk rejected the ticket."),
         };
     }
@@ -369,6 +370,17 @@ public sealed class HttpIdeskClient : IIdeskClient
         Str(e, name) is { } s && DateTime.TryParse(s, CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
+
+    private static bool IsIdeskNotFound(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("statusCode", out var s)
+                && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out var code) && code == 404;
+        }
+        catch (JsonException) { return false; }
+    }
 
     /// NestJS puts errors in "message", either a string or an array of strings.
     private static string? ExtractMessage(string json)
