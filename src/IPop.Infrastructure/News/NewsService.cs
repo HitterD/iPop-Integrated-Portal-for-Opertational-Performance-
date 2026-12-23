@@ -4,12 +4,13 @@ using IPop.Application.Realtime;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.News;
 
 using IPop.Application.Rbac;
 
-public sealed partial class NewsService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, IPermissionEvaluator? permEval = null, IRealtime? realtime = null) : INewsService, INewsPublicationHooks
+public sealed partial class NewsService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, IPermissionEvaluator? permEval = null, IRealtime? realtime = null, INotificationNeeds? needs = null, ILogger<NewsService>? log = null) : INewsService, INewsPublicationHooks
 {
     private static readonly HashSet<string> ValidTypes = ["news", "announcement", "memo", "condolence", "duka"];
     private static readonly HashSet<string> ValidStatuses = ["draft", "pending", "published", "rejected"];
@@ -271,6 +272,7 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
         db.NewsAudits.Add(new NewsAudit { Id = Guid.NewGuid(), NewsPostId = post.Id, ActorId = actorId, Action = "unpublished", CreatedAt = post.UpdatedAt });
         AuditLog(post.Id, "news.unpublish", actorId, post.UpdatedAt);
         await db.SaveChangesAsync(ct);
+        await ResolveAckAsync(post.Id, StillAsked(post.Id));
         await BroadcastChangedAsync(ct);
         return new NewsResultDto(true, await MapDetailAsync(post.Id, actorId, ct), null);
     }
@@ -346,6 +348,8 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
+        // Also on a repeat, so a second click closes what an earlier failure left open.
+        await ResolveAckAsync(newsId, Confirmed(newsId).Where(id => id == userId));
         if (!exists) await NotifyUserChangedAsync(userId, ct);
         return new NewsResultDto(true, await MapDetailAsync(newsId, userId, ct), null);
     }
@@ -709,6 +713,8 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
                 priority: priority,
                 targetUrl: $"/news/{post.Id}",
                 ct: ct);
+            // Publishing again asks everyone anew, but whoever already confirmed has nothing left to do.
+            if (isMandatory) await ResolveAckAsync(post.Id, Confirmed(post.Id));
         }
         catch
         {
