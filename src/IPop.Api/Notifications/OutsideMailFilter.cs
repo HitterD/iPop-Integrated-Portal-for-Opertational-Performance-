@@ -46,8 +46,15 @@ public sealed class OutsideMailFilter(IMailService mails) : IEndpointFilter
     internal static ComposeMailRequest WithOriginalQuote(ComposeMailRequest reply, MailDetailDto original)
     {
         var given = Hide(original);
-        if (given.Body != original.Body && given.Body.Length > 0 && reply.Body?.LastIndexOf(given.Body, StringComparison.Ordinal) is >= 0 and var at)
-            reply = reply with { Body = string.Concat(reply.Body.AsSpan(0, at), original.Body, reply.Body.AsSpan(at + given.Body.Length)) };
+        // The quote closes the reply: ...<blockquote>{body}</blockquote></div></details>. Compared in that one place only; the body is
+        // up to 128 MB and not checked yet, so it is never searched.
+        if (given.Body != original.Body && given.Body.Length > 0 && reply.Body is { } body)
+        {
+            var tail = Math.Max(0, body.Length - 4096);
+            var close = body.AsSpan(tail).LastIndexOf("</blockquote>", StringComparison.Ordinal);
+            if (close >= 0 && body.AsSpan(0, tail + close).EndsWith(given.Body, StringComparison.Ordinal))
+                reply = reply with { Body = string.Concat(body.AsSpan(0, tail + close - given.Body.Length), original.Body, body.AsSpan(tail + close)) };
+        }
         if (given.Subject != original.Subject && reply.Subject?.EndsWith(given.Subject, StringComparison.Ordinal) == true)
             reply = reply with { Subject = reply.Subject[..^given.Subject.Length] + original.Subject };
         return reply;

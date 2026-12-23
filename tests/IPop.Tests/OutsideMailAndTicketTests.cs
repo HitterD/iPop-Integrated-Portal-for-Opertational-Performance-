@@ -69,6 +69,82 @@ public class OutsideMailAndTicketTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
     }
 
+    /// Review of #230: each of these took 3 to 44 seconds.
+    [Theory]
+    [InlineData("&#1", 200_000)]
+    [InlineData("&", 500_000)]
+    [InlineData("&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 15_000)]
+    [InlineData("<!--", 200_000)]
+    [InlineData("<style>", 100_000)]
+    [InlineData("<script><style>", 60_000)]
+    [InlineData("<a \"", 200_000)]
+    [InlineData("<a '\"", 200_000)]
+    [InlineData("<", 500_000)]
+    [InlineData("<td>PIN", 60_000)]
+    [InlineData("password: ", 60_000)]
+    public void Broken_or_repeated_markup_is_quick(string piece, int times)
+    {
+        var html = "<p>PIN: 4821</p>" + string.Concat(Enumerable.Repeat(piece, times));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.StartsWith("<p>PIN hidden</p>", PasscodeMask.Html(html));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{piece}: {watch.Elapsed}");
+    }
+
+    /// The same for text without markup (ticket messages, chat, toasts).
+    [Theory]
+    [InlineData("password a b ", 50_000)]
+    [InlineData("password: a ", 50_000)]
+    [InlineData("Passcode:        ", 40_000)]
+    [InlineData("password", 80_000)]
+    [InlineData("1 ", 300_000)]
+    [InlineData("\n", 500_000)]
+    [InlineData(" ", 500_000)]
+    [InlineData("*_~`", 150_000)]
+    [InlineData("calls/j/1#p=", 40_000)]
+    [InlineData("calls%252Fj%252F", 30_000)]
+    [InlineData("%25", 150_000)]
+    [InlineData("?pwd=", 100_000)]
+    [InlineData("a", 600_000)]
+    public void Repeated_plain_text_is_quick(string piece, int times)
+    {
+        var text = "PIN: 4821 ok. " + string.Concat(Enumerable.Repeat(piece, times));
+        foreach (var (name, run) in new (string, Func<string?, string>)[] { ("body", PasscodeMask.Body), ("html", PasscodeMask.Html), ("title", PasscodeMask.Title) })
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.StartsWith("PIN hidden ok.", run(text));
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{name} {piece}: {watch.Elapsed}");
+        }
+    }
+
+    [Theory]
+    [InlineData("<p>PIN: 4821</p><!-- open, PIN: 4821", "<p>PIN hidden</p><!-- open, PIN hidden")]             // never closed: may be shown as text
+    [InlineData("kalau x <b maka PIN: 4821", "kalau x <b maka PIN hidden")]
+    [InlineData("<a \"PIN: 4821>", "<a \"PIN hidden>")]
+    [InlineData("<style>PIN: 4821", "<style>PIN hidden")]
+    [InlineData("<!-- PIN: 4821 --><p>PIN: 4821</p>", "<!-- PIN: 4821 --><p>PIN hidden</p>")]
+    [InlineData("<STYLE>a{}</STYLE ><p>PIN: 4821</p>", "<STYLE>a{}</STYLE ><p>PIN hidden</p>")]
+    [InlineData("<styled>PIN: 4821</styled>", "<styled>PIN hidden</styled>")]
+    [InlineData("a <b PIN: 4821 <i>x</i>", "a <b PIN hidden <i>x</i>")]
+    [InlineData("R&D PIN: 4821 &amp ok", "R&D PIN hidden &amp ok")]
+    public void Unusual_markup_is_still_read(string html, string expected) => Assert.Equal(expected, PasscodeMask.Html(html));
+
+    [Fact]
+    public void Putting_the_quote_back_is_quick_for_a_huge_repeated_body()
+    {
+        MailDetailDto Mail(string body) => new(Guid.NewGuid(), Guid.NewGuid(), "S", "", "s", body, true, null, null, null, null, 1, false, true, "inbox", null, null, [], [], []);
+        ComposeMailRequest Reply(string body) => new("Re: s", body, [], [], []);
+        var original = Mail(string.Concat(Enumerable.Repeat("ab", 300_000)) + "<p>PIN: 4821</p>");
+        var given = OutsideHide(original);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var noQuote = Reply(string.Concat(Enumerable.Repeat("ab", 2_000_000)) + "</blockquote>");
+        Assert.Same(noQuote.Body, IPop.Api.Notifications.OutsideMailFilter.WithOriginalQuote(noQuote, original).Body);
+        var back = IPop.Api.Notifications.OutsideMailFilter.WithOriginalQuote(Reply(noQuote.Body + "<blockquote>" + given.Body + "</blockquote></div></details>"), original);
+        Assert.EndsWith("<p>PIN: 4821</p></blockquote></div></details>", back.Body);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), watch.Elapsed.ToString());
+    }
+
+    private static MailDetailDto OutsideHide(MailDetailDto m) => IPop.Api.Notifications.OutsideMailFilter.Hide(m);
+
     // ── Mail ──
 
     private sealed record World(User Sender, User Me, User Other, Guid Mail);
