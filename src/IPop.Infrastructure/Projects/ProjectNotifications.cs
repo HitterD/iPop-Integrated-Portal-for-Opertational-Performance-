@@ -33,7 +33,10 @@ public static class ProjectNotifications
     /// The project was deleted: nobody can open it or its chat room any more.
     internal static async Task StageProjectDeletedAsync(IPopDbContext db, Guid projectId, Guid? roomId, CancellationToken ct)
     {
-        foreach (var user in await db.ProjectMembers.Where(m => m.ProjectId == projectId).Select(m => m.UserId).ToListAsync(ct))
+        // Admins too: one may have been told about a request without being in the project.
+        var members = db.ProjectMembers.Where(m => m.ProjectId == projectId).Select(m => m.UserId);
+        var admins = db.UserRoles.Where(r => r.Role.Name == "Admin").Select(r => r.UserId);
+        foreach (var user in await members.Union(admins).ToListAsync(ct))
             await StageMemberRemovedAsync(db, projectId, user, ct);
         if (roomId is not { } room) return;
         // The room can also hold people who are not in the project.
@@ -86,25 +89,27 @@ public static class ProjectNotifications
 
     internal const string MentionedIn = " mentioned you in ";
 
-    internal static Task<bool> CanOpenAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct) =>
-        db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId && m.Project.IsActive, ct);
+    /// asAdmin: an application Admin, who may open a project without being in it.
+    internal static Task<bool> CanOpenAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct, bool asAdmin = false) => asAdmin
+        ? db.UserRoles.AnyAsync(r => r.UserId == userId && r.Role.Name == "Admin" && db.Projects.Any(p => p.Id == projectId && p.IsActive), ct)
+        : db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId && m.Project.IsActive, ct);
 
     /// Tells one person in the project something. Nothing is sent to someone who cannot open the project, and what was
     /// written while they lost access is taken back.
     internal static async Task PublishAsync(IPopDbContext db, INotificationGatewayService gateway, Guid projectId, Guid userId, string eventType,
-        string title, string message, string key, string targetUrl, CancellationToken ct, Guid? actorId = null, string priority = "normal")
+        string title, string message, string key, string targetUrl, CancellationToken ct, Guid? actorId = null, string priority = "normal", bool asAdmin = false)
     {
-        if (!await CanOpenAsync(db, projectId, userId, ct)) return;
+        if (!await CanOpenAsync(db, projectId, userId, ct, asAdmin)) return;
         await gateway.PublishInternalAsync(Client, eventType, title, message, new NotificationTarget(UserId: userId), actorId, key, priority, targetUrl, ct);
-        await RecheckAsync(db, projectId, userId, ct);
+        await RecheckAsync(db, projectId, userId, ct, asAdmin: asAdmin);
     }
 
     /// For a notification written at the same moment: the person was removed, or the project or comment deleted, while it was being made.
-    internal static async Task RecheckAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct, Guid? commentId = null)
+    internal static async Task RecheckAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct, Guid? commentId = null, bool asAdmin = false)
     {
         try
         {
-            var removed = !await CanOpenAsync(db, projectId, userId, ct);
+            var removed = !await CanOpenAsync(db, projectId, userId, ct, asAdmin);
             var deleted = commentId is { } c && await db.ProjectTaskComments.AnyAsync(x => x.Id == c && x.IsDeleted, ct);
             if (!removed && !deleted) return;
             if (deleted) await StageCommentDeletedAsync(db, commentId!.Value, ct);
