@@ -16,15 +16,18 @@ internal static class ProjectDueToday
     {
         var today = DateTime.SpecifyKind(localNow.Date, DateTimeKind.Utc);
         var next = today.AddDays(1);
-        var tasks = await db.ProjectTasks.AsNoTracking()
-            .Where(t => t.Status != "done" && !t.IsTemplate && t.DueDate >= today && t.DueDate < next && !db.ProjectTaskReminders.Any(r => r.TaskId == t.Id)
-                && t.Project.IsActive && t.Project.Status != "completed" && t.Project.Status != "cancelled")
-            .Select(t => new
-            {
-                t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, DueDate = t.DueDate!.Value,
-                People = t.Assignees.Where(a => a.User.IsActive && db.ProjectMembers.Any(m => m.ProjectId == t.ProjectId && m.UserId == a.UserId)).Select(a => a.UserId).ToList()
-            }).ToListAsync(ct);
-        foreach (var some in tasks.Where(t => t.People.Count > 0).Chunk(200))
+        // One row per person (a list per task needs APPLY, which SQLite does not have).
+        var rows = await db.ProjectTaskAssignees.AsNoTracking()
+            .Where(a => a.Task.Status != "done" && !a.Task.IsTemplate && a.Task.DeletedAt == null && a.Task.DueDate >= today && a.Task.DueDate < next
+                && !db.ProjectTaskReminders.Any(r => r.TaskId == a.TaskId)
+                && a.Task.Project.IsActive && a.Task.Project.Status != "completed" && a.Task.Project.Status != "cancelled"
+                && a.User.IsActive && db.ProjectMembers.Any(m => m.ProjectId == a.Task.ProjectId && m.UserId == a.UserId))
+            .Select(a => new { a.TaskId, a.UserId, a.Task.ProjectId, a.Task.Title, ProjectName = a.Task.Project.Name, DueDate = a.Task.DueDate!.Value }).ToListAsync(ct);
+        var tasks = rows.GroupBy(r => r.TaskId).Select(g => new
+        {
+            Id = g.Key, g.First().ProjectId, g.First().Title, g.First().ProjectName, g.First().DueDate, People = g.Select(r => r.UserId).ToList()
+        }).ToList();
+        foreach (var some in tasks.Chunk(200))
         {
             // Told already, today or by yesterday's "Due tomorrow" (that one still waits in Needs action).
             string[] Keys(Guid task, Guid user) => [ProjectNotifications.StoredKey(ProjectNotifications.DueTodayKey(task, user, today)),

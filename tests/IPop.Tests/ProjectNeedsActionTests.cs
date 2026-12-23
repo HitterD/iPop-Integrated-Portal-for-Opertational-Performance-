@@ -276,6 +276,8 @@ public sealed class ProjectNeedsActionTests
     {
         await using var h = await ProjectDHost.StartAsync();
         var task = await TaskAsync(h);
+        // A new project reminds people the day before; without that rule nobody was told yet.
+        await h.T.Verify().ProjectAutomations.Where(a => a.ProjectId == h.P).ExecuteUpdateAsync(s => s.SetProperty(a => a.IsEnabled, false));
         await TickAsync(h, hour: 7);
         await TickAsync(h, days: -1);
         await TickAsync(h, days: 1);
