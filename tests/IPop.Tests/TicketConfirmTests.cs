@@ -113,6 +113,7 @@ public partial class TicketTests
     [InlineData(HttpStatusCode.Forbidden, "{\"statusCode\":403,\"message\":\"no\"}", IdeskOutcome.Forbidden)]
     [InlineData(HttpStatusCode.Forbidden, "<html>blocked by the proxy</html>", IdeskOutcome.Unreachable)]
     [InlineData(HttpStatusCode.Conflict, "{\"statusCode\":409,\"message\":\"running\"}", IdeskOutcome.Conflict)]
+    [InlineData(HttpStatusCode.Conflict, "<html>blocked by the proxy</html>", IdeskOutcome.Rejected)]
     [InlineData(HttpStatusCode.UnprocessableEntity, "{\"statusCode\":422}", IdeskOutcome.NotRegistered)]
     [InlineData(HttpStatusCode.TooManyRequests, "", IdeskOutcome.Unreachable)]
     [InlineData(HttpStatusCode.ServiceUnavailable, "", IdeskOutcome.Unreachable)]

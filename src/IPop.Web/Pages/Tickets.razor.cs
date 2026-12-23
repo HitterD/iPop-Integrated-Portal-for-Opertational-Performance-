@@ -257,7 +257,11 @@ public partial class Tickets
             if (!old.TryGetValue(t.Id, out var was)) freshRows.Add(t.Id);
             else if (was != t.Status) changedPills.Add(t.Id);
         }
-        if (Id is { } open && (id is null || id == open)) await LoadDetailAsync(open, live: true);
+        if (Id is { } open && (id is null || id == open))
+        {
+            confirmFailed = null;   // the ticket changed: what stopped the confirmation may be over
+            await LoadDetailAsync(open, live: true);
+        }
         ClearMotionLater();
         StateHasChanged();
     }

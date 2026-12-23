@@ -281,7 +281,7 @@ public sealed class HttpIdeskClient : IIdeskClient
             // A proxy also answers 404 while iDesk is down: only iDesk's own answer means "no such thing".
             404 when IsIdeskAnswer(json, 404) => (IdeskOutcome.NotFound, null, message),
             403 when confirming && IsIdeskAnswer(json, 403) => (IdeskOutcome.Forbidden, null, message),
-            409 when confirming => (IdeskOutcome.Conflict, null, message),
+            409 when confirming && IsIdeskAnswer(json, 409) => (IdeskOutcome.Conflict, null, message),
             422 => (IdeskOutcome.NotRegistered, null, message),
             // 401/403 = clock or secret mismatch, 408/429/5xx = transient: none is the user's fault.
             401 or 403 or 404 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
