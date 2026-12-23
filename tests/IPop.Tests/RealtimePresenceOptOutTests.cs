@@ -8,6 +8,7 @@ using IPop.Web.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +27,8 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
     private WebApplication? app;
     private string url = "";
     private readonly List<HubConnection> hubs = [];
+    private readonly ConnectedSignal connected = new();
+    private const string Marker = "testMarker";
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -36,7 +39,7 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
         b.Logging.ClearProviders();
         if (clientIdOnly is { } c) b.Configuration[PresenceLegacyPolicy.ClientIdOnlyKey] = c.ToString();
         if (legacyForUnmarked is { } l) b.Configuration[PresenceLegacyPolicy.LegacyForUnmarkedKey] = l.ToString();
-        b.Services.AddSignalR();
+        b.Services.AddSignalR(o => o.AddFilter(connected));
         b.Services.AddSingleton<IRealtime, HubRealtime>();
         b.Services.AddSingleton<PresenceBroadcaster>();
         b.Services.AddSingleton<PresenceConnections>();
@@ -56,7 +59,8 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
         if (app is not null) { await app.StopAsync(); await app.DisposeAsync(); }
     }
 
-    private sealed record Client(HubConnection Hub, ConcurrentQueue<string> Legacy, ConcurrentQueue<Guid> ById);
+    private sealed record Client(HubConnection Hub, ConcurrentQueue<string> Legacy, ConcurrentQueue<Guid> ById,
+        ConcurrentDictionary<Guid, TaskCompletionSource> Markers);
 
     /// marked = the shipped Web client: /hubs/app?idOnly=1 (PresenceClient.HubUrl).
     private async Task<Client> ConnectAsync(string nik, bool admin = false, bool marked = false)
@@ -69,23 +73,34 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
                 if (admin) o.Headers["X-Test-Admin"] = "1";
             })
             .Build();
-        var c = new Client(hub, new(), new());
+        var c = new Client(hub, new(), new(), new());
         hub.On<string, string>(RealtimeEvents.PresenceChanged, (n, _) => c.Legacy.Enqueue(n));
         hub.On<Guid, string>(RealtimeEvents.PresenceChangedById, (id, _) => c.ById.Enqueue(id));
-        await hub.StartAsync();
+        hub.On<Guid>(Marker, id => Signal(c.Markers, id).TrySetResult());
         hubs.Add(hub);
+        await StartHubAsync(hub);
         return c;
     }
 
-    /// Broadcasts and waits until every client saw the id event (which goes to all), so a missing legacy event
-    /// really means "not sent" rather than "not arrived yet".
+    /// The client's StartAsync returns on the handshake answer, before the server has registered the connection and
+    /// run AppHub.OnConnectedAsync (group joins). A broadcast in that gap skips the connection, so wait for the server.
+    private async Task StartHubAsync(HubConnection hub)
+    {
+        await hub.StartAsync();
+        await Signal(connected.Done, hub.ConnectionId!).Task;
+    }
+
+    private static TaskCompletionSource Signal<TKey>(ConcurrentDictionary<TKey, TaskCompletionSource> all, TKey key)
+        where TKey : notnull => all.GetOrAdd(key, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+    /// Broadcasts, then sends a marker to everyone and waits for it. A connection delivers in order, so once the marker
+    /// is there both presence events were handled: a missing legacy event means "not sent", not "not arrived yet".
     private async Task BroadcastAsync(Guid id, params Client[] all)
     {
         await app!.Services.GetRequiredService<PresenceBroadcaster>().BroadcastAsync("90001", id, "on");
-        var until = DateTime.UtcNow.AddSeconds(10);
-        while (all.Any(c => !c.ById.Contains(id)) && DateTime.UtcNow < until) await Task.Delay(20);
+        await app.Services.GetRequiredService<IRealtime>().ToAllAsync(Marker, id);
+        await Task.WhenAll(all.Select(c => Signal(c.Markers, id).Task)).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.All(all, c => Assert.Contains(id, c.ById));
-        await Task.Delay(100); // both events are sent back to back on the same connection; give the second one room
     }
 
     [Fact]
@@ -159,7 +174,7 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
         await StartAsync(legacyForUnmarked: true);
         var tab = await ConnectAsync("90008", marked: true);
         await tab.Hub.StopAsync();
-        await tab.Hub.StartAsync(); // same URL, so the marker rides along again
+        await StartHubAsync(tab.Hub); // same URL, so the marker rides along again
 
         await BroadcastAsync(Guid.NewGuid(), tab);
 
@@ -199,6 +214,19 @@ public sealed class RealtimePresenceOptOutTests : IAsyncLifetime
             .Where(f => (f.EndsWith(".cs") || f.EndsWith(".razor")) && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
             .Where(f => File.ReadAllText(f).Contains(".PresenceChanged +=")).ToList();
         Assert.Empty(offenders);
+    }
+
+    /// Completes per connection id once the server is done connecting it (registered, OnConnectedAsync returned).
+    private sealed class ConnectedSignal : IHubFilter
+    {
+        public ConcurrentDictionary<string, TaskCompletionSource> Done { get; } = new();
+
+        public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
+        {
+            var done = Signal(Done, context.Context.ConnectionId);
+            try { await next(context); done.TrySetResult(); }
+            catch (Exception ex) { done.TrySetException(ex); throw; }
+        }
     }
 
     private sealed class HeaderAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e)
