@@ -112,13 +112,15 @@ public sealed partial class ProjectFormService
         await db.SaveChangesAsync(ct);
         await new ProjectService(db).RecalculateProgressAsync(projectId, ct);
 
-        if (gateway is not null && assigneeId != userId)
+        if (gateway is not null)
         {
             try
             {
-                await ProjectNotifications.PublishAsync(db, gateway, projectId, assigneeId, "project.form_request", $"New request: {title}",
-                    $"{submitterName} sent a request in {project.Name}: \"{title}\".",
-                    ProjectNotifications.RequestKey(task.Id, assigneeId), $"/projects/{projectId}?task={task.Id}", ct);
+                var (recipients, asAdmin) = await RequestRecipientsAsync(projectId, assigneeId, project.OwnerId, ct);
+                foreach (var recipient in recipients.Where(r => r != userId))
+                    await ProjectNotifications.PublishAsync(db, gateway, projectId, recipient, "project.form_request", $"New request: {title}",
+                        $"{submitterName} sent a request in {project.Name}: \"{title}\".",
+                        ProjectNotifications.RequestKey(task.Id, recipient), $"/projects/{projectId}?task={task.Id}", ct, asAdmin: asAdmin);
             }
             catch (Exception) { /* the request is saved; the notice is advisory */ }
         }
