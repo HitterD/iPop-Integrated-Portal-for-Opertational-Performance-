@@ -160,6 +160,43 @@ public class OutsideTextTests
     [InlineData(null, null)]
     public void A_join_link_still_opens(string? link, string? expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
 
+    /// The field takes any text, so people paste the passcode after the address.
+    [Theory]
+    [InlineData("https://zoom.us/j/1?x=1 Passcode: 123456", "https://zoom.us/j/1?x=1 Passcode hidden")]
+    [InlineData("https://zoom.us/j/1?pwd=aB3 (Passcode: aB3xY9)", "https://zoom.us/j/1 (Passcode hidden")]
+    [InlineData("https://zoom.us/j/1,Passcode:123456", "https://zoom.us/j/1,Passcode hidden")]
+    [InlineData("https://zoom.us/j/1\nMeeting ID: 812 3456 7890\nPassword: rahasia", "https://zoom.us/j/1\nMeeting ID: 812 3456 7890\nPassword hidden")]
+    [InlineData("Passcode: 123456 https://zoom.us/j/1?tk=2&pwd=aB3", "Passcode hidden https://zoom.us/j/1?tk=2")]
+    [InlineData("zoom.us/j/1?pwd=aB3 PIN: 4821", "zoom.us/j/1 PIN hidden")]
+    [InlineData("/calls/j/482193706#p=483920 passcode 483920", "/calls/j/482193706 passcode hidden")]
+    [InlineData("Passcode: aB3.x/9", "Passcode hidden")]
+    [InlineData("Zoom, room 5", "Zoom, room 5")]
+    public void Text_around_a_join_link_is_hidden_too(string link, string expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
+
+    /// Outlook safe links carry the address encoded, some twice.
+    [Theory]
+    [InlineData("https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3%252F9&data=5", "https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3F&data=5")]
+    [InlineData("https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3%2526z%26tk%3D7&data=5", "https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Ftk%3D7&data=5")]
+    [InlineData("https://x.test/?u=zoom.us%252Fj%252F1%253Ftk%253D7%2526pwd%253DaB3", "https://x.test/?u=zoom.us%252Fj%252F1%253Ftk%253D7%2526")]
+    public void A_safe_link_loses_its_passcode_and_nothing_else(string link, string expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
+
+    [Theory]
+    [InlineData("https://zoom.us/j/1?pwd=a ")]
+    [InlineData("https://zoom.us/j/1,Passcode:123456 ")]
+    [InlineData("%3Fpwd%3Da")]
+    [InlineData("%2525")]
+    [InlineData(",")]
+    [InlineData("a.")]
+    [InlineData("password: a ")]
+    public void Large_link_fields_are_quick(string piece)
+    {
+        var text = string.Concat(Enumerable.Repeat(piece, 40_000));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        PasscodeMask.JoinLink(text);
+        PasscodeMask.JoinLink("https://x.test/?" + text);
+        Assert.True(watch.Elapsed < LoadTest.Limit, $"{piece}: {watch.Elapsed}");
+    }
+
     [Fact]
     public async Task Chat_room_names_and_descriptions()
     {
