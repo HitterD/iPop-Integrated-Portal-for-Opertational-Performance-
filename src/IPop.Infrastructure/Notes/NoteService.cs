@@ -591,6 +591,7 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
         var now = DateTime.UtcNow;
         await db.NotePages.Where(p => ids.Contains(p.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, now).SetProperty(p => p.DeletedById, userId), ct);
+        await ResolveClosedAsync(pageId, ids);
         return Ok(true);
     }
 
@@ -692,7 +693,7 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
         foreach (var id in ids)
             await db.NotePages.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
-        await ResolvePurgedAsync(pageId, ids);
+        await ResolveClosedAsync(pageId, ids);
         if (attIds.Count == 0) return [];
         var stillLinked = (await db.NoteAttachments.AsNoTracking()
             .Where(a => attIds.Contains(a.AttachmentId))
