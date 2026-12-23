@@ -25,7 +25,7 @@ public record MeetingLinkDto(Guid MeetingId, string MeetingCode, string RoomKey,
     int InvitedCount, int Capacity, bool IsOrganizer, DateTime? LockedAt = null, string? LockedByName = null);
 
 /// <paramref name="Error"/>: null (Link set), "wrong" (the Meeting ID or the passcode: one answer for both, TriesLeft),
-/// "too_many_attempts" (RetryAfterSeconds).
+/// "too_many_attempts" (RetryAfterSeconds), "not_invited" (right passcode, but taken off the meeting).
 public record MeetingLinkResult(MeetingLinkDto? Link, string? Error, int TriesLeft = 0, int RetryAfterSeconds = 0);
 
 public interface IMeetingLinkService

@@ -135,6 +135,7 @@
     private string? pwError;
     private bool pwBusy;
     internal const string WrongPasswordText = "That passcode isn’t right.";
+    internal const string RemovedText = "You’re no longer invited to this meeting. Ask the organizer to invite you again.";
     internal const string LockedText = "The room is locked. Nobody new can join for now.";
     internal const string TooManyText = "Too many tries. Wait a few minutes and try again.";
     internal const string NoBookingText = "This room isn’t booked. Use it now or book it first.";
@@ -284,6 +285,7 @@
                     fullAlert = new(room, alts);
                     break;
                 case "in_call": Toasts.Show("Leave your current call first.", ToastKind.Warning); break;
+                case "not_invited": Toasts.Show(RemovedText, ToastKind.Warning); break;
                 case "room_locked": Toasts.Show(LockedText, ToastKind.Warning); break;
                 case "busy": break;
                 case "unknown_room": Toasts.Show("That room does not exist.", ToastKind.Error); break;
@@ -352,6 +354,7 @@
                     fullAlert = new(full, suggestions.Select(s => rooms?.FirstOrDefault(r => r.Key == s)).OfType<MeetingRoomDto>().ToList());
                     break;
                 case "in_call": pwError = "Leave your current call first."; break;
+                case "not_invited": pwError = RemovedText; break;
                 case "room_locked": pwError = LockedText; break;
                 case "busy": break;
                 default: pwError = "The meeting server is not reachable right now."; break;

@@ -252,6 +252,7 @@ public static class MeetingRoomEndpoints
         "password_required" => Results.Json(new { code = r.Error, message = "Enter the 6-digit passcode from the iPop meeting invite." }, statusCode: 403),
         // Generic: never says whether the booking or the user exists.
         "wrong_password" => Results.Json(new { code = r.Error, message = "That passcode is not right." }, statusCode: 403),
+        MeetingRemovals.Error => Results.Json(new { code = r.Error, message = MeetingRemovals.Message }, statusCode: 403),
         "room_locked" => Results.Json(new { code = r.Error, message = "The room is locked. Nobody new can join for now." }, statusCode: 409),
         "too_many_attempts" => Results.Json(new { code = r.Error, message = "Too many tries. Wait 5 minutes and try again." }, statusCode: 429),
         _ => Results.Json(new { code = "media_unavailable", message = "The meeting server is not reachable right now." }, statusCode: 503),

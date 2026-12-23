@@ -40,6 +40,10 @@
             {
                 <i data-lucide="circle-alert"></i><span>The Meeting ID or passcode isn't right. @(triesLeft == 1 ? "1 try left." : $"{triesLeft} tries left.")</span>
             }
+            else if (removed)
+            {
+                <i data-lucide="circle-alert"></i><span>You're no longer invited to this meeting. Ask the organizer to invite you again.</span>
+            }
             else if (failed)
             {
                 <i data-lucide="wifi-off"></i><span>iPop couldn't check it. Try again.</span>
@@ -63,7 +67,7 @@
     [Parameter] public EventCallback<string> OnOpened { get; set; }
 
     private string code = "", passcode = "";
-    private bool busy, failed, wasOpen, bad;
+    private bool busy, failed, wasOpen, bad, removed;
     private int triesLeft;
     private DateTime? waitUntil;
     private Timer? tick;
@@ -74,7 +78,7 @@
 
     protected override void OnParametersSet()
     {
-        if (Open && !wasOpen) { code = Digits(Code, 9); passcode = ""; bad = failed = false; }
+        if (Open && !wasOpen) { code = Digits(Code, 9); passcode = ""; bad = failed = removed = false; }
         wasOpen = Open;
     }
 
@@ -86,8 +90,8 @@
 
     private static string Digits(string? s, int max) => new string((s ?? "").Where(char.IsAsciiDigit).Take(max).ToArray());
 
-    private void OnCode(ChangeEventArgs e) { code = Digits(e.Value?.ToString(), 9); bad = failed = false; }
-    private void OnPasscode(ChangeEventArgs e) { passcode = Digits(e.Value?.ToString(), 6); bad = failed = false; }
+    private void OnCode(ChangeEventArgs e) { code = Digits(e.Value?.ToString(), 9); bad = failed = removed = false; }
+    private void OnPasscode(ChangeEventArgs e) { passcode = Digits(e.Value?.ToString(), 6); bad = failed = removed = false; }
 
     private async Task KeyAsync(KeyboardEventArgs e)
     {
@@ -97,7 +101,7 @@
 
     private async Task ContinueAsync()
     {
-        busy = true; bad = failed = false;
+        busy = true; bad = failed = removed = false;
         try
         {
             var r = await Rooms.OpenLinkAsync(code, passcode);
@@ -110,6 +114,7 @@
                     else Nav.NavigateTo(IPop.Application.Hall.MeetingCodes.LinkPath(code));
                     return;
                 case "wrong": bad = true; triesLeft = r.TriesLeft; passcode = ""; break;
+                case "not_invited": removed = true; passcode = ""; break;
                 case "too_many_attempts": StartWait(r.RetryAfter); passcode = ""; break;
                 default: failed = true; break;
             }

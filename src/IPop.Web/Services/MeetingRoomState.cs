@@ -73,7 +73,7 @@ public sealed partial class MeetingRoomState : IAsyncDisposable
     /// Never throws: HTTP/JSON failures return "media_unavailable"; a media failure after the room was set returns
     /// "connect_failed" and leaves no half-joined room behind, so a retry of the same key really connects.
     /// <paramref name="password"/>: the booking's 6 digits for someone who is not invited (v2 §1.3); invited people send none.
-    /// Booking errors: "no_booking", "password_required", "wrong_password", "too_many_attempts".
+    /// Booking errors: "no_booking", "password_required", "wrong_password", "not_invited", "too_many_attempts".
     public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinAsync(string key, string? password = null) =>
         JoinCoreAsync(key, () => auth.SendAsync(HttpMethod.Post, $"/api/meeting-rooms/{key}/join",
             string.IsNullOrEmpty(password) ? null : new { password }));

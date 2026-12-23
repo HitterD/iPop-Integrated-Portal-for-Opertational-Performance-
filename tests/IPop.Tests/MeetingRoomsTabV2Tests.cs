@@ -77,6 +77,7 @@ public class MeetingRoomsTabV2Tests
 
     [Theory]
     [InlineData(HttpStatusCode.Forbidden, "wrong_password", "That passcode isn’t right.", true)]
+    [InlineData(HttpStatusCode.Forbidden, "not_invited", "You’re no longer invited to this meeting. Ask the organizer to invite you again.", false)]
     [InlineData(HttpStatusCode.TooManyRequests, "too_many_attempts", "Too many tries. Wait a few minutes and try again.", false)]
     [InlineData(HttpStatusCode.Conflict, "no_booking", "This room isn’t booked. Use it now or book it first.", false)]
     public void Enter_with_password_posts_the_digits_and_maps_errors_inline(HttpStatusCode status, string code, string message, bool cleared)

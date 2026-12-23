@@ -240,7 +240,7 @@ public class MeetingRoomBookingTests
         await TickAsync(t, lk, DateTime.UtcNow);
 
         Assert.Equal([(FakeRoomAdmin.Media("kalosi", id), inv.Id.ToString())], lk.Removed);
-        Assert.Equal("password_required", (await Make(t, lk).JoinAsync(inv.Id, "kalosi", null, default)).Error);
+        Assert.Equal("not_invited", (await Make(t, lk).JoinAsync(inv.Id, "kalosi", null, default)).Error);
     }
 
     [Fact]
