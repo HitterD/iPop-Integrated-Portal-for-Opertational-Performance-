@@ -325,7 +325,12 @@ public partial class ExternalCalendarTests
         Assert.Equal("Calendar", cal.Name);
 
         var dtos = await ExternalCalendarEndpoints.ListAsync(t.Db, me.Id, default);
-        Assert.DoesNotContain(dtos, d => d.ToString().Contains("abcd") || d.ToString().Contains(account.ProtectedSecret));
+        // As JSON, like the API sends it: AccountDto.ToString() prints the calendar list as only its type name.
+        // Search for the whole test password: "abcd" is valid hex and can turn up in the random account Id.
+        var sent = System.Text.Json.JsonSerializer.Serialize(dtos);
+        Assert.Contains("\"Name\":\"Calendar\"", sent);   // the nested calendars are really in the text
+        Assert.DoesNotContain("abcd-efgh", sent);
+        Assert.DoesNotContain(account.ProtectedSecret, sent);
         Assert.Equal(ExternalCalendarEndpoints.ConnectResult.InvalidInput,
             (await ExternalCalendarEndpoints.ConnectMdaemonAsync(t.Db, new FakeCalDav(), Secrets(), me.Id, "not an email", "x", default)).Item1);
     }
