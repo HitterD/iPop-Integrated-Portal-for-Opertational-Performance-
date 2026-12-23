@@ -1005,6 +1005,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<int>("NotifyAttempts")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("SuppressNotification")
                         .HasColumnType("boolean");
 
