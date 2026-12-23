@@ -454,7 +454,7 @@ builder.Services.AddScoped<IPop.Application.Tickets.ITicketService>(sp => new IP
     sp.GetRequiredService<IPop.Infrastructure.Tickets.TicketModuleCache>(), sp.GetRequiredService<IPop.Application.Notifications.INotificationGatewayService>(),
     sp.GetRequiredService<IPop.Application.Realtime.IRealtime>(), sp.GetRequiredService<ILogger<IPop.Infrastructure.Tickets.TicketService>>(),
     sp.GetRequiredService<IPop.Infrastructure.Tickets.IdeskCalendarSync>(),
-    sp.GetService<IPop.Infrastructure.Notifications.Push.IDesktopToastSink>()));
+    sp.GetService<IPop.Infrastructure.Notifications.Push.IDesktopToastSink>(), sp.GetRequiredService<IPop.Application.Notifications.INotificationNeeds>()));
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketOutboxWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.TicketReconcileWorker>();
 if (outboundWorkers) builder.Services.AddHostedService<IPop.Infrastructure.Tickets.IdeskCalendarWorker>();

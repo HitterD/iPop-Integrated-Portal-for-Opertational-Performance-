@@ -25,7 +25,8 @@ public sealed partial class TicketService(
     IRealtime realtime,
     ILogger<TicketService>? logger = null,
     IdeskCalendarSync? calendar = null,
-    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null) : ITicketService
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null,
+    INotificationNeeds? needs = null) : ITicketService
 {
     public const string Provider = "idesk";
     public const string OriginIpop = "IPOP";
@@ -118,10 +119,11 @@ public sealed partial class TicketService(
         var r = await list;
         var changed = false;
         var unlisted = new List<Guid>();
+        var moved = new List<(Ticket Row, string? Was)>();
         switch (r.Outcome)
         {
             case IdeskOutcome.Ok:
-                changed = await MergeListAsync(userId, r.Value!, unlisted, ct);
+                changed = await MergeListAsync(userId, r.Value!, unlisted, moved, ct);
                 state.SyncedAt = DateTime.UtcNow; state.Offline = false; state.NotRegistered = false;
                 break;
             case IdeskOutcome.NotRegistered:
@@ -132,6 +134,7 @@ public sealed partial class TicketService(
                 break;
         }
         await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        foreach (var (row, was) in moved) await SettleNeedsAsync(row, was);
         if (changed) await ChangedAsync(userId, nik, null, ct);
         // Only "no such ticket" removes one of these; an error leaves it as it is.
         foreach (var id in unlisted) await RefreshAsync(id, ct);
@@ -141,7 +144,8 @@ public sealed partial class TicketService(
     /// Upserts the full ?state=all answer and soft-deletes what iDesk no longer has. iDesk caps the
     /// list at 100 newest, so with a full page only tickets inside the returned window can be judged.
     /// <paramref name="unlisted"/>: filled with tickets whose absence from the list proves nothing.
-    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, List<Guid> unlisted, CancellationToken ct)
+    private async Task<bool> MergeListAsync(Guid userId, IReadOnlyList<IdeskTicket> remote, List<Guid> unlisted,
+        List<(Ticket Row, string? Was)> moved, CancellationToken ct)
     {
         var mine = await db.Tickets.Where(t => t.UserId == userId).ToListAsync(ct);
         var ids = remote.Select(x => x.TicketId).ToList();
@@ -158,6 +162,7 @@ public sealed partial class TicketService(
             if (others.Any(o => o.IdeskTicketId == it.TicketId || (it.ExternalRef != null && o.ExternalRef == it.ExternalRef))) continue;
             var row = mine.FirstOrDefault(t => t.IdeskTicketId == it.TicketId)
                       ?? (it.ExternalRef is null ? null : mine.FirstOrDefault(t => t.ExternalRef == it.ExternalRef));
+            var was = row?.Status;
             if (row is null)
             {
                 row = NewMirror(userId, it);
@@ -169,6 +174,7 @@ public sealed partial class TicketService(
                 Land(row, it); changed = true;
             }
             else changed |= Apply(row, it);
+            if (was is not null && was != row.Status) moved.Add((row, was));
             seen.Add(row.Id);
             if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
         }
@@ -181,6 +187,7 @@ public sealed partial class TicketService(
             // now: ask for the ticket itself.
             if (gone.Origin == OriginIpop) { unlisted.Add(gone.Id); continue; }
             gone.RemovedAt = DateTime.UtcNow; changed = true;
+            moved.Add((gone, gone.Status));
             if (calendar is not null) await calendar.SyncVisitAsync(gone, ct);
         }
         return changed;
@@ -198,12 +205,14 @@ public sealed partial class TicketService(
 
         var r = await idesk.GetTicketAsync(row.TicketNumber, ct);
         var changed = false;
+        var was = row.Status;
         if (r.Ok) changed = Apply(row, r.Value!);
         else if (r.Outcome == IdeskOutcome.NotFound) { row.RemovedAt = now; changed = true; }
         else return false;   // unreachable: try again next time
         row.RefreshedAt = now;
         var visitMoved = calendar is not null && await calendar.SyncVisitAsync(row, ct);
         await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await SettleNeedsAsync(row, was);
         if (visitMoved) await CalendarChangedAsync(row.UserId, null, ct);
         if (changed) await ChangedAsync(row.UserId, null, row.Id, ct);
         return changed;
@@ -222,6 +231,7 @@ public sealed partial class TicketService(
         var changed = 0;
         foreach (var id in ids)
             if (await RefreshAsync(id, TimeSpan.Zero, ct)) changed++;
+        await SweepOverNeedsAsync();
         return changed;
     }
 
@@ -505,11 +515,13 @@ public sealed partial class TicketService(
             if (agents.Count > 0 && await ClaimAndRunAsync("agent:" + eventId, async () =>
                 {
                     foreach (var agentNik in agents) await NotifyAgentReplyAsync(agentNik, it, message, eventId, ct);
+                    if (message.FromRequester) await AnsweredInIdeskAsync(it, message);
                 }, ct)) { /* delivered */ }
             else if (agents.Count > 0 && !forRequester) return TicketWebhookKind.Duplicate;
             if (!forRequester) return TicketWebhookKind.Applied;
         }
         var kind = evt.StartsWith("ticket.", StringComparison.Ordinal) ? evt["ticket.".Length..] : evt;
+        await SettleTechnicianAsync(eventId, kind, it, message, facts.PreviousAssignee?.Nik, ct);
         // The assigned technician (assignee.nik, newer iDesk only): assigned / reopened / confirmed / visit moved,
         // never their own change. They have no mirror, so the receipt table dedupes it like the agent chat.
         if (kind is "assigned" or "status_changed" or "closed" or "visit_changed" && it.AssigneeNik is not null
@@ -519,6 +531,7 @@ public sealed partial class TicketService(
         var row = (it.ExternalRef is null ? null : await db.Tickets.FirstOrDefaultAsync(x => x.ExternalRef == it.ExternalRef, ct))
                   ?? await db.Tickets.FirstOrDefaultAsync(x => x.IdeskTicketId == it.TicketId, ct);
         string? nik = null;
+        var was = row?.Status;
         var notifyQueuedLanding = false;
         if (row is null)
         {
@@ -574,6 +587,7 @@ public sealed partial class TicketService(
             return TicketWebhookKind.Duplicate;
         }
 
+        await SettleNeedsAsync(row, was);
         if (notifyQueuedLanding) await NotifyAsync(row, "ticket.sent", SentSentence, ct);
         if (visitMoved) await CalendarChangedAsync(row.UserId, nik, ct);
         if (kind == "message_created")
@@ -949,13 +963,13 @@ public sealed partial class TicketService(
         var nik = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).FirstOrDefaultAsync(ct);
         if (nik is null) return new(TicketReplyKind.NotFound, null);
 
-        string? remote = null; Guid? mirrorId = null; string? ideskId = null;
+        string? remote = null; Guid? mirrorId = null; string? ideskId = null; string? mirrorStatus = null;
         if (Guid.TryParse(ticketRef, out var mid) && await db.Tickets.AsNoTracking()
                 .Where(x => x.Id == mid && x.UserId == userId && x.RemovedAt == null)
                 .Select(x => new { x.Id, x.TicketNumber, x.IdeskTicketId, x.Status }).FirstOrDefaultAsync(ct) is { } mine)
         {
             if (mine.TicketNumber is null || IsPending(mine.Status)) return new(TicketReplyKind.NotSent, "This ticket hasn't reached iDesk yet.");
-            remote = mine.TicketNumber; mirrorId = mine.Id; ideskId = mine.IdeskTicketId;
+            remote = mine.TicketNumber; mirrorId = mine.Id; ideskId = mine.IdeskTicketId; mirrorStatus = mine.Status;
         }
         else if (Guid.TryParse(ticketRef, out _))
         {
@@ -973,6 +987,7 @@ public sealed partial class TicketService(
         var r = await idesk.ReplyAsync(remote, nik, text, ct);
         if (r.Ok)
         {
+            await RepliedAsync(userId, mirrorId, mirrorStatus, ideskId);
             // Answering means the earlier messages were read: the next reply starts a fresh count.
             if (mirrorId is { } m) await ResetUnreadAsync(m, userId, nik, ct);
             await ClearChatNotificationsAsync(userId, nik, ideskId, mirrorId, ct);
