@@ -58,7 +58,18 @@ public record NotificationDeliveryState(
     string? EventType = null,
     string? Priority = null,
     string? TargetUrl = null,
-    Guid? ActorId = null);
+    Guid? ActorId = null,
+    // Later additions stay last and optional: an older Notifier ignores what it does not know.
+    IReadOnlyList<string>? Tags = null,
+    string? Level = null,
+    string? TargetKey = null,
+    string? Needs = null,
+    DateTime? NeedsUntil = null,
+    DateTime? NeedsResolvedAt = null,
+    DateTime? DoneAt = null,
+    string? Sound = null,        // "long" | "normal" | "none"; null = the app decides, as before
+    string? QuietReason = null,
+    bool HideContent = false);
 
 /// Status codes surfaced from the service. Use — not free strings — at the API boundary.
 public static class NotificationErrors

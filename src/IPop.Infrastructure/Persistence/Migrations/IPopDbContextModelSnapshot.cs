@@ -2311,6 +2311,27 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("IdeskWebhookReceipts");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.ImportantOnlyOverride", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Auto")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("SetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SetById")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("SetById");
+
+                    b.ToTable("ImportantOnlyOverrides");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4536,6 +4557,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("DeliveredAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("DoneAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("LastAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4543,8 +4567,26 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<string>("Level")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("Needs")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<DateTime?>("NeedsResolvedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("NeedsUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QuietReason")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<DateTime?>("ReadAt")
                         .HasColumnType("timestamp with time zone");
@@ -4560,6 +4602,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<string>("TargetKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4573,7 +4619,13 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status", "NextAttemptAt");
 
+                    b.HasIndex("UserId", "Needs")
+                        .HasDatabaseName("IX_NotificationDeliveries_OpenNeeds")
+                        .HasFilter("\"Needs\" IS NOT NULL AND \"NeedsResolvedAt\" IS NULL");
+
                     b.HasIndex("UserId", "SnoozedUntil");
+
+                    b.HasIndex("UserId", "TargetKey");
 
                     b.ToTable("NotificationDeliveries");
                 });
@@ -4634,6 +4686,15 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowImportant")
                         .HasColumnType("boolean");
 
+                    b.Property<bool?>("HideContent")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("ImportantOnly")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastDigestAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("MutedTypes")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -4658,6 +4719,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<string>("QuietStart")
                         .HasMaxLength(5)
                         .HasColumnType("character varying(5)");
+
+                    b.Property<string>("TagFilter")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -4728,6 +4793,11 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<short>("TagMask")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)0);
+
                     b.Property<bool>("TargetAll")
                         .HasColumnType("boolean");
 
@@ -4764,6 +4834,29 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.HasIndex("Priority", "Status", "CreatedAt");
 
                     b.ToTable("NotificationRequests");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.NotificationSenderRule", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Rule")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.HasKey("UserId", "SenderId");
+
+                    b.HasIndex("SenderId");
+
+                    b.ToTable("NotificationSenderRules");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.NotifierDevice", b =>
@@ -8331,6 +8424,20 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("CreatedBy");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.ImportantOnlyOverride", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("SetById")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.Mail", b =>
                 {
                     b.HasOne("IPop.Core.Entities.Mail", "InReplyTo")
@@ -9177,6 +9284,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Client");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.NotificationSenderRule", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.NotifierDevice", b =>

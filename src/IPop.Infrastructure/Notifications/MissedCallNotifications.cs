@@ -59,11 +59,14 @@ public static class MissedCallNotifications
                 Status = NotificationStatus.Delivered, AcceptedAt = now, DeliveredAt = now, CreatedAt = now, UpdatedAt = now,
             };
             db.NotificationRequests.Add(req);
-            db.NotificationDeliveries.Add(new NotificationDelivery
+            var delivery = new NotificationDelivery
             {
                 Id = Guid.NewGuid(), RequestId = req.Id, UserId = uid, Status = NotificationStatus.Delivered, Channel = "signalr",
                 AttemptCount = 1, DeliveredAt = room.EndedAt ?? now, CreatedAt = now, UpdatedAt = now,
-            });
+            };
+            // The link is the Recents tab, so the call names itself.
+            NotificationFocus.Stamp(req, delivery, room.EndedAt ?? now, new NotificationMeta(TargetKey: NotificationTargetKey.For("call", room.Id)));
+            db.NotificationDeliveries.Add(delivery);
             try { await db.SaveChangesAsync(ct); added.Add(uid); }
             catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); }
         }

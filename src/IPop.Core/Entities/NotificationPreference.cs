@@ -26,6 +26,15 @@ public class NotificationPreference
     /// Windows toasts (Web Push) show the chat message text; off = "Pesan baru" only.
     public bool PushShowPreview { get; set; } = true;
 
+    /// Pop-ups only for what matters. Null = the default for this person.
+    public bool? ImportantOnly { get; set; }
+    /// Pop-ups say who and which app, not what. Null = the opposite of PushShowPreview.
+    public bool? HideContent { get; set; }
+    /// Tag filter last used, comma separated ("urgent,sign").
+    public string? TagFilter { get; set; }
+    /// Slot of the last 08:00/13:00 summary, so only one server sends it.
+    public DateTime? LastDigestAt { get; set; }
+
     public DateTime UpdatedAt { get; set; }
 
     public User User { get; set; } = default!;

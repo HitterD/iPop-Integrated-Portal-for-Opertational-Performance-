@@ -68,6 +68,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<NotificationRequest> NotificationRequests => Set<NotificationRequest>();
     public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<NotificationSenderRule> NotificationSenderRules => Set<NotificationSenderRule>();
+    public DbSet<ImportantOnlyOverride> ImportantOnlyOverrides => Set<ImportantOnlyOverride>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<PushJob> PushJobs => Set<PushJob>();
     public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
@@ -719,6 +721,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         MailTagModel.Configure(b);
+        NotificationFocusModel.Configure(b);
         b.Entity<MailLabelAssignment>(e =>
         {
             e.HasIndex(x => new { x.LabelId, x.MailId }).IsUnique();

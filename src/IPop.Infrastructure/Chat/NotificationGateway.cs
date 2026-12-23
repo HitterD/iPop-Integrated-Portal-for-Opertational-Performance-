@@ -1,5 +1,6 @@
 using IPop.Application.Chat;
 using IPop.Application.Notifications;
+using IPop.Infrastructure.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -93,6 +94,7 @@ public sealed class NotificationGateway(
             UpdatedAt = now
         };
 
+        NotificationFocus.Stamp(request, delivery, now);
         db.NotificationDeliveries.Add(delivery);
 
         // Windows toast intent, saved atomically with the notification. Room mute/archive was checked
@@ -121,7 +123,7 @@ public sealed class NotificationGateway(
                 request.EventType,
                 request.Priority,
                 targetUrl,
-                senderId);
+                senderId).WithFocus(delivery, request);
 
             await broadcaster.BroadcastAsync(new[] { state }, ct);
         }
@@ -194,6 +196,7 @@ public sealed class NotificationGateway(
             UpdatedAt = now
         }).ToList();
 
+        foreach (var d in deliveries) NotificationFocus.Stamp(request, d, now);
         db.NotificationDeliveries.AddRange(deliveries);
         // This is the in-app alert (bell row + banner). The Windows toast comes from the chat
         // message's own push job, which already ignores mutes for emergencies; queueing one here
@@ -204,7 +207,7 @@ public sealed class NotificationGateway(
         {
             var states = deliveries.Select(d => new NotificationDeliveryState(
                 request.Id, d.UserId, d.Status, d.Channel, d.AttemptCount, d.DeliveredAt, d.ReadAt, d.AcknowledgedAt,
-                request.Title, request.Body, request.EventType, request.Priority, targetUrl, senderId)).ToList();
+                request.Title, request.Body, request.EventType, request.Priority, targetUrl, senderId).WithFocus(d, request)).ToList();
 
             await broadcaster.BroadcastAsync(states, ct);
         }

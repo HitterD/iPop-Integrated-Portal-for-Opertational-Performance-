@@ -392,6 +392,7 @@ builder.Services.AddScoped<IAttachmentAccessPolicy, IPop.Infrastructure.Projects
 builder.Services.AddScoped<IPop.Application.Projects.IProjectTimeService, IPop.Infrastructure.Projects.ProjectTimeService>();
 
 builder.Services.AddScoped<INotificationGatewayService, NotificationGatewayService>();
+builder.Services.AddScoped<INotificationNeeds, NotificationNeeds>();
 // Real-time notification push (SignalR) — broadcaster impl + hub registered with hubs below.
 builder.Services.AddSingleton<IPop.Application.Notifications.INotificationRealtimeBroadcaster, IPop.Api.Notifications.NotificationBroadcaster>();
 // Web Push → Windows toasts. No VAPID keys (Push:VapidPublicKey/PrivateKey) = push off, fail-closed.
