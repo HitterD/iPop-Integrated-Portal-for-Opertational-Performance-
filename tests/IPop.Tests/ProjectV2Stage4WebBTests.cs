@@ -370,6 +370,24 @@ public class ProjectV2Stage4WebBTests
     }
 
     [Fact]
+    public void Close_modal_cuts_a_long_project_name_in_the_suggested_template_name()
+    {
+        var (ctx, api, _) = NewContext(CloseApi);
+        using var _c = ctx;
+        var name = new string('a', 189) + "😀" + new string('b', 9);   // 200 long, the emoji on the cut
+        var suggested = new string('a', 189) + "… template";
+        var cut = ctx.Render<ProjectCloseModal>(p => p.Add(x => x.ProjectId, P1).Add(x => x.ProjectName, name));
+        cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll("[data-act=archive]")));
+        cut.Find("[data-opt=template] button").Click();
+        Assert.Equal(suggested, cut.Find("#pv2cl-tname").GetAttribute("value"));
+        cut.Find("#pv2cl-tname").Input("");   // an emptied box falls back to the same suggestion
+        cut.Find("[data-act=archive]").Click();
+        cut.WaitForAssertion(() => Assert.Contains(api.Calls, c => c.Path.EndsWith("/close")));
+        using var doc = JsonDocument.Parse(api.Calls.First(c => c.Path.EndsWith("/close")).Body);
+        Assert.Equal(suggested, doc.RootElement.GetProperty("templateName").GetString());
+    }
+
+    [Fact]
     public void Close_modal_says_when_the_template_could_not_be_saved()
     {
         var (ctx, _, toasts) = NewContext((r, b) => r.RequestUri!.AbsolutePath.EndsWith("/close")
