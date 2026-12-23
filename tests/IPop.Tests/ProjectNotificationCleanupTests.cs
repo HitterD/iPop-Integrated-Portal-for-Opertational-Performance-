@@ -281,6 +281,16 @@ public class ProjectNotificationCleanupTests
         Assert.Equal(["project.form_request_update"], Types(h.T, h.Outsider));
         await StartAsync(await RequestAsync(h.Member), () => Projects(h.T).RemoveMemberAsync(h.Owner.Id, h.P, h.Member.Id, default).GetAwaiter().GetResult());
         Assert.Empty(Inbox(h.T, h.Member));
+
+        // The project is deleted while it is written, then an old tab still moves a task of it.
+        var (byManager, byViewer) = (await RequestAsync(h.Manager), await RequestAsync(h.Viewer));
+        var late = await RequestAsync(h.Outsider);
+        await StartAsync(byManager, () => Assert.True(Projects(h.T).DeleteProjectAsync(h.Owner.Id, h.P, default).GetAwaiter().GetResult().Success));
+        Assert.Empty(Inbox(h.T, h.Manager));
+        await StartAsync(byViewer);
+        await StartAsync(late);
+        Assert.Empty(Inbox(h.T, h.Viewer));
+        Assert.Single(Inbox(h.T, h.Outsider));   // only the first one
     }
 
     private static Task<int> SweepAsync(ProjectDHost h, TimeSpan later) =>

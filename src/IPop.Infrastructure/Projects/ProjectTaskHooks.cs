@@ -50,14 +50,16 @@ internal static class ProjectTaskHooks
         var submitter = await db.ProjectFormSubmissions.AsNoTracking().Where(s => s.TaskId == task.Id)
             .Select(s => (Guid?)s.SubmitterId).FirstOrDefaultAsync(ct);
         if (submitter is null || submitter == actorId) return;
-        var projectName = await db.Projects.AsNoTracking().Where(p => p.Id == task.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "Project";
+        var project = await db.Projects.AsNoTracking().Where(p => p.Id == task.ProjectId).Select(p => new { p.Name, p.IsActive }).FirstOrDefaultAsync(ct);
+        if (project is not { IsActive: true }) return;   // an old tab can still move a task of a deleted project
         // The submitter need not be in the project. One who is loses the notice with their access.
         var member = await ProjectNotifications.CanOpenAsync(db, task.ProjectId, submitter.Value, ct);
         await gateway.PublishInternalAsync("projects", "project.form_request_update",
-            $"Your request {what}", $"\"{task.Title}\" in {projectName} {what}.",
+            $"Your request {what}", $"\"{task.Title}\" in {project.Name} {what}.",
             new NotificationTarget(UserId: submitter), null, ProjectNotifications.RequestUpdateKey(task.Id, submitter.Value, DateTime.UtcNow), "normal",
             $"/projects/{task.ProjectId}?task={task.Id}", ct);
-        if (member) await ProjectNotifications.RecheckAsync(db, task.ProjectId, submitter.Value, ct);
+        if (member || !await db.Projects.AnyAsync(p => p.Id == task.ProjectId && p.IsActive, ct))
+            await ProjectNotifications.RecheckAsync(db, task.ProjectId, submitter.Value, ct);
     }
 
     private static async Task StuckAsync(IPopDbContext db, INotificationGatewayService? gateway, ProjectTask task,
