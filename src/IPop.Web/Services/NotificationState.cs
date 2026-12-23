@@ -66,6 +66,8 @@ public partial class NotificationState : IDisposable
     public IReadOnlyList<ShellNotificationBanner> ActiveBanners => _activeBanners;
 
     public int UnreadCount { get; private set; }
+    /// The wait before the last scheduled re-read (tests).
+    internal TimeSpan ResyncDelay { get; private set; }
     public bool IsLoading { get; private set; }
     public bool IsConnected => _hub?.State == HubConnectionState.Connected;
 
@@ -195,11 +197,15 @@ public partial class NotificationState : IDisposable
 
     /// Debounced (300ms) re-fetch: a "mark all read" in another tab, or a reconnect burst,
     /// becomes one inbox request rather than several.
-    private void ScheduleResync()
+    private void ScheduleResync() => ScheduleResync(TimeSpan.FromMilliseconds(300));
+
+    /// A push can go to everybody at once: its re-read waits a random second or three, so the tabs do not all ask together.
+    private void ScheduleResync(TimeSpan delay)
     {
         _resyncCts?.Cancel();
         var cts = _resyncCts = new CancellationTokenSource();
-        _ = Task.Delay(300, cts.Token).ContinueWith(async t =>
+        ResyncDelay = delay;
+        _ = Task.Delay(delay, cts.Token).ContinueWith(async t =>
         {
             if (t.IsCanceled || !_auth.IsAuthenticated) return;
             await LoadRecentAsync(Math.Max(6, _recentNotifications.Count));
@@ -222,7 +228,7 @@ public partial class NotificationState : IDisposable
         // The bell counts groups, and news may join one that is already counted: only the server knows. From zero it
         // is one for certain (a page opening its target right away must see it), the rest comes with the re-read.
         if (UnreadCount == 0) SetUnread(1);
-        ScheduleResync();
+        ScheduleResync(TimeSpan.FromMilliseconds(Random.Shared.Next(1000, 3000)));
 
         var type = ClassifyEventType(delivery.EventType ?? "system");
         var item = new ShellNotificationItem(

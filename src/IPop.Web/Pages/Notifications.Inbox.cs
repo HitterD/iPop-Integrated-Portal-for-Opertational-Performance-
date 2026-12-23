@@ -300,14 +300,11 @@ public partial class Notifications
         }
 
         foreach (var f in fresh)
-        {
-            if (!seen.Add(f.Key)) continue;
-            var idx = merged.FindIndex(x => x.At < f.At);
-            if (idx < 0) merged.Add(f);
-            else merged.Insert(idx, f);
-        }
+            if (seen.Add(f.Key)) merged.Add(f);
 
-        return merged;
+        // A row with news has a new time and moves up, so the oldest row stays last: that is where paging goes on from.
+        // (A row held back behind the "N new" button still carries its old time, and so stays where it is.)
+        return merged.OrderByDescending(x => x.AtUtc).ToList();
     }
 
     private async Task LoadMoreAsync()

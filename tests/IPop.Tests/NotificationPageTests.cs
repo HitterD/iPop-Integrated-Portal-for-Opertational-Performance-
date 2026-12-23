@@ -22,13 +22,15 @@ public class NotificationPageTests
         public List<string> Calls { get; } = [];
         public List<string> Sent { get; } = [];
         public bool GroupsFail { get; set; }
+        /// Answer in pages (size, before, beforeKey), as the server does.
+        public bool Paged { get; set; }
         public string[] SavedTags { get; set; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var path = req.RequestUri!.AbsolutePath;
             Calls.Add($"{req.Method.Method} {req.RequestUri.PathAndQuery}");
-            if (path == "/api/notifications/v1/groups") return GroupsFail ? new(HttpStatusCode.InternalServerError) : FakeGroups.List(Rows, req.RequestUri);
+            if (path == "/api/notifications/v1/groups") return GroupsFail ? new(HttpStatusCode.InternalServerError) : FakeGroups.List(Rows, req.RequestUri, Paged);
             if (path == "/api/notifications/v1/groups/actions")
             {
                 var action = await FakeGroups.ReadActionAsync(req, ct);
@@ -185,6 +187,28 @@ public class NotificationPageTests
     }
 
     [Fact]
+    public void A_group_with_news_moves_to_the_top_and_older_pages_still_load()
+    {
+        var now = DateTime.UtcNow;
+        // One page is 50: "Row 50" is the last one loaded, ten older ones are still on the server.
+        var rows = Enumerable.Range(1, 60).Select(i => new FakeRow { GroupKey = $"news:{i}", Title = $"Row {i}", At = now.AddMinutes(-i) }).ToArray();
+        var (ctx, api, _) = Context(rows);
+        using var _ = ctx;
+        api.Paged = true;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.Equal(50, cut.FindAll(".notifs-row").Count));
+
+        api.Rows.Add(new FakeRow { GroupKey = "news:50", Title = "Row 50 again", At = now });
+        cut.InvokeAsync(() => ctx.Services.GetRequiredService<NotificationState>().SetUnread(61));
+        cut.WaitForAssertion(() => Assert.Equal(["Row 50 again", "Row 1"], cut.FindAll(".notifs-row-title").Take(2).Select(e => e.TextContent)));
+        Assert.Equal(50, cut.FindAll(".notifs-row").Count);
+
+        cut.Find("button.notifs-more").Click();
+        cut.WaitForAssertion(() => Assert.Equal(60, cut.FindAll(".notifs-row").Count));
+        Assert.Equal("Row 60", cut.FindAll(".notifs-row-title")[^1].TextContent);
+    }
+
+    [Fact]
     public void Needs_action_is_its_own_view_and_each_row_says_what_it_waits_for()
     {
         var (ctx, api, _) = Context(
@@ -255,6 +279,18 @@ public class NotificationPageTests
         cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".nf-hist li").Count));
         Assert.Contains("A comment", cut.FindAll(".nf-hist li")[0].TextContent);
         Assert.Contains("new", cut.FindAll(".nf-hist li")[0].ClassList);
+    }
+
+    [Fact]
+    public void A_push_to_everybody_is_not_followed_by_everybody_asking_at_once()
+    {
+        var (ctx, _, _) = Context();
+        using var _ = ctx;
+        var state = ctx.Services.GetRequiredService<NotificationState>();
+        state.OnNotificationReceived(new NotificationDeliveryState(Guid.NewGuid(), Guid.NewGuid(), "delivered", "signalr", 1, DateTime.UtcNow,
+            null, null, "News", "For all", "news.published", "normal", "/news", null));
+        Assert.InRange(state.ResyncDelay, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3));
+        Assert.Equal(1, state.UnreadCount);
     }
 
     [Fact]
