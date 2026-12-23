@@ -493,6 +493,59 @@ public class DashboardAndSearchTests
         Assert.Equal("Poll: Friday?", row.Sub);
     }
 
+    // Chat stores a mention as "@[Name](u:id)": both Dashboard places read it as "@Name", like Chat does.
+    [Fact]
+    public async Task Dashboard_chat_snippet_and_mention_row_show_mention_tokens_as_at_name()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("MT_ME"); var b = t.AddUser("MT_B");
+        var room = t.AddRoom("group", "Mentions");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        var msg = t.AddMessage(room.Id, b.Id,
+            $"@[Ann Lee](u:{me.Id:D}) @[all](all) see @[Site Alpha](p:{Guid.NewGuid():D}) and @[Fix door](t:{Guid.NewGuid():D})");
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        const string expected = "@Ann Lee @all see @Site Alpha and @Fix door";
+        Assert.Equal(expected, Assert.Single(dto.Chats).LastMessage);
+        Assert.Equal(expected, Assert.Single(dto.Attention, a => a.Kind == "mention").Sub);
+    }
+
+    [Fact]
+    public async Task Dashboard_chat_snippet_is_cut_after_the_mention_is_flattened()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("MC1_ME"); var b = t.AddUser("MC1_B");
+        var room = t.AddRoom("group", "Long");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        // The token straddles the 80-character cut: cutting the stored text first would leave half a token and an id.
+        t.AddMessage(room.Id, b.Id, new string('a', 70) + $" @[Ann Lee](u:{me.Id:D}) " + new string('z', 60));
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        Assert.Equal(new string('a', 70) + " @Ann Lee…", Assert.Single(dto.Chats).LastMessage);
+    }
+
+    [Fact]
+    public async Task Dashboard_chat_snippet_flattens_a_mention_in_a_poll_question_and_labels_a_note_card()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("MQ_ME"); var b = t.AddUser("MQ_B");
+        var poll = t.AddRoom("group", "P"); var note = t.AddRoom("group", "N");
+        foreach (var r in new[] { poll, note }) { t.AddMember(r.Id, me.Id); t.AddMember(r.Id, b.Id); }
+        t.AddMessage(poll.Id, b.Id, $"[poll]{{\"Question\":\"Ask @[Ann Lee](u:{me.Id:D})?\",\"Options\":[\"Y\",\"N\"],\"Votes\":{{}}}}");
+        t.AddMessage(note.Id, b.Id, "[note]{\"title\":\"Plan\",\"excerpt\":\"secret\"}");
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        Assert.Equal("Poll: Ask @Ann Lee?", dto.Chats.Single(c => c.Id == poll.Id).LastMessage);
+        Assert.Equal("📄 Note", dto.Chats.Single(c => c.Id == note.Id).LastMessage);
+    }
+
     [Fact]
     public async Task Dashboard_attention_leaves_out_a_mention_already_seen_in_its_thread()
     {
