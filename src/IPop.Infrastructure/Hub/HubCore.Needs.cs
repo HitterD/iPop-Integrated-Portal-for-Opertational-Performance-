@@ -15,6 +15,7 @@ public sealed partial class HubCore
     public Task CloseNeedsAsync(Guid topicId, IReadOnlyCollection<Guid>? people = null) =>
         needs is null || people is { Count: 0 } ? Task.CompletedTask : NeedsHelper.QuietlyAsync(log, "Hub topic", async () =>
         {
+            var looked = DateTime.UtcNow;   // before looking: what is written from here on was not judged, so it stays
             var key = NotificationTargetKey.For("hub", topicId);
             var open = db.NotificationDeliveries.AsNoTracking()
                 .Where(d => d.TargetKey == key && d.Needs == NotificationNeed.Reply && d.NeedsResolvedAt == null);
@@ -47,7 +48,7 @@ public sealed partial class HubCore
             bool Unread(Guid user, DateTime? at) => at is not null && !(read.GetValueOrDefault(user) is { } upTo && upTo >= at);
             var done = rows.GroupBy(r => r.UserId)
                 .Where(g => !asked.Contains(g.Key) && !g.Any(r => Unread(g.Key, MentionedAt(r.EventType, r.NeedsUntil, r.TargetUrl)))).Select(g => g.Key).ToList();
-            await needs.ResolveAsync(done, key, NotificationNeed.Reply, CancellationToken.None);
+            await needs.ResolveAsync(done, key, NotificationNeed.Reply, looked, CancellationToken.None);
         });
 
     /// Call after "hub.topic_new" is written; takes no request token and a failure is only logged. The question waits until
