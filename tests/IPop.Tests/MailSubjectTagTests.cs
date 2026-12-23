@@ -64,6 +64,20 @@ public sealed class MailSubjectTagTests
         Assert.Equal("Re: Fwd: Q4", p.Text);
     }
 
+    /// A reply to "[KPI] Q4" that gets its own tag is sent as "[SIGN] Re: [KPI] Q4": the first tag used to hide the second.
+    [Theory]
+    [InlineData("[SIGN] Re: [KPI] Q4", "SIGN,KPI", "Re: Q4")]
+    [InlineData("[SIGN] Re: Fwd: [KPI][URGENT] Q4", "SIGN,KPI,URGENT", "Re: Fwd: Q4")]
+    [InlineData("[SIGN] Re: [SIGN] Q4", "SIGN", "Re: Q4")]
+    [InlineData("[SIGN] Re: [External] Q4", "SIGN", "Re: [External] Q4")]
+    [InlineData("[SIGN] Re: Q4", "SIGN", "Re: Q4")]
+    public void A_new_tag_on_a_reply_keeps_the_tags_of_the_original(string subject, string tags, string text)
+    {
+        var p = MailSubjectTags.Parse(subject, Known(Tag("KPI"), Tag("SIGN"), Tag("URGENT")));
+        Assert.Equal(tags, string.Join(",", p.Tags.Select(t => t.Name)));
+        Assert.Equal(text, p.Text);
+    }
+
     [Fact]
     public void A_tag_that_is_off_or_unknown_is_not_recognised()
     {
