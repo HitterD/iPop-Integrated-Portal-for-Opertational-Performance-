@@ -212,6 +212,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
         var access = await RoomAccess.ForAsync(db, key, userId, DateTime.UtcNow, occupied, ct);
         if (access.Current is not { } booking) return "no_booking";
         if (RoomAccess.MayEnter(access.Role)) return lockedOut ? "room_locked" : null;
+        if (access.Role == "removed") return MeetingRemovals.Error;
         if (verifiedMeetingId != booking.MeetingId)
         {
             if (string.IsNullOrWhiteSpace(password)) return "password_required";

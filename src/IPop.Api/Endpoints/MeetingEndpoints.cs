@@ -251,6 +251,7 @@ public static partial class MeetingEndpoints
                 case UpdateResult.RoomRequired: return KindError(KindResult.RoomRequired);
             }
             await NotifyMeetingChangedAsync(db, realtime, id, before, ct);
+            await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
             var dto = await LoadMeetingDto(id, userId.Value, db, ct);
             if (notifs is not null && dto is not null)
             {
@@ -673,7 +674,8 @@ public static partial class MeetingEndpoints
             var wanted = await CalendarPersonKey.IdsAsync(db, req.AttendeeNiks, activeOnly: false, ct);   // NIK or user id
             wanted.Add(userId);
             attendeeIds = wanted.ToHashSet();
-            foreach (var gone in m.Attendees.Where(a => !attendeeIds.Contains(a.UserId)).ToList())
+            var removed = m.Attendees.Where(a => !attendeeIds.Contains(a.UserId)).ToList();
+            foreach (var gone in removed)
             {
                 db.MeetingAttendees.Remove(gone);
                 m.Attendees.Remove(gone);
@@ -685,6 +687,7 @@ public static partial class MeetingEndpoints
                 m.Attendees.Add(att);
                 added.Add(uid);
             }
+            await IPop.Infrastructure.MeetingRooms.MeetingRemovals.StageAsync(db, m, removed.Select(a => a.UserId).ToList(), added, ct);
         }
 
         // A new time invalidates earlier answers — everyone but the organizer answers again.
@@ -712,7 +715,7 @@ public static partial class MeetingEndpoints
                     db.MeetingReminders.Add(new MeetingReminder { Id = Guid.NewGuid(), MeetingId = m.Id, UserId = uid, SendAt = sendAt });
         }
 
-        try { await db.SaveChangesAsync(ct); }
+        try { await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct); }
         catch (DbUpdateException e) when (IsRoomOverlap(e))
         {
             db.ChangeTracker.Clear();

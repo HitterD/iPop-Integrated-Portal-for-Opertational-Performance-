@@ -164,6 +164,31 @@ public class MeetingLinkUiTests
     }
 
     [Fact]
+    public void Someone_taken_off_the_meeting_is_told_so_not_that_the_passcode_is_wrong()
+    {
+        var api = new Api();
+        api.Opens.Enqueue((HttpStatusCode.Forbidden, """{"code":"not_invited"}"""));
+        using var ctx = Ctx(api);
+        var cut = Page(ctx);
+        cut.WaitForAssertion(() => Assert.Contains("You're no longer invited", cut.Markup));
+        Assert.Contains("Ask the organizer to invite you again.", cut.Markup);
+        Assert.Single(ctx.JSInterop.Invocations["ipopMeetingLink.forget"]);
+    }
+
+    [Fact]
+    public void Join_a_meeting_tells_someone_taken_off_the_meeting()
+    {
+        var api = new Api();
+        api.Opens.Enqueue((HttpStatusCode.Forbidden, """{"code":"not_invited"}"""));
+        using var ctx = Ctx(api);
+        var cut = ctx.Render<JoinMeetingDialog>(p => p.Add(c => c.Open, true).Add(c => c.Code, Code));
+        cut.Find("#jm-pc").Input(Pc);
+        cut.Find(".jm-btn.primary").Click();
+        cut.WaitForAssertion(() => Assert.Contains("You're no longer invited to this meeting. Ask the organizer to invite you again.", cut.Find("#jm-msg").TextContent));
+        Assert.Empty(cut.FindAll(".jm-box.bad"));
+    }
+
+    [Fact]
     public void Without_a_stored_passcode_the_page_asks_for_it_with_the_Meeting_ID_filled_in()
     {
         using var ctx = Ctx(new Api(), storedPasscode: null);

@@ -19,7 +19,7 @@ public sealed partial class MeetingRoomState
     public Task<(string? Error, IReadOnlyList<string> Suggestions)> JoinByLinkAsync(string key, string code, string passcode) =>
         JoinCoreAsync(key, () => auth.SendAsync(HttpMethod.Post, "/api/meeting-rooms/links/join", new { code, passcode }));
 
-    /// Result of POST /links/open: the link, or "wrong" (TriesLeft), "too_many_attempts" (RetryAfter seconds), "failed".
+    /// Result of POST /links/open: the link, or "wrong" (TriesLeft), "not_invited" (taken off the meeting), "too_many_attempts" (RetryAfter seconds), "failed".
     public record LinkCheck(MeetingLinkDto? Link, string? Error, int TriesLeft = 0, int RetryAfter = 0);
 
     private static readonly JsonSerializerOptions LinkJson = new(JsonSerializerDefaults.Web);
@@ -36,6 +36,8 @@ public sealed partial class MeetingRoomState
             return res.StatusCode switch
             {
                 System.Net.HttpStatusCode.TooManyRequests => new(null, "too_many_attempts", 0, Math.Max(1, Int(body, "retryAfter"))),
+                System.Net.HttpStatusCode.Forbidden when body.ValueKind == JsonValueKind.Object && body.TryGetProperty("code", out var c)
+                    && c.ValueKind == JsonValueKind.String && c.GetString() == "not_invited" => new(null, "not_invited"),
                 System.Net.HttpStatusCode.Forbidden => new(null, "wrong", Int(body, "triesLeft")),
                 _ => new(null, "failed"),
             };

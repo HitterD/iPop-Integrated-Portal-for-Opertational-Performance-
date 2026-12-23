@@ -3163,6 +3163,24 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MeetingReminders");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRemovedAttendee", b =>
+                {
+                    b.Property<Guid>("MeetingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("MeetingId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("MeetingRemovedAttendees");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MeetingRoomGuest", b =>
                 {
                     b.Property<Guid>("MeetingId")
@@ -8523,6 +8541,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Meeting");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MeetingRemovedAttendee", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Meeting", null)
+                        .WithMany()
+                        .HasForeignKey("MeetingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MeetingRoomGuest", b =>

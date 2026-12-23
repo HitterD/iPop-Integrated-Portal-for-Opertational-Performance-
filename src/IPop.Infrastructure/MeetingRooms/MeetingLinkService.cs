@@ -58,6 +58,7 @@ public sealed class MeetingLinkService(IPopDbContext db, IMeetingRoomService roo
             if (RoomPasswords.Matches(row.Password, passcode))
             {
                 limiter.Refund(userId, RoomPasswordLimiter.AnyMeeting);
+                if (await MeetingRemovals.IsRemovedAsync(db, row.Id, userId, ct)) return (new MeetingLinkResult(null, MeetingRemovals.Error), null);
                 return (null, row);
             }
             // The attempt stays spent: an old passcode is still a wrong one, it only gets a clearer page.

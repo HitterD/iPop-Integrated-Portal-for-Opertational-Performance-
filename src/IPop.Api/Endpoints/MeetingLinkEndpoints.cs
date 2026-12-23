@@ -1,5 +1,6 @@
 using IPop.Application.MeetingRooms;
 using IPop.Application.Realtime;
+using IPop.Infrastructure.MeetingRooms;
 using IPop.Infrastructure.Persistence;
 
 namespace IPop.Api.Endpoints;
@@ -62,7 +63,7 @@ public static class MeetingLinkEndpoints
         return g;
     }
 
-    /// 403 wrong (one message for a wrong Meeting ID and a wrong passcode) or 429 too_many_attempts (+ Retry-After).
+    /// 403 wrong (one message for a wrong Meeting ID and a wrong passcode), 403 not_invited (taken off the meeting) or 429 too_many_attempts (+ Retry-After).
     private static IResult Refused(HttpContext http, MeetingLinkResult r)
     {
         if (r.Error == "too_many_attempts")
@@ -71,6 +72,7 @@ public static class MeetingLinkEndpoints
             return Results.Json(new { code = r.Error, message = "Too many tries. Try again in a few minutes.", retryAfter = r.RetryAfterSeconds },
                 statusCode: 429);
         }
+        if (r.Error == MeetingRemovals.Error) return Results.Json(new { code = r.Error, message = MeetingRemovals.Message }, statusCode: 403);
         return Results.Json(new { code = "wrong", message = WrongMessage, triesLeft = r.TriesLeft }, statusCode: 403);
     }
 

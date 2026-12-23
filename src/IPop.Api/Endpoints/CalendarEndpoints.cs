@@ -95,6 +95,7 @@ public static partial class CalendarEndpoints
                 var (sr, firstId, touched) = await UpdateSeriesAsync(db, id, sOwner, req, scope, ct, sActed, invitations, seriesIssue);
                 if (sr != SaveResult.Ok) return ErrorFor(sr, seriesIssue);
                 await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, touched.Append(sOwner).Append(userId.Value), ct);
+                await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, touched, ct);
                 var seriesLog = MeetingEndpoints.NotifyLog(http);
                 var notified = new HashSet<Guid>();
                 foreach (var invitation in invitations)
@@ -123,6 +124,7 @@ public static partial class CalendarEndpoints
             if (result != SaveResult.Ok) return ErrorFor(result, issue);
             var log = MeetingEndpoints.NotifyLog(http);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, before.Append(ownerId).Append(userId.Value), ct);
+            await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
             if (actedBy is { } by) await CalendarDelegateEndpoints.NotifyOwnerOfChangeAsync(db, notifs, log, ownerId, by, "changed", ev!.Title, ct);
             return Results.Ok(await LoadDetailAsync(db, id, userId.Value, ct));

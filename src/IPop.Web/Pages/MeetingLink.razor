@@ -25,10 +25,11 @@
         <div class="ml-card">
             <div class="ml-body">
                 <span class="ml-ic warn"><i data-lucide="key-round"></i></span>
-                <h1>@(problem == "wrong" ? "This link isn't right" : problem == "too_many_attempts" ? "Too many tries" : problem == "failed" ? "iPop couldn't open the meeting" : "Enter the passcode")</h1>
+                <h1>@(problem == "wrong" ? "This link isn't right" : problem == "not_invited" ? "You're no longer invited" : problem == "too_many_attempts" ? "Too many tries" : problem == "failed" ? "iPop couldn't open the meeting" : "Enter the passcode")</h1>
                 <p>@(problem switch
                 {
                     "wrong" => "The Meeting ID or passcode isn't right. Check the invitation, or enter them yourself.",
+                    "not_invited" => "Ask the organizer to invite you again.",
                     "too_many_attempts" => "Wait a few minutes, then try again.",
                     "failed" => "Check your connection and try again.",
                     _ => "Use the passcode from your invitation.",
@@ -117,7 +118,7 @@
         var r = await Rooms.OpenLinkAsync(Code, passcode);
         (link, problem, loading) = (r.Link, r.Error, false);
         // A passcode that does not open this meeting is not kept (the old one after a change, a wrong one).
-        if (r.Error is "wrong" || r.Link?.State is MeetingLinkState.OldPasscode or MeetingLinkState.Cancelled or MeetingLinkState.Ended) await ForgetAsync();
+        if (r.Error is "wrong" or "not_invited" || r.Link?.State is MeetingLinkState.OldPasscode or MeetingLinkState.Cancelled or MeetingLinkState.Ended) await ForgetAsync();
     }
 
     /// Every second: the countdown; at the opening minute (and every 15 s while ready, for who is inside) ask again.
@@ -146,7 +147,7 @@
             return;
         }
         if (error is MeetingLinkState.Early or MeetingLinkState.Ended or MeetingLinkState.Cancelled or MeetingLinkState.Locked
-            or MeetingLinkState.OldPasscode or "wrong" or "too_many_attempts") { await LoadAsync(); return; }
+            or MeetingLinkState.OldPasscode or "wrong" or "not_invited" or "too_many_attempts") { await LoadAsync(); return; }
         joinError = error switch
         {
             "room_full" => "This room is full (20 people).",

@@ -171,7 +171,7 @@ public class MeetingRoomAccessTests
     }
 
     [Fact]
-    public async Task Attendee_removed_from_the_booking_after_joining_needs_the_password_to_rejoin()
+    public async Task Attendee_removed_from_the_booking_after_joining_cannot_rejoin()
     {
         using var t = new TestDb(); var org = t.AddUser("O1"); var a = t.AddUser("A1");
         var start = DateTime.UtcNow.AddMinutes(-5);
@@ -181,7 +181,7 @@ public class MeetingRoomAccessTests
 
         var upd = new MeetingEndpoints.UpdateMeetingRequest("Weekly sync", start, start.AddMinutes(60), "SJA Hall · Kalosi", null, null, [], null);
         Assert.Equal(MeetingEndpoints.UpdateResult.Applied, (await MeetingEndpoints.ApplyUpdateAsync(t.Verify(), id, org.Id, upd, default)).Result);
-        Assert.Equal("password_required", (await svc.JoinAsync(a.Id, "kalosi", null, default)).Error);
+        Assert.Equal("not_invited", (await svc.JoinAsync(a.Id, "kalosi", PasswordOf(t, id), default)).Error);
     }
 
     [Fact]
