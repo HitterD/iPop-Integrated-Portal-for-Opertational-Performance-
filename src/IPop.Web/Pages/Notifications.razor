@@ -283,129 +283,135 @@
                         }
                         <button type="button" class="nf-icon" data-a="more" title="More" aria-label="More actions" aria-haspopup="menu" @onclick="OpenMoreMenu"><i data-lucide="ellipsis"></i></button>
                     </header>
+                    var facts = FactsOf(n);
                     <div class="notifs-dt-body k-@kind" @key="n.Key">
-                        <div class="notifs-dt-meta">
-                            <span class="nf-ico lg"><i data-lucide="@IconOf(n)"></i></span>
-                            <span>
-                                <b>@WhoLine(n)</b>
-                                <small>@SourceLine(n) · @WhenLong(n.At)</small>
-                            </span>
-                        </div>
+                        <div class="nf-dt @(facts is null ? "" : "has-facts") @(kind == "tickets" ? "facts-first" : "")">
+                            <div class="nf-dt-h">
+                                <div class="notifs-dt-meta">
+                                    <span class="nf-ico lg"><i data-lucide="@IconOf(n)"></i></span>
+                                    <span>
+                                        <b>@WhoLine(n)</b>
+                                        <small>@SourceLine(n) · @WhenLong(n.At)</small>
+                                    </span>
+                                </div>
 
-                        <h2 class="notifs-dt-title">@(HeadingIsBody(n) ? Shown(n, n.Body) : DetailTitle(n))</h2>
+                                <h2 class="notifs-dt-title">@Heading(n)</h2>
 
-                        @if (n.Tags.Count > 0 || need is not null)
-                        {
-                            <div class="nf-dt-tags">
-                                @foreach (var tag in n.Tags)
+                                @if (n.Tags.Count > 0 || need is not null)
                                 {
-                                    <span class="mtag lg" style="--c:@TagColor(tag)" title="Official tag">@tag</span>
-                                }
-                                @if (need is { } w)
-                                {
-                                    <span class="nf-need"><i data-lucide="@w.Icon"></i>@w.Text</span>
-                                }
-                            </div>
-                        }
-
-                        @if (snoozed)
-                        {
-                            <div class="notifs-dt-snz">
-                                <i data-lucide="alarm-clock"></i>
-                                <span>Snoozed until @SnoozeLabel(n.SnoozedUntil!.Value)</span>
-                                <button type="button" class="nf-link" @onclick="UnsnoozeSelected">Unsnooze</button>
-                            </div>
-                        }
-
-                        @if (detail?.Ticket is { } tk)
-                        {
-                            <dl class="notifs-info">
-                                @if (!string.IsNullOrEmpty(tk.Number)) { <div><dt>Ticket</dt><dd>@tk.Number</dd></div> }
-                                <div><dt>Status</dt><dd><span class="nf-pill @TicketStatusClass(tk.Status)">@tk.Status</span></dd></div>
-                                @if (!string.IsNullOrEmpty(tk.Priority)) { <div><dt>Priority</dt><dd>@tk.Priority</dd></div> }
-                                @if (!string.IsNullOrEmpty(tk.Assignee)) { <div><dt>Handled by</dt><dd>@tk.Assignee</dd></div> }
-                            </dl>
-                        }
-
-                        @if (UnreadInChat(n) is > 0 and var chatNew)
-                        {
-                            <div class="nf-chatn"><i data-lucide="message-circle"></i><span><b>@chatNew unread in Chat</b> · they stay unread there until you open the chat</span></div>
-                        }
-
-                        @if (detail?.Messages is { Count: > 0 } msgs)
-                        {
-                            <div class="notifs-msgs" aria-label="Latest messages">
-                                @{ var day = ""; }
-                                @foreach (var m in msgs)
-                                {
-                                    var who = m.Mine ? "You" : m.Name;
-                                    var at = m.At.ToLocalTime();
-                                    if (DayLabel(at) != day)
-                                    {
-                                        day = DayLabel(at);
-                                        <div class="nf-daysep"><span>@day</span></div>
-                                    }
-                                    <div class="notifs-msg @(m.Mine ? "me" : "")">
-                                        <span class="nf-av lg" style="background:@AvatarColor(who)">@Initials(who)</span>
-                                        <div>
-                                            <b>@who</b><span>@at.ToString("HH:mm")</span>
-                                            @if (m.Deleted) { <p class="nf-del"><i data-lucide="ban"></i>Message deleted</p> }
-                                            else { <p>@Shown(n, m.Text)</p> }
-                                        </div>
+                                    <div class="nf-dt-tags">
+                                        @foreach (var tag in n.Tags)
+                                        {
+                                            <span class="mtag lg" style="--c:@TagColor(tag)" title="Official tag">@tag</span>
+                                        }
+                                        @if (need is { } w)
+                                        {
+                                            <span class="nf-need"><i data-lucide="@w.Icon"></i>@w.Text</span>
+                                        }
                                     </div>
                                 }
                             </div>
-                        }
-                        else if (detailLoading)
-                        {
-                            <div class="notifs-msgs notifs-msgs-skel"><div class="skel"></div><div class="skel"></div></div>
-                        }
-                        else if (!string.IsNullOrWhiteSpace(n.Body) && !HeadingIsBody(n))
-                        {
-                            <p class="notifs-dt-text">@Shown(n, BodyText(n))</p>
-                        }
-                        @if (HasSecret(n))
-                        {
-                            <button type="button" class="nf-link nf-show" data-a="show" aria-pressed="@(Revealed(n) ? "true" : "false")" @onclick="() => ToggleReveal(n)"><i data-lucide="@(Revealed(n) ? "eye-off" : "eye")"></i>@(Revealed(n) ? "Hide passcode" : "Show passcode")</button>
-                        }
-                        @if (detail?.UnavailableNote is { } unavailableNote)
-                        {
-                            <p class="notifs-hint"><i data-lucide="info"></i>@unavailableNote</p>
-                        }
 
-                        @if (CanReply(n))
-                        {
-                            <div class="notifs-reply">
-                                <label class="notifs-reply-box">
-                                    <input type="text" placeholder="@ReplyPlaceholder(n)" aria-label="Reply" @bind="replyText" @bind:event="oninput" @onkeydown="ReplyKey" disabled="@replySending" />
-                                </label>
-                                <button type="button" class="nf-primary" data-a="send" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sending…" : "Send")</span></button>
+                            <div class="nf-dt-m">
+                                @if (snoozed)
+                                {
+                                    <div class="notifs-dt-snz">
+                                        <i data-lucide="alarm-clock"></i>
+                                        <span>Snoozed until @SnoozeLabel(n.SnoozedUntil!.Value)</span>
+                                        <button type="button" class="nf-link" @onclick="UnsnoozeSelected">Unsnooze</button>
+                                    </div>
+                                }
+
+                                @if (UnreadInChat(n) is > 0 and var chatNew)
+                                {
+                                    <div class="nf-chatn"><i data-lucide="message-circle"></i><span><b>@chatNew unread in Chat</b> · they stay unread there until you open the chat</span></div>
+                                }
+
+                                @if (MailOf(n) is { } mail)
+                                {
+                                    <p class="notifs-dt-text">@Shown(n, mail.Text)</p>
+                                }
+                                else if (detail?.Messages is { Count: > 0 } msgs)
+                                {
+                                    <div class="notifs-msgs" aria-label="Latest messages">
+                                        @{ var day = ""; }
+                                        @foreach (var m in msgs)
+                                        {
+                                            var who = m.Mine ? "You" : m.Name;
+                                            var at = m.At.ToLocalTime();
+                                            if (DayLabel(at) != day)
+                                            {
+                                                day = DayLabel(at);
+                                                <div class="nf-daysep"><span>@day</span></div>
+                                            }
+                                            <div class="notifs-msg @(m.Mine ? "me" : "")">
+                                                <span class="nf-av lg" style="background:@AvatarColor(who)">@Initials(who)</span>
+                                                <div>
+                                                    <b>@who</b><span>@at.ToString("HH:mm")</span>
+                                                    @if (m.Deleted) { <p class="nf-del"><i data-lucide="ban"></i>Message deleted</p> }
+                                                    else { <p>@Shown(n, m.Text)</p> }
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                else if (detailLoading)
+                                {
+                                    <div class="notifs-msgs notifs-msgs-skel"><div class="skel"></div><div class="skel"></div></div>
+                                }
+                                else if (!string.IsNullOrWhiteSpace(BodyText(n)))
+                                {
+                                    <p class="notifs-dt-text">@Shown(n, BodyText(n))</p>
+                                }
+                                @if (HasSecret(n))
+                                {
+                                    <button type="button" class="nf-link nf-show" data-a="show" aria-pressed="@(Revealed(n) ? "true" : "false")" @onclick="() => ToggleReveal(n)"><i data-lucide="@(Revealed(n) ? "eye-off" : "eye")"></i>@(Revealed(n) ? "Hide passcode" : "Show passcode")</button>
+                                }
+                                @if (detail?.UnavailableNote is { } unavailableNote)
+                                {
+                                    <p class="notifs-hint"><i data-lucide="info"></i>@unavailableNote</p>
+                                }
+
+                                @if (CanReply(n))
+                                {
+                                    <div class="notifs-reply">
+                                        <label class="notifs-reply-box">
+                                            <input type="text" placeholder="@ReplyPlaceholder(n)" aria-label="Reply" @bind="replyText" @bind:event="oninput" @onkeydown="ReplyKey" disabled="@replySending" />
+                                        </label>
+                                        <button type="button" class="nf-primary" data-a="send" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sending…" : "Send")</span></button>
+                                    </div>
+                                }
+
+                                @if (n.EventType == "call.missed")
+                                {
+                                    <div class="notifs-acts">
+                                        <button type="button" class="nf-primary" data-a="call" @onclick="() => CallBack(n)"><i data-lucide="phone"></i><span>Call back</span></button>
+                                    </div>
+                                }
+
+                                @if (detail?.Updates is { Count: > 1 } updates)
+                                {
+                                    <section class="nf-hist">
+                                        <h3>@updates.Count updates</h3>
+                                        <ol>
+                                            @foreach (var u in updates)
+                                            {
+                                                <li class="@(u.IsNew ? "new" : "")">
+                                                    <span class="hi"><i data-lucide="@u.Icon"></i></span><span class="tx">@u.Text</span>
+                                                    @if (u.IsNew) { <em>New</em> }
+                                                    <time>@(u.At.Date == DateTime.Today ? u.At.ToString("HH:mm") : u.At.ToString("d MMM"))</time>
+                                                </li>
+                                            }
+                                        </ol>
+                                    </section>
+                                }
                             </div>
-                        }
 
-                        @if (n.EventType == "call.missed")
-                        {
-                            <div class="notifs-acts">
-                                <button type="button" class="nf-primary" data-a="call" @onclick="() => CallBack(n)"><i data-lucide="phone"></i><span>Call back</span></button>
-                            </div>
-                        }
-
-                        @if (detail?.Updates is { Count: > 1 } updates)
-                        {
-                            <section class="nf-hist">
-                                <h3>@updates.Count updates</h3>
-                                <ol>
-                                    @foreach (var u in updates)
-                                    {
-                                        <li class="@(u.IsNew ? "new" : "")">
-                                            <span class="hi"><i data-lucide="@u.Icon"></i></span><span class="tx">@u.Text</span>
-                                            @if (u.IsNew) { <em>New</em> }
-                                            <time>@(u.At.Date == DateTime.Today ? u.At.ToString("HH:mm") : u.At.ToString("d MMM"))</time>
-                                        </li>
-                                    }
-                                </ol>
-                            </section>
-                        }
+                            @if (facts is { } f)
+                            {
+                                <NotificationFacts Title="@f.Title" Rows="f.Rows" />
+                            }
+                        </div>
                     </div>
                     @if (mDetail)
                     {

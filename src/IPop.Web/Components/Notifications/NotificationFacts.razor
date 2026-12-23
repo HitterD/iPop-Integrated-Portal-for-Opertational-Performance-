@@ -1,0 +1,20 @@
+@* The facts beside the preview on /notifications ("Ticket", "Details"): on the right when the pane is wide. *@
+<aside class="nf-dt-s" aria-label="@Title">
+    <h3>@Title</h3>
+    <dl class="notifs-info">
+        @foreach (var row in Rows)
+        {
+            <div>
+                <dt>@row.Label</dt>
+                <dd>@if (row.Pill is null) { @row.Value } else { <span class="nf-pill @row.Pill">@row.Value</span> }</dd>
+            </div>
+        }
+    </dl>
+</aside>
+
+@code {
+    public sealed record Row(string Label, string Value, string? Pill = null);
+
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public IReadOnlyList<Row> Rows { get; set; } = [];
+}

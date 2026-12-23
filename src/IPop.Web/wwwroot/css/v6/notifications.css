@@ -383,6 +383,26 @@
 .nf-hist .tx { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .nf-hist em { font-style:normal; font-size:12px; font-weight:700; color:var(--nf-green); }
 .nf-hist time { margin-left:auto; flex:none; font-size:13px; font-weight:500; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+/* The preview's parts: heading, content, and the facts ("Ticket", "Details"), which stand to the right when there is room. */
+.notifs-v6 .notifs-dt-body > .nf-dt { max-width:none; }
+.nf-dt { display:flex; flex-direction:column; gap:18px; }
+.nf-dt-h { order:-2; display:flex; flex-direction:column; gap:14px; }
+.nf-dt-h .nf-dt-tags { margin-top:-4px; }
+.nf-dt-m { display:flex; flex-direction:column; gap:16px; min-width:0; max-width:720px; }
+/* A ticket's status is what you look for first. */
+.nf-dt.facts-first .nf-dt-s { order:-1; }
+.nf-dt-s { min-width:0; max-width:720px; }
+.nf-dt-s h3 { margin:0 0 8px; font-size:13px; font-weight:700; color:var(--ink-2); }
+.notifs-v6 .nf-dt-s .notifs-info > div { padding:10px 16px; font-size:14px; }
+.notifs-v6 .nf-dt-s dt { width:104px; }
+.notifs-v6 .nf-dt-s dd { min-width:0; overflow-wrap:anywhere; }
+@container (min-width:800px) {
+  .nf-dt.has-facts { display:grid; grid-template-columns:minmax(0,720px) minmax(230px,300px); gap:20px 32px; align-items:start; justify-content:space-between; }
+  .nf-dt.has-facts .nf-dt-h { grid-column:1 / -1; }
+  .nf-dt.has-facts .nf-dt-s { order:0; }
+  .notifs-v6 .nf-dt.has-facts .nf-dt-s .notifs-info > div { flex-direction:column; align-items:flex-start; gap:3px; }
+  .notifs-v6 .nf-dt.has-facts .nf-dt-s dt { width:auto; font-size:13px; }
+}
 .nf-mfoot { flex:none; display:flex; gap:10px; padding:10px 16px; border-top:1px solid var(--line-soft); background:var(--surface); }
 .nf-mfoot > * { flex:1; min-width:0; }
 @container (max-width:640px) {
