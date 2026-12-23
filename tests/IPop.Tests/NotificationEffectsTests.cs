@@ -103,6 +103,7 @@ public sealed class NotificationEffectsTests : IDisposable
             Assert.Equal((priority, sound, flag), (live.Sent[0].Priority, live.Sent[0].Sound, d.Request.Priority));
             Assert.False(push.Sent[0].Urgent);
             Assert.Equal(sound, push.Sent[0].Payload.Sound);
+            Assert.Equal(sound, NativePush.DataOf(push.Sent[0].Payload)["sound"]); // what the Android app reads
             var item = (await ListInboxCore(t.Verify(), me.Id, null, null, 1, 50, default)).Items.Single(i => i.Id == d.RequestId);
             Assert.Equal((priority, sound), (item.Priority, item.Sound));
         }
@@ -126,6 +127,7 @@ public sealed class NotificationEffectsTests : IDisposable
         PopsUp(d);
         Assert.Equal(("high", (string?)null, true), (live.Sent[0].Priority, live.Sent[0].Sound, push.Sent[0].Urgent));
         Assert.Null(push.Sent[0].Payload.Sound);
+        Assert.DoesNotContain("sound", NativePush.DataOf(push.Sent[0].Payload).Keys);
     }
 
     [Fact]

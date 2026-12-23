@@ -197,6 +197,20 @@ public class NativePushTests
     }
 
     [Fact]
+    public void Data_payload_carries_sound_none_and_is_otherwise_as_before()
+    {
+        var push = new PushPayload("notif", "KPI", "Report", "/mail?mailId=1", "notif:1", DeliveryId: "abc");
+        var usual = new Dictionary<string, string>
+        {
+            ["kind"] = "notif", ["title"] = "KPI", ["body"] = "Report", ["tag"] = "notif:1", ["channel"] = "mail",
+            ["url"] = "/mail?mailId=1", ["deliveryId"] = "abc",
+        };
+        Assert.Equal(usual, NativePush.DataOf(push));
+        usual["sound"] = "none";
+        Assert.Equal(usual, NativePush.DataOf(push with { Sound = "none" }));
+    }
+
+    [Fact]
     public void Service_account_jwt_is_rs256_signed_and_scoped_to_fcm()
     {
         using var rsa = RSA.Create(2048);
