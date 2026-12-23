@@ -13,12 +13,18 @@ public class NotificationDigestBannerTests
 {
     private static readonly NotificationDigest Morning = new(DateTime.UtcNow, 12, new Dictionary<string, int> { ["mail"] = 5, ["chat"] = 4, ["tickets"] = 3 });
 
+    private sealed class NoApi : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+    }
+
     private static (BunitContext Ctx, NotificationState Notifs) Start(bool pageShows)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
         ctx.JSInterop.Setup<bool>("ipopPush.pageShowsSummary").SetResult(pageShows);
-        var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(new NoApi()) { BaseAddress = new Uri("http://localhost/") };   // never the network
         var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
         var toasts = new ToastService();
         var notifs = new NotificationState(auth, http, toasts, ctx.JSInterop.JSRuntime);

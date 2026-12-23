@@ -115,9 +115,10 @@ public class PhoneNotificationsTests
     public void Prefs_are_one_grouped_list_with_instant_switches_and_no_save_button()
     {
         using var ctx = Ctx();
-        // "What interrupts you" reads and saves itself; signed out here, it asks for nothing.
+        // "What interrupts you" reads itself. The answer must come at once: a real request comes back on another thread, and
+        // a click made while the renderer is busy with it returns before its handler has run (deploy run 51432446302).
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var http = new HttpClient { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(new NoApi()) { BaseAddress = new Uri("http://localhost/") };
         var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
         var toasts = new ToastService();
         ctx.Services.AddSingleton(auth);
@@ -138,7 +139,13 @@ public class PhoneNotificationsTests
 
         sw[0].Click(); sw[2].Click();
         cut.Find(".m-nf-more").Click();
-        Assert.Equal((1, 1), (dnd, more));
-        Assert.Equal(["chat"], toggled);
+        cut.WaitForAssertion(() => Assert.Equal((1, 1), (dnd, more)));
+        cut.WaitForAssertion(() => Assert.Equal(["chat"], toggled));
+    }
+
+    private sealed class NoApi : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
     }
 }
