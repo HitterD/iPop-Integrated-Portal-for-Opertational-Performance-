@@ -12,7 +12,7 @@ resources:
 images:
   - name: ipop-api
     newName: ghcr.io/hitterd/ipop-api
-    newTag: "main-015643d148a9"
+    newTag: "main-b592969d5047"
   - name: ipop-web
     newName: ghcr.io/hitterd/ipop-web
-    newTag: "main-015643d148a9"
+    newTag: "main-b592969d5047"
