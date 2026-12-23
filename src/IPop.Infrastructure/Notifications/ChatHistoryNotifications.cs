@@ -2,6 +2,7 @@ using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notifications;
 
@@ -22,7 +23,8 @@ public static class ChatHistoryNotifications
     /// Writes/refreshes the rows for the people who should get this message in their history. Returns the users whose
     /// row changed. People who already read the room (count of unread from others = 0) are skipped.
     public static async Task<List<Guid>> UpsertAsync(IPopDbContext db, Guid roomId, Guid senderId, string name, string preview,
-        IReadOnlyCollection<Guid> recipients, DateTime at, CancellationToken ct)
+        IReadOnlyCollection<Guid> recipients, DateTime at, CancellationToken ct,
+        IReadOnlyDictionary<Guid, string>? quiet = null, ILogger? log = null)
     {
         var changed = new List<Guid>();
         if (recipients.Count == 0) return changed;
@@ -89,8 +91,9 @@ public static class ChatHistoryNotifications
                         d.TargetKey ??= NotificationTargetKey.Of(url);   // a row from before grouping
                         d.UpdatedAt = now;
                     }
+                    d.QuietReason = quiet?.GetValueOrDefault(uid);   // of the newest message
                     await db.SaveChangesAsync(ct);
-                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, null, ct);   // its mentions, when all was Done
+                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, log, ct);   // its mentions, when all was Done
                     changed.Add(uid);
                     break;
                 }

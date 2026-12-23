@@ -18,7 +18,8 @@ public sealed class NotificationGateway(
     ILogger<NotificationGateway> logger,
     IPopDbContext db,
     INotificationRealtimeBroadcaster broadcaster,
-    IPop.Infrastructure.Notifications.Push.PushQueue? push = null) : INotificationGateway
+    IPop.Infrastructure.Notifications.Push.PushQueue? push = null,
+    NotificationOptions? options = null) : INotificationGateway
 {
     private const string ChatClientId = "chat"; // well-known internal client for chat-originated notifications
 
@@ -125,6 +126,7 @@ public sealed class NotificationGateway(
                 request.Priority,
                 targetUrl,
                 senderId).WithFocus(delivery, request);
+            if ((await NotificationQuiet.HidesContentAsync(db, [recipientId], isChat: false, options ?? NotificationOptions.Default, ct)).Count > 0) state = state with { HideContent = true };
 
             await broadcaster.BroadcastAsync(new[] { state }, ct);
         }

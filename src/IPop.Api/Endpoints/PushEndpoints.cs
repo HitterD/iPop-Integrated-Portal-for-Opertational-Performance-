@@ -218,6 +218,7 @@ public static class PushEndpoints
                 db.NotificationPreferences.Add(p);
             }
             p.PushShowPreview = req.ShowPreview;
+            if (p.HideContent is not null) p.HideContent = !req.ShowPreview;   // the newer setting says the same for every module
             p.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             return Results.Ok(new PushPreferencesDto(p.PushShowPreview));

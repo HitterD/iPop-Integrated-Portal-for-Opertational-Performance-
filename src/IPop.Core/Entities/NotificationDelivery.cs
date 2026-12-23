@@ -40,7 +40,7 @@ public class NotificationDelivery
     public DateTime? NeedsResolvedAt { get; set; }
     /// Put away with Done. Status and ReadAt stay as they were, so Undo only clears this.
     public DateTime? DoneAt { get; set; }
-    /// Why there was no pop-up: "info" | "important_only" | "quiet_hours" | "busy" | "muted" | null.
+    /// Why there was no pop-up: "info" | "important_only" | "quiet_hours" | "busy" | "muted" | "silent" | null.
     public string? QuietReason { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

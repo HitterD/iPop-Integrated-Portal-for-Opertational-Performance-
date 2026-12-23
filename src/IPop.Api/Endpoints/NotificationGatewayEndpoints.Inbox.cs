@@ -180,7 +180,7 @@ public static partial class NotificationGatewayEndpoints
                 r.Source,
                 atUtc,
                 r.Status == NotificationStatus.Read || r.Status == NotificationStatus.Acknowledged,
-                r.Priority,
+                NotificationEffects.PriorityOf(r.Priority, r.TagMask, r.Level),
                 r.TargetUrl,
                 r.SnoozedUntil,
                 r.ActorUserId,
@@ -188,7 +188,7 @@ public static partial class NotificationGatewayEndpoints
                 r.EventType,
                 NotificationCategory.Of(r.EventType, r.TargetUrl),
                 NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
-                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), QuietReason: r.QuietReason);
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason);
         }).ToList();
     }
 

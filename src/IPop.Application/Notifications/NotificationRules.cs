@@ -24,7 +24,7 @@ public static class NotificationRules
         "ticket.resolved" when targetUrl?.StartsWith("/tickets/", StringComparison.OrdinalIgnoreCase) == true => (NotificationNeed.Reply, null),
         "meeting.invited" => (NotificationNeed.Rsvp, null),
         "memo.mandatory" or "memo.reminder" => (NotificationNeed.Ack, null),
-        "project.task_due_reminder" or "project.task_due_tomorrow" => (NotificationNeed.Task, null),
+        "project.task_due_reminder" or "project.task_due_tomorrow" or "project.task_due_today" => (NotificationNeed.Task, null),
         "call.missed" => (NotificationNeed.Call, now + MissedCallFor),
         _ => (null, null),
     };
