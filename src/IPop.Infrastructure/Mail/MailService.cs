@@ -27,12 +27,19 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Compose & delivery
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+    public Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+        => SendCoreAsync(senderId, req, isForward: false, ct);
+
+    private async Task<SendMailResult> SendCoreAsync(Guid senderId, ComposeMailRequest req, bool isForward, CancellationToken ct)
     {
         req = Normalize(req);
         var validation = Validate(req);
         if (validation is not null) return validation;
-
+        // Here as well as in the composer: quick replies, the Notifier popup and older clients build "Re: [URGENT] …" themselves.
+        // Only after Validate: it re-reads the subject per tag, so it must never see one over the length limit.
+        if (isForward || req.InReplyToId is not null) req = req with { Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject.Trim()) };
+        var (officialTags, badTag) = await CheckOfficialTagsAsync(req.OfficialTagIds, req.Subject, ct);
+        if (badTag is not null) return badTag;
         req = await AuthorizeThreadAsync(senderId, req, ct);
         var x = await ExpandAsync(senderId, req, ct);
         if (x.Invalid.Count > 0)
@@ -84,6 +91,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             SkippedJson = x.Skipped.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(x.Skipped, Json) : null,
         };
         db.Mails.Add(mail);
+        AddOfficialTags(mail.Id, officialTags);
 
         // Sender's own row lives in Scheduled or Sent.
         db.MailRecipients.Add(MakeRecipient(mail.Id, senderId, "from", isScheduled ? "scheduled" : "sent", now));
@@ -250,6 +258,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         mail.HasAttachment = await LinkAttachmentsAsync(mail.Id, userId, req.AttachmentIds, ct);
         await Inline.LinkAsync(mail.Id, userId, inline.Ids, replace: false, ct);
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, now, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mail.Id, null);
@@ -288,6 +297,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         db.MailLabelAssignments.RemoveRange(await db.MailLabelAssignments
             .Where(a => a.MailId == mailId && a.Label.UserId == userId).ToListAsync(ct));
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, mail.UpdatedAt.Value, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -317,7 +327,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         // Forward is a NEW thread — the frontend has already prefixed the subject.
         var forwarded = req with { ThreadRootId = null, InReplyToId = null };
-        var result = await SendAsync(senderId, forwarded, ct);
+        var result = await SendCoreAsync(senderId, forwarded, isForward: true, ct);
         if (!result.Success) return result;
 
         var newMail = await db.Mails.FindAsync([result.MailId!.Value], ct);
@@ -639,6 +649,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 .Where(a => a.MailId == mailId && a.Label.UserId == userId)
                 .Select(a => a.LabelId)
                 .ToListAsync(ct),
+            OfficialTagIds = (await MailTagCatalog.OfficialOnMailAsync(db, mailId, ct)).Select(t => t.Id).ToList(),
             DraftExtra = draftState?.Extra,
             RecipientTotal = recipientTotal,
             RecipientGroups = groups,
@@ -1683,7 +1694,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 {
                     Id = Guid.NewGuid(),
                     SenderId = s.UserId,
-                    Subject = "Re: " + original.Subject,
+                    Subject = MailSubjectTags.WithoutInheritedUrgent("Re: " + original.Subject),
                     // Stored as HTML (encoded text, line breaks kept): the message is user input, and
                     // a plain-text body was rendered as markup by the reading pane (stored XSS).
                     Body = PlainToHtml(s.Message ?? "I'm currently out of the office."),

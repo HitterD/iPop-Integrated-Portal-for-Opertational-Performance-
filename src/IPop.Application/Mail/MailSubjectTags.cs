@@ -63,34 +63,89 @@ public static class MailSubjectTags
         return map;
     }
 
+    /// Every tag in front of the subject, also past a reply prefix that follows a tag: a reply to "[KPI] Q4" that got its own
+    /// tag is "[SIGN] Re: [KPI] Q4" and carries both.
     public static TaggedSubject Parse(string? subject, IReadOnlyDictionary<string, MailTagDto>? known)
     {
         var s = subject ?? "";
         if (known is null || known.Count == 0 || s.IndexOf('[') < 0) return new TaggedSubject([], s);
 
-        var i = SkipSpaces(s, 0);
-        var prefixEnd = SkipReplyPrefixes(s, i);          // "Re: ", "Fwd: " stay in the text
         var tags = new List<MailTagDto>();
-        var pos = prefixEnd;
-        var end = prefixEnd;
+        var prefixes = new List<string>();
+        var end = 0;
         while (tags.Count < MaxChips)
         {
-            var p = SkipSpaces(s, pos);
-            if (p >= s.Length || s[p] != '[') break;
-            var close = s.IndexOf(']', p + 1);
-            if (close < 0 || close - p - 1 > MaxNameLength) break;
-            if (!TryCleanName(s.AsSpan(p + 1, close - p - 1).ToString(), out var name)
-                || !known.TryGetValue(Normalize(name), out var tag)) break;
-            if (!tags.Any(t => t.Id == tag.Id)) tags.Add(tag);
-            pos = close + 1;
-            end = pos;
+            var start = SkipSpaces(s, end);
+            var prefixEnd = SkipReplyPrefixes(s, start);          // "Re: ", "Fwd: " stay in the text
+            var runEnd = ReadTags(s, prefixEnd, known, tags, null);
+            if (runEnd == prefixEnd) break;
+            if (prefixEnd > start) prefixes.Add(s[start..prefixEnd].Trim());
+            end = runEnd;
         }
         if (tags.Count == 0) return new TaggedSubject([], s);
 
         var rest = s[end..].TrimStart();
-        var prefix = s[i..prefixEnd].Trim();
-        var text = prefix.Length == 0 ? rest : rest.Length == 0 ? prefix : $"{prefix} {rest}";
-        return new TaggedSubject(tags, text);
+        if (rest.Length > 0) prefixes.Add(rest);
+        return new TaggedSubject(tags, string.Join(' ', prefixes));
+    }
+
+    /// The composer's view of a stored subject: only tags at the very start that <paramref name="accept"/> lets through become
+    /// chips; the first one it refuses (and everything after it) stays text, so typed text is never turned into a picked tag.
+    public static TaggedSubject SplitLeading(string? subject, IReadOnlyDictionary<string, MailTagDto> known, Func<MailTagDto, bool> accept)
+    {
+        var s = subject ?? "";
+        var tags = new List<MailTagDto>();
+        var end = ReadTags(s, 0, known, tags, accept);
+        return tags.Count == 0 ? new TaggedSubject([], s) : new TaggedSubject(tags, s[end..].TrimStart());
+    }
+
+    /// Reads "[A][B] " from <paramref name="pos"/> into <paramref name="tags"/> (a repeated tag is swallowed) and returns where the run ends.
+    private static int ReadTags(string s, int pos, IReadOnlyDictionary<string, MailTagDto> known, List<MailTagDto> tags, Func<MailTagDto, bool>? accept)
+    {
+        while (tags.Count < MaxChips && ReadBracket(s, pos, out var name) is var close && close > 0
+               && known.TryGetValue(Normalize(name), out var tag) && accept?.Invoke(tag) != false)
+        {
+            if (!tags.Any(t => t.Id == tag.Id)) tags.Add(tag);
+            pos = close;
+        }
+        return pos;
+    }
+
+    /// The position after a "[Name]" that starts at <paramref name="pos"/> (spaces before it allowed), or -1.
+    private static int ReadBracket(string s, int pos, out string name)
+    {
+        name = "";
+        var p = SkipSpaces(s, pos);
+        if (p >= s.Length || s[p] != '[') return -1;
+        var close = s.IndexOf(']', p + 1);
+        if (close < 0 || close - p - 1 > MaxNameLength) return -1;
+        return TryCleanName(s.AsSpan(p + 1, close - p - 1).ToString(), out name) ? close + 1 : -1;
+    }
+
+    /// A reply or forward never inherits URGENT: takes "[URGENT]" out of the tags behind a "Re:"/"Fwd:" ("Re: [KPI][URGENT] x" →
+    /// "Re: [KPI] x"). A tag in front of the prefix belongs to the new mail and stays.
+    public static string WithoutInheritedUrgent(string subject)
+    {
+        var s = subject;
+        var pos = 0;
+        var inherited = false;
+        while (true)
+        {
+            var start = SkipSpaces(s, pos);
+            var prefixEnd = SkipReplyPrefixes(s, start);
+            inherited |= prefixEnd > start;
+            var close = ReadBracket(s, prefixEnd, out var name);
+            if (close < 0) return s;
+            if (inherited && Normalize(name) == MailOfficialTags.UrgentName)
+            {
+                // "Re: [URGENT] x" → "Re: x"; "Re: [KPI][URGENT] x" → "Re: [KPI] x": one space stays between what is left.
+                var rest = s[close..].TrimStart();
+                var head = s[..prefixEnd].TrimEnd();
+                s = rest.Length == 0 ? head : head.EndsWith(']') && rest.StartsWith('[') ? head + rest : $"{head} {rest}";
+                pos = Math.Min(head.Length, s.Length);
+            }
+            else pos = close;
+        }
     }
 
     /// True when the subject carries this tag in its leading run (parsed against every known tag, so the

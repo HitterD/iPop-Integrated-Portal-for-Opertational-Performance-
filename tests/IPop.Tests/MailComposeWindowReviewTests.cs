@@ -83,30 +83,34 @@ public sealed class MailComposeWindowReviewTests
 
     private static readonly MailTagDto Kpi = new(Guid.NewGuid(), "KPI", "#3a86c8", null, true, 10);
     private static readonly MailTagDto Sign = new(Guid.NewGuid(), "SIGN", "#2e9e5b", null, true, 20);
-    private static Func<string?, TaggedSubject> Parser() => s => MailSubjectTags.Parse(s, MailSubjectTags.Index([Kpi, Sign], []));
+    private static readonly MailTagDto Team = new(Guid.NewGuid(), "Team", "#d19a2a", null, false, 100);
+    private static IReadOnlyDictionary<string, MailTagDto> Known => MailSubjectTags.Index([Kpi, Sign], [Team]);
 
     [Fact]
     public void A_template_subject_with_a_tag_never_doubles_a_picked_chip()
     {
-        var (tags, text) = MailSubjectPrefix.FromTemplate([Kpi], "[KPI] Monthly report", Parser());
+        var (tags, text) = MailSubjectPrefix.FromTemplate([Kpi], "[KPI] Monthly report", Known);
         Assert.Equal(["KPI"], tags.Select(t => t.Name));
         Assert.Equal("Monthly report", text);
         Assert.Equal("[KPI] Monthly report", MailSubjectPrefix.Build(tags, text));
     }
 
     [Fact]
-    public void A_template_subject_tag_joins_the_chips_and_plain_text_is_untouched()
+    public void A_template_personal_tag_joins_the_chips_but_an_official_one_nobody_picked_stays_text()
     {
-        var (tags, text) = MailSubjectPrefix.FromTemplate([Kpi], "[SIGN] Please sign", Parser());
-        Assert.Equal(["KPI", "SIGN"], tags.Select(t => t.Name));
+        var (tags, text) = MailSubjectPrefix.FromTemplate([Kpi], "[Team] Please sign", Known);
+        Assert.Equal(["KPI", "Team"], tags.Select(t => t.Name));
         Assert.Equal("Please sign", text);
-        var (none, plain) = MailSubjectPrefix.FromTemplate([], "Weekly update", Parser());
+        var (picked, typed) = MailSubjectPrefix.FromTemplate([Kpi], "[SIGN] Please sign", Known);
+        Assert.Equal(["KPI"], picked.Select(t => t.Name));
+        Assert.Equal("[SIGN] Please sign", typed);
+        var (none, plain) = MailSubjectPrefix.FromTemplate([], "Weekly update", Known);
         Assert.Empty(none);
         Assert.Equal("Weekly update", plain);
         // An unknown bracket stays text; the chip limit is respected.
-        Assert.Equal("[External] hi", MailSubjectPrefix.FromTemplate([], "[External] hi", Parser()).Text);
+        Assert.Equal("[External] hi", MailSubjectPrefix.FromTemplate([], "[External] hi", Known).Text);
         var full = Enumerable.Range(0, MailSubjectTags.MaxChips).Select(i => new MailTagDto(Guid.NewGuid(), "T" + i, "#3a86c8", null, false, i)).ToList();
-        Assert.Equal(MailSubjectTags.MaxChips, MailSubjectPrefix.FromTemplate(full, "[KPI] x", Parser()).Tags.Count);
+        Assert.Equal(MailSubjectTags.MaxChips, MailSubjectPrefix.FromTemplate(full, "[Team] x", Known).Tags.Count);
     }
 
     // ── schedule presets are checked when picked ──

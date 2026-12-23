@@ -44,6 +44,8 @@ public record MailDetail(
     public IReadOnlyList<ProjectLink> LinkedProjects { get; init; } = [];
     /// The reader's own labels on this mail.
     public IReadOnlyList<Guid> LabelIds { get; init; } = [];
+    /// Official tags the sender picked from the Tag menu (still active ones, strongest first).
+    public IReadOnlyList<Guid> OfficialTagIds { get; init; } = [];
     /// Drafts only: the composer's own extras (meeting fields, forward source), stored verbatim.
     public string? DraftExtra { get; init; }
     /// People the reader may see (excluding the sender); Recipients holds at most 50 of them.
@@ -101,7 +103,9 @@ public record MailSendRequest(
     string? DraftExtra = null,
     IReadOnlyList<MailGroupRef>? Groups = null,
     bool HideRecipients = false,
-    int? ConfirmedRecipientCount = null);
+    int? ConfirmedRecipientCount = null,
+    /// Official tags picked from the Tag menu; typed text and personal tags are never in here.
+    IReadOnlyList<Guid>? OfficialTagIds = null);
 
 public record BatchIds(IReadOnlyList<Guid> MailIds);
 public record BatchMove(IReadOnlyList<Guid> MailIds, string Folder);

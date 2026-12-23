@@ -434,8 +434,7 @@
         threadRootId = null;
         forwardOfId = null;
         forwardAtts = [];
-        subject = "";
-        subjectTags = [];
+        SetSubject("");
         body = "";
         importance = "normal";
         toRows = [];
@@ -541,7 +540,7 @@
         editingDraftId = draft.Id;
         inReplyToId = draft.InReplyToId;
         threadRootId = draft.ThreadRootId;
-        SetSubject(draft.Subject);
+        SetSubject(draft.Subject, draft.OfficialTagIds);
         body = draft.Body ?? "";
         importance = draft.Importance ?? "normal";
         toRows = draft.Recipients.Where(r => r.RecipientType == "to").Select(DraftRow).ToList();
@@ -1102,7 +1101,8 @@
         ForwardAttachmentIds: IsForward ? forwardAtts.Select(a => a.Id).ToList() : null,
         DraftExtra: WriteExtras(),
         Groups: GroupCount > 0 ? GroupRefs() : null,
-        HideRecipients: hideRecipients);
+        HideRecipients: hideRecipients,
+        OfficialTagIds: OfficialTagIds);
 
     private async Task AutosaveDebouncedAsync(TimeSpan wait, CancellationToken ct)
     {

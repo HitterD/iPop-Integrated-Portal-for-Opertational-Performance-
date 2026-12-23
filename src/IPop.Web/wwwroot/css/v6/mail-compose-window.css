@@ -74,14 +74,27 @@
 .mc-tagbtn .mc-caret { width: 12px; height: 12px; opacity: .6; }
 .mc-sent { padding: 1px 0 6px 66px; font-size: 11.5px; color: var(--ink-3); border-bottom: .5px solid var(--mc-hair, rgba(60, 60, 67, .16)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mc-tagpop {
-  position: fixed; left: 0; top: 0; z-index: 140; width: 340px; max-width: calc(100vw - 16px); max-height: min(420px, 60vh); overflow-y: auto; padding-top: 2px;
+  position: fixed; left: 0; top: 0; z-index: 140; width: 372px; max-width: calc(100vw - 16px); max-height: min(470px, 70vh); overflow-y: auto; padding-top: 2px;
   background: var(--surface); border-radius: 14px; box-shadow: 0 24px 60px -18px rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .08); font-size: 13px;
 }
 .mc-tagpop-h { display: flex; align-items: center; gap: 6px; padding: 10px 14px 6px; font-size: 11px; font-weight: 650; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-3); }
 .mc-tagpop-h .lucide, .mc-tagpop-h svg { width: 12px; height: 12px; }
-.mc-tagpop-it { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 14px; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
+.mc-tagpop-note { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--ink-2); }
+.mc-tagpop-it { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px 14px; border: 0; background: none; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
 .mc-tagpop-it:hover, .mc-tagpop-it:focus-visible { background: var(--mc-fill, rgba(118, 118, 128, .07)); outline: none; }
-.mc-tagpop-it small { flex: 1; min-width: 0; font-size: 12px; color: var(--ink-3); }
+.mc-tagpop-it .mtag { min-width: 66px; justify-content: center; margin-top: 1px; }
+.mc-tagpop-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--ink); }
+.mc-tagpop-tx em { display: flex; align-items: center; gap: 5px; font-style: normal; font-size: 12px; color: var(--ink-2); }
+.mc-tagpop-tx em .lucide, .mc-tagpop-tx em svg { width: 13px; height: 13px; flex: none; }
+.mc-tagpop-tx em.hot, .mc-eff.hot { color: #b3261e; font-weight: 600; }
+[data-theme="dark"] :is(.mc-tagpop-tx em.hot, .mc-eff.hot) { color: #ff8a80; }
+/* Small coloured text on a tinted chip: enough of --ink mixed in to stay readable (4.5:1) in light and dark. */
+:is(.mc-tagpop, .mc-subj, .mc-tagq) .mtag:not(.on) { color: color-mix(in srgb, var(--c) 42%, var(--ink)); }
+/* What the strongest official tag does, under the subject. */
+.mc-eff { display: flex; align-items: center; gap: 6px; padding: 6px 0 7px 66px; font-size: 12.5px; color: var(--ink-2); animation: mc-eff-in .18s ease-out; }
+.mc-eff .lucide, .mc-eff svg { width: 14px; height: 14px; flex: none; }
+@keyframes mc-eff-in { from { opacity: 0; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .mc-eff { animation: none; } }
 .mc-tagpop-it .mc-check { margin-left: auto; width: 15px; height: 15px; color: var(--accent, #2e9e5b); flex: none; }
 .mc-tagpop-empty { padding: 4px 14px 8px; font-size: 12px; color: var(--ink-3); }
 .mc-tagpop-ft { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; padding: 8px 14px; border: 0; border-top: 1px solid var(--line-soft, rgba(60, 60, 67, .12)); background: var(--mc-fill, rgba(118, 118, 128, .06)); font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: pointer; text-align: left; }
@@ -130,6 +143,7 @@
   .mc-tagq > span { font-size: 12px; color: var(--ink-3); margin-right: 2px; white-space: nowrap; }
   .mc-tagq .mtag { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 8px; cursor: pointer; }
   .mc-subj-in .mtag { height: 22px; }
+  .mc-eff { padding: 8px 14px; border-bottom: 1px solid var(--sep, rgba(60, 60, 67, .14)); }
   .mc-attw { max-height: none; padding: 0 12px 6px; }
   .mc-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 6px 0 4px; }
   .mc-tiles button {

@@ -1,3 +1,5 @@
+using IPop.Application.Mail;
+
 namespace IPop.Web.Services;
 
 /// Who a reply goes to, and the header's To / Cc names. One place for the rules so the thread's
@@ -38,7 +40,10 @@ public static class MailAddressing
         => string.Join(", ", d.Recipients.Where(r => r.RecipientType == "cc").Select(r => r.Name));
 
     public static string ReplySubject(string subject)
-        => subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) ? subject : $"Re: {subject}";
+        => MailSubjectTags.WithoutInheritedUrgent(subject.StartsWith("Re:", StringComparison.OrdinalIgnoreCase) ? subject : $"Re: {subject}");
+
+    public static string ForwardSubject(string subject)
+        => MailSubjectTags.WithoutInheritedUrgent(subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? subject : $"Fwd: {subject}");
 
     /// Like Outlook: replying to a mail I sent answers the people I sent it to, never myself.
     /// A sender without an active account (left, EPop archive) can't receive mail: To stays empty
@@ -119,7 +124,7 @@ public static class MailAddressing
     {
         var typed = string.IsNullOrWhiteSpace(text) ? "" : TypedHtml(text);
         return new MailSendRequest(
-            Subject: d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}",
+            Subject: ForwardSubject(d.Subject),
             Body: typed + MailForward.Body(d, myId),
             To: to.Select(r => r.Key).ToList(), Cc: cc.Select(r => r.Key).ToList(), Bcc: bcc.Select(r => r.Key).ToList(),
             AttachmentIds: attachmentIds is { Count: > 0 } ? attachmentIds : null,

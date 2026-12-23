@@ -72,7 +72,7 @@ public partial class Mail
         var typed = string.IsNullOrWhiteSpace(r.Text) ? "<p><br/></p>" : MailAddressing.TypedHtml(r.Text);
         if (r.Mode == MailReplyMode.Forward)
         {
-            var subj = r.Target.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? r.Target.Subject : $"Fwd: {r.Target.Subject}";
+            var subj = MailAddressing.ForwardSubject(r.Target.Subject);
             return WithComposer(c =>
             {
                 c.OpenForward(r.Target, subj, typed + MailForward.Body(r.Target, Auth.Me?.UserId));

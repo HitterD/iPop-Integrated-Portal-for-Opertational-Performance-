@@ -2,7 +2,7 @@
 @using IPop.Web.Services
 @*
     Subject row of the New Message window: picked tag chips + the plain subject + the Tag picker, then the "Sent as" line
-    that shows exactly what readers will get. The subject text stays plain; MailComposer writes the [TAG] prefix.
+    that shows exactly what readers will get and one line on what the strongest official tag does for them. The subject text stays plain; MailComposer writes the [TAG] prefix.
 *@
 <div class="recipient-row subject-row mc-subj">
     <span class="recipient-label">Subject:</span>
@@ -21,6 +21,10 @@
 @if (Tags.Count > 0)
 {
     <div class="mc-sent" aria-live="polite">Sent as: “@MailSubjectPrefix.Build(Tags, Subject)”</div>
+}
+@if (MailTagEffect.Strongest(Tags) is { } effect)
+{
+    <div class="mc-eff @(effect.Hot ? "hot" : "")" aria-live="polite" @key="effect.Icon"><i data-lucide="@effect.Icon"></i><span>@effect.Text</span></div>
 }
 <MailTagRow Official="Official" Mine="Mine" Selected="Tags" OnToggle="OnToggleTag" />
 
