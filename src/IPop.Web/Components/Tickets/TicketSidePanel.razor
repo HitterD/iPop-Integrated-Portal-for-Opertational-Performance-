@@ -1,0 +1,44 @@
+@using IPop.Application.Tickets
+
+@* Right column of the ticket: details, dates and activity. A row without data is not shown. *@
+<aside class="tk2-side" aria-label="Ticket details">
+    <h3>Details</h3>
+    <dl>
+        <div class="tk2-r"><dt>Status</dt><dd><StatusPill Status="@Ticket.Status" Pop="@Pop" /></dd></div>
+        @if (Ticket.Assignee is { } a && !string.IsNullOrWhiteSpace(a.Name))
+        {
+            <div class="tk2-r"><dt>Assigned to</dt><dd class="tk2-p"><span class="av" style="background:@AvatarPalette.For(a.Name)">@TicketUi.Initials(a.Name)</span>@a.Name</dd></div>
+        }
+        <div class="tk2-r"><dt>Priority</dt><dd><i class="pd" style="background:@TicketUi.PriorityColor(Ticket.Priority)"></i>@TicketUi.PriorityLabel(Ticket.Priority)</dd></div>
+        @Row("Why critical", Ticket.CriticalReason)
+        @Row("Category", TicketUi.CategoryLabel(Ticket.Category))
+        @Row("Queue", Ticket.ModuleName)
+        @Row("Installation", Ticket.HardwareType)
+        @Row("Device", Ticket.Device)
+        @Row("Software", Ticket.Software)
+        @Row("Filed in", Ticket.Origin == "IDESK" ? "iDesk" : null)
+        @if (TicketUi.IsPending(Ticket.Status)) { @Row("Reference", Ticket.ExternalRef) }
+    </dl>
+    <h3>Dates</h3>
+    <dl>
+        @if (!TicketUi.IsPending(Ticket.Status) && Ticket.SlaTarget is { } due && TicketUi.Sla(Ticket) is { } sla)
+        {
+            <div class="tk2-r"><dt>Target</dt><dd><span class="sla-@sla.Css">@sla.Label</span><small>Due @TicketUi.Due(due)</small></dd></div>
+        }
+        @Row("Requested time", TicketUi.RequestedTime(Ticket))
+        @Row("Created", TicketUi.Stamp(Ticket.CreatedAt))
+        @if (!TicketUi.IsPending(Ticket.Status)) { @Row("Last update", TicketUi.Stamp(Ticket.UpdatedAt)) }
+    </dl>
+    <h3>Activity</h3>
+    <TicketActivity Ticket="Ticket" Fresh="Fresh" />
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public TicketDetailDto Ticket { get; set; } = default!;
+    [Parameter] public IReadOnlySet<string> Fresh { get; set; } = new HashSet<string>();
+    /// Plays the status pill animation after a live change.
+    [Parameter] public bool Pop { get; set; }
+
+    private RenderFragment? Row(string label, string? value) => string.IsNullOrWhiteSpace(value)
+        ? null : @<div class="tk2-r"><dt>@label</dt><dd>@value</dd></div>;
+}

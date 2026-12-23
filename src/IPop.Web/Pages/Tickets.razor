@@ -108,7 +108,7 @@ else
     </section>
 
     @* ── Detail ───────────────────────────────────────────────────────── *@
-    <section class="tk-det" aria-label="Ticket detail" id="tk-det">
+    <section class="tk-det @(Id is not null && detail?.Id == Id ? "tk2" : "")" aria-label="Ticket detail" id="tk-det">
         @DetailContent
     </section>
 </div>
@@ -119,25 +119,7 @@ else
     private RenderFragment DetailContent => @<text>
         @if (Id is null || (detailMissing && detail is null))
         {
-            <div class="tk-empty">
-                @if (list is not null && list.Tickets.Count(t => TicketStatus.IsOpen(t.Status)) == 0 && Id is null)
-                {
-                    <div>
-                        <div class="big mi-pop"><i data-lucide="life-buoy"></i></div>
-                        <h3>No open tickets</h3>
-                        <p>When something on your PC, network or apps isn't working, ICT can help.</p>
-                        <a class="tk-btn pri" href="/tickets/new"><i data-lucide="plus"></i>New ticket</a>
-                    </div>
-                }
-                else if (detailMissing)
-                {
-                    <div><div class="big"><i data-lucide="search-x"></i></div><h3>This ticket isn't here anymore</h3><p>It may have been removed in iDesk.</p></div>
-                }
-                else
-                {
-                    <div><div class="big"><i data-lucide="mouse-pointer-click"></i></div><h3>Select a ticket</h3></div>
-                }
-            </div>
+            @EmptyDetail
         }
         else if (Phone.IsPhone && phoneDetailError is not null)
         {
@@ -147,207 +129,267 @@ else
         {
             <div class="tk-det-b"><div class="skel" style="height:14px;width:200px;border-radius:6px"></div><div class="skel" style="height:28px;width:70%;margin:12px 0 20px;border-radius:8px"></div><div class="skel" style="height:160px;border-radius:14px"></div></div>
         }
+        else if (Phone.IsPhone)
+        {
+            @PhoneDetail(detail)
+        }
         else
         {
-            var t = detail;
-            var pending = TicketUi.IsPending(t.Status);
-            var cur = TicketUi.CurrentStep(t.Status);
-            <div class="tk-det-h">
-                <button type="button" class="tk-btn ghost sm tk-back" @onclick="BackToList"><i data-lucide="chevron-left"></i>Tickets</button>
-                <StatusPill Status="@t.Status" Long="true" Pop="@changedPills.Contains(t.Id)" />
-                <span class="sp"></span>
-                <a class="tk-btn ghost sm" title="Put a follow-up for this ticket on your calendar"
-                   href="@CalLinks.NewMeeting($"Follow up: {t.Title}", start: DateTime.Today.AddDays(1).AddHours(9), minutes: 30,
-                       notes: (t.TicketNumber is null ? "" : $"Ticket {t.TicketNumber}" + Environment.NewLine) + Nav.ToAbsoluteUri($"/tickets/{t.Id}"),
-                       from: $"From ticket “{t.Title}”")"><i data-lucide="calendar-plus"></i><span>Schedule follow-up</span></a>
-                @if (!string.IsNullOrEmpty(t.TicketNumber))
+            @WideDetail(detail)
+        }
+    </text>;
+
+    private RenderFragment EmptyDetail => __builder =>
+    {
+        var all = list?.Tickets ?? [];
+        var open = all.Count(t => TicketStatus.IsOpen(t.Status));
+        var toConfirm = all.Where(t => t.Status == TicketStatus.Resolved).ToList();
+        <div class="tk-empty tk2-empty">
+            <div>
+                @if (detailMissing)
                 {
-                    <button type="button" class="tk-btn ghost sm" aria-label="Copy number" @onclick="CopyNumber"><i data-lucide="copy"></i><span>@(copied ? "Copied" : "Copy number")</span></button>
+                    <div class="big"><i data-lucide="search-x"></i></div><h3>This ticket isn't here anymore</h3><p>It may have been removed in iDesk.</p>
                 }
-                @if (pending || string.IsNullOrEmpty(t.Url))
+                else if (list is not null && open == 0)
                 {
-                    <button type="button" class="tk-btn sm" disabled><i data-lucide="external-link"></i>Open in iDesk</button>
+                    <div class="big mi-pop"><i data-lucide="life-buoy"></i></div>
+                    <h3>No open tickets</h3>
+                    <p>When something on your PC, network or apps isn't working, ICT can help.</p>
+                    <div class="acts">
+                        <a class="tk-btn pri" href="/tickets/new"><i data-lucide="plus"></i>New ticket</a>
+                        @if (all.Count > 0 && !showAll)
+                        {
+                            <button type="button" class="tk-btn" @onclick="() => SetFilter(true)"><i data-lucide="history"></i>Show closed tickets</button>
+                        }
+                    </div>
                 }
                 else
                 {
-                    <a class="tk-btn sm" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Open in iDesk</a>
+                    <div class="big"><i data-lucide="life-buoy"></i></div>
+                    <h3>No ticket selected</h3>
+                    <p>
+                        @if (toConfirm.Count > 0) { <b>@toConfirm.Count @(toConfirm.Count == 1 ? "ticket is" : "tickets are")</b> <text> waiting for you to confirm.</text> }
+                        else { <text>Pick a ticket from the list to read and reply.</text> }
+                    </p>
+                    <div class="acts">
+                        @if (toConfirm.Count > 0)
+                        {
+                            <button type="button" class="tk-btn pri" @onclick="() => Select(toConfirm[0].Id)"><i data-lucide="hand"></i>Review it</button>
+                        }
+                        <a class="tk-btn @(toConfirm.Count > 0 ? "" : "pri")" href="/tickets/new"><i data-lucide="plus"></i>New ticket</a>
+                    </div>
                 }
             </div>
-            <div class="tk-det-b mi-rise" @key="t.Id">
-                <div class="crumb">@TicketUi.Number(t) · @t.ModuleName · @TicketUi.CategoryLabel(t.Category)@(t.Origin == "IDESK" ? " · filed in iDesk" : "")</div>
-                <h2>@t.Title</h2>
+        </div>
+    };
 
-                @switch (t.Status)
-                {
-                    case TicketStatus.Resolved:
-                        <div class="tk-callout @(grownCallout == t.Id ? "grow" : "")" @key="@("res" + t.Id)">
-                            <i data-lucide="hand"></i>
-                            <div>
-                                <b>ICT marked this as resolved</b>
-                                <p>Check that it works, then confirm in iDesk to close the ticket — or reopen it there if it's still broken.</p>
-                                @if (!string.IsNullOrEmpty(t.Url))
-                                {
-                                    <a class="tk-btn pri sm" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Confirm in iDesk</a>
-                                }
-                            </div>
-                        </div>
-                        break;
-                    case TicketStatus.Failed:
-                        <div class="tk-callout err" id="tk-failed">
-                            <i data-lucide="alert-triangle"></i>
-                            <div>
-                                <b>iDesk didn't accept this ticket yet</b>
-                                <p>@(retryNote ?? "We kept trying for 24 hours while iDesk was unreachable. Nothing was lost — try again, or discard it.")</p>
-                                <div class="acts">
-                                    <button type="button" class="tk-btn pri sm" disabled="@retrying" @onclick="RetryAsync">
-                                        @if (retrying) { <span class="tk-spin"></span><span>Trying…</span> } else { <i data-lucide="rotate-cw"></i><span>Try again</span> }
-                                    </button>
-                                    <a class="tk-btn sm" href="@($"/tickets/new?from={t.Id}")">Edit</a>
-                                    <button type="button" class="tk-btn ghost sm" disabled="@retrying" @onclick="DiscardAsync">Discard</button>
-                                </div>
-                            </div>
-                        </div>
-                        break;
-                    case TicketStatus.Sending:
-                        <div class="tk-callout info">
-                            <span class="tk-spin"></span>
-                            <div>
-                                <b>Sending to iDesk…</b>
-                                <p style="margin:0">iDesk is slow to answer. iPop keeps trying with the same reference, so the ticket can never be filed twice.</p>
-                            </div>
-                        </div>
-                        break;
-                    case TicketStatus.Cancelled:
-                        <div class="tk-callout mute">
-                            <i data-lucide="circle-slash"></i>
-                            <div><b>Cancelled in iDesk</b><p style="margin:0">Nothing more will happen on this ticket.</p></div>
-                        </div>
-                        break;
-                }
-
-                @if (cur is { } c)
-                {
-                    var labels = TicketUi.StepLabels(t.Status);
-                    var stamps = TicketUi.StepStamps(t);
-                    <div class="tk-steps">
-                        <span class="track"><span class="fill" style="width:@TicketUi.FillWidth(c)"></span></span>
-                        @for (var i = 0; i < 4; i++)
-                        {
-                            var cls = i < c ? "done" : i == c ? "cur" : "";
-                            <div class="st @cls"><i></i>@labels[i]<small>@(string.IsNullOrEmpty(stamps[i]) ? " " : stamps[i])</small></div>
-                        }
-                    </div>
-                }
-
-                <div class="tk-grp">
-                    @if (pending)
-                    {
-                        <div class="r"><span>Reference</span><span class="v mono">@t.ExternalRef</span></div>
-                    }
-                    else
-                    {
-                        <div class="r"><span>Assigned to</span>
-                            @if (t.Assignee is { } a && !string.IsNullOrWhiteSpace(a.Name))
-                            {
-                                <span class="v"><span class="av" style="background:@AvatarPalette.For(a.Name)">@TicketUi.Initials(a.Name)</span>@a.Name</span>
-                            }
-                            else
-                            {
-                                <span class="v muted">Not assigned yet</span>
-                            }
-                        </div>
-                    }
-                    <div class="r"><span>Priority</span><span class="v"><i class="pd" style="background:@TicketUi.PriorityColor(t.Priority)"></i>@TicketUi.PriorityLabel(t.Priority)</span></div>
-                    @if (!string.IsNullOrEmpty(t.CriticalReason))
-                    {
-                        <div class="r"><span>Why critical</span><span class="v">@t.CriticalReason</span></div>
-                    }
-                    @if (!pending && t.SlaTarget is { } due && TicketUi.Sla(t) is { } sla)
-                    {
-                        <div class="r"><span>Target</span><span class="v"><span class="sla-@sla.Css">@sla.Label</span> · due @TicketUi.Due(due)</span></div>
-                    }
-                    @if (!string.IsNullOrEmpty(t.HardwareType))
-                    {
-                        <div class="r"><span>Installation</span><span class="v">@TicketUi.InstallLine(t.HardwareType, t.Visit, t.ScheduledDate, t.ScheduledTime)</span></div>
-                    }
-                    @if (!string.IsNullOrEmpty(t.Device)) { <div class="r"><span>Device</span><span class="v">@t.Device</span></div> }
-                    @if (!string.IsNullOrEmpty(t.Software)) { <div class="r"><span>Software</span><span class="v">@t.Software</span></div> }
+    // ── Desktop: chat on the left, details on the right ──
+    private RenderFragment WideDetail(TicketDetailDto t) => __builder =>
+    {
+        var pending = TicketUi.IsPending(t.Status);
+        <div class="tk-det-h">
+            <button type="button" class="tk-btn ghost sm tk-back" @onclick="BackToList"><i data-lucide="chevron-left"></i>Tickets</button>
+            <span class="crumb">@TicketUi.Number(t)</span>
+            <span class="sp"></span>
+            <a class="tk-btn ghost sm" title="Put a follow-up for this ticket on your calendar" href="@FollowUpUrl(t)"><i data-lucide="calendar-plus"></i><span>Schedule follow-up</span></a>
+            @if (!string.IsNullOrEmpty(t.TicketNumber))
+            {
+                <button type="button" class="tk-btn ghost sm" aria-label="Copy number" @onclick="CopyNumber"><i data-lucide="copy"></i><span>@(copied ? "Copied" : "Copy number")</span></button>
+            }
+            @if (pending || string.IsNullOrEmpty(t.Url))
+            {
+                <button type="button" class="tk-btn sm" disabled><i data-lucide="external-link"></i>Open in iDesk</button>
+            }
+            else
+            {
+                <a class="tk-btn sm" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Open in iDesk</a>
+            }
+        </div>
+        <div class="tk2-g" @key="t.Id">
+            <div class="tk2-main">
+                <div class="tk2-top">
+                    <h2>@t.Title</h2>
+                    @Steps(t)
                 </div>
-
-                @if (!string.IsNullOrWhiteSpace(t.Description))
-                {
-                    <h4 class="tk-h">Description</h4>
-                    <p class="tk-desc">@t.Description</p>
-                }
-                @if (t.Attachments.Count > 0)
-                {
-                    <div class="tk-files">
-                        @foreach (var f in t.Attachments)
-                        {
-                            <div class="fchip"><span class="ic"><i data-lucide="@TicketUi.FileIcon(f.FileName)"></i></span><div>@f.FileName<small>@TicketUi.FileSize(f.Size)</small></div></div>
-                        }
+                <div class="tk2-conv">
+                    <div class="tk2-scroll" id="tk2-scroll">
+                        <div class="tk2-col" id="messages">
+                            @Problem(t)
+                            @if (!string.IsNullOrWhiteSpace(t.Description) || t.Attachments.Count > 0)
+                            {
+                                <div class="tk2-req">
+                                    <b>Your request</b>
+                                    @if (!string.IsNullOrWhiteSpace(t.Description)) { <p>@t.Description</p> }
+                                    @Files(t)
+                                </div>
+                            }
+                            @if (!pending) { @Chat(t) }
+                        </div>
                     </div>
-                }
+                    @if (!pending)
+                    {
+                        <div class="tk2-foot">
+                            @if (t.Status == TicketStatus.Resolved) { @Confirmation(t) }
+                            @ReplyBox(t)
+                        </div>
+                    }
+                </div>
+            </div>
+            <TicketSidePanel Ticket="t" Fresh="freshEvents" Pop="@changedPills.Contains(t.Id)" />
+        </div>
+    };
 
-                @if (!pending)
+    // ── Phone: one column, the reply box stays at the bottom ──
+    private RenderFragment PhoneDetail(TicketDetailDto t) => __builder =>
+    {
+        var pending = TicketUi.IsPending(t.Status);
+        <div class="tk-det-b mi-rise" @key="t.Id">
+            <div class="crumb">@TicketUi.Number(t) · @t.ModuleName · @TicketUi.CategoryLabel(t.Category)@(t.Origin == "IDESK" ? " · filed in iDesk" : "")</div>
+            <h2>@t.Title</h2>
+            @if (t.Status == TicketStatus.Resolved) { @Confirmation(t) }
+            @Problem(t)
+            @Steps(t)
+
+            <div class="tk-grp">
+                <div class="r"><span>Status</span><span class="v"><StatusPill Status="@t.Status" Pop="@changedPills.Contains(t.Id)" /></span></div>
+                @if (pending)
                 {
-                    <h4 class="tk-h tk-msgs-h" id="messages"><i data-lucide="messages-square"></i>Messages
-                        @if (msgsUnread > 0) { <span class="tk-new">@msgsUnread new</span> }
-                        <span class="sp"></span><span class="ro">from iDesk · read-only</span></h4>
-                    <div class="tk-msgs">
-                        @if (Phone.IsPhone && phoneMessagesError is not null)
+                    <div class="r"><span>Reference</span><span class="v mono">@t.ExternalRef</span></div>
+                }
+                else
+                {
+                    <div class="r"><span>Assigned to</span>
+                        @if (t.Assignee is { } a && !string.IsNullOrWhiteSpace(a.Name))
                         {
-                            <div role="alert">@phoneMessagesError <button type="button" @onclick="() => LoadMessagesAsync(t.Id)">Retry</button></div>
-                        }
-                        else if (msgs is null)
-                        {
-                            <div class="skel l"></div><div class="skel r"></div>
+                            <span class="v"><span class="av" style="background:@AvatarPalette.For(a.Name)">@TicketUi.Initials(a.Name)</span>@a.Name</span>
                         }
                         else
                         {
-                            @if (msgs.Offline)
-                            {
-                                <div class="tk-msgs-off"><i data-lucide="wifi-off"></i><div><b>iDesk can't be reached right now.</b>
-                                    @if (msgs.Last is { } last) { <span> Latest reply — @(last.Sender ?? "ICT"): “@last.Content”</span> }
-                                    <button type="button" class="tk-btn ghost sm" @onclick="() => LoadMessagesAsync(t.Id)">Retry</button></div></div>
-                            }
-                            else if (msgs.Messages.Count == 0)
-                            {
-                                <div class="tk-msgs-empty">No messages yet. ICT's replies show up here.</div>
-                            }
-                            @for (var i = 0; i < msgs.Messages.Count; i++)
-                            {
-                                var m = msgs.Messages[i];
-                                var isNew = !m.Mine && i >= msgs.Messages.Count - msgsUnread;
-                                var who = m.Mine ? "You" : m.Sender ?? "ICT";
-                                <div class="tk-msg @(m.Mine ? "mine" : "") @(isNew ? "new" : "")" @key="m.Id">
-                                    <span class="av" style="background:@(m.Mine ? "var(--accent)" : AvatarPalette.For(who))">@TicketUi.Initials(m.Mine ? MyName : who)</span>
-                                    <div class="bub"><span class="who">@who</span>@m.Content<time>@TicketUi.Stamp(m.CreatedAt)</time>
-                                        @foreach (var f in m.Attachments)
-                                        {
-                                            <div class="file"><i data-lucide="@TicketUi.FileIcon(f)"></i>@f
-                                                @if (!string.IsNullOrEmpty(msgs.Url ?? t.Url)) { <a href="@(msgs.Url ?? t.Url)" target="_blank" rel="noopener noreferrer">Open in iDesk</a> }</div>
-                                        }
-                                    </div>
-                                </div>
-                            }
+                            <span class="v muted">Not assigned yet</span>
                         }
-                        <div class="tk-replybar"><i data-lucide="corner-down-left"></i>Replies and attachments are sent from iDesk.<span class="sp"></span>
-                            @if (!string.IsNullOrEmpty(t.Url)) { <a class="tk-btn pri sm" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Reply in iDesk</a> }
-                        </div>
                     </div>
                 }
+                <div class="r"><span>Priority</span><span class="v"><i class="pd" style="background:@TicketUi.PriorityColor(t.Priority)"></i>@TicketUi.PriorityLabel(t.Priority)</span></div>
+                @if (!string.IsNullOrEmpty(t.CriticalReason))
+                {
+                    <div class="r"><span>Why critical</span><span class="v">@t.CriticalReason</span></div>
+                }
+                @if (!pending && t.SlaTarget is { } due && TicketUi.Sla(t) is { } sla)
+                {
+                    <div class="r"><span>Target</span><span class="v"><span class="sla-@sla.Css">@sla.Label</span> · due @TicketUi.Due(due)</span></div>
+                }
+                @if (!string.IsNullOrEmpty(t.HardwareType)) { <div class="r"><span>Installation</span><span class="v">@t.HardwareType</span></div> }
+                @if (TicketUi.RequestedTime(t) is { } slot) { <div class="r"><span>Requested time</span><span class="v">@slot</span></div> }
+                @if (!string.IsNullOrEmpty(t.Device)) { <div class="r"><span>Device</span><span class="v">@t.Device</span></div> }
+                @if (!string.IsNullOrEmpty(t.Software)) { <div class="r"><span>Software</span><span class="v">@t.Software</span></div> }
+            </div>
 
-                <h4 class="tk-h">Activity</h4>
-                <div class="tk-tl">
-                    @foreach (var ev in TicketUi.Activity(t))
-                    {
-                        <div class="ev @ev.Css @(freshEvents.Contains(ev.Key) ? "fresh" : "")" @key="ev.Key">
-                            <span class="b"><i data-lucide="@ev.Icon"></i></span>@ev.Text<small>@ev.Sub</small>
-                        </div>
-                    }
+            @if (!string.IsNullOrWhiteSpace(t.Description))
+            {
+                <h4 class="tk-h">Description</h4>
+                <p class="tk-desc">@t.Description</p>
+            }
+            @Files(t)
+
+            @if (!pending)
+            {
+                <h4 class="tk-h tk-msgs-h" id="messages"><i data-lucide="messages-square"></i>Messages
+                    @if (msgsUnread > 0) { <span class="tk-new">@msgsUnread new</span> }</h4>
+                <div class="tk-msgs">@Chat(t)</div>
+            }
+
+            <h4 class="tk-h">Activity</h4>
+            <TicketActivity Ticket="t" Fresh="freshEvents" />
+        </div>
+        @if (!pending)
+        {
+            <div class="tk2-foot">@ReplyBox(t)</div>
+        }
+    };
+
+    // ── Shared pieces ──
+    private RenderFragment Chat(TicketDetailDto t) => __builder =>
+    {
+        <TicketConversation Chat="msgs" Pending="replies.Pending(t.Id)" NewCount="msgsUnread" MyName="@MyName" Url="@(msgs?.Url ?? t.Url)"
+                            Error="@messagesError" OnReload="() => LoadMessagesAsync(t.Id)" OnRetry="RetryReplyAsync" OnEdit="EditReplyAsync" />
+    };
+
+    private RenderFragment ReplyBox(TicketDetailDto t) => __builder =>
+    {
+        <TicketReplyBox Status="@t.Status" Draft="@replies.Draft(t.Id)" DraftChanged="SetDraft" OnSend="SendReplyAsync" Url="@t.Url" />
+    };
+
+    private RenderFragment Confirmation(TicketDetailDto t) => __builder =>
+    {
+        <div class="tk-callout tk2-confirm @(grownCallout == t.Id ? "grow" : "")" @key="@("res" + t.Id)">
+            <i data-lucide="hand"></i>
+            <div>
+                <b>ICT marked this as resolved</b>
+                <p>Check that it works, then confirm to close the ticket.
+                    @if (!string.IsNullOrEmpty(t.Url)) { <text>Still broken? </text> <a class="tk2-lk" href="@t.Url" target="_blank" rel="noopener noreferrer">Reopen it in iDesk</a> }</p>
+            </div>
+            @if (!string.IsNullOrEmpty(t.Url))
+            {
+                <a class="tk-btn pri tk2-conf" href="@t.Url" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Confirm in iDesk</a>
+            }
+        </div>
+    };
+
+    /// A ticket iDesk has not accepted yet.
+    private RenderFragment Problem(TicketDetailDto t) => __builder =>
+    {
+        if (t.Status == TicketStatus.Failed)
+        {
+            <div class="tk-callout err" id="tk-failed">
+                <i data-lucide="alert-triangle"></i>
+                <div>
+                    <b>iDesk didn't accept this ticket yet</b>
+                    <p>@(retryNote ?? "We kept trying for 24 hours while iDesk was unreachable. Nothing was lost — try again, or discard it.")</p>
+                    <div class="acts">
+                        <button type="button" class="tk-btn pri sm" disabled="@retrying" @onclick="RetryAsync">
+                            @if (retrying) { <span class="tk-spin"></span><span>Trying…</span> } else { <i data-lucide="rotate-cw"></i><span>Try again</span> }
+                        </button>
+                        <a class="tk-btn sm" href="@($"/tickets/new?from={t.Id}")">Edit</a>
+                        <button type="button" class="tk-btn ghost sm" disabled="@retrying" @onclick="DiscardAsync">Discard</button>
+                    </div>
                 </div>
             </div>
         }
-    </text>;
+        else if (t.Status == TicketStatus.Sending)
+        {
+            <div class="tk-callout info">
+                <span class="tk-spin"></span>
+                <div>
+                    <b>Sending to iDesk…</b>
+                    <p style="margin:0">iDesk is slow to answer. iPop keeps trying with the same reference, so the ticket can never be filed twice.</p>
+                </div>
+            </div>
+        }
+    };
+
+    private RenderFragment Steps(TicketDetailDto t) => __builder =>
+    {
+        if (TicketUi.CurrentStep(t.Status) is not { } c) return;
+        var labels = TicketUi.StepLabels(t.Status);
+        var stamps = TicketUi.StepStamps(t);
+        <div class="tk-steps">
+            <span class="track"><span class="fill" style="width:@TicketUi.FillWidth(c)"></span></span>
+            @for (var i = 0; i < 4; i++)
+            {
+                var cls = i < c ? "done" : i == c ? "cur" : "";
+                <div class="st @cls"><i></i>@labels[i]<small>@(string.IsNullOrEmpty(stamps[i]) ? " " : stamps[i])</small></div>
+            }
+        </div>
+    };
+
+    private RenderFragment Files(TicketDetailDto t) => __builder =>
+    {
+        if (t.Attachments.Count == 0) return;
+        <div class="tk-files">
+            @foreach (var f in t.Attachments)
+            {
+                <div class="fchip"><span class="ic"><i data-lucide="@TicketUi.FileIcon(f.FileName)"></i></span><div>@f.FileName<small>@TicketUi.FileSize(f.Size)</small></div></div>
+            }
+        </div>
+    };
 }

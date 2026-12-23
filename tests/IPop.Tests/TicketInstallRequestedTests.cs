@@ -42,9 +42,13 @@ public partial class TicketTests
         var visit = new TicketVisitDto(start, start.AddHours(1));
         var at = TicketUi.Local(start).ToString("ddd d MMM, HH:mm", System.Globalization.CultureInfo.GetCultureInfo("en-US"));
 
-        Assert.Equal($"PC · Requested time: {at}", TicketUi.InstallLine("PC", visit, "2026-10-13", "09:00"));
-        Assert.Equal("PC · Requested time: Tue 13 Oct, 09:00", TicketUi.InstallLine("PC", null, "2026-10-13", "09:00"));
-        Assert.Equal("PC", TicketUi.InstallLine("PC", null, null, null));
+        TicketDetailDto Page(TicketVisitDto? seen, string? date, string? time) => new(Guid.NewGuid(), "N1", null, "IPOP",
+            TicketStatus.Todo, "MEDIUM", "it-support", "IT", "HARDWARE_INSTALLATION", "x", null, null, null, null, "PC", date, time,
+            null, null, start, start, null, null, null, null, [], [], seen);
+
+        Assert.Equal(at, TicketUi.RequestedTime(Page(visit, "2026-10-13", "09:00")));
+        Assert.Equal("Tue 13 Oct, 09:00", TicketUi.RequestedTime(Page(null, "2026-10-13", "09:00")));
+        Assert.Null(TicketUi.RequestedTime(Page(null, null, null)));
     }
 
     /// The webhook of an older iDesk: no "visit" field at all.

@@ -24,7 +24,8 @@ public record TicketModuleDto(
     IReadOnlyList<string> Categories,
     string? DefaultCategory,
     IReadOnlyList<string> Priorities,
-    bool SupportsHardwareInstallation);
+    bool SupportsHardwareInstallation,
+    IReadOnlyDictionary<string, string>? CategoryDescriptions = null);   // helper text per category, when iDesk sends it
 
 public record TicketPersonDto(string Name);
 
