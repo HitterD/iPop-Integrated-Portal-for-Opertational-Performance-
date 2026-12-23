@@ -9,7 +9,7 @@ namespace IPop.Infrastructure.Projects;
 /// deleted comment reads "Message deleted", a deleted task "Task deleted" (CleanDeletedTasksAsync). Staged work is saved by the caller with TargetNotifications.SaveSkippingDeletedAsync.
 public static class ProjectNotifications
 {
-    private const string Client = "projects";
+    internal const string Client = "projects";
 
     // The time tells a second round apart: added again after a removal must notify again.
     internal static string MemberKey(Guid projectId, Guid userId, DateTime joinedAt) => $"member-{projectId:N}-{userId:N}-{joinedAt.Ticks:x}";
@@ -20,9 +20,13 @@ public static class ProjectNotifications
     // These happen once per source, so a retry does not send them twice.
     internal static string RequestKey(Guid taskId, Guid userId) => $"request-{taskId:N}-{userId:N}";
     internal static string DueTomorrowKey(Guid taskId, Guid userId, DateTime dueDay) => $"due-tomorrow-{taskId:N}-{userId:N}-{dueDay:yyyyMMdd}";
+    internal static string DueTodayKey(Guid taskId, Guid userId, DateTime dueDay) => $"due-today-{taskId:N}-{userId:N}-{dueDay:yyyyMMdd}";
     internal static string ReminderKey(Guid reminderId, Guid userId) => $"reminder-{reminderId:N}-{userId:N}";
     internal static string TimerKey(Guid entryId) => $"timer-{entryId:N}";
     internal static string CommentKey(Guid commentId) => $"comment-{commentId:N}";
+
+    /// How the gateway stores a key of this module.
+    internal static string StoredKey(string key) => $"{Client}-{key}";
 
     public static Task StageCommentDeletedAsync(IPopDbContext db, Guid commentId, CancellationToken ct) =>
         NotificationCleanup.StageMessageDeletedAsync(db, Client, CommentKey(commentId), ct);
@@ -62,7 +66,7 @@ public static class ProjectNotifications
             var links = some.Select(t => $"/projects/{t.ProjectId}?task={t.Id}").ToList();
             // The timer notice links to the project, not to the task.
             var timers = (await db.TaskTimeEntries.IgnoreQueryFilters().Where(e => e.AutoStopped && ids.Contains(e.TaskId)).Select(e => e.Id).ToListAsync(ct))
-                .Select(e => $"{Client}-{TimerKey(e)}").ToList();
+                .Select(e => StoredKey(TimerKey(e))).ToList();
             var rows = await db.NotificationRequests.Include(r => r.Deliveries)
                 .Where(r => r.Client.ClientId == Client && r.Body != NotificationCleanup.TaskDeletedText
                     && (links.Contains(r.TargetUrl!) || timers.Contains(r.IdempotencyKey))).ToListAsync(ct);
@@ -97,10 +101,13 @@ public static class ProjectNotifications
     /// Tells one person in the project something. Nothing is sent to someone who cannot open the project, and what was
     /// written while they lost access is taken back.
     internal static async Task PublishAsync(IPopDbContext db, INotificationGatewayService gateway, Guid projectId, Guid userId, string eventType,
-        string title, string message, string key, string targetUrl, CancellationToken ct, Guid? actorId = null, string priority = "normal", bool asAdmin = false)
+        string title, string message, string key, string targetUrl, CancellationToken ct, Guid? actorId = null, string priority = "normal", bool asAdmin = false,
+        NotificationMeta? meta = null)
     {
         if (!await CanOpenAsync(db, projectId, userId, ct, asAdmin)) return;
-        await gateway.PublishInternalAsync(Client, eventType, title, message, new NotificationTarget(UserId: userId), actorId, key, priority, targetUrl, ct);
+        var target = new NotificationTarget(UserId: userId);
+        if (meta is null) await gateway.PublishInternalAsync(Client, eventType, title, message, target, actorId, key, priority, targetUrl, ct);
+        else await gateway.PublishInternalAsync(Client, eventType, title, message, target, meta, actorId, key, priority, targetUrl, ct);
         await RecheckAsync(db, projectId, userId, ct, asAdmin: asAdmin);
     }
 
