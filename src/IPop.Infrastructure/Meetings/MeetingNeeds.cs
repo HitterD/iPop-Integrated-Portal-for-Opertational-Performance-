@@ -1,4 +1,5 @@
 using IPop.Application.Notifications;
+using IPop.Application.Realtime;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
@@ -69,6 +70,38 @@ public static class MeetingNeeds
             if (before.Count > 0 && await db.CalendarEvents.AsNoTracking().Where(e => e.Id == eventId).Select(e => e.MeetingId).FirstOrDefaultAsync() is { } meetingId)
                 await RemovedAsync(db, needs, meetingId, before, log);
         });
+
+    /// After an edit that may have moved these meetings: an invitation nobody answered yet waits until the new end. Only rows that
+    /// wait for an answer change, so an answered one stays closed and "Meeting updated" or a reminder with the same key (RequireAsync
+    /// would mark those) asks for nothing.
+    public static Task MovedAsync(IPopDbContext db, IRealtime realtime, IReadOnlyCollection<Guid> meetings, ILogger? log) =>
+        NeedsHelper.QuietlyAsync(log, "moved meeting", async () =>
+        {
+            var moved = await db.Meetings.AsNoTracking().Where(m => meetings.Contains(m.Id) && m.Status != MeetingStatus.Cancelled)
+                .Select(m => new { m.Id, m.SourceMailId, m.EndAt }).ToListAsync();
+            var events = await db.CalendarEvents.AsNoTracking().Where(e => e.MeetingId != null && meetings.Contains(e.MeetingId.Value))
+                .Select(e => new EventOf(e.MeetingId!.Value, e.Id)).ToListAsync();
+            var ends = moved.SelectMany(m => Keys([m.Id], events.Where(e => e.MeetingId == m.Id), [m.SourceMailId]).Select(key => (key, m.EndAt)))
+                .DistinctBy(x => x.key).ToDictionary(x => x.key, x => x.EndAt);
+            var keys = ends.Keys.ToList();
+            var people = await db.MeetingAttendees.AsNoTracking().Where(a => meetings.Contains(a.MeetingId)).Select(a => a.UserId).Distinct().ToListAsync();
+            var waiting = await db.NotificationDeliveries.AsNoTracking()
+                .Where(d => people.Contains(d.UserId) && d.TargetKey != null && keys.Contains(d.TargetKey) && d.Needs == NotificationNeed.Rsvp && d.NeedsResolvedAt == null)
+                .Select(d => new { d.Id, d.TargetKey, d.NeedsUntil, d.User.Nik }).ToListAsync();
+            var stale = waiting.Where(d => d.NeedsUntil != ends[d.TargetKey!]).ToList();
+            foreach (var group in stale.GroupBy(d => ends[d.TargetKey!]))
+            {
+                var (ids, end, now) = (group.Select(d => d.Id).ToList(), group.Key, DateTime.UtcNow);
+                await db.NotificationDeliveries.Where(d => ids.Contains(d.Id) && d.NeedsResolvedAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.NeedsUntil, end).SetProperty(d => d.UpdatedAt, now));
+            }
+            if (stale.Count > 0) await realtime.ToUsersAsync(stale.Select(d => d.Nik).Distinct().ToList(), RealtimeEvents.NotificationsChanged);
+        });
+
+    /// The same after an edit in Calendar: the event, or its whole series.
+    public static Task MovedEventAsync(IPopDbContext db, IRealtime realtime, Guid eventId, ILogger? log) =>
+        NeedsHelper.QuietlyAsync(log, "moved event", async () =>
+            await MovedAsync(db, realtime, (await EventsOfSeriesAsync(db, eventId, default)).Select(e => e.MeetingId).Distinct().ToList(), log));
 
     /// The composer saves the meeting after its mail was sent, so the mail's notification learns here that it is an invitation
     /// (Mail checks the same when it publishes later). Only for the organizer's own mail.
