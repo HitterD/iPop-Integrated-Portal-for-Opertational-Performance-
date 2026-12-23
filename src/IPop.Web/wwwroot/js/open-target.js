@@ -1,7 +1,7 @@
-// Shared by /open.html, session-lock.js and the installed app's launch queue: turns an untrusted
+// Shared by /open.html, session-lock.js, ipop.js, sw.js and the installed app's launch queue: turns an untrusted
 // "to" value (from a Notifier link, a web+ipop: URL or another tab) into a same-origin iPop path.
 // Anything else — other sites, protocol-relative //host, javascript:, /open.html itself — becomes
-// the dashboard, so a crafted link can never send iPop elsewhere or loop.
+// the dashboard (C# twin: OpenTarget.cs), so a crafted link can never send iPop elsewhere or loop.
 (function (root) {
   "use strict";
   var FALLBACK = "/dashboard";
@@ -13,6 +13,7 @@
     var u;
     try { u = new URL(to, origin); } catch (e) { return FALLBACK; }
     if (u.origin !== origin) return FALLBACK;
+    if (u.pathname.indexOf("//") !== -1) return FALLBACK;   // "/..//host" resolves to "//host"
     if (/^\/open(\.html)?$/i.test(u.pathname)) return FALLBACK;
     return u.pathname + u.search + u.hash;
   }

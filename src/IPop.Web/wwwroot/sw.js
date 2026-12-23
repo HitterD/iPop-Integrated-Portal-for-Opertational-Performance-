@@ -8,6 +8,8 @@
 // Payload (PushDispatcher.PushPayload): { kind, title, body, url, tag, requireInteraction, callId, actionToken, apiBase }
 //   kind: "notif" | "chat" (grouped per room tag) | "call" (sticky, Answer/Decline) | "close" (dismiss tag) | "test"
 
+importScripts("js/open-target.js?v=20261223-target"); // ipopOpenTarget; same ?v= as index.html
+
 const ICON = "img/brand/icon-192.png";
 const PUSH_STATE = "ipop-push-state-v1";
 const CHAT_ALERT_COOLDOWN = 30000;
@@ -320,7 +322,7 @@ async function onClick(d, action) {
   }
 
   // "Jawab" (or a click on the call toast) opens /calls?answer=… — MainLayout accepts it.
-  const url = d.kind === "call" && d.callId ? `/calls?answer=${d.callId}` : (d.url || "/");
+  const url = d.kind === "call" && d.callId ? `/calls?answer=${d.callId}` : ipopOpenTarget(d.url || "/", self.location.origin);
   const wins = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
     .filter(c => new URL(c.url).origin === self.location.origin && !/^\/open(\.html)?$/.test(new URL(c.url).pathname));
   // Installed iPop wins over a browser tab: the toast goes to the app window when one is open,

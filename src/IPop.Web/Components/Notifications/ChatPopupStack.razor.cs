@@ -206,7 +206,7 @@ public partial class ChatPopupStack
     {
         await Notifs.OpenChatPopupAsync(roomId);
         var dest = string.IsNullOrWhiteSpace(targetUrl) ? $"/chat/{roomId:D}" : targetUrl;
-        Nav.NavigateTo(dest);
+        Nav.NavigateTo(IPop.Application.Notifications.OpenTarget.Safe(dest));
     }
 
     private async Task HandleMarkReadAsync(Guid roomId)

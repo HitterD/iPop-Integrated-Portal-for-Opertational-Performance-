@@ -100,6 +100,8 @@ builder.Services.AddRateLimiter(o =>
     IPop.Api.Endpoints.ClientErrorEndpoints.AddRateLimit(o);
     // An open /notifications list asking which of its rows still exist: 120 per signed-in user per minute.
     IPop.Api.Endpoints.NotificationGatewayEndpoints.AddExistingRateLimit(o);
+    // Outside systems that publish notifications: 600 calls per address per minute, before their secret is checked.
+    IPop.Api.Endpoints.NotificationGatewayEndpoints.AddClientRateLimit(o);
     o.AddPolicy("auth-reset", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(15) }));

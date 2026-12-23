@@ -13,6 +13,7 @@ const context = { URL, Response, Date: class extends Date { static now() { retur
     registration: { scope: 'https://ipop.test/', async getNotifications() { return notifications; }, async showNotification(title, options) { shown.push({title, options}); } }
   }
 };
+context.importScripts = f => vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/IPop.Web/wwwroot', f.split('?')[0]), 'utf8'), context);
 vm.createContext(context);vm.runInContext(source, context);
 async function push(d) { let task; events.push({data:{json:()=>d},waitUntil(p){task=p;}}); await task; }
 (async()=>{

@@ -2667,6 +2667,7 @@ ipop.isStandalone = () => matchMedia("(display-mode: standalone)").matches || ma
 /** Go to a page asked for from outside (toast click, Notifier link); a locked tab passes it to the active one. */
 ipop.openFromOutside = url => {
   if (!url) return;
+  url = ipopOpenTarget(url);
   if (window.ipopSession?.isLocked()) { ipopSession.forwardOpen(url); return; }
   if (window.ipopSession?.openHere) { ipopSession.openHere(url); return; }
   try { Blazor.navigateTo(url); } catch { location.href = url; }
