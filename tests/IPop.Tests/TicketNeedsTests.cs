@@ -31,9 +31,9 @@ public partial class TicketTests
             string[]? recipients = null, string? previous = null) =>
             Svc.ApplyWebhookAsync(Webhook(id, evt, Ticket with { Status = status, UpdatedAt = DateTime.UtcNow }, previous, message, recipients: recipients));
 
-        /// ICT writes to the requester; the requester writes to the technician.
-        public Task Asked(string id, string status = TicketStatus.InProgress) =>
-            Hook(id, "ticket.message_created", status, MsgWith("Sudah dicek?", "Rizky Aditya", false), [Requester]);
+        /// ICT writes to the requester (the assigned technician unless said otherwise); the requester writes to the technician.
+        public Task Asked(string id, string sender = "Rizky Aditya") =>
+            Hook(id, "ticket.message_created", message: MsgWith("Sudah dicek?", sender, false), recipients: [Requester]);
         public Task TechAsked(string id) => Hook(id, "ticket.message_created", message: MsgWith("Masih mati", "Budi", true), recipients: [Agent]);
 
         private async Task<int> Open(Guid user) => await T.Verify().NotificationDeliveries
@@ -62,8 +62,8 @@ public partial class TicketTests
     public async Task My_reply_from_ipop_or_the_toast_ends_my_wait_and_nobody_elses()
     {
         var x = SetupNeedy(); using var _ = x.T;
-        await x.Asked("q1");
-        await x.TechAsked("q2");
+        await x.TechAsked("q1");
+        await x.Asked("q2", "Dedi");   // a colleague of the technician asks me, so both of us still owe an answer
         Assert.True(await x.IWait());
         Assert.True(await x.TechWaits());
 
@@ -84,8 +84,8 @@ public partial class TicketTests
     public async Task Reading_the_chat_keeps_waiting_for_my_reply()
     {
         var x = SetupNeedy(); using var _ = x.T;
-        await x.Asked("q1");
-        await x.TechAsked("q2");
+        await x.TechAsked("q1");
+        await x.Asked("q2", "Dedi");
 
         await x.Svc.GetMessagesAsync(x.Me.Id, await x.Mirror());
         await x.Svc.ApplyWebhookAsync(Webhook("r1", "ticket.read", x.Ticket, reader: Agent));
