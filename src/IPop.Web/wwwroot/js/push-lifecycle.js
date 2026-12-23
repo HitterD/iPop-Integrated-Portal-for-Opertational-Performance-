@@ -141,6 +141,13 @@
     setBackgroundHandoff(on) { root.ipopPushBackgroundHandoff = !!on; },
     async repairDone() { await P._post({ type: "ipop-push-repair-done", v: V }, false); },
 
+    // The 08:00 / 13:00 summary shows in the page only when this device's push would not: sw.js stays silent while an iPop
+    // window is focused and visible, so that window shows it; every other window leaves it to the Windows toast.
+    pageShowsSummary() {
+      const d = root.document;
+      return !root.ipopPushBackgroundHandoff || (!!d && d.visibilityState === "visible" && d.hasFocus());
+    },
+
     // ── State / subscribe ──
     async state() {
       const secure = !!root.isSecureContext;

@@ -29,19 +29,20 @@ public partial class NotificationState
     /// Opening a room means its messages are being read — drop that room's card.
     public void ClearChatBanner(Guid roomId) => DismissChatPopup(roomId);
 
-    private void AddBanner(ShellNotificationItem item)
+    private void AddBanner(ShellNotificationItem item, bool stays = false)
     {
         while (_activeBanners.Count >= 3)
         {
-            var oldest = _activeBanners[0];
+            // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.
+            var oldest = _activeBanners.FirstOrDefault(b => !b.Stays) ?? _activeBanners[0];
             DismissBanner(oldest.Id);
         }
 
-        var banner = new ShellNotificationBanner(item.Id, item);
+        var banner = new ShellNotificationBanner(item.Id, item) { Stays = stays };
         _activeBanners.Add(banner);
         BannersChanged?.Invoke();
 
-        _ = StartBannerTimer(banner, 5000);
+        if (!stays) _ = StartBannerTimer(banner, 5000);
     }
 
     private async Task StartBannerTimer(ShellNotificationBanner banner, int durationMs)
