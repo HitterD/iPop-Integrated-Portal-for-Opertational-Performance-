@@ -17,7 +17,7 @@ public static class MailEndpoints
     public static IEndpointRouteBuilder MapMail(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/mail").RequireAuthorization().RequirePermission("mail.read")
-            .AddEndpointFilter<MailNikFilter>();
+            .AddEndpointFilter<MailNikFilter>().AddEndpointFilter<IPop.Api.Notifications.OutsideMailFilter>();
 
         // ──────────────────────────────────────────────────────────────────────
         // Folder queries

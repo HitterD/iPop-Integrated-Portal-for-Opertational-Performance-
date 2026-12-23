@@ -28,17 +28,18 @@ public static partial class PasscodeMask
     [GeneratedRegex(Named + Colon + "(?:" + Digits + "|" + Mixed + ")" + Close, Opt)]
     private static partial Regex Typed();
 
-    /// No ":": only a few harmless words may stand between, and passcode/password need exactly six digits.
-    [GeneratedRegex(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt)]
+    /// No ":": only a few harmless words may stand between, and passcode/password need exactly six digits, or letters and digits
+    /// together ("password Santos2026", also what a table row becomes in a preview).
+    [GeneratedRegex(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>" + Clear + ")" + After + Plain + @"(?=[^\s<>]*\p{L})(?=[^\s<>]{6})" + Mixed + @"|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt)]
     private static partial Regex TypedBare();
     private const string Plain = Known + @"[ \t*_~`(]{1,4}";
 
-    /// Letters only ("Password: rahasia"): when nothing else follows on the line.
-    [GeneratedRegex(Before + "(?<n>" + Clear + ")" + After + Words + @"[*_~`\s]{0,4}[:=][ \t*_~`""'(\[]{0,6}(?!(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba)\b)[^\s<>0-9:/…]{4,64}(?=[ \t]*\r?$)", Opt | RegexOptions.Multiline)]
+    /// Letters only ("Password: rahasia"): when nothing else follows on the line, or in the quote of a ticket toast (“…”).
+    [GeneratedRegex(Before + "(?<n>" + Clear + ")" + After + Words + @"[*_~`\s]{0,4}[:=][ \t*_~`""'(\[]{0,6}(?!(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba)\b)[^\s<>0-9:/…”]{4,64}(?=[ \t]*(?:\r?$|”))", Opt | RegexOptions.Multiline)]
     private static partial Regex TypedWord();
 
     /// Cut short by a preview: whatever of the value is left at the very end.
-    [GeneratedRegex("(?:" + Before + "(?<n>" + Clear + ")" + After + Words + Colon + @"[^\s<>…]{1,64}?|" + Named + Colon + @"[0-9][0-9 -]{0,9})(?=\s*(?:…|\.\.\.)\s*$|\s*\z)", Opt)]
+    [GeneratedRegex("(?:" + Before + "(?<n>" + Clear + ")" + After + Words + Colon + @"[^\s<>…”]{1,64}?|" + Named + Colon + @"[0-9][0-9 -]{0,9})(?=\s*(?:…|\.\.\.)\s*(?:$|”)|”|\s*\z)", Opt)]
     private static partial Regex TypedCut();
 
     /// https://us02web.zoom.us/j/…?pwd=…, also encoded inside another address.
