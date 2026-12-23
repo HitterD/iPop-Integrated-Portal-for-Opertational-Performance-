@@ -149,7 +149,7 @@ public partial class TicketTests
                 ticketId = t.TicketId, ticketNumber = t.TicketNumber, externalRef = t.ExternalRef, origin = t.Origin,
                 requester = new { nik = t.RequesterNik, name = t.RequesterName }, status = t.Status, priority = t.Priority,
                 module = t.Module, category = t.Category, title = t.Title,
-                assignee = t.AssigneeName is null ? null : new { name = t.AssigneeName },
+                assignee = t.AssigneeName is null ? null : new { name = t.AssigneeName, nik = t.AssigneeNik },
                 slaTarget = (string?)null, createdAt = t.CreatedAt.ToString("O"), updatedAt = t.UpdatedAt.ToString("O"),
                 resolvedAt = (string?)null, closedAt = (string?)null, url = t.Url, visit,
             },

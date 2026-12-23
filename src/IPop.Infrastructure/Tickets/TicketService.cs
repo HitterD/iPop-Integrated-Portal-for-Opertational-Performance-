@@ -25,7 +25,8 @@ public sealed partial class TicketService(
     IRealtime realtime,
     ILogger<TicketService>? logger = null,
     IdeskCalendarSync? calendar = null,
-    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null) : ITicketService
+    IPop.Infrastructure.Notifications.Push.IDesktopToastSink? desktop = null,
+    INotificationNeeds? needs = null) : ITicketService
 {
     public const string Provider = "idesk";
     public const string OriginIpop = "IPOP";
