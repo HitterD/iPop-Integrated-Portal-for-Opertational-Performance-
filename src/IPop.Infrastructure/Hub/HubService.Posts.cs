@@ -76,7 +76,7 @@ public sealed partial class HubService
 
         var name = await core.NameAsync(me, ct);
         var everyone = await core.MemberIdsAsync(topicId, ct);
-        var mentioned = await MentionedMembersAsync(body, everyone, ct);
+        var mentioned = await core.MentionedAsync(body, everyone, ct);
         mentioned.Remove(me);
         if (ask is not null) mentioned.Remove(ask.ToUserId);
         // The person quoted hears it like a mention, unless they already get the question or a mention.
@@ -92,18 +92,6 @@ public sealed partial class HubService
         await core.PushChangedAsync(topicId, ct);
         if (answered.Count > 0) await core.PushBadgeAsync([me], ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topicId, now, ct));
-    }
-
-    /// Members named in @mentions: people directly, and everyone in the topic from a mentioned department.
-    /// A mention never gives access: people outside the topic are left out (the composer offers to invite them).
-    private async Task<HashSet<Guid>> MentionedMembersAsync(string body, List<Guid> members, CancellationToken ct)
-    {
-        var set = HubMentions.People(body).Where(members.Contains).ToHashSet();
-        var depts = HubMentions.Departments(body).ToList();
-        if (depts.Count > 0)
-            set.UnionWith(await db.Users.AsNoTracking().Where(u => members.Contains(u.Id) && u.DepartmentId != null && depts.Contains(u.DepartmentId.Value))
-                .Select(u => u.Id).ToListAsync(ct));
-        return set;
     }
 
     public async Task<HubResult<HubTopicDto>> EditPostAsync(Guid me, Guid topicId, Guid postId, EditHubPostRequest req, CancellationToken ct)

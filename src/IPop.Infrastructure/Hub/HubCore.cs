@@ -196,6 +196,18 @@ public sealed partial class HubCore(IPopDbContext db, INotificationGatewayServic
         }));
     }
 
+    /// Members named in @mentions: people directly, and everyone in the topic from a mentioned department.
+    /// A mention never gives access: people outside the topic are left out (the composer offers to invite them).
+    public async Task<HashSet<Guid>> MentionedAsync(string body, List<Guid> members, CancellationToken ct)
+    {
+        var set = HubMentions.People(body).Where(members.Contains).ToHashSet();
+        var depts = HubMentions.Departments(body).ToList();
+        if (depts.Count > 0)
+            set.UnionWith(await db.Users.AsNoTracking().Where(u => members.Contains(u.Id) && u.DepartmentId != null && depts.Contains(u.DepartmentId.Value))
+                .Select(u => u.Id).ToListAsync(ct));
+        return set;
+    }
+
     public static string Preview(string body)
     {
         var one = string.Join(' ', HubMentions.Plain(body).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
