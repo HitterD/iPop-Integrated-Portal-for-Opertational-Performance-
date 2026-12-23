@@ -118,7 +118,12 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await eventually(async () => (await value(s)) === tag, 'the message replaced the draft in the box');
     await s.page.keyboard.type(' fixed');
     await s.page.locator('.composer .v6-smile').click();
+    await s.page.locator('.emoji-picker').waitFor();
+    await s.page.waitForTimeout(400);                            // the picker takes the focus
     await s.page.keyboard.press('Escape');                       // closes the emoji picker only
+    await s.page.locator('.emoji-picker').waitFor({ state: 'detached' });
+    await s.page.waitForTimeout(400);
+    assert.equal(await ask(s).count(), 0, 'one Escape, one layer');
     await eventually(() => s.page.evaluate(() => document.activeElement?.classList.contains('input-wrap')), 'the caret is back in the box');
     assert.equal(await bar(s).count(), 1, 'still editing');
     await s.page.keyboard.press('End');

@@ -583,6 +583,7 @@ public partial class Chat
         // 3. Composer-adjacent state: menus, mention autocomplete, reply quote, inline edit.
         if (ctxMsgId is not null || plusMenuOpen || pickerOpen || stickerOpen || reactPickerMsgId is not null)
         {
+            if (pickerOpen) focusComposerPending = true;
             CloseCtx();
             return true;
         }

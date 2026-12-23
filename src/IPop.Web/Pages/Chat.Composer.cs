@@ -325,6 +325,8 @@ public partial class Chat
 
     private Task CloseEmojiPicker()
     {
+        // The same Escape also reaches the page's handler: it must not go on and cancel an edit.
+        TryBeginChatEscape();
         pickerOpen = false;
         focusComposerPending = true;
         return Task.CompletedTask;
