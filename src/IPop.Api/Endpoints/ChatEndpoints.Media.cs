@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using IPop.Api.Chat;
 using IPop.Api.Rbac;
 using IPop.Application.Chat;
 using IPop.Application.Files;
@@ -217,7 +218,7 @@ public static partial class ChatEndpoints
             var name = inline == true ? null : attachment.FileName;
 
             if (TryLocalFile(env.ContentRootPath, attachment.SynologyServer, attachment.SynologyPath, out var localFile))
-                return CachedFile(http, Results.File(localFile, mime, name, enableRangeProcessing: true));
+                return new LocalFileResult(CachedFile(http, Results.File(localFile, mime, name, enableRangeProcessing: true)), localFile);
 
             try
             {
@@ -267,7 +268,7 @@ public static partial class ChatEndpoints
 
             var thumbMime = attachment.ThumbnailPath!.EndsWith(".thumb.jpg", StringComparison.OrdinalIgnoreCase) ? "image/jpeg" : mime;
             if (TryLocalFile(env.ContentRootPath, attachment.SynologyServer, attachment.ThumbnailPath, out var localThumb))
-                return CachedFile(http, Results.File(localThumb, thumbMime, fileDownloadName: null, enableRangeProcessing: true));
+                return new LocalFileResult(CachedFile(http, Results.File(localThumb, thumbMime, fileDownloadName: null, enableRangeProcessing: true)), localThumb);
 
             try
             {

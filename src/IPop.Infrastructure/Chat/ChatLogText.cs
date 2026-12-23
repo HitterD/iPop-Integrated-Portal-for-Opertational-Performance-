@@ -13,7 +13,11 @@ public static class ChatLogText
         return name.Length > 33 && name[32] == '_' && Guid.TryParseExact(name[..32], "N", out _) ? name[..32] : "-";
     }
 
-    public static string Failure(Exception ex) => ex is SynoException s
-        ? $"SynoException (code {s.Code?.ToString() ?? "-"}, {s.Cause ?? s.FailureCode})"
-        : $"{ex.GetType().Name} ({NasCause.From(ex)})";
+    public static string Failure(Exception ex) => ex switch
+    {
+        SynoException s => $"SynoException (code {s.Code?.ToString() ?? "-"}, {s.Cause ?? s.FailureCode})",
+        // NasCause calls any other IOException "network"; an error of this server's own disk has no socket underneath.
+        UnauthorizedAccessException or IOException { InnerException: null } and not HttpIOException => $"{ex.GetType().Name} (disk)",
+        _ => $"{ex.GetType().Name} ({NasCause.From(ex)})",
+    };
 }

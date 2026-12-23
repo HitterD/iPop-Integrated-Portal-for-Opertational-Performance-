@@ -66,7 +66,7 @@ public static class LinkPreviewEndpoints
             LinkPreviewOptions.MaxImageBytes, AllowTruncate: false, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9"), ct);
         if (!res.Ok)
         {
-            log.LogInformation("Link preview image {Host}: {Outcome}", uri.IdnHost, res.Outcome);
+            log.LogInformation("Link preview image: {Outcome}", res.Outcome);
             return null;
         }
         return Resize(res.Body!);
