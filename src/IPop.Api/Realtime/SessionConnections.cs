@@ -21,7 +21,9 @@ public sealed class SessionConnections : IHubFilter
         if (Guid.TryParse(user?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? user?.FindFirst("sub")?.Value, out var userId))
             open[context.Context.ConnectionId] = (userId,
                 Guid.TryParse(user!.FindFirst(AccessTokenGuard.SessionClaim)?.Value, out var f) ? f : null, context.Context);
-        await next(context);
+        // SignalR calls no OnDisconnectedAsync for a connection whose OnConnectedAsync threw.
+        try { await next(context); }
+        catch { open.TryRemove(context.Context.ConnectionId, out _); throw; }
     }
 
     public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)

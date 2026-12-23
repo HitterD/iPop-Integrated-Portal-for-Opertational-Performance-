@@ -20,10 +20,40 @@ public class SessionConnectionsTests
 {
     [Authorize] private sealed class AnyHub : Hub;
 
+    [Authorize] private sealed class FailingHub : Hub
+    {
+        public override Task OnConnectedAsync() => throw new InvalidOperationException("database down");
+    }
+
     private sealed class HeaderAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e) : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("sub", Request.Headers["X-User"].ToString()), new Claim(AccessTokenGuard.SessionClaim, Request.Headers["X-Family"].ToString())], "test")), "test")));
+    }
+
+    /// Without the clean-up such a connection stayed in the list until the server restarted.
+    [Fact]
+    public async Task A_hub_that_fails_while_connecting_leaves_nothing_behind()
+    {
+        var b = WebApplication.CreateBuilder();
+        b.WebHost.UseUrls("http://127.0.0.1:0");
+        b.Logging.ClearProviders();
+        b.Services.AddSingleton<SessionConnections>();
+        b.Services.AddSignalR(o => o.AddFilter<SessionConnections>());
+        b.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, HeaderAuth>("test", _ => { });
+        b.Services.AddAuthorization();
+        await using var app = b.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapHub<FailingHub>("/hub");
+        await app.StartAsync();
+        await using var hub = new HubConnectionBuilder().WithUrl(app.Urls.First() + "/hub", o => { o.Headers["X-User"] = Guid.NewGuid().ToString(); o.Headers["X-Family"] = Guid.NewGuid().ToString(); }).Build();
+        var closed = new TaskCompletionSource();
+        hub.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
+        await hub.StartAsync();                                                  // the handshake succeeds, then the hub throws
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(0, app.Services.GetRequiredService<SessionConnections>().Count);
+        await app.StopAsync();
     }
 
     [Fact]
