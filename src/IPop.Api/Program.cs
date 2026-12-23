@@ -348,6 +348,8 @@ builder.Services.AddSingleton(new IPop.Infrastructure.MeetingRooms.RecordingTick
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRecordingWorker>();
 // Every 30 s: removes people no longer allowed in a hall room (booking ended / next booking / removed attendee) and keeps the room's booking metadata fresh.
 builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRoomBookingWorker>();
+// Someone taken off a running meeting goes out at once, and again whenever their old LiveKit token brings them back.
+builder.Services.AddHostedService<IPop.Infrastructure.MeetingRooms.MeetingRemovalGuard>();
 
 // Mail module
 builder.Services.AddScoped<IMailService, MailService>();
@@ -436,6 +438,8 @@ builder.Services.AddScoped<IPop.Infrastructure.Notes.NoteFilePreviewService>();
 builder.Services.AddSingleton(IPop.Infrastructure.Tickets.IdeskOptions.Bind(builder.Configuration));
 builder.Services.AddSingleton<IPop.Infrastructure.Tickets.TicketModuleCache>();
 builder.Services.AddHttpClient<IPop.Application.Tickets.IIdeskClient, IPop.Infrastructure.Tickets.HttpIdeskClient>();
+// Asked up to 10 times a second by MeetingRemovalGuard: no log lines per request (failures are logged by the callers).
+builder.Logging.AddFilter("System.Net.Http.HttpClient.ILiveKitRoomAdmin", LogLevel.Warning);
 builder.Services.AddHttpClient<IPop.Infrastructure.Calls.ILiveKitRoomAdmin, IPop.Infrastructure.Calls.LiveKitRoomAdmin>(c => c.Timeout = TimeSpan.FromSeconds(5));
 builder.Services.AddHttpClient<IPop.Infrastructure.Calls.ILiveKitEgress, IPop.Infrastructure.Calls.LiveKitEgress>(c => c.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddScoped<IPop.Infrastructure.Tickets.IdeskCalendarSync>();
