@@ -125,6 +125,7 @@ public sealed class NotificationFocusTests
     [InlineData("memo.reminder", null, "ack", null)]
     [InlineData("project.task_due_reminder", null, "task", null)]
     [InlineData("project.task_due_tomorrow", null, "task", null)]
+    [InlineData("project.task_due_today", null, "task", null)]
     [InlineData("call.missed", null, "call", 2)]
     [InlineData("chat.message", null, null, null)]
     [InlineData("mail.new", null, null, null)]
@@ -153,7 +154,7 @@ public sealed class NotificationFocusTests
     }
 
     [Fact]
-    public async Task TaggedMail_IsStoredSentAndListed_WithTheSamePriorityAsBefore()
+    public async Task TaggedMail_IsStoredSentAndListed_AndNeverHigh()
     {
         using var t = new TestDb();
         var me = Online(t, "1"); var sender = t.AddUser("2");
@@ -169,12 +170,12 @@ public sealed class NotificationFocusTests
 
         var sent = Assert.Single(to.Sent);
         Assert.Equal(["urgent", "kpi"], sent.Tags!);
-        Assert.Equal(("urgent", $"mail:{mail:D}", "urgent", "high"), (sent.Level, sent.TargetKey, sent.Needs, sent.Priority));
-        Assert.Null(sent.Sound); Assert.Null(sent.QuietReason); Assert.False(sent.HideContent);
+        Assert.Equal(("urgent", $"mail:{mail:D}", "urgent", "normal"), (sent.Level, sent.TargetKey, sent.Needs, sent.Priority));
+        Assert.Equal("long", sent.Sound); Assert.Null(sent.QuietReason); Assert.False(sent.HideContent);
 
         var item = Assert.Single((await NotificationGatewayEndpoints.ListInboxCore(t.Verify(), me.Id, null, null, 1, 50, default)).Items);
         Assert.Equal(["urgent", "kpi"], item.Tags!);
-        Assert.Equal(("urgent", $"mail:{mail:D}", "urgent", "high"), (item.Level, item.TargetKey, item.Needs, item.Priority));
+        Assert.Equal(("urgent", $"mail:{mail:D}", "urgent", "normal"), (item.Level, item.TargetKey, item.Needs, item.Priority));
     }
 
     [Fact]

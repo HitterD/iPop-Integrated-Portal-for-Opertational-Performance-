@@ -131,6 +131,29 @@ public class GatewayClientSecurityTests
         Assert.DoesNotContain(w.Db.Verify().NotificationRequests, r => r.EventType.ToLower().Contains("emergency"));
     }
 
+    [Fact]
+    public async Task Job_titles_and_the_important_only_list_are_for_admins_only()
+    {
+        await using var w = await World.StartAsync();
+        var u = w.Db.AddUser("ADM");   // the signed-in person of TestAuth
+        u.HrisPosition = "PLANT MANAGER"; w.Db.Db.SaveChanges();
+        foreach (var (m, path) in new[] { (HttpMethod.Get, "admin/important-only"), (HttpMethod.Put, $"admin/important-only/{u.Id}"), (HttpMethod.Delete, $"admin/important-only/{u.Id}") })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await w.Admin(m, path, m == HttpMethod.Put ? new { auto = true } : null, "Employee")).StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await w.Http.SendAsync(new HttpRequestMessage(m, path))).StatusCode);
+        }
+        var list = await (await w.Admin(HttpMethod.Get, "admin/important-only")).Content.ReadAsStringAsync();
+        Assert.Contains("PLANT MANAGER", list);
+        Assert.Contains("\"enabled\":false", list);
+        Assert.DoesNotContain("nik", list, StringComparison.OrdinalIgnoreCase);
+        foreach (var path in new[] { "preferences/focus", "sender-rules", "groups", "inbox" })
+        {
+            var mine = await w.Admin(HttpMethod.Get, path, role: "Employee");
+            Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+            Assert.DoesNotContain("PLANT MANAGER", await mine.Content.ReadAsStringAsync());
+        }
+    }
+
     [Theory]
     [InlineData("chat.emergency", HttpStatusCode.UnprocessableEntity, 1)]
     [InlineData("payroll.ready", HttpStatusCode.OK, 2)]
