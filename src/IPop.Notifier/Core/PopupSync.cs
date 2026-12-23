@@ -100,6 +100,15 @@ public static class PopupSync
         key.Id is { } id ? row.Id == id
         : key.Room is { } room && row.TargetUrl?.StartsWith("/chat/" + room, StringComparison.OrdinalIgnoreCase) == true;
 
+    /// Items for which Done and Read differ, so the Done list has to be asked: the ones <see cref="Closes"/> keeps on
+    /// Read (every one it can, or a Done would look like a Read and they would stay).
+    public static bool DoneMatters(bool acted = false, bool emergency = false, bool again = false) => acted || emergency || again;
+
+    /// Read, while the snooze had more than a minute to run: it was taken off elsewhere, so it is not due at that time
+    /// any more (a snooze that only just ended also looks read, and still comes back).
+    public static bool Unsnoozed(ServerState state, DateTime due, DateTime now) =>
+        state == ServerState.Read && due - now > TimeSpan.FromMinutes(1);
+
     /// Does this popup / queued item go? <paramref name="busy"/>: being replied to or saving something.
     /// <paramref name="acted"/>: it saved an action itself, so its own flow closes it. An emergency does not leave just
     /// because it was marked read somewhere (that can be "Mark all read"), and neither does one brought back after a

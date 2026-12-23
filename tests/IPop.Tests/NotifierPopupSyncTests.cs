@@ -179,6 +179,31 @@ public sealed class NotifierPopupSyncTests
         Assert.Equal(closes, PopupSync.Closes(state, again: true));
 
     [Fact]
+    public async Task A_window_back_from_a_snooze_learns_about_done()
+    {
+        // The window is kept on Read, so it must be told apart from Done (SyncKeys puts it in tellDone).
+        Assert.True(PopupSync.DoneMatters(again: true));
+        Assert.True(PopupSync.DoneMatters(acted: true));
+        Assert.True(PopupSync.DoneMatters(emergency: true));
+        Assert.False(PopupSync.DoneMatters());
+
+        var id = Guid.NewGuid();
+        var inbox = new Inbox { Done = [Row(id)], Existing = [id] };
+        var answer = (await inbox.Read([Key(id)], tellDone: PopupSync.DoneMatters(again: true) ? [Key(id)] : []))![Key(id)];
+        Assert.True(PopupSync.Closes(answer.State, again: true));
+    }
+
+    [Theory]
+    [InlineData(ServerState.Read, 3600, true)]
+    [InlineData(ServerState.Read, 61, true)]
+    [InlineData(ServerState.Read, 59, false)]
+    [InlineData(ServerState.Read, -30, false)]
+    [InlineData(ServerState.Snoozed, 3600, false)]
+    [InlineData(ServerState.Unknown, 3600, false)]
+    public void A_snooze_taken_off_elsewhere_is_not_due_any_more(ServerState state, int secondsLeft, bool unsnoozed) =>
+        Assert.Equal(unsnoozed, PopupSync.Unsnoozed(state, Now.AddSeconds(secondsLeft), Now));
+
+    [Fact]
     public async Task A_popup_read_elsewhere_is_only_asked_whether_it_was_snoozed_since()
     {
         var id = Guid.NewGuid();

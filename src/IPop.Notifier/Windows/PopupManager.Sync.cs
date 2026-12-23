@@ -24,13 +24,13 @@ public sealed partial class PopupManager
             if (KeyOf(w.Notice) is not { } key) continue;
             keys.Add(key);
             if (w.Manual) deletedOnly.Add(key);
-            else if (w.Acted || IsEmergencyNotice(w.Notice)) tellDone.Add(key);
+            else if (PopupSync.DoneMatters(w.Acted, IsEmergencyNotice(w.Notice), w.Notice.Again)) tellDone.Add(key);
         }
         foreach (var n in waiting.Concat(backlog).Concat(chats.Others))
         {
             if (KeyOf(n) is not { } key) continue;
             keys.Add(key);
-            if (IsEmergencyNotice(n) || n.Again) tellDone.Add(key);
+            if (PopupSync.DoneMatters(emergency: IsEmergencyNotice(n), again: n.Again)) tellDone.Add(key);
         }
         foreach (var n in dueAgain.Select(d => d.Notice))
         {
@@ -79,14 +79,22 @@ public sealed partial class PopupManager
                 readAway.Remove(n);
             }
 
-        // Already snoozed: follow a new snooze time, forget it when it is done or deleted. Read alone keeps it (the web
-        // marks read before it snoozes; a snooze that just ended looks read too).
+        // Already snoozed: follow a new snooze time, forget it when it is done or deleted. Unsnoozed elsewhere and read:
+        // not due at the old time, but watched, so a new snooze still counts.
         foreach (var due in dueAgain.ToList())
         {
             var answer = Answer(due.Notice);
             if (answer is { State: ServerState.Snoozed, SnoozedUntil: { } until })
                 dueAgain[dueAgain.IndexOf(due)] = (due.Notice, until);
-            else if (answer.State is ServerState.Done or ServerState.Deleted) { dueAgain.Remove(due); snoozed.Remove(due.Notice.Id); }
+            else
+            {
+                // A made-up chat id whose row was never seen says nothing by being absent.
+                var unsnoozed = PopupSync.Unsnoozed(answer.State, due.Due, DateTime.UtcNow) && (!due.Notice.Synthetic || seenOpen.Contains(due.Notice));
+                if (!unsnoozed && answer.State is not (ServerState.Done or ServerState.Deleted)) continue;
+                dueAgain.Remove(due);
+                snoozed.Remove(due.Notice.Id);
+                if (unsnoozed) readAway.Add(due.Notice, DateTime.UtcNow);
+            }
         }
 
         // The queues first, so closing a window never brings up one that is gone too.
