@@ -209,8 +209,11 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
 
         // The reader's own Notifier closes this room's popup/toast. Only when the read position really moved, and sent
         // regardless of the reader's read-receipt setting (it goes to the reader alone, not to the room). Fire-and-forget.
-        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(Context.ConnectionAborted);
+        // Not the connection's token: the read is saved, and a tab closing now must not leave the mention waiting.
+        var readRoom = await db.ChatMessages.AsNoTracking().Where(m => m.Id == messageId).Select(m => m.RoomId).FirstOrDefaultAsync(CancellationToken.None);
         if (readAdvanced) _ = ChatReadSignal.Send(desktop, log, userId.Value, readRoom);
+        // Mentions the reader has now passed no longer wait for a reply (also with read receipts off, and on a re-read).
+        await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, readRoom, log);
 
         // The reader's other tabs clear this room's unread badge (debounced reload client-side).
         if (GetNik() is { } nik)
@@ -220,9 +223,6 @@ public class ChatHub(IChatService chatService, IChatNotifier notifier, IPopDbCon
         if (readRoom != Guid.Empty && await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, readRoom, Context.ConnectionAborted)
             && GetNik() is { } nik2)
             await realtime.ToUserAsync(nik2, RealtimeEvents.NotificationsChanged, ct: Context.ConnectionAborted);
-
-        // Mentions the reader has now passed no longer wait for a reply (also with read receipts off, and on a re-read).
-        await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, readRoom, log);
 
         // Build reader info for seen update notification
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, Context.ConnectionAborted);

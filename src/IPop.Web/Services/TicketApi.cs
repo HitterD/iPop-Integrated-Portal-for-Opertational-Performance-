@@ -54,6 +54,10 @@ public sealed class TicketApi(AuthState auth)
     public Task<TicketCall<TicketMessagesDto>> GetMessagesAsync(Guid id, CancellationToken ct = default)
         => GetAsync<TicketMessagesDto>($"/api/tickets/{id}/messages", ct);
 
+    /// Text reply to the ticket's chat. No idempotency key exists, so callers re-read the chat before sending again.
+    public Task<TicketCall<object>> ReplyAsync(Guid id, string content, CancellationToken ct = default)
+        => SendAsync<object>(HttpMethod.Post, $"/api/tickets/{id}/reply", new { content }, ct);
+
     public Task<TicketCall<CreateTicketResultDto>> CreateAsync(CreateTicketRequest req, CancellationToken ct = default)
         => SendAsync<CreateTicketResultDto>(HttpMethod.Post, "/api/tickets", req, ct);
 

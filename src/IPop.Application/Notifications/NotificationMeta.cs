@@ -8,8 +8,9 @@ public enum NotificationTag { Urgent, Sign, Kpi, Info }
 /// <param name="TargetKey">Only when the link does not name the thing itself (a room meeting's reminder: "meeting:{id}").</param>
 /// <param name="Needs">One of <see cref="NotificationNeed"/>; an unknown value is ignored.</param>
 /// <param name="NeedsUntil">When the action is pointless anyway (the meeting is over).</param>
+/// <param name="Silent">Only a line in the list: no pop-up, sound or push (a task that is due today).</param>
 public sealed record NotificationMeta(IReadOnlyList<NotificationTag>? Tags = null, string? TargetKey = null,
-    string? Needs = null, DateTime? NeedsUntil = null);
+    string? Needs = null, DateTime? NeedsUntil = null, bool Silent = false);
 
 /// What a notification waits for (NotificationDelivery.Needs).
 public static class NotificationNeed

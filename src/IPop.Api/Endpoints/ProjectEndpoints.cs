@@ -14,7 +14,7 @@ public static class ProjectEndpoints
     {
         var g = app.MapGroup("/api/projects").RequireAuthorization().RequirePermission("projects.read");
         // NIK and position are admin-only: every response here is masked for everyone else.
-        g.AddEndpointFilter(ProjectNikPrivacy.Filter);
+        g.AddEndpointFilter(ProjectNikPrivacy.Filter).AddEndpointFilter(IPop.Api.Notifications.OutsideProjectFilter.Filter);
         ProjectNikPrivacy.MapMeetingInvitees(g);
         ProjectStatusSetEndpoints.Map(g);
         ProjectTemplatePreviewEndpoints.Map(g);
@@ -805,13 +805,16 @@ public static class ProjectEndpoints
 
         // GET /api/projects/tasks/{taskId}/comments — komentar + balasan satu tingkat.
         g.MapGet("/tasks/{taskId:guid}/comments", async (Guid taskId,
-            HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, CancellationToken ct, [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
             if (!await IsTaskMember(db, taskId, userId.Value, ct))
                 return Results.Json(new { code = "forbidden", message = "Not a project member." }, statusCode: 403);
 
+            // Every task view (panel, page, phone, large Notifier popup) loads this when it opens. Before the read, so a mention
+            // that arrives in between is never closed unseen.
+            await IPop.Infrastructure.Projects.ProjectNeeds.MentionSeenAsync(needs, taskId, userId.Value);
             var rows = await db.ProjectTaskComments.AsNoTracking()
                 .Where(c => c.TaskId == taskId && !c.IsDeleted)
                 .Include(c => c.Author)
@@ -823,7 +826,8 @@ public static class ProjectEndpoints
 
         // POST /api/projects/tasks/{taskId}/comments — komentar baru / balasan.
         g.MapPost("/tasks/{taskId:guid}/comments", async (Guid taskId, AddTaskCommentRequest req,
-            HttpContext http, IPopDbContext db, IRealtime realtime, IPop.Application.Notifications.INotificationGatewayService gateway, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, IRealtime realtime, IPop.Application.Notifications.INotificationGatewayService gateway, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -852,6 +856,7 @@ public static class ProjectEndpoints
             });
             await db.SaveChangesAsync(ct);
 
+            await IPop.Infrastructure.Projects.ProjectNeeds.MentionSeenAsync(needs, taskId, userId.Value);
             var author = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
             await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, comment.Id, userId.Value, comment.Content, ct);
             await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));

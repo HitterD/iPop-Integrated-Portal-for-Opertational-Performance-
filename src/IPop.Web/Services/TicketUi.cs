@@ -220,12 +220,22 @@ public static class TicketUi
         return string.IsNullOrEmpty(time) ? s : $"{s}, {time}";
     }
 
-    /// "PC · Requested time: Tue 13 Oct, 09:00": the visit on the ticket, else the slot picked on the form.
-    public static string InstallLine(string hardware, TicketVisitDto? visit, string? date, string? time)
+    /// The installation slot, or null: the visit iDesk has, else the slot picked on the form. Every slot is the
+    /// requester's wish until iDesk can confirm one, so it is never called the "ICT visit".
+    public static string? RequestedTime(TicketDetailDto t)
+        => t.Visit is { } v ? Local(v.Start).ToString("ddd d MMM, HH:mm", En)
+            : ScheduleLabel(t.ScheduledDate, t.ScheduledTime) is { Length: > 0 } picked ? picked : null;
+
+    /// Chat day separators and bubble times.
+    public static string DayLabel(DateTime utc, DateTime? now = null)
     {
-        var when = visit is { } v ? Local(v.Start).ToString("ddd d MMM, HH:mm", En) : ScheduleLabel(date, time);
-        return when.Length == 0 ? hardware : $"{hardware} · Requested time: {when}";
+        var t = Local(utc); var n = now ?? DateTime.Now;
+        if (t.Date == n.Date) return "Today";
+        if (t.Date == n.Date.AddDays(-1)) return "Yesterday";
+        return t.ToString(t.Year == n.Year ? "d MMM" : "d MMM yyyy", En);
     }
+
+    public static string Clock(DateTime utc) => Local(utc).ToString("HH:mm", En);
 
     // ── SLA ──
     /// (css, label) for the Target row: Met / Missed / On track / "x h left" / Overdue.
@@ -307,6 +317,12 @@ public static class TicketUi
         }
         if (rows.Count == 0 && t.Status == TicketStatus.Sending)
             rows.Add(new("waiting", "inf", "loader", new MarkupString("Waiting for iDesk to answer"), Stamp(t.CreatedAt, now)));
+        // Tickets that reached the mirror through a sync have no events. Show what is known, never invented history.
+        var newest = t.Events.Count == 0 ? t.CreatedAt : t.Events.Max(e => e.OccurredAt);
+        if (!IsPending(t.Status) && t.UpdatedAt > newest.AddMinutes(1))
+            rows.Insert(0, new($"updated|{t.UpdatedAt.Ticks}", "inf", "refresh-cw", new MarkupString("Last update"), Stamp(t.UpdatedAt, now)));
+        if (!t.Events.Any(e => e.Kind == "created"))
+            rows.Add(new("filed", "ok", "send", new MarkupString("Ticket created"), Stamp(t.CreatedAt, now)));
         return rows;
     }
 

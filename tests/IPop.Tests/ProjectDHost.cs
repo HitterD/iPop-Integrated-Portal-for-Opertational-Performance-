@@ -57,6 +57,7 @@ internal sealed class ProjectDHost : IAsyncDisposable
         s.AddSingleton<IPermissionEvaluator, AllowAll>();
         s.AddSingleton<IRealtime, HubWorld.Realtime>();
         s.AddSingleton<INotificationGatewayService, HubWorld.Gateway>();
+        s.AddScoped<INotificationNeeds, IPop.Infrastructure.Notifications.NotificationNeeds>();
         s.AddSingleton(_ => System.Reflection.DispatchProxy.Create<IChatNotifier, NoopNotifier>());
         s.AddScoped<ITaskFileService>(_ => throw new NotSupportedException("not used"));
         s.AddScoped<IProjectService, ProjectService>();

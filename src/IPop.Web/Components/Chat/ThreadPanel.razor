@@ -51,6 +51,9 @@
     private Guid? loadedFor;
     private bool subscribed;
     private bool isOpen => ParentId.HasValue;
+    private Guid? seenFor;          // thread the next two belong to
+    private Guid? seenUpTo;         // newest reply already reported as seen
+    private Guid? loadedUpTo;       // last reply of a thread longer than the page shows; null when all are on screen
 
     protected override async Task OnParametersSetAsync()
     {
@@ -61,9 +64,10 @@
             ChatSvc.MessageEdited += OnEdited;
             ChatSvc.MessageDeleted += OnDeleted;
             ChatSvc.ConnectionChanged += OnConnectionChanged;
+            ChatSvc.BecameAttentive += OnAttentive;
         }
         // The page re-renders this panel often (the cascaded host); fetch once per thread.
-        if (ParentId != loadedFor) { loadedFor = ParentId; await Load(); }
+        if (ParentId != loadedFor) { loadedFor = ParentId; replies = []; await Load(); }
     }
 
     private async Task Load()
@@ -73,11 +77,34 @@
         try
         {
             var res = await Auth.GetAsync<PagedResult<MessageDto>>($"/api/chat/messages/{ParentId.Value}/thread?pageSize=50");
-            if (res != null) { replies = res.Items.ToList(); seenKeys = replies.Select(r => r.IdempotencyKey).ToHashSet(); }
+            if (res != null)
+            {
+                replies = res.Items.ToList(); seenKeys = replies.Select(r => r.IdempotencyKey).ToHashSet();
+                loadedUpTo = res.TotalCount > replies.Count ? replies.LastOrDefault()?.Id : null;
+            }
         }
         catch (Exception ex) { error = ex.Message; }
         finally { loading = false; }
+        await ReportSeen();
     }
+
+    /// Tells the server a mention of me in this thread was seen: only from an attended page, and only up to what is shown.
+    private async Task ReportSeen()
+    {
+        if (ParentId is not { } parentId || !ChatSvc.CanMarkRead || !replies.Any(r => ChatIdentity.MentionsMe(r, Auth.Me))) return;
+        if (seenFor != parentId) { seenFor = parentId; seenUpTo = null; }
+        var upTo = loadedUpTo ?? replies[^1].Id;
+        if (seenUpTo == upTo) return;
+        seenUpTo = upTo;
+        try
+        {
+            var res = await Auth.SendAsync(HttpMethod.Post, $"/api/chat/messages/{parentId}/thread/read", new { upTo });
+            if (!res.IsSuccessStatusCode) seenUpTo = null;
+        }
+        catch (Exception) { seenUpTo = null; }   // the next reply or return to the tab tries again
+    }
+
+    private void OnAttentive() => _ = InvokeAsync(ReportSeen);
 
     private void OnThreadReply(MessageDto reply)
     {
@@ -85,7 +112,7 @@
         if (seenKeys.Contains(reply.IdempotencyKey)) return;
         seenKeys.Add(reply.IdempotencyKey);
         replies.Add(reply);
-        _ = InvokeAsync(StateHasChanged);
+        _ = InvokeAsync(async () => { StateHasChanged(); await ReportSeen(); });
     }
 
     private void OnEdited(MessageDto edited)
@@ -165,5 +192,6 @@
         ChatSvc.MessageEdited -= OnEdited;
         ChatSvc.MessageDeleted -= OnDeleted;
         ChatSvc.ConnectionChanged -= OnConnectionChanged;
+        ChatSvc.BecameAttentive -= OnAttentive;
     }
 }

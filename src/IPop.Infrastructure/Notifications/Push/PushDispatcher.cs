@@ -38,10 +38,11 @@ public sealed record PushPayload(
 /// toast is rebuilt from current data on every attempt so a retry never shows something the
 /// user may no longer see (left room, muted, preview off, call already answered). Runs in
 /// <see cref="PushWorker"/>, never on a request.
-public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
+public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport transport, IDataProtectionProvider dataProtection,
     ILogger<PushDispatcher> log, IDesktopToastSink? desktop = null, INativePushTransport? native = null,
-    IPop.Application.Realtime.IRealtime? realtime = null)
+    IPop.Application.Realtime.IRealtime? realtime = null, NotificationOptions? options = null)
 {
+    private readonly NotificationOptions opts = options ?? NotificationOptions.Default;
     private bool NativeOn => native is { IsConfigured: true };
     private bool AnyOn => transport.IsConfigured || NativeOn;
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -460,14 +461,14 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var mentioned = await db.ChatMentions.AsNoTracking()
             .Where(m => m.MessageId == msg.Id && !m.SuppressNotification)
             .Select(m => m.UserId).ToListAsync(ct);
-        var silenced = await SilencedAsync(db, members, "chat.message", "normal", now, ct);
+        var silenced = (await ChatQuietAsync(members, msg.SenderId, msg.RoomType, now, ct)).Keys;
 
         // Emergency broadcasts ignore room mutes, quiet hours and muted types.
         var recipients = (emergency
             ? members.Except(blockers)
             : members.Except(silencedRoom).Except(blockers).Except(mentioned).Except(silenced)).ToHashSet();
 
-        var previewOff = emergency ? [] : await PreviewOffAsync(recipients, ct);
+        var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat: true, opts, ct);
         var title = emergency ? $"🚨 EMERGENCY · {msg.RoomName ?? msg.SenderName}"
             : msg.RoomType == "group" ? $"{msg.SenderName} · {msg.RoomName ?? "Group"}" : msg.SenderName;
         var preview = msg.Type == "sticker" ? "🎨 Sticker" : ChatPreview(msg.Content, msg.Files);
@@ -535,7 +536,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
             var name = isGroup ? (string.IsNullOrWhiteSpace(msg.RoomName) ? "Group" : msg.RoomName!) : msg.SenderName;
             var body = isGroup ? $"{msg.SenderName}: {preview}" : preview;
             var changed = await IPop.Infrastructure.Notifications.ChatHistoryNotifications.UpsertAsync(db, msg.RoomId, msg.SenderId, name, body,
-                recipients, msg.CreatedAt, ct);
+                recipients, msg.CreatedAt, ct, await ChatQuietAsync(recipients, msg.SenderId, msg.RoomType, now, ct), log);
             await ChatNotificationCleanup.RecheckAsync(db, msg.Id, changed, ct);
             IPop.Infrastructure.Notifications.ChatHistoryNotifications.DetachRows(db);
             if (changed.Count > 0 && realtime is not null)
@@ -557,7 +558,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     private async Task<Audience?> NotifAudienceAsync(PushJob job, IReadOnlyCollection<Guid>? only, DateTime now, CancellationToken ct)
     {
         var req = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == job.RefId)
-            .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority }).FirstOrDefaultAsync(ct);
+            .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority, r.TagMask, r.ActorUserId }).FirstOrDefaultAsync(ct);
         if (req is null || NotificationCleanup.IsDeletedText(req.Body)) return null;   // deleted while this waited
         var eventType = job.EventType ?? req.EventType;
         var priority = job.Priority ?? req.Priority;
@@ -567,8 +568,9 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var candidates = Restrict(ParseIds(job.UserIds), only);
         var users = await db.Users.AsNoTracking().Where(u => candidates.Contains(u.Id) && u.IsActive).Select(u => u.Id).ToListAsync(ct);
         // No copy in the inbox any more (deleted, or access to a private topic was taken away): no toast either.
-        users = await db.NotificationDeliveries.AsNoTracking()
-            .Where(d => d.RequestId == req.Id && users.Contains(d.UserId)).Select(d => d.UserId).ToListAsync(ct);
+        var levels = await db.NotificationDeliveries.AsNoTracking()
+            .Where(d => d.RequestId == req.Id && users.Contains(d.UserId)).ToDictionaryAsync(d => d.UserId, d => d.Level, ct);
+        users = [.. levels.Keys];
         // Chat notifications share the room's tag so they replace that room's message toast.
         var roomId = isChat ? ChatRoomOf(req.TargetUrl) : null;
         if (roomId is { } rid)
@@ -576,16 +578,17 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                 .Where(m => m.RoomId == rid && m.LeftAt == null && users.Contains(m.UserId)).Select(m => m.UserId).ToListAsync(ct);
         if (!emergency)
         {
-            var silenced = await SilencedAsync(db, users, eventType, priority, now, ct, req.TargetUrl);
-            users = users.Where(u => !silenced.Contains(u)).ToList();
+            var silenced = await NotificationQuiet.ReasonsAsync(db, users, new QuietFacts(eventType, req.TargetUrl, priority, req.TagMask, req.ActorUserId, levels.GetValueOrDefault, BusyMutes: true), opts, now, ct);
+            users = users.Where(u => !silenced.ContainsKey(u)).ToList();
         }
         var recipients = users.ToHashSet();
-        var previewOff = isChat && !emergency ? await PreviewOffAsync(recipients, ct) : [];
+        var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat, opts, ct);
         var tag = roomId is { } r ? $"chat:{r}" : $"notif:{req.Id:N}";
         var title = job.Title ?? req.Title;
+        var hidden = NotificationHiddenText.Of(eventType, req.TargetUrl, title, req.Body);
         return new Audience(isChat ? "chat" : "notif", recipients.ToList(),
             uid => recipients.Contains(uid)
-                ? new PushPayload(isChat ? "chat" : "notif", title, previewOff.Contains(uid) ? "New message" : req.Body,
+                ? new PushPayload(isChat ? "chat" : "notif", previewOff.Contains(uid) ? hidden.Title : title, previewOff.Contains(uid) ? hidden.Body : req.Body,
                     req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null)
                 : null,
             priority == "high", job.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 24));
@@ -684,59 +687,6 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         }
         catch (System.Security.Cryptography.CryptographicException) { return null; }
     }
-
-    // ── Preferences ───────────────────────────────────────────────────────────
-
-    /// Users whose preferences silence this event now: a muted type, or quiet hours unless
-    /// the event is high priority and they let important ones through.
-    internal static async Task<HashSet<Guid>> SilencedAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds,
-        string eventType, string priority, DateTime now, CancellationToken ct, string? targetUrl = null)
-    {
-        var prefs = await db.NotificationPreferences.AsNoTracking()
-            .Where(p => userIds.Contains(p.UserId) && (p.QuietHoursEnabled || p.MutedTypes != ""))
-            .Select(p => new { Pref = p, p.User.TimeZoneId })
-            .ToListAsync(ct);
-        var silenced = prefs.Where(x => IsSilenced(x.Pref, x.TimeZoneId, eventType, priority, now, targetUrl))
-            .Select(x => x.Pref.UserId).ToHashSet();
-        silenced.UnionWith(await BusyAsync(db, userIds, now, ct));
-        return silenced;
-    }
-
-    /// Users whose Busy mutes alerts right now (online, and a timed Busy not yet over).
-    internal static async Task<List<Guid>> BusyAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, DateTime now, CancellationToken ct)
-    {
-        var rows = await db.Users.AsNoTracking()
-            .Where(u => userIds.Contains(u.Id) && u.PresenceManualStatus == "busy")
-            .Select(u => new { u.Id, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc })
-            .ToListAsync(ct);
-        return rows.Where(u => PresenceStatus.IsBusy(u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc, now))
-            .Select(u => u.Id).ToList();
-    }
-
-    internal static bool IsSilenced(NotificationPreference pref, string? timeZoneId, string eventType, string priority, DateTime now,
-        string? targetUrl = null)
-    {
-        if (!string.IsNullOrWhiteSpace(pref.MutedTypes))
-        {
-            var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (IPop.Application.Notifications.NotificationCategory.IsMuted(muted, eventType, targetUrl,
-                    NotificationGatewayService.ClassifyEventType(eventType)))
-                return true;
-        }
-        if (pref.QuietHoursEnabled && !(priority == "high" && pref.AllowImportant))
-        {
-            TimeZoneInfo tz;
-            try { tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId ?? "SE Asia Standard Time"); }
-            catch (TimeZoneNotFoundException) { tz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
-            if (NotificationGatewayService.IsInQuietHours(pref, now, tz)) return true;
-        }
-        return false;
-    }
-
-    private async Task<HashSet<Guid>> PreviewOffAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct) =>
-        (await db.NotificationPreferences.AsNoTracking()
-            .Where(p => userIds.Contains(p.UserId) && !p.PushShowPreview)
-            .Select(p => p.UserId).ToListAsync(ct)).ToHashSet();
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

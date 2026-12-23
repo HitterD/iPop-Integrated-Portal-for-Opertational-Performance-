@@ -32,9 +32,17 @@ public static class NotificationCleanup
         return rows.SelectMany(r => r.Deliveries).Select(d => d.UserId).Distinct().ToList();
     }
 
+    /// Load the deliveries with the rows: what they wait for ends too.
     internal static void StageDeletedText(IEnumerable<NotificationRequest> rows, string text = DeletedText)
     {
-        foreach (var r in rows) { r.Body = text; r.UpdatedAt = DateTime.UtcNow; }
+        var now = DateTime.UtcNow;
+        foreach (var r in rows)
+        {
+            r.Body = text;
+            r.UpdatedAt = now;
+            // Nobody can answer or sign it any more. Only these copies: others about the same thing still wait.
+            foreach (var d in r.Deliveries.Where(d => d.Needs is not null && d.NeedsResolvedAt is null)) { d.NeedsResolvedAt = now; d.UpdatedAt = now; }
+        }
     }
 
     /// Queues a "close" for toasts with this tag. The push worker sends it to the browsers and phones that showed one, tells the
@@ -54,7 +62,7 @@ public static class ChatNotificationCleanup
         if (message.Type == "system") return;
         var (id, room, sender, at) = (message.Id, $"/chat/{message.RoomId}", message.SenderId, message.CreatedAt);
         var (mention, emergency) = ($"chat-mention-{id:N}", $"chat-emergency-{id:N}");
-        var rows = await db.NotificationRequests.Where(r => r.Client.ClientId == ChatHistoryNotifications.ClientSlug
+        var rows = await db.NotificationRequests.Include(r => r.Deliveries.Where(d => d.Needs != null && d.NeedsResolvedAt == null)).Where(r => r.Client.ClientId == ChatHistoryNotifications.ClientSlug
                 && (r.IdempotencyKey.StartsWith(mention) || r.IdempotencyKey == emergency
                     // UpsertAsync stamps the message's own time on the copy.
                     || (r.EventType == ChatHistoryNotifications.EventType && r.TargetUrl == room && r.ActorUserId == sender && r.Deliveries.Any(d => d.DeliveredAt == at))))

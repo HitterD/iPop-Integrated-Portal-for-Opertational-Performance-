@@ -14,7 +14,8 @@ public sealed class OutsidePasscodeFilter : IEndpointFilter
         return (result as IValueHttpResult)?.Value switch
         {
             PagedResult<MessageDto> p => Results.Ok(p with { Items = p.Items.Select(Hide).ToList() }),
-            PagedResult<RoomListDto> p => Results.Ok(p with { Items = p.Items.Select(r => r with { LastMessage = r.LastMessage is null ? null : PasscodeMask.Message(r.LastMessage) }).ToList() }),
+            PagedResult<RoomListDto> p => Results.Ok(p with { Items = p.Items.Select(r => r with { Name = r.Name is null ? null : PasscodeMask.Title(r.Name), LastMessage = r.LastMessage is null ? null : PasscodeMask.Message(r.LastMessage) }).ToList() }),
+            ChatRoomDto r => Results.Ok(r with { Name = r.Name is null ? null : PasscodeMask.Title(r.Name), Description = r.Description is null ? null : PasscodeMask.Body(r.Description) }),
             _ => result,
         };
     }

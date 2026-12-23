@@ -42,6 +42,7 @@ public sealed partial class HubResolutionService
         core.AddSystem(topicId, "solved", $"{name} marked the topic as solved" + (made > 0 ? $" · {made} task{(made > 1 ? "s" : "")} added to Projects" : ""), now);
         await core.TouchReadAsync(me, topicId, now, ct);
         await db.SaveChangesAsync(ct);
+        await core.CloseNeedsAsync(topicId);
 
         var others = (await core.MemberIdsAsync(topicId, ct)).Where(id => id != me).ToList();
         var first = points.OrderBy(p => p.Position).First();

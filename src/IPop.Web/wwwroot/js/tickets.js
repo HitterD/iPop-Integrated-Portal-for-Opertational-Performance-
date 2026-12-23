@@ -15,7 +15,7 @@ window.ipopTickets = (() => {
     el.addEventListener('animationend', () => el.classList.remove(cls), { once: true });
   }
 
-  /** The blue selection highlight glides to the selected row (380 ms). */
+  /** The selection highlight glides to the selected row (380 ms). */
   function glide(rootSel, instant) {
     const root = $(rootSel);
     if (!root) return;
@@ -115,5 +115,38 @@ window.ipopTickets = (() => {
     });
   }
 
-  return { replay, stagger, glide, flipFirst, flipPlay, focusError, focus, caretEnd, scrollTop, leave, countWidget, reduced };
+  /** The reply box grows with its text (CSS caps it). */
+  function fit(sel) {
+    const el = $(sel);
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.value) el.style.height = el.scrollHeight + 2 + 'px';
+  }
+
+  /** Chat opens, and stays, at its newest message. */
+  function toEnd(sel) {
+    const el = $(sel);
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+
+  /** Phones: brings the message just sent into view. */
+  function showLast(sel) {
+    const all = document.querySelectorAll(sel);
+    if (all.length) all[all.length - 1].scrollIntoView({ block: 'center' });
+  }
+
+  // Reply box: Enter sends, Shift+Enter breaks the line (like the chat).
+  if (window.document && document.addEventListener) {
+    document.addEventListener('keydown', e => {
+      const el = e.target;
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !el.matches || !el.matches('.tk2-cmp textarea')) return;
+      e.preventDefault();
+      el.closest('.tk2-cmp').querySelector('.tk2-send').click();
+    });
+    document.addEventListener('input', e => {
+      if (e.target.matches && e.target.matches('.tk2-cmp textarea')) fit(e.target);
+    });
+  }
+
+  return { fit, toEnd, showLast, replay, stagger, glide, flipFirst, flipPlay, focusError, focus, caretEnd, scrollTop, leave, countWidget, reduced };
 })();

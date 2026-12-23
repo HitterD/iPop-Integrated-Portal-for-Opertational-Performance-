@@ -22,7 +22,8 @@ public sealed class NotificationGatewayService(
     ILogger<NotificationGatewayService> logger,
     INotificationRealtimeBroadcaster broadcaster,
     Push.PushQueue? push = null,
-    IPop.Application.Realtime.IRealtime? realtime = null) : INotificationGatewayService
+    IPop.Application.Realtime.IRealtime? realtime = null,
+    NotificationOptions? options = null) : INotificationGatewayService
 {
     private const int MaxAttempts = 3;
 
@@ -113,6 +114,9 @@ public sealed class NotificationGatewayService(
         db.NotificationRequests.Add(request);
 
         string? targetKey = null;
+        var notUrgent = NotificationTags.Has(request.TagMask, NotificationTag.Urgent) && req.ActorUserId is { } sender
+            ? (await db.NotificationSenderRules.AsNoTracking().Where(x => x.SenderId == sender && x.Rule == NotificationSenderRule.NotUrgent).Select(x => x.UserId).ToListAsync(ct)).ToHashSet()
+            : [];
         foreach (var userId in recipients)
         {
             var delivery = new NotificationDelivery
@@ -125,7 +129,7 @@ public sealed class NotificationGatewayService(
                 CreatedAt = now,
                 UpdatedAt = now,
             };
-            NotificationFocus.Stamp(request, delivery, now, meta);
+            NotificationFocus.Stamp(request, delivery, now, meta, notUrgent.Contains(userId));
             targetKey = delivery.TargetKey;
             db.NotificationDeliveries.Add(delivery);
         }
@@ -154,7 +158,7 @@ public sealed class NotificationGatewayService(
         request.Status = NotificationStatus.Processing;
         request.QueuedAt = now;
         request.UpdatedAt = now;
-        await ProcessDeliveriesAsync(request.Id, ct);
+        await ProcessDeliveriesAsync(request.Id, meta?.Silent == true, ct);
 
         return new NotificationEnqueueResult(
             true, null, null, request.Id, request.Status,
@@ -344,7 +348,7 @@ public sealed class NotificationGatewayService(
             _ => null,
         } : null;
 
-    private async Task ProcessDeliveriesAsync(Guid requestId, CancellationToken ct)
+    private async Task ProcessDeliveriesAsync(Guid requestId, bool silent, CancellationToken ct)
     {
         var deliveries = await db.NotificationDeliveries.Where(d => d.RequestId == requestId).ToListAsync(ct);
         var now = DateTime.UtcNow;
@@ -363,7 +367,12 @@ public sealed class NotificationGatewayService(
             .Where(x => deliveryUsers.Contains(x.UserId) && x.LastSeenAt >= desktopSince)
             .Select(x => x.UserId).Distinct().ToListAsync(ct)).ToHashSet();
 
-        var silenced = new HashSet<Guid>(); // quiet hours / muted type: no Windows toast either
+        // No Windows toast for these either: INFO, a muted type, quiet hours, Important only…
+        var opts = options ?? NotificationOptions.Default;
+        var levels = deliveries.ToDictionary(d => d.UserId, d => d.Level);
+        var quiet = silent ? deliveryUsers.ToDictionary(u => u, _ => NotificationQuiet.Silent)
+            : await NotificationQuiet.ReasonsAsync(db, deliveryUsers, new QuietFacts(request.EventType, request.TargetUrl, request.Priority, request.TagMask, request.ActorUserId, levels.GetValueOrDefault), opts, now, ct);
+        var silenced = quiet.Keys.ToHashSet();
         foreach (var d in deliveries)
         {
             var lastSeen = userPresence.GetValueOrDefault(d.UserId);
@@ -376,39 +385,11 @@ public sealed class NotificationGatewayService(
             d.DeliveredAt = now;
             d.UpdatedAt = now;
 
-            // Fase 4: cek preferensi jam senyap & jenis yang dibisukan
-            var pref = await db.NotificationPreferences.AsNoTracking()
-                .FirstOrDefaultAsync(p => p.UserId == d.UserId, ct);
-            if (pref is not null)
+            if (quiet.TryGetValue(d.UserId, out var why))
             {
-                if (pref.QuietHoursEnabled)
-                {
-                    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == d.UserId, ct);
-                    var timeZoneId = user?.TimeZoneId ?? "SE Asia Standard Time";
-                    var userTimeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-
-                    if (IsInQuietHours(pref, now, userTimeZone))
-                    {
-                        if (request.Priority != "high" || !pref.AllowImportant)
-                        {
-                            d.Channel = NotificationChannel.Push; // deferred — not shown as toast
-                            silenced.Add(d.UserId);
-                            logger.LogDebug("Notification deferred (quiet hours): user {UserId}, request {RequestId}", d.UserId, d.RequestId);
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(pref.MutedTypes))
-                {
-                    var mod = ClassifyEventType(request.EventType);
-                    var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (IPop.Application.Notifications.NotificationCategory.IsMuted(muted, request.EventType, request.TargetUrl, mod))
-                    {
-                        d.Channel = NotificationChannel.Push; // suppressed from realtime SignalR toast
-                        silenced.Add(d.UserId);
-                        logger.LogDebug("Notification suppressed (muted type {Type}): user {UserId}, request {RequestId}", mod, d.UserId, d.RequestId);
-                    }
-                }
+                d.Channel = NotificationChannel.Push;   // not shown as a toast; the list and the bell have it
+                d.QuietReason = why;
+                logger.LogDebug("Notification quiet ({Reason}): user {UserId}, request {RequestId}", why, d.UserId, d.RequestId);
             }
 
             // v2: enqueue a real send job here; v1 stub marks delivered + logs.
@@ -438,7 +419,7 @@ public sealed class NotificationGatewayService(
         // online or not; saved with the request's final state. The worker re-checks preferences on send.
         var toast = deliveries.Select(d => d.UserId).Where(u => !silenced.Contains(u)).Distinct().ToList();
         if (push is not null && toast.Count > 0)
-            Push.PushQueue.Add(db, "notif", requestId, toast, request.EventType, request.Priority);
+            Push.PushQueue.Add(db, "notif", requestId, toast, request.EventType, NotificationEffects.PriorityOf(request.Priority, request.TagMask, null));
         await db.SaveChangesAsync(ct);
         push?.Notify();
 
@@ -448,6 +429,8 @@ public sealed class NotificationGatewayService(
             .Where(d => d.Channel == NotificationChannel.SignalR)
             .Select(d => ToState(d, request))
             .ToList();
+        if (states.Count > 0 && await NotificationQuiet.HidesContentAsync(db, states.Select(x => x.UserId).ToList(), isChat: false, opts, ct) is { Count: > 0 } hides)
+            states = states.Select(x => x with { HideContent = hides.Contains(x.UserId) }).ToList();
         if (states.Count > 0)
             await broadcaster.BroadcastAsync(states, ct);
 

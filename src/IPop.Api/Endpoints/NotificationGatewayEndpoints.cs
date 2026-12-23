@@ -529,6 +529,7 @@ public static partial class NotificationGatewayEndpoints
 
         MapInboxExisting(v1);
         MapGroups(v1);
+        MapFocus(v1);
 
         return app;
     }

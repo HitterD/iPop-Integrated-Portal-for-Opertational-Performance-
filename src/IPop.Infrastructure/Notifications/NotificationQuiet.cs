@@ -1,0 +1,83 @@
+using IPop.Application.Notifications;
+using IPop.Core.Entities;
+using IPop.Core.Presence;
+using IPop.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace IPop.Infrastructure.Notifications;
+
+/// What a pop-up decision needs to know about one notification. <paramref name="LevelOf"/>: per person, since a reader may not
+/// take URGENT from this sender. <paramref name="BusyMutes"/>: chat and pushes are always held while Busy; the live
+/// notification of other modules is held by the app itself, except URGENT, which must not break through.
+public sealed record QuietFacts(string EventType, string? TargetUrl, string Priority, short TagMask, Guid? ActorId, Func<Guid, string?> LevelOf,
+    bool DirectChat = false, bool BusyMutes = false);
+
+/// Who gets no pop-up, sound or push for a notification, and why (NotificationDelivery.QuietReason). It is in their list anyway.
+public static class NotificationQuiet
+{
+    public const string Info = NotificationViews.QuietInfo, Muted = "muted", QuietHours = "quiet_hours", Busy = "busy", Important = "important_only", Silent = "silent";
+
+    public static async Task<Dictionary<Guid, string>> ReasonsAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, QuietFacts f, NotificationOptions options, DateTime now, CancellationToken ct)
+    {
+        var reasons = new Dictionary<Guid, string>();
+        if (f.EventType == "chat.emergency" || userIds.Count == 0) return reasons;
+        if (f.TagMask != 0) foreach (var u in userIds) if (f.LevelOf(u) == "info") reasons[u] = Info;
+
+        var prefs = await db.NotificationPreferences.AsNoTracking()
+            .Where(p => userIds.Contains(p.UserId) && (p.QuietHoursEnabled || p.MutedTypes != ""))
+            .Select(p => new { Pref = p, p.User.TimeZoneId }).ToListAsync(ct);
+        foreach (var x in prefs)
+            if (ReasonOf(x.Pref, x.TimeZoneId, f.EventType, NotificationEffects.PriorityOf(f.Priority, f.TagMask, f.LevelOf(x.Pref.UserId)), now, f.TargetUrl) is { } why)
+                reasons.TryAdd(x.Pref.UserId, why);
+
+        var busyMatters = f.BusyMutes ? userIds : f.TagMask != 0 ? userIds.Where(u => f.LevelOf(u) == "urgent").ToList() : [];
+        if (busyMatters.Count > 0)
+            foreach (var u in await BusyAsync(db, busyMatters, now, ct)) reasons.TryAdd(u, Busy);
+
+        var rest = userIds.Where(u => !reasons.ContainsKey(u) && !NotificationEffects.IsImportant(f.EventType, f.TargetUrl, f.LevelOf(u))).ToList();
+        if (rest.Count == 0) return reasons;
+        var personal = f.ActorId is not null && (f.DirectChat || NotificationCategory.Of(f.EventType, f.TargetUrl) == NotificationCategory.Mail);
+        foreach (var u in await ImportantOnly.ActiveAsync(db, rest, options, ct))
+            if (!personal || !await NotificationLeaders.IsLeaderOrVipAsync(db, u, f.ActorId!.Value, now, ct)) reasons[u] = Important;
+        return reasons;
+    }
+
+    /// Users whose Busy mutes alerts right now (online, and a timed Busy not yet over).
+    internal static async Task<List<Guid>> BusyAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, DateTime now, CancellationToken ct)
+    {
+        var rows = await db.Users.AsNoTracking()
+            .Where(u => userIds.Contains(u.Id) && u.PresenceManualStatus == "busy")
+            .Select(u => new { u.Id, u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc })
+            .ToListAsync(ct);
+        return rows.Where(u => PresenceStatus.IsBusy(u.PresenceLastSeenAt, u.PresenceManualStatus, u.PresenceBusyUntilUtc, now))
+            .Select(u => u.Id).ToList();
+    }
+
+    /// A muted type, or quiet hours unless the event is high priority and they let important ones through; else null.
+    internal static string? ReasonOf(NotificationPreference pref, string? timeZoneId, string eventType, string priority, DateTime now, string? targetUrl = null)
+    {
+        if (!string.IsNullOrWhiteSpace(pref.MutedTypes))
+        {
+            var muted = pref.MutedTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (NotificationCategory.IsMuted(muted, eventType, targetUrl, NotificationGatewayService.ClassifyEventType(eventType))) return Muted;
+        }
+        if (pref.QuietHoursEnabled && !(priority == "high" && pref.AllowImportant))
+        {
+            TimeZoneInfo tz;
+            try { tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId ?? "SE Asia Standard Time"); }
+            catch (TimeZoneNotFoundException) { tz = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"); }
+            if (NotificationGatewayService.IsInQuietHours(pref, now, tz)) return QuietHours;
+        }
+        return null;
+    }
+
+    /// People whose pop-ups must not show what a notification says. Until Hide content is switched on for every module this
+    /// is the old push setting, and only for chat.
+    internal static async Task<HashSet<Guid>> HidesContentAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, bool isChat, NotificationOptions options, CancellationToken ct)
+    {
+        if (!options.HideContentAllModules && !isChat) return [];
+        var rows = db.NotificationPreferences.AsNoTracking().Where(p => userIds.Contains(p.UserId));
+        rows = options.HideContentAllModules ? rows.Where(p => p.HideContent ?? !p.PushShowPreview) : rows.Where(p => !p.PushShowPreview);
+        return (await rows.Select(p => p.UserId).ToListAsync(ct)).ToHashSet();
+    }
+}

@@ -83,6 +83,7 @@ public sealed class HttpIdeskClient : IIdeskClient
     private readonly ILogger<HttpIdeskClient> _logger;
     private readonly ResiliencePipeline<HttpResponseMessage> _reads;
     private readonly ResiliencePipeline<HttpResponseMessage> _writes;
+    private readonly ResiliencePipeline<HttpResponseMessage> _once;   // no retry at all
 
     public HttpIdeskClient(HttpClient http, IdeskOptions options, ILogger<HttpIdeskClient> logger)
     {
@@ -100,6 +101,7 @@ public sealed class HttpIdeskClient : IIdeskClient
             .Handle<HttpRequestException>().Handle<TimeoutRejectedException>()
             .HandleResult(r => r.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout));
         _writes = Pipeline(1, new PredicateBuilder<HttpResponseMessage>().Handle<HttpRequestException>());
+        _once = new ResiliencePipelineBuilder<HttpResponseMessage>().AddTimeout(CallTimeout).Build();
     }
 
     private static ResiliencePipeline<HttpResponseMessage> Pipeline(int retries, PredicateBuilder<HttpResponseMessage> handle) =>
@@ -129,7 +131,10 @@ public sealed class HttpIdeskClient : IIdeskClient
                 Strings(m, "categories"),
                 Str(m, "defaultCategory"),
                 Strings(m, "priorities"),
-                m.TryGetProperty("supportsHardwareInstallation", out var h) && h.ValueKind == JsonValueKind.True))
+                m.TryGetProperty("supportsHardwareInstallation", out var h) && h.ValueKind == JsonValueKind.True,
+                m.TryGetProperty("categoryDescriptions", out var d) && d.ValueKind == JsonValueKind.Object
+                    ? d.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String).ToDictionary(p => p.Name, p => p.Value.GetString()!)
+                    : null))
                 .Where(m => m.Slug.Length > 0).ToList();
             return new(IdeskOutcome.Ok, list);
         }
@@ -198,7 +203,8 @@ public sealed class HttpIdeskClient : IIdeskClient
     public async Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)
     {
         var body = JsonSerializer.Serialize(new { nik, content });
-        var (outcome, _, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages", body, ct);
+        // Never resent by itself: without an idempotency key iDesk would post the message twice.
+        var (outcome, _, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages", body, ct, once: true);
         return new(outcome, outcome == IdeskOutcome.Ok, msg);
     }
 
@@ -220,7 +226,7 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
     }
 
-    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
+    private async Task<(IdeskOutcome, string?, string?)> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, bool once = false)
     {
         if (!_options.IsConfigured)
         {
@@ -229,7 +235,7 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
 
         var endpoint = new Uri(new Uri(_options.BaseUrl), path);
-        var pipeline = method == HttpMethod.Get ? _reads : _writes;
+        var pipeline = method == HttpMethod.Get ? _reads : once ? _once : _writes;
         HttpStatusCode status;
         string json;
         try

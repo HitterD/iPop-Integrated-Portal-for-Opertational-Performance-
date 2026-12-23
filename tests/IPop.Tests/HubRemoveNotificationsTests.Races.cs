@@ -21,9 +21,9 @@ public partial class HubRemoveNotificationsTests
         }
     }
 
-    private static Func<DbContext, bool> Saving<T>(EntityState state) where T : class => c => c.ChangeTracker.Entries<T>().Any(x => x.State == state);
+    internal static Func<DbContext, bool> Saving<T>(EntityState state) where T : class => c => c.ChangeTracker.Entries<T>().Any(x => x.State == state);
 
-    private static IPopDbContext With(HubWorld w, Func<DbContext, bool> when, Func<Task> run) =>
+    internal static IPopDbContext With(HubWorld w, Func<DbContext, bool> when, Func<Task> run) =>
         new(new DbContextOptionsBuilder<IPopDbContext>(w.T.Options).AddInterceptors(new BeforeSave(when, run)).Options);
 
     private static async Task OutElsewhereAsync(HubWorld w, Guid topic, bool leave)

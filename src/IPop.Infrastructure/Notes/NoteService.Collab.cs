@@ -468,6 +468,7 @@ public sealed partial class NoteService
         thread.ResolvedAt = null;   // a reply reopens the thread
         thread.ResolvedById = null;
         await db.SaveChangesAsync(ct);
+        await ResolveMentionsAsync(userId, pageId);
 
         // Everyone already in the thread hears about replies, plus anyone newly mentioned.
         var participants = await db.NoteComments.Where(c => c.ThreadId == threadId && c.AuthorId != null)

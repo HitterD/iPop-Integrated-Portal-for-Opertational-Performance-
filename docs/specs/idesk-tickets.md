@@ -11,7 +11,12 @@ HC ticketing comes later through the same page; for now there is one provider (i
 
 - One page `/tickets`, thin `ITicketProvider`-style seam; HC tab hidden until a second provider exists.
 - Requester is always the signed-in user (their NIK). Everyone sees only their own tickets, admins too.
-- Read-only detail after creation: no cancel/edit/comment (iDesk API has none). "Open in iDesk" for the rest.
+- No cancel/edit/confirm after creation. Text replies can be sent from the ticket (files stay in iDesk);
+  Closed and Cancelled tickets take none. "Open in iDesk" for the rest.
+- Replies carry no idempotency key (iDesk's iPop endpoint takes none): iPop never resends by itself, and
+  "Try again" / "Edit" first re-read the chat and drop the reply if it is already there.
+- The detail is two columns (chat left, details right). The installation slot is labelled "Requested time":
+  iDesk's `visit` does not say whether ICT arranged it.
 - Queues come live from iDesk `GET /modules` (cache ~10 min). Defaults: `it-support`, `MEDIUM`; category =
   `defaultCategory` or required. Category codes are humanised (`HARDWARE_INSTALLATION` → "Hardware installation").
 - Local mirror: tickets + events in the iPop DB. Webhook events deduped by `id`.

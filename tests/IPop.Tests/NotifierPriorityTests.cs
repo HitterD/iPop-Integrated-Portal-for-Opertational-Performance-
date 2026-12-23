@@ -213,12 +213,12 @@ public class NotifierPriorityTests
         });
         t.Db.SaveChanges();
 
-        NotifierEndpoints.ForgetLeaders(me.Id);
-        var r = await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, DateTime.UtcNow, default);
+        IPop.Infrastructure.Notifications.NotificationLeaders.ForgetLeaders(me.Id);
+        var r = await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, DateTime.UtcNow, default);
 
         Assert.Equal(
             [("Maya Manager", "Manager"), ("Pak Plant", "Plant Manager"), ("Gita GM", "General Manager"), ("Dedi Director", "Director"),
-             ("Lina Level", NotifierEndpoints.TopLevelReason)],
+             ("Lina Level", IPop.Infrastructure.Notifications.NotificationLeaders.TopLevelReason)],
             r.Leaders.Select(l => (l.Name, l.Reason)).ToList());
         Assert.Equal("Sales", r.Leaders[0].Department);
         Assert.DoesNotContain(r.Leaders, l => l.Id == me.Id || l.Id == other.Id || l.Id == gone.Id);
@@ -242,9 +242,9 @@ public class NotifierPriorityTests
         var me = Person(t, "C000", "Me");
         var mgr = Person(t, "C001", "Mgr");
         Chain(t, me.Nik, null, (1, mgr.Nik));
-        NotifierEndpoints.ForgetLeaders(me.Id);
+        IPop.Infrastructure.Notifications.NotificationLeaders.ForgetLeaders(me.Id);
         var now = DateTime.UtcNow;
-        Assert.Single((await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now, default)).Leaders);
+        Assert.Single((await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now, default)).Leaders);
 
         var gm = Person(t, "C002", "Gm");
         (await t.Db.ApproverChains.SingleAsync(c => c.Nik == me.Nik)).Slot8Nik = gm.Nik;
@@ -252,10 +252,10 @@ public class NotifierPriorityTests
             Json = JsonSerializer.Serialize(new { vips = new[] { gm.Id } }), UpdatedAt = now });
         await t.Db.SaveChangesAsync();
 
-        var cached = await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(9), default);
+        var cached = await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(9), default);
         Assert.Single(cached.Leaders);
         Assert.Single(cached.Vips);
-        Assert.Equal(2, (await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(11), default)).Leaders.Count);
+        Assert.Equal(2, (await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(11), default)).Leaders.Count);
     }
 
     [Fact]
@@ -266,15 +266,15 @@ public class NotifierPriorityTests
         var mgr = Person(t, "V001", "Mgr");
         var dir = Person(t, "V002", "Dir");
         Chain(t, me.Nik, null, (1, mgr.Nik));
-        NotifierEndpoints.ForgetLeaders(me.Id);
+        IPop.Infrastructure.Notifications.NotificationLeaders.ForgetLeaders(me.Id);
         var now = DateTime.UtcNow;
-        Assert.Single((await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now, default)).Leaders);
+        Assert.Single((await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now, default)).Leaders);
 
         Chain(t, "V9", null, (9, dir.Nik));                    // someone else's chain gets a Director
-        Assert.Single((await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(1), default)).Leaders);
+        Assert.Single((await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(1), default)).Leaders);
         IPop.Application.Approval.ApproverChainVersion.Bump();  // what an approval import / edit does
-        var fresh = await NotifierEndpoints.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(2), default);
-        Assert.Contains(fresh.Leaders, l => l.Name == "Dir" && l.Reason == NotifierEndpoints.TopLevelReason);
+        var fresh = await IPop.Infrastructure.Notifications.NotificationLeaders.LeadersAsync(t.Verify(), me.Id, now.AddMinutes(2), default);
+        Assert.Contains(fresh.Leaders, l => l.Name == "Dir" && l.Reason == IPop.Infrastructure.Notifications.NotificationLeaders.TopLevelReason);
     }
 
     [Fact]

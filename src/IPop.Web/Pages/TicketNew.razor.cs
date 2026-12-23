@@ -91,6 +91,8 @@ public partial class TicketNew
         : $"{TicketUi.ScheduleLabel(s.ScheduledDate, s.ScheduledTime)} · requested time";
 
     private string Err(string key) => errKey == key ? "err" : "";
+    /// The submit bar repeats the field's message; a bare "At least 5 characters" needs its field named.
+    private string? BarError => errKey is "title" or "description" ? $"{char.ToUpperInvariant(errKey[0])}{errKey[1..]}: {errMsg}" : errMsg;
 
     // ── Lifecycle ────────────────────────────────────────────────────────
 
@@ -460,7 +462,7 @@ public partial class TicketNew
     private async Task Scroll()
     {
         StateHasChanged();
-        try { await JS.InvokeVoidAsync("ipopTickets.scrollTop", "#tk-form"); } catch (JSException) { } catch (InvalidOperationException) { }
+        try { await JS.InvokeVoidAsync("ipopTickets.scrollTop", "#tk-form-scroll"); } catch (JSException) { } catch (InvalidOperationException) { }
     }
 
     private async Task Shake(string sel)

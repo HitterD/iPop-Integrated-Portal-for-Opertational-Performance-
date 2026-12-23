@@ -1,14 +1,16 @@
 using System.Text.Json;
+using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Projects;
 
 /// Status sets (theme A2): the built-ins plus team sets. A team set is visible to its creator and to the people in
 /// the creator's department; only the creator changes or deletes it. Everything is checked here, not in the UI.
-public sealed class ProjectStatusSetService(IPopDbContext db) : IProjectStatusSetService
+public sealed class ProjectStatusSetService(IPopDbContext db, INotificationNeeds? needs = null, ILogger<ProjectStatusService>? log = null) : IProjectStatusSetService
 {
     private static readonly JsonSerializerOptions Camel = new(JsonSerializerDefaults.Web);
 
@@ -68,7 +70,7 @@ public sealed class ProjectStatusSetService(IPopDbContext db) : IProjectStatusSe
 
     public async Task<ProjectStatusResult<IReadOnlyList<ProjectStatusOptionDto>>> ApplyAsync(Guid userId, Guid projectId, Guid setId, CancellationToken ct)
     {
-        var statusService = new ProjectStatusService(db);
+        var statusService = new ProjectStatusService(db, needs, log);
         if (!await db.Projects.AnyAsync(p => p.Id == projectId && p.IsActive, ct)) return new(null, "project_not_found");
         // Permission first (the save checks it too) so a non-manager never learns which sets exist.
         if (!await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId && (m.Role == "owner" || m.Role == "manager"), ct)) return new(null, "forbidden");
