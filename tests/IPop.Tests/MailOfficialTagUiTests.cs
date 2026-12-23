@@ -73,20 +73,33 @@ public sealed class MailOfficialTagUiTests
     private static Task Pick(IRenderedComponent<MailComposer> cut, string name)
         => cut.FindAll(".mc-tagpop-it").First(b => b.QuerySelector(".mtag")!.TextContent == name).ClickAsync(new());
 
+    /// The effect texts follow the switch, so turning it on needs no change here.
+    private static string? IfLive(string text) => MailTagEffect.Live ? text : null;
+
     [Fact]
-    public async Task The_menu_says_what_each_official_tag_does_and_that_my_tags_do_nothing()
+    public void The_effect_texts_are_ready_for_the_switch()
+    {
+        Assert.Equal("Shows a quiet pop-up, no sound", MailTagEffect.Of(Kpi)!.Text);
+        Assert.Equal("Notifies, and stays in Needs action until signed", MailTagEffect.Of(Sign)!.Text);
+        Assert.Equal("Goes to the list only, no pop-up", MailTagEffect.Of(Info)!.Text);
+        Assert.Equal("Notifies recipients immediately", MailTagEffect.Of(Urgent)!.Text);
+    }
+
+    [Fact]
+    public async Task The_menu_keeps_the_meanings_and_promises_an_effect_only_when_the_switch_is_on()
     {
         var (ctx, cut, _, _) = await Open();
         using var _c = ctx;
         await cut.Find(".mc-tagbtn").ClickAsync(new());
         string? Effect(string name) => cut.FindAll(".mc-tagpop-it").First(b => b.QuerySelector(".mtag")!.TextContent == name).QuerySelector("em")?.TextContent;
-        Assert.Equal("Shows a quiet pop-up, no sound", Effect("KPI"));
-        Assert.Equal("Notifies, and stays in Needs action until signed", Effect("SIGN"));
-        Assert.Equal("Goes to the list only, no pop-up", Effect("INFO"));
-        Assert.Equal("Notifies recipients immediately", Effect("URGENT"));
+        foreach (var name in new[] { "KPI", "SIGN", "INFO", "URGENT" }) Assert.Contains($"{name} meaning", cut.Find(".mc-tagpop").TextContent);
+        Assert.Equal(IfLive("Shows a quiet pop-up, no sound"), Effect("KPI"));
+        Assert.Equal(IfLive("Notifies, and stays in Needs action until signed"), Effect("SIGN"));
+        Assert.Equal(IfLive("Goes to the list only, no pop-up"), Effect("INFO"));
+        Assert.Equal(IfLive("Notifies recipients immediately"), Effect("URGENT"));
         Assert.Null(Effect("FINANCE"));                                 // an official tag Admin added has no set effect
         Assert.Null(Effect("Team"));
-        Assert.Contains("no effect on notifications", cut.Find(".mc-tagpop-note").TextContent);
+        Assert.Equal(MailTagEffect.Live, cut.Find(".mc-tagpop").TextContent.Contains("no effect on notifications"));
     }
 
     [Fact]
@@ -98,12 +111,13 @@ public sealed class MailOfficialTagUiTests
         await cut.Find(".mc-tagbtn").ClickAsync(new());
         await Pick(cut, "Team");
         Assert.Empty(cut.FindAll(".mc-eff"));
+        string? Line() => cut.FindAll(".mc-eff").SingleOrDefault()?.TextContent.Trim();
         await Pick(cut, "INFO");
-        Assert.Equal("Goes to the list only, no pop-up", cut.Find(".mc-eff").TextContent.Trim());
+        Assert.Equal(IfLive("Goes to the list only, no pop-up"), Line());
         await Pick(cut, "URGENT");
-        Assert.Equal("Notifies recipients immediately", cut.Find(".mc-eff.hot").TextContent.Trim());
+        Assert.Equal(IfLive("Notifies recipients immediately"), Line());
         await Pick(cut, "URGENT");
-        Assert.Equal("Goes to the list only, no pop-up", cut.Find(".mc-eff").TextContent.Trim());
+        Assert.Equal(IfLive("Goes to the list only, no pop-up"), Line());
         await cut.Find("input.subject-input").InputAsync(new() { Value = "x" });
         var (subject, tags) = await Saved(cut, api);
         Assert.Equal("[Team][INFO] x", subject);
