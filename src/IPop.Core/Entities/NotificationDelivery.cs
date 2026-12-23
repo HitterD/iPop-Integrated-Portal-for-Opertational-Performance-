@@ -28,6 +28,20 @@ public class NotificationDelivery
     public DateTime? ReadAt { get; set; }
     public DateTime? AcknowledgedAt { get; set; }
     public DateTime? SnoozedUntil { get; set; }
+
+    /// What it is about ("ticket:{id}"): same key = one row in the list. Null = on its own (also rows from before this column).
+    public string? TargetKey { get; set; }
+    /// "urgent" | "sign" | "kpi" | "info" | null, for this person.
+    public string? Level { get; set; }
+    /// What it waits for (NotificationNeed). Open while NeedsResolvedAt and DoneAt are null and NeedsUntil has not passed;
+    /// reading it changes nothing.
+    public string? Needs { get; set; }
+    public DateTime? NeedsUntil { get; set; }
+    public DateTime? NeedsResolvedAt { get; set; }
+    /// Put away with Done. Status and ReadAt stay as they were, so Undo only clears this.
+    public DateTime? DoneAt { get; set; }
+    /// Why there was no pop-up: "info" | "important_only" | "quiet_hours" | "busy" | "muted" | null.
+    public string? QuietReason { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 

@@ -142,6 +142,7 @@ public static partial class NotificationGatewayEndpoints
                 d.Status,
                 d.SnoozedUntil,
                 d.Request.ActorUserId,
+                d.Request.TagMask, d.Level, d.TargetKey, d.Needs, d.NeedsUntil, d.NeedsResolvedAt, d.DoneAt, d.QuietReason,
             })
             .ToListAsync(ct);
 
@@ -177,8 +178,12 @@ public static partial class NotificationGatewayEndpoints
                 r.ActorUserId,
                 r.ActorUserId is { } a ? actorNames.GetValueOrDefault(a) : null,
                 r.EventType,
-                NotificationCategory.Of(r.EventType, r.TargetUrl));
+                NotificationCategory.Of(r.EventType, r.TargetUrl),
+                NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), QuietReason: r.QuietReason);
         }).ToList();
+
+        static DateTime? Utc(DateTime? at) => at is { } t ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : null;
 
         var hasMore = remainingAfterCursor is { } rem ? rem > items.Count : total > (p - 1) * size + items.Count;
         return new InboxListResult(items, total, unread, p, size, byCategory, snoozedCount, hasMore);

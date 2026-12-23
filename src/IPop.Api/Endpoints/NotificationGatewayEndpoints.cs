@@ -638,7 +638,11 @@ public static partial class NotificationGatewayEndpoints
         // and the Notifier's priority tiers (NotifierSettings.KindOf) need the real one.
         string? EventType = null,
         // The /notifications category (NotificationCategory): mention | chat | mail | tickets | task | meeting | news | system.
-        string? Category = null);
+        string? Category = null,
+        // The same additions as NotificationDeliveryState, last and optional for older apps.
+        IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null,
+        string? Needs = null, DateTime? NeedsUntil = null, DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null,
+        string? Sound = null, string? QuietReason = null, bool HideContent = false);
 
     public record SnoozeNotificationRequest(DateTime? Until = null, double? Hours = null);
     public record MuteTypeRequest(string Type, bool Muted);

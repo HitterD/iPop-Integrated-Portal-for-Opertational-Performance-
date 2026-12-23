@@ -70,11 +70,13 @@ public static class ChatHistoryNotifications
                     var d = await db.NotificationDeliveries.FirstOrDefaultAsync(x => x.RequestId == req.Id && x.UserId == uid, ct);
                     if (d is null)
                     {
-                        db.NotificationDeliveries.Add(new NotificationDelivery
+                        d = new NotificationDelivery
                         {
                             Id = Guid.NewGuid(), RequestId = req.Id, UserId = uid, Status = NotificationStatus.Delivered, Channel = "signalr",
                             AttemptCount = 1, DeliveredAt = at, CreatedAt = now, UpdatedAt = now,
-                        });
+                        };
+                        NotificationFocus.Stamp(req, d, now);
+                        db.NotificationDeliveries.Add(d);
                     }
                     else
                     {
@@ -83,6 +85,7 @@ public static class ChatHistoryNotifications
                         d.ReadAt = null;
                         d.AcknowledgedAt = null;
                         d.DeliveredAt = at;
+                        d.TargetKey ??= NotificationTargetKey.Of(url);   // a row from before grouping
                         d.UpdatedAt = now;
                     }
                     await db.SaveChangesAsync(ct);

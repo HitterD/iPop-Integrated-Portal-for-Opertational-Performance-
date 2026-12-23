@@ -1,0 +1,14 @@
+namespace IPop.Application.Notifications;
+
+/// Needs action, from the module's side. Call it after your own change is saved and committed (not inside an open transaction).
+/// Both calls may be repeated, and never throw: a failure is logged and the person can still press Done.
+public interface INotificationNeeds
+{
+    /// These people did what was asked (answered, confirmed, replied…): their notifications about it no longer need action.
+    /// Read/unread does not change. <paramref name="targetKey"/>: NotificationTargetKey.For("task", id) and so on.
+    Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, CancellationToken ct);
+
+    /// Notifications already sent turn out to need an action (a mail that became a meeting invitation). Never reopens one that
+    /// was resolved, and keeps an action the notification already waits for, except "urgent", which gives way.
+    Task RequireAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime? until, CancellationToken ct);
+}
