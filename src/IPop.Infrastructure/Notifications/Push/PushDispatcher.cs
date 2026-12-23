@@ -558,7 +558,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         var req = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == job.RefId)
             .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority }).FirstOrDefaultAsync(ct);
-        if (req is null || req.Body == NotificationCleanup.DeletedText) return null;   // deleted while this waited
+        if (req is null || NotificationCleanup.IsDeletedText(req.Body)) return null;   // deleted while this waited
         var eventType = job.EventType ?? req.EventType;
         var priority = job.Priority ?? req.Priority;
         var isChat = NotificationGatewayService.ClassifyEventType(eventType) == "chat";
