@@ -8,20 +8,23 @@ namespace IPop.Infrastructure.Mail;
 public sealed partial class MailService
 {
     /// Send: every id must be an active official tag, otherwise nothing is sent and the sender is told
-    /// (a tag Admin switched off while the message was open must not vanish silently).
-    private async Task<SendMailResult?> ValidateOfficialTagsAsync(IReadOnlyList<Guid>? ids, CancellationToken ct)
+    /// (a tag Admin switched off while the message was open must not vanish silently). A tag the subject does not show
+    /// ("[URGENT]") is left out: recipients must be able to see why a mail behaves differently.
+    private async Task<(List<Guid> Ids, SendMailResult? Error)> CheckOfficialTagsAsync(IReadOnlyList<Guid>? ids, string subject, CancellationToken ct)
     {
-        if (ids is not { Count: > 0 }) return null;
+        if (ids is not { Count: > 0 }) return ([], null);
         var wanted = ids.Distinct().ToList();
-        if (wanted.Count > MailSubjectTags.MaxChips) return new SendMailResult(false, null, "too_many_tags");
-        return (await ActiveOfficialAsync(wanted, ct)).Count == wanted.Count ? null : new SendMailResult(false, null, "invalid_official_tag");
+        if (wanted.Count > MailSubjectTags.MaxChips) return ([], new SendMailResult(false, null, "too_many_tags"));
+        var active = await ActiveOfficialAsync(wanted, ct);
+        if (active.Count != wanted.Count) return ([], new SendMailResult(false, null, "invalid_official_tag"));
+        return (active.Where(t => subject.Contains($"[{t.Name}]", StringComparison.OrdinalIgnoreCase)).Select(t => t.Id).ToList(), null);
     }
 
     private Task<List<MailTag>> ActiveOfficialAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
         => db.MailTags.AsNoTracking().Where(t => ids.Contains(t.Id) && t.OwnerUserId == null && t.IsActive).ToListAsync(ct);
 
-    private void AddOfficialTags(Guid mailId, IEnumerable<Guid>? ids)
-        => db.MailOfficialTags.AddRange((ids ?? []).Distinct().Select(id => new MailOfficialTag { MailId = mailId, TagId = id }));
+    private void AddOfficialTags(Guid mailId, IEnumerable<Guid> ids)
+        => db.MailOfficialTags.AddRange(ids.Select(id => new MailOfficialTag { MailId = mailId, TagId = id }));
 
     /// Drafts: an autosave never fails over a tag, so ids that are not (or no longer) an active official tag are left out.
     /// An older client sends no ids at all: tags picked earlier stay as long as the subject it saves still starts with them.

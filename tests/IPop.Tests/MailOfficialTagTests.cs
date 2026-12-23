@@ -9,10 +9,7 @@ namespace IPop.Tests;
 /// Official tags as data (BIGIS 473): only what was picked from the Tag menu counts, on every way a mail can leave.
 public sealed class MailOfficialTagTests : IDisposable
 {
-    private static readonly Guid Kpi = Guid.Parse("5d1a0001-7a11-4c0e-9a10-6f4d00000001");
-    private static readonly Guid Sign = Guid.Parse("5d1a0002-7a11-4c0e-9a10-6f4d00000002");
-    private static readonly Guid Info = Guid.Parse("5d1a0003-7a11-4c0e-9a10-6f4d00000003");
-    private static readonly Guid Urgent = Guid.Parse("5d1a0004-7a11-4c0e-9a10-6f4d00000004");
+    private static readonly Guid Kpi = MailOfficialTags.Kpi, Sign = MailOfficialTags.Sign, Info = MailOfficialTags.Info, Urgent = MailOfficialTags.Urgent;
 
     private readonly TestDb t = new();
     private readonly User a, b;
@@ -34,6 +31,18 @@ public sealed class MailOfficialTagTests : IDisposable
     }
     private string SubjectOf(Guid? id) { using var db = t.Verify(); return db.Mails.Single(m => m.Id == id).Subject; }
     private void Switch(Guid id, bool on) { t.Db.MailTags.Single(x => x.Id == id).IsActive = on; t.Db.SaveChanges(); t.Db.ChangeTracker.Clear(); }
+
+    [Fact]
+    public async Task The_four_meanings_hang_on_the_seeded_ids_whatever_the_tag_is_called()
+    {
+        var seeded = await MailTagCatalog.OfficialAsync(t.Db, false, default);
+        Assert.Equal([("KPI", Kpi), ("SIGN", Sign), ("INFO", Info), ("URGENT", Urgent)], seeded.Select(x => (x.Name, x.Id)));
+        var renamed = seeded.Single(x => x.Id == Urgent) with { Name = "ASAP" };
+        var impostor = new MailTagDto(Guid.NewGuid(), "URGENT", "#e5372b", null, true, 1);
+        Assert.Equal([Urgent, impostor.Id], MailOfficialTags.StrongestFirst([impostor, renamed]).Select(x => x.Id));
+        Assert.True(IPop.Web.Services.MailTagEffect.Of(renamed)!.Hot);
+        Assert.Null(IPop.Web.Services.MailTagEffect.Of(impostor));
+    }
 
     // ── send ──
 
@@ -123,6 +132,31 @@ public sealed class MailOfficialTagTests : IDisposable
         Assert.Equal(["URGENT"], await TagsOf(own.MailId));
         var known = await MailTagCatalog.KnownAsync(t.Db, a.Id, default);
         Assert.Equal(["URGENT", "KPI"], MailSubjectTags.Parse(SubjectOf(own.MailId), known).Tags.Select(x => x.Name));
+    }
+
+    /// 320,000 characters of "[URGENT]" used to keep one request busy for 12 s: the length limit has to come first.
+    [Fact]
+    public async Task An_overlong_subject_is_refused_right_away_on_send_reply_and_forward()
+    {
+        var first = (await svc.SendAsync(a.Id, Req("x"), default)).MailId!.Value;
+        var req = new ComposeMailRequest("Fwd: " + string.Concat(Enumerable.Repeat("[URGENT]", 40_000)), "<p>x</p>", [a.Id.ToString()], [], []);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("subject_too_long", (await svc.ForwardAsync(b.Id, first, req, default)).Error);
+        Assert.Equal("subject_too_long", (await svc.SendAsync(b.Id, req with { InReplyToId = first }, default)).Error);
+        Assert.Equal("subject_too_long", (await svc.SendAsync(b.Id, req, default)).Error);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task An_official_tag_the_subject_does_not_show_is_not_stored()
+    {
+        var hidden = await svc.SendAsync(a.Id, Req("[KPI] x", Kpi, Urgent), default);
+        Assert.True(hidden.Success);
+        Assert.Equal(["KPI"], await TagsOf(hidden.MailId));
+        // Behind "Re:" it is the original's URGENT: taken out of the subject, so it does not count for the reply either.
+        var reply = await svc.SendAsync(b.Id, new ComposeMailRequest("Re: [URGENT] x", "<p>ok</p>", [a.Id.ToString()], [], [], InReplyToId: hidden.MailId, OfficialTagIds: [Urgent]), default);
+        Assert.Equal("Re: x", SubjectOf(reply.MailId));
+        Assert.Empty(await TagsOf(reply.MailId));
     }
 
     [Fact]

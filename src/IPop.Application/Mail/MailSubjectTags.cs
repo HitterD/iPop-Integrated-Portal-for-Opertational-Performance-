@@ -136,7 +136,7 @@ public static class MailSubjectTags
             inherited |= prefixEnd > start;
             var close = ReadBracket(s, prefixEnd, out var name);
             if (close < 0) return s;
-            if (inherited && Normalize(name) == MailOfficialTags.Urgent)
+            if (inherited && Normalize(name) == MailOfficialTags.UrgentName)
             {
                 // "Re: [URGENT] x" → "Re: x"; "Re: [KPI][URGENT] x" → "Re: [KPI] x": one space stays between what is left.
                 var rest = s[close..].TrimStart();

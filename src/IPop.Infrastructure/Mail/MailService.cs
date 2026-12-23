@@ -27,15 +27,19 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     // Compose & delivery
     // ──────────────────────────────────────────────────────────────────────────
 
-    public async Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+    public Task<SendMailResult> SendAsync(Guid senderId, ComposeMailRequest req, CancellationToken ct)
+        => SendCoreAsync(senderId, req, isForward: false, ct);
+
+    private async Task<SendMailResult> SendCoreAsync(Guid senderId, ComposeMailRequest req, bool isForward, CancellationToken ct)
     {
         req = Normalize(req);
         var validation = Validate(req);
         if (validation is not null) return validation;
-        if (await ValidateOfficialTagsAsync(req.OfficialTagIds, ct) is { } badTag) return badTag;
-
         // Here as well as in the composer: quick replies, the Notifier popup and older clients build "Re: [URGENT] …" themselves.
-        if (req.InReplyToId is not null) req = req with { Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject) };
+        // Only after Validate: it re-reads the subject per tag, so it must never see one over the length limit.
+        if (isForward || req.InReplyToId is not null) req = req with { Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject.Trim()) };
+        var (officialTags, badTag) = await CheckOfficialTagsAsync(req.OfficialTagIds, req.Subject, ct);
+        if (badTag is not null) return badTag;
         req = await AuthorizeThreadAsync(senderId, req, ct);
         var x = await ExpandAsync(senderId, req, ct);
         if (x.Invalid.Count > 0)
@@ -87,7 +91,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             SkippedJson = x.Skipped.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(x.Skipped, Json) : null,
         };
         db.Mails.Add(mail);
-        AddOfficialTags(mail.Id, req.OfficialTagIds);
+        AddOfficialTags(mail.Id, officialTags);
 
         // Sender's own row lives in Scheduled or Sent.
         db.MailRecipients.Add(MakeRecipient(mail.Id, senderId, "from", isScheduled ? "scheduled" : "sent", now));
@@ -322,8 +326,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             return new SendMailResult(false, null, "forbidden");
 
         // Forward is a NEW thread — the frontend has already prefixed the subject.
-        var forwarded = req with { ThreadRootId = null, InReplyToId = null, Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject ?? "") };
-        var result = await SendAsync(senderId, forwarded, ct);
+        var forwarded = req with { ThreadRootId = null, InReplyToId = null };
+        var result = await SendCoreAsync(senderId, forwarded, isForward: true, ct);
         if (!result.Success) return result;
 
         var newMail = await db.Mails.FindAsync([result.MailId!.Value], ct);

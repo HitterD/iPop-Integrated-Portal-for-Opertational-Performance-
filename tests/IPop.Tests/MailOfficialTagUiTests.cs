@@ -14,8 +14,9 @@ namespace IPop.Tests;
 [Collection("AvatarPhotos")]
 public sealed class MailOfficialTagUiTests
 {
-    private static MailTagDto Official(string name, int order) => new(Guid.NewGuid(), name, "#3a86c8", $"{name} meaning", true, order);
-    private static readonly MailTagDto Kpi = Official("KPI", 10), Sign = Official("SIGN", 20), Info = Official("INFO", 30), Urgent = Official("URGENT", 40), Finance = Official("FINANCE", 50);
+    private static MailTagDto Official(string name, int order, Guid? id = null) => new(id ?? Guid.NewGuid(), name, "#3a86c8", $"{name} meaning", true, order);
+    private static readonly MailTagDto Kpi = Official("KPI", 10, MailOfficialTags.Kpi), Sign = Official("SIGN", 20, MailOfficialTags.Sign),
+        Info = Official("INFO", 30, MailOfficialTags.Info), Urgent = Official("URGENT", 40, MailOfficialTags.Urgent), Finance = Official("FINANCE", 50);
     private static readonly MailTagDto Team = new(Guid.NewGuid(), "Team", "#d19a2a", null, false, 100);
 
     private sealed class Api : HttpMessageHandler
