@@ -513,6 +513,53 @@ public class DashboardAndSearchTests
         Assert.Equal(expected, Assert.Single(dto.Attention, a => a.Kind == "mention").Sub);
     }
 
+    // Typed passcodes, OTPs and passwords are hidden outside Chat (PasscodeMask, as on the Notifications page); Chat keeps them.
+    [Theory]
+    [InlineData("passcode 483920", "passcode hidden")]
+    [InlineData("OTP: 771204 jangan disebar", "OTP hidden jangan disebar")]
+    [InlineData("Password: rahasia", "Password hidden")]
+    [InlineData("[poll]{\"Question\":\"PIN:\\n4821 ok?\",\"Votes\":{}}", "Poll: PIN hidden ok?")]
+    [InlineData("rapat jam 14.00 di ruang 3, tiket 483920", "rapat jam 14.00 di ruang 3, tiket 483920")]
+    public async Task Dashboard_chat_snippet_and_mention_row_hide_typed_secrets(string content, string expected)
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("PM_ME"); var b = t.AddUser("PM_B");
+        var room = t.AddRoom("group", "Ops");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        var msg = t.AddMessage(room.Id, b.Id, content);
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        Assert.Equal(expected, Assert.Single(dto.Chats).LastMessage);
+        Assert.Equal(expected, Assert.Single(dto.Attention, a => a.Kind == "mention").Sub);
+        Assert.Equal(content, t.Verify().ChatMessages.Single(m => m.Id == msg.Id).Content);
+    }
+
+    [Fact]
+    public async Task Dashboard_chat_snippet_hides_a_secret_before_it_is_cut_and_in_a_room_name()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("PC_ME"); var b = t.AddUser("PC_B");
+        var room = t.AddRoom("group", "Wifi password: Santos2026");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        // The value straddles both cuts (80 and 90): cutting first would leave part of it on screen.
+        var msg = t.AddMessage(room.Id, b.Id, new string('a', 64) + " password: Qx7Lm9Rt2Vb4Nk8 " + new string('z', 60));
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        var chat = Assert.Single(dto.Chats);
+        var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
+        Assert.StartsWith(new string('a', 64) + " password hidden", chat.LastMessage);
+        Assert.StartsWith(new string('a', 64) + " password hidden", row.Sub);
+        Assert.DoesNotContain("Qx7", chat.LastMessage + row.Sub);
+        Assert.Equal("Wifi password hidden", chat.Name);
+        Assert.EndsWith("mentioned you in Wifi password hidden", row.Title);
+    }
+
     [Fact]
     public async Task Dashboard_chat_snippet_is_cut_after_the_mention_is_flattened()
     {
