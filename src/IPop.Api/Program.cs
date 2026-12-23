@@ -267,7 +267,9 @@ builder.Services.AddCors(o => o.AddPolicy("web-dev", p => p
 
 var redisConnection = builder.Configuration.GetConnectionString("Redis")
     ?? throw new InvalidOperationException("ConnectionStrings:Redis is required");
-builder.Services.AddSignalR()
+builder.Services.AddSingleton<IPop.Api.Realtime.SessionConnections>();
+builder.Services.AddHostedService<IPop.Api.Realtime.SessionConnectionsWorker>();   // lock / revoked session = connections closed
+builder.Services.AddSignalR(o => Microsoft.AspNetCore.SignalR.HubOptionsExtensions.AddFilter<IPop.Api.Realtime.SessionConnections>(o))
     .AddHubOptions<IPop.Api.Notes.NotesHub>(o => o.MaximumReceiveMessageSize = 768 * 1024)
     .AddStackExchangeRedis(
         redisConnection,

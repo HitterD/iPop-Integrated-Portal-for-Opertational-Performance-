@@ -61,6 +61,7 @@ public class PushDispatcherTests
 
     private static PushSubscription Subscribe(TestDb t, Guid userId, string? endpoint = null)
     {
+        t.SignIn(userId);
         var s = new PushSubscription
         {
             Id = Guid.NewGuid(), UserId = userId, Endpoint = endpoint ?? $"https://fcm.googleapis.com/fcm/send/{Guid.NewGuid():N}",

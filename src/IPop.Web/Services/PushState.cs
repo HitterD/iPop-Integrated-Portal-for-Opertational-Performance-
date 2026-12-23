@@ -110,7 +110,7 @@ public sealed class PushState : IDisposable
         try
         {
             _self ??= DotNetObjectReference.Create(this);
-            await _js.InvokeVoidAsync("ipopPush.start", _self);
+            await _js.InvokeVoidAsync("ipopPush.start", _self, _http.BaseAddress?.ToString());
         }
         catch { /* old cached script: no triggers, start-up reconcile still runs */ }
         await HelloAsync();

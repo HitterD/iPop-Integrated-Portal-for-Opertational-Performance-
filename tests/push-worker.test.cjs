@@ -42,5 +42,23 @@ async function push(d) { let task; events.push({data:{json:()=>d},waitUntil(p){t
   const health=await message({type:'ipop-push-hello',v:1});assert.equal(health.lastResult.outcome,'notification-failed');
   for(let i=0;i<105;i++)await vm.runInContext(`pushState('alert:room${i}',{at:Date.now()})`,context);
   assert.ok([...cache.keys()].filter(k=>k.includes('alert%3A')).length<=100);
+  // Signed in without "Keep me signed in": the worker looks for an open iPop tab and tells the server.
+  const reports=[];context.fetch=async(url,init)=>{reports.push([url,JSON.parse(init.body)]);};context.setTimeout=f=>f();
+  context.self.registration.showNotification=async(title,options)=>{shown.push({title,options});};
+  const check=async(tabCheck,urls)=>{windows=urls.map(url=>({url,focused:false,visibilityState:'hidden',got:[],postMessage(m){this.got.push(m);}}));const n=shown.length;reports.length=0;
+    await push({kind:'notif',acct:'a'.repeat(16),tag:'n',title:'N',tabCheck,deliveryId:'d1',apiBase:'https://api.test'});return shown.length-n;};
+  assert.equal(await check(undefined,[]),1);assert.equal(reports.length,0);
+  assert.equal(await check('report',[]),1);assert.deepEqual(reports,[['https://api.test/api/push/tab',{deliveryId:'d1',open:false,gone:false}]]);
+  assert.equal(await check('require',['https://ipop.test/chat']),1);assert.equal(reports[0][1].open,true);
+  assert.equal(await check('require',[]),0);
+  assert.equal(await check('require',['https://ipop.test/login']),0,'a sign-in page is nobody\'s open tab');
+  let cookie={name:'ipop-tab'};context.self.cookieStore={get:async()=>cookie};
+  assert.equal(await check('report',[]),1,'discarded tab: the cookie is still there');
+  cookie=null;assert.equal(await check('report',[]),0,'browser restarted');assert.equal(reports[0][1].gone,true);
+  assert.equal(await check('report',['https://ipop.test/chat']),1);assert.equal(reports[0][1].gone,false);
+  windows=[];reports.length=0;await message({type:'ipop-tab-closing',v:1,session:'s1',apiBase:'https://api.test'});assert.equal(reports.length,0,'last tab: the page\'s own report stands');
+  const other={url:'https://ipop.test/mail',got:[],postMessage(m){this.got.push(m);}};windows=[other];
+  await message({type:'ipop-tab-closing',v:1,session:'s1',apiBase:'https://api.test'});
+  assert.deepEqual(reports,[['https://api.test/api/push/tab',{session:'s1',open:true}]]);assert.equal(other.got[0].type,'ipop-push-repair');
   console.log('Push worker tests passed: focus/background/cooldown, calls, repair, account privacy, preferences, failure diagnostics, bounded state.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

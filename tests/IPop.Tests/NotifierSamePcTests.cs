@@ -53,6 +53,7 @@ public class NotifierSamePcTests
 
     private static PushSubscription Subscribe(TestDb t, Guid userId, string label, string? ip)
     {
+        t.SignIn(userId);
         var s = new PushSubscription
         {
             Id = Guid.NewGuid(), UserId = userId, Endpoint = $"https://fcm.googleapis.com/fcm/send/{Guid.NewGuid():N}",

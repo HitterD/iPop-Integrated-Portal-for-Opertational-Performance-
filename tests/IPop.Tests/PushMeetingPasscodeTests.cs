@@ -47,6 +47,7 @@ public class PushMeetingPasscodeTests
         var a = t.AddUser("A"); var b = t.AddUser("B");
         var room = t.AddRoom("group", "Team");
         t.AddMember(room.Id, a.Id); t.AddMember(room.Id, b.Id);
+        t.SignIn(b.Id);
         var now = DateTime.UtcNow;
         foreach (var (endpoint, label) in new[] { ("https://fcm.googleapis.com/fcm/send/pc", "Chrome · macOS"), (NativePush.EndpointOf("tok"), NativePush.Label) })
             t.Db.PushSubscriptions.Add(new PushSubscription { Id = Guid.NewGuid(), UserId = b.Id, Endpoint = endpoint, P256dh = "p", Auth = "a",

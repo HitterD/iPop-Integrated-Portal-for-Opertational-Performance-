@@ -112,7 +112,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         user.FailedLoginCount = 0;
         user.LockedUntil = null;
 
-        return (await OpenSessionAsync(user, req.DeviceFingerprint, ip, "auth.login", ct), null, 200);
+        return (await OpenSessionAsync(user, req.DeviceFingerprint, ip, "auth.login", ct, untilTabCloses: req.KeepSignedIn == false), null, 200);
     }
 
     public async Task<LoginResponse?> IssueSessionAsync(Guid userId, string? deviceFingerprint, string? ip, string auditAction, CancellationToken ct)
@@ -122,7 +122,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
         return await OpenSessionAsync(user, deviceFingerprint, ip, auditAction, ct);
     }
 
-    private async Task<LoginResponse> OpenSessionAsync(User user, string? deviceFingerprint, string? ip, string auditAction, CancellationToken ct)
+    private async Task<LoginResponse> OpenSessionAsync(User user, string? deviceFingerprint, string? ip, string auditAction, CancellationToken ct, bool untilTabCloses = false)
     {
         var roles = await db.UserRoles.Where(ur => ur.UserId == user.Id)
             .Select(ur => ur.Role.Name).ToListAsync(ct);
@@ -135,6 +135,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             FamilyId = family,
             RefreshTokenHash = tokens.HashRefreshToken(refresh),
             DeviceFingerprint = deviceFingerprint,
+            UntilTabCloses = untilTabCloses,
             IpAddress = ip,
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.Add(RefreshLifetime),
@@ -227,6 +228,7 @@ public class AuthWorkflow(IPopDbContext db, IPasswordHasher hasher, ITokenServic
             FamilyId = family,
             RefreshTokenHash = tokens.HashRefreshToken(refresh),
             DeviceFingerprint = session.DeviceFingerprint,
+            UntilTabCloses = req.KeepSignedIn is { } keep ? !keep : session.UntilTabCloses,
             IpAddress = ip ?? session.IpAddress,
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.Add(RefreshLifetime),

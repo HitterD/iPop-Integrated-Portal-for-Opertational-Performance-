@@ -312,7 +312,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
 
     public async Task<(bool Ok, string? Error, bool Locked)> LoginAsync(string nik, string password, string? fingerprint, bool keepSignedIn = true)
     {
-        var res = await http.PostAsJsonAsync("/api/auth/login", new { nik, password, deviceFingerprint = fingerprint });
+        var res = await http.PostAsJsonAsync("/api/auth/login", new { nik, password, deviceFingerprint = fingerprint, keepSignedIn });
         if (!res.IsSuccessStatusCode)
         {
             var err = await ReadError(res);
@@ -421,7 +421,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         {
             try
             {
-                res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh });
+                res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh, keepSignedIn = _keepSignedIn });
                 if (res.IsSuccessStatusCode || !IsTransientRefreshFailure(res.StatusCode)) break;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { res = null; }
@@ -444,7 +444,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
             }
             if (!string.IsNullOrEmpty(current) && current != refresh)
             {
-                try { res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current }); }
+                try { res = await http.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current, keepSignedIn = _keepSignedIn }); }
                 catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return false; }
             }
         }

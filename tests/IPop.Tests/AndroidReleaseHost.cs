@@ -47,6 +47,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         b.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>();
         b.Services.AddSingleton(typeof(IPop.Application.Calls.ICallService), RemoteAuthHost.Noop.For(typeof(IPop.Application.Calls.ICallService)));
         b.Services.AddDataProtection();
+        b.Services.AddRateLimiter(o => Microsoft.AspNetCore.RateLimiting.RateLimiterOptionsExtensions.AddFixedWindowLimiter(o, "push-action", w => { w.PermitLimit = 1000; w.Window = TimeSpan.FromMinutes(1); }));
         b.Services.AddSignalR();
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
             o.TokenValidationParameters = new TokenValidationParameters
@@ -58,15 +59,17 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         var app = b.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
         app.MapAndroidRelease();
         app.MapPush();   // /api/app/android/latest; PushEndpointHostTests also registers devices through it
         await app.StartAsync();
         return new AndroidReleaseHost(app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) }, dir);
     }
 
-    public static string Token(string nik, bool admin = false, string? key = null, DateTime? expires = null)
+    public static string Token(string nik, bool admin = false, string? key = null, DateTime? expires = null, Guid? family = null)
     {
         var claims = new List<Claim> { new("sub", Guid.NewGuid().ToString()), new("nik", nik) };
+        if (family is { } f) claims.Add(new Claim("sfam", f.ToString()));
         if (admin) claims.Add(new Claim(ClaimTypes.Role, "Admin"));
         var jwt = new JwtSecurityToken("ipop", "ipop", claims, DateTime.UtcNow.AddMinutes(-10), expires ?? DateTime.UtcNow.AddMinutes(10),
             new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key ?? Key)), SecurityAlgorithms.HmacSha256));
