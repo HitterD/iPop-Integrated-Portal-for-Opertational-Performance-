@@ -21,22 +21,7 @@ namespace IPop.Tests;
 
 public class NotificationsMediumAuditTests
 {
-    private sealed class ServerRow
-    {
-        public Guid Id { get; init; }
-        public string Type { get; init; } = "mail";
-        public string EventType { get; init; } = "mail.new";
-        public string Category { get; init; } = "mail";
-        public string Title { get; init; } = "";
-        public string Body { get; init; } = "";
-        public string Source { get; init; } = "mail";
-        public DateTime At { get; init; }
-        public bool IsRead { get; set; }
-        public string Priority { get; init; } = "normal";
-        public string? TargetUrl { get; init; }
-        public DateTime? SnoozedUntil { get; set; }
-        public string? ActorName { get; init; } = "Sender";
-    }
+    private sealed class ServerRow : FakeRow;
 
     private sealed class FakeApi : HttpMessageHandler
     {
@@ -67,73 +52,12 @@ public class NotificationsMediumAuditTests
                 });
             }
 
-            if (path == "/api/notifications/v1/inbox")
-            {
-                var q = HttpUtility.ParseQueryString(req.RequestUri.Query);
-                var status = q["status"];
-                var category = q["category"];
-                var search = q["q"];
-                var page = int.TryParse(q["page"], out var p) ? Math.Max(1, p) : 1;
-                var size = int.TryParse(q["pageSize"], out var s) ? Math.Clamp(s, 1, 100) : 20;
-                var hasCursor = DateTime.TryParse(q["beforeAt"], CultureInfo.InvariantCulture,
-                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var beforeAt);
-                Guid? beforeId = Guid.TryParse(q["beforeId"], out var bid) ? bid : null;
+            if (path == "/api/notifications/v1/groups") return FakeGroups.List(Rows, req.RequestUri, paged: true);
+            if (path == "/api/notifications/v1/inbox") return FakeGroups.Inbox(Rows);
 
-                var now = DateTime.UtcNow;
-                IEnumerable<ServerRow> filtered = Rows;
-                if (!string.IsNullOrWhiteSpace(search))
-                    filtered = filtered.Where(r => r.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
-                        || r.Body.Contains(search, StringComparison.OrdinalIgnoreCase));
-                if (status == "snoozed")
-                    filtered = filtered.Where(r => r.SnoozedUntil is { } sn && sn > now);
-                else if (status == "unread")
-                    filtered = filtered.Where(r => !r.IsRead && (r.SnoozedUntil is null || r.SnoozedUntil <= now));
-                else
-                {
-                    filtered = filtered.Where(r => r.SnoozedUntil is null || r.SnoozedUntil <= now);
-                    if (!string.IsNullOrEmpty(category)) filtered = filtered.Where(r => r.Category == category);
-                }
-
-                var orderedAll = filtered.OrderByDescending(r => r.At).ThenByDescending(r => r.Id).ToList();
-                var totalCount = orderedAll.Count;
-                IEnumerable<ServerRow> windowed = orderedAll;
-                bool hasMore;
-                if (hasCursor)
-                {
-                    var utc = beforeAt.Kind == DateTimeKind.Utc ? beforeAt : beforeAt.ToUniversalTime();
-                    windowed = orderedAll.Where(r => r.At < utc || (r.At == utc && beforeId is { } id && r.Id.CompareTo(id) < 0));
-                    var remaining = windowed.ToList();
-                    var take = remaining.Take(size).ToList();
-                    hasMore = remaining.Count > take.Count;
-                    windowed = take;
-                }
-                else
-                {
-                    var take = orderedAll.Skip((page - 1) * size).Take(size).ToList();
-                    hasMore = totalCount > (page - 1) * size + take.Count;
-                    windowed = take;
-                }
-
-                var list = windowed.ToList();
-                var unreadTotal = Rows.Count(r => !r.IsRead && (r.SnoozedUntil is null || r.SnoozedUntil <= now));
-                var byCat = Rows.Where(r => !r.IsRead && (r.SnoozedUntil is null || r.SnoozedUntil <= now))
-                    .GroupBy(r => r.Category).ToDictionary(g => g.Key, g => g.Count());
-
-                return JsonOk(new
-                {
-                    items = list.Select(r => new
-                    {
-                        id = r.Id, type = r.Type, title = r.Title, body = r.Body, source = r.Source,
-                        at = r.At, isRead = r.IsRead, priority = r.Priority, targetUrl = r.TargetUrl,
-                        snoozedUntil = r.SnoozedUntil, actorName = r.ActorName, eventType = r.EventType, category = r.Category
-                    }),
-                    totalCount,
-                    unreadCount = unreadTotal,
-                    unreadByCategory = byCat,
-                    snoozedCount = Rows.Count(r => r.SnoozedUntil is { } sn && sn > now),
-                    hasMore
-                });
-            }
+            if (path == "/api/notifications/v1/groups/actions")
+                return FailNextAction != HttpStatusCode.OK ? new HttpResponseMessage(FailNextAction)
+                    : FakeGroups.Apply(Rows, await FakeGroups.ReadActionAsync(req, ct));
 
             if (req.Method == HttpMethod.Post && path == "/api/notifications/v1/read-by-target")
             {
@@ -166,20 +90,6 @@ public class NotificationsMediumAuditTests
                  || path == "/api/notifications/v1/preferences/mute-type"))
             {
                 return new HttpResponseMessage(FailNextAction);
-            }
-
-            if (req.Method == HttpMethod.Post && path.StartsWith("/api/notifications/v1/notifications/") && path.EndsWith("/read"))
-            {
-                if (Guid.TryParse(path.Split('/')[5], out var id) && Rows.FirstOrDefault(r => r.Id == id) is { } row)
-                    row.IsRead = true;
-                return JsonOk(new { status = "Read" });
-            }
-
-            if (req.Method == HttpMethod.Delete && path.StartsWith("/api/notifications/v1/notifications/"))
-            {
-                if (Guid.TryParse(path.Split('/')[5], out var id))
-                    Rows.RemoveAll(r => r.Id == id);
-                return JsonOk(new { success = true });
             }
 
             return JsonOk(new { ok = true });
@@ -264,7 +174,7 @@ public class NotificationsMediumAuditTests
         cut.WaitForAssertion(() => Assert.Contains(errors, m => m.Contains("mark all", StringComparison.OrdinalIgnoreCase)));
 
         // 2. Toggle read error
-        cut.Find(".notifs-dt-bar .nf-tb").Click();
+        cut.Find(".notifs-dt-bar [data-a=read]").Click();
         cut.WaitForAssertion(() => Assert.Contains(errors, m => m.Contains("update notification status", StringComparison.OrdinalIgnoreCase)));
 
         // 3. Mute type error
@@ -280,10 +190,14 @@ public class NotificationsMediumAuditTests
         // 5. Bulk mark read & Bulk delete errors
         cut.Find(".notifs-list-head button.nf-link").Click(); // Select
         cut.FindAll(".notifs-row")[0].Click();
-        cut.Find(".notifs-bulk button:nth-child(1)").Click();
+        cut.Find(".notifs-bulk [data-a=bread]").Click();
         cut.WaitForAssertion(() => Assert.Contains(errors, m => m.Contains("mark notifications as read", StringComparison.OrdinalIgnoreCase)));
-        cut.Find(".notifs-bulk button:nth-child(2)").Click();
-        cut.WaitForAssertion(() => Assert.Contains(errors, m => m.Contains("delete selected", StringComparison.OrdinalIgnoreCase)));
+        // Delete only reaches the server when its Undo card goes away.
+        cut.Find(".notifs-bulk [data-a=bdel]").Click();
+        cut.WaitForAssertion(() => Assert.Single(toasts.Active, x => x.Undo != null));
+        cut.InvokeAsync(() => toasts.Dismiss(toasts.Active.Single(x => x.Undo != null).Id));
+        cut.WaitForAssertion(() => Assert.Contains(errors, m => m.Contains("could not delete", StringComparison.OrdinalIgnoreCase)));
+        cut.WaitForAssertion(() => Assert.Equal(2, cut.FindAll(".notifs-row").Count));   // it is still there
     }
 
     [Fact]
@@ -374,7 +288,7 @@ public class NotificationsMediumAuditTests
         // First item is auto-selected in All view, still unread
         Assert.Contains("unread", cut.Find(".notifs-row").ClassList);
 
-        cut.Find(".notifs-acts button").Click();
+        cut.Find(".notifs-dt-bar [data-a=open]").Click();
         cut.WaitForAssertion(() =>
         {
             Assert.True(r1.IsRead);
@@ -414,7 +328,7 @@ public class NotificationsMediumAuditTests
     }
 
     [Fact]
-    public void DeleteSelected_on_mobile_keeps_detail_open_when_delete_fails_and_closes_on_success()
+    public void Delete_waits_for_the_Undo_card_and_comes_back_when_undone_or_refused()
     {
         var r1 = Row("Delete Me", 1);
         var (ctx, api, _, toasts, _) = CreateContext(r1);
@@ -426,23 +340,41 @@ public class NotificationsMediumAuditTests
         var cut = ctx.Render<Notifications>();
         cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".notifs-row")));
 
-        // Tap row on mobile -> opens detail (.m-detail)
-        cut.Find(".notifs-row").Click();
-        cut.WaitForAssertion(() => Assert.Contains("m-detail", cut.Find(".notifs-v6").ClassList));
+        void DeleteFromMenu()
+        {
+            cut.FindAll(".notifs-row")[0].Click();
+            cut.WaitForAssertion(() => Assert.Contains("m-detail", cut.Find(".notifs-v6").ClassList));
+            cut.Find(".notifs-dt-bar [data-a=more]").Click();
+            cut.WaitForAssertion(() => Assert.NotEmpty(cut.FindAll(".ctx-item")));
+            cut.FindAll(".ctx-item").First(e => e.TextContent.Contains("Delete")).Click();
+            cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".notifs-row")));
+            Assert.DoesNotContain("m-detail", cut.Find(".notifs-v6").ClassList);
+        }
+        Toast Card() => toasts.Active.Single(t => t.Undo != null && !t.IsExiting);
 
-        // Fail DELETE -> detail stays open and error toast appears
+        // Undo: nothing was sent.
+        DeleteFromMenu();
+        cut.InvokeAsync(() => toasts.RunUndoAsync(Card().Id));
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".notifs-row")));
+        Assert.DoesNotContain(api.Calls, c => c.Contains("/groups/actions") && api.Rows.Count == 0);
+        Assert.Single(api.Rows);
+
+        // The server refuses when the card goes away: an error, and the row is back.
+        DeleteFromMenu();
         api.FailNextAction = HttpStatusCode.InternalServerError;
-        cut.Find(".notifs-dt-bar button.danger").Click();
+        cut.InvokeAsync(() => toasts.Dismiss(Card().Id));
         cut.WaitForAssertion(() =>
         {
             Assert.Contains(toasts.Active, t => t.Kind == ToastKind.Error && t.Message.Contains("delete", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains("m-detail", cut.Find(".notifs-v6").ClassList);
+            Assert.Single(cut.FindAll(".notifs-row"));
         });
 
-        // Succeed DELETE -> detail closes
+        // And accepted.
+        DeleteFromMenu();
         api.FailNextAction = HttpStatusCode.OK;
-        cut.Find(".notifs-dt-bar button.danger").Click();
-        cut.WaitForAssertion(() => Assert.DoesNotContain("m-detail", cut.Find(".notifs-v6").ClassList));
+        cut.InvokeAsync(() => toasts.Dismiss(Card().Id));
+        cut.WaitForAssertion(() => Assert.Empty(api.Rows));
+        Assert.Empty(cut.FindAll(".notifs-row"));
     }
 
     [Fact]
@@ -572,8 +504,8 @@ public class NotificationsMediumAuditTests
         cut.Find("button.notifs-more").Click();
         cut.WaitForAssertion(() => Assert.Equal(125, cut.FindAll(".notifs-row").Count));
 
-        // Delete 1 item -> ReloadAsync(keepPages: true) keeps all 124 remaining items (not cut to 100!)
-        cut.FindAll(".notifs-row")[0].QuerySelector("button[aria-label='Delete']")!.Click();
+        // Done on 1 item -> ReloadAsync(keepPages: true) keeps all 124 remaining items (not cut to 100!)
+        cut.FindAll(".notifs-row")[0].QuerySelector("button[data-a=done]")!.Click();
         cut.WaitForAssertion(() => Assert.Equal(124, cut.FindAll(".notifs-row").Count));
 
         // Realtime update adds 1 item -> LiveRefreshAsync keeps all 125 items (not cut to 100!)

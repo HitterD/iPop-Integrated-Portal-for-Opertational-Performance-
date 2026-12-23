@@ -1,22 +1,28 @@
 using System.Net.Http.Json;
 using IPop.Web.Services;
+using Microsoft.JSInterop;
 
 namespace IPop.Web.Pages;
 
+/// Loading the groups: first load, paging, live refresh and what is held back while the reader is scrolled down.
 public partial class Notifications
 {
-    private readonly HashSet<Guid> pendingReadIds = [];
+    /// Rows the server still calls unread while the read is on its way.
+    private readonly HashSet<string> pendingReads = [];
+    /// Rows taken off the list whose Done or Delete the server has not heard about yet.
+    private readonly Dictionary<string, NotificationItemDto> pendingGone = [];
     private bool suppressLiveReload;
     private int reloadSeq;
-
-    // The server already filtered by category and search: rows read in the Unread view stay put until refresh or filter change.
-    private List<NotificationItemDto> FilteredList => items.Where(n =>
-        categoryFilter != "snoozed" ? !IsSnoozed(n) : IsSnoozed(n)).ToList();
+    private string shownQuery = "";
+    /// News that would move the list under the reader's eyes waits behind the "N new" button.
+    private int pendingNew;
+    /// Something changed while the list was loading: it is read once more when that is done.
+    private bool liveMissed;
 
     protected override async Task OnInitializedAsync()
     {
         Layout?.SetHeader("Notifications", "Notification center");
-        await LoadPreferences();
+        await Task.WhenAll(LoadPreferences(), LoadTagFilter());
         await ReloadAsync();
         Notifs.UnreadChanged += OnLiveInboxChanged;
         Notifs.InboxSynced += OnLiveInboxChanged;
@@ -50,123 +56,129 @@ public partial class Notifications
         finally { suppressLiveReload = false; }
     }
 
-    private string InboxUrl(int page, int size, DateTime? beforeAt = null, Guid? beforeId = null)
+    private string View => categoryFilter is "unread" or "needs" or "done" or "snoozed" ? categoryFilter : "all";
+
+    private string CurrentQuery => $"{categoryFilter}|{string.Join(',', TagNames.Where(tagFilter.Contains))}|{searchQuery.Trim()}";
+
+    private string GroupsUrl(int size, NotificationItemDto? after = null)
     {
-        var url = $"/api/notifications/v1/inbox?page={page}&pageSize={size}";
-        if (categoryFilter == "snoozed") url += "&status=snoozed";
-        else if (categoryFilter == "unread") url += "&status=unread";
-        else if (categoryFilter != "all") url += $"&category={categoryFilter}";
+        var url = $"/api/notifications/v1/groups?view={View}&size={size}";
+        if (categoryFilter is not ("all" or "unread" or "needs" or "done" or "snoozed")) url += $"&category={categoryFilter}";
+        if (tagFilter.Count > 0) url += "&tag=" + string.Join(',', TagNames.Where(tagFilter.Contains).Select(t => t.ToLowerInvariant()));
         if (!string.IsNullOrWhiteSpace(searchQuery)) url += "&q=" + Uri.EscapeDataString(searchQuery.Trim());
-        if (beforeAt is { } at) url += "&beforeAt=" + Uri.EscapeDataString(at.ToUniversalTime().ToString("O"));
-        if (beforeId is { } bid) url += "&beforeId=" + bid.ToString("D");
+        if (after is not null) url += "&before=" + Uri.EscapeDataString(after.AtUtc.ToString("O")) + "&beforeKey=" + Uri.EscapeDataString(after.Key);
         return url;
+    }
+
+    private async Task<GroupListDto?> GetGroupsAsync(string url)
+    {
+        try
+        {
+            var r = await Auth.GetResultAsync<GroupListDto>(url);
+            return r.IsOk && r.Value?.Items is not null ? r.Value : null;
+        }
+        catch { return null; }
+    }
+
+    private sealed record Fetched(GroupCountsDto? Counts, List<NotificationItemDto> Items, bool HasMore);
+
+    /// Up to <paramref name="target"/> groups, in pages the server accepts. Null = it could not be read.
+    private async Task<Fetched?> FetchUpToAsync(int target)
+    {
+        const int maxServerPageSize = 100;
+        var rows = new List<NotificationItemDto>(target);
+        var seen = new HashSet<string>();
+        GroupCountsDto? counts = null;
+        while (true)
+        {
+            var res = await GetGroupsAsync(GroupsUrl(Math.Min(maxServerPageSize, target - rows.Count), rows.Count > 0 ? rows[^1] : null));
+            if (res is null) return null;
+            counts ??= res.Counts;
+            var added = 0;
+            // A group that changed between two pages can come twice.
+            foreach (var row in res.Items.Select(ToItem))
+                if (seen.Add(row.Key)) { rows.Add(row); added++; }
+            if (!res.HasMore || added == 0 || rows.Count >= target) return new(counts, rows, res.HasMore && added > 0);
+        }
     }
 
     private Task ReloadAsync() => ReloadAsync(keepPages: false);
 
-    private async Task<(InboxResultDto First, List<NotificationItemDto> Items, bool HasMore)?> FetchUpToAsync(
-        int targetCount, string filterAtStart, string searchAtStart)
-    {
-        const int maxServerPageSize = 100;
-        var fetched = new List<NotificationItemDto>(targetCount);
-        var seen = new HashSet<Guid>();
-        InboxResultDto? first = null;
-        InboxResultDto? lastRes = null;
-
-        while (fetched.Count < targetCount)
-        {
-            var chunkSize = Math.Min(maxServerPageSize, targetCount - fetched.Count);
-            var cursor = fetched.Count > 0 ? fetched[^1] : null;
-            var res = await Auth.GetAsync<InboxResultDto>(
-                cursor is null ? InboxUrl(1, chunkSize) : InboxUrl(1, chunkSize, cursor.AtUtc, cursor.Id));
-            if (res is null || categoryFilter != filterAtStart || searchQuery != searchAtStart)
-                return null;
-
-            first ??= res;
-            lastRes = res;
-            var batch = res.Items.Select(ToItem).ToList();
-            var added = 0;
-            foreach (var item in batch)
-            {
-                if (seen.Add(item.Id)) { fetched.Add(item); added++; }
-            }
-
-            var chunkMore = res.HasMore ?? (res.TotalCount > fetched.Count && added > 0);
-            if (!chunkMore || batch.Count < chunkSize || added == 0)
-                return (first, fetched, chunkMore);
-        }
-
-        var more = lastRes!.HasMore ?? (lastRes.TotalCount > fetched.Count);
-        return (first!, fetched, more);
-    }
-
-    /// <summary>
-    /// Full / explicit inbox reload (initial load, refresh button, category/search change, delete/snooze).
+    /// Full reload (first load, refresh, filter or search change, after an action).
     /// keepPages preserves all pages currently loaded (beyond the server's 100-per-request cap).
-    /// </summary>
     private async Task ReloadAsync(bool keepPages)
     {
         var seq = ++reloadSeq;
-        var filterAtStart = categoryFilter;
-        var searchAtStart = searchQuery;
+        var query = CurrentQuery;
         isLoading = true;
-        try
+        // Another filter's rows must not stand under this one's title, least of all when loading it fails.
+        if (query != shownQuery) { items = []; hasMore = false; selectedItem = null; detail = null; }
+        shownQuery = query;
+        var fetched = await FetchUpToAsync(keepPages ? Math.Max(PageSize, items.Count) : PageSize);
+        if (seq != reloadSeq || query != CurrentQuery || disposed) return;
+        isLoading = false;
+        if (fetched is null)
         {
-            var target = keepPages ? Math.Max(PageSize, items.Count) : PageSize;
-            var fetched = await FetchUpToAsync(target, filterAtStart, searchAtStart);
-            if (fetched is { } f && seq == reloadSeq)
-            {
-                ApplyCounts(f.First, f.Items);
-                items = f.Items;
-                loadedPage = Math.Max(1, (int)Math.Ceiling(items.Count / (double)PageSize));
-                hasMore = f.HasMore;
-                SetShellUnread(unreadCount);
-
-                if (selectedItem is null && !showPrefs && !Phone.IsPhone)
-                    selectedItem = items.FirstOrDefault(i => !IsSnoozed(i) || categoryFilter == "snoozed");
-                if (selectedItem is not null)
-                {
-                    var same = items.FirstOrDefault(x => x.Id == selectedItem.Id);
-                    if (same is null) { selectedItem = null; detail = null; }
-                    else
-                    {
-                        var changed = same.At != selectedItem.At || same.Title != selectedItem.Title;
-                        selectedItem = same;
-                        if (changed || detail is null) _ = LoadDetailAsync(same);
-                    }
-                }
-            }
+            loadFailed = true;
+            Layout?.SetSubtitle(UnreadLine);
+            return;
         }
-        catch { }
-        finally
+
+        loadFailed = false;
+        pendingNew = 0;
+        ApplyCounts(fetched.Counts, fetched.Items);
+        items = Visible(fetched.Items);
+        hasMore = fetched.HasMore;
+        SetShellUnread(unreadCount);
+
+        if (selectedItem is null && !showPrefs && !Phone.IsPhone)
         {
-            if (seq == reloadSeq) isLoading = false;
+            selectedItem = items.FirstOrDefault();
+            if (selectedItem is not null) _ = LoadDetailAsync(selectedItem);
+        }
+        else if (selectedItem is not null)
+        {
+            var same = Find(selectedItem.Key);
+            if (same is null) { selectedItem = null; detail = null; }
+            else Follow(same);
+        }
+        if (liveMissed)
+        {
+            liveMissed = false;
+            await LiveRefreshAsync();
         }
     }
 
-    /// <summary>
-    /// Realtime refresh (SignalR / cross-tab): merges new server rows without dropping items
-    /// already marked read in the Unread view or the notification currently open in preview.
-    /// </summary>
+    /// The open row as the server has it now; the preview is read again only when something arrived.
+    private void Follow(NotificationItemDto same)
+    {
+        var changed = same.At != selectedItem!.At || same.Title != selectedItem.Title || same.UpdateCount != selectedItem.UpdateCount;
+        selectedItem = same;
+        if (changed || detail?.Key != same.Key) _ = LoadDetailAsync(same);
+    }
+
+    /// Realtime refresh (SignalR / cross-tab): merges new server rows without dropping the ones already read in the Unread
+    /// view or the one open in the preview, and without moving the list while the reader is further down.
     private async Task LiveRefreshAsync()
     {
+        if (isLoading) { liveMissed = true; return; }
         var seq = ++reloadSeq;
-        var filterAtStart = categoryFilter;
-        var searchAtStart = searchQuery;
+        var query = CurrentQuery;
         try
         {
-            var target = Math.Max(PageSize, items.Count);
-            var fetched = await FetchUpToAsync(target, filterAtStart, searchAtStart);
-            if (fetched is not { } f || seq != reloadSeq)
-                return;
-            var gone = await DeletedAsync(f.Items);
-            if (seq != reloadSeq) return;
+            var fetched = await FetchUpToAsync(Math.Max(PageSize, items.Count));
+            if (seq != reloadSeq || query != CurrentQuery || disposed) return;
+            if (fetched is null) { loadFailed = true; return; }
+            var gone = await DeletedAsync(fetched.Items);
+            var scrolled = items.Count > 0 && await ScrollTopAsync() > 40;
+            if (seq != reloadSeq || disposed) return;
+            loadFailed = false;
             var closePreview = false;
             if (gone.Count > 0)
             {
-                items.RemoveAll(x => gone.Contains(x.Id));
-                selectedIds.ExceptWith(gone);
-                if (selectedItem is not null && gone.Contains(selectedItem.Id))
+                items.RemoveAll(x => gone.Contains(x.Key));
+                selectedKeys.ExceptWith(gone);
+                if (selectedItem is not null && gone.Contains(selectedItem.Key))
                 {
                     selectedItem = null;
                     detail = null;
@@ -175,46 +187,75 @@ public partial class Notifications
                 }
             }
 
-            ApplyCounts(f.First, f.Items);
-            items = MergeLiveItems(items, f.Items, categoryFilter, selectedItem?.Id, f.HasMore);
-            loadedPage = Math.Max(1, (int)Math.Ceiling(items.Count / (double)PageSize));
-            hasMore = f.HasMore;
+            ApplyCounts(fetched.Counts, fetched.Items);
+            var fresh = Visible(fetched.Items);
+            pendingNew = 0;
+            if (scrolled) fresh = HoldBack(fresh);
+            items = MergeLiveItems(items, fresh, categoryFilter, selectedItem?.Key, fetched.HasMore);
+            hasMore = fetched.HasMore;
 
             if (selectedItem is not null)
             {
-                var same = items.FirstOrDefault(x => x.Id == selectedItem.Id);
-                if (same is not null)
-                {
-                    var changed = same.At != selectedItem.At || same.Title != selectedItem.Title;
-                    selectedItem = same;
-                    if (changed || detail is null) _ = LoadDetailAsync(same);
-                }
+                if (Find(selectedItem.Key) is { } same) Follow(same);
             }
             else if (!showPrefs && !Phone.IsPhone)
             {
-                selectedItem = items.FirstOrDefault(i => !IsSnoozed(i) || categoryFilter == "snoozed");
-                if (selectedItem is not null && detail is null) _ = LoadDetailAsync(selectedItem);
+                selectedItem = items.FirstOrDefault();
+                if (selectedItem is not null) _ = LoadDetailAsync(selectedItem);
             }
             if (closePreview) await BackToList();   // phone: the preview covers the whole screen
         }
-        catch { }
+        catch { loadFailed = true; }
     }
 
-    /// Rows on screen that the server no longer returns: most are only read or further down, but some were deleted
-    /// (another tab, or removed from a private topic). Asks which; when that fails, nothing counts as deleted.
-    private async Task<HashSet<Guid>> DeletedAsync(List<NotificationItemDto> fresh)
+    /// New rows and rows with news stay where (and as) they were; the button counts them.
+    private List<NotificationItemDto> HoldBack(List<NotificationItemDto> fresh)
     {
-        var missing = items.Select(i => i.Id).Except(fresh.Select(f => f.Id)).ToHashSet();
-        if (missing.Count == 0) return missing;
+        var shown = items.ToDictionary(i => i.Key);
+        var kept = new List<NotificationItemDto>(fresh.Count);
+        foreach (var f in fresh)
+        {
+            var old = shown.GetValueOrDefault(f.Key);
+            // Older rows that only now fit on the page are not news.
+            if (old is null ? f.AtUtc > items[0].AtUtc : f.AtUtc > old.AtUtc)
+            {
+                pendingNew++;
+                if (old is not null) kept.Add(old);
+            }
+            else kept.Add(f);
+        }
+        return kept;
+    }
+
+    private async Task ShowNewAsync()
+    {
+        pendingNew = 0;
+        try { if (module is not null) await module.InvokeVoidAsync("toTop", root); } catch { /* motion is optional */ }
+        await ReloadAsync(keepPages: true);
+    }
+
+    private async Task<double> ScrollTopAsync()
+    {
+        try { return module is null ? 0 : await module.InvokeAsync<double>("scrollTop", root); }
+        catch { return 0; }
+    }
+
+    /// Rows on screen that the server no longer returns: most are only read, done or further down, but some were deleted
+    /// (another tab, or removed from a private topic). Asks which; when that fails, nothing counts as deleted.
+    private async Task<HashSet<string>> DeletedAsync(List<NotificationItemDto> fresh)
+    {
+        var missing = items.ExceptBy(fresh.Select(f => f.Key), i => i.Key).ToList();
+        if (missing.Count == 0) return [];
         try
         {
-            foreach (var ids in missing.Chunk(200).ToList())   // the server answers for at most 200 at once
+            var still = new HashSet<Guid>();
+            foreach (var ids in missing.Select(m => m.Id).Chunk(200))   // the server answers for at most 200 at once
             {
                 using var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/inbox/existing", new { requestIds = ids });
                 if (!res.IsSuccessStatusCode || await res.Content.ReadFromJsonAsync<List<Guid>>() is not { } existing) return [];
-                missing.ExceptWith(existing);
+                still.UnionWith(existing);
             }
-            return missing;
+            return missing.Where(m => !still.Contains(m.Id)).Select(m => m.Key).ToHashSet();
         }
         catch { return []; }
     }
@@ -223,339 +264,135 @@ public partial class Notifications
         List<NotificationItemDto> current,
         List<NotificationItemDto> fresh,
         string categoryFilter,
-        Guid? selectedId,
+        string? selectedKey,
         bool hasMoreFromServer = false)
     {
-        var freshById = new Dictionary<Guid, NotificationItemDto>(fresh.Count);
-        foreach (var f in fresh) freshById.TryAdd(f.Id, f);
+        var freshByKey = new Dictionary<string, NotificationItemDto>(fresh.Count);
+        foreach (var f in fresh) freshByKey.TryAdd(f.Key, f);
 
         var merged = new List<NotificationItemDto>(current.Count + fresh.Count);
-        var seen = new HashSet<Guid>(current.Count + fresh.Count);
+        var seen = new HashSet<string>(current.Count + fresh.Count);
         var tailAt = hasMoreFromServer && fresh.Count > 0 ? fresh[^1].At : (DateTime?)null;
 
         foreach (var existing in current)
         {
-            if (freshById.TryGetValue(existing.Id, out var updated))
+            if (freshByKey.TryGetValue(existing.Key, out var updated))
             {
                 merged.Add(updated);
-                seen.Add(updated.Id);
+                seen.Add(updated.Key);
             }
             else if (categoryFilter == "unread" && existing.IsRead)
             {
                 merged.Add(existing);
-                seen.Add(existing.Id);
+                seen.Add(existing.Key);
             }
-            else if (selectedId is { } sid && existing.Id == sid)
+            else if (selectedKey is not null && existing.Key == selectedKey)
             {
-                if (categoryFilter == "unread") existing.IsRead = true;
+                if (categoryFilter == "unread") existing.UnreadCount = 0;
                 merged.Add(existing);
-                seen.Add(existing.Id);
+                seen.Add(existing.Key);
             }
             else if (tailAt is { } cut && existing.At < cut)
             {
                 merged.Add(existing);
-                seen.Add(existing.Id);
+                seen.Add(existing.Key);
             }
         }
 
         foreach (var f in fresh)
-        {
-            if (!seen.Add(f.Id)) continue;
-            var idx = merged.FindIndex(x => x.At < f.At);
-            if (idx < 0) merged.Add(f);
-            else merged.Insert(idx, f);
-        }
+            if (seen.Add(f.Key)) merged.Add(f);
 
-        return merged;
+        // A row with news has a new time and moves up, so the oldest row stays last: that is where paging goes on from.
+        // (A row held back behind the "N new" button still carries its old time, and so stays where it is.)
+        return merged.OrderByDescending(x => x.AtUtc).ToList();
     }
 
     private async Task LoadMoreAsync()
     {
-        if (loadingMore || !hasMore) return;
+        if (loadingMore || !hasMore || items.Count == 0) return;
         loadingMore = true;
+        var query = CurrentQuery;
         try
         {
-            var cursor = items.Count > 0 ? items[^1] : null;
-            var url = cursor is null
-                ? InboxUrl(loadedPage + 1, PageSize)
-                : InboxUrl(1, PageSize, cursor.AtUtc, cursor.Id);
-            var res = await Auth.GetAsync<InboxResultDto>(url);
-            if (res is not null)
-            {
-                var fresh = res.Items.Select(ToItem).ToList();
-                var seen = items.Select(i => i.Id).ToHashSet();
-                ApplyCounts(res, fresh);
-                var added = 0;
-                foreach (var item in fresh)
-                {
-                    if (seen.Add(item.Id)) { items.Add(item); added++; }
-                }
-                loadedPage++;
-                hasMore = res.HasMore ?? (res.TotalCount > items.Count && added > 0);
-            }
-        }
-        catch
-        {
-            Toasts.Show("Couldn’t load older notifications.", ToastKind.Error);
+            var res = await GetGroupsAsync(GroupsUrl(PageSize, items[^1]));
+            if (res is null) { Toasts.Show("Couldn’t load older notifications.", ToastKind.Error); return; }
+            if (query != CurrentQuery) return;
+            var seen = items.Select(i => i.Key).ToHashSet();
+            var added = Visible(res.Items.Select(ToItem).ToList()).Where(i => seen.Add(i.Key)).ToList();
+            items.AddRange(added);
+            hasMore = res.HasMore && added.Count > 0;
         }
         finally { loadingMore = false; }
     }
 
-    private void ApplyCounts(InboxResultDto res, IReadOnlyList<NotificationItemDto> serverItems)
+    private List<NotificationItemDto> Visible(List<NotificationItemDto> fresh)
     {
-        var counts = res.UnreadByCategory is null
-            ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
-            : new Dictionary<string, int>(res.UnreadByCategory, StringComparer.OrdinalIgnoreCase);
-        var totalUnread = res.UnreadCount;
-
-        foreach (var item in serverItems)
-        {
-            if (!item.IsRead && pendingReadIds.Contains(item.Id))
-            {
-                item.IsRead = true;
-                if (totalUnread > 0) totalUnread--;
-                if (counts.TryGetValue(item.Category, out var c) && c > 0) counts[item.Category] = c - 1;
-            }
-        }
-
-        unreadCount = totalUnread;
-        snoozedCount = res.SnoozedCount;
-        unreadByCategory = counts;
-        Layout?.SetSubtitle(unreadCount == 0 ? "All caught up" : $"{unreadCount} unread");
+        fresh.RemoveAll(i => pendingGone.ContainsKey(i.Key));
+        foreach (var i in fresh.Where(i => pendingReads.Contains(i.Key))) i.UnreadCount = 0;
+        return fresh;
     }
 
-    private static NotificationItemDto ToItem(InboxItemResultDto i)
+    /// The numbers beside the views, minus what is being read or taken off right now.
+    private void ApplyCounts(GroupCountsDto? counts, IReadOnlyList<NotificationItemDto> fresh)
     {
-        var utc = i.At.Kind == DateTimeKind.Local ? i.At.ToUniversalTime() : DateTime.SpecifyKind(i.At, DateTimeKind.Utc);
-        return new(
-            i.Id, i.Type, i.Title, i.Body, i.Source,
-            utc.ToLocalTime(),
-            i.IsRead, i.Priority, i.TargetUrl, i.SnoozedUntil)
+        if (counts is null) return;
+        unreadByCategory = new Dictionary<string, int>(counts.ByCategory ?? [], StringComparer.OrdinalIgnoreCase);
+        unreadByTag = new Dictionary<string, int>(counts.ByTag ?? [], StringComparer.OrdinalIgnoreCase);
+        (unreadCount, needsCount, snoozedCount) = (counts.Unread, counts.Needs, counts.Snoozed);
+        foreach (var n in fresh.Where(n => !n.IsRead && pendingReads.Contains(n.Key))) CountUnread(n, -1);
+        foreach (var n in pendingGone.Values) CountGone(n, -1);
+        Layout?.SetSubtitle(UnreadLine);
+    }
+
+    private static NotificationItemDto ToItem(GroupRowDto g)
+    {
+        var l = g.Latest;
+        var utc = Utc(g.At);
+        return new()
         {
-            AtUtc = utc,
-            EventType = i.EventType ?? i.Type,
-            Category = i.Category ?? "system",
-            ActorName = i.ActorName,
+            Key = g.Key, Id = l.Id, Title = l.Title, Body = l.Body, TargetUrl = l.TargetUrl, ActorName = l.ActorName, ActorId = l.ActorId,
+            EventType = l.EventType ?? l.Type, RoomType = l.RoomType,
+            Category = g.Category, At = utc.ToLocalTime(), AtUtc = utc,
+            UnreadCount = g.UnreadCount, UpdateCount = g.UpdateCount, HasMention = g.HasMention,
+            // The server names tags in lower case ("urgent"); the chips and checks here use the menu's spelling.
+            Tags = g.Tags?.Select(t => t.ToUpperInvariant()).ToList() ?? [],
+            Needs = g.Needs, IsDone = g.IsDone, SnoozedUntil = g.SnoozedUntil,
         };
     }
 
-    private int CountCategory(string catId) => catId switch
-    {
-        "all" or "unread" => unreadCount,
-        "snoozed" => snoozedCount,
-        _ => unreadByCategory.GetValueOrDefault(catId),
-    };
+    private static DateTime Utc(DateTime at) => at.Kind == DateTimeKind.Local ? at.ToUniversalTime() : DateTime.SpecifyKind(at, DateTimeKind.Utc);
 
-    // Snoozed / unread / category / search all come from the server, so every change reloads.
-    private async Task SetCategory(string cat)
-    {
-        if (cat == categoryFilter && !selecting) return;
-        categoryFilter = cat;
-        selectedItem = null;
-        detail = null;
-        EndSelecting();
-        await ReloadAsync();
-    }
-
-    private void SelectNotification(NotificationItemDto item)
-    {
-        var changed = selectedItem?.Id != item.Id;
-        selectedItem = item;
-        showPrefs = false;
-        if (changed) { replyText = ""; _ = LoadDetailAsync(item); }
-        _ = InvokeAsync(async () => { await OpenMobileDetail(); StateHasChanged(); });
-        if (!item.IsRead)
-        {
-            _ = MarkReadAsync(item.Id);
-        }
-    }
-
-    private void RevertOptimisticRead(NotificationItemDto item)
-    {
-        item.IsRead = false;
-        unreadCount++;
-        unreadByCategory[item.Category] = unreadByCategory.GetValueOrDefault(item.Category) + 1;
-        SetShellUnread(unreadCount);
-        Layout?.SetSubtitle(unreadCount == 0 ? "All caught up" : $"{unreadCount} unread");
-    }
-
-    private async Task MarkReadAsync(Guid id)
-    {
-        var item = items.FirstOrDefault(x => x.Id == id);
-        if (item is null || item.IsRead) return;
-
-        item.IsRead = true;
-        unreadCount = Math.Max(0, unreadCount - 1);
-        if (unreadByCategory.TryGetValue(item.Category, out var c) && c > 0)
-            unreadByCategory[item.Category] = c - 1;
-        SetShellUnread(unreadCount);
-        Layout?.SetSubtitle(unreadCount == 0 ? "All caught up" : $"{unreadCount} unread");
-
-        pendingReadIds.Add(id);
-        try
-        {
-            var res = await Auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/notifications/{id}/read", new { });
-            if (!res.IsSuccessStatusCode)
-                RevertOptimisticRead(item);
-        }
-        catch
-        {
-            RevertOptimisticRead(item);
-        }
-        finally
-        {
-            pendingReadIds.Remove(id);
-            await InvokeAsync(StateHasChanged);
-        }
-    }
-
-    private async Task BulkMarkRead()
-    {
-        if (selectedIds.Count == 0 || actionBusy) return;
-        actionBusy = true;
-        try
-        {
-            var ids = selectedIds.ToList();
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/notifications/bulk-read", new { requestIds = ids });
-            if (!res.IsSuccessStatusCode)
-            {
-                Toasts.Show("Couldn’t mark notifications as read.", ToastKind.Error);
-                return;
-            }
-            if (categoryFilter == "unread") await LeaveRowsAsync(ids);
-            foreach (var item in items.Where(x => selectedIds.Contains(x.Id))) item.IsRead = true;
-            if (categoryFilter == "unread" && selectedItem is not null && selectedIds.Contains(selectedItem.Id))
-            {
-                selectedItem = null;
-                detail = null;
-            }
-            EndSelecting();
-            Toasts.Show("Notifications marked as read.", ToastKind.Success);
-            await ReloadAsync(keepPages: true);
-        }
-        catch
-        {
-            Toasts.Show("Couldn’t mark notifications as read.", ToastKind.Error);
-        }
-        finally { actionBusy = false; }
-    }
-
-    private async Task ToggleReadStatus(NotificationItemDto n)
-    {
-        if (actionBusy) return;
-        actionBusy = true;
-        try
-        {
-            if (n.IsRead)
-            {
-                var res = await Auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/notifications/{n.Id}/unread", new { });
-                if (!res.IsSuccessStatusCode)
-                {
-                    Toasts.Show("Couldn’t update notification status.", ToastKind.Error);
-                    return;
-                }
-                n.IsRead = false;
-                unreadCount++;
-                unreadByCategory[n.Category] = unreadByCategory.GetValueOrDefault(n.Category) + 1;
-            }
-            else
-            {
-                var res = await Auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/notifications/{n.Id}/read", new { });
-                if (!res.IsSuccessStatusCode)
-                {
-                    Toasts.Show("Couldn’t update notification status.", ToastKind.Error);
-                    return;
-                }
-                var keepInUnread = categoryFilter == "unread" && selectedItem?.Id == n.Id;
-                if (categoryFilter == "unread" && !keepInUnread)
-                {
-                    await LeaveRowsAsync([n.Id]);
-                    items.RemoveAll(x => x.Id == n.Id);
-                }
-                n.IsRead = true;
-                if (unreadCount > 0) unreadCount--;
-                if (unreadByCategory.TryGetValue(n.Category, out var c) && c > 0) unreadByCategory[n.Category] = c - 1;
-            }
-            SetShellUnread(unreadCount);
-            Layout?.SetSubtitle(unreadCount == 0 ? "All caught up" : $"{unreadCount} unread");
-            StateHasChanged();
-        }
-        catch
-        {
-            Toasts.Show("Couldn’t update notification status.", ToastKind.Error);
-        }
-        finally { actionBusy = false; }
-    }
-
-    private async Task ToggleReadSelected()
-    {
-        if (selectedItem is null) return;
-        await ToggleReadStatus(selectedItem);
-    }
-
-    private async Task MarkAllRead()
-    {
-        if (actionBusy) return;
-        actionBusy = true;
-        try
-        {
-            var res = await Auth.SendAsync(HttpMethod.Post, "/api/notifications/v1/inbox/read-all", new { });
-            if (!res.IsSuccessStatusCode)
-            {
-                Toasts.Show("Couldn’t mark all notifications as read.", ToastKind.Error);
-                return;
-            }
-            if (categoryFilter == "unread")
-            {
-                await LeaveRowsAsync(items.Select(i => i.Id).ToList());
-                items.Clear();
-                selectedItem = null;
-                detail = null;
-            }
-            else if (categoryFilter != "snoozed")
-            {
-                foreach (var i in items.Where(x => !IsSnoozed(x))) i.IsRead = true;
-            }
-            unreadCount = 0;
-            unreadByCategory.Clear();
-            SetShellUnread(0);
-            Layout?.SetSubtitle("All caught up");
-            Toasts.ShowDetailed("All Read", "All notifications marked as read", ToastKind.Success, "check-check");
-        }
-        catch
-        {
-            Toasts.Show("Couldn’t mark all notifications as read.", ToastKind.Error);
-        }
-        finally { actionBusy = false; }
-    }
-
+    /// One row of the list: everything about the same thing, described by its newest notification.
     internal sealed class NotificationItemDto
     {
-        public Guid Id { get; set; }
-        public string Type { get; set; }
-        public string Title { get; set; }
-        public string Body { get; set; }
-        public string? Source { get; set; }
-        public DateTime At { get; set; }
-        public DateTime AtUtc { get; set; }
-        public bool IsRead { get; set; }
-        public string Priority { get; set; }
-        public string? TargetUrl { get; set; }
+        public required string Key { get; init; }
+        /// The newest notification of the group.
+        public Guid Id { get; init; }
+        public string Title { get; init; } = "";
+        public string Body { get; init; } = "";
+        public string? TargetUrl { get; init; }
+        public string EventType { get; init; } = "";
+        public string Category { get; init; } = "system";
+        public string? ActorName { get; init; }
+        public Guid? ActorId { get; init; }
+        public string? RoomType { get; init; }
+        public DateTime At { get; init; }
+        public DateTime AtUtc { get; init; }
+        public int UnreadCount { get; set; }
+        public int UpdateCount { get; init; } = 1;
+        public bool HasMention { get; init; }
+        public IReadOnlyList<string> Tags { get; init; } = [];
+        public string? Needs { get; init; }
+        public bool IsDone { get; init; }
         public DateTime? SnoozedUntil { get; set; }
-        public string EventType { get; set; } = "";
-        public string Category { get; set; } = "system";
-        public string? ActorName { get; set; }
-
-        public NotificationItemDto(Guid id, string type, string title, string body, string? source, DateTime at, bool isRead, string priority, string? targetUrl, DateTime? snoozedUntil)
-        {
-            Id = id; Type = type; Title = title; Body = body; Source = source; At = at;
-            AtUtc = at.Kind == DateTimeKind.Utc ? at : at.ToUniversalTime();
-            IsRead = isRead; Priority = priority; TargetUrl = targetUrl; SnoozedUntil = snoozedUntil;
-        }
+        public bool IsRead => UnreadCount == 0;
     }
 
-    private record InboxResultDto(List<InboxItemResultDto> Items, int TotalCount, int UnreadCount,
-        Dictionary<string, int>? UnreadByCategory = null, int SnoozedCount = 0, bool? HasMore = null);
-    private record InboxItemResultDto(Guid Id, string Type, string Title, string Body, string Source, DateTime At, bool IsRead, string Priority,
-        string? TargetUrl, DateTime? SnoozedUntil = null, string? ActorName = null, string? EventType = null, string? Category = null);
+    private record GroupListDto(List<GroupRowDto> Items, bool HasMore, GroupCountsDto? Counts = null);
+    private record GroupCountsDto(int Unread, int Needs, int Done, int Snoozed,
+        Dictionary<string, int>? ByCategory = null, Dictionary<string, int>? ByTag = null);
+    private record GroupRowDto(string Key, string Category, DateTime At, int UnreadCount, int UpdateCount, bool HasMention, List<string>? Tags,
+        string? Needs, bool IsDone, DateTime? SnoozedUntil, GroupLatestDto Latest);
+    private record GroupLatestDto(Guid Id, string Type, string Title, string Body, DateTime At, bool IsRead, string? TargetUrl = null,
+        Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? RoomType = null);
 }

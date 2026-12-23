@@ -129,17 +129,23 @@ public static class NotificationGroupQuery
         return (items, page.Count > size);
     }
 
+    private static IQueryable<Row> Distinct(IQueryable<NotificationDelivery> q) =>
+        q.Select(d => new Row { Key = d.TargetKey, Solo = d.TargetKey == null ? d.RequestId : null, Category = "" }).Distinct();
+
+    /// The number on the bell: groups with something unread. The same number stands beside "Unread" on /notifications.
+    public static Task<int> UnreadGroupsAsync(IPopDbContext db, Guid userId, DateTime now, CancellationToken ct) =>
+        Distinct(Base(db, userId, "all", now).Badge(now)).CountAsync(ct);
+
     /// Groups, not notifications: the numbers beside the views. Unread, categories and tags leave out what the badge leaves out.
     public static async Task<GroupCounts> CountsAsync(IPopDbContext db, Guid userId, DateTime now, CancellationToken ct)
     {
-        static IQueryable<Row> Distinct(IQueryable<NotificationDelivery> q) => q.Select(d => new Row { Key = d.TargetKey, Solo = d.TargetKey == null ? d.RequestId : null, Category = "" }).Distinct();
         var active = Base(db, userId, "all", now);
         var unread = active.Badge(now);
         var byTag = new Dictionary<string, int>();
         foreach (var tag in Enum.GetValues<NotificationTag>())
             byTag[NotificationTags.NameOf(tag)] = await Distinct(active.Where(NotificationViews.Unread).Where(NotificationViews.Tagged([tag]))).CountAsync(ct);
         return new GroupCounts(
-            await Distinct(unread).CountAsync(ct),
+            await UnreadGroupsAsync(db, userId, now, ct),
             await Distinct(active.Where(NotificationViews.NeedsOpen(now))).CountAsync(ct),
             await Distinct(Base(db, userId, "done", now)).CountAsync(ct),
             await Distinct(Base(db, userId, "snoozed", now)).CountAsync(ct),

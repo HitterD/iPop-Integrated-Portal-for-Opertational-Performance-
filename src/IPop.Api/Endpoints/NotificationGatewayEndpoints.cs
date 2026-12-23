@@ -633,7 +633,9 @@ public static partial class NotificationGatewayEndpoints
         // The same additions as NotificationDeliveryState, last and optional for older apps.
         IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null,
         string? Needs = null, DateTime? NeedsUntil = null, DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null,
-        string? Sound = null, string? QuietReason = null, bool HideContent = false);
+        string? Sound = null, string? QuietReason = null, bool HideContent = false,
+        // "dm" or "group" for a row that leads to a chat room: the kind of chat, also once the text is gone.
+        string? RoomType = null);
 
     public record SnoozeNotificationRequest(DateTime? Until = null, double? Hours = null);
     public record MuteTypeRequest(string Type, bool Muted);
@@ -642,7 +644,9 @@ public static partial class NotificationGatewayEndpoints
         IReadOnlyList<InboxItemRow> Items, int TotalCount,
         int UnreadCount, int Page, int PageSize,
         IReadOnlyDictionary<string, int>? UnreadByCategory = null, int SnoozedCount = 0,
-        bool? HasMore = null);
+        bool? HasMore = null,
+        // Groups with something unread: the number on the web bell. UnreadCount stays per notification (the Notifier).
+        int? UnreadGroups = null);
 
 
     // Preferensi notifikasi (Fase 4)

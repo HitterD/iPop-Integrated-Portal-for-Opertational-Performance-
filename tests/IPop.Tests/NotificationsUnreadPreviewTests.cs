@@ -11,21 +11,7 @@ namespace IPop.Tests;
 
 public class NotificationsUnreadPreviewTests
 {
-    private sealed class ServerRow
-    {
-        public Guid Id { get; init; }
-        public string Type { get; init; } = "mail";
-        public string EventType { get; init; } = "mail.new";
-        public string Category { get; init; } = "mail";
-        public string Title { get; init; } = "";
-        public string Body { get; init; } = "";
-        public string Source { get; init; } = "mail";
-        public DateTime At { get; init; }
-        public bool IsRead { get; set; }
-        public string Priority { get; init; } = "normal";
-        public string? TargetUrl { get; init; }
-        public string? ActorName { get; init; }
-    }
+    private sealed class ServerRow : FakeRow;
 
     private sealed class FakeInboxApi : HttpMessageHandler
     {
@@ -52,47 +38,7 @@ public class NotificationsUnreadPreviewTests
                 });
             }
 
-            if (path == "/api/notifications/v1/inbox")
-            {
-                var q = HttpUtility.ParseQueryString(req.RequestUri.Query);
-                var status = q["status"];
-                var category = q["category"];
-
-                IEnumerable<ServerRow> filtered = Rows.OrderByDescending(r => r.At);
-                if (status == "unread") filtered = filtered.Where(r => !r.IsRead);
-                else if (status == "read") filtered = filtered.Where(r => r.IsRead);
-                else if (!string.IsNullOrEmpty(category)) filtered = filtered.Where(r => r.Category == category);
-
-                var list = filtered.ToList();
-                var unreadTotal = Rows.Count(r => !r.IsRead);
-                var byCat = Rows.Where(r => !r.IsRead)
-                    .GroupBy(r => r.Category)
-                    .ToDictionary(g => g.Key, g => g.Count());
-
-                return JsonOk(new
-                {
-                    items = list.Select(r => new
-                    {
-                        id = r.Id,
-                        type = r.Type,
-                        title = r.Title,
-                        body = r.Body,
-                        source = r.Source,
-                        at = r.At,
-                        isRead = r.IsRead,
-                        priority = r.Priority,
-                        targetUrl = r.TargetUrl,
-                        snoozedUntil = (DateTime?)null,
-                        actorName = r.ActorName,
-                        eventType = r.EventType,
-                        category = r.Category
-                    }),
-                    totalCount = list.Count,
-                    unreadCount = unreadTotal,
-                    unreadByCategory = byCat,
-                    snoozedCount = 0
-                });
-            }
+            if (path == "/api/notifications/v1/groups") return FakeGroups.List(Rows, req.RequestUri);
 
             if (path == "/api/notifications/v1/inbox/existing")
             {
@@ -103,27 +49,11 @@ public class NotificationsUnreadPreviewTests
                 return JsonOk(Rows.Where(r => asked.Contains(r.Id)).Select(r => r.Id));
             }
 
-            if (req.Method == HttpMethod.Post && path.StartsWith("/api/notifications/v1/notifications/") && path.EndsWith("/read"))
+            if (path == "/api/notifications/v1/groups/actions")
             {
-                if (ReadGate is { } gate) await gate.Task;
-                var idStr = path.Split('/')[5];
-                if (Guid.TryParse(idStr, out var id))
-                {
-                    var row = Rows.FirstOrDefault(r => r.Id == id);
-                    if (row is not null) row.IsRead = true;
-                }
-                return JsonOk(new { status = "Read" });
-            }
-
-            if (req.Method == HttpMethod.Post && path.StartsWith("/api/notifications/v1/notifications/") && path.EndsWith("/unread"))
-            {
-                var idStr = path.Split('/')[5];
-                if (Guid.TryParse(idStr, out var id))
-                {
-                    var row = Rows.FirstOrDefault(r => r.Id == id);
-                    if (row is not null) row.IsRead = false;
-                }
-                return JsonOk(new { status = "unread" });
+                var action = await FakeGroups.ReadActionAsync(req, ct);
+                if (action.Name == "read" && ReadGate is { } gate) await gate.Task;
+                return FakeGroups.Apply(Rows, action);
             }
 
             return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -460,20 +390,20 @@ public class NotificationsUnreadPreviewTests
 
         // Click r1 -> marked read, stays in list, preview shows r1 with "Mark unread" button
         cut.FindAll(".notifs-row")[0].Click();
-        cut.WaitForAssertion(() => Assert.Equal("Mark unread", cut.Find(".notifs-dt-bar .nf-tb").TextContent.Trim()));
+        cut.WaitForAssertion(() => Assert.Equal("Mark unread", cut.Find(".notifs-dt-bar [data-a=read]").TextContent.Trim()));
         Assert.Equal(1, notifs.UnreadCount);
         Assert.Equal(1, badges["notif"]);
 
         // Click "Mark unread" in detail bar -> r1 becomes unread again, count goes back to 2
-        cut.Find(".notifs-dt-bar .nf-tb").Click();
-        cut.WaitForAssertion(() => Assert.Equal("Mark read", cut.Find(".notifs-dt-bar .nf-tb").TextContent.Trim()));
+        cut.Find(".notifs-dt-bar [data-a=read]").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Mark read", cut.Find(".notifs-dt-bar [data-a=read]").TextContent.Trim()));
         Assert.Contains("unread", cut.FindAll(".notifs-row")[0].ClassList);
         Assert.Equal(2, notifs.UnreadCount);
         Assert.Equal(2, badges["notif"]);
 
         // Click "Mark read" in detail bar -> r1 becomes read, STAYS in list and preview STAYS open
-        cut.Find(".notifs-dt-bar .nf-tb").Click();
-        cut.WaitForAssertion(() => Assert.Equal("Mark unread", cut.Find(".notifs-dt-bar .nf-tb").TextContent.Trim()));
+        cut.Find(".notifs-dt-bar [data-a=read]").Click();
+        cut.WaitForAssertion(() => Assert.Equal("Mark unread", cut.Find(".notifs-dt-bar [data-a=read]").TextContent.Trim()));
         Assert.Equal(2, cut.FindAll(".notifs-row").Count);
         Assert.DoesNotContain("unread", cut.FindAll(".notifs-row")[0].ClassList);
         Assert.Equal("Toggle Item", cut.Find(".notifs-dt-title").TextContent);

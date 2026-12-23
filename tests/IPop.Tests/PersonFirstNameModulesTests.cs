@@ -106,8 +106,7 @@ public partial class PersonFirstNameModulesTests
         Assert.Equal("Reply to ICT…", Notifications.ReplyPlaceholder(Row("chat", "chat.message", "ICT SANTOS", "A. Mu'in Syahputra")));
 
     private static Notifications.NotificationItemDto Row(string category, string eventType, string title, string actor) =>
-        new(Guid.NewGuid(), "info", title, "Halo", null, DateTime.UtcNow, false, "normal", null, null)
-        { Category = category, EventType = eventType, ActorName = actor };
+        new() { Key = "k", Id = Guid.NewGuid(), Title = title, Body = "Halo", At = DateTime.Now, Category = category, EventType = eventType, ActorName = actor };
 
     [Theory, MemberData(nameof(People))]
     public void Search_frequent_people(string name, string first)

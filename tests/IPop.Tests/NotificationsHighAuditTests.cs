@@ -48,6 +48,13 @@ public class NotificationsHighAuditTests
         public string EventType { get; set; } = "ticket.message_created";
         public string Body { get; set; } = "Budi · Reporter\nBudi: “Tolong cek”\n#041026-INS-0001";
 
+        private FakeRow? notice;
+        private FakeRow Notice => notice ??= new FakeRow
+        {
+            Id = NotificationId, Type = "system", Title = "Wifi lantai 2 mati", Body = Body, Source = "tickets", TargetUrl = TargetUrl,
+            ActorName = "Budi", EventType = EventType, Category = Category,
+        };
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var path = req.RequestUri!.AbsolutePath;
@@ -104,6 +111,10 @@ public class NotificationsHighAuditTests
 
             if (path == "/api/notifications/v1/preferences/timezone")
                 return JsonOk(new { timeZoneId = "SE Asia Standard Time" });
+
+            // The page: the same notification as one group.
+            if (path == "/api/notifications/v1/groups") return FakeGroups.List([Notice], req.RequestUri);
+            if (path == "/api/notifications/v1/groups/actions") return FakeGroups.Apply([Notice], await FakeGroups.ReadActionAsync(req, ct));
 
             if (path == "/api/notifications/v1/inbox")
             {

@@ -5,7 +5,7 @@ public sealed record Toast(
     string? Title = null, string? Icon = null, string? TargetUrl = null,
     bool IsExiting = false, string? NotificationId = null,
     Func<Task>? Undo = null, string? UndoLabel = null,
-    bool IsPaused = false, int UndoMs = 0)
+    bool IsPaused = false, int UndoMs = 0, Func<Task>? Commit = null)
 {
     /// Incoming notifications follow the user's notification preferences; action feedback always shows.
     public bool IsIncoming => !string.IsNullOrEmpty(NotificationId);
@@ -57,18 +57,21 @@ public sealed class ToastService
 
     /// v6 undo toast: shown for the undo window, and the action runs only if the user
     /// clicks Undo before it disappears. Returns the toast id.
-    public Guid ShowUndo(string message, Func<Task> undo, string undoLabel = "Undo", int ms = 5000, string? icon = null)
+    /// <paramref name="commit"/> does what Undo could still take back: it runs once, when the card goes away without Undo
+    /// (time ran out, closed, pushed out by newer ones).
+    public Guid ShowUndo(string message, Func<Task> undo, string undoLabel = "Undo", int ms = 5000, string? icon = null, Func<Task>? commit = null)
     {
-        var t = new Toast(Guid.NewGuid(), message, ToastKind.Info, DateTime.UtcNow, Icon: icon, Undo: undo, UndoLabel: undoLabel, UndoMs: ms);
+        var t = new Toast(Guid.NewGuid(), message, ToastKind.Info, DateTime.UtcNow, Icon: icon, Undo: undo, UndoLabel: undoLabel, UndoMs: ms, Commit: commit);
         Add(t, TimeSpan.FromMilliseconds(ms));
         return t.Id;
     }
 
     public async Task RunUndoAsync(Guid id)
     {
-        var undo = _active.FirstOrDefault(x => x.Id == id)?.Undo;
+        var toast = _active.FirstOrDefault(x => x.Id == id);
+        if (toast is null || toast.IsExiting) return;   // gone already: its commit has run
         DismissImmediate(id);
-        if (undo is not null) await undo();
+        if (toast.Undo is { } undo) await undo();
     }
 
     /// Hover or keyboard focus holds the toast open until the pointer/focus leaves.
@@ -97,8 +100,10 @@ public sealed class ToastService
         StopTimer(id);
 
         // Play the exit animation first, then remove.
+        var commit = _active[i].Commit;
         _active[i] = _active[i] with { IsExiting = true, IsPaused = false };
         Changed?.Invoke();
+        if (commit is not null) _ = commit();
         _ = Task.Delay(ExitMs).ContinueWith(_ =>
         {
             var removed = _active.RemoveAll(x => x.Id == id) > 0;
@@ -131,6 +136,7 @@ public sealed class ToastService
             var oldest = _active.Last(x => !x.IsExiting);
             StopTimer(oldest.Id);
             _active.Remove(oldest);
+            if (oldest.Commit is { } commit) _ = commit();
         }
         var timer = new Timer(() => Dismiss(t.Id));
         _timers[t.Id] = timer;

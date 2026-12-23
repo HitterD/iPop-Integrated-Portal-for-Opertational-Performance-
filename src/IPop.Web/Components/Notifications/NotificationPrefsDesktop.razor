@@ -1,0 +1,41 @@
+@* Preferences on the desktop, inside the preview pane of /notifications. The page saves every switch at once. *@
+@using IPop.Web.Services
+<div class="notifs-dt-body">
+    <div class="nf-group">
+        <div class="nf-group-row">
+            <span class="nf-ico sm k-dnd"><i data-lucide="moon"></i></span>
+            <span class="nf-group-txt"><b>Do Not Disturb</b><small>Silence alerts from 22:00 to 07:00</small></span>
+            <button type="button" class="apple-switch @(Dnd ? "on" : "")" role="switch" aria-checked="@(Dnd ? "true" : "false")" aria-label="Do Not Disturb" @onclick="OnDnd"><span class="apple-switch-knob"></span></button>
+        </div>
+    </div>
+
+    <div class="nf-group-label">Allow notifications from</div>
+    <div class="nf-group">
+        @foreach (var c in NotificationCategories.All)
+        {
+            var allowed = !Muted.Contains(c.Id);
+            <div class="nf-group-row">
+                <span class="nf-ico sm k-@c.Id"><i data-lucide="@c.Icon"></i></span>
+                <span class="nf-group-txt"><b>@c.Label</b></span>
+                <button type="button" class="apple-switch @(allowed ? "on" : "")" role="switch" aria-checked="@(allowed ? "true" : "false")" aria-label="@c.Label" @onclick="() => OnCategory.InvokeAsync(c.Id)"><span class="apple-switch-knob"></span></button>
+            </div>
+        }
+    </div>
+    <p class="nf-group-foot">Muted categories still collect here, but they don’t show banners or play sounds.</p>
+
+    <a class="nf-group nf-group-link" href="/notifications/settings" @onclick="OnMore" @onclick:preventDefault>
+        <span class="nf-group-row">
+            <span class="nf-ico sm k-system"><i data-lucide="settings"></i></span>
+            <span class="nf-group-txt"><b>More settings</b><small>Channels, schedules and delivery history</small></span>
+            <i data-lucide="chevron-right" class="nf-chev"></i>
+        </span>
+    </a>
+</div>
+
+@code {
+    [Parameter] public bool Dnd { get; set; }
+    [Parameter] public IReadOnlySet<string> Muted { get; set; } = new HashSet<string>();
+    [Parameter] public EventCallback OnDnd { get; set; }
+    [Parameter] public EventCallback<string> OnCategory { get; set; }
+    [Parameter] public EventCallback OnMore { get; set; }
+}
