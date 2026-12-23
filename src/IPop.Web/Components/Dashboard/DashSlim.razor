@@ -1,9 +1,9 @@
 @* An empty Dashboard widget: one row with what it would show and the action that fills it. *@
-<section class="dw-card dx-slim @Class" data-w="@Key">
+<section class="dw-card dashx-slim @Class" data-w="@Key">
     <span class="ic"><i data-lucide="@Icon"></i></span>
     <h3>@Title</h3>
     <p>@ChildContent</p>
-    <a class="dx-btn" href="@Href">@if (ActionIcon is not null) { <i data-lucide="@ActionIcon"></i> }@Action</a>
+    <a class="dashx-btn" href="@Href">@if (ActionIcon is not null) { <i data-lucide="@ActionIcon"></i> }@Action</a>
 </section>
 
 @code {

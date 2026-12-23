@@ -178,7 +178,7 @@
   .m-dx .m-dash-tl .m-dash-tl-row > .m-dash-t { flex: none !important; width: 46px; }
   .m-dx { --ph-ink-3: color-mix(in srgb, var(--ph-ink) 68%, var(--ph-card)); }
   [data-theme="light"] .m-dx .mx-all, [data-theme="light"] .m-dx .mx-slim > a { color: #1d6646; }
-  .m-dx .m-dashboard-counter > .plus:not(.m-dash-ic) { color: #fff; font-size: 11px; animation: dx-in .2s var(--ease); }
+  .m-dx .m-dashboard-counter > .plus:not(.m-dash-ic) { color: #fff; font-size: 11px; animation: dashx-in .2s var(--ease); }
   .m-dx .fresh { background: color-mix(in srgb, var(--m) 9%, transparent); box-shadow: inset 3px 0 0 var(--m); }
   .m-dx .m-dashboard-row > .tk-pill { flex: none; font-style: normal; }
   .m-dx-sk { padding: 4px 14px; } .m-dx .sk { background: var(--ph-fill); animation: dw-pulse 1.4s ease-in-out infinite; }

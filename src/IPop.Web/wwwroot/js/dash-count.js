@@ -2,7 +2,7 @@
 // Blazor renders each number empty with data-count; this fills it in after every render: it counts up on the
 // first paint and rolls to the new value when a live update changes it. Reduced motion: it is just set.
 (() => {
-  const root = () => document.querySelector('.dw-in.dx, .m-dx');
+  const root = () => document.querySelector('.dw-in.dashx, .m-dx');
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MS = 240;
   let lost = null, onVisible = null;
@@ -59,7 +59,7 @@
         next?.querySelector('button, a')?.focus({ preventScroll: true });
       }
       if (still()) return;
-      rows.forEach((r) => { r.style.height = r.offsetHeight + 'px'; void r.offsetHeight; r.classList.add('leave'); });
+      rows.forEach((r) => { r.style.height = r.offsetHeight + 'px'; void r.offsetHeight; r.classList.add('dashx-out'); });
       if (rows.length) await new Promise((ok) => setTimeout(ok, 200));
     },
 
