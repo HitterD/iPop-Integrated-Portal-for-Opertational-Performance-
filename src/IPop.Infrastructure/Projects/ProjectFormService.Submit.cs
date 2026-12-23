@@ -116,9 +116,9 @@ public sealed partial class ProjectFormService
         {
             try
             {
-                await gateway.PublishInternalAsync("projects", "project.form_request", $"New request: {title}",
+                await ProjectNotifications.PublishAsync(db, gateway, projectId, assigneeId, "project.form_request", $"New request: {title}",
                     $"{submitterName} sent a request in {project.Name}: \"{title}\".",
-                    new NotificationTarget(UserId: assigneeId), "normal", $"/projects/{projectId}?task={task.Id}", ct);
+                    ProjectNotifications.RequestKey(task.Id, assigneeId), $"/projects/{projectId}?task={task.Id}", ct);
             }
             catch (Exception) { /* the request is saved; the notice is advisory */ }
         }

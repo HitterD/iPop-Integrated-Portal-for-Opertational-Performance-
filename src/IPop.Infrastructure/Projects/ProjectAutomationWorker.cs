@@ -132,8 +132,8 @@ public sealed class ProjectAutomationWorker(IServiceScopeFactory scopeFactory, I
                         { Id = Guid.NewGuid(), TaskId = t.Id, ActorId = projectInfo.OwnerId, Action = ProjectTaskHooks.AutomationPrefix + "due_reminded", NewValue = tomorrow.ToString("yyyy-MM-dd"), CreatedAt = utcNow });
                     await db.SaveChangesAsync(ct);
                     foreach (var uid in t.Assignees)
-                        await gateway.PublishInternalAsync("projects", "project.task_due_tomorrow", $"Due tomorrow: {t.Title}",
-                            $"\"{t.Title}\" in {projectInfo.Name} is due tomorrow.", new NotificationTarget(UserId: uid), "normal",
+                        await ProjectNotifications.PublishAsync(db, gateway, rule.ProjectId, uid, "project.task_due_tomorrow", $"Due tomorrow: {t.Title}",
+                            $"\"{t.Title}\" in {projectInfo.Name} is due tomorrow.", ProjectNotifications.DueTomorrowKey(t.Id, uid, tomorrow),
                             $"/projects/{rule.ProjectId}?task={t.Id}", ct);
                     sent++;
                 }

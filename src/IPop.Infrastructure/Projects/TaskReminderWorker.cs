@@ -98,12 +98,11 @@ public sealed class TaskReminderWorker(IServiceScopeFactory scopeFactory, ILogge
 
                 foreach (var uid in assignees)
                 {
-                    await gateway.PublishInternalAsync(
-                        clientSlug: "projects",
+                    await ProjectNotifications.PublishAsync(db, gateway, row.Task.ProjectId, uid,
                         eventType: "project.task_due_reminder",
                         title: $"Due Date Reminder: {row.Task.Title}",
                         message: $"Task \"{row.Task.Title}\" in {projectName} is due on {row.Task.DueDate!.Value.ToLocalTime():dd MMM yyyy} (reminder {row.OffsetHours} hours before).",
-                        target: new NotificationTarget(UserId: uid),
+                        key: ProjectNotifications.ReminderKey(row.Id, uid),
                         priority: "high",
                         targetUrl: $"/projects/{row.Task.ProjectId}?task={row.Task.Id}",
                         ct: ct);

@@ -1,11 +1,12 @@
+using IPop.Application.Notifications;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Projects;
 
-/// Project notifications follow their source: whoever leaves the project loses theirs, and a deleted comment reads
-/// "Message deleted". Staged work is saved by the caller with TargetNotifications.SaveSkippingDeletedAsync.
+/// Project notifications follow their source: whoever leaves the project loses theirs (everyone, when it is deleted), and a
+/// deleted comment reads "Message deleted". Staged work is saved by the caller with TargetNotifications.SaveSkippingDeletedAsync.
 public static class ProjectNotifications
 {
     private const string Client = "projects";
@@ -13,6 +14,14 @@ public static class ProjectNotifications
     // The time tells a second round apart: added again after a removal must notify again.
     internal static string MemberKey(Guid projectId, Guid userId, DateTime joinedAt) => $"member-{projectId:N}-{userId:N}-{joinedAt.Ticks:x}";
     internal static string AssignKey(Guid taskId, Guid userId, DateTime assignedAt) => $"assign-{taskId:N}-{userId:N}-{assignedAt.Ticks:x}";
+    internal static string UnassignKey(Guid taskId, Guid userId, DateTime at) => $"unassign-{taskId:N}-{userId:N}-{at.Ticks:x}";
+    internal static string StuckKey(Guid taskId, Guid userId, DateTime at) => $"stuck-{taskId:N}-{userId:N}-{at.Ticks:x}";
+    internal static string RequestUpdateKey(Guid taskId, Guid userId, DateTime at) => $"request-update-{taskId:N}-{userId:N}-{at.Ticks:x}";
+    // These happen once per source, so a retry does not send them twice.
+    internal static string RequestKey(Guid taskId, Guid userId) => $"request-{taskId:N}-{userId:N}";
+    internal static string DueTomorrowKey(Guid taskId, Guid userId, DateTime dueDay) => $"due-tomorrow-{taskId:N}-{userId:N}-{dueDay:yyyyMMdd}";
+    internal static string ReminderKey(Guid reminderId, Guid userId) => $"reminder-{reminderId:N}-{userId:N}";
+    internal static string TimerKey(Guid entryId) => $"timer-{entryId:N}";
     internal static string CommentKey(Guid commentId) => $"comment-{commentId:N}";
 
     public static Task StageCommentDeletedAsync(IPopDbContext db, Guid commentId, CancellationToken ct) =>
@@ -21,12 +30,36 @@ public static class ProjectNotifications
     internal static Task StageMemberRemovedAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct) =>
         TargetNotifications.StageRemoveForUserAsync(db, userId, "project.", $"/projects/{projectId}", ct);
 
-    /// For a notification written at the same moment: the person was removed, or the comment deleted, while it was being made.
+    /// The project was deleted: nobody can open it or its chat room any more.
+    internal static async Task StageProjectDeletedAsync(IPopDbContext db, Guid projectId, Guid? roomId, CancellationToken ct)
+    {
+        foreach (var user in await db.ProjectMembers.Where(m => m.ProjectId == projectId).Select(m => m.UserId).ToListAsync(ct))
+            await StageMemberRemovedAsync(db, projectId, user, ct);
+        if (roomId is not { } room) return;
+        // The room can also hold people who are not in the project.
+        foreach (var user in await db.ChatRoomMembers.Where(m => m.RoomId == room && m.LeftAt == null).Select(m => m.UserId).Distinct().ToListAsync(ct))
+            await ChatNotificationCleanup.StageRoomLeftAsync(db, room, user, ct);
+    }
+
+    internal static Task<bool> CanOpenAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct) =>
+        db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId && m.Project.IsActive, ct);
+
+    /// Tells one person in the project something. Nothing is sent to someone who cannot open the project, and what was
+    /// written while they lost access is taken back.
+    internal static async Task PublishAsync(IPopDbContext db, INotificationGatewayService gateway, Guid projectId, Guid userId, string eventType,
+        string title, string message, string key, string targetUrl, CancellationToken ct, Guid? actorId = null, string priority = "normal")
+    {
+        if (!await CanOpenAsync(db, projectId, userId, ct)) return;
+        await gateway.PublishInternalAsync(Client, eventType, title, message, new NotificationTarget(UserId: userId), actorId, key, priority, targetUrl, ct);
+        await RecheckAsync(db, projectId, userId, ct);
+    }
+
+    /// For a notification written at the same moment: the person was removed, or the project or comment deleted, while it was being made.
     internal static async Task RecheckAsync(IPopDbContext db, Guid projectId, Guid userId, CancellationToken ct, Guid? commentId = null)
     {
         try
         {
-            var removed = !await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId, ct);
+            var removed = !await CanOpenAsync(db, projectId, userId, ct);
             var deleted = commentId is { } c && await db.ProjectTaskComments.AnyAsync(x => x.Id == c && x.IsDeleted, ct);
             if (!removed && !deleted) return;
             if (deleted) await StageCommentDeletedAsync(db, commentId!.Value, ct);
