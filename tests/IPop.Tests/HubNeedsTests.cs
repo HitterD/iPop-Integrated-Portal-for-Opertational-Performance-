@@ -199,6 +199,34 @@ public partial class HubNeedsTests
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
     }
 
+    /// Runs something between the Hub's look at what still waits and the closing of it.
+    private sealed class Between(INotificationNeeds real, Func<Task> run) : INotificationNeeds
+    {
+        private bool done;
+        private async Task FirstAsync() { if (!done) { done = true; await run(); } }
+        public async Task ResolveAsync(IReadOnlyCollection<Guid> users, string key, string needs, CancellationToken ct) { await FirstAsync(); await real.ResolveAsync(users, key, needs, ct); }
+        public async Task ResolveAsync(IReadOnlyCollection<Guid> users, string key, string needs, DateTime createdUpTo, CancellationToken ct) { await FirstAsync(); await real.ResolveAsync(users, key, needs, createdUpTo, ct); }
+        public Task RequireAsync(IReadOnlyCollection<Guid> users, string key, string needs, DateTime? until, CancellationToken ct) => real.RequireAsync(users, key, needs, until, ct);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_arrives_between_the_check_and_the_closing_keeps_waiting(bool question)
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        var topic = await TopicAsync(w, s);
+        await PostAsync(s, w.Rina.Id, topic, $"{At(w.Yuli)} look");
+        await using var db = w.T.Verify();
+        var reading = Over(w, db, needs => new Between(needs, async () =>
+        {
+            await using var other = w.T.Verify();
+            await PostAsync(Over(w, other), w.Rina.Id, topic, question ? "How many?" : $"{At(w.Yuli)} again", ask: question ? w.Yuli.Id : null);
+        }));
+        await ReadAsync(reading, w.Yuli.Id, topic);
+        Assert.Equal([question ? "hub.ask" : "hub.mention"], await OpenAsync(w, w.Yuli.Id));   // the new one only
+    }
+
     /// Reading while a post is still being saved: that post was not seen, so its mention keeps waiting.
     [Fact]
     public async Task A_mention_saved_just_after_reading_still_waits()

@@ -44,10 +44,11 @@ public partial class HubRemoveNotificationsTests
 
     internal sealed record Services(HubCore Core, HubService Hub, HubPeopleService People);
 
-    internal static Services Over(HubWorld w, IPopDbContext db)
+    internal static Services Over(HubWorld w, IPopDbContext db, Func<INotificationNeeds, INotificationNeeds>? around = null)
     {
         var gateway = new NotificationGatewayService(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new Quiet(), new PushQueue());
-        var core = new HubCore(db, gateway, w.Rt, NullLogger<HubCore>.Instance, new NotificationNeeds(db, NullLogger<NotificationNeeds>.Instance, w.Rt));
+        INotificationNeeds needs = new NotificationNeeds(db, NullLogger<NotificationNeeds>.Instance, w.Rt);
+        var core = new HubCore(db, gateway, w.Rt, NullLogger<HubCore>.Instance, around?.Invoke(needs) ?? needs);
         var builder = new HubTopicBuilder(core);
         return new Services(core, new HubService(db, core, builder), new HubPeopleService(db, core, builder));
     }
