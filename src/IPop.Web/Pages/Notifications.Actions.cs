@@ -113,6 +113,7 @@ public partial class Notifications
     {
         var changed = selectedItem?.Key != item.Key;
         selectedItem = item;
+        chosenKey = item.Key;
         showPrefs = false;
         if (changed)
         {

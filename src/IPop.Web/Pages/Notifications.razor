@@ -284,6 +284,7 @@
                         <button type="button" class="nf-icon" data-a="more" title="More" aria-label="More actions" aria-haspopup="menu" @onclick="OpenMoreMenu"><i data-lucide="ellipsis"></i></button>
                     </header>
                     var facts = FactsOf(n);
+                    var quick = QuickOf(n);
                     <div class="notifs-dt-body k-@kind" @key="n.Key">
                         <div class="nf-dt @(facts is null ? "" : "has-facts") @(kind == "tickets" ? "facts-first" : "")">
                             <div class="nf-dt-h">
@@ -359,17 +360,22 @@
                                 {
                                     <div class="notifs-msgs notifs-msgs-skel"><div class="skel"></div><div class="skel"></div></div>
                                 }
-                                else if (!string.IsNullOrWhiteSpace(BodyText(n)))
+                                else if (!string.IsNullOrWhiteSpace(BodyText(n)) && quick?.Kind != QuickKind.Memo)
                                 {
                                     <p class="notifs-dt-text">@Shown(n, BodyText(n))</p>
                                 }
-                                @if (HasSecret(n))
+                                @if (HasSecret(n) && quick?.Kind != QuickKind.Memo)
                                 {
                                     <button type="button" class="nf-link nf-show" data-a="show" aria-pressed="@(Revealed(n) ? "true" : "false")" @onclick="() => ToggleReveal(n)"><i data-lucide="@(Revealed(n) ? "eye-off" : "eye")"></i>@(Revealed(n) ? "Hide passcode" : "Show passcode")</button>
                                 }
                                 @if (detail?.UnavailableNote is { } unavailableNote)
                                 {
                                     <p class="notifs-hint"><i data-lucide="info"></i>@unavailableNote</p>
+                                }
+
+                                @if (quick is not null)
+                                {
+                                    <NotificationQuickAction @key="(n.Key, n.At)" Target="quick" Excerpt="@Masked(BodyText(n))" Chosen="chosenKey == n.Key" />
                                 }
 
                                 @if (CanReply(n))
