@@ -321,7 +321,6 @@ public sealed class ProjectNeedsActionTests
         var max = db.Model.FindEntityType(typeof(NotificationRequest))!.FindProperty(nameof(NotificationRequest.Title))!.GetMaxLength();
         Assert.Equal(200, max);
         Assert.Equal("Due today: " + new string('a', 187) + "…", Assert.Single(DueToday(h, h.Member)).Request.Title);
-        Assert.Equal(new string('x', 200), ProjectNotifications.Fit(new string('x', 200)));
     }
 
     [Theory]

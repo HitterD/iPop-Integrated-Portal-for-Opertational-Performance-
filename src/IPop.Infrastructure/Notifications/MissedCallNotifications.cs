@@ -53,7 +53,7 @@ public static class MissedCallNotifications
             var req = new NotificationRequest
             {
                 Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = key, Priority = "normal", EventType = EventType,
-                Title = group ? $"Missed group call · {room.Title}" : $"Missed call from {caller}",
+                Title = IPop.Application.Notifications.NotificationText.Title(group ? $"Missed group call · {room.Title}" : $"Missed call from {caller}"),
                 Body = group ? $"{caller} called the group." : "Voice call",
                 TargetUrl = "/calls?tab=recents", ActorUserId = room.CreatorId,
                 Status = NotificationStatus.Delivered, AcceptedAt = now, DeliveredAt = now, CreatedAt = now, UpdatedAt = now,
