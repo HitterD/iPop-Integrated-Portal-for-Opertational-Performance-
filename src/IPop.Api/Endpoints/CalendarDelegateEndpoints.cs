@@ -175,12 +175,13 @@ public static class CalendarDelegateEndpoints
         else if (row.Level == level) return GrantResult.Unchanged;
         else
         {
+            if (row.Level == DelegateLevel.Full) await IPop.Infrastructure.Meetings.CalendarNotifications.StageDelegateLostAsync(db, ownerId, target.Value, sharingEnded: false, ct);
             row.Level = level!;
             row.UpdatedAt = now;
             result = GrantResult.Changed;
         }
         await AuditAsync(db, actorId, result == GrantResult.Granted ? "calendar.delegate.grant" : "calendar.delegate.change", ownerId, target.Value, level, now, ct);
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await NotifyGrantAsync(db, notifs, log, ownerId, target.Value, actorId, result == GrantResult.Granted ? "granted" : "changed", level, ct);
         return result;
     }
@@ -193,8 +194,9 @@ public static class CalendarDelegateEndpoints
         var row = await db.CalendarDelegates.FirstOrDefaultAsync(d => d.OwnerId == ownerId && d.DelegateId == target, ct);
         if (row is null) return false;
         db.CalendarDelegates.Remove(row);
+        await IPop.Infrastructure.Meetings.CalendarNotifications.StageDelegateLostAsync(db, ownerId, row.DelegateId, sharingEnded: true, ct);
         await AuditAsync(db, actorId, "calendar.delegate.revoke", ownerId, row.DelegateId, row.Level, DateTime.UtcNow, ct);
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await NotifyGrantAsync(db, notifs, log, ownerId, row.DelegateId, actorId, "revoked", null, ct);
         return true;
     }
@@ -300,9 +302,10 @@ public static class CalendarDelegateEndpoints
             $"{actor} {verb} \"{title}\" on your calendar.", [ownerId], "low", "/calendar");
     }
 
-    /// Full delegates get a copy of their owners' meeting invites ("for Y") so they can answer them.
+    /// Full delegates get a copy of their owners' meeting invites ("for Y") so they can answer them. Every invitation ends here,
+    /// so this also takes back what was sent to someone taken off the meeting at the same moment.
     public static async Task ForwardInvitesAsync(IPopDbContext db, INotificationGatewayService? notifs, ILogger? log,
-        IReadOnlyCollection<Guid> invited, string title, DateTime startAt, string organizerName, Guid? actorId, CancellationToken ct)
+        Guid? meetingId, IReadOnlyCollection<Guid> invited, string title, DateTime startAt, string organizerName, Guid? actorId, CancellationToken ct)
     {
         if (notifs is null || invited.Count == 0) return;
         var rows = await db.CalendarDelegates.AsNoTracking()
@@ -314,8 +317,9 @@ public static class CalendarDelegateEndpoints
             var to = owner.Select(r => r.DelegateId).Where(id => id != actorId).Distinct().ToList();
             await MeetingEndpoints.PublishBestEffortAsync(notifs, log, "meeting.invited", $"Meeting invite for {owner.Key.OwnerName}: {title}",
                 $"{organizerName} invited {owner.Key.OwnerName} to \"{title}\" on {startAt.ToLocalTime():dd MMM, HH:mm}. You can answer on their behalf.",
-                to, "normal", "/calendar");
+                to, "normal", "/calendar", idempotencyKey: meetingId is { } mid ? IPop.Infrastructure.Meetings.CalendarNotifications.ForwardKey(mid, owner.Key.OwnerId) : null);
         }
+        if (meetingId is { } id) await IPop.Infrastructure.Meetings.CalendarNotifications.RecheckAsync(db, id, invited, log);
     }
 
     // ── Helpers ──

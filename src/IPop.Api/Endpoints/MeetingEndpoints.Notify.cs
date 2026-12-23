@@ -28,7 +28,7 @@ public static partial class MeetingEndpoints
         if (sourceMailId is null)
         {
             await PublishInvitedAsync(notifs, dto, invited, ct, log);
-            await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, invited, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
+            await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, dto.Id, invited, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
         }
         else if (IPop.Application.Hall.HallBooking.RoomKey(dto.Location) is not null && !string.IsNullOrEmpty(dto.RoomPassword))
         {
@@ -60,6 +60,7 @@ public static partial class MeetingEndpoints
         await PublishBestEffortAsync(notifs, log, "meeting.updated", $"New passcode: {m.Title}",
             $"{m.Organizer} changed the passcode of \"{m.Title}\". The old link no longer works. Passcode: {IPop.Application.Hall.RoomPasswords.Format(m.RoomPassword)}",
             invited, "normal", $"/calls?tab=scheduled&meeting={meetingId}", m.OrganizerId);
+        await IPop.Infrastructure.Meetings.CalendarNotifications.RecheckAsync(db, meetingId, invited, log);
     }
 
     /// meeting.invited to every invitee (not the organizer), deep-linked to the meeting.
@@ -78,13 +79,13 @@ public static partial class MeetingEndpoints
     /// disconnect can't abort it halfway; any failure is logged and never fails the request.
     public static async Task PublishBestEffortAsync(INotificationGatewayService? notifs, ILogger? log,
         string eventType, string title, string message, IReadOnlyCollection<Guid> userIds, string priority, string? targetUrl,
-        Guid? actorId = null)
+        Guid? actorId = null, string? idempotencyKey = null)
     {
         if (notifs is null || userIds.Count == 0) return;
         try
         {
             await notifs.PublishInternalAsync("meetings", eventType, title, message,
-                new NotificationTarget(UserIds: userIds.ToList()), actorId, null, priority, targetUrl, CancellationToken.None);
+                new NotificationTarget(UserIds: userIds.ToList()), actorId, idempotencyKey, priority, targetUrl, CancellationToken.None);
         }
         catch (Exception ex)
         {

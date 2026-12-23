@@ -254,13 +254,16 @@ public class MeetingRemovedAttendeeTests
     }
 
     [Fact]
-    public async Task A_meeting_outside_the_rooms_is_left_as_it_was()
+    public async Task A_meeting_outside_the_rooms_loses_only_the_notifications()
     {
         using var w = new World(location: "Lantai 3", start: SafeBookingTime.Start);
         using (var db = w.T.Verify())
-            await MeetingEndpoints.PublishBestEffortAsync(Gateway(db), null, "meeting.invited", "invite", "x", [w.Andi.Id], "normal", $"/calls?tab=scheduled&meeting={w.M.Id}");
+            await MeetingEndpoints.PublishBestEffortAsync(Gateway(db), null, "meeting.invited", "invite", "x", [w.Andi.Id, w.Budi.Id], "normal", $"/calls?tab=scheduled&meeting={w.M.Id}");
         await w.InviteOnlyAsync(w.Budi);
-        Assert.Single(w.Inbox(w.Andi));
+        Assert.Empty(w.Inbox(w.Andi));
+        Assert.Single(w.Inbox(w.Budi));
+        using var v = w.T.Verify();
+        Assert.False(v.MeetingRemovedAttendees.Any());   // no passcode, so nothing to block
     }
 
     private sealed class Rt : IRealtime
