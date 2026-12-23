@@ -28,6 +28,15 @@ public sealed class ProjectNeedsActionTests
         public Task BroadcastAsync(IReadOnlyList<NotificationDeliveryState> deliveries, CancellationToken ct = default) { then?.Invoke(); return Task.CompletedTask; }
     }
 
+    /// The same for a silent notification, which only refreshes the bell.
+    private sealed class AfterQuiet(Action? then) : IPop.Application.Realtime.IRealtime
+    {
+        public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) { then?.Invoke(); return Task.CompletedTask; }
+        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
     private sealed class Broken : INotificationNeeds
     {
         public Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, CancellationToken ct) => throw new InvalidOperationException("notifications down");
@@ -249,6 +258,129 @@ public sealed class ProjectNeedsActionTests
             await ProjectAutomationWorker.RunOnceAsync(db, null, DateTime.Today.AddHours(3), DateTime.UtcNow.AddMinutes(3), NullLogger.Instance, default);
 
         Assert.Equal([stays], await NeedsViewAsync());
+    }
+
+    /// One tick on the task's due day (or another), local time.
+    private static async Task TickAsync(ProjectDHost h, int hour = 9, int days = 0, Action? then = null)
+    {
+        await using var db = h.T.Verify();
+        var gateway = new NotificationGatewayService(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new AfterSave(null), new PushQueue(), new AfterQuiet(then));
+        await ProjectAutomationWorker.RunOnceAsync(db, gateway, Due.AddDays(days).AddHours(hour), DateTime.UtcNow, NullLogger.Instance, default, Needs(db));
+    }
+
+    private static List<NotificationDelivery> DueToday(ProjectDHost h, User u) => h.T.Verify().NotificationDeliveries.Include(d => d.Request)
+        .Where(d => d.UserId == u.Id && d.Request.EventType == "project.task_due_today").ToList();
+
+    [Fact]
+    public async Task Due_today_without_a_reminder_gives_each_person_one_quiet_line()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        // A new project reminds people the day before; without that rule nobody was told yet.
+        await h.T.Verify().ProjectAutomations.Where(a => a.ProjectId == h.P).ExecuteUpdateAsync(s => s.SetProperty(a => a.IsEnabled, false));
+        await TickAsync(h, hour: 7);
+        await TickAsync(h, days: -1);
+        await TickAsync(h, days: 1);
+        Assert.Empty(DueToday(h, h.Member));
+
+        int Popups() => h.T.Verify().PushJobs.Count(j => j.Kind == "notif");
+        var popups = Popups();
+        await TickAsync(h);
+        await TickAsync(h, hour: 10);
+        Assert.Equal(popups, Popups());
+        foreach (var u in new[] { h.Member, h.Manager })
+        {
+            var line = Assert.Single(DueToday(h, u));
+            Assert.Equal(("silent", "task", NotificationTargetKey.For("task", task), "Due today: Pump"), (line.QuietReason, line.Needs, line.TargetKey, line.Request.Title));
+        }
+        Assert.Equal(["task"], Waiting(h, h.Member, task));
+        Assert.Empty(DueToday(h, h.Owner));
+
+        // Someone who gets the task during the day hears of it once; the others are not told again.
+        Assert.True((await new ProjectService(h.T.Verify()).AssignUserAsync(h.Owner.Id, task, h.Owner.Id, null, default)).Success);
+        await TickAsync(h, hour: 11);
+        await TickAsync(h, hour: 12);
+        Assert.Single(DueToday(h, h.Owner));
+        Assert.Single(DueToday(h, h.Member));
+
+        await DoAsync(h, "move done", task);
+        await TickAsync(h, hour: 13);
+        Assert.Empty(Waiting(h, h.Member, task));
+    }
+
+    [Fact]
+    public async Task Due_today_of_a_task_with_a_very_long_title_fits_the_column()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        var title = new string('a', 187) + "😀" + new string('b', 100);   // the cut falls inside the emoji
+        await h.T.Verify().ProjectTasks.Where(t => t.Id == task).ExecuteUpdateAsync(s => s.SetProperty(t => t.Title, title));
+        await TickAsync(h);
+        // SQLite does not enforce the length, PostgreSQL does.
+        await using var db = h.T.Verify();
+        var max = db.Model.FindEntityType(typeof(NotificationRequest))!.FindProperty(nameof(NotificationRequest.Title))!.GetMaxLength();
+        Assert.Equal(200, max);
+        Assert.Equal("Due today: " + new string('a', 187) + "…", Assert.Single(DueToday(h, h.Member)).Request.Title);
+        Assert.Equal(new string('x', 200), ProjectNotifications.Fit(new string('x', 200)));
+    }
+
+    [Theory]
+    [InlineData("reminder")]
+    [InlineData("done")]
+    [InlineData("no assignee")]
+    [InlineData("template")]
+    [InlineData("deleted task")]
+    [InlineData("closed")]
+    [InlineData("cancelled")]
+    [InlineData("deleted project")]
+    [InlineData("told yesterday")]
+    public async Task Due_today_is_not_sent(string why)
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        await using (var db = h.T.Verify())
+        {
+            var (tasks, project) = (db.ProjectTasks.Where(t => t.Id == task), db.Projects.Where(p => p.Id == h.P));
+            switch (why)
+            {
+                case "reminder": db.ProjectTaskReminders.Add(new ProjectTaskReminder { Id = Guid.NewGuid(), TaskId = task, OffsetHours = 1, CreatedAt = DateTime.UtcNow }); await db.SaveChangesAsync(); break;
+                case "done": await DoAsync(h, "move done", task); break;
+                case "no assignee": await db.ProjectTaskAssignees.Where(a => a.TaskId == task).ExecuteDeleteAsync(); break;
+                case "template": await tasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.IsTemplate, true)); break;
+                case "deleted task": await Ok(h.Send(h.Owner, HttpMethod.Delete, $"/api/projects/tasks/{task}")); break;
+                case "closed": await Ok(h.Send(h.Owner, HttpMethod.Post, $"/api/projects/{h.P}/close", new { })); break;
+                case "cancelled": await project.ExecuteUpdateAsync(s => s.SetProperty(p => p.Status, "cancelled")); break;
+                case "deleted project": await Ok(h.Send(h.Owner, HttpMethod.Delete, $"/api/projects/{h.P}")); break;
+                case "told yesterday":
+                    await db.ProjectAutomations.Where(a => a.ProjectId == h.P && a.Kind == ProjectAutomationCatalogue.DueTomorrowRemind).ExecuteUpdateAsync(s => s.SetProperty(a => a.IsEnabled, true));
+                    await TickAsync(h, days: -1);
+                    Assert.Equal(["task"], Waiting(h, h.Member, task));
+                    break;
+            }
+        }
+        await TickAsync(h);
+        Assert.Empty(DueToday(h, h.Member));
+        Assert.Empty(DueToday(h, h.Manager));
+    }
+
+    [Fact]
+    public async Task Due_today_follows_its_task_finished_while_sending_or_deleted()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        var ran = 0;
+        await TickAsync(h, then: () => { if (ran++ == 0) DoAsync(h, "move done", task).GetAwaiter().GetResult(); });
+        Assert.True(ran > 0);
+        Assert.Empty(Waiting(h, h.Member, task));
+        Assert.Empty(Waiting(h, h.Manager, task));
+
+        var gone = await TaskAsync(h);
+        await TickAsync(h, hour: 10);
+        Assert.Equal(["task"], Waiting(h, h.Member, gone));
+        await Ok(h.Send(h.Owner, HttpMethod.Delete, $"/api/projects/tasks/{gone}"));
+        await ProjectNotifications.CleanDeletedTasksAsync(h.T.Verify(), DateTime.UtcNow.AddMinutes(3), default);
+        Assert.Empty(Waiting(h, h.Member, gone));
+        Assert.Contains(DueToday(h, h.Member), d => d.Request is { Title: "Due today", Body: "Task deleted" });
     }
 
     [Fact]

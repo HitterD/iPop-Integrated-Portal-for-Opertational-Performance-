@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace IPop.Infrastructure.Projects;
 
 /// Time-driven automation rules, checked every minute against the server's local time:
-/// weekly_recurring_task from 07:30 on the chosen weekday, due_tomorrow_remind from 08:00.
+/// weekly_recurring_task from 07:30 on the chosen weekday, due_tomorrow_remind from 08:00. Not a rule: ProjectDueToday, also from 08:00.
 /// Every tick also cleans the notifications of deleted tasks.
 /// All are safe to re-run: a task is created once per week (LastRunAt) and a reminder is sent once per task per day.
 public sealed class ProjectAutomationWorker(IServiceScopeFactory scopeFactory, ILogger<ProjectAutomationWorker> log) : BackgroundService
@@ -70,7 +70,11 @@ public sealed class ProjectAutomationWorker(IServiceScopeFactory scopeFactory, I
 
         var time = localNow.TimeOfDay;
         if (time >= new TimeSpan(7, 30, 0)) await WeeklyTasksAsync(db, localNow, utcNow, log, ct);
-        if (time >= new TimeSpan(8, 0, 0) && gateway is not null) await DueTomorrowAsync(db, gateway, needs, localNow, utcNow, log, ct);
+        if (time >= new TimeSpan(8, 0, 0) && gateway is not null)
+        {
+            await DueTomorrowAsync(db, gateway, needs, localNow, utcNow, log, ct);
+            await ProjectDueToday.SendAsync(db, gateway, needs, localNow, log, ct);
+        }
     }
 
     private static async Task WeeklyTasksAsync(IPopDbContext db, DateTime localNow, DateTime utcNow, ILogger log, CancellationToken ct)
