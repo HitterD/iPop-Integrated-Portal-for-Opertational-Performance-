@@ -492,6 +492,25 @@ public class DashboardAndSearchTests
         var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
         Assert.Equal("Poll: Friday?", row.Sub);
     }
+
+    [Fact]
+    public async Task Dashboard_attention_leaves_out_a_mention_already_seen_in_its_thread()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("MR_ME"); var b = t.AddUser("MR_B");
+        var room = t.AddRoom("group", "Mentions");
+        t.AddMember(room.Id, me.Id); t.AddMember(room.Id, b.Id);
+        var seen = t.AddMessage(room.Id, b.Id, "seen in the thread");
+        var waiting = t.AddMessage(room.Id, b.Id, "still waiting");
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = seen.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow, ReadAt = DateTime.UtcNow });
+        t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = waiting.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
+        Assert.Equal(waiting.Id, row.RefId);
+    }
     [Fact]
     public async Task Dashboard_missed_calls_show_count_and_newest_three_callers()
     {

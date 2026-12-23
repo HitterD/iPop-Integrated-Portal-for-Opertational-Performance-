@@ -244,7 +244,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             ActionUrl: IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(x.Url))));
 
         var mentions = await db.ChatMentions.AsNoTracking()
-            .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7))
+            .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7) && x.ReadAt == null)
             .OrderByDescending(x => x.CreatedAt)
             .Take(10)
             .Select(x => new { x.MessageId, x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
