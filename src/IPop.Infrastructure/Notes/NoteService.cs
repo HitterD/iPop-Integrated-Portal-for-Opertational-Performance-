@@ -3,6 +3,7 @@ using IPop.Core.Entities;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notes;
 
@@ -10,7 +11,7 @@ namespace IPop.Infrastructure.Notes;
 /// Access to a page is the highest grant on the page or any ancestor: owning any page in the chain
 /// makes you owner, and a share (to you, or to a chat room you are currently in) grants its level.
 /// A sub-page therefore inherits every grant of its parents and can only add more.
-public sealed partial class NoteService(IPopDbContext db) : INoteService
+public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? log = null) : INoteService
 {
     private const int MaxDepth = 32;
     private const int MaxUpdateBytes = 512 * 1024;
@@ -617,11 +618,14 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         var pChain = page.ParentId is { } pid ? await ChainAsync(pid, ct) : [];
         var parentGone = page.ParentId is not null && (pChain.Count == 0 || pChain.Any(n => n.DeletedAt != null) || pChain[^1].ParentId != null);
         if (parentGone && page.OwnerId != userId) return Fail<bool>("forbidden");
+        // Both steps or neither: a page out of Trash but still under a trashed parent can be neither opened nor restored.
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.NotePages.Where(p => ids.Contains(p.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, (DateTime?)null).SetProperty(p => p.DeletedById, (Guid?)null), ct);
         if (parentGone)
             await ClearingLostAccessAsync([pageId], () => db.NotePages.Where(p => p.Id == pageId)
                 .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null), ct), ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return Ok(true);
     }
 

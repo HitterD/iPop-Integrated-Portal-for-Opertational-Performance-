@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
@@ -8,14 +9,18 @@ using IPop.Application.Notes;
 using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Links;
 using IPop.Infrastructure.Notes;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
+using IPop.Infrastructure.Projects;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -264,5 +269,101 @@ public class NoteNotificationCleanupTests
 
         Assert.Empty(w.Texts(w.Rina, page));
         Assert.Equal(["Message deleted"], w.Texts(w.Budi, page));
+    }
+
+    /// Fails every SQL command that contains the text.
+    private sealed class Breaks(string sql) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default) =>
+            c.CommandText.Contains(sql) ? throw new IOException(Secret) : base.ReaderExecutingAsync(c, e, r, ct);
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken ct = default) =>
+            c.CommandText.Contains(sql) ? throw new IOException(Secret) : base.NonQueryExecutingAsync(c, e, r, ct);
+    }
+
+    private static IPopDbContext Broken(World w, string sql) =>
+        new(new DbContextOptionsBuilder<IPopDbContext>(w.T.Options).AddInterceptors(new Breaks(sql)).Options);
+
+    /// Out of "Line 2": left, removed, deleted with the room, or taken out of the project the room belongs to.
+    private static async Task OutOfRoom(IPopDbContext db, World w, string how, ILoggerFactory? logs = null)
+    {
+        if (how == "project")
+        {
+            var id = (await new ProjectService(w.T.Verify()).CreateProjectAsync(w.Maya.Id, new CreateProjectRequest("P", null, 2026, w.Maya.Id, null, null, null, null), default)).Project!.Id;
+            w.T.Db.ProjectMembers.Add(new ProjectMember { Id = Guid.NewGuid(), ProjectId = id, UserId = w.Rina.Id, Role = "member", JoinedAt = DateTime.UtcNow }); w.T.Db.SaveChanges();
+            await w.T.Verify().ProjectRooms.Where(r => r.ProjectId == id).ExecuteUpdateAsync(s => s.SetProperty(r => r.RoomId, w.Line2));
+            var done = await new ProjectService(db, log: logs?.CreateLogger<ProjectService>()).RemoveMemberAsync(w.Maya.Id, id, w.Rina.Id, default);
+            Assert.True(done.Success, done.Error);
+            return;
+        }
+        var chat = new ChatService(db, log: logs?.CreateLogger<ChatService>());
+        if (how == "deleted") Assert.True((await chat.DeleteGroupForEveryoneAsync(w.Maya.Id, w.Line2, "Line 2", default)).Success);
+        else Assert.True((how == "removed" ? await chat.RemoveMemberAsync(w.Maya.Id, w.Line2, w.Rina.Id, default) : await chat.LeaveGroupAsync(w.Rina.Id, w.Line2, default)).Success);
+    }
+
+    [Theory]
+    [InlineData("left")]
+    [InlineData("removed")]
+    [InlineData("deleted")]
+    [InlineData("project")]
+    public async Task Out_of_a_chat_room_clears_the_notes_and_sub_notes_only_the_room_opened(string how)
+    {
+        await using var w = await World.StartAsync();
+        var root = await w.Page("Handbook"); var child = await w.Page("Salaries", root); var second = await w.Page("Second"); var other = await w.Page("Elsewhere");
+        await w.Share(root, room: w.Line2); await w.Share(second, room: w.Line2);
+        var kept = await w.Page("Own share", root); await w.Share(kept, w.Rina); await w.Share(other, w.Rina); await w.Share(root, w.Budi);
+        foreach (var p in new[] { root, child, second, kept, other }) await w.Comment(p, Secret, w.Rina, w.Budi);
+
+        await OutOfRoom(w.T.Verify(), w, how);
+
+        foreach (var p in new[] { root, child, second }) Assert.Empty(w.Texts(w.Rina, p));
+        foreach (var p in new[] { kept, other }) Assert.Equal([Secret], w.Texts(w.Rina, p));
+        foreach (var p in new[] { root, child, kept }) Assert.Equal([Secret], w.Texts(w.Budi, p));
+        Assert.Equal(how == "deleted" ? [] : [Secret], w.Texts(w.Budi, second));   // Budi stays in the room unless it is gone
+    }
+
+    [Theory]
+    [InlineData("left")]
+    [InlineData("removed")]
+    [InlineData("deleted")]
+    [InlineData("project")]
+    public async Task A_failed_clean_up_never_fails_the_leaving_and_is_logged_without_content(string how)
+    {
+        await using var w = await World.StartAsync();
+        await w.Share(await w.Page("Plan"), room: w.Line2);
+        using var logs = new ChatLogCapture();
+        using var factory = new LoggerFactory([logs]);
+        await using (var db = Broken(w, "\"NoteShares\"")) await OutOfRoom(db, w, how, factory);
+
+        Assert.False(w.T.Verify().ChatRoomMembers.Any(m => m.RoomId == w.Line2 && m.UserId == w.Rina.Id && m.LeftAt == null));
+        var line = Assert.Single(logs.Lines, l => l.Text.Contains("Notes:")).Text;
+        Assert.DoesNotContain(Secret, line);
+    }
+
+    [Fact]
+    public async Task A_failed_re_check_is_logged_and_does_not_throw()
+    {
+        await using var w = await World.StartAsync();
+        var page = await w.Page("Plan");
+        using var logs = new ChatLogCapture();
+        using var factory = new LoggerFactory([logs]);
+        await using (var db = Broken(w, "\"NoteShares\"")) await new NoteService(db, factory.CreateLogger<NoteService>()).RecheckNotificationsAsync(page, [w.Rina.Id], null, default);
+        var line = Assert.Single(logs.Lines, l => l.Text.Contains("re-checking")).Text;
+        Assert.Contains(page.ToString(), line);
+        Assert.DoesNotContain(Secret, line);
+    }
+
+    [Fact]
+    public async Task A_restore_that_fails_half_way_leaves_the_page_in_trash_to_try_again()
+    {
+        await using var w = await World.StartAsync();
+        var root = await w.Page("Handbook"); var child = await w.Page("Salaries", root);
+        await w.Send(w.Maya, HttpMethod.Delete, $"/{child}"); await w.Send(w.Maya, HttpMethod.Delete, $"/{root}");
+
+        await using (var db = Broken(w, "\"ParentId\" = NULL")) await Assert.ThrowsAsync<IOException>(() => new NoteService(db).RestoreAsync(w.Maya.Id, child, default));
+        Assert.NotNull(w.T.Verify().NotePages.Single(p => p.Id == child).DeletedAt);
+
+        await w.Send(w.Maya, HttpMethod.Post, $"/{child}/restore");
+        var page = w.T.Verify().NotePages.Single(p => p.Id == child);
+        Assert.Equal(((DateTime?)null, (Guid?)null), (page.DeletedAt, page.ParentId));
     }
 }

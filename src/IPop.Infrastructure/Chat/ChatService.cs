@@ -5,6 +5,7 @@ using IPop.Core.Entities;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Chat;
 
@@ -13,12 +14,15 @@ public sealed partial class ChatService : IChatService
     private readonly IPopDbContext db;
     private readonly INotificationGatewayService? notificationGateway;
     private readonly ICalendarLeaveService? leave;
+    private readonly ILogger<ChatService>? log;
 
-    public ChatService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, ICalendarLeaveService? leave = null)
+    public ChatService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, ICalendarLeaveService? leave = null,
+        ILogger<ChatService>? log = null)
     {
         this.db = db;
         this.notificationGateway = notificationGateway;
         this.leave = leave;
+        this.log = log;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
