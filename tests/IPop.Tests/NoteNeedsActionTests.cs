@@ -118,6 +118,10 @@ public sealed class NoteNeedsActionTests
 
         Assert.False(w.T.Verify().NotePages.Any(p => p.Id == root || p.Id == child));
         foreach (var u in new[] { w.Rina, w.Budi }) foreach (var p in new[] { root, child }) Assert.Equal(0, Waiting(w, u, p));
+        var links = new[] { $"/notes/{root}", $"/notes/{child}" };
+        var closed = w.T.Verify().NotificationDeliveries.Where(d => links.Contains(d.Request.TargetUrl!) && d.Needs != null).Select(d => d.NeedsResolvedAt).ToList();
+        Assert.Equal(6, closed.Count);                                             // per note: Rina's comment and page mention, Budi's page mention
+        Assert.DoesNotContain(null, closed);                                       // really closed, not just hidden from the view
         Assert.Equal(2, Waiting(w, w.Rina, kept));
         Assert.Equal(1, Waiting(w, w.Budi, kept));
     }
@@ -159,28 +163,44 @@ public sealed class NoteNeedsActionTests
     /// Budi may add sub-notes to Maya's page, so one of them is Budi's own.
     private static async Task<User> Editor(World w, Guid root) { await w.Share(root, w.Budi); return w.Budi; }
 
+    /// Each way of closing a mention by itself. The mention is typed into the page: deleting a comment closes its own mentions
+    /// through "Message deleted", so only a page mention shows that a purge asks for it too.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Resolves_after_the_change_without_the_request_token_and_a_failure_is_only_logged(bool fails)
+    [InlineData("open", false)]
+    [InlineData("open", true)]
+    [InlineData("reply", false)]
+    [InlineData("reply", true)]
+    [InlineData("purge", false)]
+    [InlineData("purge", true)]
+    public async Task Resolves_after_the_change_without_the_request_token_and_a_failure_is_only_logged(string how, bool fails)
     {
         await using var w = await World.StartAsync();
-        var page = await SharedPage(w); var (thread, _) = await w.Comment(page, Text, w.Rina);
+        var page = await SharedPage(w); var (thread, _) = await w.Comment(page, "no mention");
+        await MentionOnPage(w, page, w.Rina);
+        if (how == "purge") await w.Notes.TrashAsync(w.Maya.Id, page, default);
+        Assert.Equal(1, Waiting(w, w.Rina, page));
         using var logs = new ChatLogCapture();
         using var factory = new LoggerFactory([logs]);
         using var request = new CancellationTokenSource();
         var needs = new Recorder(fails);
-        NoteService Notes() => new(w.T.Verify(), factory.CreateLogger<NoteService>(), needs);
+        var notes = new NoteService(w.T.Verify(), factory.CreateLogger<NoteService>(), needs);
 
-        Assert.True((await Notes().GetPageAsync(w.Rina.Id, page, request.Token)).Success);
-        Assert.True((await Notes().ReplyAsync(w.Rina.Id, page, thread, new NoteReplyRequest("ok", null), request.Token)).Success);
-        await Notes().TrashAsync(w.Maya.Id, page, request.Token);
-        Assert.True((await Notes().PurgeAsync(w.Maya.Id, page, request.Token)).Success);
+        Assert.True(how switch
+        {
+            "open" => (await notes.GetPageAsync(w.Rina.Id, page, request.Token)).Success,
+            "reply" => (await notes.ReplyAsync(w.Rina.Id, page, thread, new NoteReplyRequest("ok", null), request.Token)).Success,
+            _ => (await notes.PurgeAsync(w.Maya.Id, page, request.Token)).Success,
+        });
 
-        var call = (w.Rina.Id, NotificationTargetKey.For("note", page), NotificationNeed.Reply, CancellationToken.None);
-        Assert.Equal([call, call, call], needs.Calls);
-        Assert.False(w.T.Verify().NotePages.Any(p => p.Id == page));
-        Assert.Equal(fails ? 3 : 0, logs.Lines.Count(l => l.Text.Contains("Needs action")));
+        Assert.Equal((w.Rina.Id, NotificationTargetKey.For("note", page), NotificationNeed.Reply, CancellationToken.None), Assert.Single(needs.Calls));
+        var after = w.T.Verify();                                                  // the change itself is saved, also when closing fails
+        Assert.True(how switch
+        {
+            "open" => after.NoteVisits.Any(v => v.PageId == page && v.UserId == w.Rina.Id),
+            "reply" => after.NoteComments.Any(c => c.ThreadId == thread && c.AuthorId == w.Rina.Id),
+            _ => !after.NotePages.Any(p => p.Id == page),
+        });
+        Assert.Equal(fails ? 1 : 0, logs.Lines.Count(l => l.Text.Contains("Needs action")));
         Assert.DoesNotContain(logs.Lines, l => l.Text.Contains(Text));
     }
 
