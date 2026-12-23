@@ -561,6 +561,23 @@ public class DashboardAndSearchTests
     }
 
     [Fact]
+    public async Task Dashboard_agenda_hides_a_secret_in_a_chat_room_name()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("AG_ME");
+        var room = t.AddRoom("group", "Wifi password: Santos2026");
+        t.AddMember(room.Id, me.Id);
+        var now = DateTime.UtcNow;
+        t.Db.Meetings.Add(new Meeting { Id = Guid.NewGuid(), Title = "Sync", RoomId = room.Id, OrganizerId = me.Id,
+            StartAt = now, EndAt = now.AddMinutes(30), CreatedAt = now });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
+
+        Assert.Equal("Wifi password hidden", Assert.Single(dto.Agenda, a => a.Source == "chat").Sub);
+    }
+
+    [Fact]
     public async Task Dashboard_chat_snippet_is_cut_after_the_mention_is_flattened()
     {
         using var t = new TestDb();

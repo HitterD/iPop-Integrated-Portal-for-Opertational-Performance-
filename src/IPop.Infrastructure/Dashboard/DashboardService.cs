@@ -170,7 +170,9 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.StartAt).ThenBy(i => i.Title)
             .Select(i => new DashboardAgendaItem(
                 i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" or "cuti-holiday" => "holiday", _ => i.Kind },
-                ParseFeedEntityId(i.Id), i.Title, i.Subtitle ?? "Calendar",
+                ParseFeedEntityId(i.Id), i.Title,
+                // A chat meeting's subtitle is the room name, typed by people.
+                (i.Source == "chat" ? PasscodeMask.Title(i.Subtitle) : i.Subtitle) is { Length: > 0 } sub ? sub : "Calendar",
                 i.AllDay ? null : i.StartAt, i.AllDay ? null : i.EndAt,
                 !i.AllDay && i.EndAt < now,
                 i.Kind == "task-overdue" || (!i.AllDay && (i.Source is "projects" or "tickets") && i.EndAt < now),
