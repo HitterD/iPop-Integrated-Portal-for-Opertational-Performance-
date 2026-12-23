@@ -11,10 +11,10 @@ public static partial class PasscodeMask
     // Stand in for hidden characters while the text keeps its length, so every one can be traced back to its place in the HTML.
     private const char Hidden = '\uE000', HiddenInUrl = '\uE001', Dropped = '\uE002';
 
-    [GeneratedRegex(@"^</?(?:p|div|br|hr|tr|li|ul|ol|h[1-6]|table|blockquote|pre|section|article|header|footer|details|summary)\b", Opt)]
-    private static partial Regex BlockTag();
-    [GeneratedRegex(@"^<t[dh]\b", Opt)]
-    private static partial Regex CellTag();
+    private static Regex? blockTag;
+    private static Regex BlockTag() => blockTag ??= new(@"^</?(?:p|div|br|hr|tr|li|ul|ol|h[1-6]|table|blockquote|pre|section|article|header|footer|details|summary)\b", Opt | Built);
+    private static Regex? cellTag;
+    private static Regex CellTag() => cellTag ??= new(@"^<t[dh]\b", Opt | Built);
     /// Tags, comments and whole style/script blocks. One pass: a search that reached the end without finding its close is never
     /// started again, so broken markup costs no more than its length (ticket text comes from outside, unchecked). What is never
     /// closed counts as text, so a passcode in it is still hidden.
@@ -83,8 +83,8 @@ public static partial class PasscodeMask
     }
 
     /// Where an iPop meeting link keeps its passcode; the link itself opens without it.
-    [GeneratedRegex(@"(?<=calls(?:/|%(?:25)*2F)j(?:/|%(?:25)*2F)[^\s""'<>#]{1,80}?)(?:#|%(?:25)*23)p(?:=|%(?:25)*3D)[^\s""'<>&]+", Opt)]
-    private static partial Regex MeetingFragment();
+    private static Regex? meetingFragment;
+    private static Regex MeetingFragment() => meetingFragment ??= new(@"(?<=calls(?:/|%(?:25)*2F)j(?:/|%(?:25)*2F)[^\s""'<>#]{1,80}?)(?:#|%(?:25)*23)p(?:=|%(?:25)*3D)[^\s""'<>&]+", Opt | Built);
 
     public static string Html(string? html)
     {

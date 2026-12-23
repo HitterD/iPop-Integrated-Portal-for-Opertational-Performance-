@@ -115,6 +115,8 @@ public partial class Notifications
         if (query != shownQuery) { items = []; hasMore = false; selectedItem = null; detail = null; }
         shownQuery = query;
         var fetched = await FetchUpToAsync(keepPages ? Math.Max(PageSize, items.Count) : PageSize);
+        // The rows' masked text is worked out in a turn of its own, not inside the render that shows them.
+        if (fetched is not null) { foreach (var row in fetched.Items) RowShown(row); await Task.Delay(1); }
         if (seq != reloadSeq || query != CurrentQuery || disposed) return;
         isLoading = false;
         if (fetched is null)
