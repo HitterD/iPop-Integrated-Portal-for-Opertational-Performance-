@@ -9,6 +9,8 @@ using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Application.Rbac;
 using IPop.Application.Realtime;
+using IPop.Infrastructure.Notes;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -224,8 +226,8 @@ public static class NotesEndpoints
             if (r.Success)
             {
                 await ChangedAsync(svc, rt, http, id, ct);
-                if (req.UserId is { } uid) await NotifyAsync(notify, me.Id, uid, "note.shared", $"{me.Name} shared a note with you",
-                    await TitleAsync(http, id, ct), id, ct);
+                if (req.UserId is { } uid) await NotifyAsync(http, svc, notify, me.Id, [uid], "note.shared", $"{me.Name} shared a note with you",
+                    await TitleAsync(http, id, ct), id, $"share-{r.Data!.Id:N}-{Guid.NewGuid():N}", null, ct);   // sharing again tells them again
             }
             return From(r);
         })).RequirePermission("notes.write");
@@ -297,8 +299,8 @@ public static class NotesEndpoints
             if (!r.Success) return Error(r.Error!);
             await hub.Clients.Group(NotesHub.Group(id)).SendAsync("noteThreads", id, ct);
             var title = await TitleAsync(http, id, ct);
-            foreach (var uid in r.Data!.NotifyUserIds)
-                await NotifyAsync(notify, me.Id, uid, "note.mention", $"{me.Name} mentioned you in {title}", req.Body, id, ct);
+            await NotifyAsync(http, svc, notify, me.Id, r.Data!.NotifyUserIds, "note.mention", $"{me.Name} mentioned you in {title}", req.Body, id,
+                NoteService.CommentKey(r.Data.CommentId), r.Data.CommentId, ct);
             return Results.Ok(r.Data.Thread);
         }));
         g.MapPost("/{id:guid}/threads/{threadId:guid}/replies", (Guid id, Guid threadId, NoteReplyRequest req, HttpContext http,
@@ -308,8 +310,8 @@ public static class NotesEndpoints
             if (!r.Success) return Error(r.Error!);
             await hub.Clients.Group(NotesHub.Group(id)).SendAsync("noteThreads", id, ct);
             var title = await TitleAsync(http, id, ct);
-            foreach (var uid in r.Data!.NotifyUserIds)
-                await NotifyAsync(notify, me.Id, uid, "note.comment", $"{me.Name} replied to a comment in {title}", req.Body, id, ct);
+            await NotifyAsync(http, svc, notify, me.Id, r.Data!.NotifyUserIds, "note.comment", $"{me.Name} replied to a comment in {title}", req.Body, id,
+                NoteService.CommentKey(r.Data.CommentId), r.Data.CommentId, ct);
             return Results.Ok(r.Data.Thread);
         }));
         g.MapPut("/{id:guid}/threads/{threadId:guid}/resolved", (Guid id, Guid threadId, ResolveRequest req, HttpContext http,
@@ -349,9 +351,9 @@ public static class NotesEndpoints
             var r = await svc.MentionInDocAsync(me.Id, id, req.UserIds, ct);
             if (!r.Success) return Error(r.Error!);
             var title = await TitleAsync(http, id, ct);
-            foreach (var uid in r.Data!)
-                await NotifyAsync(notify, me.Id, uid, "note.mention", $"{me.Name} mentioned you in {title}", req.Context, id, ct);
-            return Results.Ok(new { notified = r.Data.Count });
+            await NotifyAsync(http, svc, notify, me.Id, r.Data!, "note.mention", $"{me.Name} mentioned you in {title}", req.Context, id,
+                $"page-{id:N}-{Guid.NewGuid():N}", null, ct);   // a page may mention the same person more than once
+            return Results.Ok(new { notified = r.Data!.Count });
         })).RequirePermission("notes.write");
         // Mentions already in the page: which of these people can open it (the rest render greyed).
         g.MapPost("/{id:guid}/access-check", (Guid id, NoteAccessCheckRequest req, HttpContext http, INoteService svc, CancellationToken ct) =>
@@ -651,19 +653,27 @@ public static class NotesEndpoints
         await rt.ToUsersAsync(niks, RealtimeEvents.NotesChanged, null, ct);
     }
 
-    private static async Task NotifyAsync(INotificationGatewayService notify, Guid actorId, Guid userId, string evt, string title, string? message,
-        Guid pageId, CancellationToken ct)
+    /// One notification per person, keyed by where it came from (<paramref name="sourceKey"/>) so it can be found again.
+    private static async Task NotifyAsync(HttpContext http, INoteService svc, INotificationGatewayService notify, Guid actorId, IReadOnlyList<Guid> users,
+        string evt, string title, string? message, Guid pageId, string sourceKey, Guid? commentId, CancellationToken ct)
     {
-        try
+        if (users.Count == 0) return;
+        var body = message ?? "";
+        foreach (var userId in users)
         {
-            var body = message ?? "";
-            await notify.PublishInternalAsync(clientSlug: "notes", eventType: evt, title: title,
-                message: body.Length > 200 ? body[..200] + "…" : body, target: new NotificationTarget(UserId: userId),
-                actorUserId: actorId, idempotencyKey: null, priority: "normal", targetUrl: $"/notes/{pageId}", ct: ct);
+            try
+            {
+                await notify.PublishInternalAsync(clientSlug: NoteService.NotificationClient, eventType: evt, title: title,
+                    message: body.Length > 200 ? body[..200] + "…" : body, target: new NotificationTarget(UserId: userId),
+                    actorUserId: actorId, idempotencyKey: $"{sourceKey}-{userId:N}", priority: "normal", targetUrl: $"/notes/{pageId}", ct: ct);
+            }
+            catch
+            {
+                // Non-blocking notification delivery
+                TargetNotifications.ForgetUnsaved(http.RequestServices.GetRequiredService<IPopDbContext>());
+            }
         }
-        catch
-        {
-            // Non-blocking notification delivery
-        }
+        // Not with the caller's token: a closed tab must not leave a notification its reader may no longer see.
+        await svc.RecheckNotificationsAsync(pageId, users, commentId, CancellationToken.None);
     }
 }

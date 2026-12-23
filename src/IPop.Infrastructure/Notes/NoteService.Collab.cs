@@ -1,6 +1,7 @@
 using IPop.Application.Attachments;
 using IPop.Application.Notes;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Notes;
@@ -369,9 +370,9 @@ public sealed partial class NoteService
         var target = await db.NoteShares.AsNoTracking().Where(s => s.Id == shareId && s.PageId == pageId)
             .Select(s => new { s.UserId, s.RoomId }).FirstOrDefaultAsync(ct);
         if (target is null) return Fail<bool>("not_found");
-        await db.NoteShares.Where(s => s.PageId == pageId
+        await ClearingLostAccessAsync([pageId], () => db.NoteShares.Where(s => s.PageId == pageId
                 && (target.UserId != null ? s.UserId == target.UserId : s.RoomId == target.RoomId))
-            .ExecuteDeleteAsync(ct);
+            .ExecuteDeleteAsync(ct), ct);
         return Ok(true);
     }
 
@@ -450,7 +451,7 @@ public sealed partial class NoteService
         db.NoteThreads.Add(thread);
         await db.SaveChangesAsync(ct);
         return Ok(new NoteCommentResult((await ThreadsForAsync(pageId, userId, thread.Id, ct)).First(),
-            await MentionTargetsAsync(userId, pageId, req.Mentions, ct, body)));
+            await MentionTargetsAsync(userId, pageId, req.Mentions, ct, body), thread.Comments.First().Id));
     }
 
     public async Task<NoteResult<NoteCommentResult>> ReplyAsync(Guid userId, Guid pageId, Guid threadId, NoteReplyRequest req, CancellationToken ct)
@@ -462,7 +463,8 @@ public sealed partial class NoteService
         var thread = await db.NoteThreads.FirstOrDefaultAsync(t => t.Id == threadId && t.PageId == pageId, ct);
         if (thread is null) return Fail<NoteCommentResult>("not_found");
 
-        db.NoteComments.Add(new NoteComment { Id = Guid.NewGuid(), ThreadId = threadId, AuthorId = userId, Body = body, CreatedAt = DateTime.UtcNow });
+        var comment = new NoteComment { Id = Guid.NewGuid(), ThreadId = threadId, AuthorId = userId, Body = body, CreatedAt = DateTime.UtcNow };
+        db.NoteComments.Add(comment);
         thread.ResolvedAt = null;   // a reply reopens the thread
         thread.ResolvedById = null;
         await db.SaveChangesAsync(ct);
@@ -472,7 +474,7 @@ public sealed partial class NoteService
             .Select(c => c.AuthorId!.Value).Distinct().ToListAsync(ct);
         var notify = participants.Concat(req.Mentions ?? []).Distinct().ToList();
         return Ok(new NoteCommentResult((await ThreadsForAsync(pageId, userId, threadId, ct)).First(),
-            await MentionTargetsAsync(userId, pageId, notify, ct, body)));
+            await MentionTargetsAsync(userId, pageId, notify, ct, body), comment.Id));
     }
 
     public static readonly IReadOnlySet<string> ReactionEmojis = new HashSet<string> { "👍", "❤️", "🎉", "😂", "🙏", "👀" };
@@ -505,7 +507,8 @@ public sealed partial class NoteService
         if (c.AuthorId != userId && !isOwner) return Fail<NoteThreadDto?>("forbidden");
         var threadId = c.ThreadId;
         db.NoteComments.Remove(c);
-        await db.SaveChangesAsync(ct);
+        await NotificationCleanup.StageMessageDeletedAsync(db, NotificationClient, CommentKey(commentId), ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         if (!await db.NoteComments.AnyAsync(x => x.ThreadId == threadId, ct))
         {
             await db.NoteThreads.Where(t => t.Id == threadId && !db.NoteComments.Any(x => x.ThreadId == threadId)).ExecuteDeleteAsync(ct);

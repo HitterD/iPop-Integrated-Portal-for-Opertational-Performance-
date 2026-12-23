@@ -112,6 +112,7 @@ public sealed class NotesReminderWorker(IServiceScopeFactory scopes, ILogger<Not
                         title: dueToday ? "To-do due today" : "To-do due tomorrow",
                         message: $"“{r.Text}” in {title}", target: new NotificationTarget(UserId: user.Id), priority: "normal",
                         targetUrl: $"/notes/{r.PageId}", ct: ct);
+                    await notes.RecheckNotificationsAsync(r.PageId, [user.Id], null, ct);
                     sent++;
                     if (dueToday) left++;
                 }

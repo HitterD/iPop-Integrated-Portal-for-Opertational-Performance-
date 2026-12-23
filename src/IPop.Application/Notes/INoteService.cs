@@ -188,7 +188,7 @@ public record NoteReplyRequest(string Body, IReadOnlyList<Guid>? Mentions);
 
 /// Result of posting a comment: the thread plus the mentioned users who can actually open the page
 /// (the endpoint notifies these).
-public record NoteCommentResult(NoteThreadDto Thread, IReadOnlyList<Guid> NotifyUserIds);
+public record NoteCommentResult(NoteThreadDto Thread, IReadOnlyList<Guid> NotifyUserIds, Guid CommentId);
 
 public record NoteSearchHitDto(Guid Id, string Title, string? Emoji, string? Snippet);
 
@@ -294,6 +294,9 @@ public interface INoteService
     Task<NoteResult<NoteCardDto>> GetCardAsync(Guid userId, Guid pageId, string level, CancellationToken ct);
     /// Users who can currently open the page (owners, direct shares, members of shared rooms) — for live refresh.
     Task<IReadOnlyList<Guid>> GetAudienceAsync(Guid pageId, CancellationToken ct);
+    /// Call after publishing a notification about the page: undoes it for anyone who lost access, or whose comment was deleted,
+    /// while it was being written. Never throws for a failed clean-up.
+    Task RecheckNotificationsAsync(Guid pageId, IReadOnlyCollection<Guid> recipients, Guid? commentId, CancellationToken ct);
 
     Task<NoteResult<IReadOnlyList<NoteThreadDto>>> GetThreadsAsync(Guid userId, Guid pageId, CancellationToken ct);
     Task<NoteResult<NoteCommentResult>> CreateThreadAsync(Guid userId, Guid pageId, CreateNoteThreadRequest req, CancellationToken ct);

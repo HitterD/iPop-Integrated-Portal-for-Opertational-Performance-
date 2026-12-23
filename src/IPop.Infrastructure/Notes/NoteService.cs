@@ -1,5 +1,6 @@
 using IPop.Application.Notes;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -619,7 +620,8 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         await db.NotePages.Where(p => ids.Contains(p.Id))
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, (DateTime?)null).SetProperty(p => p.DeletedById, (Guid?)null), ct);
         if (parentGone)
-            await db.NotePages.Where(p => p.Id == pageId).ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null), ct);
+            await ClearingLostAccessAsync([pageId], () => db.NotePages.Where(p => p.Id == pageId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null), ct), ct);
         return Ok(true);
     }
 
@@ -663,6 +665,7 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
     private async Task<List<Guid>> PurgeTreeAsync(Guid pageId, Guid ownerId, bool softDeleteOrphans, CancellationToken ct)
     {
         var page = new { OwnerId = ownerId };
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         var subtree = await SubtreeAsync(pageId, q => q, ct);
         var foreignRoots = await db.NotePages.AsNoTracking()
             .Where(p => subtree.Contains(p.Id) && p.Id != pageId && p.OwnerId != page.OwnerId
@@ -671,15 +674,17 @@ public sealed partial class NoteService(IPopDbContext db) : INoteService
         if (foreignRoots.Count > 0)
         {
             var liftedAt = DateTime.UtcNow;
-            await db.NotePages.Where(p => foreignRoots.Contains(p.Id))
-                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null).SetProperty(p => p.DeletedAt, liftedAt), ct);
+            await ClearingLostAccessAsync(foreignRoots, () => db.NotePages.Where(p => foreignRoots.Contains(p.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ParentId, (Guid?)null).SetProperty(p => p.DeletedAt, liftedAt), ct), ct);
         }
         var ids = await SubtreeAsync(pageId, q => q, ct);
         var attIds = await db.NoteAttachments.AsNoTracking()
             .Where(a => ids.Contains(a.PageId)).Select(a => a.AttachmentId).Distinct().ToListAsync(ct);
+        if (await StageCommentsPurgedAsync(ids, ct) > 0) await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         ids.Reverse();   // children first, so the self-referencing FK never blocks
         foreach (var id in ids)
             await db.NotePages.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         if (attIds.Count == 0) return [];
         var stillLinked = (await db.NoteAttachments.AsNoTracking()
             .Where(a => attIds.Contains(a.AttachmentId))
