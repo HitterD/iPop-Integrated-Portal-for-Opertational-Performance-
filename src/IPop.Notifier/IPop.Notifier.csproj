@@ -73,6 +73,8 @@
     <Compile Include="..\IPop.Application\Notifier\WindowFit.cs" Link="Core\WindowFit.cs" />
     <!-- The person's per-module sound picks, saved on their iPop account (same class the server normalises with). -->
     <Compile Include="..\IPop.Application\Notifications\NotificationSoundPrefs.cs" Link="Core\NotificationSoundPrefs.cs" />
+    <!-- What to call a person ("A. Mu'in" is "Mu'in", never "A."); Ui/bridge.js firstName is its page-side twin. -->
+    <Compile Include="..\IPop.Application\PersonName.cs" Link="Core\PersonName.cs" />
   </ItemGroup>
 
 </Project>

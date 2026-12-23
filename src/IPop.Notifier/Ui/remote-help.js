@@ -25,7 +25,7 @@
     allowed = new Set((m.defaults || 'control,clipboard').split(',').filter(k => max.has(k) && !(viewOnly && k === 'control')));
     $('#aAv').textContent = m.initials; $('#aTitle').textContent = m.joining ? `${m.helper} from ICT wants to watch` : `${m.helper} from ICT wants to help`;
     $('#aSub').textContent = m.joining ? 'Someone is already helping · view only' : 'Remote help · ' + (m.from ? 'from ' + m.from : m.machine);
-    $('#aText').textContent = viewOnly ? `${m.helper.split(' ')[0]} will see your screen but can't click or type.` : `${m.helper.split(' ')[0]} will see your screen and can use the mouse and keyboard. You can end it any time.`;
+    $('#aText').textContent = viewOnly ? `${firstName(m.helper)} will see your screen but can't click or type.` : `${firstName(m.helper)} will see your screen and can use the mouse and keyboard. You can end it any time.`;
     drawOpts(viewOnly);
     const c = $('#cnt'); c.style.transition = 'none'; c.style.width = '100%';
     requestAnimationFrame(() => requestAnimationFrame(() => { c.style.transition = `width ${m.seconds}s linear`; c.style.width = '0%'; }));

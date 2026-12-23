@@ -13,7 +13,7 @@
   const ini = n => (typeof initials === 'function' ? initials(n) : String(n || '?').slice(0, 2).toUpperCase());
   const col = n => (typeof avatarColor === 'function' ? avatarColor(n) : '#5B6B78');
   const av = (name, cls) => `<span class="av ${cls || ''}" style="background:${col(name)}">${esc(ini(name))}</span>`;
-  const first = n => String(n || '').trim().split(/\s+/)[0] || '';
+  const first = n => n === 'ICT' ? n : window.firstName(n); // "ICT" is the team, not a name
 
   // ── pure helpers (tests/notifier-popup-full.test.cjs) ─────────────────────
   const hm = d => new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

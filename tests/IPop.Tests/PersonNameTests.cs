@@ -40,6 +40,11 @@ public class PersonNameTests
     [InlineData("' AHMAD FAUZI", "Ahmad")]           // a stray mark on its own is not a name
     [InlineData("Beny", "Beny")]
     [InlineData("A. M.", "A. M.")]                   // only initials: better whole than one letter
+    [InlineData("YUDI PRASETYO", "Yudi")]          // HRIS capitals read as a name
+    [InlineData("KD ACHMAD HALIM", "KD")]           // a two-letter word is a name
+    [InlineData("A. SITI-AISYAH", "Siti-Aisyah")]
+    [InlineData("O'NEIL", "O'Neil")]
+    [InlineData("  ", "")]
     [InlineData(null, "")]
     public void First_is_the_first_word_that_is_a_name(string? raw, string expected) =>
         Assert.Equal(expected, PersonName.First(raw));
