@@ -1283,7 +1283,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
     private async Task NotifyDeliveredAsync(MailNotifyJob job, CancellationToken ct)
     {
         var mail = await db.Mails.AsNoTracking().Include(m => m.Sender).FirstOrDefaultAsync(m => m.Id == job.MailId, ct);
-        if (mail is null || mail.Status != "sent") return;
+        if (mail is null) return;
+        if (mail.Status != "sent") { await MailRecallNotifications.CleanAsync(db, mail.Id, ct); return; }
         var recipients = await db.MailRecipients.AsNoTracking()
             .Where(r => r.MailId == mail.Id && r.RecipientType != "from" && r.UserId != mail.SenderId && r.DeliveredAt != null)
             .Select(r => new { r.UserId, r.User.Nik })
@@ -1334,11 +1335,12 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             target: new NotificationTarget(UserIds: recipientIds),
             actorUserId: mail.SenderId,
             // Stable per mail: a retry after a failed job save returns the existing notification (no second toast).
-            idempotencyKey: $"new-{mail.Id:N}",
+            idempotencyKey: MailRecallNotifications.KeyOf(mail.Id),
             // Mass mail ("All staff", department blasts) is published low: the Notifier files it under For your info.
             priority: mail.IsMass ? "low" : mail.Importance == "high" ? "high" : "normal",
             targetUrl: $"/mail?mailId={mail.Id}",
             ct: ct);
+        await MailRecallNotifications.CleanAsync(db, mail.Id, ct);   // recalled while this was being published
         // A rejected request (validation) won't succeed on retry; only exceptions are retried.
         if (result is { Success: false }) job.LastError = Truncate($"{result.ErrorCode}: {result.Error}", 1000);
     }
