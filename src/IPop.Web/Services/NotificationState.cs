@@ -271,12 +271,19 @@ public partial class NotificationState : IDisposable
 
         // The banner is the single on-screen surface for incoming notifications; toasts are
         // reserved for feedback on the user's own actions, so the two never duplicate.
-        AddBanner(delivery.HideContent ? Hidden(item, delivery.EventType) : item);
+        AddBanner(Masked(delivery.HideContent ? Hidden(item, delivery.EventType) : item));
         if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
         if (delivery.Sound == "long") PlaySound("ipopSound.playFor", module, urgent, true);   // URGENT: heard longer
         else PlaySound("ipopSound.playFor", module, urgent);
     }
+
+    /// A banner shows what the lists show: passcodes and passwords are hidden in its title and text before it is made.
+    private static ShellNotificationItem Masked(ShellNotificationItem item) => item with
+    {
+        Title = PasscodeMask.Title(item.Title),
+        Body = PasscodeMask.Body(NotificationPreview.Of(item.Body, item.TargetUrl)),
+    };
 
     /// Hide content: the pop-up says who or which app, not what. The list and the page still show it.
     private static ShellNotificationItem Hidden(ShellNotificationItem item, string? eventType)

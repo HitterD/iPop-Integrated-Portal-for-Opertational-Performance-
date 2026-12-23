@@ -397,13 +397,13 @@
   /* Never over the buttons of an open sheet, dialog, menu or full-screen call/meeting: the popup waits
      behind it (and its timer waits, js/notif-chat-popup.js). Many dialogs stay in the page while closed:
      the first :not() lists the ones closed by a class, the second the ones hidden with their wrapper
-     (whiteboard panels, org chart editor, minimised meeting; see also v6/meeting-float.css). The tour
+     (whiteboard panels, org chart editor, minimised meeting, the closed bell popover; see also v6/meeting-float.css). The tour
      invite waits for an answer, so instead it steps aside while the popup shows.
      Keep the second :not( glued to the ) of :is(: a space there means "a descendant of". */
   body:has(.ncp-corner-stack) .tut-invite { visibility: hidden; }
   body:has(
     :is([role="dialog"]:not(.ncp-card, .tut-invite, .profile-sheet:not(.on), .drawer:not(.on), .dx-off, .outlook-composer.minimized),
-        [role="alertdialog"], [aria-modal="true"], .drawer.on, .ctx-menu, .nt-scrim, .cal-rail-scrim):not([hidden], [hidden] *, .oc-scrim:not(.on) *, .mr-hidden, .mr-hidden *)
+        [role="alertdialog"], [aria-modal="true"], .drawer.on, .ctx-menu, .nt-scrim, .cal-rail-scrim):not([hidden], [hidden] *, .oc-scrim:not(.on) *, .mr-hidden, .mr-hidden *, .notif-pop:not(.on) *)
   ) .ncp-corner-stack { display: none; }
 
   /* Toasts (Undo) use the same bottom edge. While both show, they share one column where the toast

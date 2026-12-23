@@ -248,9 +248,10 @@ public partial class NotificationState
     {
         var msg = m.Message;
         var isGroup = m.Room is { Type: "group" };
-        var roomName = isGroup
+        // A group's name is typed by people: it can hold a password too.
+        var roomName = PasscodeMask.Title(isGroup
             ? (string.IsNullOrWhiteSpace(m.Room!.Name) ? "Group" : m.Room.Name!)
-            : (m.Room?.RecipientName ?? msg.SenderName);
+            : (m.Room?.RecipientName ?? msg.SenderName));
 
         var popupMsg = new ChatPopupMessage(
             msg.Id,
@@ -315,9 +316,9 @@ public partial class NotificationState
         var room = _getRoomById?.Invoke(roomId);
         var isGroup = room is { Type: "group" };
         var fallbackRoomName = ExtractRoomNameFromTitle(delivery.Title);
-        var roomName = room is null
+        var roomName = PasscodeMask.Title(room is null
             ? fallbackRoomName
-            : (isGroup ? (string.IsNullOrWhiteSpace(room.Name) ? "Group" : room.Name!) : (room.RecipientName ?? fallbackRoomName));
+            : (isGroup ? (string.IsNullOrWhiteSpace(room.Name) ? "Group" : room.Name!) : (room.RecipientName ?? fallbackRoomName)));
 
         var (sender, text) = ParseDeliverySenderAndText(delivery.Body, isGroup ? "Message" : roomName);
         var jumpId = TryExtractJumpMessageId(delivery.TargetUrl);

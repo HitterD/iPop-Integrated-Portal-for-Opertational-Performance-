@@ -1,5 +1,6 @@
 using IPop.Application.Chat;
 using IPop.Application.Chat.Mentions;
+using IPop.Application.Notifications;
 
 namespace IPop.Web.Services;
 
@@ -128,9 +129,14 @@ public partial class NotificationState
             .ToList();
     }
 
+    /// What a chat card may show of a text: passcodes and passwords hidden, as in the lists. Done once, when the card's
+    /// message is made, on the whole text: a cut or a split made first could leave half a value, or take the name from it.
+    private static string PopupText(string? content) =>
+        MentionPlainText.Project(PasscodeMask.Body(MentionPlainText.Project(content ?? "")), 140);
+
     internal static string FormatChatPopupPreview(MessageDto msg)
     {
-        var preview = MentionPlainText.Project(msg.Content ?? "", 140);
+        var preview = PopupText(msg.Content);
         if (!string.IsNullOrWhiteSpace(preview)) return preview;
         if (msg.Attachments.Count > 1) return $"Sent {msg.Attachments.Count} attachments";
         if (msg.Attachments.Count == 1)
@@ -151,7 +157,7 @@ public partial class NotificationState
 
     internal static (string SenderName, string Text) ParseDeliverySenderAndText(string? body, string fallbackSender)
     {
-        var clean = MentionPlainText.Project(body ?? "", 140).Trim();
+        var clean = PopupText(body).Trim();
         if (string.IsNullOrWhiteSpace(clean))
             return (fallbackSender, "New message");
 

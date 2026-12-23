@@ -21,6 +21,8 @@ const IDLE = {
   'directory card off': `<div class="dx-pop dx-off" role="dialog">${BTN}</div>`,
   'mail composer minimised': `<div class="outlook-composer minimized" role="dialog">${BTN}</div>`,
   'first-visit tour card': `<div class="tut-invite" role="dialog">${BTN}</div>`,
+  // The bell popover is in the top bar of every page, open or not (Layout/BellPopover.razor).
+  'bell popover closed': `<div class="bell-wrap"><div class="notif-pop "><div class="apple-notif-pop-card" role="dialog">${BTN}</div></div></div>`,
 };
 
 // Open: the popup must not sit on its buttons.
@@ -34,6 +36,7 @@ const OPEN = {
   'full-screen call': `<div class="callx-window m-call-full" role="dialog">${BTN}</div>`,
   'drawer without a role': `<div class="drawer on">${BTN}</div>`,
   'mail composer': `<div class="outlook-composer docked" role="dialog">${BTN}</div>`,
+  'bell popover open': `<div class="notif-pop on"><div class="apple-notif-pop-card" role="dialog">${BTN}</div></div>`,
   // No element inside: the layer itself has to match, not something under it.
   'notes scrim': `<div class="nt-scrim"></div>`,
   'calendar rail scrim': `<div class="cal-rail-scrim"></div>`,
