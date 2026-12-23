@@ -37,7 +37,7 @@ public sealed class NotificationGateway(
             {
                 Id = Guid.NewGuid(),
                 ClientId = ChatClientId,
-                SecretHash = "internal-no-secret", // not used for auth; internal path
+                SecretHash = GatewayModules.InternalSecret, // not used for auth; internal path
                 AllowedIps = null,
                 AllowedEventTypes = "chat.mention,chat.emergency",
                 RateLimitPerSecond = 0,
@@ -146,7 +146,7 @@ public sealed class NotificationGateway(
             {
                 Id = Guid.NewGuid(),
                 ClientId = ChatClientId,
-                SecretHash = "internal-no-secret",
+                SecretHash = GatewayModules.InternalSecret,
                 AllowedIps = null,
                 AllowedEventTypes = "chat.mention,chat.emergency",
                 RateLimitPerSecond = 0,

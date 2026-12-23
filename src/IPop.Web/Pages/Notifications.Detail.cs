@@ -208,7 +208,7 @@ public partial class Notifications
     private async Task NavigateToTarget(NotificationItemDto item)
     {
         if (!item.IsRead) await MarkReadAsync(item.Id);
-        if (TargetOf(item) is { } target) Nav.NavigateTo(target);
+        if (TargetOf(item) is { } target) Nav.NavigateTo(IPop.Application.Notifications.OpenTarget.Safe(target));
     }
 
     private record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);

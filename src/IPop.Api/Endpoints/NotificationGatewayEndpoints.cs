@@ -39,6 +39,10 @@ public static partial class NotificationGatewayEndpoints
         {
             if (string.IsNullOrWhiteSpace(req.ClientId) || string.IsNullOrWhiteSpace(req.Secret))
                 return Results.BadRequest(new { code = "invalid_client", message = "ClientId and Secret are required." });
+            if (GatewayModules.Owns(req.ClientId))
+                return Results.BadRequest(new { code = "reserved_client", message = "This ClientId belongs to an iPop module." });
+            if ((req.AllowedEventTypes ?? "").Split(',').FirstOrDefault(GatewayModules.Owns) is { } reserved)
+                return Results.BadRequest(new { code = "reserved_event_type", message = $"Event type \"{reserved.Trim()}\" belongs to an iPop module." });
             if (await db.NotificationGatewayClients.AnyAsync(c => c.ClientId == req.ClientId, ct))
                 return Results.Conflict(new { code = "client_exists", message = "ClientId already registered." });
             if (req.RateLimitPerSecond < 0 || req.MaxRecipients <= 0)
@@ -67,17 +71,15 @@ public static partial class NotificationGatewayEndpoints
         v1.MapPost("/notifications", async (NotificationEnqueueRequest req,
             HttpContext http, INotificationGatewayService svc, IPopDbContext db, CancellationToken ct) =>
         {
-            var clientId = http.Request.Headers["X-Client-Id"].FirstOrDefault();
-            var secret = http.Request.Headers["X-Client-Secret"].FirstOrDefault();
-            if (string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(secret))
-                return Results.Unauthorized();
+            var (client, refused) = await SignInClientAsync(http, svc, ct);
+            if (client is null) return refused!;
 
-            var client = await svc.AuthenticateClientAsync(clientId, secret, http.Connection.RemoteIpAddress?.ToString(), ct);
-            if (client is null)
-                return Results.Unauthorized();
+            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
 
-            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct))
-                return Results.Json(new { code = NotificationErrors.RateLimited, message = "Rate limit exceeded." }, statusCode: 429);
+            // Only iPop's modules may speak as Chat, The Hub, ...: "chat.emergency" breaks through mute and quiet hours.
+            if (GatewayModules.Owns(req.EventType))
+                return Results.Json(new { code = NotificationErrors.EventTypeNotAllowed,
+                    message = $"Event type \"{req.EventType}\" belongs to an iPop module." }, statusCode: 422);
 
             // The actor is for iPop's own modules only: an outside client can't claim to be someone (a leader's
             // notification breaks through the Notifier's quiet tiers).
@@ -99,8 +101,10 @@ public static partial class NotificationGatewayEndpoints
                 result.Status,
                 result.DeliveryCount,
                 result.AcceptedAt,
+                // The notification went out, but without its link: only a path inside iPop ("/news") is kept.
+                TargetUrlIgnored = !string.IsNullOrEmpty(req.TargetUrl) && OpenTarget.PathOrNull(req.TargetUrl) is null,
             });
-        });
+        }).RequireRateLimiting(ClientRateLimitPolicy);
 
         // ────────────────────────────────────────────────────────────────────────
         // Recipient-side status: mark read / acknowledge (user JWT). These phases of the
@@ -379,9 +383,9 @@ public static partial class NotificationGatewayEndpoints
         v1.MapPost("/notifications/{requestId:guid}/retry", async (Guid requestId,
             RetryRequest req, HttpContext http, INotificationGatewayService svc, IPopDbContext db, CancellationToken ct) =>
         {
-            var client = await AuthenticateRetryClientAsync(http, svc, ct);
-            if (client is null)
-                return Results.Unauthorized();
+            var (client, refused) = await SignInClientAsync(http, svc, ct);
+            if (client is null) return refused!;
+            if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
             if (!await db.NotificationRequests.AsNoTracking().AnyAsync(r => r.Id == requestId && r.ClientId == client.Id, ct))
                 return Results.Json(new { code = "request_not_found", message = "Request not found for this client." }, statusCode: 404);
 
@@ -394,7 +398,9 @@ public static partial class NotificationGatewayEndpoints
             return state is null
                 ? Results.Json(new { code = NotificationErrors.DeliveryNotFound, message = "No delivery found for this user/request." }, statusCode: 404)
                 : Results.Ok(state);
-        });
+        }).RequireRateLimiting(ClientRateLimitPolicy);
+
+        MapClientAdmin(v1);
 
         // ────────────────────────────────────────────────────────────────────────
         // Admin: client list — registered gateway clients (never the secret hash).
@@ -548,7 +554,7 @@ public static partial class NotificationGatewayEndpoints
             .Select(c => new GatewayClientListRow(
                 c.Id, c.ClientId, c.AllowedIps, c.AllowedEventTypes,
                 c.RateLimitPerSecond, c.MaxRecipients, c.IsActive, c.CreatedAt, c.SecretRotatedAt,
-                c.Requests.Count))
+                c.Requests.Count, c.SecretHash == GatewayModules.InternalSecret))
             .ToListAsync(ct);
 
     internal static async Task<GatewayRequestListResult> ListRequestsCore(
@@ -609,7 +615,7 @@ public static partial class NotificationGatewayEndpoints
     public record GatewayClientListRow(
         Guid Id, string ClientId, string? AllowedIps, string? AllowedEventTypes,
         int RateLimitPerSecond, int MaxRecipients, bool IsActive, DateTime CreatedAt,
-        DateTime? SecretRotatedAt, int RequestCount);
+        DateTime? SecretRotatedAt, int RequestCount, bool IsInternal = false);
 
     public record GatewayStatusCountRow(string Status, int Count);
 

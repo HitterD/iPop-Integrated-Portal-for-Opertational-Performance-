@@ -139,7 +139,7 @@ public static class ChatHistoryNotifications
         if (client is not null) return client;
         client = new NotificationGatewayClient
         {
-            Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = "internal-no-secret", AllowedEventTypes = "chat.mention,chat.emergency",
+            Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = IPop.Application.Notifications.GatewayModules.InternalSecret, AllowedEventTypes = "chat.mention,chat.emergency",
             RateLimitPerSecond = 0, MaxRecipients = 10000, IsActive = true, CreatedAt = DateTime.UtcNow,
         };
         db.NotificationGatewayClients.Add(client);

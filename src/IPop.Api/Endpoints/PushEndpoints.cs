@@ -34,6 +34,7 @@ public static class PushEndpoints
 
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == req.Endpoint, ct);
+            if (sub?.UserId != userId && !await MakeRoomAsync(db, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = req.Endpoint, P256dh = req.P256dh, Auth = req.Auth, CreatedAt = now };
@@ -68,6 +69,7 @@ public static class PushEndpoints
             var endpoint = NativePush.EndpointOf(req.Token);
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == endpoint, ct);
+            if (sub?.UserId != userId && !await MakeRoomAsync(db, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = endpoint, P256dh = "-", Auth = "-", CreatedAt = now };
@@ -215,7 +217,24 @@ public static class PushEndpoints
     /// Push services are https endpoints on the public internet (FCM, Mozilla, WNS, Apple).
     internal static bool IsValidEndpoint(string? endpoint) =>
         !string.IsNullOrWhiteSpace(endpoint) && endpoint.Length <= 1000 && !NativePush.IsNative(endpoint)
-        && Uri.TryCreate(endpoint, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps;
+        && PushHosts.IsAllowed(endpoint);
+
+    internal const int MaxDevices = 20;
+    private static readonly TimeSpan IdleDevice = TimeSpan.FromDays(30);
+
+    /// Room for one more device: at the limit the one unseen longest makes way, but only after 30 days without a visit, so a
+    /// browser or phone in use never loses its notifications. False = the person removes one in Settings first.
+    internal static async Task<bool> MakeRoomAsync(IPopDbContext db, Guid userId, DateTime now, CancellationToken ct)
+    {
+        if (await db.PushSubscriptions.CountAsync(s => s.UserId == userId, ct) < MaxDevices) return true;
+        var oldest = await db.PushSubscriptions.Where(s => s.UserId == userId).OrderBy(s => s.LastSeenAt).FirstAsync(ct);
+        if (now - oldest.LastSeenAt < IdleDevice) return false;
+        db.PushSubscriptions.Remove(oldest);
+        return true;
+    }
+
+    private static IResult TooManyDevices() =>
+        Results.Conflict(new { code = "too_many_devices", message = $"Notifications are on for {MaxDevices} devices. Remove one first." });
 
     internal enum ReceiptResult { Recorded, AlreadyReported, Bad, Unknown }
 

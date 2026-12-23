@@ -90,7 +90,7 @@ public sealed class NotificationGatewayService(
             Title = MeetingLinkMask.Hide(req.Title),
             Body = MeetingLinkMask.Hide(req.Body),
             WebhookUrl = req.WebhookUrl,
-            TargetUrl = req.TargetUrl,
+            TargetUrl = OpenTarget.PathOrNull(req.TargetUrl),   // a click must stay inside iPop
             ActorUserId = req.ActorUserId,
             TargetEmployeeNik = req.Target.EmployeeNik,
             TargetDepartmentId = req.Target.DepartmentId,
@@ -276,7 +276,7 @@ public sealed class NotificationGatewayService(
             {
                 Id = Guid.NewGuid(),
                 ClientId = mod,
-                SecretHash = "internal-no-secret",
+                SecretHash = GatewayModules.InternalSecret,
                 AllowedIps = null,
                 AllowedEventTypes = "*",
                 RateLimitPerSecond = 0,

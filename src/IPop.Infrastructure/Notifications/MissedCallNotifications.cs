@@ -31,7 +31,7 @@ public static class MissedCallNotifications
         {
             client = new NotificationGatewayClient
             {
-                Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = "internal-no-secret", AllowedEventTypes = EventType,
+                Id = Guid.NewGuid(), ClientId = ClientSlug, SecretHash = IPop.Application.Notifications.GatewayModules.InternalSecret, AllowedEventTypes = EventType,
                 RateLimitPerSecond = 0, MaxRecipients = 10000, IsActive = true, CreatedAt = DateTime.UtcNow,
             };
             db.NotificationGatewayClients.Add(client);

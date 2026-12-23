@@ -43,6 +43,7 @@ function sandbox({ network } = {}) {
       registration: { scope: ORIGIN + '/', async unregister() { unregistered = true; return true; }, async getNotifications() { return []; } },
     },
   };
+  ctx.importScripts = f => vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/IPop.Web/wwwroot', f.split('?')[0]), 'utf8'), ctx);
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
   return { ctx, events, stores, store, fetched, get unregistered() { return unregistered; } };

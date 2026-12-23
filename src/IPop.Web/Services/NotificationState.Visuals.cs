@@ -13,7 +13,7 @@ public partial class NotificationState
     {
         if (!string.IsNullOrWhiteSpace(item.TargetUrl))
         {
-            return item.TargetUrl;
+            return IPop.Application.Notifications.OpenTarget.Safe(item.TargetUrl);
         }
 
         return GetRedirectUrl(item.Type);
