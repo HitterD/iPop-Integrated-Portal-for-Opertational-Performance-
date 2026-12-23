@@ -29,7 +29,9 @@ public sealed record PushPayload(
     string? Acct = null,
     string? Sender = null,
     Guid? SenderId = null,
-    Guid? MessageId = null);
+    Guid? MessageId = null,
+    /// PushSessions.Report / Require: the service worker looks for an open iPop tab first.
+    string? TabCheck = null);
 
 /// Web Push from the durable outbox. A <see cref="PushJob"/> is expanded once into one
 /// <see cref="PushDelivery"/> per browser; each delivery is sent and retried on its own, and the
@@ -135,7 +137,9 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var audience = await AudienceAsync(job, null, now, ct);
         if (audience is null || audience.Users.Count == 0 || audience.ExpiresAt <= now) return;
         var subs = await db.PushSubscriptions.AsNoTracking().Where(s => audience.Users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.ClientIp }).ToListAsync(ct);
+            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.ClientIp, s.SessionFamilyId, s.LastSeenAt }).ToListAsync(ct);
+        var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
+        subs.RemoveAll(s => !live.ContainsKey(s.Id));   // before nativeUsers: a signed-out app must not silence the phone's browser
         var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
         foreach (var s in subs)
         {
@@ -211,10 +215,12 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
 
         var users = plan.Select(p => p.UserId).Distinct().ToList();
         var subs = await db.PushSubscriptions.AsNoTracking().Where(s => users.Contains(s.UserId))
-            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label }).ToListAsync(ct);
-        var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint)).Select(s => s.UserId).ToHashSet();
+            .Select(s => new { s.Id, s.UserId, s.Endpoint, s.Label, s.SessionFamilyId, s.LastSeenAt }).ToListAsync(ct);
+        var live = await PushSessions.LiveAsync(db, subs.ConvertAll(s => new PushSessions.Device(s.Id, s.UserId, s.Endpoint, s.SessionFamilyId, s.LastSeenAt)), now, ct);
+        // A "close" still goes everywhere: it only takes a ringing toast away.
+        var nativeUsers = subs.Where(s => NativePush.IsNative(s.Endpoint) && live.ContainsKey(s.Id)).Select(s => s.UserId).ToHashSet();
         foreach (var p in plan)
-        foreach (var s in subs.Where(s => s.UserId == p.UserId && Deliverable(s.Endpoint)
+        foreach (var s in subs.Where(s => s.UserId == p.UserId && Deliverable(s.Endpoint) && (p.Kind == "close" || live.ContainsKey(s.Id))
                      && !(nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label))))
             db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, p.Kind, p.Key, p.Expires, now));
     }
@@ -246,6 +252,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var rows = await db.PushDeliveries.Include(d => d.Job).Where(d => claimedIds.Contains(d.Id)).ToListAsync(ct);
         var subIds = rows.Select(r => r.SubscriptionId).Distinct().ToList();
         var subs = await db.PushSubscriptions.Where(s => subIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, ct);
+        var live = await PushSessions.LiveAsync(db, subs.Values.Select(PushSessions.Device.Of).ToList(), now, ct);
         var gone = new HashSet<Guid>();
 
         foreach (var group in rows.GroupBy(r => r.JobId))
@@ -265,12 +272,14 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                 if (!subs.TryGetValue(row.SubscriptionId, out var sub) || gone.Contains(sub.Id)) { Finish(row, Status.Suppressed, "unsubscribed"); continue; }
                 // The browser now belongs to someone else (re-subscribed after an account switch).
                 if (sub.UserId != row.UserId) { Finish(row, Status.Suppressed, "rebound"); continue; }
+                // Locked, signed out or the tab closed since this was queued. A "close" only takes a toast away, so it still goes.
+                if (!live.TryGetValue(sub.Id, out var tabCheck) && row.Kind != "close") { Finish(row, Status.Suppressed, "signed-out"); continue; }
 
                 var payload = job.Kind == "call" ? CallPayload(call, row, now) : audience?.PayloadFor(row.UserId);
                 if (payload is null) { Finish(row, Status.Suppressed, job.Kind == "call" ? "stale-call" : "not-authorized"); continue; }
                 payload = HidePasscodes(payload) with
                 {
-                    ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId),
+                    ApiBase = sub.ApiBase, DeliveryId = row.Id.ToString("N"), JobId = job.Id.ToString("N"), Acct = AcctOf(sub.UserId), TabCheck = tabCheck,
                 };
                 var urgent = job.Kind == "call" || job.Kind == "test" || (audience?.Urgent ?? false);
                 var ttl = row.ExpiresAt - now;

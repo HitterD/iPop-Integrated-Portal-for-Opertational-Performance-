@@ -104,6 +104,7 @@ public class PushMeetingNoticeTests
     {
         using var t = new TestDb();
         var u = t.AddUser("B");
+        t.SignIn(u.Id);
         var now = DateTime.UtcNow;
         foreach (var (endpoint, label) in new[] { ("https://fcm.googleapis.com/fcm/send/pc", "Chrome · macOS"), (NativePush.EndpointOf("tok"), NativePush.Label) })
             t.Db.PushSubscriptions.Add(new PushSubscription { Id = Guid.NewGuid(), UserId = u.Id, Endpoint = endpoint, P256dh = "p", Auth = "a",

@@ -29,7 +29,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
     private AndroidReleaseHost(WebApplication app, HttpClient client, string dir) { this.app = app; Client = client; Dir = dir; }
 
     public static async Task<AndroidReleaseHost> StartAsync(TestDb t, IPop.Infrastructure.Notifications.Push.PushOptions? push = null,
-        IPop.Infrastructure.Notifications.Push.FcmOptions? fcm = null)
+        IPop.Infrastructure.Notifications.Push.FcmOptions? fcm = null, string? trustedProxy = null, int actionsPerMinute = 1000)
     {
         var dir = Directory.CreateTempSubdirectory("ipop-android-").FullName;
         var b = WebApplication.CreateBuilder();
@@ -38,6 +38,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         b.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["AndroidApp:ReleasePath"] = Path.Combine(dir, "release.json"),
+            ["Notifier:TrustedProxies:0"] = trustedProxy ?? "127.0.0.1",
             ["AndroidApp:LatestPath"] = Path.Combine(dir, "latest.json"),
         });
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
@@ -47,6 +48,12 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         b.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>();
         b.Services.AddSingleton(typeof(IPop.Application.Calls.ICallService), RemoteAuthHost.Noop.For(typeof(IPop.Application.Calls.ICallService)));
         b.Services.AddDataProtection();
+        b.Services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = 429;
+            Microsoft.AspNetCore.RateLimiting.RateLimiterOptionsExtensions.AddFixedWindowLimiter(o, "push-action", w => { w.PermitLimit = actionsPerMinute; w.Window = TimeSpan.FromMinutes(1); });
+            PushEndpoints.AddTabRateLimit(o, perMinute: 5);
+        });
         b.Services.AddSignalR();
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
             o.TokenValidationParameters = new TokenValidationParameters
@@ -58,15 +65,17 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         var app = b.Build();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter();
         app.MapAndroidRelease();
         app.MapPush();   // /api/app/android/latest; PushEndpointHostTests also registers devices through it
         await app.StartAsync();
         return new AndroidReleaseHost(app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) }, dir);
     }
 
-    public static string Token(string nik, bool admin = false, string? key = null, DateTime? expires = null)
+    public static string Token(string nik, bool admin = false, string? key = null, DateTime? expires = null, Guid? family = null)
     {
         var claims = new List<Claim> { new("sub", Guid.NewGuid().ToString()), new("nik", nik) };
+        if (family is { } f) claims.Add(new Claim("sfam", f.ToString()));
         if (admin) claims.Add(new Claim(ClaimTypes.Role, "Admin"));
         var jwt = new JwtSecurityToken("ipop", "ipop", claims, DateTime.UtcNow.AddMinutes(-10), expires ?? DateTime.UtcNow.AddMinutes(10),
             new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key ?? Key)), SecurityAlgorithms.HmacSha256));

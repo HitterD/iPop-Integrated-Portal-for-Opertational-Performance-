@@ -46,6 +46,17 @@ public sealed class TestDb : IDisposable
         return u;
     }
 
+    /// A live sign-in, as a real login leaves behind: a device gets no push without one. Returns its FamilyId.
+    public Guid SignIn(Guid userId, bool untilTabCloses = false, DateTime? at = null)
+    {
+        var family = Guid.NewGuid();
+        var created = at ?? DateTime.UtcNow;
+        Db.AuthSessions.Add(new AuthSession { Id = Guid.NewGuid(), UserId = userId, FamilyId = family, RefreshTokenHash = family.ToString("N"),
+            CreatedAt = created, ExpiresAt = created.AddDays(90), UntilTabCloses = untilTabCloses });
+        Db.SaveChanges();
+        return family;
+    }
+
     // ── Helpers per design Testing Strategy ──
 
     public ChatRoom AddRoom(string type = "dm", string? name = null, string? description = null)

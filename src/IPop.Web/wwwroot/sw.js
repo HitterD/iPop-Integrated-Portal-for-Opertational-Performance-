@@ -57,6 +57,14 @@ self.addEventListener("message", e => e.waitUntil((async () => {
     reply = { type: "ipop-push-binding", v: 1, schema: 1, gen: valid ? d.gen : null, accepted: valid && (!old || d.gen >= old.gen) };
   } else if (d.type === "ipop-app-installed") {
     await pushState("app", { installed: d.installed === true, at: Date.now() });
+  } else if (d.type === "ipop-tab-closing") {
+    // Another iPop tab stays (frozen ones count): the sign-in is still in use here, and that tab registers push as its own.
+    await new Promise(r => setTimeout(r, 1000));
+    const left = await openTabs();
+    if (left.length) {
+      await reportTab(d.apiBase, { session: d.session, open: true });
+      for (const c of left) c.postMessage({ type: "ipop-push-repair", v: 1, reason: "tab-closed" });
+    }
   } else if (d.type === "ipop-push-repair-done") {
     await pushState("repair", { needed: false });
   } else if (d.type === "ipop-push-hello") {
@@ -229,6 +237,15 @@ self.addEventListener("activate", e => e.waitUntil(onActivate()));
 
 self.addEventListener("push", e => e.waitUntil(onPush(e)));
 
+/** iPop windows with someone signed in, hidden and frozen ones included. A discarded tab is not in the list. */
+async function openTabs() {
+  return (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+    .filter(c => !/^\/(login|set-password|reset-password|forgot-password|open|about|privacy)(\.html)?\/?$/.test(new URL(c.url).pathname));
+}
+async function reportTab(apiBase, body) {
+  try { await fetch(new URL("api/push/tab", apiBase || self.registration.scope).href, { method: "POST", body: JSON.stringify(body) }); } catch { }
+}
+
 async function onPush(e) {
   let d;
   try { d = e.data.json(); } catch { return; }
@@ -236,6 +253,15 @@ async function onPush(e) {
   if (d.kind === "close") {
     for (const n of await self.registration.getNotifications({ tag: d.tag })) n.close();
     return;
+  }
+
+  // Signed in without "Keep me signed in" and not heard from for a while: is the tab still there? (PushSessions.cs)
+  if (d.tabCheck) {
+    const open = (await openTabs()).length > 0;
+    // The page's session cookie (push-lifecycle.js) outlives a discarded tab but not the browser: missing = restarted since.
+    const gone = !open && !!self.cookieStore && !(await self.cookieStore.get("ipop-tab").catch(() => true));
+    await reportTab(d.apiBase, { deliveryId: d.deliveryId, open, gone });
+    if (!open && (gone || d.tabCheck === "require")) return;
   }
 
   const binding = await pushState("binding");

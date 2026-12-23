@@ -34,6 +34,7 @@ public class NativePushTests
 
     private static PushSubscription Device(TestDb t, Guid userId, string endpoint, string label)
     {
+        t.SignIn(userId);
         var s = new PushSubscription
         {
             Id = Guid.NewGuid(), UserId = userId, Endpoint = endpoint, P256dh = "p", Auth = "a", Label = label,

@@ -109,6 +109,7 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("push-action", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    IPop.Api.Endpoints.PushEndpoints.AddTabRateLimit(o);
     // Link previews make the server fetch the web: 60 lookups per user per minute.
     o.AddPolicy(IPop.Api.Endpoints.LinkPreviewEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -267,7 +268,9 @@ builder.Services.AddCors(o => o.AddPolicy("web-dev", p => p
 
 var redisConnection = builder.Configuration.GetConnectionString("Redis")
     ?? throw new InvalidOperationException("ConnectionStrings:Redis is required");
-builder.Services.AddSignalR()
+builder.Services.AddSingleton<IPop.Api.Realtime.SessionConnections>();
+builder.Services.AddHostedService<IPop.Api.Realtime.SessionConnectionsWorker>();   // lock / revoked session = connections closed
+builder.Services.AddSignalR(o => Microsoft.AspNetCore.SignalR.HubOptionsExtensions.AddFilter<IPop.Api.Realtime.SessionConnections>(o))
     .AddHubOptions<IPop.Api.Notes.NotesHub>(o => o.MaximumReceiveMessageSize = 768 * 1024)
     .AddStackExchangeRedis(
         redisConnection,

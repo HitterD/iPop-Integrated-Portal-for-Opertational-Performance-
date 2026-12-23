@@ -13,6 +13,15 @@ namespace IPop.Api.Endpoints;
 /// the chat-preview privacy switch, and the call toast's "Tolak" action.
 public static class PushEndpoints
 {
+    public const string TabRateLimitPolicy = "push-tab";
+
+    /// Tab reports have their own quota: at the end of the day a whole office may close iPop behind one address, and that must
+    /// never use up what a call's "Decline" or the Android receipts need. Per client address, not the proxy's.
+    public static void AddTabRateLimit(Microsoft.AspNetCore.RateLimiting.RateLimiterOptions o, int perMinute = 300) =>
+        o.AddPolicy(TabRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            IPop.Api.Notifier.ClientAddress.Of(http, http.RequestServices.GetRequiredService<IConfiguration>()) ?? "unknown",
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
+
     public static IEndpointRouteBuilder MapPush(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/push");
@@ -48,6 +57,7 @@ public static class PushEndpoints
             // The PC's own address (not the proxy's): tells "browser on the PC with the Notifier" from the user's other PCs.
             sub.ClientIp = IPop.Api.Notifier.ClientAddress.Of(http, cfg) is { Length: <= 64 } ip ? ip : null;
             sub.LastSeenAt = now;
+            sub.SessionFamilyId = FamilyOf(http);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = sub.Id });
         }).RequireAuthorization();
@@ -80,6 +90,7 @@ public static class PushEndpoints
             sub.Label = model.Length is > 0 and <= 60 ? $"{NativePush.Label} · {model}" : NativePush.Label;
             sub.ApiBase = null;
             sub.LastSeenAt = now;
+            sub.SessionFamilyId = FamilyOf(http);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = sub.Id });
         }).RequireAuthorization();
@@ -119,6 +130,20 @@ public static class PushEndpoints
             }
             catch (System.Text.Json.JsonException) { return Results.NotFound(); }
         }).AllowAnonymous();
+
+        // A tab signed in without "Keep me signed in" closes or is still open: from the page as it unloads (sendBeacon can't send
+        // a token, and a tab that slept has an expired one) or from the service worker. The random session or delivery id is the
+        // capability; it can only pause or resume that one device's push, and always answers the same.
+        g.MapPost("/tab", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
+        {
+            if (http.Request.ContentLength is not (> 0 and <= 200)) return Results.BadRequest();
+            TabReport? r;
+            try { r = await System.Text.Json.JsonSerializer.DeserializeAsync<TabReport>(http.Request.Body, System.Text.Json.JsonSerializerOptions.Web, ct); }
+            catch (System.Text.Json.JsonException) { return Results.BadRequest(); }
+            if (r?.Session is { } family) await PushSessions.ReportTabAsync(db, family, r.Open, DateTime.UtcNow, ct);
+            else if (Guid.TryParse(r?.DeliveryId, out var delivery)) await PushSessions.ReportDeliveryAsync(db, delivery, r!.Open, r.Gone, DateTime.UtcNow, ct);
+            return Results.NoContent();
+        }).AllowAnonymous().RequireRateLimiting(TabRateLimitPolicy);
 
         // Sign-out / turning toasts off in this browser.
         g.MapPost("/subscriptions/remove", async (PushUnsubscribeRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>
@@ -304,6 +329,9 @@ public static class PushEndpoints
         return os.Length == 0 ? browser : $"{browser} · {os}";
     }
 
+    private static Guid? FamilyOf(HttpContext http) =>
+        Guid.TryParse(http.User.FindFirst(IPop.Infrastructure.Auth.AccessTokenGuard.SessionClaim)?.Value, out var f) ? f : null;
+
     private static Task<Guid?> MyId(HttpContext http, IPopDbContext db, CancellationToken ct)
     {
         var nik = http.User.FindFirst("nik")?.Value;
@@ -312,6 +340,7 @@ public static class PushEndpoints
 
     public sealed record PushConfigDto(bool Enabled, string? PublicKey);
     public sealed record PushSubscribeRequest(string Endpoint, string P256dh, string Auth, string? ApiBase);
+    public sealed record TabReport(Guid? Session, string? DeliveryId, bool Open, bool Gone = false);
     public sealed record PushUnsubscribeRequest(string Endpoint);
     public sealed record PushDeviceDto(Guid Id, string Label, string Endpoint, DateTime CreatedAt, DateTime LastSeenAt);
     public sealed record PushPreferencesDto(bool ShowPreview);

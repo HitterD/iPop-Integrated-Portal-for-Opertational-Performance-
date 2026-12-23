@@ -172,6 +172,7 @@ public partial class HubRemoveNotificationsTests
     {
         var w = HubWorld.Make();
         var s = Over(w, w.T.Db);
+        foreach (var u in new[] { w.Yuli, w.Dedi }) w.T.SignIn(u.Id);
         foreach (var u in new[] { w.Yuli, w.Dedi })
             w.T.Db.PushSubscriptions.Add(new PushSubscription
             {
