@@ -109,6 +109,7 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("push-action", http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    IPop.Api.Endpoints.PushEndpoints.AddTabRateLimit(o);
     // Link previews make the server fetch the web: 60 lookups per user per minute.
     o.AddPolicy(IPop.Api.Endpoints.LinkPreviewEndpoints.RateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
         http.User.FindFirst("nik")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",

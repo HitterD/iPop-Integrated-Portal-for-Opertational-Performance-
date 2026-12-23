@@ -167,16 +167,14 @@ public class PushSessionTests
 
     // ── Without "Keep me signed in" ──
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Closing_the_tab_stops_push_after_fifteen_minutes_and_coming_back_undoes_it(bool phone)
+    [Fact]
+    public async Task Closing_the_tab_stops_push_after_fifteen_minutes_and_coming_back_undoes_it()
     {
         using var t = new TestDb();
         var u = t.AddUser("U");
         var family = t.SignIn(u.Id, untilTabCloses: true);
-        Device(t, u.Id, family, phone);
-        async Task<int> At(int minutes) { var r = await Push(t, u.Id, Now.AddMinutes(minutes)); return r.Web + r.Phone; }
+        Device(t, u.Id, family);
+        async Task<int> At(int minutes) => (await Push(t, u.Id, Now.AddMinutes(minutes))).Web;
 
         await PushSessions.ReportTabAsync(t.Verify(), family, open: false, Now, default);
         Assert.Equal(1, await At(14));                                          // a reload or a slip
@@ -194,7 +192,7 @@ public class PushSessionTests
         Device(t, u.Id, family);
         Assert.Equal((1, 0, null), await Push(t, u.Id, Now.AddMinutes(15)));
         Assert.Equal((1, 0, "report"), await Push(t, u.Id, Now.AddHours(11)));  // still sent; the worker is asked if the tab is there
-        Assert.Equal((1, 0, "require"), await Push(t, u.Id, Now.AddMinutes(1) + PushSessions.SilentTabLimit)); // still sent; shown only if it is
+        Assert.Equal((1, 0, "require"), await Push(t, u.Id, Now.AddMinutes(1) + PushSessions.BrowserSilentLimit!.Value)); // still sent; shown only if it is
 
         // The worker saw the (frozen) tab: that counts as a sign of life.
         var delivery = t.Verify().PushDeliveries.OrderByDescending(d => d.CreatedAt).First();
@@ -233,13 +231,26 @@ public class PushSessionTests
     }
 
     [Fact]
-    public async Task The_android_app_cannot_be_asked_so_it_stops_at_the_silent_limit()
+    public async Task The_android_app_keeps_its_push_until_the_sign_in_is_over()
     {
         using var t = new TestDb();
         var u = t.AddUser("U");
-        Device(t, u.Id, t.SignIn(u.Id, untilTabCloses: true), phone: true);
-        Assert.Equal(1, (await Push(t, u.Id, Now.AddHours(11))).Phone);
-        Assert.Equal(0, (await Push(t, u.Id, Now.AddMinutes(1) + PushSessions.SilentTabLimit)).Phone);
+        var family = t.SignIn(u.Id, untilTabCloses: true);
+        Device(t, u.Id, family, phone: true);
+        await PushSessions.ReportTabAsync(t.Verify(), family, open: false, Now, default);    // its web view went away with the app
+        Assert.Equal(1, (await Push(t, u.Id, Now.AddHours(13))).Phone);
+        Assert.Equal(1, (await Push(t, u.Id, Now.AddDays(89))).Phone);
+        Assert.Equal(0, (await Push(t, u.Id, Now.AddDays(91))).Phone);
+        await Session(t, family, s => s.RevokedAt = Now);                                     // signed out, or revoked by an admin
+        Assert.Equal(0, (await Push(t, u.Id, Now.AddHours(1))).Phone);
+    }
+
+    /// Browser and Android limits are two values; changing one must not move the other.
+    [Fact]
+    public void The_two_silent_limits_as_proposed()
+    {
+        Assert.Equal(TimeSpan.FromHours(12), PushSessions.BrowserSilentLimit);
+        Assert.Null(PushSessions.AndroidSilentLimit);
     }
 
     // ── The choice travels with the sign-in ──
@@ -274,6 +285,28 @@ public class PushSessionTests
         await PushSessions.ReportTabAsync(t.Verify(), family, open: false, Now.AddHours(-1), default);
         Assert.Null(t.Verify().AuthSessions.Single().TabClosedAt);
         Assert.Equal((1, 0, null), await Push(t, u.Id, Now.AddHours(20)));
+    }
+
+    /// Everyone behind the proxy has a quota of their own; a header from anywhere else is not believed.
+    [Theory]
+    [InlineData("127.0.0.1", HttpStatusCode.NoContent)]
+    [InlineData("10.9.9.9", HttpStatusCode.TooManyRequests)]
+    public async Task Tab_reports_are_limited_per_client_and_never_block_a_call_decline(string trustedProxy, HttpStatusCode otherClient)
+    {
+        using var t = new TestDb();
+        await using var host = await AndroidReleaseHost.StartAsync(t, trustedProxy: trustedProxy, actionsPerMinute: 1);
+        async Task<HttpStatusCode> Tab(string client)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/push/tab") { Content = new StringContent(JsonSerializer.Serialize(new { session = Guid.NewGuid(), open = false })) };
+            req.Headers.Add("X-Forwarded-For", client);
+            return (await host.Client.SendAsync(req)).StatusCode;
+        }
+        for (var i = 0; i < 5; i++) Assert.Equal(HttpStatusCode.NoContent, await Tab("192.168.5.10"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await Tab("192.168.5.10"));
+        Assert.Equal(otherClient, await Tab("192.168.5.11"));
+        // The tab quota is used up; Decline has its own (one a minute in this host), so it is answered, not limited.
+        var decline = await host.Send(HttpMethod.Post, "/api/push/call-action", body: new { token = "x", action = "other" });
+        Assert.Equal(HttpStatusCode.BadRequest, decline.StatusCode);
     }
 
     /// Registering records the sign-in of the token, and /tab answers the same whatever it is given.

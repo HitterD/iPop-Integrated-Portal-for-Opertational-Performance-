@@ -12,10 +12,15 @@ public static class PushSessions
     /// After the page said it closes: long enough for a reload or coming back.
     public static readonly TimeSpan AfterTabClosed = TimeSpan.FromMinutes(15);
 
-    /// PROVISIONAL (owner decides, BIGIS 478): no "closed" and no sign of life for this long. From then on a browser shows a push
-    /// only if its service worker still sees an iPop tab, which a tab the browser discarded to save memory is not. The Android
-    /// app can't check and gets none. A browser that was restarted (crash, power cut) is recognised at once, without this limit.
-    public static readonly TimeSpan SilentTabLimit = TimeSpan.FromHours(12);
+    // How long a sign-in without "Keep me signed in" may be silent, with no "closed" from the page. Two separate values; null = no
+    // limit, until sign-out or the sign-in is over. PROVISIONAL: proposed by BIGIS 2026-12-23, the owner has not decided yet.
+
+    /// Browser: from then on a push is shown only if the service worker still sees an iPop tab, which a tab the browser discarded
+    /// to save memory is not. A browser that was restarted (crash, power cut) is recognised at once, without this limit.
+    public static readonly TimeSpan? BrowserSilentLimit = TimeSpan.FromHours(12);
+
+    /// Android app: in the background it is silent for as long as nobody opens it, and it has no tab that closes.
+    public static readonly TimeSpan? AndroidSilentLimit = null;
 
     /// An open tab renews its sign-in every 15 minutes; later than this the service worker is asked whether it is still there.
     private static readonly TimeSpan AskAfter = TimeSpan.FromMinutes(20);
@@ -47,11 +52,11 @@ public static class PushSessions
             if (d.SessionFamilyId is not { } family) { if (sessions[d.UserId].Any()) live[d.Id] = null; continue; }
             if (sessions[d.UserId].Where(s => s.FamilyId == family).MaxBy(s => s.CreatedAt) is not { } session) continue;
             if (!session.UntilTabCloses) { live[d.Id] = null; continue; }
-            if (session.TabClosedAt is { } closed && now - closed >= AfterTabClosed) continue;
-
             var silent = now - (session.CreatedAt > d.LastSeenAt ? session.CreatedAt : d.LastSeenAt);
-            if (NativePush.IsNative(d.Endpoint)) { if (silent < SilentTabLimit) live[d.Id] = null; continue; }
-            live[d.Id] = silent >= SilentTabLimit ? Require : silent >= AskAfter ? Report : null;
+            if (NativePush.IsNative(d.Endpoint)) { if (!(silent >= AndroidSilentLimit)) live[d.Id] = null; continue; }
+
+            if (session.TabClosedAt is { } closed && now - closed >= AfterTabClosed) continue;
+            live[d.Id] = silent >= BrowserSilentLimit ? Require : silent >= AskAfter ? Report : null;
         }
         return live;
     }

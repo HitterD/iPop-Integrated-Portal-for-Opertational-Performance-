@@ -13,6 +13,15 @@ namespace IPop.Api.Endpoints;
 /// the chat-preview privacy switch, and the call toast's "Tolak" action.
 public static class PushEndpoints
 {
+    public const string TabRateLimitPolicy = "push-tab";
+
+    /// Tab reports have their own quota: at the end of the day a whole office may close iPop behind one address, and that must
+    /// never use up what a call's "Decline" or the Android receipts need. Per client address, not the proxy's.
+    public static void AddTabRateLimit(Microsoft.AspNetCore.RateLimiting.RateLimiterOptions o, int perMinute = 300) =>
+        o.AddPolicy(TabRateLimitPolicy, http => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            IPop.Api.Notifier.ClientAddress.Of(http, http.RequestServices.GetRequiredService<IConfiguration>()) ?? "unknown",
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = perMinute, Window = TimeSpan.FromMinutes(1) }));
+
     public static IEndpointRouteBuilder MapPush(this IEndpointRouteBuilder app)
     {
         var g = app.MapGroup("/api/push");
@@ -134,7 +143,7 @@ public static class PushEndpoints
             if (r?.Session is { } family) await PushSessions.ReportTabAsync(db, family, r.Open, DateTime.UtcNow, ct);
             else if (Guid.TryParse(r?.DeliveryId, out var delivery)) await PushSessions.ReportDeliveryAsync(db, delivery, r!.Open, r.Gone, DateTime.UtcNow, ct);
             return Results.NoContent();
-        }).AllowAnonymous().RequireRateLimiting("push-action");
+        }).AllowAnonymous().RequireRateLimiting(TabRateLimitPolicy);
 
         // Sign-out / turning toasts off in this browser.
         g.MapPost("/subscriptions/remove", async (PushUnsubscribeRequest req, HttpContext http, IPopDbContext db, CancellationToken ct) =>

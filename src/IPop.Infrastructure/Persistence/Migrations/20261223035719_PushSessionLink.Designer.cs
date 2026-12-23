@@ -2642,6 +2642,21 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.ToTable("MailNotifyJobs");
                 });
 
+            modelBuilder.Entity("IPop.Core.Entities.MailOfficialTag", b =>
+                {
+                    b.Property<Guid>("MailId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TagId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("MailId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("MailOfficialTags");
+                });
+
             modelBuilder.Entity("IPop.Core.Entities.MailRecipient", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8438,6 +8453,25 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Navigation("Label");
 
                     b.Navigation("Mail");
+                });
+
+            modelBuilder.Entity("IPop.Core.Entities.MailOfficialTag", b =>
+                {
+                    b.HasOne("IPop.Core.Entities.Mail", "Mail")
+                        .WithMany()
+                        .HasForeignKey("MailId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("IPop.Core.Entities.MailTag", "Tag")
+                        .WithMany()
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Mail");
+
+                    b.Navigation("Tag");
                 });
 
             modelBuilder.Entity("IPop.Core.Entities.MailRecipient", b =>

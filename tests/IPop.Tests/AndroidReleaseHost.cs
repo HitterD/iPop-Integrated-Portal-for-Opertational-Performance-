@@ -29,7 +29,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
     private AndroidReleaseHost(WebApplication app, HttpClient client, string dir) { this.app = app; Client = client; Dir = dir; }
 
     public static async Task<AndroidReleaseHost> StartAsync(TestDb t, IPop.Infrastructure.Notifications.Push.PushOptions? push = null,
-        IPop.Infrastructure.Notifications.Push.FcmOptions? fcm = null)
+        IPop.Infrastructure.Notifications.Push.FcmOptions? fcm = null, string? trustedProxy = null, int actionsPerMinute = 1000)
     {
         var dir = Directory.CreateTempSubdirectory("ipop-android-").FullName;
         var b = WebApplication.CreateBuilder();
@@ -38,6 +38,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         b.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["AndroidApp:ReleasePath"] = Path.Combine(dir, "release.json"),
+            ["Notifier:TrustedProxies:0"] = trustedProxy ?? "127.0.0.1",
             ["AndroidApp:LatestPath"] = Path.Combine(dir, "latest.json"),
         });
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
@@ -47,7 +48,12 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         b.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>();
         b.Services.AddSingleton(typeof(IPop.Application.Calls.ICallService), RemoteAuthHost.Noop.For(typeof(IPop.Application.Calls.ICallService)));
         b.Services.AddDataProtection();
-        b.Services.AddRateLimiter(o => Microsoft.AspNetCore.RateLimiting.RateLimiterOptionsExtensions.AddFixedWindowLimiter(o, "push-action", w => { w.PermitLimit = 1000; w.Window = TimeSpan.FromMinutes(1); }));
+        b.Services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = 429;
+            Microsoft.AspNetCore.RateLimiting.RateLimiterOptionsExtensions.AddFixedWindowLimiter(o, "push-action", w => { w.PermitLimit = actionsPerMinute; w.Window = TimeSpan.FromMinutes(1); });
+            PushEndpoints.AddTabRateLimit(o, perMinute: 5);
+        });
         b.Services.AddSignalR();
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
             o.TokenValidationParameters = new TokenValidationParameters
