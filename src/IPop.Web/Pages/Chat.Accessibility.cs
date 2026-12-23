@@ -16,7 +16,7 @@ namespace IPop.Web.Pages;
 
 public partial class Chat
 {
-    private const string A11yModulePath = "./js/chat-accessibility.js?v=20261002-a11y";
+    private const string A11yModulePath = "./js/chat-accessibility.js?v=20261223-edit";
 
     private IJSObjectReference? a11yModule;
     private Task<IJSObjectReference>? a11yModuleLoad;

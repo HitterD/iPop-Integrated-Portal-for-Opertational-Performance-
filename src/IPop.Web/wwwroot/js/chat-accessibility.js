@@ -281,3 +281,55 @@ export function restoreRow(list, msgId) {
   row.focus({ preventScroll: true });
   return true;
 }
+
+// ---- Editing in the composer (Pages/Chat.Edit.cs) ----
+
+/// Brings the edited message (or thread reply) into view. `center`: asked for with the bar's quote.
+export function reveal(list, msgId, center) {
+  if (!list || !msgId) return;
+  const id = CSS.escape(msgId);
+  const find = () => list.querySelector(`.msg[data-msg-id="${id}"], [data-reply-id="${id}"]`);
+  const row = find();
+  if (!row) return;
+  const target = row.querySelector(".bubble") || row;
+  if (center) { target.scrollIntoView({ block: "center" }); return; }
+  const q = target.getBoundingClientRect(), z = list.getBoundingClientRect();
+  if (q.top < z.top + 12) list.scrollTop -= z.top + 12 - q.top;
+  else if (q.bottom > z.bottom - 12) list.scrollTop += q.bottom - z.bottom + 12;
+  keepAbove(list, find);
+}
+
+/// A composer that grows while the edit is typed must not slide over the edited message. Only a small
+/// overlap is corrected: a reader who scrolled elsewhere is left there.
+let editWatch;
+function keepAbove(list, find) {
+  editWatch?.disconnect();
+  if (typeof ResizeObserver === "undefined") return;
+  editWatch = new ResizeObserver(() => {
+    const row = find();
+    if (!row?.matches(".is-editing")) { editWatch.disconnect(); return; }
+    const over = (row.querySelector(".bubble") || row).getBoundingClientRect().bottom - (list.getBoundingClientRect().bottom - 12);
+    if (over > 0 && over < 160) list.scrollTop += over;
+  });
+  editWatch.observe(list);
+}
+
+export function focusFirst(menu) {
+  menu?.querySelector("button")?.focus({ preventScroll: true });
+}
+
+export function focusFirstRoom() {
+  document.querySelector(".chat-area .room-list .room-item")?.focus();
+}
+
+/// ArrowUp in the empty composer asks to edit my last message. Bound once per textarea.
+export function bindEditKey(box, dotnet) {
+  if (!box || box._ipopEditKey) return;
+  box._ipopEditKey = e => {
+    if (e.key !== "ArrowUp" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+    if (box.value !== "" || box.getAttribute("data-mention-open") === "1") return;
+    e.preventDefault();
+    dotnet.invokeMethodAsync("OnJsEditLast").catch(() => {});
+  };
+  box.addEventListener("keydown", box._ipopEditKey);
+}

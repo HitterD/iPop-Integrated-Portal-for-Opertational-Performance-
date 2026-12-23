@@ -48,7 +48,8 @@ public partial class Chat
     /// `roomId` defaults to the open room; pass the previous room when switching away.
     private void StageComposerDraft(Guid? roomId = null)
     {
-        if ((roomId ?? openedRoomId) is not { } room || !CanWriteDraft(room)) return;
+        // While editing, the composer holds the message, not a draft (the draft was stored first).
+        if (edit is not null || (roomId ?? openedRoomId) is not { } room || !CanWriteDraft(room)) return;
         var wire = ComposerWireText();
         // Empty composer while a send of this room still owns the stored text: leave it, the
         // confirmation (RemoveIfMatches) decides. Otherwise an empty composer removes it.
@@ -112,6 +113,8 @@ public partial class Chat
 
     private void ClearComposerForDrafts()
     {
+        edit = null;
+        afterDiscard = null;
         messageText = "";
         pickedMentions = [];
         replyToMsg = null;
@@ -130,7 +133,7 @@ public partial class Chat
 
     private bool RestoreFailedToComposer(Guid tempId)
     {
-        if (!string.IsNullOrWhiteSpace(messageText) || pendingAttachments.Count > 0) return false;
+        if (edit is not null || !string.IsNullOrWhiteSpace(messageText) || pendingAttachments.Count > 0) return false;
         var room = ChatSvc.ActiveRoomId;
         if (room is null || openedRoomId != room) return false;
         if (!ChatSvc.IsFailed(tempId)) return false;

@@ -34,7 +34,7 @@ public partial class Chat
 
     private bool CanSwipe(Guid msgId) =>
         ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId) is { } m
-        && m.Type is not ("system" or "emergency") && !m.IsDeleted && editingMsgId != msgId;
+        && m.Type is not ("system" or "emergency") && !m.IsDeleted && edit?.Message.Id != msgId;
 
     /// After render: bind the swipe once per messages element and decide whether to show the tip.
     private async Task BindPhoneSwipeAsync()

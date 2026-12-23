@@ -376,8 +376,8 @@
             var plainAll = !Message.MentionsAll && !isPending && Message.Type is "text" or null;
             if (ReferenceEquals(_htmlFor, Message.Content) && ReferenceEquals(_htmlRoom, room) && _htmlPlainAll == plainAll) return _html;
             var text = Message.Content.StartsWith("[forwarded]", StringComparison.Ordinal) ? Message.Content.Substring("[forwarded]".Length).TrimStart() : Message.Content;
-            var dir = CachedDir(room);
-            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, LegacyMentionNames(room), Auth.Me?.UserId);
+            var dir = RoomMentionDirectory.For(room);
+            var html = MentionRenderer.ToHtml(text, dir, room?.Type == "group", Auth.Me?.Nik, RoomMentionDirectory.LegacyNames(room, Message.Content), Auth.Me?.UserId);
             if (plainAll) html = html.Replace(MentionAllChip, "<span class=\"mention plain\">@all</span>", StringComparison.Ordinal);
             (_htmlFor, _htmlRoom, _htmlPlainAll, _html) = (Message.Content, room, plainAll, ChatFormatters.FormatMarkdown(html));
             return _html;
@@ -501,44 +501,6 @@
     };
     private static bool IsPollMessage(MessageDto m) => IPop.Application.Chat.PollVotes.IsPoll(m.Content);   // the server's definition: ordinal, so a ZWSP-prefixed "[poll]" is text on both sides
     private static string ExtractPollJson(string? content) => IPop.Application.Chat.PollVotes.IsPoll(content) ? content![IPop.Application.Chat.PollVotes.Prefix.Length..] : "";
-
-    /// Room members' full names, so legacy plain-text "@Full Name" highlights as one unit.
-    /// Only needed when the message actually has a loose '@' that is not a token.
-    private IReadOnlyList<LegacyMention>? LegacyMentionNames(ChatRoomDto? room)
-        => room?.MentionDirectory is { Count: > 0 } dir && Message.Content.Replace("@[", "").Contains('@')
-            ? dir.Select(d => new LegacyMention(d.Nik, d.Name, d.UserId)).ToList()
-            : null;
-
-    private static ChatRoomDto? _cachedDirRoom;
-    private static SimpleDir? _cachedDir;
-    private static SimpleDir CachedDir(ChatRoomDto? room)
-    {
-        if (ReferenceEquals(room, _cachedDirRoom) && _cachedDir is not null) return _cachedDir;
-        _cachedDirRoom = room;
-        return _cachedDir = new SimpleDir(room);
-    }
-
-    private sealed class SimpleDir : IMentionDirectory
-    {
-        private readonly Dictionary<Guid, (string nik, string name, bool active)> _map;
-        public SimpleDir(ChatRoomDto? room)
-        {
-            var map = new Dictionary<Guid, (string nik, string name, bool active)>();
-            if (room?.MentionDirectory is not null)
-            {
-                foreach (var x in room.MentionDirectory)
-                {
-                    map[x.UserId] = (x.Nik, x.Name, x.IsActive);
-                }
-            }
-            _map = map;
-        }
-        public bool TryResolve(Guid userId, out string nik, out string name, out bool isActive)
-        {
-            if (_map.TryGetValue(userId, out var v)) { nik = v.nik; name = v.name; isActive = v.active; return true; }
-            nik = ""; name = ""; isActive = false; return false;
-        }
-    }
 
     private static string Initials(string? name)
     {

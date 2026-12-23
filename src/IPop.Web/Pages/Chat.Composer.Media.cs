@@ -78,6 +78,7 @@ public partial class Chat
     private async Task UploadFilesAsync(IReadOnlyList<IBrowserFile> selected, ElementReference? inputEl = null)
     {
         if (ChatSvc.ActiveRoomId is not { } roomId) return;
+        if (edit is not null) { uploadError = "Finish editing before you attach files."; StateHasChanged(); return; }
         var composerId = composerWrapRef.Id;
         var plan = ChatUploadPolicy.Plan(selected.Select(f => new ChatUploadPolicy.File(f.Name, f.Size)).ToList(), pendingAttachments.Count);
         uploadError = plan.Notice;
@@ -223,7 +224,7 @@ public partial class Chat
             added++;
         }
 
-        if (pendingAttachments.Any(p => ChatAttachments.IsVisualMedia(p.AsDto())))
+        if (edit is null && pendingAttachments.Any(p => ChatAttachments.IsVisualMedia(p.AsDto())))
         {
             overlaySelectedIndex = Math.Max(0, pendingAttachments.Count - 1);
             composerOverlayOpen = true;

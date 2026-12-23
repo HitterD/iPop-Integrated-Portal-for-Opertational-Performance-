@@ -1,0 +1,45 @@
+@* The conversation pane with nothing open: how much is unread, and the ways in. *@
+<div class="empty-state chat-empty">
+    <div class="ce-in">
+        <span class="ce-glyph"><i data-lucide="message-circle"></i></span>
+        <div class="title">No conversation selected</div>
+        <div class="sub">
+            @if (Unread > 0)
+            {
+                <text>You have <b>@Unread unread @(Unread > 1 ? "chats" : "chat")</b>@(Mentions > 0 ? $", {Mentions} {(Mentions > 1 ? "mention" : "mentions")} you" : "").</text>
+            }
+            else if (Loaded)
+            {
+                <text>You're all caught up. Pick a chat from the list, or start a new one.</text>
+            }
+            else
+            {
+                <text>Pick a chat from the list, or start a new one.</text>
+            }
+        </div>
+        <div class="empty-acts">
+            <button type="button" class="ghost mobile-only" @onclick="OnBrowse">
+                <i data-lucide="list"></i><span>Browse conversations</span>
+            </button>
+            @if (Unread > 0)
+            {
+                <button type="button" class="ce-primary" @onclick="OnShowUnread"><i data-lucide="inbox"></i><span>Show unread</span></button>
+            }
+            <button type="button" class="@(Unread > 0 ? "" : "ce-primary")" @onclick="OnNewChat"><i data-lucide="square-pen"></i><span>New chat</span></button>
+            <button type="button" @onclick="OnNewGroup"><i data-lucide="users"></i><span>New group</span></button>
+        </div>
+        <div class="ce-hint"><kbd>Ctrl</kbd><kbd>K</kbd><span>to jump to any chat</span></div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public int Unread { get; set; }
+    /// Unread chats that mention the viewer.
+    [Parameter] public int Mentions { get; set; }
+    /// The room list has arrived, so "all caught up" is true and not just "not known yet".
+    [Parameter] public bool Loaded { get; set; }
+    [Parameter] public EventCallback OnShowUnread { get; set; }
+    [Parameter] public EventCallback OnNewChat { get; set; }
+    [Parameter] public EventCallback OnNewGroup { get; set; }
+    [Parameter] public EventCallback OnBrowse { get; set; }
+}

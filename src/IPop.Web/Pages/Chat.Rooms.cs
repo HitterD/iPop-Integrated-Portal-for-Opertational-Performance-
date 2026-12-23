@@ -101,6 +101,24 @@ public partial class Chat
     private Task LoadMoreDirectRooms() => ChatSvc.LoadMoreDirectRoomsAsync();
     private Task LoadMoreGroupRooms() => ChatSvc.LoadMoreGroupRoomsAsync();
 
+    /// Unread chats that mention the viewer (the empty pane's "1 mentions you").
+    private int UnreadMentionCount => ChatSvc.DirectRooms.Concat(ChatSvc.GroupRooms).GroupBy(r => r.Id).Select(g => g.First()).Count(r => r.HasUnreadMention);
+
+    private bool focusFirstRoomPending;
+
+    /// "Show unread" on the empty pane: filter the list and move to its first chat.
+    private void ShowUnreadRooms()
+    {
+        if (searchActive) LeaveRoomSearch();
+        SetFilter(RoomFilter.Unread);
+        focusFirstRoomPending = true;
+    }
+
+    private void OnRoomKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e, Guid roomId)
+    {
+        if (e.Key is "Enter" or " ") OpenRoom(roomId);
+    }
+
     /// Chips: All / Unread / Groups filter the list; Mentions opens its own drawer, so
     /// picking a list filter closes it again.
     private void SetFilter(RoomFilter filter)
@@ -210,6 +228,10 @@ public partial class Chat
         if (openingRoom || roomId == openedRoomId) return;
         openingRoom = true;
         var previousRoomId = openedRoomId;
+        // Unsaved changes were asked about before the navigation (OnBeforeNavigation).
+        EndEdit();
+        afterDiscard = null;
+        threadMenu = null;
         openedRoomId = roomId;
         _ = Notifs.MarkReadByTargetAsync("chat", roomId);
         CancelComposerUpload();
@@ -271,7 +293,8 @@ public partial class Chat
             if (roomId == openedRoomId)
                 {
                     var draft = await SafeLoadDraftAsync(roomId);
-                    if (openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
+                    // Never over an edit: its text is in the composer and the draft is with the session.
+                    if (edit is null && openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
                         LoadComposerFromWire(draft);
                 }
             scrollToBottom = true;

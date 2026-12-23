@@ -223,6 +223,9 @@ jobs:
           cd "$RUNNER_TEMP/chatapi" && nohup dotnet IPop.ChatApiHost.dll http://127.0.0.1:5295 > "$RUNNER_TEMP/chatapi.log" 2>&1 &
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:5295/__test/seed && break; sleep 1; done
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-userid.browser.cjs
+      - name: Chat edit in the composer, thread replies, discard question and the empty pane (real keys, clicks and a phone long-press; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-edit.browser.cjs
       - name: Presence without NIK for an ordinary user (/hubs/app?idOnly=1, dots live by user id, no NIK frame; admin keeps the legacy event; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/presence-idonly.browser.cjs

@@ -167,7 +167,13 @@ sealed class AllowAll : IPermissionEvaluator
     public Task<bool> IsAllowedAsync(Guid userId, string permissionCode, string? departmentCode, CancellationToken ct = default) => Task.FromResult(true);
 }
 
-class Unused : DispatchProxy { protected override object? Invoke(MethodInfo? m, object?[]? a) => null; }
+// A stand-in for services the Chat endpoints name but these tests never need. A bool property answers false, so
+// IFileAccessService.HasServiceAccount is false and uploads stay in the local chat-files/ folder.
+class Unused : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? m, object?[]? a)
+        => m?.ReturnType is { IsValueType: true } t && t != typeof(void) ? Activator.CreateInstance(t) : null;
+}
 
 sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e, IServiceScopeFactory scopes) : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)
 {
