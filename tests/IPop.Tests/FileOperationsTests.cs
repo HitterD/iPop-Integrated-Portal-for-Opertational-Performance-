@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -225,6 +226,41 @@ public class FileOperationsTests
         Assert.Equal(["new.pdf"], gw.Uploads.Select(u => u.Name).ToArray()); // report.pdf was not sent
         Assert.All(gw.UploadOverwrite, o => Assert.False(o));
         Assert.Equal(["/home/new.pdf"], gw.Deletes.ToArray()); // and the source of the skipped one was not deleted
+    }
+
+    [Fact]
+    public async Task FileOperationWorker_LogsTheOperationAndExtensionNotTheFileName()
+    {
+        using var t = new TestDb();
+        var user = t.AddUser("USER1");
+        var gw = new MockGateway();
+        gw.Listing.Add(new SynoItem("Budi Hartono.pdf", "/teams/Budi Hartono.pdf", false, 10, 5)); // already at the destination
+        var svc = new FileAccessService(t.Db, gw, new EphemeralDataProtectionProvider(), new ConfigurationBuilder().Build(), NullLogger<FileAccessService>.Instance);
+        await svc.SetCredentialAsync(user.Id, "spj", "alice", "secret", default);
+        await svc.SetCredentialAsync(user.Id, "smg", "alice", "secret", default);
+        var items = new List<FileTransferItem> { new("/home/Budi/Budi Hartono.pdf", "Budi Hartono.pdf", 1024), new("/home/new.pdf", "new.pdf", 1024) };
+        t.Db.FileOperations.Add(new FileOperation
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, Kind = "move", SourceServer = "spj", DestServer = "smg", DestDir = "/teams",
+            ItemsJson = JsonSerializer.Serialize(items), Status = "Queued", TotalFiles = 2, CreatedAt = DateTime.UtcNow,
+        });
+        await t.Db.SaveChangesAsync();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => t.Db);
+        services.AddScoped<IFileAccessService>(_ => svc);
+        services.AddScoped<IRealtime>(_ => new MockRealtime());
+        var log = new ChatLogCapture();
+        var worker = new FileOperationWorker(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            LoggerFactory.Create(b => b.AddProvider(log)).CreateLogger<FileOperationWorker>());
+
+        await worker.ProcessNextOperationAsync(default);
+
+        var opId = (await t.Verify().FileOperations.SingleAsync()).Id;
+        var line = Assert.Single(log.Lines).Text;
+        Assert.Contains(opId.ToString(), line);
+        Assert.Contains("pdf", line);
+        Assert.Contains("already in the destination", line);
+        Assert.DoesNotContain("Budi", line);
     }
 
     [Fact]

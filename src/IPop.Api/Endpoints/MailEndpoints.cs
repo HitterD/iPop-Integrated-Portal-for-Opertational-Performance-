@@ -1,4 +1,5 @@
 using IPop.Api.Rbac;
+using IPop.Infrastructure.Chat;
 using IPop.Application.Files;
 using IPop.Application.Mail;
 using IPop.Application.Realtime;
@@ -652,8 +653,8 @@ public static class MailEndpoints
                 var combined = Path.GetFullPath(Path.Combine(env.ContentRootPath, attachment.SynologyPath));
                 if (!combined.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(combined))
                     return Results.NotFound();
-                var stream = File.OpenRead(combined);
-                return ServeAttachment(http, stream, attachment, inline);
+                try { return ServeAttachment(http, File.OpenRead(combined), attachment, inline); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DiskUnreadable(http, ex, id); }
             }
             try
             {
@@ -734,6 +735,7 @@ public static class MailEndpoints
             }
             catch (FileNotFoundException) { return Results.NotFound(); }
             catch (InvalidDataException) { return Results.NotFound(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DiskUnreadable(http, ex, id); }
             catch (SynoException ex) when (ex.IsAuthFailure)
             {
                 return Results.Json(new { code = "synology_credential_required", message = ex.Message }, statusCode: 401);
@@ -1138,8 +1140,8 @@ public static class MailEndpoints
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 var logger = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints");
-                logger?.LogWarning(ex, "Shared Synology mail upload failed at {Server}:{Path}, falling back to local storage",
-                    serviceServer, $"{mailPath}/{uniqueName}");
+                logger?.LogWarning("Shared Synology mail upload of stored file {FileId} (.{Extension}) failed at {Server} ({Error}), falling back to local storage",
+                    ChatLogText.FileId(uniqueName), ChatLogText.Extension(safeName), serviceServer, ChatLogText.Failure(ex));
             }
         }
 
@@ -1277,6 +1279,14 @@ public static class MailEndpoints
         http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
             .LogWarning(ex, "Mail attachment {AttachmentId}: file storage error", attachmentId);
         return Results.Json(new { code = "synology_error", message = "File storage is unavailable. Try again shortly." }, statusCode: 502);
+    }
+
+    /// The answer the unhandled-exception handler gave, without its log line: the exception quotes the path, which ends in the file's name.
+    private static IResult DiskUnreadable(HttpContext http, Exception ex, Guid attachmentId)
+    {
+        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
+            .LogError("Mail attachment {AttachmentId}: local file could not be read ({Error})", attachmentId, ChatLogText.Failure(ex));
+        return Results.Json(new { code = "server_error" }, statusCode: 500);
     }
 
     private static IResult ResultOrError(SendMailResult result)

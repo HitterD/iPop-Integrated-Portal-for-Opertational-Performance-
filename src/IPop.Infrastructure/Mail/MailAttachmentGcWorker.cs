@@ -1,4 +1,5 @@
 using IPop.Application.Files;
+using IPop.Infrastructure.Chat;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -58,7 +59,7 @@ public sealed class MailAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
             {
                 var inUse = await db.MailAttachments.AnyAsync(o => o.Id != a.Id && (o.SynologyPath == path || o.ThumbnailPath == path), ct);
                 if (inUse) continue;   // a forward (or another row) still shows this file
-                if (!await DeleteAsync(a.SynologyServer, path!, files, contentRoot, log, ct)) { gone = false; break; }
+                if (!await DeleteAsync(a.Id, a.SynologyServer, path!, files, contentRoot, log, ct)) { gone = false; break; }
             }
             if (gone) removed.Add(a);
         }
@@ -68,7 +69,7 @@ public sealed class MailAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
         return removed.Count;
     }
 
-    private static async Task<bool> DeleteAsync(string server, string path, IFileAccessService? files, string? contentRoot,
+    private static async Task<bool> DeleteAsync(Guid id, string server, string path, IFileAccessService? files, string? contentRoot,
         ILogger log, CancellationToken ct)
     {
         if (server == "local")
@@ -78,7 +79,7 @@ public sealed class MailAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
             var full = Path.GetFullPath(Path.Combine(contentRoot, path));
             if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return true;
             try { if (File.Exists(full)) File.Delete(full); return true; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.LogWarning("Mail GC: {Path}: {Error}", path, e.Message); return false; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.LogWarning("Mail GC: local file of attachment {AttachmentId} (.{Extension}) could not be deleted ({Error})", id, ChatLogText.Extension(path), ChatLogText.Failure(e)); return false; }
         }
         // Only files under the shared mail folder are the service account's to delete; legacy per-user uploads stay.
         if (files is null || !files.HasServiceAccount || !string.Equals(server, files.ServiceServer, StringComparison.OrdinalIgnoreCase)) return false;
@@ -86,7 +87,7 @@ public sealed class MailAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
         catch (SynoException e) when (e.Code == 408) { return true; }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            log.LogWarning("Mail GC: NAS delete of {Path} failed ({Error}); retried later", path, e.Message);
+            log.LogWarning("Mail GC: NAS delete of attachment {AttachmentId} (.{Extension}) failed ({Error}); retried later", id, ChatLogText.Extension(path), ChatLogText.Failure(e));
             return false;
         }
     }

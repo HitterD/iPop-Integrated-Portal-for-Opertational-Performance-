@@ -1,4 +1,5 @@
 using System.Text.Json;
+using IPop.Infrastructure.Chat;
 using IPop.Application.Files;
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
@@ -127,9 +128,10 @@ public class FileOperationWorker(
         {
             if (ct.IsCancellationRequested) break;
 
+            var nameTaken = false;
             try
             {
-                if (!taken.Add(item.Name))
+                if (nameTaken = !taken.Add(item.Name))
                     throw new InvalidOperationException($"\"{item.Name}\" already exists in the destination, so it was not copied.");
                 if (op.SourceServer.Equals(op.DestServer, StringComparison.OrdinalIgnoreCase))
                 {
@@ -185,7 +187,10 @@ public class FileOperationWorker(
             {
                 failed++;
                 op.Error = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
-                logger.LogWarning(ex, "Failed to transfer file {Path} in op {Id}", item.Path, op.Id);
+                // no exception object or message: both can quote the file name. op.Error (database) keeps the message.
+                logger.LogWarning("Failed to transfer file {Number} of {Total} (.{Extension}) in op {Id}: {Error}\n{Stack}",
+                    completed + failed, items.Count, ChatLogText.Extension(item.Name), op.Id,
+                    nameTaken ? "name already in the destination" : ChatLogText.Failure(ex), ex.StackTrace);
             }
 
             op.CompletedFiles = completed;

@@ -1,4 +1,5 @@
 using IPop.Application.Attachments;
+using IPop.Infrastructure.Chat;
 using IPop.Application.Documents;
 using IPop.Application.Notes;
 using IPop.Core.Entities;
@@ -129,7 +130,9 @@ public sealed class NoteFilePreviewService(
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // the file itself can't be read/converted: remembered, so it is not tried again on every view
-                    log.LogWarning(ex, "Notes file preview: couldn't prepare {File} ({Id})", fileName, id);
+                    // no exception object or message: a converter may quote the file name. The stack holds code only.
+                    log.LogWarning("Notes file preview: couldn't prepare attachment {Id} (.{Extension}): {Error}\n{Stack}",
+                        id, ChatLogText.Extension(fileName), ChatLogText.Failure(ex), ex.StackTrace);
                     if (kind != "sheet") row.Error = ex is AttachmentRejectedException ? "too_large" : "conversion_failed";   // a sheet still previews in the browser, only uncounted
                 }
                 finally { Converting.Release(); }
