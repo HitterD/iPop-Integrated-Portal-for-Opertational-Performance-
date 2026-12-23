@@ -97,6 +97,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     // Surat Lanjutan (Fase 3)
     public DbSet<MailLabel> MailLabels => Set<MailLabel>();
     public DbSet<MailTag> MailTags => Set<MailTag>();
+    public DbSet<MailOfficialTag> MailOfficialTags => Set<MailOfficialTag>();
     public DbSet<MailLabelAssignment> MailLabelAssignments => Set<MailLabelAssignment>();
     public DbSet<MailRule> MailRules => Set<MailRule>();
     public DbSet<MailTemplate> MailTemplates => Set<MailTemplate>();

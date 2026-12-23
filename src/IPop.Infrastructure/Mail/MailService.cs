@@ -32,7 +32,10 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         req = Normalize(req);
         var validation = Validate(req);
         if (validation is not null) return validation;
+        if (await ValidateOfficialTagsAsync(req.OfficialTagIds, ct) is { } badTag) return badTag;
 
+        // Here as well as in the composer: quick replies, the Notifier popup and older clients build "Re: [URGENT] …" themselves.
+        if (req.InReplyToId is not null) req = req with { Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject) };
         req = await AuthorizeThreadAsync(senderId, req, ct);
         var x = await ExpandAsync(senderId, req, ct);
         if (x.Invalid.Count > 0)
@@ -84,6 +87,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             SkippedJson = x.Skipped.Count > 0 ? System.Text.Json.JsonSerializer.Serialize(x.Skipped, Json) : null,
         };
         db.Mails.Add(mail);
+        AddOfficialTags(mail.Id, req.OfficialTagIds);
 
         // Sender's own row lives in Scheduled or Sent.
         db.MailRecipients.Add(MakeRecipient(mail.Id, senderId, "from", isScheduled ? "scheduled" : "sent", now));
@@ -250,6 +254,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         mail.HasAttachment = await LinkAttachmentsAsync(mail.Id, userId, req.AttachmentIds, ct);
         await Inline.LinkAsync(mail.Id, userId, inline.Ids, replace: false, ct);
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, now, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mail.Id, null);
@@ -288,6 +293,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         db.MailLabelAssignments.RemoveRange(await db.MailLabelAssignments
             .Where(a => a.MailId == mailId && a.Label.UserId == userId).ToListAsync(ct));
         await ApplySenderLabelsAsync(mail.Id, userId, req.LabelIds, mail.UpdatedAt.Value, ct);
+        await SyncDraftOfficialTagsAsync(mail.Id, req.OfficialTagIds, mail.Subject, ct);
         await db.SaveChangesAsync(ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -316,7 +322,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             return new SendMailResult(false, null, "forbidden");
 
         // Forward is a NEW thread — the frontend has already prefixed the subject.
-        var forwarded = req with { ThreadRootId = null, InReplyToId = null };
+        var forwarded = req with { ThreadRootId = null, InReplyToId = null, Subject = MailSubjectTags.WithoutInheritedUrgent(req.Subject ?? "") };
         var result = await SendAsync(senderId, forwarded, ct);
         if (!result.Success) return result;
 
@@ -639,6 +645,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 .Where(a => a.MailId == mailId && a.Label.UserId == userId)
                 .Select(a => a.LabelId)
                 .ToListAsync(ct),
+            OfficialTagIds = (await MailTagCatalog.OfficialOnMailAsync(db, mailId, ct)).Select(t => t.Id).ToList(),
             DraftExtra = draftState?.Extra,
             RecipientTotal = recipientTotal,
             RecipientGroups = groups,
@@ -1683,7 +1690,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 {
                     Id = Guid.NewGuid(),
                     SenderId = s.UserId,
-                    Subject = "Re: " + original.Subject,
+                    Subject = MailSubjectTags.WithoutInheritedUrgent("Re: " + original.Subject),
                     // Stored as HTML (encoded text, line breaks kept): the message is user input, and
                     // a plain-text body was rendered as markup by the reading pane (stored XSS).
                     Body = PlainToHtml(s.Message ?? "I'm currently out of the office."),

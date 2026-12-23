@@ -106,7 +106,7 @@ public sealed class MailComposeWindowTests
     private static readonly MailTagDto Kpi = new(Guid.NewGuid(), "KPI", "#3a86c8", "Performance targets", true, 10);
     private static readonly MailTagDto Sign = new(Guid.NewGuid(), "SIGN", "#2e9e5b", "Needs a signature", true, 20);
 
-    private static Func<string?, TaggedSubject> Parser() => s => MailSubjectTags.Parse(s, MailSubjectTags.Index([Kpi, Sign], []));
+    private static IReadOnlyDictionary<string, MailTagDto> Known => MailSubjectTags.Index([Kpi, Sign], []);
 
     [Theory]
     [InlineData("Q4 target", "[KPI] Q4 target")]
@@ -125,13 +125,13 @@ public sealed class MailComposeWindowTests
     [Fact]
     public void Subject_split_moves_a_leading_tag_into_a_chip_but_never_reorders_a_reply()
     {
-        var (tags, text) = MailSubjectPrefix.Split("[KPI][SIGN] Q4 target", Parser());
+        var (tags, text) = MailSubjectPrefix.Split("[KPI][SIGN] Q4 target", Known, [Kpi.Id, Sign.Id]);
         Assert.Equal(["KPI", "SIGN"], tags.Select(t => t.Name));
         Assert.Equal("Q4 target", text);
-        var (replyTags, replyText) = MailSubjectPrefix.Split("Re: [KPI] Q4 target", Parser());
+        var (replyTags, replyText) = MailSubjectPrefix.Split("Re: [KPI] Q4 target", Known, [Kpi.Id]);
         Assert.Empty(replyTags);
         Assert.Equal("Re: [KPI] Q4 target", replyText);
-        var (unknown, unknownText) = MailSubjectPrefix.Split("[External] hi", Parser());
+        var (unknown, unknownText) = MailSubjectPrefix.Split("[External] hi", Known, []);
         Assert.Empty(unknown);
         Assert.Equal("[External] hi", unknownText);
     }
@@ -339,12 +339,12 @@ public sealed class MailComposeWindowTests
     }
 
     [Fact]
-    public async Task A_draft_that_starts_with_a_tag_opens_with_the_chip_and_a_reply_subject_is_left_alone()
+    public async Task A_personal_tag_in_front_opens_as_a_chip_and_a_reply_subject_is_left_alone()
     {
         using var ctx = await Context(false, withTags: true);
         var cut = ctx.Render<MailComposer>(p => p.Add(c => c.IsOpen, true));
-        await cut.InvokeAsync(() => cut.Instance.OpenNew(initialSubject: "[KPI] Q4 target"));
-        Assert.Equal("KPI", cut.Find(".mc-subj-in .mtag").TextContent.Trim());
+        await cut.InvokeAsync(() => cut.Instance.OpenNew(initialSubject: "[Team] Q4 target"));
+        Assert.Equal("Team", cut.Find(".mc-subj-in .mtag").TextContent.Trim());
         Assert.Equal("Q4 target", cut.Find("input.subject-input").GetAttribute("value"));
         await cut.InvokeAsync(() => cut.Instance.OpenNew(initialSubject: "Re: [KPI] Q4 target"));
         Assert.Empty(cut.FindAll(".mc-subj-in .mtag"));

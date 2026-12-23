@@ -1,9 +1,11 @@
 @using IPop.Application.Mail
+@using IPop.Web.Services
 @inject IJSRuntime JS
 @*
     Tag picker of the New Message window (mockup docs/mockups/mail-compose-window.html): a "Tag" button with a popover on
     the desktop, a tap-to-toggle row of chips on the phone. Official tags (set by Admin) first, then the person's own.
-    The tags are the PR1 ones (MailTagService); picking one only adds it to the subject prefix, nothing is stored on the mail.
+    Picking a tag adds it to the subject prefix; an official one is also stored with the mail (officialTagIds) and decides how
+    the recipients are notified, which is what the second line of each official tag says.
 *@
 <button type="button" @ref="btn" class="mc-tagbtn @(Selected.Count > 0 ? "on" : "")" aria-haspopup="true" aria-expanded="@(open ? "true" : "false")" title="Add a tag to the subject" @onclick="() => open = !open">
     <i data-lucide="hash"></i>Tag<i data-lucide="chevron-down" class="mc-caret"></i>
@@ -17,7 +19,7 @@
             <div class="mc-tagpop-h"><i data-lucide="lock"></i>Official tags · set by Admin</div>
             @foreach (var t in Official) { @Row(t) }
         }
-        <div class="mc-tagpop-h"><i data-lucide="user"></i>My tags</div>
+        <div class="mc-tagpop-h"><i data-lucide="user"></i>My tags<span class="mc-tagpop-note">· no effect on notifications</span></div>
         @foreach (var t in Mine) { @Row(t) }
         @if (Mine.Count == 0) { <div class="mc-tagpop-empty">You have no personal tags yet.</div> }
         <button type="button" class="mc-tagpop-ft" @onclick="OpenManage"><i data-lucide="plus"></i>New personal tag…<span>adds “[@(Selected.Count > 0 ? Selected[0].Name : "TAG")] ” in front of the subject</span></button>
@@ -55,7 +57,10 @@
 
     private RenderFragment Row(MailTagDto t) => @<button type="button" class="mc-tagpop-it @(Has(t) ? "on" : "")" role="menuitemcheckbox" aria-checked="@(Has(t) ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(t)">
         <span class="mtag lg" style="--c:@t.Color">@t.Name</span>
-        <small>@(t.IsOfficial ? t.Description : null)</small>
+        <span class="mc-tagpop-tx">
+            @if (t.IsOfficial) { <span>@t.Description</span> }
+            @if (MailTagEffect.Of(t) is { } effect) { <em class="@(effect.Hot ? "hot" : "")"><i data-lucide="@effect.Icon"></i>@effect.Text</em> }
+        </span>
         @if (Has(t)) { <i data-lucide="check" class="mc-check"></i> }
     </button>;
 

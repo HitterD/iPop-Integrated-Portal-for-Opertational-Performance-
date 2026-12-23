@@ -13,6 +13,8 @@ public sealed record MailTagOutcome(MailTagDto? Tag, string? Error, int Replaced
 public sealed class MailTagService(AuthState Auth)
 {
     private IReadOnlyDictionary<string, MailTagDto> known = new Dictionary<string, MailTagDto>();
+    /// Every tag this person can use, by normalised name (also when "Show tags as chips" is off).
+    public IReadOnlyDictionary<string, MailTagDto> Known => known;
     public IReadOnlyList<MailTagDto> Official { get; private set; } = [];
     public IReadOnlyList<MailTagDto> Mine { get; private set; } = [];
     /// Unread Inbox mails per tag id.

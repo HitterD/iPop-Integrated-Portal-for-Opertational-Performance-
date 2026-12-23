@@ -16,25 +16,24 @@ public static class MailSubjectPrefix
         return body.Length == 0 ? prefix : $"{prefix} {body}";
     }
 
-    /// A template's subject for a blank subject field: its leading tags join the tags already picked (never twice, never more
-    /// than the chip limit) and only the plain text is left for the field, so "[KPI] Report" on top of a picked KPI chip is not
-    /// "[KPI] [KPI] Report".
-    public static (List<MailTagDto> Tags, string Text) FromTemplate(IEnumerable<MailTagDto> picked, string? templateSubject, Func<string?, TaggedSubject> parse)
+    /// A template's subject for a blank subject field: its personal tags join the tags already picked (never twice, never more than
+    /// the chip limit) and an official tag that is already picked is not written twice. An official tag nobody picked stays
+    /// text: only the Tag menu makes a mail officially KPI or URGENT.
+    public static (List<MailTagDto> Tags, string Text) FromTemplate(IReadOnlyCollection<MailTagDto> picked, string? templateSubject, IReadOnlyDictionary<string, MailTagDto> known)
     {
         var tags = picked.ToList();
-        var (fromTemplate, text) = Split(templateSubject, parse);
+        var (fromTemplate, text) = Split(templateSubject, known, picked.Where(t => t.IsOfficial).Select(t => t.Id).ToList());
         foreach (var t in fromTemplate)
             if (tags.Count < MailSubjectTags.MaxChips && tags.All(x => x.Id != t.Id)) tags.Add(t);
         return (tags, text);
     }
 
-    /// Splits a stored subject back into tags + text. Only a subject that STARTS with a known tag is split;
-    /// "Re: [KPI] x" and "Fwd: [KPI] x" stay exactly as they are so a reply is never reordered.
-    public static (List<MailTagDto> Tags, string Text) Split(string? subject, Func<string?, TaggedSubject> parse)
+    /// Splits a stored subject back into tags + text. <paramref name="officialIds"/> are the official tags stored with the draft: a
+    /// typed "[URGENT]" is not among them and stays text. Only a subject that STARTS with a tag is split; "Re: [KPI] x" stays
+    /// exactly as it is so a reply is never reordered.
+    public static (List<MailTagDto> Tags, string Text) Split(string? subject, IReadOnlyDictionary<string, MailTagDto> known, IReadOnlyCollection<Guid> officialIds)
     {
-        var s = subject ?? "";
-        if (!s.TrimStart().StartsWith('[')) return ([], s);
-        var parsed = parse(s);
+        var parsed = MailSubjectTags.SplitLeading(subject, known, t => !t.IsOfficial || officialIds.Contains(t.Id));
         return (parsed.Tags.ToList(), parsed.Text);
     }
 }

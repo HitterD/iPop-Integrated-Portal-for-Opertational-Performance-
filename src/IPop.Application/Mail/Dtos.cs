@@ -31,7 +31,10 @@ public record ComposeMailRequest(
     bool HideRecipients = false,
     // The count the user confirmed in the "Send to N people?" dialog; required above
     // MailLimits.ConfirmAbove and must match the server's count.
-    int? ConfirmedRecipientCount = null);
+    int? ConfirmedRecipientCount = null,
+    // Official tags picked from the Tag menu. Null = an older client that does not know the field: no official tag
+    // (its "[KPI]" in the subject is only text).
+    IReadOnlyList<Guid>? OfficialTagIds = null);
 
 /// A group chip in To/Cc/Bcc. Kind: "shared" (admin DirGroup) | "personal" (the sender's MailGroup).
 public record MailGroupRef(string Field, string Kind, Guid Id);
@@ -163,6 +166,8 @@ public record MailDetailDto(
     public IReadOnlyList<ProjectLink> LinkedProjects { get; init; } = [];
     /// The caller's own labels on this mail (labels are per user).
     public IReadOnlyList<Guid> LabelIds { get; init; } = [];
+    /// Active official tags the sender picked from the Tag menu, strongest first (see MailOfficialTags).
+    public IReadOnlyList<Guid> OfficialTagIds { get; init; } = [];
     /// Drafts only (to their author): the composer's opaque extras, see ComposeMailRequest.DraftExtra.
     public string? DraftExtra { get; init; }
     /// All recipients the caller may see; Recipients holds at most MailLimits.DetailRecipients of them.

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Infrastructure.Persistence;
 
 /// MailTags: the table behind subject tags ([KPI], [SIGN]…). Official tags (OwnerUserId null) are seeded here.
+/// MailOfficialTags: which official tags the sender picked for a mail.
 internal static class MailTagModel
 {
     private static readonly DateTime Seeded = new(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc);
@@ -25,6 +26,13 @@ internal static class MailTagModel
                 Official("5d1a0002-7a11-4c0e-9a10-6f4d00000002", "SIGN", "#2e9e5b", "Needs a signature or approval", 20),
                 Official("5d1a0003-7a11-4c0e-9a10-6f4d00000003", "INFO", "#6f8290", "For your information, no action", 30),
                 Official("5d1a0004-7a11-4c0e-9a10-6f4d00000004", "URGENT", "#e5372b", "Needs attention today", 40));
+        });
+        b.Entity<MailOfficialTag>(e =>
+        {
+            e.HasKey(x => new { x.MailId, x.TagId });
+            e.HasOne(x => x.Mail).WithMany().HasForeignKey(x => x.MailId).OnDelete(DeleteBehavior.Cascade);
+            // An official tag is only ever switched off, never deleted.
+            e.HasOne(x => x.Tag).WithMany().HasForeignKey(x => x.TagId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 

@@ -1,8 +1,8 @@
 namespace IPop.Core.Entities;
 
 /// A subject tag such as [KPI]. OwnerUserId null = official (set by Admin, shown to everyone);
-/// otherwise a personal tag only its owner sees. The subject text stays the source of truth: a tag is
-/// not stored on the mail, so this table never touches Mails.
+/// otherwise a personal tag only its owner sees. Chips and the list filter read the subject text; an official tag
+/// picked from the Tag menu is also stored on the mail (<see cref="MailOfficialTag"/>).
 public class MailTag
 {
     public Guid Id { get; set; }

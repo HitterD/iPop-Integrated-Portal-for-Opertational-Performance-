@@ -2200,7 +2200,7 @@
 
     private void ForwardMessage(MailDetail d)
     {
-        var subj = d.Subject.StartsWith("Fwd:", StringComparison.OrdinalIgnoreCase) ? d.Subject : $"Fwd: {d.Subject}";
+        var subj = MailAddressing.ForwardSubject(d.Subject);
         var bodyQuote = MailForward.Body(d, Auth.Me?.UserId);
         WithComposer(c => c.OpenForward(d, subj, bodyQuote));
     }

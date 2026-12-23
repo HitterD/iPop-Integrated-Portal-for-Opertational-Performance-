@@ -1261,6 +1261,8 @@ public static class MailEndpoints
         "group_not_found" => "One of the groups no longer exists. Remove it and try again.",
         "reply_all_blocked" => "This mail went to many people. Your reply can only go to the sender.",
         "no_recipients" => "Add at least one recipient.",
+        "invalid_official_tag" => "One of the official tags is no longer available. Remove it from the subject and send again.",
+        "too_many_tags" => $"Up to {MailSubjectTags.MaxChips} tags per subject.",
         "subject_required" => "Add a subject.",
         "subject_too_long" => "The subject is too long.",
         "body_required" => "Write a message.",
