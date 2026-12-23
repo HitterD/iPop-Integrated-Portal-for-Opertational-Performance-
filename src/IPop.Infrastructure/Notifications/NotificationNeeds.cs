@@ -9,11 +9,18 @@ namespace IPop.Infrastructure.Notifications;
 public sealed class NotificationNeeds(IPopDbContext db, ILogger<NotificationNeeds> log, IRealtime? realtime = null) : INotificationNeeds
 {
     public Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, CancellationToken ct) =>
+        ResolveCoreAsync(userIds, targetKey, needs, null, ct);
+
+    public Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime createdUpTo, CancellationToken ct) =>
+        ResolveCoreAsync(userIds, targetKey, needs, createdUpTo.Kind == DateTimeKind.Local ? createdUpTo.ToUniversalTime() : DateTime.SpecifyKind(createdUpTo, DateTimeKind.Utc), ct);
+
+    private Task ResolveCoreAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime? createdUpTo, CancellationToken ct) =>
         ChangeAsync("resolve", userIds, targetKey, needs, async () =>
         {
             var now = DateTime.UtcNow;
             var rows = db.NotificationDeliveries.Where(d => userIds.Contains(d.UserId) && d.TargetKey == targetKey
                 && d.Needs == needs && d.NeedsResolvedAt == null);
+            if (createdUpTo is { } limit) rows = rows.Where(d => d.CreatedAt <= limit);
             var people = await rows.Select(d => d.UserId).Distinct().ToListAsync(ct);
             if (people.Count > 0)
                 await rows.ExecuteUpdateAsync(s => s.SetProperty(d => d.NeedsResolvedAt, now).SetProperty(d => d.UpdatedAt, now), ct);

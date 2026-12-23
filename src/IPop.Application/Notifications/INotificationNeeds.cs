@@ -9,6 +9,12 @@ public interface INotificationNeeds
     /// Read/unread does not change. <paramref name="targetKey"/>: NotificationTargetKey.For("task", id) and so on.
     Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, CancellationToken ct);
 
+    /// Same, but only notifications created up to <paramref name="createdUpTo"/> (UTC, inclusive). For a module that looks first
+    /// and closes afterwards: take DateTime.UtcNow before looking, and news that arrives in between keeps needing action.
+    /// The default implementation drops the limit (test fakes); NotificationNeeds applies it.
+    Task ResolveAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime createdUpTo, CancellationToken ct) =>
+        ResolveAsync(userIds, targetKey, needs, ct);
+
     /// Notifications already sent turn out to need an action (a mail that became a meeting invitation). Never reopens one that
     /// was resolved, and keeps an action the notification already waits for, except "urgent", which gives way.
     Task RequireAsync(IReadOnlyCollection<Guid> userIds, string targetKey, string needs, DateTime? until, CancellationToken ct);
