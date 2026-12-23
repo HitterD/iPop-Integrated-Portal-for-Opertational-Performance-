@@ -290,7 +290,8 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             if (room is not null) room.IsActive = false;
         }
 
-        await db.SaveChangesAsync(ct);
+        await ProjectNotifications.StageProjectDeletedAsync(db, projectId, pr?.RoomId, ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return new MemberResultDto(true, null);
     }
 

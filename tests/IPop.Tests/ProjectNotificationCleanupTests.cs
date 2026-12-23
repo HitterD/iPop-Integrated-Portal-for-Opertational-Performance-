@@ -162,4 +162,123 @@ public class ProjectNotificationCleanupTests
         }
         Assert.All(h.T.Verify().NotificationRequests.Select(r => r.IdempotencyKey).ToList(), k => Assert.InRange(k.Length, 1, 120));
     }
+
+    [Fact]
+    public async Task A_deleted_project_takes_everyones_notifications_about_it_and_its_chat_room_with_it()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var room = h.T.Verify().ProjectRooms.Single(r => r.ProjectId == h.P).RoomId;
+        var elsewhere = h.T.AddRoom("group", "Other").Id;
+        // The outsider is only in the chat room.
+        foreach (var u in new[] { h.Member, h.Manager, h.Outsider }) h.T.AddMember(room, u.Id);
+        var other = (await Projects(h.T).CreateProjectAsync(h.Owner.Id, new CreateProjectRequest("Other", null, 2026, h.Member.Id, null, null, null, null), default)).Project!.Id;
+        var task = await TaskAsync(h);
+        await CommentAsync(h, task, null, h.Member, h.Manager, h.Viewer);
+        foreach (var u in new[] { h.Owner, h.Member, h.Manager, h.Outsider }) await ChatNoticeAsync(h, room, u);
+        foreach (var u in new[] { h.Member, h.Outsider }) await ChatNoticeAsync(h, elsewhere, u);
+
+        // Refused: nothing changes.
+        Assert.Equal(HttpStatusCode.Forbidden, (await h.Send(h.Manager, HttpMethod.Delete, $"/api/projects/{h.P}")).StatusCode);
+        Assert.Equal(["chat.message", "project.task_mention"], Types(h.T, h.Manager));
+
+        Assert.Equal(HttpStatusCode.OK, (await h.Send(h.Owner, HttpMethod.Delete, $"/api/projects/{h.P}")).StatusCode);
+
+        foreach (var u in new[] { h.Owner, h.Manager, h.Viewer }) Assert.Empty(Inbox(h.T, u));
+        Assert.Equal(["chat.message"], Types(h.T, h.Outsider));
+        Assert.Equal(["chat.message", "project.member_added"], Types(h.T, h.Member));
+        var left = h.T.Verify().NotificationDeliveries.Where(d => d.UserId == h.Member.Id).Select(d => d.Request.TargetUrl).ToList();
+        Assert.Equal(new[] { $"/chat/{elsewhere}", $"/projects/{other}" }.Order(), left.Order());
+    }
+
+    private static Task<ProjectOpResult<bool>> ReassignAsync(ProjectDHost h, Guid task, User from, User to, Action? then = null)
+    {
+        var db = h.T.Verify();
+        return new ProjectOverviewService(db, Gateway(db, then)).ReassignAsync(h.P, h.Owner.Id, new WorkloadReassignRequest(task, from.Id, to.Id), default);
+    }
+
+    [Fact]
+    public async Task A_task_moved_back_and_forth_notifies_each_time_and_a_retry_does_not()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        await Projects(h.T).AssignUserAsync(h.Owner.Id, task, h.Member.Id, null, default);
+        Assert.True((await ReassignAsync(h, task, h.Member, h.Manager)).Success);
+        Assert.True((await ReassignAsync(h, task, h.Manager, h.Member)).Success);
+        Assert.Equal(["project.task_assigned", "project.task_assigned", "project.task_unassigned"], Types(h.T, h.Member));
+        Assert.Equal(["project.task_assigned", "project.task_unassigned"], Types(h.T, h.Manager));
+
+        var now = DateTime.UtcNow;
+        h.T.Verify().ProjectTasks.Where(t => t.Id == task).ExecuteUpdate(s => s.SetProperty(t => t.DueDate, now.AddHours(10)));
+        var db = h.T.Verify();
+        var reminder = new ProjectTaskReminder { Id = Guid.NewGuid(), TaskId = task, OffsetHours = 24, CreatedAt = now };
+        db.ProjectTaskReminders.Add(reminder);
+        await db.SaveChangesAsync();
+        for (var i = 0; i < 2; i++)
+        {
+            var run = h.T.Verify();
+            await TaskReminderWorker.RunOnceAsync(run, Gateway(run), now, NullLogger.Instance, default);
+            // As after a crash between the notification and the mark.
+            h.T.Verify().ProjectTaskReminders.Where(r => r.Id == reminder.Id).ExecuteUpdate(s => s.SetProperty(r => r.SentAt, (DateTime?)null));
+        }
+        Assert.Single(Types(h.T, h.Member), "project.task_due_reminder");
+        Assert.All(h.T.Verify().NotificationRequests.Select(r => r.IdempotencyKey).ToList(), k => Assert.InRange(k.Length, 1, 120));
+    }
+
+    [Fact]
+    public async Task Access_lost_while_a_task_is_moved_or_before_a_reminder_leaves_nothing_behind()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        h.T.Verify().Users.ExecuteUpdate(s => s.SetProperty(u => u.PresenceLastSeenAt, DateTime.UtcNow));
+        await Projects(h.T).AssignUserAsync(h.Owner.Id, task, h.Member.Id, null, default);
+        var ran = 0;
+        void DeleteProject()
+        {
+            if (ran++ == 0) Assert.True(Projects(h.T).DeleteProjectAsync(h.Owner.Id, h.P, default).GetAwaiter().GetResult().Success);
+        }
+
+        Assert.True((await ReassignAsync(h, task, h.Member, h.Manager, DeleteProject)).Success);
+        Assert.Equal(1, ran);   // the second person was not told about a project that is gone
+        Assert.Empty(Inbox(h.T, h.Manager));
+        Assert.Empty(Inbox(h.T, h.Member));
+
+        // A reminder that was still waiting says nothing either.
+        var now = DateTime.UtcNow;
+        h.T.Verify().ProjectTasks.Where(t => t.Id == task).ExecuteUpdate(s => s.SetProperty(t => t.DueDate, now.AddHours(10)));
+        var db = h.T.Verify();
+        db.ProjectTaskReminders.Add(new ProjectTaskReminder { Id = Guid.NewGuid(), TaskId = task, OffsetHours = 24, CreatedAt = now });
+        await db.SaveChangesAsync();
+        var run = h.T.Verify();
+        await TaskReminderWorker.RunOnceAsync(run, Gateway(run), now, NullLogger.Instance, default);
+        Assert.Empty(Inbox(h.T, h.Manager));
+        Assert.NotNull(h.T.Verify().ProjectTaskReminders.Single().SentAt);
+    }
+
+    [Fact]
+    public async Task A_form_submitter_outside_the_project_keeps_hearing_about_the_request_one_who_is_removed_does_not()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        h.T.Verify().Users.ExecuteUpdate(s => s.SetProperty(u => u.PresenceLastSeenAt, DateTime.UtcNow));
+        async Task<Guid> RequestAsync(User by)
+        {
+            var id = await TaskAsync(h);
+            var db = h.T.Verify();
+            var form = db.ProjectForms.FirstOrDefault(f => f.ProjectId == h.P)?.Id;
+            if (form is null)
+            {
+                await new ProjectFormService(db).SaveAsync(h.P, h.Owner.Id, new SaveProjectFormRequest(true, "Ask", "", "project", null, [new("t", "Title", "text", true, null, "title")]), default);
+                form = db.ProjectForms.First(f => f.ProjectId == h.P).Id;
+            }
+            db.ProjectFormSubmissions.Add(new ProjectFormSubmission { Id = Guid.NewGuid(), ProjectId = h.P, FormId = form.Value, SubmitterId = by.Id, TaskId = id, CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+            return id;
+        }
+        async Task StartAsync(Guid id, Action? then = null) =>
+            Assert.True((await Projects(h.T, then).MoveTaskAsync(h.Owner.Id, id, new TaskMoveRequest("doing", 100), default)).Success);
+
+        await StartAsync(await RequestAsync(h.Outsider));
+        Assert.Equal(["project.form_request_update"], Types(h.T, h.Outsider));
+        await StartAsync(await RequestAsync(h.Member), () => Projects(h.T).RemoveMemberAsync(h.Owner.Id, h.P, h.Member.Id, default).GetAwaiter().GetResult());
+        Assert.Empty(Inbox(h.T, h.Member));
+    }
 }

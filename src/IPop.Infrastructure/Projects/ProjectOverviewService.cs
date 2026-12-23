@@ -289,11 +289,11 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             try
             {
                 if (request.ToUserId != userId)
-                    await gateway.PublishInternalAsync("projects", "project.task_assigned", $"Task Assignment: {task.Title}",
-                        $"\"{task.Title}\" in {projectName} was moved to you.", new NotificationTarget(UserId: request.ToUserId), userId, null, "normal", url, ct);
+                    await ProjectNotifications.PublishAsync(db, gateway, projectId, request.ToUserId, "project.task_assigned", $"Task Assignment: {task.Title}",
+                        $"\"{task.Title}\" in {projectName} was moved to you.", ProjectNotifications.AssignKey(task.Id, request.ToUserId, now), url, ct, userId);
                 if (request.FromUserId != userId)
-                    await gateway.PublishInternalAsync("projects", "project.task_unassigned", $"Task moved: {task.Title}",
-                        $"\"{task.Title}\" in {projectName} was moved to {to}.", new NotificationTarget(UserId: request.FromUserId), userId, null, "normal", url, ct);
+                    await ProjectNotifications.PublishAsync(db, gateway, projectId, request.FromUserId, "project.task_unassigned", $"Task moved: {task.Title}",
+                        $"\"{task.Title}\" in {projectName} was moved to {to}.", ProjectNotifications.UnassignKey(task.Id, request.FromUserId, now), url, ct, userId);
             }
             catch (Exception) { /* the change is saved; the notices are advisory */ }
         }
