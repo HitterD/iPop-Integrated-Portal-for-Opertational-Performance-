@@ -333,6 +333,28 @@ public sealed class NotificationFocusTests
     }
 
     [Fact]
+    public async Task Resolve_UpToATime_LeavesNewsThatArrivedAfterwards()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("1");
+        var key = await AskAsync(t, "hub.ask", $"/hub/{Id}", me);
+        var seen = (await t.Verify().NotificationDeliveries.SingleAsync()).CreatedAt;
+        await AskAsync(t, "hub.ask", $"/hub/{Id}?p={Other}", me);   // between looking and closing
+        await t.Verify().NotificationDeliveries.Where(d => d.Request.TargetUrl!.Contains("?p=")).ExecuteUpdateAsync(s => s.SetProperty(d => d.CreatedAt, seen.AddMilliseconds(1)));
+        var rt = new Realtime();
+        async Task<List<bool>> Closed() => await t.Verify().NotificationDeliveries.OrderBy(d => d.CreatedAt).Select(d => d.NeedsResolvedAt != null).ToListAsync();
+
+        await Needs(t, rt).ResolveAsync([me.Id], key, NotificationNeed.Reply, seen.AddMilliseconds(-1), default);
+        Assert.Equal([false, false], await Closed());
+        Assert.Empty(rt.Niks);
+        await Needs(t, rt).ResolveAsync([me.Id], key, NotificationNeed.Reply, DateTime.SpecifyKind(seen, DateTimeKind.Utc).ToLocalTime(), default);   // inclusive, any kind of time
+        Assert.Equal([true, false], await Closed());
+        Assert.Equal(["1"], rt.Niks);
+        await Needs(t, rt).ResolveAsync([me.Id], key, NotificationNeed.Reply, default);   // the call without a limit still closes everything
+        Assert.Equal([true, true], await Closed());
+    }
+
+    [Fact]
     public async Task Require_TurnsASentMailIntoAnInvitation_ButNeverReopensAnAnsweredOne()
     {
         using var t = new TestDb();
