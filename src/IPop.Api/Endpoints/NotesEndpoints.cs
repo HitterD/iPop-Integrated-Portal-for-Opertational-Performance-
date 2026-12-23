@@ -36,7 +36,7 @@ public static class NotesEndpoints
 
     public static IEndpointRouteBuilder MapNotes(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/notes").RequireAuthorization().RequirePermission("notes.read");
+        var g = app.MapGroup("/api/notes").RequireAuthorization().RequirePermission("notes.read").AddEndpointFilter(IPop.Api.Notifications.OutsideNoteFilter.Filter);
 
         g.MapGet("/sidebar", (HttpContext http, INoteService svc, CancellationToken ct) => Run(http, async me =>
         {

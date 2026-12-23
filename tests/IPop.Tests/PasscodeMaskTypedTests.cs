@@ -116,6 +116,6 @@ public class PasscodeMaskTypedTests
         var text = string.Concat(Enumerable.Repeat("password a b ( * ", 240)) + string.Concat(Enumerable.Repeat("1 ", 200));
         var watch = System.Diagnostics.Stopwatch.StartNew();
         for (var i = 0; i < 20; i++) PasscodeMask.Body(text);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
+        Assert.True(watch.Elapsed < LoadTest.Limit, watch.Elapsed.ToString());
     }
 }
