@@ -238,6 +238,19 @@ public class NotificationCleanupTests
         Assert.Single(w.Inbox(w.Cal));
     }
 
+    [Theory]
+    [InlineData("/calendar?event=E1&date=2026-12-24", 1)]
+    [InlineData("/calendar?event=E1", 1)]
+    [InlineData("/calendar?event=E12&date=2026-12-24", 0)]
+    [InlineData("/calendar", 0)]
+    public async Task A_target_that_is_a_query_matches_with_and_without_more_of_it(string link, int removed)
+    {
+        using var w = new World();
+        await new NotificationGatewayService(w.T.Verify(), new Hasher(), NullLogger<NotificationGatewayService>.Instance, new NoBroadcast())
+            .PublishInternalAsync("meetings", "meeting.invited", "Invite", "B", new NotificationTarget(UserId: w.Bea.Id), targetUrl: link);
+        Assert.Equal(removed, await TargetNotifications.StageRemoveForUserAsync(w.T.Verify(), w.Bea.Id, "meeting.", "/calendar?event=E1", default));
+    }
+
     private sealed class Hasher : IPop.Application.Auth.IPasswordHasher
     {
         public string Hash(string password) => password;

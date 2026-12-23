@@ -8,14 +8,14 @@ namespace IPop.Infrastructure.Notifications;
 public static class TargetNotifications
 {
     /// Stages the removal of this user's copies whose event starts with the prefix and whose link is the target, with or
-    /// without a query (?p=...). The caller saves, so it commits together with the change that took the access away.
+    /// without a query (?p=...) or, for a target that is itself a query (/calendar?event=...), more of it (&date=...). The caller saves, so it commits together with the change that took the access away.
     /// The request stays: other people received it too. Toasts still on that person's screens are closed (NotificationCleanup).
     public static async Task<int> StageRemoveForUserAsync(IPopDbContext db, Guid userId, string eventPrefix, string targetUrl, CancellationToken ct)
     {
-        var withQuery = targetUrl + "?";
+        var (withQuery, withMore) = (targetUrl + "?", targetUrl + "&");
         var rows = await db.NotificationDeliveries.Include(d => d.Request)
             .Where(d => d.UserId == userId && d.Request.EventType.StartsWith(eventPrefix)
-                && (d.Request.TargetUrl == targetUrl || d.Request.TargetUrl!.StartsWith(withQuery)))
+                && (d.Request.TargetUrl == targetUrl || d.Request.TargetUrl!.StartsWith(withQuery) || d.Request.TargetUrl!.StartsWith(withMore)))
             .ToListAsync(ct);
         db.NotificationDeliveries.RemoveRange(rows);
         var recent = rows.Where(d => (d.DeliveredAt ?? d.CreatedAt) > DateTime.UtcNow - NotificationCleanup.ToastLife).ToList();
