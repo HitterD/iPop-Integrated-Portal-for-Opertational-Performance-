@@ -29,6 +29,7 @@ public sealed class IdeskCalendarSync(
     public static readonly TimeSpan DefaultVisitLength = TimeSpan.FromHours(1);
     /// iDesk books in WIB (UTC+7, no DST).
     private static readonly TimeSpan Wib = TimeSpan.FromHours(7);
+    private const string RetiredKey = "-moved-";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ILogger _log = logger ?? NullLogger<IdeskCalendarSync>.Instance;
 
@@ -146,8 +147,9 @@ public sealed class IdeskCalendarSync(
 
     // ── ICT visits ───────────────────────────────────────────────────────
 
-    /// Keeps the requester's visit entry in line with the ticket (call before saving the ticket).
-    /// A cancelled or removed ticket loses it; a closed one keeps it as history.
+    /// Keeps the requester's visit entry in line with the ticket (call before saving the ticket, with
+    /// TargetNotifications.SaveSkippingDeletedAsync). A cancelled or removed ticket loses it and its reminder
+    /// reads "Message deleted"; a closed one keeps both as history.
     public async Task<bool> SyncVisitAsync(Ticket ticket, CancellationToken ct = default)
     {
         var key = ticket.IdeskTicketId ?? ticket.Id.ToString();
@@ -158,9 +160,11 @@ public sealed class IdeskCalendarSync(
         {
             if (row is null) return false;
             db.CalendarEvents.Remove(row);
+            await CalendarNotifications.StageEventDeletedAsync(db, row.Id, row.OwnerId, ct);
             return true;
         }
         if (row is null) db.CalendarEvents.Add(row = NewRow(ticket.UserId, CalendarSources.IdeskVisit, key));
+        else if (row.StartAt != visit.Value.Start) await RetractRemindersAsync(row.Id, ct);
         var before = (row.Title, row.StartAt, row.EndAt, row.Notes, row.ExternalUrl, row.ExternalId);
         row.ExternalId = key;
         row.Title = Trim(string.IsNullOrWhiteSpace(ticket.HardwareType) ? "ICT visit" : $"{Humanize(ticket.HardwareType)} installation", 300);
@@ -175,6 +179,17 @@ public sealed class IdeskCalendarSync(
         }.OfType<string>()), 4000);
         row.ExternalUrl = $"/tickets/{ticket.Id}";
         return before != (row.Title, row.StartAt, row.EndAt, row.Notes, row.ExternalUrl, row.ExternalId);
+    }
+
+    /// The visit moved: reminders of the old time read "Message deleted". Their keys are retired too, or a visit
+    /// moved back to an earlier time would be taken for already reminded (MeetingReminderWorker keys by start time).
+    private async Task RetractRemindersAsync(Guid eventId, CancellationToken ct)
+    {
+        var source = $"event-reminder-{eventId:N}";
+        await NotificationCleanup.StageMessageDeletedAsync(db, CalendarNotifications.ClientSlug, source, ct);
+        var prefix = $"{CalendarNotifications.ClientSlug}-{source}-";
+        foreach (var r in db.NotificationRequests.Local.Where(r => r.IdempotencyKey.StartsWith(prefix) && !r.IdempotencyKey.Contains(RetiredKey)))
+            r.IdempotencyKey += $"{RetiredKey}{Guid.NewGuid():N}"[..(RetiredKey.Length + 8)];
     }
 
     /// iDesk's visit, else the slot picked in iPop (date + "HH:mm", one hour, WIB) until iDesk reports one.
