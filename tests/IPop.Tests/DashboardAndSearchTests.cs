@@ -560,6 +560,36 @@ public class DashboardAndSearchTests
         Assert.EndsWith("mentioned you in Wifi password hidden", row.Title);
     }
 
+    // A Notes notification title carries the page name: hidden like the Notifications page's row title. Other titles stay as written.
+    [Fact]
+    public async Task Dashboard_attention_hides_a_secret_in_a_note_notification_title_only()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("NT_ME");
+        var client = new NotificationGatewayClient { Id = Guid.NewGuid(), ClientId = "ipop", SecretHash = "x" };
+        t.Db.NotificationGatewayClients.Add(client);
+        foreach (var (type, title) in new[] { ("note.mention", "Budi mentioned you in Wifi password: Santos2026"),
+            ("note.comment", "Budi replied to a comment in PIN 4821"), ("note.mention", "Budi mentioned you in Rapat 14.00") })
+        {
+            var req = new NotificationRequest { Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = title, Priority = "normal",
+                EventType = type, Title = title, Body = "body", Status = "delivered", AcceptedAt = DateTime.UtcNow,
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+            t.Db.NotificationRequests.Add(req);
+            t.Db.NotificationDeliveries.Add(new NotificationDelivery { Id = Guid.NewGuid(), RequestId = req.Id, UserId = me.Id,
+                Status = "delivered", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
+        }
+        t.Db.Tickets.Add(new Ticket { Id = Guid.NewGuid(), UserId = me.Id, Provider = "idesk", Origin = "IPOP", Status = IPop.Application.Tickets.TicketStatus.Resolved,
+            Priority = "LOW", Module = "ict", ModuleName = "ICT", Category = "Printer", Title = "Reset password: Santos2026",
+            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, ResolvedAt = DateTime.UtcNow });
+        t.Db.SaveChanges();
+
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+
+        Assert.Equal(new[] { "Budi mentioned you in Rapat 14.00", "Budi mentioned you in Wifi password hidden", "Budi replied to a comment in PIN hidden" },
+            dto.Attention.Where(a => a.Kind == "note").Select(a => a.Title).Order(StringComparer.Ordinal));
+        Assert.Equal("Reset password: Santos2026", Assert.Single(dto.Attention, a => a.Kind == "ticket").Title);
+    }
+
     [Fact]
     public async Task Dashboard_agenda_hides_a_secret_in_a_chat_room_name()
     {
