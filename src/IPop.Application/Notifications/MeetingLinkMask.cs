@@ -11,14 +11,14 @@ public static partial class MeetingLinkMask
 
     // Optional origin, the path, then everything up to the next blank, so a fragment some caller already cut short is hidden too.
     // Punctuation that closes the sentence stays. Three characters at least after the path: the label never makes a text longer.
-    [GeneratedRegex(@"(?:https?://[^\s/]+|(?<![\w.-])[\w-]+(?:\.[\w-]+)+(?::\d+)?)?/calls/j/\S{3,}?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Link();
+    private static Regex? link;
+    private static Regex Link() => link ??= new(@"(?:https?://[^\s/]+|(?<![\w.-])[\w-]+(?:\.[\w-]+)+(?::\d+)?)?/calls/j/\S{3,}?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // The same link encoded inside another address (/login?returnUrl=%2Fcalls%2Fj%2F…%23p%3D…, once or more): that whole address.
-    [GeneratedRegex(@"(?<![^\s(\[<""'])[^\s(\[<""']*?%(?:25)*2Fcalls%(?:25)*2Fj%(?:25)*2F\S+?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EncodedLink();
+    private static Regex? encodedLink;
+    private static Regex EncodedLink() => encodedLink ??= new(@"(?<![^\s(\[<""'])[^\s(\[<""']*?%(?:25)*2Fcalls%(?:25)*2Fj%(?:25)*2F\S+?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// Call it before cutting a text to length.
     public static string Hide(string? text) =>

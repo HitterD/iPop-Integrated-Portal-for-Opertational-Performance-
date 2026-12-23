@@ -24,6 +24,6 @@ public static partial class PasscodeMask
 
     // Up to a blank, or to a passcode stuck to it ("…/j/1,Passcode:123456"). Without "https://" only at the start of the field:
     // further on "aB3.x/9" may be the passcode.
-    [GeneratedRegex(@"(?:https?://|^\s*(?:[a-z][a-z0-9+.-]*://|/|[a-z0-9-]+\.[a-z0-9.-]+[/?#]))(?:(?![,|(\[](?:" + Clear + "|" + Short + @")(?![\p{L}\p{N}]))[^\s<>])*", Opt)]
-    private static partial Regex LinkAddress();
+    private static Regex? linkAddress;
+    private static Regex LinkAddress() => linkAddress ??= new(@"(?:https?://|^\s*(?:[a-z][a-z0-9+.-]*://|/|[a-z0-9-]+\.[a-z0-9.-]+[/?#]))(?:(?![,|(\[](?:" + Clear + "|" + Short + @")(?![\p{L}\p{N}]))[^\s<>])*", Opt | Built);
 }

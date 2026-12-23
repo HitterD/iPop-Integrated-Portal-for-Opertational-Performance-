@@ -34,30 +34,30 @@ public static partial class PasscodeMask
 
     private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    [GeneratedRegex(Named + Colon + "(?:" + Person + @"[\s,:=*_~`(-]{1,4})?(?:" + Digits + "|" + Mixed + ")" + Close, Opt)]
-    private static partial Regex Typed();
+    private static Regex? typed;
+    private static Regex Typed() => typed ??= new(Named + Colon + "(?:" + Person + @"[\s,:=*_~`(-]{1,4})?(?:" + Digits + "|" + Mixed + ")" + Close, Opt | Built);
 
     /// No ":": only a few harmless words may stand between, and passcode/password need exactly six digits, or letters and digits
     /// together ("password Santos2026", also what a table row becomes in a preview).
-    [GeneratedRegex(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>" + Clear + ")" + After + Plain + @"(?=[^\s<>]*\p{L})(?=[^\s<>]{6})" + Mixed + @"|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt)]
-    private static partial Regex TypedBare();
+    private static Regex? typedBare;
+    private static Regex TypedBare() => typedBare ??= new(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>" + Clear + ")" + After + Plain + @"(?=[^\s<>]*\p{L})(?=[^\s<>]{6})" + Mixed + @"|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt | Built);
     private const string Plain = "(?:" + Known + @"[ \t*_~`(]{1,4}|" + KnownWord + "{0,2}" + Mentions + KnownWord + @"{0,2}[\s,*_~`(-]{1,4})";
 
     /// Letters only ("Password: rahasia"). Alone on its line, or in the quote of a ticket toast (“…”), any word but a few is a value.
     /// With more text behind it, or on the next line, it is one too unless it starts an ordinary sentence (Sentence).
-    [GeneratedRegex(Before + "(?<n>" + Clear + ")" + After + Words + @"[*_~`\s]{0,4}[:=](?:[ \t*_~`""'(\[]{0,6}(?!(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba)\b)" + Letters + @"{4,64}(?=[ \t]*(?:\r?$|”))"
-        + @"|(?>[\s*_~`""'(\[]{0,6})(?:" + Token + @"[\s,:=*_~`(-]{1,4})?(?!" + Token + "|" + Sentence + ")(?:" + Letters + @"{4,64}(?=[\s”]|$)|" + Letters + "{1,64}(?=…)))", Opt | RegexOptions.Multiline)]
-    private static partial Regex TypedWord();
+    private static Regex? typedWord;
+    private static Regex TypedWord() => typedWord ??= new(Before + "(?<n>" + Clear + ")" + After + Words + @"[*_~`\s]{0,4}[:=](?:[ \t*_~`""'(\[]{0,6}(?!(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba)\b)" + Letters + @"{4,64}(?=[ \t]*(?:\r?$|”))"
+        + @"|(?>[\s*_~`""'(\[]{0,6})(?:" + Token + @"[\s,:=*_~`(-]{1,4})?(?!" + Token + "|" + Sentence + ")(?:" + Letters + @"{4,64}(?=[\s”]|$)|" + Letters + "{1,64}(?=…)))", Opt | RegexOptions.Multiline | Built);
     private const string Letters = @"[^\s<>0-9:/…”]";
     private const string Sentence = @"(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba|sudah|belum|tidak|jangan|harus|akan|sedang|masih|bisa|mohon|tolong|silakan|silahkan|hubungi|tanya|minta|cek|lihat|klik|pilih|gunakan|pakai|simpan|ubah|ganti|diganti|dikirim|berlaku|pastikan|minimal|maksimal|minimum|maximum|must|should|please|contact|call|ask|check|see|click|use|choose|keep|never|always|make|cara|kapan|untuk|yang|dari|dengan|atau|how|when|what|your|user|username|email|meeting|link|nama|name|salam|hormat|terima|makasih|thanks|thank|regards)(?=[\s.,;!?]|$)";
 
     /// Cut short by a preview: whatever of the value is left at the very end.
-    [GeneratedRegex("(?:" + Before + "(?<n>" + Clear + ")" + After + Words + Colon + @"[^\s<>…”]{1,64}?|" + Named + Colon + @"[0-9][0-9 -]{0,9}|" + Before + "(?<n>" + Clear + "|" + Short + ")" + After + KnownWord + "{0,2}" + Mentions + KnownWord + @"{0,2}[\s,*_~`(-]{1,4}[0-9][0-9 -]{0,9}(?=\s*(?:…|\.\.\.)))(?=\s*(?:…|\.\.\.)\s*(?:$|”)|”|\s*\z)", Opt)]
-    private static partial Regex TypedCut();
+    private static Regex? typedCut;
+    private static Regex TypedCut() => typedCut ??= new("(?:" + Before + "(?<n>" + Clear + ")" + After + Words + Colon + @"[^\s<>…”]{1,64}?|" + Named + Colon + @"[0-9][0-9 -]{0,9}|" + Before + "(?<n>" + Clear + "|" + Short + ")" + After + KnownWord + "{0,2}" + Mentions + KnownWord + @"{0,2}[\s,*_~`(-]{1,4}[0-9][0-9 -]{0,9}(?=\s*(?:…|\.\.\.)))(?=\s*(?:…|\.\.\.)\s*(?:$|”)|”|\s*\z)", Opt | Built);
 
     /// https://us02web.zoom.us/j/…?pwd=…, also encoded inside another address.
-    [GeneratedRegex(@"(?<=(?:[?&#;]|%(?:25)*(?:3F|26|23))(?:pwd|passcode|password|passwd|pass|pin|otp)(?:=|%(?:25)*3D))[^\s&#<>""']+", Opt)]
-    private static partial Regex UrlValue();
+    private static Regex? urlValue;
+    private static Regex UrlValue() => urlValue ??= new(@"(?<=(?:[?&#;]|%(?:25)*(?:3F|26|23))(?:pwd|passcode|password|passwd|pass|pin|otp)(?:=|%(?:25)*3D))[^\s&#<>""']+", Opt | Built);
 
     /// wholeText: a preview cut short may end in half a value. meetingName: ours, a word in it is no value ("New passcode: Password: Workshop").
     private static string TypedValues(string text, bool wholeText, bool meetingName = false)

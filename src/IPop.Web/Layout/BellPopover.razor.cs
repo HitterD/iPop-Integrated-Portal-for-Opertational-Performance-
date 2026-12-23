@@ -97,8 +97,8 @@ public partial class BellPopover : IDisposable
             "news" => ("News", "news"),
             _ => (module.Label, module.Key),
         };
-        return new(n.Key, n.AtUtc, label, colour, Notifications.IconOf(n), Notifications.Masked(Notifications.RowTitle(n), title: true),
-            Notifications.Preview(n), n.At, !n.IsRead, Notifications.NewCount(n), n.UpdateCount, n.Tags,
+        var (title, text) = Notifications.RowShown(n);
+        return new(n.Key, n.AtUtc, label, colour, Notifications.IconOf(n), title, text, n.At, !n.IsRead, Notifications.NewCount(n), n.UpdateCount, n.Tags,
             OpenTarget.Safe(Notifications.TargetOf(n) ?? "/notifications"));
     }
 

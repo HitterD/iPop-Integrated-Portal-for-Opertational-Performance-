@@ -184,10 +184,10 @@
                                     </span>
                                     <span class="notifs-row-txt">
                                         <span class="notifs-row-top">
-                                            <span class="notifs-row-title">@Masked(RowTitle(n), title: true)</span>
+                                            <span class="notifs-row-title">@RowShown(n).Title</span>
                                             <span class="notifs-row-time">@FormatTime(n.At)</span>
                                         </span>
-                                        <span class="notifs-row-body">@Preview(n)</span>
+                                        <span class="notifs-row-body">@RowShown(n).Text</span>
                                         <span class="notifs-row-src">
                                             @foreach (var tag in n.Tags)
                                             {

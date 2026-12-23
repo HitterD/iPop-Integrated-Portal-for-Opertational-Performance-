@@ -8,9 +8,14 @@ namespace IPop.Application.Notifications;
 /// by name (MeetingRoomService.AdmitAsync).
 public static partial class PasscodeMask
 {
+    // These are built when first used, not source-generated: Compiled gives the server the same IL-compiled speed, and the
+    // browser, which cannot compile, interprets them. Generated, patterns this large stalled every page for seconds while the
+    // WebAssembly runtime optimised them (a list of notifications took 12 s to appear). Keep new patterns this way.
+    private const RegexOptions Built = RegexOptions.Compiled;
+
     /// The line our own meeting notices end with (MeetingEndpoints.RoomPasswordLine).
-    [GeneratedRegex(@"(?<=^|[.!?]\s)Passcode: [0-9]{3} [0-9]{3}\s*$", RegexOptions.CultureInvariant)]
-    private static partial Regex NoticeLine();
+    private static Regex? noticeLine;
+    private static Regex NoticeLine() => noticeLine ??= new(@"(?<=^|[.!?]\s)Passcode: [0-9]{3} [0-9]{3}\s*$", RegexOptions.CultureInvariant | Built);
 
     // As people type it: "passcode 483920", "*Passcode:* 483 920", "passcode (483920)", "passcode nya 483  920". Between the word
     // and the digits only marks, blanks and one small word, so "passcode changed by 120 people" is left alone.
@@ -18,17 +23,17 @@ public static partial class PasscodeMask
     private const string Gap = @"(?:[\s:=·–*_~`""'-]|(?<open>[(\[])){0,8}";
     private const string End = @"[*_~`]{0,3}(?(open)[)\]]?)";
 
-    [GeneratedRegex(Word + @"[0-9]{3}[\s-]{0,3}[0-9]{3}(?![0-9])" + End, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Written();
+    private static Regex? written;
+    private static Regex Written() => written ??= new(Word + @"[0-9]{3}[\s-]{0,3}[0-9]{3}(?![0-9])" + End, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | Built);
 
     /// The same, cut short by whoever made the preview: some digits, then the end or an ellipsis.
-    [GeneratedRegex(Word + @"[0-9]{1,3}(?:[\s-]{0,3}[0-9]{1,2})?(?=…|\.\.\.|\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex WrittenCut();
+    private static Regex? writtenCut;
+    private static Regex WrittenCut() => writtenCut ??= new(Word + @"[0-9]{1,3}(?:[\s-]{0,3}[0-9]{1,2})?(?=…|\.\.\.|\s*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | Built);
 
     // The fragment of a meeting link, also when the link is encoded inside another address (?returnUrl=%2Fcalls%2Fj%2F…%23p%3D…).
-    [GeneratedRegex(@"(?<=(?:/|%(?:25)*2F)calls(?:/|%(?:25)*2F)j(?:/|%(?:25)*2F).*?)(?:#|%(?:25)*23).*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
-    private static partial Regex LinkFragment();
+    private static Regex? linkFragment;
+    private static Regex LinkFragment() => linkFragment ??= new(@"(?<=(?:/|%(?:25)*2F)calls(?:/|%(?:25)*2F)j(?:/|%(?:25)*2F).*?)(?:#|%(?:25)*23).*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | Built);
 
     /// Our own title "New passcode: {meeting}" names the meeting, whatever it is called ("2026").
     private const string OwnTitle = "New passcode: ";
