@@ -81,6 +81,15 @@ public class ProjectFormRequestRecipientTests
     }
 
     [Fact]
+    public async Task The_owner_is_told_when_the_responsible_person_is_now_only_a_viewer()
+    {
+        await using var h = await StartAsync(h => h.Member);
+        h.T.Verify().ProjectMembers.Where(m => m.ProjectId == h.P && m.UserId == h.Member.Id).ExecuteUpdate(s => s.SetProperty(m => m.Role, "viewer"));
+        await SubmitAsync(h, h.Outsider);
+        Assert.Equal(Ids(h.Owner), Told(h));
+    }
+
+    [Fact]
     public async Task Managers_are_told_when_the_owner_is_not_active_either()
     {
         await using var h = await StartAsync(h => h.Member);

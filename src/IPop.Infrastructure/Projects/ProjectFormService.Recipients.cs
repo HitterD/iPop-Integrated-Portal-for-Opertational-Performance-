@@ -11,7 +11,7 @@ public sealed partial class ProjectFormService
     {
         var active = await db.ProjectMembers.Where(m => m.ProjectId == projectId && m.User.IsActive)
             .Select(m => new { m.UserId, m.Role }).ToListAsync(ct);
-        if (active.Any(m => m.UserId == responsibleId)) return ([responsibleId], false);
+        if (active.Any(m => m.UserId == responsibleId && m.Role != "viewer")) return ([responsibleId], false);
         if (active.Any(m => m.UserId == ownerId)) return ([ownerId], false);
         foreach (var roles in new[] { new[] { "owner", "manager" }, ["member"] })
         {
