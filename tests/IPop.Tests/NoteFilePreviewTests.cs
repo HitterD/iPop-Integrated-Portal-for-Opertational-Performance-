@@ -7,6 +7,7 @@ using IPop.Infrastructure.Notes;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -116,6 +117,28 @@ public class NoteFilePreviewTests
         Assert.Equal(1, docs.RenderCalls);
         Assert.Equal(2, store.Puts);
         Assert.Equal(1, await t.Verify().NoteFilePreviews.CountAsync());
+    }
+
+    [Fact]
+    public async Task A_conversion_that_fails_logs_the_file_id_and_extension_not_the_name()
+    {
+        using var t = new TestDb();
+        var a = t.AddUser("a");
+        var page = await PageAsync(t, a.Id);
+        var store = new MemStore(t);
+        var file = await FileAsync(t, store, page, a.Id, "Slip Gaji Budi Hartono.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        var log = new ChatLogCapture();
+        var svc = new NoteFilePreviewService(t.Verify(), new NoteService(t.Verify()), store, new FakeDocs { Fail = true }, new FakeDocs { Fail = true },
+            new FakeDocs(), new FakeDocs(), LoggerFactory.Create(b => b.AddProvider(log))
+                .CreateLogger<NoteFilePreviewService>());
+
+        await svc.GetAsync(a.Id, page, file, Ct);
+
+        var line = Assert.Single(log.Lines).Text;
+        Assert.Contains(file.ToString(), line);
+        Assert.Contains("docx", line);
+        Assert.Contains("InvalidDataException", line);
+        Assert.DoesNotContain("Budi", line);
     }
 
     [Fact]

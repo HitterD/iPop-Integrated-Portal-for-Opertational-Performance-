@@ -13,6 +13,14 @@ public static class ChatLogText
         return name.Length > 33 && name[32] == '_' && Guid.TryParseExact(name[..32], "N", out _) ? name[..32] : "-";
     }
 
+    /// The extension of a name or path, only when it looks like one ("pdf"): the text after a dot in "Surat.Budi Hartono" is still the name. "-" otherwise.
+    public static string Extension(string? name)
+    {
+        var last = name is null ? "" : name[(name.LastIndexOfAny(['/', '\\']) + 1)..];
+        var ext = last.LastIndexOf('.') is var dot and >= 0 ? last[(dot + 1)..] : "";
+        return ext.Length is > 0 and <= 5 && ext.All(char.IsAsciiLetterOrDigit) ? ext.ToLowerInvariant() : "-";
+    }
+
     public static string Failure(Exception ex) => ex switch
     {
         SynoException s => $"SynoException (code {s.Code?.ToString() ?? "-"}, {s.Cause ?? s.FailureCode})",

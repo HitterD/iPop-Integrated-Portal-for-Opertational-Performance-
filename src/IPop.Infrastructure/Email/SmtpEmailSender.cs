@@ -15,8 +15,7 @@ public sealed class SmtpEmailSender(SmtpSettingsStore store, ILogger<SmtpEmailSe
         var (opt, _) = await store.EffectiveAsync(ct);
         if (!opt.IsConfigured)
         {
-            log.LogInformation("Email (not sent, SMTP not configured) to {To}: {Subject}",
-                string.Join(", ", msg.To), msg.Subject);
+            log.LogInformation("Email not sent, SMTP not configured ({Count} recipient(s))", msg.To.Count);
             return;
         }
         await SendWithAsync(opt, msg, ct);

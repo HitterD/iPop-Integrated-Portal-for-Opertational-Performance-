@@ -1,4 +1,6 @@
 using System.Text.Json;
+using MailKit.Net.Smtp;
+using IPop.Infrastructure.Chat;
 using IPop.Application.Email;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
@@ -54,7 +56,9 @@ public sealed class EmailOutboxProcessor(IPopDbContext db, IEmailSender sender, 
             {
                 m.LastError = ex.Message;
                 m.NextAttemptAt = now + Backoff(m.Attempts);
-                log.LogWarning(ex, "Email {Id} attempt {Attempt} failed", m.Id, m.Attempts);
+                // no exception object: a mail server's answer quotes the address. LastError (database) keeps it.
+                log.LogWarning("Email {Id} attempt {Attempt} failed: {Error}\n{Stack}", m.Id, m.Attempts,
+                    ex is SmtpCommandException smtp ? $"SmtpCommandException ({smtp.StatusCode}, {smtp.ErrorCode})" : ChatLogText.Failure(ex), ex.StackTrace);
                 failure ??= ex;
             }
             // Saved per mail and not cancellable: the whole batch of 20 used to be saved once at the end, so a pod

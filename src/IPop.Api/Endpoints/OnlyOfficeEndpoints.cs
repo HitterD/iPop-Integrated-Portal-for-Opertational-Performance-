@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using IPop.Infrastructure.Chat;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -117,7 +118,8 @@ public static class OnlyOfficeEndpoints
             var signed = OnlyOfficeJwt.VerifiedCallback(http.Request.Headers.Authorization.ToString(), bodyToken, jwtSecret, DateTimeOffset.UtcNow);
             if (signed is null)
             {
-                logger.LogWarning("OnlyOffice callback for {Path} rejected: missing or invalid JWT", path);
+                logger.LogWarning("OnlyOffice callback for a .{Extension} document on {Server} (link of user {UserId}) rejected: missing or invalid JWT",
+                    ChatLogText.Extension(path), server, userId);
                 return Results.Json(new { error = 1 }, statusCode: 403);
             }
             var payload = signed.Value.Deserialize<CallbackPayload>();
@@ -147,7 +149,8 @@ public static class OnlyOfficeEndpoints
                 var saver = await PickSaverAsync(svc, SaverCandidates(userId, payload.Users), server, cleanPath, logger, ct);
                 if (saver is null)
                 {
-                    logger.LogWarning("OnlyOffice save of {Path} refused: no editor in the session may write it on the NAS", cleanPath);
+                    logger.LogWarning("OnlyOffice save of a .{Extension} document (key {Key}) on {Server} (link of user {UserId}) refused: no editor in the session may write it on the NAS",
+                        ChatLogText.Extension(cleanPath), payload.Key, server, userId);
                     return Results.Json(new { error = 1 });
                 }
 
@@ -179,7 +182,8 @@ public static class OnlyOfficeEndpoints
                         CreatedAt = DateTime.UtcNow
                     });
                     await db.SaveChangesAsync(ct);
-                    logger.LogInformation("Dokumen {Path} berhasil disimpan kembali ke Synology NAS via OnlyOffice.", cleanPath);
+                    logger.LogInformation("Dokumen .{Extension} (key {Key}) di {Server} berhasil disimpan kembali oleh user {UserId} via OnlyOffice.",
+                        ChatLogText.Extension(cleanPath), payload.Key, server, saver.Value);
 
                     // Status 2 closes the session: the new mtime gives the next opener a fresh key by itself.
                     // Status 6 keeps it open, so the saved state is mapped back to the running session's key.
@@ -193,7 +197,9 @@ public static class OnlyOfficeEndpoints
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "Gagal mengunggah dokumen editan OnlyOffice ke Synology: {Error}", ex.Message);
+                    // no exception object or message: a NAS or I/O error may quote the path
+                    logger.LogError("Gagal mengunggah dokumen editan OnlyOffice .{Extension} (key {Key}) di {Server} oleh user {UserId}: {Error}\n{Stack}",
+                        ChatLogText.Extension(cleanPath), payload.Key, server, saver.Value, ChatLogText.Failure(ex), ex.StackTrace);
                     return Results.Json(new { error = 1 });
                 }
             }
@@ -294,7 +300,8 @@ public static class OnlyOfficeEndpoints
         try { return await svc.CanWriteAsync(userId, server, path, null, ct); }
         catch (SynoException ex)
         {
-            logger.LogInformation("OnlyOffice write check for {User} on {Path} failed: {Error}", userId, path, ex.Message);
+            logger.LogInformation("OnlyOffice write check for user {UserId} on a .{Extension} document on {Server} failed: {Error}",
+                userId, ChatLogText.Extension(path), server, ChatLogText.Failure(ex));
             return false;
         }
     }
@@ -324,11 +331,11 @@ public static class OnlyOfficeEndpoints
 
     /// These links act as the user's NAS credential for whoever holds them, so they are signed
     /// with a server secret (derived from Jwt:Key) — never a constant that ships in the source.
-    private static byte[] LinkKey(IConfiguration cfg) => HMACSHA256.HashData(
+    internal static byte[] LinkKey(IConfiguration cfg) => HMACSHA256.HashData(
         Encoding.UTF8.GetBytes(cfg["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required")),
         Encoding.UTF8.GetBytes("ipop-onlyoffice-file-link-v2"));
 
-    private static string CreateFileToken(byte[] key, Guid userId, string server, string path, long exp)
+    internal static string CreateFileToken(byte[] key, Guid userId, string server, string path, long exp)
     {
         var raw = $"{userId:N}\n{server}\n{path}\n{exp}";
         return Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(raw)));
