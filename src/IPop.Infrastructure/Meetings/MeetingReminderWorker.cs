@@ -114,6 +114,8 @@ public sealed class MeetingReminderWorker(IServiceScopeFactory scopeFactory, ILo
                     + (IPop.Application.Hall.HallBooking.RoomKey(row.Meeting.Location) is not null && !string.IsNullOrEmpty(row.Meeting.RoomPassword)
                         ? $" Passcode: {IPop.Application.Hall.RoomPasswords.Format(row.Meeting.RoomPassword)}" : ""),
                 target: new NotificationTarget(UserId: row.UserId),
+                // The link names the room or the calendar event, so the meeting names itself.
+                meta: new NotificationMeta(TargetKey: NotificationTargetKey.For("meeting", row.Meeting.Id)),
                 // Stable per reminder row: SentAt is saved once per batch, so a batch that fails half-way used to
                 // publish the already-sent reminders again every minute until the meeting started.
                 idempotencyKey: $"reminder-{row.Id:N}",

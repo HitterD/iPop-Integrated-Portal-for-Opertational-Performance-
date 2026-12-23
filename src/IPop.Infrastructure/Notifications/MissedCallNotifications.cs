@@ -66,6 +66,7 @@ public static class MissedCallNotifications
             };
             // The link is the Recents tab, so the call names itself.
             NotificationFocus.Stamp(req, delivery, room.EndedAt ?? now, new NotificationMeta(TargetKey: NotificationTargetKey.For("call", room.Id)));
+            if (await Calls.CallBackNeeds.CalledSinceAsync(db, room, uid, ct)) delivery.NeedsResolvedAt = now;
             db.NotificationDeliveries.Add(delivery);
             try { await db.SaveChangesAsync(ct); added.Add(uid); }
             catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); }
