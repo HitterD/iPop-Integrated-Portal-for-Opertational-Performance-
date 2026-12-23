@@ -658,7 +658,7 @@ else if (State.IsOpen)
                                     <li>Under <b>Notifications</b>, choose <b>Allow</b>.</li>
                                     <li>Reload this page.</li>
                                 </ol>
-                                Still nothing? In Windows <b>Settings â†’ System â†’ Notifications</b>, make sure Notifications and <b>Google Chrome</b> are on, and <b>Do not disturb</b> is off.
+                                Still nothing? In Windows <b>Settings → System → Notifications</b>, make sure Notifications and <b>Google Chrome</b> are on, and <b>Do not disturb</b> is off.
                             </div>
                         </div>
                     }
@@ -667,7 +667,7 @@ else if (State.IsOpen)
                         <div class="setting-item">
                             <div class="setting-info">
                                 <div class="setting-name">Toasts in This Browser</div>
-                                <div class="setting-hint">@(Push.Subscribed ? "On â€” messages, calls, and iPop notifications are sent to this device" : "Off â€” turn on to receive Windows toasts")</div>
+                                <div class="setting-hint">@(Push.Subscribed ? "On — messages, calls, and iPop notifications are sent to this device" : "Off — turn on to receive Windows toasts")</div>
                             </div>
                             <label class="toggle">
                                 <input type="checkbox" checked="@Push.Subscribed" disabled="@pushBusy" @onchange="TogglePush" />
@@ -678,7 +678,7 @@ else if (State.IsOpen)
                         <div class="setting-item">
                             <div class="setting-info">
                                 <div class="setting-name">Chat Message Content in Toasts</div>
-                                <div class="setting-hint">Turn off so toasts only say "New message" â€” useful on screens others can see</div>
+                                <div class="setting-hint">Turn off so toasts only say "New message" — useful on screens others can see</div>
                             </div>
                             <label class="toggle">
                                 <input type="checkbox" checked="@pushPreview" @onchange="TogglePushPreview" />
@@ -726,11 +726,11 @@ else if (State.IsOpen)
                             {
                                 <div class="push-device">
                                     <div class="setting-info">
-                                        <div class="setting-name">@attempt.Kind Â· @attempt.Status</div>
-                                        <div class="setting-hint">@attempt.Attempts attempt(s) Â· @attempt.CreatedAt.ToLocalTime().ToString("HH:mm:ss") @attempt.Code</div>
+                                        <div class="setting-name">@attempt.Kind · @attempt.Status</div>
+                                        <div class="setting-hint">@attempt.Attempts attempt(s) · @attempt.CreatedAt.ToLocalTime().ToString("HH:mm:ss") @attempt.Code</div>
                                         @if (attempt.DeviceOutcome is { } outcome)
                                         {
-                                            <div class="setting-hint">HP: @outcome@(attempt.DeviceReportedAt is { } at ? $" Â· {at.ToLocalTime():HH:mm:ss}" : "")@(attempt.DeviceDetail is { Length: > 0 } dd ? $" Â· {dd}" : "")</div>
+                                            <div class="setting-hint">HP: @outcome@(attempt.DeviceReportedAt is { } at ? $" · {at.ToLocalTime():HH:mm:ss}" : "")@(attempt.DeviceDetail is { Length: > 0 } dd ? $" · {dd}" : "")</div>
                                         }
                                     </div>
                                 </div>
@@ -883,7 +883,7 @@ else if (State.IsOpen)
                                     <label>Start</label>
                                     <AppTimePicker @bind-Value="settings.QuietStart" AriaLabel="Quiet hours start" />
                                 </div>
-                                <span class="time-sep">â€”</span>
+                                <span class="time-sep">—</span>
                                 <div class="time-input">
                                     <label>End</label>
                                     <AppTimePicker @bind-Value="settings.QuietEnd" AriaLabel="Quiet hours end" />
