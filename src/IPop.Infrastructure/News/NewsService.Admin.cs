@@ -35,6 +35,7 @@ public sealed partial class NewsService
             CreatedAt = now
         });
         await db.SaveChangesAsync(ct);
+        await ResolveAckAsync(newsId, StillAsked(newsId));
         await BroadcastChangedAsync(ct);
         return new NewsResultDto(true, null, null);
     }
