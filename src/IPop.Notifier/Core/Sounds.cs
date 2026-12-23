@@ -13,9 +13,11 @@ public static class Sounds
     /// The person's picks (set at sign-in and whenever they change in iPop; defaults until then).
     public static NotificationSoundPrefs Prefs { get; set; } = NotificationSoundPrefs.Default;
 
-    /// The sound file for a notification, or null when the person chose "No sound" for its module.
+    /// The sound file for a notification, or null when the server marked it silent or the person chose "No sound" for
+    /// its module.
     public static string? For(Notice n)
     {
+        if (n.Silent) return null;
         var (module, urgent) = NotificationSoundPrefs.ModuleFor(n.Module, n.EventType);
         return Prefs.FileFor(module, urgent);
     }

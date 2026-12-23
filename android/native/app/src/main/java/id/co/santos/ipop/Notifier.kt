@@ -20,7 +20,8 @@ import androidx.core.app.RemoteInput
 
 /**
  * Builds every notification from an FCM data payload (all values are strings):
- * kind (chat|notif|call|close|test), title, body, url, tag, callId, actionToken, apiBase, roomId, sender, channel.
+ * kind (chat|notif|call|close|test), title, body, url, tag, callId, actionToken, apiBase, roomId, sender, channel,
+ * sound ("none" = no sound or vibration; read for notif).
  */
 object Notifier {
     const val ID = 1
@@ -83,6 +84,8 @@ object Notifier {
             .setPriority(if (d["urgent"] == "1") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (d["channel"] == "mail") NotificationCompat.CATEGORY_EMAIL else NotificationCompat.CATEGORY_MESSAGE)
             .setOnlyAlertOnce(false)
+            // A channel's sound cannot be switched per message; this silences only this notification.
+            .setSilent(PushSound.silent(d))
             .build()
         return notify(c, tag, n)
     }

@@ -1,4 +1,4 @@
-// JVM checks for the pure self-update and call-ring rules. Compiles UpdateJson/UpdateManifest/UpdateFile/CallRing
+// JVM checks for the pure self-update, call-ring and push-sound rules. Compiles UpdateJson/UpdateManifest/UpdateFile/CallRing
 // straight from :app (no android.* in them) together with checks/src. No test library: main() prints ok/FAIL and
 // exits 1 on a failure.
 //   .\gradlew.bat :checks:updaterChecks :checks:callChecks      (both also run with `check`)
@@ -6,7 +6,7 @@ plugins {
     id 'org.jetbrains.kotlin.jvm'
 }
 
-def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt', 'CallRing.kt', 'CallMedia.kt']
+def pure = ['UpdateJson.kt', 'UpdateManifest.kt', 'UpdateFile.kt', 'CallRing.kt', 'CallMedia.kt', 'PushSound.kt']
 
 sourceSets {
     main {
@@ -42,7 +42,7 @@ def sdkDir = {
 }
 def callChecks = tasks.register('callChecks', JavaExec) {
     group = 'verification'
-    description = 'Runs the incoming-call ring / call volume (CallRing) and video-call service / metered (CallMedia) checks on the JVM.'
+    description = 'Runs the incoming-call ring / call volume (CallRing), video-call service / metered (CallMedia) and silent push (PushSound) checks on the JVM.'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'id.co.santos.ipop.checks.CallRingChecksKt'
     args new File(sdkDir(), 'platforms/android-36/android.jar').absolutePath

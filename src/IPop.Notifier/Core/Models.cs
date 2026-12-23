@@ -3,7 +3,7 @@ namespace IPop.Notifier.Core;
 /// What the server pushes on /hubs/notification "notificationReceived" (NotificationDeliveryState).
 public sealed record Delivery(Guid RequestId, Guid UserId, string Status, string? Channel, int AttemptCount,
     DateTime? DeliveredAt, DateTime? ReadAt, DateTime? AcknowledgedAt,
-    string? Title, string? Body, string? EventType, string? Priority, string? TargetUrl, Guid? ActorId = null);
+    string? Title, string? Body, string? EventType, string? Priority, string? TargetUrl, Guid? ActorId = null, string? Sound = null);
 
 /// Chat toast ("desktopToast"): same shape as the browser's Web Push payload.
 /// SenderId (1.5.0): who wrote it, so a leader's or VIP's chat opens a window instead of a toast.
@@ -13,7 +13,7 @@ public sealed record ToastPayload(string Kind, string Title, string Body, string
 /// One row of /api/notifications/v1/inbox.
 public sealed record InboxItem(Guid Id, string Type, string Title, string Body, string Source, DateTime At, bool IsRead,
     string Priority, string? TargetUrl = null, DateTime? SnoozedUntil = null,
-    Guid? ActorId = null, string? ActorName = null, string? EventType = null);
+    Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? Sound = null);
 
 public sealed record InboxPage(List<InboxItem> Items, int TotalCount, int UnreadCount, int Page, int PageSize);
 
@@ -29,13 +29,18 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
     /// inbox row before it snoozes or marks read.
     public bool Synthetic { get; init; }
 
+    /// The server sent sound "none": popup and toast as usual, no sound (also when it comes back after a snooze).
+    public bool Silent { get; init; }
+
     /// Module (icon + label) comes from the event type first: a system notice ("system.epop_import") stays "iPop"
     /// even when its link opens Mail.
     public static Notice From(Delivery d) => new(d.RequestId, NotifierSettings.ModuleOf(d.EventType), d.EventType ?? "system",
-        d.Title ?? "iPop", d.Body ?? "", d.Priority ?? "normal", d.TargetUrl, (d.DeliveredAt ?? DateTime.UtcNow).ToUniversalTime(), d.ActorId);
+        d.Title ?? "iPop", d.Body ?? "", d.Priority ?? "normal", d.TargetUrl, (d.DeliveredAt ?? DateTime.UtcNow).ToUniversalTime(), d.ActorId)
+        { Silent = NotifierSettings.IsSilent(d.Sound) };
 
     public static Notice From(InboxItem i, string? eventType = null) => new(i.Id, ModuleOfInbox(i), eventType ?? EventTypeOfInbox(i), i.Title, i.Body,
-        i.Priority, i.TargetUrl, i.At.ToUniversalTime(), i.ActorId, i.ActorName);
+        i.Priority, i.TargetUrl, i.At.ToUniversalTime(), i.ActorId, i.ActorName)
+        { Silent = NotifierSettings.IsSilent(i.Sound) };
 
     /// Kind and tier with these settings: a leader or VIP, an emergency, a mandatory memo or priority high always
     /// needs action (NotifierSettings.AlwaysAct); otherwise the kind's tier from Settings › Categories.
