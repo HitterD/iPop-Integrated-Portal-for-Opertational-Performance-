@@ -30,7 +30,7 @@ namespace IPop.Tests;
 /// everyone else keeps theirs, and a deleted comment leaves "Message deleted".
 public class NoteNotificationCleanupTests
 {
-    private const string Secret = "gaji Sari 12.500.000";
+    internal const string Secret = "gaji Sari 12.500.000";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private sealed class NoBroadcast : INotificationRealtimeBroadcaster
@@ -44,10 +44,10 @@ public class NoteNotificationCleanupTests
         public bool Verify(string password, string hash) => false;
     }
 
-    private static NotificationGatewayService Gateway(IPopDbContext db) => new(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new NoBroadcast());
+    internal static NotificationGatewayService Gateway(IPopDbContext db) => new(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new NoBroadcast());
 
     /// Maya owns the notes; Rina and Budi are colleagues, in the chat "Line 2" with her.
-    private sealed class World : IAsyncDisposable
+    internal sealed class World : IAsyncDisposable
     {
         private readonly ChatNikPrivacyWorld chat = new();
         private WebApplication app = null!;
@@ -65,6 +65,7 @@ public class NoteNotificationCleanupTests
             (w.app, w.http) = await w.chat.StartAsync(a => a.MapNotes(), b =>
             {
                 b.Services.AddScoped<INoteService, NoteService>();
+                b.Services.AddScoped<INotificationNeeds>(sp => new NotificationNeeds(sp.GetRequiredService<IPopDbContext>(), NullLogger<NotificationNeeds>.Instance));
                 b.Services.AddScoped<INotificationGatewayService>(sp => Gateway(sp.GetRequiredService<IPopDbContext>()));
                 b.Services.AddSingleton((IHubContext<NotesHub>)DispatchProxy.Create<IHubContext<NotesHub>, NotesHubRevocationTests.Rec>());
                 b.Services.AddScoped<IProjectService>(_ => throw new NotSupportedException());
@@ -272,7 +273,7 @@ public class NoteNotificationCleanupTests
     }
 
     /// Fails every SQL command that contains the text.
-    private sealed class Breaks(string sql) : DbCommandInterceptor
+    internal sealed class Breaks(string sql) : DbCommandInterceptor
     {
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default) =>
             c.CommandText.Contains(sql) ? throw new IOException(Secret) : base.ReaderExecutingAsync(c, e, r, ct);
@@ -284,7 +285,7 @@ public class NoteNotificationCleanupTests
         new(new DbContextOptionsBuilder<IPopDbContext>(w.T.Options).AddInterceptors(new Breaks(sql)).Options);
 
     /// Out of "Line 2": left, removed, deleted with the room, or taken out of the project the room belongs to.
-    private static async Task OutOfRoom(IPopDbContext db, World w, string how, ILoggerFactory? logs = null)
+    internal static async Task OutOfRoom(IPopDbContext db, World w, string how, ILoggerFactory? logs = null)
     {
         if (how == "project")
         {
@@ -337,6 +338,28 @@ public class NoteNotificationCleanupTests
         Assert.False(w.T.Verify().ChatRoomMembers.Any(m => m.RoomId == w.Line2 && m.UserId == w.Rina.Id && m.LeftAt == null));
         var line = Assert.Single(logs.Lines, l => l.Text.Contains("Notes:")).Text;
         Assert.DoesNotContain(Secret, line);
+    }
+
+    /// The clean-up itself breaks: while the notifications are looked up, or while their removal is saved.
+    [Theory]
+    [InlineData("FROM \"NotificationDeliveries\"")]
+    [InlineData("DELETE FROM \"NotificationDeliveries\"")]
+    public async Task A_failure_while_removing_or_saving_is_logged_without_content_and_leaves_nothing_half_done(string sql)
+    {
+        await using var w = await World.StartAsync();
+        var page = await w.Page("Plan"); await w.Share(page, room: w.Line2);
+        await w.Comment(page, Secret, w.Rina);
+        await w.T.Verify().ChatRoomMembers.Where(m => m.RoomId == w.Line2 && m.UserId == w.Rina.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.LeftAt, DateTime.UtcNow));
+        using var logs = new ChatLogCapture();
+        using var factory = new LoggerFactory([logs]);
+        await using var db = Broken(w, sql);
+
+        await NoteService.ClearRoomNotificationsAsync(db, w.Line2, [w.Rina.Id], factory.CreateLogger<NoteService>());
+
+        var line = Assert.Single(logs.Lines, l => l.Text.Contains("Notes:")).Text;
+        Assert.DoesNotContain(Secret, line);
+        Assert.Equal([Secret], w.Texts(w.Rina, page));
+        Assert.DoesNotContain(db.ChangeTracker.Entries(), e => e.State is not EntityState.Unchanged);   // the caller's next save is not affected
     }
 
     [Fact]
