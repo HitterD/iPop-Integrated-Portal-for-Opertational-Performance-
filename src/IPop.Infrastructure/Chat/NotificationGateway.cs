@@ -165,7 +165,7 @@ public sealed class NotificationGateway(
         {
             Id = Guid.NewGuid(),
             ClientId = client.Id,
-            IdempotencyKey = $"chat-emergency-{Guid.NewGuid():N}",
+            IdempotencyKey = $"chat-emergency-{messageId ?? Guid.NewGuid():N}",
             Priority = "high",
             EventType = "chat.emergency",
             Title = $"EMERGENCY in {roomName}",

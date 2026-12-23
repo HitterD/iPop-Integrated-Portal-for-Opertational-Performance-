@@ -501,7 +501,8 @@ public sealed partial class ChatService
         });
         WriteAudit(roomId, "member_removed", actorId, userId, null, null, now2);
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return new MemberResultDto(true, null);
     }
 
@@ -613,7 +614,8 @@ public sealed partial class ChatService
         if (transferred != null)
             WriteAudit(roomId, "ownership_transferred", userId, transferred.UserId, null, null, now);
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return new MemberResultDto(true, null);
     }
 }

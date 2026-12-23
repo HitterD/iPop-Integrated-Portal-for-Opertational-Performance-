@@ -60,5 +60,14 @@ async function push(d) { let task; events.push({data:{json:()=>d},waitUntil(p){t
   const other={url:'https://ipop.test/mail',got:[],postMessage(m){this.got.push(m);}};windows=[other];
   await message({type:'ipop-tab-closing',v:1,session:'s1',apiBase:'https://api.test'});
   assert.deepEqual(reports,[['https://api.test/api/push/tab',{session:'s1',open:true}]]);assert.equal(other.got[0].type,'ipop-push-repair');
+  // A deleted message closes its own toast, not the one of a newer message in the same chat.
+  const toast=messageId=>({data:{messageId},closed:false,close(){this.closed=true;}});
+  const closes=async(d,...list)=>{notifications=list;await push({kind:'close',tag:'chat:r',...d});return list.map(n=>n.closed);};
+  assert.deepEqual(await closes({messageId:'m1'},toast('m1')),[true]);
+  assert.deepEqual(await closes({messageId:'m1'},toast('m2')),[false]);
+  assert.deepEqual(await closes({messageId:'m1'},toast(undefined)),[true]);
+  assert.deepEqual(await closes({},toast('m2')),[true]);
+  notifications=[];context.self.registration.showNotification=async(title,options)=>{shown.push({title,options});};
+  await push({kind:'chat',acct:'a'.repeat(16),tag:'chat:r',title:'R',messageId:'m9'});assert.equal(shown.at(-1).options.data.messageId,'m9');
   console.log('Push worker tests passed: focus/background/cooldown, calls, repair, account privacy, preferences, failure diagnostics, bounded state.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

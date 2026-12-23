@@ -30,10 +30,20 @@ public static partial class PasscodeMask
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex LinkFragment();
 
-    public static string Title(string? text) => Written().Replace(MeetingLinkMask.Hide(text), "$1 hidden");
+    /// Our own title "New passcode: {meeting}" names the meeting, whatever it is called ("2026").
+    private const string OwnTitle = "New passcode: ";
 
-    public static string Body(string? text) =>
-        WrittenCut().Replace(Written().Replace(NoticeLine().Replace(MeetingLinkMask.Hide(text), "Open iPop to see the passcode."), "$1 hidden"), "$1 hidden");
+    public static string Title(string? text)
+    {
+        var t = Written().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "$1 hidden");
+        return t.StartsWith(OwnTitle, StringComparison.Ordinal) ? OwnTitle + TypedValues(t[OwnTitle.Length..], wholeText: false) : TypedValues(t, wholeText: false);
+    }
+
+    public static string Body(string? text)
+    {
+        var t = NoticeLine().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "Open iPop to see the passcode.");
+        return TypedValues(WrittenCut().Replace(Written().Replace(t, "$1 hidden"), "$1 hidden"), wholeText: true);
+    }
 
     /// A meeting link without its fragment, where the passcode is; any other address is unchanged.
     public static string? Url(string? url) =>

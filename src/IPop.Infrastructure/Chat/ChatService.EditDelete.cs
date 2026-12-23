@@ -101,7 +101,8 @@ public sealed partial class ChatService
         message.DeletedByType = (isAdmin && message.SenderId != userId) ? "admin" : "self";
         message.DeletedAt = DateTime.UtcNow;
 
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageMessageDeletedAsync(db, message, ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
 
         return new MessageResultDto(true, await MapOneAsync(message, userId, ct), null);
     }

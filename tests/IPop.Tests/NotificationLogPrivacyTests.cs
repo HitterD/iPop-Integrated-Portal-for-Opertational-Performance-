@@ -64,6 +64,7 @@ public class NotificationLogPrivacyTests
         using var t = new TestDb();
         var (recipient, room) = Seed(t);
         var sender = t.AddUser(Sender);
+        t.AddMember(room.Id, sender.Id); t.AddMember(room.Id, recipient.Id);
         var message = new ChatMessage { Id = Guid.NewGuid(), RoomId = room.Id, SenderId = sender.Id, Type = "text", Content = Text, CreatedAt = DateTime.UtcNow };
         t.Db.ChatMessages.Add(message);
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = message.Id, UserId = recipient.Id, NotifyAttempts = earlierAttempts, CreatedAt = DateTime.UtcNow });

@@ -126,6 +126,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         var desktopPcs = await DesktopUsersAsync(job, now, ct);
         if (job.Kind == "chat") await ChatHistoryAsync(job, ct);
         if (job.Kind == "call") await MissedCallHistoryAsync(job, ct);
+        if (job.Kind == "close") { await ExpandCloseAsync(job, now, ct); return; }
         if (!AnyOn)
         {
             job.LastError = "push-disabled";
@@ -287,7 +288,9 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
                     ? (native is { IsConfigured: true } n
                         ? await n.SendAsync(sub, payload, ttl, urgent, ct)
                         : new PushSendOutcome(PushSendResult.Rejected, "native-disabled"))
-                    : await transport.SendAsync(sub, JsonSerializer.Serialize(payload, Json), ttl, urgent, TopicOf(payload.Tag), ct);
+                    : await transport.SendAsync(sub, JsonSerializer.Serialize(payload, Json), ttl, urgent,
+                        // A close for one message must not replace a newer message of that chat still waiting at the push service.
+                        payload is { Kind: "close", MessageId: not null } ? null : TopicOf(payload.Tag), ct);
                 Apply(row, outcome, now);
                 if (row.Status == Status.Gone) gone.Add(sub.Id);
                 // Final failures used to vanish into debug logs; a toast nobody got must be visible.
@@ -358,9 +361,66 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         "chat" => ChatAudienceAsync(job, only, now, ct),
         "notif" => NotifAudienceAsync(job, only, now, ct),
+        "close" => Task.FromResult<Audience?>(CloseAudience(job, only)),
         "test" => Task.FromResult<Audience?>(TestAudience(job, only)),
         _ => Task.FromResult<Audience?>(null),
     };
+
+    /// Takes a toast away (NotificationCleanup.StageClose): RefId = what it was about, Title = its tag, EventType "message" = only
+    /// while the toast still shows that message.
+    private static Audience CloseAudience(PushJob job, IReadOnlyCollection<Guid>? only)
+    {
+        var users = Restrict(ParseIds(job.UserIds), only);
+        return new Audience("close", users,
+            uid => users.Contains(uid) ? new PushPayload("close", "", "", null, job.Title ?? "", MessageId: job.EventType == "message" ? job.RefId : null) : null,
+            false, job.CreatedAt + TimeSpan.FromHours(12));
+    }
+
+    /// Only browsers and phones that were sent such a toast: a push that shows nothing is not free on the web.
+    private async Task ExpandCloseAsync(PushJob job, DateTime now, CancellationToken ct)
+    {
+        var users = ParseIds(job.UserIds);
+        var tag = job.Title ?? "";
+        var room = tag.StartsWith("chat:") && Guid.TryParse(tag.AsSpan(5), out var r) ? r : (Guid?)null;
+        await CloseOnDesktopAsync(job, users, room, now, ct);
+        if (!AnyOn) return;
+
+        var since = now - NotificationCleanup.ToastLife;
+        var shown = db.PushDeliveries.AsNoTracking().Where(d => users.Contains(d.UserId) && d.CreatedAt >= since && d.Status == Status.Accepted);
+        var mention = $"chat-mention-{job.RefId:N}";
+        shown = room is null ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close")
+            : job.EventType == "message" ? shown.Where(d => d.Job.RefId == job.RefId && d.Kind != "close"
+                || d.Job.Kind == "notif" && db.NotificationRequests.Any(q => q.Id == d.Job.RefId && q.IdempotencyKey.StartsWith(mention)))
+            : shown.Where(d => d.Kind == "chat");
+        var ids = await shown.Select(d => d.SubscriptionId).Distinct().ToListAsync(ct);
+        foreach (var s in await db.PushSubscriptions.AsNoTracking().Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.UserId, s.Endpoint }).ToListAsync(ct))
+            if (Deliverable(s.Endpoint) && users.Contains(s.UserId))
+                db.PushDeliveries.Add(NewDelivery(job, s.Id, s.UserId, s.Endpoint, "close", null, job.CreatedAt + TimeSpan.FromHours(12), now));
+    }
+
+    /// The bell everywhere, and the Notifier's popup and toast of that chat. The Notifier can only close a whole chat, so an old
+    /// message does not take a newer one's toast along. Never fails the push part.
+    private async Task CloseOnDesktopAsync(PushJob job, List<Guid> users, Guid? room, DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            if (realtime is not null)
+                await realtime.ToUsersAsync(await db.Users.AsNoTracking().Where(u => users.Contains(u.Id)).Select(u => u.Nik).ToListAsync(ct),
+                    IPop.Application.Realtime.RealtimeEvents.NotificationsChanged, ct: ct);
+            if (desktop is null || room is not { } roomId) return;
+            if (job.EventType == "message")
+            {
+                var at = await db.ChatMessages.AsNoTracking().Where(m => m.Id == job.RefId).Select(m => m.CreatedAt).FirstOrDefaultAsync(ct);
+                if (now - at > TimeSpan.FromMinutes(10)
+                    && await db.ChatMessages.AsNoTracking().AnyAsync(m => m.RoomId == roomId && m.CreatedAt > at && !m.IsDeleted && m.Type != "system", ct)) return;
+            }
+            var online = now - NotifierDevice.OnlineWindow;
+            foreach (var user in await db.NotifierDevices.AsNoTracking().Where(d => users.Contains(d.UserId) && d.LastSeenAt >= online).Select(d => d.UserId).Distinct().ToListAsync(ct))
+                await desktop.ChatReadAsync(user, roomId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { log.LogWarning("Closing toasts for job {JobId} on the Notifier failed ({Error}).", job.Id, ex.GetType().Name); }
+    }
 
     private static Audience TestAudience(PushJob job, IReadOnlyCollection<Guid>? only)
     {
@@ -476,6 +536,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
             var body = isGroup ? $"{msg.SenderName}: {preview}" : preview;
             var changed = await IPop.Infrastructure.Notifications.ChatHistoryNotifications.UpsertAsync(db, msg.RoomId, msg.SenderId, name, body,
                 recipients, msg.CreatedAt, ct);
+            await ChatNotificationCleanup.RecheckAsync(db, msg.Id, changed, ct);
             IPop.Infrastructure.Notifications.ChatHistoryNotifications.DetachRows(db);
             if (changed.Count > 0 && realtime is not null)
             {
@@ -497,7 +558,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     {
         var req = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == job.RefId)
             .Select(r => new { r.Id, r.Title, r.Body, r.TargetUrl, r.EventType, r.Priority }).FirstOrDefaultAsync(ct);
-        if (req is null) return null;
+        if (req is null || req.Body == NotificationCleanup.DeletedText) return null;   // deleted while this waited
         var eventType = job.EventType ?? req.EventType;
         var priority = job.Priority ?? req.Priority;
         var isChat = NotificationGatewayService.ClassifyEventType(eventType) == "chat";
@@ -525,7 +586,7 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
         return new Audience(isChat ? "chat" : "notif", recipients.ToList(),
             uid => recipients.Contains(uid)
                 ? new PushPayload(isChat ? "chat" : "notif", title, previewOff.Contains(uid) ? "New message" : req.Body,
-                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency)
+                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null)
                 : null,
             priority == "high", job.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 24));
     }
@@ -546,6 +607,10 @@ public sealed class PushDispatcher(IPopDbContext db, IWebPushTransport transport
     /// The stored notification still has it for the invitee inside iPop.
     private static PushPayload HidePasscodes(PushPayload p) =>
         p with { Title = PasscodeMask.Title(p.Title), Body = PasscodeMask.Body(p.Body), Url = PasscodeMask.Url(p.Url) };
+
+    /// The message a mention links to (/chat/{room}?jump={message}).
+    private static Guid? JumpOf(string? url) =>
+        url?.IndexOf("?jump=", StringComparison.Ordinal) is > 0 and var i && Guid.TryParse(url.AsSpan(i + 6), out var id) ? id : null;
 
     internal static Guid? ChatRoomOf(string? url) =>
         url is not null && url.StartsWith("/chat/") && url.Length >= 42 && Guid.TryParse(url.AsSpan(6, 36), out var id) ? id : null;

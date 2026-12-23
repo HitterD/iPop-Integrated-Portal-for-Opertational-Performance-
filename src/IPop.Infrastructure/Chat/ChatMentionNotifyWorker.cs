@@ -47,6 +47,12 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                     {
                         try
                         {
+                            // Deleted, or the person was removed, before their mention went out.
+                            if (mention.Message.IsDeleted || !await db.ChatRoomMembers.AnyAsync(m => m.RoomId == mention.Message.RoomId && m.UserId == mention.UserId && m.LeftAt == null, stoppingToken))
+                            {
+                                mention.NotifiedAt = now;
+                                continue;
+                            }
                             if (blocked.Contains((mention.UserId, mention.Message.SenderId)))
                             {
                                 mention.NotifiedAt = now;
@@ -66,6 +72,7 @@ public sealed class ChatMentionNotifyWorker(IServiceScopeFactory scopeFactory, I
                             var roomName = mention.Message.Room?.Name ?? senderName;
                             await gateway.SendMentionNotificationAsync(mention.UserId, senderName, roomName, preview, true, stoppingToken,
                                 mention.MessageId, mention.Message.RoomId, mention.Message.SenderId);
+                            await IPop.Infrastructure.Notifications.ChatNotificationCleanup.RecheckAsync(db, mention.MessageId, [mention.UserId], stoppingToken);
                             mention.NotifiedAt = DateTime.UtcNow;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

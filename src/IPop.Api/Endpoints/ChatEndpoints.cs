@@ -43,7 +43,7 @@ public static partial class ChatEndpoints
 
             var result = await svc.GetRoomsAsync(userId.Value, roomTab, p, size, ct);
             return Results.Ok(result);
-        });
+        }).AddEndpointFilter<IPop.Api.Notifications.OutsidePasscodeFilter>();
 
         // GET /api/chat/rooms/{roomId}
         g.MapGet("/rooms/{roomId:guid}", async (Guid roomId,
@@ -144,7 +144,7 @@ public static partial class ChatEndpoints
 
             var result = await svc.GetMessagesAsync(roomId, userId.Value, p, size, ct);
             return Results.Ok(result);
-        });
+        }).AddEndpointFilter<IPop.Api.Notifications.OutsidePasscodeFilter>();
 
         // GET /api/chat/rooms/{roomId}/attachments?take=200 — all room attachments for Files & Media drawer
         g.MapGet("/rooms/{roomId:guid}/attachments", async (Guid roomId, int? take,

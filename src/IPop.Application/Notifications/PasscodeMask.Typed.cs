@@ -1,0 +1,58 @@
+using System.Text.RegularExpressions;
+
+namespace IPop.Application.Notifications;
+
+/// Passcodes, passwords, PINs and OTPs the way people type them in chat, mail and comments (audit 2026-12-23, S4).
+/// Three shapes: a name, at most two words, ":" or "=" and any value; a name followed by bare digits; a value in a URL.
+public static partial class PasscodeMask
+{
+    // Names nobody uses for anything else, short ones that are also a verb or a score, and "sandi", also a first name: chat history
+    // starts with "Sandi Pratama: ...", so only a few known words may stand between it and the value.
+    private const string Clear = @"pass(?:code|word|wd)|pwd|kata sandi|kode (?:sandi|akses|masuk|otp|verifikasi|keamanan|rahasia|pin)|(?:access|security|verification|one[- ]time) code";
+    private const string Short = @"otp|pin|pass";
+    private const string Named = Before + "(?:(?<n>" + Clear + "|" + Short + ")" + After + Words + "|(?<n>sandi)" + After + Known + ")";
+    private const string Known = @"(?:[ \t]+(?:rapat|meeting|zoom|teams|wifi|room|ruang|baru|new|saya|anda|kamu|kita|your|my|the|nya|ini|itu|is|adalah|untuk|for)){0,2}";
+    private const string Before = @"(?<![\p{L}\p{N}?&#;%/=.@])[*_~`]{0,3}";
+    private const string After = @"(?:nya)?(?![\p{L}\p{N}])";
+    // "Passcode rapat Zoom:". Not when the words say the number is something else.
+    private const string Words = @"(?:[ \t]+\(?(?!(?:tiket|ticket|nomor|no|number|telepon|telp|hp|phone|tanggal|tgl|date|jam|sampai|until|berlaku|valid|invoice|faktur|harga|total|biaya|lokasi|location|map|order|po)\b)\p{L}[\p{L}\p{N}-]{0,19}\)?){0,2}";
+    private const string Colon = @"[*_~`\s]{0,4}(?:[:=]|(?<=\s)(?:is|adalah|ialah|yaitu)(?=\s))[\s*_~`""'(\[]{0,6}";
+    private const string Close = @"[*_~`""')\]]{0,3}";
+    // 4-10 digits in any grouping, but not a date and not the start of an amount or a longer number (phone).
+    private const string Digits = @"(?![0-9]{1,2}[-/.][0-9]{1,2}[-/.](?:19|20)[0-9]{2})(?!(?:19|20)[0-9]{2}-[0-9]{2}-)[0-9](?:[ \t\u00a0-]{0,3}[0-9]){3,9}(?![0-9]|[.,:/][0-9])";
+    // Letters or signs together with a digit: "aB3xY9", "Santos2026!".
+    private const string Mixed = @"(?!https?:|rp\.?[0-9]|idr|usd)(?=[^\s<>]*[0-9])(?=[^\s<>]*[^\s<>0-9.,:/()\[\]-])[^\s<>]{3,63}[^\s<>.,;:!?)\]*_~`""']";
+
+    private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    [GeneratedRegex(Named + Colon + "(?:" + Digits + "|" + Mixed + ")" + Close, Opt)]
+    private static partial Regex Typed();
+
+    /// No ":": only a few harmless words may stand between, and passcode/password need exactly six digits.
+    [GeneratedRegex(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt)]
+    private static partial Regex TypedBare();
+    private const string Plain = Known + @"[ \t*_~`(]{1,4}";
+
+    /// Letters only ("Password: rahasia"): when nothing else follows on the line.
+    [GeneratedRegex(Before + "(?<n>" + Clear + ")" + After + Words + @"[*_~`\s]{0,4}[:=][ \t*_~`""'(\[]{0,6}(?!(?:hidden|required|wajib|expired|salah|wrong|invalid|changed|reset|lupa|baru|nanti|tba)\b)[^\s<>0-9:/…]{4,64}(?=[ \t]*\r?$)", Opt | RegexOptions.Multiline)]
+    private static partial Regex TypedWord();
+
+    /// Cut short by a preview: whatever of the value is left at the very end.
+    [GeneratedRegex("(?:" + Before + "(?<n>" + Clear + ")" + After + Words + Colon + @"[^\s<>…]{1,64}?|" + Named + Colon + @"[0-9][0-9 -]{0,9})(?=\s*(?:…|\.\.\.)\s*$|\s*\z)", Opt)]
+    private static partial Regex TypedCut();
+
+    /// https://us02web.zoom.us/j/…?pwd=…, also encoded inside another address.
+    [GeneratedRegex(@"(?<=(?:[?&#;]|%(?:25)*(?:3F|26|23))(?:pwd|passcode|password|passwd|pass|pin|otp)(?:=|%(?:25)*3D))[^\s&#<>""']+", Opt)]
+    private static partial Regex UrlValue();
+
+    private static string TypedValues(string text, bool wholeText)
+    {
+        text = Typed().Replace(text, "${n} hidden");
+        text = TypedBare().Replace(text, "${n} hidden");
+        return wholeText ? TypedCut().Replace(TypedWord().Replace(text, "${n} hidden"), "${n} hidden") : text;
+    }
+
+    /// A chat message as the Notifier may show it. Cards stored as JSON ([poll], [note]) are not text and stay as they are.
+    public static string Message(string? content) =>
+        content is { Length: > 0 } && content[0] is not ('{' or '[') ? Body(content) : content ?? "";
+}
