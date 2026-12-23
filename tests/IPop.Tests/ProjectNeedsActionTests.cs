@@ -306,6 +306,22 @@ public sealed class ProjectNeedsActionTests
         Assert.Empty(Waiting(h, h.Member, task));
     }
 
+    [Fact]
+    public async Task Due_today_of_a_task_with_a_very_long_title_fits_the_column()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var task = await TaskAsync(h);
+        var title = new string('a', 187) + "😀" + new string('b', 100);   // the cut falls inside the emoji
+        await h.T.Verify().ProjectTasks.Where(t => t.Id == task).ExecuteUpdateAsync(s => s.SetProperty(t => t.Title, title));
+        await TickAsync(h);
+        // SQLite does not enforce the length, PostgreSQL does.
+        await using var db = h.T.Verify();
+        var max = db.Model.FindEntityType(typeof(NotificationRequest))!.FindProperty(nameof(NotificationRequest.Title))!.GetMaxLength();
+        Assert.Equal(200, max);
+        Assert.Equal("Due today: " + new string('a', 187) + "…", Assert.Single(DueToday(h, h.Member)).Request.Title);
+        Assert.Equal(new string('x', 200), ProjectNotifications.Fit(new string('x', 200)));
+    }
+
     [Theory]
     [InlineData("reminder")]
     [InlineData("done")]

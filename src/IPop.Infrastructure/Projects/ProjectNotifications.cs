@@ -98,6 +98,17 @@ public static class ProjectNotifications
         ? db.UserRoles.AnyAsync(r => r.UserId == userId && r.Role.Name == "Admin" && db.Projects.Any(p => p.Id == projectId && p.IsActive), ct)
         : db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == userId && m.Project.IsActive, ct);
 
+    private const int MaxTitle = 200;   // NotificationRequest.Title
+
+    /// A task title may be 300 characters; PostgreSQL refuses a notification title that does not fit.
+    internal static string Fit(string title)
+    {
+        if (title.Length <= MaxTitle) return title;
+        var end = MaxTitle - 1;
+        if (char.IsHighSurrogate(title[end - 1])) end--;   // never half an emoji
+        return title[..end] + "…";
+    }
+
     /// Tells one person in the project something. Nothing is sent to someone who cannot open the project, and what was
     /// written while they lost access is taken back.
     internal static async Task PublishAsync(IPopDbContext db, INotificationGatewayService gateway, Guid projectId, Guid userId, string eventType,
@@ -105,6 +116,7 @@ public static class ProjectNotifications
         NotificationMeta? meta = null)
     {
         if (!await CanOpenAsync(db, projectId, userId, ct, asAdmin)) return;
+        title = Fit(title);
         var target = new NotificationTarget(UserId: userId);
         if (meta is null) await gateway.PublishInternalAsync(Client, eventType, title, message, target, actorId, key, priority, targetUrl, ct);
         else await gateway.PublishInternalAsync(Client, eventType, title, message, target, meta, actorId, key, priority, targetUrl, ct);
