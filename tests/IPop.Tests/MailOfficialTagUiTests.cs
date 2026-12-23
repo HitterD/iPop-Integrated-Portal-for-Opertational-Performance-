@@ -79,10 +79,10 @@ public sealed class MailOfficialTagUiTests
     [Fact]
     public void The_effect_texts_are_ready_for_the_switch()
     {
-        Assert.Equal("Shows a quiet pop-up, no sound", MailTagEffect.Of(Kpi)!.Text);
+        Assert.Equal("Shows a normal pop-up", MailTagEffect.Of(Kpi)!.Text);
         Assert.Equal("Notifies, and stays in Needs action until marked Done", MailTagEffect.Of(Sign)!.Text);
         Assert.Equal("Goes to the list only, no pop-up", MailTagEffect.Of(Info)!.Text);
-        Assert.Equal("Notifies recipients immediately", MailTagEffect.Of(Urgent)!.Text);
+        Assert.Equal("Notifies, and stays in Needs action until replied to or marked Done", MailTagEffect.Of(Urgent)!.Text);
     }
 
     [Fact]
@@ -93,10 +93,10 @@ public sealed class MailOfficialTagUiTests
         await cut.Find(".mc-tagbtn").ClickAsync(new());
         string? Effect(string name) => cut.FindAll(".mc-tagpop-it").First(b => b.QuerySelector(".mtag")!.TextContent == name).QuerySelector("em")?.TextContent;
         foreach (var name in new[] { "KPI", "SIGN", "INFO", "URGENT" }) Assert.Contains($"{name} meaning", cut.Find(".mc-tagpop").TextContent);
-        Assert.Equal(IfLive("Shows a quiet pop-up, no sound"), Effect("KPI"));
+        Assert.Equal(IfLive("Shows a normal pop-up"), Effect("KPI"));
         Assert.Equal(IfLive("Notifies, and stays in Needs action until marked Done"), Effect("SIGN"));
         Assert.Equal(IfLive("Goes to the list only, no pop-up"), Effect("INFO"));
-        Assert.Equal(IfLive("Notifies recipients immediately"), Effect("URGENT"));
+        Assert.Equal(IfLive("Notifies, and stays in Needs action until replied to or marked Done"), Effect("URGENT"));
         Assert.Null(Effect("FINANCE"));                                 // an official tag Admin added has no set effect
         Assert.Null(Effect("Team"));
         Assert.Equal(MailTagEffect.Live, cut.Find(".mc-tagpop").TextContent.Contains("no effect on notifications"));
@@ -115,7 +115,10 @@ public sealed class MailOfficialTagUiTests
         await Pick(cut, "INFO");
         Assert.Equal(IfLive("Goes to the list only, no pop-up"), Line());
         await Pick(cut, "URGENT");
-        Assert.Equal(IfLive("Notifies recipients immediately"), Line());
+        Assert.Equal(IfLive("Notifies, and stays in Needs action until replied to or marked Done"), Line());
+        await Pick(cut, "SIGN");                                        // a reply does not end SIGN
+        Assert.Equal(IfLive("Notifies, and stays in Needs action until marked Done"), Line());
+        await Pick(cut, "SIGN");
         await Pick(cut, "URGENT");
         Assert.Equal(IfLive("Goes to the list only, no pop-up"), Line());
         await cut.Find("input.subject-input").InputAsync(new() { Value = "x" });

@@ -6,20 +6,27 @@ namespace IPop.Web.Services;
 public sealed record MailTagEffect(string Icon, string Text, bool Hot = false)
 {
     /// The one switch for every text that promises an effect (Tag menu, "no effect on notifications", the line under the subject).
-    /// Off until mail notifications really follow the tags: turn it on in the PR that sends them to Notifications.
-    public static readonly bool Live = false;
+    /// The texts say what the server does (NotificationQuiet, NotificationEffects, MailService.Needs) and no more: URGENT is held
+    /// back in quiet hours and Busy, so not "immediately"; KPI is sent with sound "none", but no app reads that
+    /// yet, so not "no sound".
+    public static readonly bool Live = true;
 
     /// Null for personal tags and for official tags Admin added: they have no effect on notifications.
     public static MailTagEffect? Of(MailTagDto tag)
     {
-        if (tag.Id == MailOfficialTags.Urgent) return new("bell-ring", "Notifies recipients immediately", true);
+        if (tag.Id == MailOfficialTags.Urgent) return new("bell-ring", "Notifies, and stays in Needs action until replied to or marked Done", true);
         if (tag.Id == MailOfficialTags.Sign) return new("pen-line", "Notifies, and stays in Needs action until marked Done");
-        if (tag.Id == MailOfficialTags.Kpi) return new("bell", "Shows a quiet pop-up, no sound");
+        if (tag.Id == MailOfficialTags.Kpi) return new("bell", "Shows a normal pop-up");
         if (tag.Id == MailOfficialTags.Info) return new("inbox", "Goes to the list only, no pop-up");
         return null;
     }
 
-    /// Several tags: the strongest one decides.
+    /// Several tags: the strongest one decides. With SIGN next to URGENT a reply is not enough, only Done.
     public static MailTagEffect? Strongest(IEnumerable<MailTagDto> tags)
-        => !Live ? null : MailOfficialTags.StrongestFirst(tags).Select(Of).FirstOrDefault(e => e is not null);
+    {
+        if (!Live) return null;
+        var all = MailOfficialTags.StrongestFirst(tags).ToList();
+        var first = all.Select(Of).FirstOrDefault(e => e is not null);
+        return first is { Hot: true } && all.FirstOrDefault(t => t.Id == MailOfficialTags.Sign) is { } sign ? first with { Text = Of(sign)!.Text } : first;
+    }
 }
