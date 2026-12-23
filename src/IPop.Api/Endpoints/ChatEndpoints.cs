@@ -7,6 +7,7 @@ using IPop.Application.Rbac;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Calendar;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -747,7 +748,7 @@ public static partial class ChatEndpoints
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // The rows are gone already; a leftover file is only wasted space.
-                    log.LogWarning(ex, "Could not delete chat file {Path} of deleted room {RoomId}", file.Path, roomId);
+                    log.LogWarning("Could not delete stored chat file {FileId} of deleted room {RoomId}: {Error}", ChatLogText.FileId(file.Path), roomId, ChatLogText.Failure(ex));
                 }
             }
             return Results.Ok(new { success = true });

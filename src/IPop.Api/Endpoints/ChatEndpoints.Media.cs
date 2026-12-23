@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using IPop.Api.Chat;
 using IPop.Api.Rbac;
 using IPop.Application.Chat;
 using IPop.Application.Files;
@@ -127,6 +128,7 @@ public static partial class ChatEndpoints
                 var isImage = IsImageMime(mime);
                 var isVideo = IsVideoMime(mime);
                 var isRaster = IsRasterImageMime(mime);
+                var attachmentId = Guid.NewGuid();   // known up front so log lines can name the file without its name
 
                 int? width = ParseBoundedInt(form[$"width_{i}"], 1, 16384);
                 int? height = ParseBoundedInt(form[$"height_{i}"], 1, 16384);
@@ -150,7 +152,7 @@ public static partial class ChatEndpoints
                             break;
                         case ThumbResult.Failed:
                             http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("ChatEndpoints")
-                                .LogInformation("No thumbnail for chat image {File} (not decodable); the original is shown instead.", safeName);
+                                .LogInformation("No thumbnail for chat attachment {AttachmentId} (not decodable); the original is shown instead.", attachmentId);
                             break;
                     }
                 }
@@ -169,12 +171,12 @@ public static partial class ChatEndpoints
                     }
                 }
 
-                var storage = await StoreAttachmentBytesAsync(http, fileSvc, env, roomId, chatPath, uniqueName, safeName, file, thumbName, thumbBytes, isImage, ct);
+                var storage = await StoreAttachmentBytesAsync(http, fileSvc, env, roomId, chatPath, uniqueName, attachmentId, file, thumbName, thumbBytes, isImage, ct);
                 if (storage.Error is not null) return storage.Error;
 
                 var attachment = new ChatAttachment
                 {
-                    Id = Guid.NewGuid(),
+                    Id = attachmentId,
                     MessageId = null,
                     FileName = safeName,
                     FileSize = file.Length,
@@ -216,7 +218,7 @@ public static partial class ChatEndpoints
             var name = inline == true ? null : attachment.FileName;
 
             if (TryLocalFile(env.ContentRootPath, attachment.SynologyServer, attachment.SynologyPath, out var localFile))
-                return CachedFile(http, Results.File(localFile, mime, name, enableRangeProcessing: true));
+                return new LocalFileResult(CachedFile(http, Results.File(localFile, mime, name, enableRangeProcessing: true)), localFile);
 
             try
             {
@@ -266,7 +268,7 @@ public static partial class ChatEndpoints
 
             var thumbMime = attachment.ThumbnailPath!.EndsWith(".thumb.jpg", StringComparison.OrdinalIgnoreCase) ? "image/jpeg" : mime;
             if (TryLocalFile(env.ContentRootPath, attachment.SynologyServer, attachment.ThumbnailPath, out var localThumb))
-                return CachedFile(http, Results.File(localThumb, thumbMime, fileDownloadName: null, enableRangeProcessing: true));
+                return new LocalFileResult(CachedFile(http, Results.File(localThumb, thumbMime, fileDownloadName: null, enableRangeProcessing: true)), localThumb);
 
             try
             {
@@ -384,7 +386,7 @@ public static partial class ChatEndpoints
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     var logger = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("ChatEndpoints");
-                    logger?.LogWarning(ex, "Failed to persist lazy video poster for attachment {AttachmentId}", id);
+                    logger?.LogWarning("Failed to persist lazy video poster for attachment {AttachmentId}: {Error}", id, ChatLogText.Failure(ex));
                     return Results.Json(new { code = "storage_unavailable", message = "Could not store video thumbnail." }, statusCode: 503);
                 }
             }
@@ -405,9 +407,9 @@ public static partial class ChatEndpoints
         a.Height,
         a.DurationSeconds);
 
-    private static async Task<(string Server, string StoredPath, string? ThumbnailPath, IResult? Error)> StoreAttachmentBytesAsync(
+    internal static async Task<(string Server, string StoredPath, string? ThumbnailPath, IResult? Error)> StoreAttachmentBytesAsync(
         HttpContext http, IFileAccessService fileSvc, IWebHostEnvironment env, Guid roomId,
-        string chatPath, string uniqueName, string safeName, IFormFile file,
+        string chatPath, string uniqueName, Guid attachmentId, IFormFile file,
         string? thumbName, byte[]? thumbBytes, bool isImage, CancellationToken ct)
     {
         if (fileSvc.HasServiceAccount)
@@ -443,39 +445,49 @@ public static partial class ChatEndpoints
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 var logger = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("ChatEndpoints");
-                logger?.LogWarning(ex, "Synology service-account upload failed for room {RoomId} to {Server}:{Path}: {Error}",
-                    roomId, fileSvc.ServiceServer, $"{chatPath}/{uniqueName}", ex.Message);
+                logger?.LogWarning("Synology service-account upload failed for attachment {AttachmentId} in room {RoomId} to {Server}: {Error}",
+                    attachmentId, roomId, fileSvc.ServiceServer, ChatLogText.Failure(ex));
                 return ("", "", null, Results.Json(new { code = "storage_unavailable",
                     message = "The file server is not reachable right now. Try again in a moment." }, statusCode: 503));
             }
         }
 
         var log = http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("ChatEndpoints");
-        log?.LogWarning("No Synology service account configured (Synology:ServiceAccount:Username/Password) — chat attachment '{File}' in room {RoomId} stored on local disk instead of the NAS.",
-            safeName, roomId);
+        log?.LogWarning("No Synology service account configured (Synology:ServiceAccount:Username/Password) — chat attachment {AttachmentId} in room {RoomId} stored on local disk instead of the NAS.",
+            attachmentId, roomId);
 
-        var dir = Path.Combine(env.ContentRootPath, "chat-files", roomId.ToString("N"));
-        Directory.CreateDirectory(dir);
-        var full = Path.Combine(dir, uniqueName);
-        await using (var fs = File.Create(full))
-        await using (var src = file.OpenReadStream())
-            await src.CopyToAsync(fs, ct);
-
-        var localStoredPath = Path.Combine("chat-files", roomId.ToString("N"), uniqueName).Replace('\\', '/');
-        string? localThumbPath = null;
-
-        if (thumbBytes is not null && thumbName is not null)
+        // An I/O error here quotes the full path, which the framework would log if it escaped.
+        try
         {
-            var thumbFull = Path.Combine(dir, thumbName);
-            await File.WriteAllBytesAsync(thumbFull, thumbBytes, ct);
-            localThumbPath = Path.Combine("chat-files", roomId.ToString("N"), thumbName).Replace('\\', '/');
-        }
-        else if (isImage)
-        {
-            localThumbPath = localStoredPath;
-        }
+            var dir = Path.Combine(env.ContentRootPath, "chat-files", roomId.ToString("N"));
+            Directory.CreateDirectory(dir);
+            var full = Path.Combine(dir, uniqueName);
+            await using (var fs = File.Create(full))
+            await using (var src = file.OpenReadStream())
+                await src.CopyToAsync(fs, ct);
 
-        return ("local", localStoredPath, localThumbPath, null);
+            var localStoredPath = Path.Combine("chat-files", roomId.ToString("N"), uniqueName).Replace('\\', '/');
+            string? localThumbPath = null;
+
+            if (thumbBytes is not null && thumbName is not null)
+            {
+                var thumbFull = Path.Combine(dir, thumbName);
+                await File.WriteAllBytesAsync(thumbFull, thumbBytes, ct);
+                localThumbPath = Path.Combine("chat-files", roomId.ToString("N"), thumbName).Replace('\\', '/');
+            }
+            else if (isImage)
+            {
+                localThumbPath = localStoredPath;
+            }
+
+            return ("local", localStoredPath, localThumbPath, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log?.LogWarning("Chat attachment {AttachmentId} in room {RoomId}: local disk write failed: {Error}", attachmentId, roomId, ChatLogText.Failure(ex));
+            return ("", "", null, Results.Json(new { code = "storage_unavailable",
+                message = "Could not store the file. Try again in a moment." }, statusCode: 503));
+        }
     }
 
     private static int? ParseBoundedInt(string? raw, int min, int max) =>

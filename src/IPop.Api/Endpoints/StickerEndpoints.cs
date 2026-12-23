@@ -1,5 +1,6 @@
 using IPop.Application.Chat;
 using IPop.Application.Files;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using SixLabors.ImageSharp;
@@ -44,7 +45,7 @@ public static class StickerEndpoints
 
         // "Make sticker" from an image in a chat the caller can read.
         g.MapPost("/from-attachment/{attachmentId:guid}", async (Guid attachmentId, HttpContext http, IStickerService svc,
-            IFileAccessService fileSvc, IConfiguration cfg, IWebHostEnvironment env, IPopDbContext db, CancellationToken ct) =>
+            IFileAccessService fileSvc, IConfiguration cfg, IWebHostEnvironment env, IPopDbContext db, ILoggerFactory logs, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
@@ -67,6 +68,12 @@ public static class StickerEndpoints
                 return await StoreAsync(buffered, userId.Value, svc, fileSvc, cfg, env, ct);
             }
             catch (SynoException) { return Error("storage_unavailable", 502); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A disk error quotes the stored path, which ends in the sender's file name.
+                logs.CreateLogger("IPop.Chat.Stickers").LogWarning("Sticker from attachment {AttachmentId} failed: {Error}", attachmentId, ChatLogText.Failure(ex));
+                return Error("storage_unavailable", 502);
+            }
         });
 
         g.MapPost("/{id:guid}/save", async (Guid id, HttpContext http, IStickerService svc, IPopDbContext db, CancellationToken ct) =>

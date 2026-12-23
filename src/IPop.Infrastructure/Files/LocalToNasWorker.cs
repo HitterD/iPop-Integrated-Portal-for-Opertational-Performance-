@@ -1,5 +1,6 @@
 using IPop.Application.Files;
 using IPop.Application.Notifications;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -30,9 +31,12 @@ public sealed class LocalToNasWorker(IServiceScopeFactory scopes, IConfiguration
         {
             try { await RunOnceAsync(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception ex) { log.LogWarning(ex, "Local → NAS move failed; will retry"); }
+            catch (Exception ex) { LogFailedPass(ex); }
         } while (await timer.WaitForNextTickAsync(ct));
     }
+
+    // These files are chat and mail attachments: an exception can quote the sender's file name, so only its kind is logged.
+    internal void LogFailedPass(Exception ex) => log.LogWarning("Local → NAS move failed; will retry: {Error}", ChatLogText.Failure(ex));
 
     /// Moves what it can; returns (moved, stillWaiting). Public for tests and the admin "retry now".
     public async Task<(int Moved, int Waiting)> RunOnceAsync(CancellationToken ct)
@@ -61,7 +65,7 @@ public sealed class LocalToNasWorker(IServiceScopeFactory scopes, IConfiguration
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // NAS still down: stop this round, the rest waits for the next one.
-                log.LogInformation("NAS not reachable yet ({Error}); {Count} file(s) still on the server.", ex.Message, pending.Count - moved);
+                log.LogInformation("NAS not reachable yet ({Error}); {Count} file(s) still on the server.", ChatLogText.Failure(ex), pending.Count - moved);
                 break;
             }
         }
