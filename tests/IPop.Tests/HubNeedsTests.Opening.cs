@@ -49,6 +49,39 @@ public partial class HubNeedsTests
         Assert.Equal($"/hub/{topic}", news.TargetUrl);
     }
 
+    /// Owner decision: a Hub question gets through "Important only" also when it is asked in the opening post. One
+    /// notification each: "hub.ask" for the person asked ("hub.mention" if named too), nothing louder for the rest.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_the_person_asked_in_the_opening_post_gets_a_pop_up_under_Important_only(bool alsoNamed)
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        foreach (var user in new[] { w.Dedi.Id, w.Yuli.Id })
+            w.T.Db.NotificationPreferences.Add(new NotificationPreference { Id = Guid.NewGuid(), UserId = user, ImportantOnly = true });
+        await w.T.Db.SaveChangesAsync();
+
+        var topic = await TopicAsync(w, s, ask: w.Yuli.Id, need: alsoNamed ? $"{At(w.Yuli)} how much is left?" : "How much is left?");
+
+        await using var v = w.T.Verify();
+        var rows = await v.NotificationDeliveries
+            .Select(d => new { d.UserId, d.Request.EventType, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.QuietReason }).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        var question = Assert.Single(rows, r => r.UserId == w.Yuli.Id);
+        var news = Assert.Single(rows, r => r.UserId == w.Dedi.Id);
+        Assert.Equal((alsoNamed ? "hub.mention" : "hub.ask", (string?)null), (question.EventType, question.QuietReason));
+        Assert.Equal(("hub.topic_new", (string?)"important_only"), (news.EventType, news.QuietReason));
+        Assert.Equal((news.Title, news.Body), (question.Title, question.Body));   // the words don't change
+        var op = await v.HubPosts.Where(p => p.TopicId == topic && p.Kind == "op").Select(p => p.Id).SingleAsync();
+        Assert.Equal($"/hub/{topic}?p={op}", question.TargetUrl);
+        Assert.Null(Assert.Single(await UntilAsync(w, w.Yuli.Id)));   // a question waits with no time limit
+        await ReadAsync(s, w.Yuli.Id, topic);
+        Assert.Equal([question.EventType], await OpenAsync(w, w.Yuli.Id));
+
+        await OutAsync(w, s, topic, leave: false);
+        Assert.False(await v.NotificationDeliveries.AnyAsync(d => d.UserId == w.Yuli.Id));
+    }
+
     /// Before this change the opening mention arrived as "hub.topic_new" with a time limit; those rows still wait to be read.
     [Fact]
     public async Task An_opening_mention_written_as_a_new_topic_still_waits_to_be_read()
@@ -150,7 +183,7 @@ public partial class HubNeedsTests
         var ppic = HubMentions.Token(new HubSegment.Department(w.Dedi.DepartmentId!.Value, "PPIC"));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Hub.CreateAsync(w.Rina.Id,
             new CreateHubTopicRequest("change", "Mocca 25g", $"{ppic} how much is left?", null, [w.Dedi.Id, w.Yuli.Id], AskUserId: w.Yuli.Id), request.Token));
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.ask"], await OpenAsync(w, w.Yuli.Id));
         Assert.Equal(["hub.mention"], await OpenAsync(w, w.Dedi.Id));
     }
 

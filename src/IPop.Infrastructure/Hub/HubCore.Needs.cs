@@ -6,8 +6,8 @@ namespace IPop.Infrastructure.Hub;
 
 // "Needs action" of a topic (notification contract section 4). A mention ends once the topic is read past its post; a question
 // ends once it no longer waits for the person (answered, deleted, or the topic solved), as in the Hub badge. Both share one
-// row per topic (hub:{topicId}), so the row waits as long as either does. A question in the post that starts a topic can
-// arrive as "hub.topic_new", which waits for nothing by itself (RequireOpeningAsync).
+// row per topic (hub:{topicId}), so the row waits as long as either does. A person both named and asked in the post that
+// starts a topic gets "hub.mention", which alone would end by reading: RequireOpeningAsync makes it wait for the answer.
 public sealed partial class HubCore
 {
     /// Call after the change is committed; <paramref name="people"/> null = everyone the topic still waits for.
@@ -51,8 +51,8 @@ public sealed partial class HubCore
             await needs.ResolveAsync(done, key, NotificationNeed.Reply, looked, CancellationToken.None);
         });
 
-    /// Call after the opening post is notified; takes no request token and a failure is only logged. A mention waits by
-    /// itself ("hub.mention"); a question waits until answered, with no time limit, also when the person was named too.
+    /// Call after the opening post is notified; takes no request token and a failure is only logged. A mention and a
+    /// question ("hub.ask") wait by themselves; a question also waits with no time limit when the person was named too.
     public async Task RequireOpeningAsync(Guid topicId, Guid? askedId, IReadOnlyCollection<Guid> named)
     {
         if (needs is null) return;

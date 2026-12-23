@@ -105,10 +105,10 @@ public partial class HubNeedsTests
     {
         var w = HubWorld.Make(); var s = Over(w, w.T.Db);
         var topic = await TopicAsync(w, s, ask: w.Dedi.Id);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+        Assert.Equal(["hub.ask"], await OpenAsync(w, w.Dedi.Id));
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
         await ReadAsync(s, w.Dedi.Id, topic);
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+        Assert.Equal(["hub.ask"], await OpenAsync(w, w.Dedi.Id));
         await PostAsync(s, w.Dedi.Id, topic, "40 rolls");
         Assert.Empty(await OpenAsync(w, w.Dedi.Id));
     }
@@ -138,7 +138,7 @@ public partial class HubNeedsTests
         Assert.True((await res.AddPointAsync(w.Rina.Id, topic, new HubPointRequest(HubPointKinds.Decision, "Stop buying.", null, null), default)).Success);
         Assert.True((await res.SolveAsync(w.Rina.Id, topic, new HubSolveRequest(false, null), default)).Success);
 
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));    // the other topic's
+        Assert.Equal(["hub.ask"], await OpenAsync(w, w.Dedi.Id));    // the other topic's
         Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));      // still unread
         await using var v = w.T.Verify();
         Assert.True(await v.NotificationDeliveries.AnyAsync(d => d.UserId == w.Dedi.Id && d.NeedsResolvedAt == null && d.TargetKey == $"hub:{other}"));
@@ -270,7 +270,7 @@ public partial class HubNeedsTests
         Assert.Equal("not_found", (await s.Hub.MarkReadAsync(w.Lina.Id, topic, default)).Error);
         Assert.Equal("not_found", (await s.Hub.PostAsync(w.Lina.Id, topic, new CreateHubPostRequest("Hi", null, null, null), default)).Error);
         Assert.Equal(["hub.mention"], await OpenAsync(w, w.Yuli.Id));
-        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+        Assert.Equal(["hub.ask"], await OpenAsync(w, w.Dedi.Id));
         await using var v = w.T.Verify();
         Assert.False(await v.NotificationDeliveries.AnyAsync(d => d.UserId == w.Lina.Id));
     }
