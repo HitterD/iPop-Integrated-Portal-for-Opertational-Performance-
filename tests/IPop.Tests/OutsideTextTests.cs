@@ -193,7 +193,7 @@ public class OutsideTextTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         IPop.Api.Notifications.OutsideNoteFilter.Hide(new NoteThreadDto(Guid.NewGuid(), text, null, At, null, [new(Guid.NewGuid(), null, "x", null, text, At)]));
         PasscodeMask.JoinLink("https://x.test/?" + text);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(4), $"{piece}: {watch.Elapsed}");
+        Assert.True(watch.Elapsed < LoadTest.Limit, $"{piece}: {watch.Elapsed}");
     }
 
     // ── harness ──
