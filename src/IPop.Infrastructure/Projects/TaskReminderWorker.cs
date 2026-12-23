@@ -45,10 +45,10 @@ public sealed class TaskReminderWorker(IServiceScopeFactory scopeFactory, ILogge
         var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
         var gateway = scope.ServiceProvider.GetService<INotificationGatewayService>();
         if (gateway is null) return;
-        await RunOnceAsync(db, gateway, DateTime.UtcNow, log, ct);
+        await RunOnceAsync(db, gateway, DateTime.UtcNow, log, ct, scope.ServiceProvider.GetService<INotificationNeeds>());
     }
 
-    public static async Task RunOnceAsync(IPopDbContext db, INotificationGatewayService gateway, DateTime now, ILogger log, CancellationToken ct)
+    public static async Task RunOnceAsync(IPopDbContext db, INotificationGatewayService gateway, DateTime now, ILogger log, CancellationToken ct, INotificationNeeds? needs = null)
     {
         // Reminder yang jatuh tempo: DueDate - OffsetHours <= now, belum terkirim,
         // tugas belum selesai, dan punya DueDate. Perbandingan dievaluasi di memori
@@ -107,6 +107,8 @@ public sealed class TaskReminderWorker(IServiceScopeFactory scopeFactory, ILogge
                         targetUrl: $"/projects/{row.Task.ProjectId}?task={row.Task.Id}",
                         ct: ct);
                 }
+
+                await ProjectNeeds.RecheckAsync(db, needs, row.Task.Id, row.Task.DueDate!.Value, assignees, log);
 
                 // Tandai terkirim SETELAH publish berhasil — kegagalan mencoba lagi tick berikutnya.
                 var entity = await db.ProjectTaskReminders.FirstOrDefaultAsync(r => r.Id == row.Id, ct);

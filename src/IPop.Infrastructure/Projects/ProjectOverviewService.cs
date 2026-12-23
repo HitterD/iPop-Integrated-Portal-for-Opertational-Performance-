@@ -4,6 +4,7 @@ using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using static IPop.Infrastructure.Projects.ProjectAccess;
 
 namespace IPop.Infrastructure.Projects;
@@ -12,7 +13,8 @@ namespace IPop.Infrastructure.Projects;
 /// Hours of a task = EstimatedHours spread evenly over its working days (Mon-Fri minus the project's holidays/off days)
 /// between StartDate (or DueDate when only that is set) and DueDate, split equally between its assignees. Tasks without an
 /// estimate count 0 hours but still count as tasks. Done and soft-deleted tasks are ignored.
-public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewayService? gateway = null) : IProjectOverviewService
+public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewayService? gateway = null, INotificationNeeds? needs = null,
+    ILogger<ProjectOverviewService>? log = null) : IProjectOverviewService
 {
     public const int CapacityHours = 40;
     public const int WorkloadWeeks = 8;
@@ -280,7 +282,9 @@ public sealed class ProjectOverviewService(IPopDbContext db, INotificationGatewa
             db.ProjectTaskAssignees.Add(new ProjectTaskAssignee { TaskId = task.Id, UserId = request.ToUserId, AssignedAt = now });
             db.ProjectTaskActivities.Add(new ProjectTaskActivity { Id = Guid.NewGuid(), TaskId = task.Id, ActorId = userId, Action = "assignee_added", NewValue = to, CreatedAt = now });
         }
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
 
         if (gateway is not null)
         {

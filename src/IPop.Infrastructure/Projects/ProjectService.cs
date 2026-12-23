@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace IPop.Infrastructure.Projects;
 
 public sealed partial class ProjectService(IPopDbContext db, INotificationGatewayService? notificationGateway = null,
-    Microsoft.Extensions.Logging.ILogger<ProjectService>? log = null) : IProjectService
+    Microsoft.Extensions.Logging.ILogger<ProjectService>? log = null, INotificationNeeds? needs = null) : IProjectService
 {
     private Task<bool> CanMutateTasksAsync(Guid actorId, Guid projectId, CancellationToken ct) =>
         db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == actorId
@@ -801,7 +801,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         task.UpdatedAt = DateTime.UtcNow;
 
         if (activityRows.Count > 0) db.ProjectTaskActivities.AddRange(activityRows);
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await RecalculateProgressAsync(task.ProjectId, ct);
         if (hookOldStage is not null) await ProjectTaskHooks.AfterStatusChangeAsync(db, notificationGateway, task, hookOldStage, hookOldOption, actorId, ct);
 
@@ -891,7 +893,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             Action = "assignee_removed", OldValue = (await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Name).FirstOrDefaultAsync(ct)) ?? userId.ToString(),
             CreatedAt = DateTime.UtcNow
         });
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         return new MemberResultDto(true, null);
     }
 
@@ -991,7 +995,9 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         }
 
         task.UpdatedAt = DateTime.UtcNow;
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await RecalculateProgressAsync(task.ProjectId, ct);
 
         await ProjectTaskHooks.AfterStatusChangeAsync(db, notificationGateway, task, moveOldStage, moveOldOption, actorId, ct);

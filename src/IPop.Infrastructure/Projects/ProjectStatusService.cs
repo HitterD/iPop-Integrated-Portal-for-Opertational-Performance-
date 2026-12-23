@@ -1,14 +1,16 @@
 using System.Text.Json;
+using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Projects;
 
 /// Per-project custom statuses and the tab layout. A task's <see cref="ProjectTask.Status"/> stays the
 /// four-stage key; <see cref="ProjectTask.StatusOptionId"/> only says which label of that stage it shows.
-public sealed class ProjectStatusService(IPopDbContext db) : IProjectStatusService
+public sealed class ProjectStatusService(IPopDbContext db, INotificationNeeds? needs = null, ILogger<ProjectStatusService>? log = null) : IProjectStatusService
 {
     public async Task<ProjectStatusResult<IReadOnlyList<ProjectStatusOptionDto>>> GetAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
@@ -85,7 +87,9 @@ public sealed class ProjectStatusService(IPopDbContext db) : IProjectStatusServi
             }
         }
         db.ProjectStatusOptions.RemoveRange(removed);
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await new ProjectService(db).RecalculateProgressAsync(projectId, ct);
         return new(await ListAsync(projectId, ct), null);
     }

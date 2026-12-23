@@ -1,14 +1,16 @@
 using IPop.Application;
+using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Projects;
 
 /// Stage 3 Gantt engine: v2 read model, baselines, drag-to-reschedule (preview / apply / undo) and
 /// MS Project XML. Scheduling maths lives in <see cref="GanttScheduler"/>.
-public sealed partial class GanttService(IPopDbContext db) : IGanttService
+public sealed partial class GanttService(IPopDbContext db, INotificationNeeds? needs = null, ILogger<GanttService>? log = null) : IGanttService
 {
     public const int MaxBaselines = 5;
     public const int MaxRevertChanges = 500;
@@ -337,7 +339,9 @@ public sealed partial class GanttService(IPopDbContext db) : IGanttService
                 OldValue = Fmt(c.OldStart, c.OldDue), NewValue = Fmt(c.NewStart, c.NewDue), CreatedAt = now
             });
         }
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         return Ok(preview);
 
         static string Fmt(DateTime? s, DateTime? d) => $"{s:yyyy-MM-dd} → {d:yyyy-MM-dd}";
@@ -370,7 +374,9 @@ public sealed partial class GanttService(IPopDbContext db) : IGanttService
             t.DueDate = UtcDates.AsUtcDate(c.Due);
             t.UpdatedAt = now;
         }
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         return Ok(new RescheduleRevertResultDto(changes.Count));
     }
 }
