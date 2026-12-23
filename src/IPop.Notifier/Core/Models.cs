@@ -29,6 +29,9 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
     /// inbox row before it snoozes or marks read.
     public bool Synthetic { get; init; }
 
+    /// Brought back by the app when its snooze ended: being read already is no reason to close it.
+    public bool Again { get; init; }
+
     /// The server sent sound "none": popup and toast as usual, no sound (also when it comes back after a snooze).
     public bool Silent { get; init; }
 

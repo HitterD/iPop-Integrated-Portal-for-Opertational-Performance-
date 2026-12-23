@@ -33,6 +33,8 @@ assert.equal(outcome([gone, { ok: false, status: 0 }]), "offline", "not sure it 
 assert.match(src, /if \(res && isGone\(res\)\) return finishGone\(\);/);
 assert.match(src, /: \{ ok: false, status: 0 \};/);
 assert.match(src, /This notification no longer exists/);
+// A popup brought back after its snooze is not dismissed just because the chat is read.
+assert.match(fs.readFileSync(path.join(__dirname, "../src/IPop.Notifier/Ui/popup-chat.js"), "utf8"), /N\.eventType !== .chat\.emergency. && !N\.again\) view\.dismiss = true/);
 // The maximised quick reply reports itself.
 assert.match(src, /post\(\{ type: 'replying', on: !!inp\.value\.trim\(\) \}\)/);
 

@@ -8,10 +8,16 @@ namespace IPop.Notifier.Windows;
 /// nothing is closed.
 public sealed partial class NotifierApp
 {
-    private readonly System.Windows.Forms.Timer syncSoon = new() { Interval = 700 };
+    private readonly System.Windows.Forms.Timer syncSoon = new();
     private bool syncing, syncAgain;
 
-    private void SyncSoon() { syncSoon.Stop(); syncSoon.Start(); }
+    /// Restarts the wait, so a burst becomes one read.
+    private void SyncSoon()
+    {
+        syncSoon.Stop();
+        syncSoon.Interval = PopupSync.ChangedDelayMs(Random.Shared);
+        syncSoon.Start();
+    }
 
     private async Task SyncElsewhereAsync()
     {
@@ -23,16 +29,16 @@ public sealed partial class NotifierApp
             var (generation, ct) = (api.Generation, session.Token);
             ToastRecord.Expire(state.Toasts, DateTime.UtcNow);
             var toasts = state.Toasts.ToList();
-            HashSet<SyncKey> keys = [], deletedOnly = [], tellDone = [];
-            popups.SyncKeys(keys, deletedOnly, tellDone);
+            HashSet<SyncKey> keys = [], deletedOnly = [], tellDone = [], snoozedOnly = [];
+            popups.SyncKeys(keys, deletedOnly, tellDone, snoozedOnly);
             // A toast of something a manual window also shows: the toast still needs the unread answer.
-            foreach (var key in toasts.SelectMany(t => t.Keys())) { keys.Add(key); deletedOnly.Remove(key); }
+            foreach (var key in toasts.SelectMany(t => t.Keys())) { keys.Add(key); deletedOnly.Remove(key); snoozedOnly.Remove(key); }
             if (keys.Count == 0) return;
             var answers = await PopupSync.ReadAsync(keys, deletedOnly, tellDone,
                 async (status, page) => await current.InboxAsync(status, page, PopupSync.PageSize, ct) is { } p
                     ? new SyncPage([.. p.Items.Select(i => new SyncRow(i.Id, i.TargetUrl, SyncRow.Utc(i.At), i.SnoozedUntil is { } until ? SyncRow.Utc(until) : null))], p.Items.Count >= PopupSync.PageSize)
                     : null,
-                ids => ExistingAsync(ids, ct));
+                ids => ExistingAsync(ids, ct), snoozedOnly);
             if (answers is null || ct.IsCancellationRequested || generation != api.Generation || !api.IsSignedIn) return;
             popups.Sync(answers);
             var changed = false;

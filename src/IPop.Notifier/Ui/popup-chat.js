@@ -126,7 +126,7 @@
       } else if (items.length || unread !== undefined) {
         const p = pick(items, me, unread);
         // Read somewhere else before the card even loaded: nothing to show (an emergency always stays).
-        if (unread === 0 && N.eventType !== 'chat.emergency') view.dismiss = true;
+        if (unread === 0 && N.eventType !== 'chat.emergency' && !N.again) view.dismiss = true; // brought back after a snooze: it stays
         if (p.shown.length) {
           view.who = whoOf(p.shown[p.shown.length - 1]);
           const more = p.more ? `<div class="more-unread"><b>+${p.more} more unread message${p.more > 1 ? 's' : ''}</b><span>Unread only</span></div>` : '';

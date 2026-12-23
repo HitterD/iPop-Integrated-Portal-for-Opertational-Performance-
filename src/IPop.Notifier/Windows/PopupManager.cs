@@ -211,7 +211,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             snoozed.Remove(due.Notice.Id);
             state.Shown.Remove(due.Notice.Id);
             state.Held.Remove(due.Notice.Id);
-            Show(due.Notice with { Priority = "high" });
+            Show(due.Notice with { Priority = "high", Again = true });
         }
         if (dueAgain.Count == 0) snoozeTimer?.Stop();
     }
@@ -315,6 +315,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public void CloseAll()
     {
         dueAgain.Clear(); snoozed.Clear(); snoozeTimer?.Stop();
+        readAway.Clear();
         waiting.Clear();
         backlog.Clear();
         ResetChat();
@@ -332,7 +333,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// The style changed in Settings: open windows/cards are rebuilt in the new style.
     public void Restyle()
     {
-        var notices = open.Select(w => w.Notice).Concat(waiting).ToList();
+        var notices = open.Select(w => (w.Notice, w.Manual)).Concat(waiting.Select(n => (Notice: n, Manual: false))).ToList();
         var card = chatCard?.Notice;
         ForgetChatCard(); // the chat card is tracked again below; the other chats stay
         waiting.Clear();
@@ -341,10 +342,11 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         restyling = false;
         open.Clear();
         var s = settings.Effective(DateTime.UtcNow);
-        foreach (var n in notices)
+        foreach (var (n, manual) in notices)
         {
-            if (s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
-            else Open(n, s, minimized: false, chat: card is not null && n.Id == card.Id);
+            // Opened by hand stays opened by hand: a window of its own, never queued behind the stack.
+            if (!manual && s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
+            else Open(n, manual ? s with { Style = "windows" } : s, minimized: false, chat: card is not null && n.Id == card.Id, manual: manual);
         }
         Layout();
     }

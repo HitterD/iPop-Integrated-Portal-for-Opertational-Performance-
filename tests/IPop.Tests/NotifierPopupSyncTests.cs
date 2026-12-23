@@ -22,7 +22,8 @@ public sealed class NotifierPopupSyncTests
         public HashSet<Guid>? Existing = [];
         public List<string> Calls = [];
 
-        public Task<IReadOnlyDictionary<SyncKey, SyncAnswer>?> Read(IEnumerable<SyncKey> keys, SyncKey[]? deletedOnly = null, SyncKey[]? tellDone = null) =>
+        public Task<IReadOnlyDictionary<SyncKey, SyncAnswer>?> Read(IEnumerable<SyncKey> keys, SyncKey[]? deletedOnly = null, SyncKey[]? tellDone = null,
+            SyncKey[]? snoozedOnly = null) =>
             PopupSync.ReadAsync([.. keys], new HashSet<SyncKey>(deletedOnly ?? []), new HashSet<SyncKey>(tellDone ?? []),
                 (status, page) =>
                 {
@@ -30,7 +31,8 @@ public sealed class NotifierPopupSyncTests
                     var all = status == "unread" ? Unread : status == "snoozed" ? Snoozed : Done;
                     return Task.FromResult(all is null ? null : new SyncPage([.. all.Skip((page - 1) * size).Take(size)], all.Count > page * size));
                 },
-                ids => { Calls.Add("existing:" + ids.Count); return Task.FromResult<IReadOnlyCollection<Guid>?>(Existing is null ? null : [.. ids.Where(Existing.Contains)]); });
+                ids => { Calls.Add("existing:" + ids.Count); return Task.FromResult<IReadOnlyCollection<Guid>?>(Existing is null ? null : [.. ids.Where(Existing.Contains)]); },
+                new HashSet<SyncKey>(snoozedOnly ?? []));
     }
 
     [Fact]
@@ -167,6 +169,51 @@ public sealed class NotifierPopupSyncTests
     [InlineData(ServerState.Deleted, true)]
     public void After_its_own_action_a_popup_is_left_to_finish(ServerState state, bool closes) =>
         Assert.Equal(closes, PopupSync.Closes(state, acted: true));
+
+    [Theory]
+    [InlineData(ServerState.Read, false)]
+    [InlineData(ServerState.Done, true)]
+    [InlineData(ServerState.Snoozed, true)]
+    [InlineData(ServerState.Deleted, true)]
+    public void A_popup_back_from_a_snooze_does_not_leave_for_being_read(ServerState state, bool closes) =>
+        Assert.Equal(closes, PopupSync.Closes(state, again: true));
+
+    [Fact]
+    public async Task A_popup_read_elsewhere_is_only_asked_whether_it_was_snoozed_since()
+    {
+        var id = Guid.NewGuid();
+        var inbox = new Inbox { Existing = [id] };
+        var watched = await inbox.Read([Key(id)], snoozedOnly: [Key(id)]);
+        Assert.Empty(watched!);
+        Assert.Equal(["snoozed:1"], inbox.Calls);
+
+        var until = Now.AddHours(1);
+        inbox.Snoozed = [Row(id, snoozedUntil: until)];
+        Assert.Equal(new SyncAnswer(ServerState.Snoozed, until), (await inbox.Read([Key(id)], snoozedOnly: [Key(id)]))![Key(id)]);
+    }
+
+    [Fact]
+    public void The_read_watch_keeps_a_day_and_the_newest()
+    {
+        var watch = new ReadWatch<string>(max: 2);
+        watch.Add("a", Now);
+        watch.Add("b", Now);
+        watch.Add("c", Now.AddHours(1));
+        Assert.Equal(["b", "c"], watch.Items);
+        watch.Expire(Now.AddHours(24.5));
+        Assert.Equal(["c"], watch.Items);
+        watch.Remove(watch.Items.Single());
+        Assert.Empty(watch.Items);
+    }
+
+    [Fact]
+    public void The_wait_after_a_change_is_between_one_and_three_seconds()
+    {
+        var random = new Random(1);
+        var waits = Enumerable.Range(0, 500).Select(_ => PopupSync.ChangedDelayMs(random)).ToList();
+        Assert.All(waits, ms => Assert.InRange(ms, 1000, 2999));
+        Assert.True(waits.Distinct().Count() > 100);
+    }
 
     [Fact]
     public void A_made_up_id_closes_only_after_its_row_was_seen()

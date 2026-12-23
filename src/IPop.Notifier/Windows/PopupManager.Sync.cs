@@ -8,6 +8,8 @@ public sealed partial class PopupManager
 {
     /// Live chat cards whose inbox row was seen unread (the row appears a moment after the card).
     private readonly HashSet<Notice> seenOpen = new(ReferenceEqualityComparer.Instance);
+    /// Closed because they were read elsewhere: watched for a snooze that follows.
+    private readonly ReadWatch<Notice> readAway = new();
 
     private static SyncKey? KeyOf(Notice n) =>
         !n.Synthetic ? new(n.Id, null, n.At) : Toasts.RoomOf(n.TargetUrl) is { } room ? new(null, room, n.At) : null;
@@ -15,7 +17,7 @@ public sealed partial class PopupManager
     private static bool IsEmergencyNotice(Notice n) => n.EventType == "chat.emergency";
 
     /// Everything on screen or waiting to be, for <see cref="PopupSync.ReadAsync"/>.
-    public void SyncKeys(HashSet<SyncKey> keys, HashSet<SyncKey> deletedOnly, HashSet<SyncKey> tellDone)
+    public void SyncKeys(HashSet<SyncKey> keys, HashSet<SyncKey> deletedOnly, HashSet<SyncKey> tellDone, HashSet<SyncKey> snoozedOnly)
     {
         foreach (var w in open.Where(w => !w.IsDisposed))
         {
@@ -24,12 +26,21 @@ public sealed partial class PopupManager
             if (w.Manual) deletedOnly.Add(key);
             else if (w.Acted || IsEmergencyNotice(w.Notice)) tellDone.Add(key);
         }
-        foreach (var n in waiting.Concat(backlog).Concat(chats.Others).Concat(dueAgain.Select(d => d.Notice)))
+        foreach (var n in waiting.Concat(backlog).Concat(chats.Others))
         {
             if (KeyOf(n) is not { } key) continue;
             keys.Add(key);
-            if (IsEmergencyNotice(n)) tellDone.Add(key);
+            if (IsEmergencyNotice(n) || n.Again) tellDone.Add(key);
         }
+        foreach (var n in dueAgain.Select(d => d.Notice))
+        {
+            if (KeyOf(n) is not { } key) continue;
+            keys.Add(key);
+            tellDone.Add(key); // Done is not brought back; only read is
+        }
+        readAway.Expire(DateTime.UtcNow);
+        foreach (var n in readAway.Items)
+            if (KeyOf(n) is { } key && keys.Add(key)) snoozedOnly.Add(key);
     }
 
     public void Sync(IReadOnlyDictionary<SyncKey, SyncAnswer> answers)
@@ -44,24 +55,38 @@ public sealed partial class PopupManager
         {
             var state = Answer(n).State;
             if (state == ServerState.Open) seenOpen.Add(n);
-            return PopupSync.Closes(state, manual, busy, acted, IsEmergencyNotice(n), n.Synthetic, seenOpen.Contains(n));
+            return PopupSync.Closes(state, manual, busy, acted, IsEmergencyNotice(n), n.Synthetic, seenOpen.Contains(n), n.Again);
         }
         // Snoozed elsewhere: the server only hides it, so the app brings it back when the snooze ends.
         var later = new List<(Notice, DateTime)>();
+        void Left(Notice n)
+        {
+            if (Answer(n) is { State: ServerState.Snoozed, SnoozedUntil: { } until }) later.Add((n, until));
+            else if (Answer(n).State == ServerState.Read) readAway.Add(n, DateTime.UtcNow);
+        }
         bool Drop(Notice n)
         {
             if (!Goes(n)) return false;
-            if (Answer(n) is { State: ServerState.Snoozed, SnoozedUntil: { } until }) later.Add((n, until));
+            Left(n);
             return true;
         }
 
-        // Already snoozed here: follow a new snooze time, forget it when it was dealt with meanwhile.
+        // Read elsewhere earlier and snoozed since.
+        foreach (var n in readAway.Items.ToList())
+            if (Answer(n) is { State: ServerState.Snoozed, SnoozedUntil: { } until })
+            {
+                later.Add((n, until));
+                readAway.Remove(n);
+            }
+
+        // Already snoozed: follow a new snooze time, forget it when it is done or deleted. Read alone keeps it (the web
+        // marks read before it snoozes; a snooze that just ended looks read too).
         foreach (var due in dueAgain.ToList())
         {
             var answer = Answer(due.Notice);
             if (answer is { State: ServerState.Snoozed, SnoozedUntil: { } until })
                 dueAgain[dueAgain.IndexOf(due)] = (due.Notice, until);
-            else if (Goes(due.Notice)) { dueAgain.Remove(due); snoozed.Remove(due.Notice.Id); }
+            else if (answer.State is ServerState.Done or ServerState.Deleted) { dueAgain.Remove(due); snoozed.Remove(due.Notice.Id); }
         }
 
         // The queues first, so closing a window never brings up one that is gone too.
@@ -81,7 +106,7 @@ public sealed partial class PopupManager
         foreach (var w in open.Where(w => !w.IsDisposed).ToList())
         {
             if (!Goes(w.Notice, w.Manual, w.Replying || w.Writing, w.Acted)) continue;
-            if (Answer(w.Notice) is { State: ServerState.Snoozed, SnoozedUntil: { } until }) later.Add((w.Notice, until));
+            Left(w.Notice);
             if (w == chatCard) chats.PromoteNext = true;
             w.Close();
         }

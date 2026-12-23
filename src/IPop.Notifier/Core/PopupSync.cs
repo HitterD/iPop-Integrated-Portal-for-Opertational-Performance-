@@ -21,25 +21,33 @@ public static class PopupSync
     /// How much older than an item a newest-first page must be before the item cannot be further down.
     private static readonly TimeSpan AgeMargin = TimeSpan.FromDays(1);
 
+    /// The wait after "notificationsChanged": one push can reach every PC at once, so they do not all ask together
+    /// (1 to 3 s, like the web).
+    public static int ChangedDelayMs(Random random) => random.Next(1000, 3000);
+
     /// What the server says about each key; a key with no answer stays as it is. null = it could not be read (offline,
     /// an error): nothing may change then. <paramref name="deletedOnly"/>: windows the person opened themselves (only
     /// "is it still there?" matters). <paramref name="tellDone"/>: items for which Done and Read differ.
+    /// <paramref name="snoozedOnly"/>: already off the screen (<see cref="ReadWatch{T}"/>), only asked "snoozed now?".
     public static async Task<IReadOnlyDictionary<SyncKey, SyncAnswer>?> ReadAsync(
         IReadOnlyCollection<SyncKey> keys, IReadOnlySet<SyncKey> deletedOnly, IReadOnlySet<SyncKey> tellDone,
-        Func<string, int, Task<SyncPage?>> inbox, Func<IReadOnlyList<Guid>, Task<IReadOnlyCollection<Guid>?>> existing)
+        Func<string, int, Task<SyncPage?>> inbox, Func<IReadOnlyList<Guid>, Task<IReadOnlyCollection<Guid>?>> existing,
+        IReadOnlySet<SyncKey>? snoozedOnly = null)
     {
+        bool Watched(SyncKey k) => snoozedOnly?.Contains(k) == true;
         var answers = new Dictionary<SyncKey, SyncAnswer>();
-        var unread = await FindAsync("unread", keys.Where(k => !deletedOnly.Contains(k)), inbox);
+        var unread = await FindAsync("unread", keys.Where(k => !deletedOnly.Contains(k) && !Watched(k)), inbox);
         if (unread is not { } u) return null;
         foreach (var key in u.Found.Keys) answers[key] = new(ServerState.Open);
 
         IReadOnlyList<SyncKey> rest = [];
-        if (u.Absent.Count > 0)
+        var hidden = u.Absent.Concat(keys.Where(Watched)).ToList();
+        if (hidden.Count > 0)
         {
-            var snoozed = await FindAsync("snoozed", u.Absent, inbox);
+            var snoozed = await FindAsync("snoozed", hidden, inbox);
             if (snoozed is not { } s) return null;
             foreach (var (key, row) in s.Found) answers[key] = new(ServerState.Snoozed, row.SnoozedUntil);
-            rest = s.Absent;
+            rest = [.. s.Absent.Where(k => !Watched(k))];
         }
 
         var manual = keys.Where(deletedOnly.Contains).ToList();
@@ -94,17 +102,39 @@ public static class PopupSync
 
     /// Does this popup / queued item go? <paramref name="busy"/>: being replied to or saving something.
     /// <paramref name="acted"/>: it saved an action itself, so its own flow closes it. An emergency does not leave just
-    /// because it was marked read somewhere (that can be "Mark all read"). A window the person opened themselves only
-    /// goes when there is nothing left to act on.
+    /// because it was marked read somewhere (that can be "Mark all read"), and neither does one brought back after a
+    /// snooze (<paramref name="again"/>: the web marks a row read before it can be snoozed). A window the person opened
+    /// themselves only goes when there is nothing left to act on.
     public static bool Closes(ServerState state, bool manual = false, bool busy = false, bool acted = false,
-        bool emergency = false, bool madeUpId = false, bool seenOpen = false)
+        bool emergency = false, bool madeUpId = false, bool seenOpen = false, bool again = false)
     {
         if (state is ServerState.Unknown or ServerState.Open) return false;
         if (busy || (madeUpId && !seenOpen)) return false;
         if (manual) return state == ServerState.Deleted;
-        if (state == ServerState.Read && (emergency || acted)) return false;
+        if (state == ServerState.Read && (emergency || acted || again)) return false;
         return !(state == ServerState.Snoozed && acted);
     }
+}
+
+/// Popups that left the screen because they were read elsewhere. The web marks a row read first and offers Snooze
+/// afterwards, so a snooze can still come: then the popup is due again when it ends. In memory, like the snoozes.
+public sealed class ReadWatch<T>(int max = 50) where T : class
+{
+    private static readonly TimeSpan KeepFor = TimeSpan.FromHours(24);
+    private readonly List<(T Item, DateTime Since)> items = [];
+
+    public IEnumerable<T> Items => items.Select(i => i.Item);
+
+    public void Add(T item, DateTime now)
+    {
+        Remove(item);
+        items.Add((item, now));
+        if (items.Count > max) items.RemoveRange(0, items.Count - max);
+    }
+
+    public void Remove(T item) => items.RemoveAll(i => ReferenceEquals(i.Item, item));
+    public void Expire(DateTime now) => items.RemoveAll(i => now - i.Since > KeepFor);
+    public void Clear() => items.Clear();
 }
 
 /// An Action Center toast the app put up, kept (also across a restart) so it can be taken down again.
