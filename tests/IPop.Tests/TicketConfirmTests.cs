@@ -38,6 +38,22 @@ public partial class TicketTests
     }
 
     [Fact]
+    public async Task Confirming_ends_my_Needs_action_and_the_technicians_without_waiting_for_the_webhook()
+    {
+        var x = SetupNeedy(); using var _ = x.T;
+        await x.TechAsked("q1");
+        await x.Hook("r1", "ticket.resolved", TicketStatus.Resolved, previous: TicketStatus.InProgress);
+        Assert.True(await x.IWait());
+        Assert.True(await x.TechWaits());
+        x.Idesk.Confirm = _ => new(IdeskOutcome.Ok, Closed(x.Ticket));
+
+        Assert.Equal(TicketConfirmKind.Confirmed, (await x.Svc.ConfirmAsync(x.Me.Id, await x.Mirror())).Kind);
+
+        Assert.False(await x.IWait());
+        Assert.False(await x.TechWaits());
+    }
+
+    [Fact]
     public async Task Someone_elses_ticket_is_not_found_and_iDesk_is_not_asked()
     {
         var (x, _, id, _) = await ResolvedTicket(); using var __ = x.T;

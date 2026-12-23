@@ -55,10 +55,12 @@ public sealed partial class TicketService
     private async Task TakeConfirmedAsync(Guid id, IdeskTicket it)
     {
         var row = await db.Tickets.FirstAsync(t => t.Id == id, CancellationToken.None);
+        var was = row.Status;
         Apply(row, it);
         row.RefreshedAt = DateTime.UtcNow;
         var visitMoved = calendar is not null && await calendar.SyncVisitAsync(row, CancellationToken.None);
         await TargetNotifications.SaveSkippingDeletedAsync(db, CancellationToken.None);
+        await SettleNeedsAsync(row, was);   // now: the webhook finds the ticket closed already and would leave it
         if (visitMoved) await CalendarChangedAsync(row.UserId, null, CancellationToken.None);
         await ChangedAsync(row.UserId, null, row.Id, CancellationToken.None);
     }
