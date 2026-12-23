@@ -1,4 +1,3 @@
-using IPop.Application.Hub;
 using IPop.Application.Notifications;
 using IPop.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +19,7 @@ public sealed partial class HubCore
             var open = db.NotificationDeliveries.AsNoTracking()
                 .Where(d => d.TargetKey == key && d.Needs == NotificationNeed.Reply && d.NeedsResolvedAt == null);
             if (people is not null) open = open.Where(d => people.Contains(d.UserId));
-            var rows = await open.Select(d => new { d.UserId, d.Request.EventType, d.Request.TargetUrl }).ToListAsync();
+            var rows = await open.Select(d => new { d.UserId, d.NeedsUntil, d.Request.EventType, d.Request.TargetUrl }).ToListAsync();
             if (rows.Count == 0) return;
 
             var asked = await (from a in db.HubAsks.AsNoTracking()
@@ -33,37 +32,39 @@ public sealed partial class HubCore
             var posts = await db.HubPosts.AsNoTracking().Where(p => linked.Contains(p.Id) && p.TopicId == topicId && p.DeletedAt == null)
                 .ToDictionaryAsync(p => p.Id, p => p.CreatedAt);
 
-            // "hub.topic_new" links to no post: it is a mention when the opening post names the person and doesn't ask them.
-            var op = rows.All(r => r.EventType != "hub.topic_new") ? null : await db.HubPosts.AsNoTracking()
-                .Where(p => p.TopicId == topicId && p.Kind == "op").Select(p => new { p.Id, p.Body, p.CreatedAt }).FirstOrDefaultAsync();
-            var named = op is null ? [] : await MentionedAsync(op.Body, [.. rows.Select(r => r.UserId).Distinct()], CancellationToken.None);
-            if (named.Count > 0)
-                named.ExceptWith(await db.HubAsks.AsNoTracking().Where(a => a.PostId == op!.Id).Select(a => a.ToUserId).ToListAsync());
+            // "hub.topic_new" links to no post. With a time limit it is a mention in the opening post (RequireOpeningAsync),
+            // without one a question.
+            DateTime? opened = !rows.Any(r => r.EventType == "hub.topic_new" && r.NeedsUntil != null) ? null
+                : await db.HubPosts.AsNoTracking().Where(p => p.TopicId == topicId && p.Kind == "op").Select(p => (DateTime?)p.CreatedAt).FirstOrDefaultAsync();
 
             // Only a mention waits to be read, and a deleted post has nothing left to read. Questions are decided by "asked" alone.
-            DateTime? MentionedAt(Guid user, string type, string? url) => type switch
+            DateTime? MentionedAt(string type, DateTime? until, string? url) => type switch
             {
                 "hub.mention" when PostOf(url) is { } id && posts.TryGetValue(id, out var at) => at,
-                "hub.topic_new" when named.Contains(user) => op!.CreatedAt,
+                "hub.topic_new" when until != null => opened,
                 _ => null,
             };
-            bool Unread(Guid user, string type, string? url) => MentionedAt(user, type, url) is { } at
-                && !(read.GetValueOrDefault(user) is { } upTo && upTo >= at);
+            bool Unread(Guid user, DateTime? at) => at is not null && !(read.GetValueOrDefault(user) is { } upTo && upTo >= at);
             var done = rows.GroupBy(r => r.UserId)
-                .Where(g => !asked.Contains(g.Key) && !g.Any(r => Unread(g.Key, r.EventType, r.TargetUrl))).Select(g => g.Key).ToList();
+                .Where(g => !asked.Contains(g.Key) && !g.Any(r => Unread(g.Key, MentionedAt(r.EventType, r.NeedsUntil, r.TargetUrl)))).Select(g => g.Key).ToList();
             await needs.ResolveAsync(done, key, NotificationNeed.Reply, CancellationToken.None);
         });
 
-    /// Call after "hub.topic_new" is written. The question waits until answered, a mention as long as any other mention.
-    public async Task RequireOpeningAsync(Guid topicId, Guid? askedId, IEnumerable<Guid> mentioned)
+    /// Call after "hub.topic_new" is written; takes no request token and a failure is only logged. The question waits until
+    /// answered, a mention (of an invited person) as long as any other mention.
+    public async Task RequireOpeningAsync(Guid topicId, Guid? askedId, string need, List<Guid> invited)
     {
         if (needs is null) return;
         var key = NotificationTargetKey.For("hub", topicId);
-        Guid[] asked = askedId is { } a ? [a] : [];
-        var named = mentioned.Except(asked).ToList();
-        await needs.RequireAsync(asked, key, NotificationNeed.Reply, null, CancellationToken.None);
-        await needs.RequireAsync(named, key, NotificationNeed.Reply, DateTime.UtcNow + NotificationRules.MentionFor, CancellationToken.None);
-        await CloseNeedsAsync(topicId, [.. asked, .. named]);   // read or answered in the meantime
+        List<Guid> waiting = askedId is { } a ? [a] : [];
+        await needs.RequireAsync(waiting, key, NotificationNeed.Reply, null, CancellationToken.None);   // first: it needs no lookup
+        await NeedsHelper.QuietlyAsync(log, "Hub opening mention", async () =>
+        {
+            var named = (await MentionedAsync(need, invited, CancellationToken.None)).Except(waiting).ToList();
+            await needs.RequireAsync(named, key, NotificationNeed.Reply, DateTime.UtcNow + NotificationRules.MentionFor, CancellationToken.None);
+            waiting.AddRange(named);
+        });
+        await CloseNeedsAsync(topicId, waiting);   // read or answered in the meantime
     }
 
     private static Guid? PostOf(string? url) =>

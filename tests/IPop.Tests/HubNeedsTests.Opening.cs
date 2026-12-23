@@ -2,7 +2,9 @@ using IPop.Application.Hub;
 using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Hub;
+using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 using static IPop.Tests.HubRemoveNotificationsTests;
 
@@ -80,6 +82,44 @@ public partial class HubNeedsTests
         Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
         await PostAsync(s, w.Yuli.Id, topic, "40 rolls");
         Assert.Empty(await OpenAsync(w, w.Yuli.Id));
+    }
+
+    private sealed class Gone(CancellationTokenSource request) : SaveChangesInterceptor
+    {
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData e, int result, CancellationToken ct = default)
+        {
+            if (e.Context!.ChangeTracker.Entries<NotificationDelivery>().Any()) request.Cancel();
+            return new(result);
+        }
+    }
+
+    /// The browser closes once the notification is saved: what the topic waits for is written all the same.
+    [Fact]
+    public async Task A_request_cancelled_after_the_notification_still_leaves_the_opening_waiting()
+    {
+        var w = HubWorld.Make();
+        using var request = new CancellationTokenSource();
+        await using var db = new IPopDbContext(new DbContextOptionsBuilder<IPopDbContext>(w.T.Options).AddInterceptors(new Gone(request)).Options);
+        var s = Over(w, db);
+        var ppic = HubMentions.Token(new HubSegment.Department(w.Dedi.DepartmentId!.Value, "PPIC"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Hub.CreateAsync(w.Rina.Id,
+            new CreateHubTopicRequest("change", "Mocca 25g", $"{ppic} how much is left?", null, [w.Dedi.Id, w.Yuli.Id], AskUserId: w.Yuli.Id), request.Token));
+        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
+        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Dedi.Id));
+    }
+
+    /// The mention is what was written when the topic started: it stays until that person looks.
+    [Fact]
+    public async Task Editing_the_mention_away_does_not_let_others_end_it()
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        var topic = await TopicAsync(w, s, need: $"{At(w.Yuli)} how much is left?");
+        await using var db = w.T.Verify();
+        var op = await db.HubPosts.Where(p => p.TopicId == topic && p.Kind == "op").Select(p => p.Id).SingleAsync();
+        Assert.True((await s.Hub.EditPostAsync(w.Rina.Id, topic, op, new EditHubPostRequest("How much is left?"), default)).Success);
+        var post = await PostAsync(s, w.Rina.Id, topic, "Extra");
+        Assert.True((await s.Hub.DeletePostAsync(w.Rina.Id, topic, post, default)).Success);
+        Assert.Equal(["hub.topic_new"], await OpenAsync(w, w.Yuli.Id));
     }
 
     [Fact]

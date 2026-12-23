@@ -173,7 +173,7 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
         var invited = others.Select(o => o.Id).ToList();
         await core.NotifyAsync(invited, "hub.topic_new",
             $"{name} needs you in The Hub", $"{title}{Due(topic.DueDate)}", topic.Id, "high", ct);
-        await core.RequireOpeningAsync(topic.Id, req.AskUserId, await core.MentionedAsync(need, invited, ct));
+        await core.RequireOpeningAsync(topic.Id, req.AskUserId, need, invited);
         await core.PushChangedAsync(topic.Id, ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topic.Id, now, ct));
     }
