@@ -5,6 +5,7 @@ using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Application.Tickets;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -129,7 +130,7 @@ public sealed partial class TicketService(
                 state.Offline = true;
                 break;
         }
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         if (changed) await ChangedAsync(userId, nik, null, ct);
         return await ListAsync(userId, openOnly, ct);
     }
@@ -195,7 +196,7 @@ public sealed partial class TicketService(
         else return false;   // unreachable: try again next time
         row.RefreshedAt = now;
         var visitMoved = calendar is not null && await calendar.SyncVisitAsync(row, ct);
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         if (visitMoved) await CalendarChangedAsync(row.UserId, null, ct);
         if (changed) await ChangedAsync(row.UserId, null, row.Id, ct);
         return changed;
@@ -266,7 +267,7 @@ public sealed partial class TicketService(
                 AddEvent(row, "created", null, row.Status, row.AssigneeName, now);
                 await SetRegisteredAsync(userId, ct);
                 if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
-                await db.SaveChangesAsync(ct);
+                await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
                 await ChangedAsync(userId, user.Nik, row.Id, ct);
                 return new(TicketCreateKind.Created, await ToDetailAsync(row, ct));
 
@@ -276,7 +277,7 @@ public sealed partial class TicketService(
                 if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
                 db.Tickets.Remove(row);
                 if (r.Outcome == IdeskOutcome.NotRegistered) await MarkNotRegisteredAsync(userId, ct);
-                await db.SaveChangesAsync(ct);
+                await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
                 return r.Outcome == IdeskOutcome.NotRegistered
                     ? new(TicketCreateKind.NotRegistered, Message: NotRegisteredMessage)
                     : new(TicketCreateKind.Rejected, Message: r.Message ?? "iDesk rejected the ticket.");
@@ -344,7 +345,7 @@ public sealed partial class TicketService(
         row.RemovedAt = DateTime.UtcNow;
         if (calendar is not null) await calendar.SyncVisitAsync(row, ct);
         db.Tickets.Remove(row);   // never reached iDesk as far as we know; nothing worth keeping
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await ChangedAsync(userId, null, id, ct);
         return TicketDiscardKind.Discarded;
     }
@@ -557,7 +558,7 @@ public sealed partial class TicketService(
             FromStatus = kind is "assigned" or "message_created" or "visit_changed" ? null : previousStatus, ToStatus = it.Status,
             Assignee = kind == "message_created" ? message?.Sender : it.AssigneeName, OccurredAt = occurredAt, WebhookEventId = eventId,
         });
-        try { await db.SaveChangesAsync(ct); }
+        try { await TargetNotifications.SaveSkippingDeletedAsync(db, ct); }
         catch (DbUpdateException e) when (IsUniqueViolation(e))
         {
             // A concurrent delivery of the same event won the unique index. Any OTHER database error is thrown on:
