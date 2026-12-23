@@ -1148,11 +1148,23 @@ public static class MailEndpoints
         if (!uploadedToSynology)
         {
             var dir = Path.Combine(env.ContentRootPath, "mail-files", userId.ToString("N"));
-            Directory.CreateDirectory(dir);
-            var full = Path.Combine(dir, uniqueName);
-            src.Position = start;
-            await using (var fs = File.Create(full))
-                await src.CopyToAsync(fs, ct);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var full = Path.Combine(dir, uniqueName);
+                src.Position = start;
+                await using (var fs = File.Create(full))
+                    await src.CopyToAsync(fs, ct);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A disk error quotes the path, which ends in the file's name, and the unhandled-exception handler logs what it gets:
+                // log the id here and pass on an exception that says nothing. Still a 500, as before.
+                http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MailEndpoints")
+                    .LogError("Mail upload: stored file {FileId} (.{Extension}) could not be written to the local disk ({Error})\n{Stack}",
+                        ChatLogText.FileId(uniqueName), ChatLogText.Extension(safeName), ChatLogText.Failure(ex), ex.StackTrace);
+                throw new IOException("The mail upload could not be written to the local disk.");
+            }
             server = "local";
             storedPath = Path.Combine("mail-files", userId.ToString("N"), uniqueName).Replace('\\', '/');
             if (isRaster) thumbnailPath = storedPath;

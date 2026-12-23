@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Claims;
+using System.Security.Principal;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using IPop.Api.Endpoints;
@@ -122,6 +124,46 @@ public class LogNoFileNamesTests : IDisposable
         Assert.Contains("pdf", line);
         Assert.Contains("SynoException (code 1800", line);
         AssertNothingPersonal();
+    }
+
+    [Fact]
+    public async Task Mail_upload_the_local_disk_refuses_logs_the_stored_id_and_extension_only()
+    {
+        var user = _t.AddUser("LN4");
+        var dir = Path.Combine(_root, "mail-files", user.Id.ToString("N"));
+        Directory.CreateDirectory(dir);
+        if (!RefuseNewFiles(dir)) return;
+        await using var host = await MailHost(ChatLogNas.Fake(hasAccount: false));
+        var form = new MultipartFormDataContent { { new ByteArrayContent([1, 2, 3]), "files", $"{Name}.pdf" } };
+        var req = As(user, HttpMethod.Post, "/api/mail/attachments/upload");
+        req.Content = form;
+
+        var res = await host.Client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
+        var line = Assert.Single(_log.Lines, l => l.Category == "MailEndpoints").Text;
+        Assert.Matches("stored file [0-9a-f]{32} \\(\\.pdf\\)", line);
+        Assert.Contains("UnauthorizedAccessException", line);
+        AssertNothingPersonal();   // every category, so also what the server logs for the unhandled exception
+    }
+
+    /// Creating a file in the folder fails until the test ends. False where nothing can refuse it (root).
+    private bool RefuseNewFiles(string dir)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var folder = new DirectoryInfo(dir);
+            var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny);
+            var acl = folder.GetAccessControl();
+            acl.AddAccessRule(rule);
+            folder.SetAccessControl(acl);
+            _unlock.Add(() => { if (!OperatingSystem.IsWindows()) return; acl.RemoveAccessRule(rule); folder.SetAccessControl(acl); });
+            return true;
+        }
+        if (Environment.IsPrivilegedProcess) return false;
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        _unlock.Add(() => { if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); });
+        return true;
     }
 
     [Theory]
