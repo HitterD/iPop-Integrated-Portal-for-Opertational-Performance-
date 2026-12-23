@@ -110,6 +110,113 @@ public class PasscodeMaskTypedTests
     [InlineData(null, "")]
     public void Any_other_message_is_text(string? text, string expected) => Assert.Equal(expected, PasscodeMask.Message(text));
 
+    // ── Gaps found in the review of #285 ──
+
+    private const string Budi = "@[Budi Santoso](u:12345678-1234-1234-1234-123456789012)";
+
+    /// Someone mentioned between the name and the value, as shown and as stored in chat (what the Notifier's message list gets).
+    [Theory]
+    [InlineData("passcode {0} 483920", "passcode hidden")]
+    [InlineData("password {0}: Santos2026", "password hidden")]
+    [InlineData("OTP {0} 771204", "OTP hidden")]
+    [InlineData("OTP {0} 771204 ya", "OTP hidden ya")]
+    [InlineData("PIN {0}\n4821", "PIN hidden")]
+    [InlineData("passcode zoom {0} 483 920", "passcode hidden")]
+    [InlineData("passcode untuk {0} adalah 483920", "passcode hidden")]
+    [InlineData("password wifi buat {0}, @Sari: Santos2026", "password hidden")]
+    [InlineData("password {0} Santos2026 ya", "password hidden ya")]
+    [InlineData("password {0}: rahasia", "password hidden")]
+    [InlineData("password {0}: rahasia ya", "password hidden ya")]
+    [InlineData("password {0} is 4839", "password hidden")]
+    [InlineData("passcode: {0} 483920", "passcode hidden")]
+    [InlineData("password: {0} Santos2026", "password hidden")]
+    [InlineData("passcode {0} 483…", "passcode hidden…")]
+    public void A_mention_does_not_let_the_value_through(string text, string expected)
+    {
+        foreach (var who in new[] { "@Budi Santoso", "@budi", "@M. Budi Santoso-Putra", Budi })
+            Assert.Equal(expected, PasscodeMask.Body(string.Format(text, who)));
+    }
+
+    [Theory]
+    [InlineData("password:\nrahasia\nthanks", "password hidden\nthanks")]
+    [InlineData("password:\r\n\r\nrahasia\r\nthanks", "password hidden\r\nthanks")]
+    [InlineData("password: rahasia ya", "password hidden ya")]
+    [InlineData("Password wifi: kopisusu untuk lantai 2", "Password hidden untuk lantai 2")]
+    [InlineData("kata sandi = rahasia, jangan dibagikan", "kata sandi hidden jangan dibagikan")]
+    [InlineData("password: " + Budi + " rahasia", "password hidden")]
+    public void Letters_with_more_text_after_them(string text, string expected) => Assert.Equal(expected, PasscodeMask.Body(text));
+
+    [Theory]
+    [InlineData("<p>password:<br>rahasia<br>thanks</p>", "<p>password hidden<br><br>thanks</p>")]
+    [InlineData("<p>OTP <b>@Budi Santoso</b> 771204</p>", "<p>OTP hidden<b></b></p>")]
+    public void The_same_in_markup(string html, string expected) => Assert.Equal(expected, PasscodeMask.Html(html));
+
+    [Theory]
+    [InlineData("Wifi password: rahasia", "Wifi password hidden")]
+    [InlineData("Wifi password: rahasia · 12 new messages", "Wifi password hidden · 12 new messages")]
+    [InlineData("Mention in Wifi password: rahasia", "Mention in Wifi password hidden")]
+    [InlineData("Wifi password: ra…", "Wifi password hidden…")]
+    [InlineData("OTP @Budi Santoso 771204", "OTP hidden")]
+    public void Titles_hide_letters_too(string text, string expected) => Assert.Equal(expected, PasscodeMask.Title(text));
+
+    [Theory]
+    [InlineData("password @Budi Santoso tiket 102938")]
+    [InlineData("Reset password " + Budi + " tiket 102938 selesai")]
+    [InlineData("password " + Budi + " sudah diganti")]
+    [InlineData("password: " + Budi + " tolong cek")]
+    [InlineData("password: @[Budi](u:12345678-1234-1234-1234-123456789012)\ntolong cek")]
+    [InlineData("password @[Budi](u:12345678-1234-1234-1234-123456789012) sudah diganti")]
+    [InlineData("@Budi Santoso tolong reset password tiket 102938")]
+    [InlineData("Lupa password: hubungi ICT di lantai 2")]
+    [InlineData("Lupa password:\nHubungi ICT")]
+    [InlineData("Password: sudah diganti kemarin")]
+    [InlineData("Ganti password:\n\nTerima kasih,\nBudi")]
+    [InlineData("Password policy: gunakan huruf besar")]
+    [InlineData("OTP @Budi Santoso sudah dikirim ke 25 orang")]
+    public void Ordinary_sentences_stay(string text)
+    {
+        Assert.Equal(text, PasscodeMask.Body(text));
+        Assert.Equal(text, PasscodeMask.Title(text));
+        Assert.Equal(text, PasscodeMask.Html(text));
+    }
+
+    /// Unclear, so hidden: either could be the value itself.
+    [Theory]
+    [InlineData("tolong reset password: nanti", "tolong reset password hidden")]
+    [InlineData("Pin 2026", "Pin hidden")]
+    public void When_in_doubt_it_is_hidden(string text, string expected) => Assert.Equal(expected, PasscodeMask.Body(text));
+
+    [Theory]
+    [InlineData("password @a b c d e ")]
+    [InlineData("password @a, @b ")]
+    [InlineData("password @")]
+    [InlineData("OTP @Budi Santoso ")]
+    [InlineData("password baru untuk @Budi Santoso adalah ")]
+    [InlineData("password: " + Budi + " ")]
+    [InlineData("password " + Budi)]
+    [InlineData("password @[")]
+    [InlineData("password:\n")]
+    [InlineData("password: aaaa/")]
+    [InlineData("password:\n@a b c d e f")]
+    [InlineData("@a ")]
+    [InlineData("@[a](u")]
+    [InlineData("a, ")]
+    public void Hostile_mentions_and_lines_are_quick(string piece)
+    {
+        foreach (var size in new[] { 4_000, 20_000, 100_000 })
+            foreach (var start in new[] { "", "password @", "password " })
+            {
+                var text = start + string.Concat(Enumerable.Repeat(piece, size / piece.Length + 1));
+                foreach (var (name, run) in new (string, Func<string?, string>)[] { ("body", PasscodeMask.Body), ("html", PasscodeMask.Html), ("title", PasscodeMask.Title) })
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    run(text);
+                    var limit = size > 20_000 ? LoadTest.Limit : TimeSpan.FromSeconds(2);
+                    Assert.True(watch.Elapsed < limit, $"{name} {size} {start}{piece}: {watch.Elapsed}");
+                }
+            }
+    }
+
     [Fact]
     public void A_long_hostile_text_is_quick()
     {

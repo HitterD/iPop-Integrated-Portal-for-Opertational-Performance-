@@ -36,7 +36,7 @@ public static partial class PasscodeMask
     public static string Title(string? text)
     {
         var t = Written().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "$1 hidden");
-        return t.StartsWith(OwnTitle, StringComparison.Ordinal) ? OwnTitle + TypedValues(t[OwnTitle.Length..], wholeText: false) : TypedValues(t, wholeText: false);
+        return t.StartsWith(OwnTitle, StringComparison.Ordinal) ? OwnTitle + TypedValues(t[OwnTitle.Length..], wholeText: false, meetingName: true) : TypedValues(t, wholeText: false);
     }
 
     public static string Body(string? text)
