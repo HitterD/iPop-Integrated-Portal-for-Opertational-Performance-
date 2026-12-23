@@ -20,7 +20,7 @@ public static class TicketEndpoints
 
     public static IEndpointRouteBuilder MapTickets(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/tickets").RequireAuthorization().RequirePermission("tickets.read");
+        var g = app.MapGroup("/api/tickets").RequireAuthorization().RequirePermission("tickets.read").AddEndpointFilter<IPop.Api.Notifications.OutsideTicketFilter>();
 
         g.MapGet("/modules", async (ITicketService svc, CancellationToken ct) =>
             await svc.GetModulesAsync(ct) is { } modules ? Results.Ok(modules) : Unreachable());
@@ -90,7 +90,7 @@ public static class TicketEndpoints
                     _ => Unreachable(r.Message),
                 };
             }))
-            .RequireAuthorization().RequirePermission("tickets.read");
+            .RequireAuthorization().RequirePermission("tickets.read").AddEndpointFilter<IPop.Api.Notifications.OutsideTicketFilter>();
 
         // A text reply from the iPop Notifier toast: on my ticket (id), or as the assigned agent on an iDesk ticket id.
         g.MapPost("/{ticketRef}/reply", (string ticketRef, TicketReplyRequest req, HttpContext http, ITicketService svc, CancellationToken ct) =>

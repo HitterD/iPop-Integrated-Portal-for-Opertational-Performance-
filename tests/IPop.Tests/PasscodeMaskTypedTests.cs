@@ -47,6 +47,9 @@ public class PasscodeMaskTypedTests
     [InlineData("Join " + Zoom + "abc&uname=Budi now", "Join " + Zoom + "hidden&uname=Budi now")]
     [InlineData("https://ipop.test/go?u=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3x", "https://ipop.test/go?u=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3Dhidden")]
     [InlineData("https://teams.test/join?passcode=Xy12Zz", "https://teams.test/join?passcode=hidden")]
+    // No ":", as in a table row that became one line:
+    [InlineData("Username mia Password Santos2026 Tiket 102938", "Username mia Password hidden Tiket 102938")]
+    [InlineData("password baru aB3xY9 ya", "password hidden ya")]
     // Cut by a preview:
     [InlineData("Password server: San…", "Password hidden…")]
     [InlineData("Kode akses: 4", "Kode akses hidden")]
@@ -72,6 +75,9 @@ public class PasscodeMaskTypedTests
     [InlineData("Meeting ID: 987 654 321")]
     [InlineData("Password changed by 120 people")]
     [InlineData("Password: wajib 8 karakter")]
+    [InlineData("Password 2FA aktif")]
+    [InlineData("Password 24/12/2026 diganti")]
+    [InlineData("Password #102938 selesai")]
     [InlineData("Password: minimal 8 karakter")]
     [InlineData("Password expired 2026-12-24")]
     [InlineData("Sandi: ok, besok jam 10")]
