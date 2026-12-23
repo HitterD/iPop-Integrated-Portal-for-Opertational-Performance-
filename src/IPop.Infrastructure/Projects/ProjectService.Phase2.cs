@@ -523,8 +523,10 @@ public sealed partial class ProjectService
                 return Fail("invalid_action");
         }
 
+        var settled = ProjectNeeds.Before(db);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+        await ProjectNeeds.ResolveAsync(db, needs, settled, log);
         await RecalculateProgressAsync(projectId, ct);
         return new(true, updated, skipped, batchId, null);
     }
