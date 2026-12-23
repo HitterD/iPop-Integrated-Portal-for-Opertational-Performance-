@@ -503,6 +503,7 @@ public sealed partial class ChatService
 
         await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
         await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, roomId, [userId], log);
         return new MemberResultDto(true, null);
     }
 
@@ -616,6 +617,7 @@ public sealed partial class ChatService
 
         await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, userId, ct);
         await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, roomId, [userId], log);
         return new MemberResultDto(true, null);
     }
 }

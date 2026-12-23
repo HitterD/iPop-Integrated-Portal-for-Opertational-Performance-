@@ -1,6 +1,9 @@
 using IPop.Core.Entities;
+using IPop.Infrastructure.Chat;
 using IPop.Infrastructure.Notifications;
+using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notes;
 
@@ -90,6 +93,41 @@ public sealed partial class NoteService
         {
             // The notification itself went out; a failed re-check must not fail the comment, share or reminder it belongs to.
             TargetNotifications.ForgetUnsaved(db);
+            log?.LogWarning("Notes: re-checking notifications of page {Page} failed: {Error}", pageId, ChatLogText.Failure(ex));
+        }
+    }
+
+    /// The pages shared to a chat room. Read it before deleting the room: its shares go with it. Never throws, so it cannot stop the delete.
+    public static async Task<List<Guid>> RoomPagesAsync(IPopDbContext db, Guid roomId, ILogger? log)
+    {
+        try { return await db.NoteShares.AsNoTracking().Where(s => s.RoomId == roomId).Select(s => s.PageId).Distinct().ToListAsync(CancellationToken.None); }
+        catch (Exception ex)
+        {
+            log?.LogWarning("Notes: reading the notes shared to room {Room} failed: {Error}", roomId, ChatLogText.Failure(ex));
+            return [];
+        }
+    }
+
+    /// Call after these people left the room, or the room was deleted, and that is saved: removes their notifications about its notes
+    /// and the sub-pages, unless they can still open the page another way. Never throws, so it cannot undo or fail the leaving.
+    public static async Task ClearRoomNotificationsAsync(IPopDbContext db, Guid roomId, IReadOnlyCollection<Guid> people, ILogger? log,
+        IReadOnlyCollection<Guid>? roomPages = null)
+    {
+        try
+        {
+            // Not with the caller's token: they already left, so a closed tab must not leave the text behind.
+            var ct = CancellationToken.None;
+            var notes = new NoteService(db);
+            var pages = new HashSet<Guid>();
+            foreach (var id in roomPages ?? await RoomPagesAsync(db, roomId, log))
+                if (!pages.Contains(id)) pages.UnionWith(await notes.SubtreeAsync(id, q => q, ct));
+            if (pages.Count > 0 && await notes.StageLostAsync(pages.ToList(), people.ToList(), ct) > 0)
+                await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        }
+        catch (Exception ex)
+        {
+            TargetNotifications.ForgetUnsaved(db);
+            log?.LogWarning("Notes: clearing notifications after leaving room {Room} failed: {Error}", roomId, ChatLogText.Failure(ex));
         }
     }
 }

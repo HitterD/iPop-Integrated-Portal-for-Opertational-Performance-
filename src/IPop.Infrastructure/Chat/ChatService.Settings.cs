@@ -220,9 +220,11 @@ public sealed partial class ChatService
         // everything else hangs off the room or its messages and cascades.
         while (await db.ChatMessages.Where(m => m.RoomId == roomId && m.ThreadParentId != null
                    && !db.ChatMessages.Any(c => c.ThreadParentId == m.Id)).ExecuteDeleteAsync(ct) > 0) { }
+        var notePages = await IPop.Infrastructure.Notes.NoteService.RoomPagesAsync(db, roomId, log);   // these shares go with the room
         await db.ChatRooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct);
         foreach (var member in memberIds) await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageRoomLeftAsync(db, roomId, member, ct);
         await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, roomId, memberIds, log, notePages);
 
         return new DeleteRoomResultDto(true, null, memberIds, orphans);
     }

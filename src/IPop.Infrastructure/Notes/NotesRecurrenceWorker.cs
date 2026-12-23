@@ -32,7 +32,7 @@ public sealed class NotesRecurrenceWorker(IServiceScopeFactory scopes, ILogger<N
                     var gateway = scope.ServiceProvider.GetService<INotificationGatewayService>();
                     var realtime = scope.ServiceProvider.GetService<IRealtime>();
                     var made = await NotesTrashWorker.RunWithAdvisoryLockAsync(db, "ipop-notes-recurrence-worker",
-                        () => RunOnceAsync(db, new NoteService(db), gateway, DateTime.UtcNow, log, stoppingToken, realtime), 0, stoppingToken);
+                        () => RunOnceAsync(db, new NoteService(db, scope.ServiceProvider.GetService<ILogger<NoteService>>()), gateway, DateTime.UtcNow, log, stoppingToken, realtime), 0, stoppingToken);
                     if (made > 0) log.LogInformation("Notes recurrence: made {Count} page(s)", made);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }

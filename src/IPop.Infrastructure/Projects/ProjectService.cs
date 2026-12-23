@@ -8,7 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Projects;
 
-public sealed partial class ProjectService(IPopDbContext db, INotificationGatewayService? notificationGateway = null) : IProjectService
+public sealed partial class ProjectService(IPopDbContext db, INotificationGatewayService? notificationGateway = null,
+    Microsoft.Extensions.Logging.ILogger<ProjectService>? log = null) : IProjectService
 {
     private Task<bool> CanMutateTasksAsync(Guid actorId, Guid projectId, CancellationToken ct) =>
         db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == actorId
@@ -522,9 +523,10 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             .ToListAsync(ct);
         db.ProjectTaskAssignees.RemoveRange(assignments);
         db.ProjectMembers.Remove(member);
-        await RemoveMemberFromProjectRoomAsync(projectId, userId, ct);
+        var room = await RemoveMemberFromProjectRoomAsync(projectId, userId, ct);
         await ProjectNotifications.StageMemberRemovedAsync(db, projectId, userId, ct);
         await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        if (room is { } left) await IPop.Infrastructure.Notes.NoteService.ClearRoomNotificationsAsync(db, left, [userId], log);
 
         return new MemberResultDto(true, null);
     }
@@ -1510,17 +1512,17 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
     }
 
     /// Removes a member from the linked chat room (soft-leave, no-op if room missing).
-    private async Task RemoveMemberFromProjectRoomAsync(Guid projectId, Guid userId, CancellationToken ct)
+    /// Returns the project's room, if it has one.
+    private async Task<Guid?> RemoveMemberFromProjectRoomAsync(Guid projectId, Guid userId, CancellationToken ct)
     {
         var pr = await db.ProjectRooms.FirstOrDefaultAsync(r => r.ProjectId == projectId, ct);
-        if (pr is null) return;
+        if (pr is null) return null;
 
         await ChatNotificationCleanup.StageRoomLeftAsync(db, pr.RoomId, userId, ct);
         var link = await db.ChatRoomMembers
             .FirstOrDefaultAsync(m => m.RoomId == pr.RoomId && m.UserId == userId && m.LeftAt == null, ct);
-        if (link is null) return;
-
-        link.LeftAt = DateTime.UtcNow;
+        if (link is not null) link.LeftAt = DateTime.UtcNow;
+        return pr.RoomId;
     }
 
     public async Task<ProjectChatRoomDto?> GetProjectChatRoomAsync(Guid projectId, Guid userId, CancellationToken ct)

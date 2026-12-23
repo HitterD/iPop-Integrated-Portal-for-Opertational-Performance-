@@ -22,7 +22,10 @@ public sealed class TestDb : IDisposable
     {
         _conn = new SqliteConnection("Data Source=:memory:");
         _conn.Open();
-        _options = new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(_conn).Options;
+        // IPOP_TEST_PG="Host=127.0.0.1;Port=...;Username=...;Password=..." runs the same tests on a throwaway Postgres, a database each.
+        _options = Environment.GetEnvironmentVariable("IPOP_TEST_PG") is { Length: > 0 } pg
+            ? new DbContextOptionsBuilder<IPopDbContext>().UseNpgsql($"{pg};Database=t_{Guid.NewGuid():N};Pooling=false").Options
+            : new DbContextOptionsBuilder<IPopDbContext>().UseSqlite(_conn).Options;
         Db = new IPopDbContext(_options);
         Db.Database.EnsureCreated();   // applies the HasData seed for HrisSyncState (Id=1)
     }
