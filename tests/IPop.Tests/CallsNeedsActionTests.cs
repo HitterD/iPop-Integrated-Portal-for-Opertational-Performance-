@@ -252,6 +252,41 @@ public sealed class CallsNeedsActionTests
     }
 
     [Fact]
+    public async Task A_missed_call_brings_its_group_back_from_Done()
+    {
+        await using var h = await Host.StartAsync();
+        var call = await h.MissAsync(h.Org, h.Andi, write: false);
+        using (var db = h.T.Verify())
+        {
+            await Host.Gateway(db).PublishInternalAsync("calls", "call.note", "Earlier", "About this call", new NotificationTarget(UserId: h.Andi.Id),
+                new NotificationMeta(TargetKey: $"call:{call}"));
+            await db.NotificationDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.DoneAt, DateTime.UtcNow));
+        }
+
+        await h.WriteMissedAsync(call);
+
+        using var after = h.T.Verify();
+        Assert.Equal(2, after.NotificationDeliveries.Count(d => d.UserId == h.Andi.Id && d.DoneAt == null));
+        Assert.True(h.Waits(h.Andi, $"call:{call}"));
+    }
+
+    [Fact]
+    public async Task Someone_who_already_answered_is_not_asked_again_by_the_mail()
+    {
+        await using var h = await Host.StartAsync();
+        var mail = h.Mail(h.Org, h.Andi, h.Budi);
+        var id = (await h.PostAsync("/api/meetings", h.Org, Meeting("Evaluation", null, h.Andi, h.Budi))).GetProperty("id").GetGuid();
+        await h.PostAsync($"/api/meetings/{id}/rsvp", h.Andi, new { response = "accept" });
+        using var db = h.T.Verify();
+        await db.Meetings.ExecuteUpdateAsync(s => s.SetProperty(m => m.SourceMailId, mail));
+
+        await MeetingNeeds.InvitedByMailAsync(db, new NotificationNeeds(db, NullLogger<NotificationNeeds>.Instance), id, [h.Andi.Id, h.Budi.Id], null);
+
+        Assert.Empty(h.Open(h.Andi));
+        Assert.True(h.Waits(h.Budi, $"mail:{mail}"));
+    }
+
+    [Fact]
     public async Task An_older_call_to_that_person_is_not_a_call_back()
     {
         await using var h = await Host.StartAsync();

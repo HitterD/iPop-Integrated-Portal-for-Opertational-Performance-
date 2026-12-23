@@ -79,8 +79,11 @@ public static class MeetingNeeds
             var m = await db.Meetings.AsNoTracking().Where(x => x.Id == meetingId && x.SourceMailId != null
                     && db.Mails.Any(mail => mail.Id == x.SourceMailId && mail.SenderId == x.OrganizerId))
                 .Select(x => new { Mail = x.SourceMailId!.Value, x.EndAt }).FirstOrDefaultAsync();
-            if (m is not null)
-                await needs.RequireAsync(invited, NotificationTargetKey.For("mail", m.Mail), NotificationNeed.Rsvp, m.EndAt, CancellationToken.None);
+            if (m is null) return;
+            var waiting = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == meetingId && a.RsvpStatus == "pending" && invited.Contains(a.UserId))
+                .Select(a => a.UserId).ToListAsync();
+            if (waiting.Count > 0)
+                await needs.RequireAsync(waiting, NotificationTargetKey.For("mail", m.Mail), NotificationNeed.Rsvp, m.EndAt, CancellationToken.None);
         });
 
     private static List<string> Keys(IEnumerable<Guid> meetings, IEnumerable<EventOf> events, IEnumerable<Guid?> mails) =>

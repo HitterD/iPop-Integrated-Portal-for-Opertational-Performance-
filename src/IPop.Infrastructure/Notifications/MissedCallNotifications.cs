@@ -69,7 +69,8 @@ public static class MissedCallNotifications
             if (await Calls.CallBackNeeds.CalledSinceAsync(db, room, uid, ct)) delivery.NeedsResolvedAt = now;
             db.NotificationDeliveries.Add(delivery);
             try { await db.SaveChangesAsync(ct); added.Add(uid); }
-            catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); }
+            catch (DbUpdateException) { ChatHistoryNotifications.DetachRows(db); continue; }
+            await NotificationGroupActions.BringBackAsync(db, [uid], delivery.TargetKey, req.Id, null, ct);
         }
         return added;
     }
