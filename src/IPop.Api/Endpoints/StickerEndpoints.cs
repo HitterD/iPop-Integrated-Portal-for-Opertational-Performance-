@@ -1,3 +1,4 @@
+using IPop.Api.Chat;
 using IPop.Application.Chat;
 using IPop.Application.Files;
 using IPop.Infrastructure.Chat;
@@ -30,7 +31,7 @@ public static class StickerEndpoints
 
         // Upload a new sticker (PNG/JPG/GIF/WebP ≤ 10 MB), fitted into a transparent square.
         g.MapPost("", async (HttpContext http, IStickerService svc, IFileAccessService fileSvc, IConfiguration cfg,
-            IWebHostEnvironment env, IPopDbContext db, CancellationToken ct) =>
+            IWebHostEnvironment env, IPopDbContext db, ILoggerFactory logs, CancellationToken ct) =>
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
@@ -40,7 +41,7 @@ public static class StickerEndpoints
             var check = Validate(file?.FileName, file?.Length ?? 0);
             if (check is not null) return Error(check, check == "too_large" ? 413 : 422);
             await using var src = file!.OpenReadStream();
-            return await StoreAsync(src, userId.Value, svc, fileSvc, cfg, env, ct);
+            return await StoreAsync(src, userId.Value, svc, fileSvc, cfg, env, logs, ct);
         }).DisableAntiforgery();
 
         // "Make sticker" from an image in a chat the caller can read.
@@ -65,7 +66,7 @@ public static class StickerEndpoints
                 using var buffered = new MemoryStream();
                 await src.CopyToAsync(buffered, ct);
                 buffered.Position = 0;
-                return await StoreAsync(buffered, userId.Value, svc, fileSvc, cfg, env, ct);
+                return await StoreAsync(buffered, userId.Value, svc, fileSvc, cfg, env, logs, ct);
             }
             catch (SynoException) { return Error("storage_unavailable", 502); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -115,7 +116,7 @@ public static class StickerEndpoints
             if (ChatEndpoints.TryLocalFile(env.ContentRootPath, file.Server, file.Path, out var local))
             {
                 http.Response.Headers.CacheControl = forever;
-                return Results.File(local, "image/webp");
+                return new LocalFileResult(Results.File(local, "image/webp"), local);
             }
             try
             {
@@ -215,7 +216,7 @@ public static class StickerEndpoints
     }
 
     private static async Task<IResult> StoreAsync(Stream source, Guid userId, IStickerService svc, IFileAccessService fileSvc,
-        IConfiguration cfg, IWebHostEnvironment env, CancellationToken ct)
+        IConfiguration cfg, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct)
     {
         byte[] webp;
         try { webp = Normalize(source); }
@@ -236,14 +237,39 @@ public static class StickerEndpoints
         }
         if (stored is null)
         {
-            var dir = Path.Combine(env.ContentRootPath, "chat-files", "stickers");
-            Directory.CreateDirectory(dir);
-            await File.WriteAllBytesAsync(Path.Combine(dir, name), webp, ct);
+            // An I/O error here quotes the full path, which the framework would log if it escaped.
+            try
+            {
+                using var ms = new MemoryStream(webp);
+                await WriteLocalAsync(Path.Combine(env.ContentRootPath, "chat-files", "stickers", name), ms, ct);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logs.CreateLogger("IPop.Chat.Stickers").LogWarning("Sticker upload by user {UserId}: local disk write failed: {Error}", userId, ChatLogText.Failure(ex));
+                return Results.Json(new { code = "storage_unavailable", message = "Could not store the file. Try again in a moment." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
             stored = new StickerFile("local", $"chat-files/stickers/{name}");
         }
 
         var r = await svc.CreateAsync(userId, stored, webp.Length, ct);
         return r.Success ? Results.Ok(r.Sticker) : Error(r.Error!);
+    }
+
+    /// Writes a new file; a write that breaks off leaves nothing behind.
+    internal static async Task WriteLocalAsync(string full, Stream source, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        try
+        {
+            await using var file = File.Create(full);
+            await source.CopyToAsync(file, ct);
+        }
+        catch
+        {
+            try { File.Delete(full); } catch { /* the write error is the one to report */ }
+            throw;
+        }
     }
 
     private static IResult Error(string code, int status = 422) => Results.Json(new { code }, statusCode: status);
