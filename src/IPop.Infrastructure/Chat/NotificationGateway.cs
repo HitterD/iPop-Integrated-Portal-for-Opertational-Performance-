@@ -24,7 +24,8 @@ public sealed class NotificationGateway(
     public async Task SendMentionNotificationAsync(Guid recipientId, string senderName, string roomName, string preview, bool isHighPriority, CancellationToken ct, Guid? messageId = null, Guid? roomId = null, Guid? senderId = null)
     {
         preview = MeetingLinkMask.Hide(preview);   // the row, the hub and the push job all use it
-        logger.LogInformation("Notification: Mention for {RecipientId} from {Sender} in {Room}: {Preview}", recipientId, senderName, roomName, preview);
+        // Ids only: the server log is readable outside iPop and outlives a deleted message.
+        logger.LogInformation("Mention notification: message {MessageId}, room {RoomId}, recipient {RecipientId}", messageId, roomId, recipientId);
 
         var now = DateTime.UtcNow;
 
@@ -130,10 +131,11 @@ public sealed class NotificationGateway(
         }
     }
 
-    public async Task SendEmergencyNotificationAsync(IReadOnlyList<Guid> recipientIds, string senderName, string roomName, string content, CancellationToken ct, Guid? roomId = null, Guid? senderId = null)
+    public async Task SendEmergencyNotificationAsync(IReadOnlyList<Guid> recipientIds, string senderName, string roomName, string content, CancellationToken ct, Guid? roomId = null, Guid? senderId = null, Guid? messageId = null)
     {
         content = MeetingLinkMask.Hide(content);
-        logger.LogWarning("EMERGENCY Notification: {Sender} in {Room} to {Count} recipients: {Content}", senderName, roomName, recipientIds.Count, content);
+        // Ids only, as above. A count, not a list: an emergency can go to thousands (the delivery rows say who).
+        logger.LogWarning("Emergency notification: message {MessageId}, room {RoomId}, {Count} recipient(s)", messageId, roomId, recipientIds.Count);
 
         var now = DateTime.UtcNow;
 
