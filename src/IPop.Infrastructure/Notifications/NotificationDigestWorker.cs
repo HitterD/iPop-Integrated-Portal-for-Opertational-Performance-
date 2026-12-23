@@ -55,24 +55,28 @@ public sealed class NotificationDigestWorker(IServiceScopeFactory scopes, INotif
             .Select(d => new { d.UserId, Zone = d.User.TimeZoneId ?? "", At = d.DeliveredAt!.Value, d.Request.EventType, d.Request.TargetUrl }).ToListAsync(ct);
         if (rows.Count == 0) return 0;
 
-        var people = rows.Select(r => r.UserId).Distinct().ToList();
+        // Something must have been waiting when the slot began. Otherwise one mail held back at 08:05 would pop up as a summary
+        // at 08:06; it belongs to the next one.
+        var waiting = rows.GroupBy(r => r.UserId).Where(g => g.Any(r => r.At <= open[r.Zone])).ToDictionary(g => g.Key, g => (Slot: open[g.First().Zone], Rows: g.ToList()));
+        var people = waiting.Keys.ToList();
         var prefs = await db.NotificationPreferences.AsNoTracking().Where(p => people.Contains(p.UserId)).ToDictionaryAsync(p => p.UserId, ct);
-        var due = people.Where(u => prefs.GetValueOrDefault(u)?.LastDigestAt is not { } last || last < open[rows.First(r => r.UserId == u).Zone]).ToList();
+        var due = people.Where(u => prefs.GetValueOrDefault(u)?.LastDigestAt is not { } last || last < waiting[u].Slot).ToList();
         var held = await NotificationQuiet.HeldAsync(db, due, now, ct);   // they get it once they are back, within the hour
 
         var sent = 0;
         foreach (var user in due.Where(u => !held.Contains(u)))
         {
             var pref = prefs.GetValueOrDefault(user);
+            var (slot, all) = waiting[user];
             // Muted since: the person does not want to hear about these.
             var muted = (pref?.MutedTypes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var mine = rows.Where(r => r.UserId == user && (pref?.LastDigestAt is not { } last || r.At > last)
+            var mine = all.Where(r => (pref?.LastDigestAt is not { } last || r.At > last)
                 && !NotificationCategory.IsMuted(muted, r.EventType, r.TargetUrl, NotificationGatewayService.ClassifyEventType(r.EventType))).ToList();
-            if (mine.Count == 0) continue;
+            if (!mine.Any(r => r.At <= slot)) continue;   // also after leaving out what was in the last summary or is muted now
             var digest = new NotificationDigest(now, mine.Count, mine.GroupBy(r => NotificationCategory.Of(r.EventType, r.TargetUrl)).ToDictionary(g => g.Key, g => g.Count()));
             try
             {
-                if (!await ClaimAsync(db, user, digest, open[mine[0].Zone], now, ct)) continue;   // another server was first
+                if (!await ClaimAsync(db, user, digest, slot, now, ct)) continue;   // another server was first
                 sent++;
                 await live.DigestAsync(user, digest, ct);
             }

@@ -115,6 +115,20 @@ public sealed class NotificationDigestTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatIsHeldBackDuringTheSlot_WaitsForTheNextOne()
+    {
+        Assert.Equal(0, await Run(Monday8));
+        Add("mail.new", Monday8.AddMinutes(5));
+        foreach (var minute in new[] { 6, 30, 59 }) Assert.Equal(0, await Run(Monday8.AddMinutes(minute)));   // not a pop-up a minute after it was held back
+        Assert.Equal(1, await Run(Monday8.AddHours(5)));
+        Add("ticket.sent", Monday8.AddHours(5), url: "/tickets");       // muted: does not open the slot for the mail after it
+        Prefs(p => p.MutedTypes = "tickets");
+        Add("mail.new", Monday8.AddDays(1).AddMinutes(5));
+        Assert.Equal(0, await Run(Monday8.AddDays(1).AddMinutes(6)));
+        Assert.Equal([1], live.Sent.Select(s => s.Digest.Total));
+    }
+
+    [Fact]
     public async Task FridayAfternoon_ArrivesOnMonday()
     {
         Add("mail.new", Monday8.AddDays(-3).AddHours(6));
