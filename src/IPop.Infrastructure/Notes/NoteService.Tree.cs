@@ -47,8 +47,8 @@ public sealed partial class NoteService
         ordered.Insert(at < 0 ? ordered.Count : at, page);
         for (var i = 0; i < ordered.Count; i++) ordered[i].SortOrder = i + 1;
 
-        page.ParentId = req.ParentId;
-        await db.SaveChangesAsync(ct);
+        if (page.ParentId == req.ParentId) await db.SaveChangesAsync(ct);
+        else await ClearingLostAccessAsync([pageId], () => { page.ParentId = req.ParentId; return db.SaveChangesAsync(ct); }, ct);
         return Ok(true);
     }
 

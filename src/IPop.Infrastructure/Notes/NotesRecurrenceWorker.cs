@@ -100,7 +100,9 @@ public sealed class NotesRecurrenceWorker(IServiceScopeFactory scopes, ILogger<N
                         catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Repeat sidebar push failed"); }
                     }
                     if (gateway is not null)
-                        foreach (var uid in run.Data!.NotifyUserIds.Take(200))
+                    {
+                        var people = run.Data!.NotifyUserIds.Take(200).ToList();
+                        foreach (var uid in people)
                         {
                             try
                             {
@@ -109,6 +111,8 @@ public sealed class NotesRecurrenceWorker(IServiceScopeFactory scopes, ILogger<N
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Repeat notice to {User} failed", uid); }
                         }
+                        await notes.RecheckNotificationsAsync(run.Data.PageId, people, null, ct);
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
