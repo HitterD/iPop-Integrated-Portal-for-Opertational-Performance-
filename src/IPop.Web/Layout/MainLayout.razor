@@ -149,89 +149,7 @@
                 <button class="theme-btn" title="@(IsDark ? "Light mode" : "Dark mode")" aria-label="@(IsDark ? "Switch to light mode" : "Switch to dark mode")" @onclick="ToggleTheme">
                     <i data-lucide="@(IsDark ? "sun" : "moon")"></i>
                 </button>
-                <div class="bell-wrap">
-                    <button class="bell-btn" title="Notifications" aria-label="Notifications" @onclick="ToggleNotif" @onclick:stopPropagation>
-                        <i data-lucide="bell"></i>
-                        @if (NotifUnread > 0 && NotifPrefs.ShowBadge)
-                        {
-                            <span class="badge">@NotifUnread</span>
-                        }
-                    </button>
-                    @* Apple Notification Center popover tray *@
-                    <div class="notif-pop @(notifOpen ? "on" : "")" @onclick:stopPropagation>
-                        <div class="apple-notif-pop-card">
-                            <div class="apple-notif-header">
-                                <div class="apple-notif-title-group">
-                                    <span class="apple-notif-title">Notifications</span>
-                                    @if (NotifUnread > 0)
-                                    {
-                                        <span class="apple-notif-unread-badge">@NotifUnread new</span>
-                                    }
-                                </div>
-                                @if (NotifUnread > 0)
-                                {
-                                    <button type="button" class="apple-notif-readall-btn" @onclick="MarkAllNotifsRead" title="Mark all read">
-                                        Mark all read
-                                    </button>
-                                }
-                            </div>
-
-                            <div class="apple-notif-body">
-                                @if (Notifs.IsLoading && Notifs.RecentNotifications.Count == 0)
-                                {
-                                    <div class="apple-notif-loading">
-                                        <div class="skel" style="height:54px;border-radius:12px;margin-bottom:8px"></div>
-                                        <div class="skel" style="height:54px;border-radius:12px"></div>
-                                    </div>
-                                }
-                                else if (Notifs.RecentNotifications.Count == 0)
-                                {
-                                    <div class="apple-notif-empty">
-                                        <div class="apple-notif-empty-icon">
-                                            <i data-lucide="bell-off"></i>
-                                        </div>
-                                        <div class="apple-notif-empty-title">You are all caught up.</div>
-                                    </div>
-                                }
-                                else
-                                {
-                                    <div class="apple-notif-list">
-                                        @foreach (var item in Notifs.RecentNotifications)
-                                        {
-                                            var notif = item;
-                                            var mod = NotificationModules.For(notif);
-                                            var timeText = FormatNotifTime(notif.At);
-
-                                            <div class="apple-notif-row @(notif.IsRead ? "read" : "unread")"
-                                                 @onclick="() => OnNotifClicked(notif)">
-                                                <div class="apple-notif-ic nb-tile nb-m-@mod.Key">
-                                                    <i data-lucide="@mod.Icon"></i>
-                                                </div>
-                                                <div class="apple-notif-info nb-m-@mod.Key">
-                                                    <span class="apple-notif-mod">@mod.Label</span>
-                                                    <div class="apple-notif-row-top">
-                                                        <span class="apple-notif-row-title">@notif.Title</span>
-                                                        <span class="apple-notif-row-time">@timeText</span>
-                                                    </div>
-                                                    <div class="apple-notif-row-desc">@NotificationPreview.Of(notif.Body, notif.TargetUrl)</div>
-                                                </div>
-                                                @if (!notif.IsRead)
-                                                {
-                                                    <span class="apple-notif-dot" title="Unread"></span>
-                                                }
-                                            </div>
-                                        }
-                                    </div>
-                                }
-                            </div>
-
-                            <button type="button" class="apple-notif-footer" @onclick="OpenInbox">
-                                <span>Open Notification Center</span>
-                                <i data-lucide="arrow-right"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
+                <BellPopover Open="notifOpen" Unread="NotifUnread" ShowBadge="NotifPrefs.ShowBadge" OnToggle="ToggleNotif" OnClose="() => notifOpen = false" />
                 </div>
             </div>
         </header>
@@ -552,46 +470,11 @@
         if (!tablet) _ = Auth.SetUserSettingAsync("sidebar-collapsed", value ? "1" : "0");
     }
 
-    private async Task ToggleNotif()
+    private void ToggleNotif()
     {
         // Phone (Wave 2 plan W2.4): no popover; the bell opens the Notification list screen.
         if (Phone.IsPhone) { notifOpen = false; Nav.NavigateTo("/notifications"); return; }
         notifOpen = !notifOpen;
-        if (notifOpen)
-        {
-            await Notifs.LoadRecentAsync();
-            await JS.InvokeVoidAsync("ipop.icons");
-        }
-    }
-
-    private async Task MarkAllNotifsRead()
-    {
-        await Notifs.MarkAllReadAsync();
-        await JS.InvokeVoidAsync("ipop.icons");
-    }
-
-    private async Task OnNotifClicked(ShellNotificationItem item)
-    {
-        notifOpen = false;
-        var targetUrl = NotificationState.GetRedirectUrl(item);
-        await Notifs.MarkReadAsync(item.Id);
-        Nav.NavigateTo(targetUrl);
-    }
-
-    private static string FormatNotifTime(DateTime dt)
-    {
-        var diff = DateTime.Now - dt;
-        if (diff.TotalSeconds < 60) return "Just now";
-        if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}m";
-        if (diff.TotalHours < 24) return dt.ToString("HH:mm");
-        return dt.ToString("dd/MM");
-    }
-
-    /// Bell tray "Open inbox" — jump to the personal notification inbox.
-    private void OpenInbox()
-    {
-        notifOpen = false;
-        Nav.NavigateTo("/notifications/inbox");
     }
 
     private bool IsDark { get; set; }

@@ -1,0 +1,100 @@
+@* The bell in the top bar and its popover (desktop; on a phone the bell opens /notifications): one row per thing,
+   the same rows and numbers as the page. Click = read and go there; Done and Mark read without leaving. MainLayout
+   keeps whether it is open (Escape and a click outside close it). *@
+@using IPop.Web.Components.Notifications
+@using IPop.Web.Pages
+@using IPop.Web.Services
+
+<div class="bell-wrap">
+    <button type="button" class="bell-btn" title="Notifications" aria-label="@(Unread > 0 ? $"Notifications, {Unread} unread" : "Notifications")"
+            aria-haspopup="true" aria-expanded="@(Open ? "true" : "false")" @onclick="OnToggle" @onclick:stopPropagation>
+        <i data-lucide="bell"></i>
+        @if (Unread > 0 && ShowBadge)
+        {
+            <span class="badge">@Unread</span>
+        }
+    </button>
+    <div class="notif-pop @(Open ? "on" : "")" @onclick:stopPropagation>
+        <div class="apple-notif-pop-card" role="dialog" aria-label="Notifications">
+            <div class="apple-notif-header">
+                <div class="apple-notif-title-group">
+                    <span class="apple-notif-title">Notifications</span>
+                    @if (Unread > 0)
+                    {
+                        <span class="apple-notif-unread-badge">@Unread new</span>
+                    }
+                </div>
+                @if (Unread > 0)
+                {
+                    <button type="button" class="apple-notif-readall-btn" data-a="readall" @onclick="MarkAllRead">Mark all read</button>
+                }
+            </div>
+
+            <div class="apple-notif-body">
+                @if (failed)
+                {
+                    <div class="apple-notif-empty" role="alert">
+                        <div class="apple-notif-empty-icon"><i data-lucide="cloud-off"></i></div>
+                        <div class="apple-notif-empty-title">Couldn’t load your notifications.</div>
+                        <button type="button" class="apple-notif-readall-btn nf-retry" data-a="retry" @onclick="LoadAsync">Try again</button>
+                    </div>
+                }
+                else if (rows is null)
+                {
+                    <div class="apple-notif-loading" role="status" aria-label="Loading notifications">
+                        <div class="skel" style="height:54px;border-radius:12px;margin-bottom:8px"></div>
+                        <div class="skel" style="height:54px;border-radius:12px"></div>
+                    </div>
+                }
+                else if (rows.Count == 0)
+                {
+                    <div class="apple-notif-empty">
+                        <div class="apple-notif-empty-icon"><i data-lucide="bell-off"></i></div>
+                        <div class="apple-notif-empty-title">You are all caught up.</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="apple-notif-list">
+                        @foreach (var item in rows)
+                        {
+                            var row = item;
+                            <div class="apple-notif-row @(row.Unread ? "unread" : "read")" @key="row.Key" data-nkey="@row.Key" role="button" tabindex="0"
+                                 @onclick="() => OpenRow(row)" @onkeydown="e => RowKey(e, row)">
+                                <div class="apple-notif-ic nb-tile nb-m-@row.Colour"><i data-lucide="@row.Icon"></i></div>
+                                <div class="apple-notif-info nb-m-@row.Colour">
+                                    <span class="apple-notif-mod">
+                                        @row.Module
+                                        @foreach (var tag in row.Tags) { <span class="mtag" style="--c:@Notifications.TagColor(tag)">@tag</span> }
+                                        @if (row.Updates > 1) { <span class="nf-ups">@row.Updates updates</span> }
+                                    </span>
+                                    <div class="apple-notif-row-top">
+                                        <span class="apple-notif-row-title">@row.Title</span>
+                                        <span class="apple-notif-row-time">@if (row.New > 1 && row.Unread) { <b class="nf-popnew">@row.New new</b> }@Notifications.FormatTime(row.At)</span>
+                                    </div>
+                                    <div class="apple-notif-row-desc">@row.Text</div>
+                                </div>
+                                @if (row.Unread)
+                                {
+                                    <span class="apple-notif-dot" role="img" aria-label="Unread"></span>
+                                }
+                                <span class="nf-pacts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                    <button type="button" class="nf-pb" data-a="done" title="Done" aria-label="Done" @onclick="() => Done(row)"><i data-lucide="check"></i></button>
+                                    @if (row.Unread)
+                                    {
+                                        <button type="button" class="nf-pb" data-a="read" title="Mark as read" aria-label="Mark as read" @onclick="() => MarkRead(row)"><i data-lucide="mail-open"></i></button>
+                                    }
+                                </span>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <button type="button" class="apple-notif-footer" data-a="all" @onclick="OpenCentre">
+                <span>Open Notification Center</span>
+                <i data-lucide="arrow-right"></i>
+            </button>
+        </div>
+    </div>
+</div>

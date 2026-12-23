@@ -344,7 +344,7 @@ public partial class Notifications
         Layout?.SetSubtitle(UnreadLine);
     }
 
-    private static NotificationItemDto ToItem(GroupRowDto g)
+    internal static NotificationItemDto ToItem(GroupRowDto g)
     {
         var l = g.Latest;
         var utc = Utc(g.At);
@@ -388,11 +388,12 @@ public partial class Notifications
         public bool IsRead => UnreadCount == 0;
     }
 
-    private record GroupListDto(List<GroupRowDto> Items, bool HasMore, GroupCountsDto? Counts = null);
-    private record GroupCountsDto(int Unread, int Needs, int Done, int Snoozed,
+    // The bell popover (Layout/BellPopover) reads the same answer.
+    internal record GroupListDto(List<GroupRowDto> Items, bool HasMore, GroupCountsDto? Counts = null);
+    internal record GroupCountsDto(int Unread, int Needs, int Done, int Snoozed,
         Dictionary<string, int>? ByCategory = null, Dictionary<string, int>? ByTag = null);
-    private record GroupRowDto(string Key, string Category, DateTime At, int UnreadCount, int UpdateCount, bool HasMention, List<string>? Tags,
+    internal record GroupRowDto(string Key, string Category, DateTime At, int UnreadCount, int UpdateCount, bool HasMention, List<string>? Tags,
         string? Needs, bool IsDone, DateTime? SnoozedUntil, GroupLatestDto Latest);
-    private record GroupLatestDto(Guid Id, string Type, string Title, string Body, DateTime At, bool IsRead, string? TargetUrl = null,
+    internal record GroupLatestDto(Guid Id, string Type, string Title, string Body, DateTime At, bool IsRead, string? TargetUrl = null,
         Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? RoomType = null);
 }
