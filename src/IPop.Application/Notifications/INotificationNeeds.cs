@@ -1,6 +1,7 @@
 namespace IPop.Application.Notifications;
 
 /// Needs action, from the module's side. Call it after your own change is saved and committed (not inside an open transaction).
+/// Pass CancellationToken.None: with the request's token, a browser that closes right after your save leaves the action open.
 /// Both calls may be repeated, and never throw: a failure is logged and the person can still press Done.
 public interface INotificationNeeds
 {

@@ -330,9 +330,14 @@ public sealed class NotificationGatewayService(
 
     // ── Internals ────────────────────────────────────────────────────────────────
 
+    /// Invitations link to the meeting (Calls) or to the calendar event (Calendar).
     private async Task<DateTime?> MeetingEndAsync(string? targetKey, CancellationToken ct) =>
-        targetKey is not null && targetKey.StartsWith("meeting:") && Guid.TryParse(targetKey["meeting:".Length..], out var id)
-            ? await db.Meetings.AsNoTracking().Where(m => m.Id == id).Select(m => (DateTime?)m.EndAt).FirstOrDefaultAsync(ct) : null;
+        targetKey?.Split(':', 2) is [var kind, var raw] && Guid.TryParse(raw, out var id) ? kind switch
+        {
+            "meeting" => await db.Meetings.AsNoTracking().Where(m => m.Id == id).Select(m => (DateTime?)m.EndAt).FirstOrDefaultAsync(ct),
+            "event" => await db.CalendarEvents.AsNoTracking().Where(e => e.Id == id).Select(e => (DateTime?)e.EndAt).FirstOrDefaultAsync(ct),
+            _ => null,
+        } : null;
 
     private async Task ProcessDeliveriesAsync(Guid requestId, CancellationToken ct)
     {

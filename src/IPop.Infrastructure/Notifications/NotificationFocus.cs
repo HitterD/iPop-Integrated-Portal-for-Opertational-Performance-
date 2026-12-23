@@ -10,16 +10,19 @@ public static class NotificationFocus
     {
         delivery.TargetKey = meta?.TargetKey is { Length: > 0 and <= NotificationTargetKey.MaxLength } key ? key : NotificationTargetKey.Of(request.TargetUrl);
         delivery.Level = NotificationTags.LevelOf(request.TagMask) ?? NotificationRules.LevelOf(request.EventType);
-        (delivery.Needs, delivery.NeedsUntil) = NeedsOf(request, now, meta);
+        (delivery.Needs, delivery.NeedsUntil) = NeedsOf(request, delivery.TargetKey, now, meta);
     }
 
-    private static (string?, DateTime?) NeedsOf(NotificationRequest request, DateTime now, NotificationMeta? meta)
+    private static (string?, DateTime?) NeedsOf(NotificationRequest request, string? targetKey, DateTime now, NotificationMeta? meta)
     {
         // A signature is asked for until the person says Done, also when the mail is URGENT or an invitation as well.
         if (NotificationTags.Has(request.TagMask, NotificationTag.Sign)) return (NotificationNeed.Sign, null);
         if (NotificationNeed.IsKnown(meta?.Needs)) return (meta!.Needs, meta.NeedsUntil);
         var (needs, until) = NotificationRules.NeedsOf(request.EventType, request.TargetUrl, now);
-        if (needs is not null) return (needs, meta?.NeedsUntil ?? until);
+        until = meta?.NeedsUntil ?? until;
+        // Without a key no module could ever resolve it (a delegate's copy of an invitation links to "/calendar"): then only
+        // something that expires by itself may wait.
+        if (needs is not null) return targetKey is null && until is null ? (null, null) : (needs, until);
         return NotificationTags.Has(request.TagMask, NotificationTag.Urgent) ? (NotificationNeed.Urgent, null) : (null, null);
     }
 

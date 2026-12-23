@@ -218,6 +218,22 @@ public sealed class NotificationFocusTests
     }
 
     [Fact]
+    public async Task CalendarInvitation_StopsWaitingWhenTheEventEnds_AndADelegatesCopyWaitsForNothing()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("1"); var host = t.AddUser("2"); var helper = t.AddUser("3");
+        var end = new DateTime(2027, 1, 4, 3, 0, 0, DateTimeKind.Utc);
+        var ev = new CalendarEvent { Id = Guid.NewGuid(), OwnerId = host.Id, Title = "Plan", StartAt = end.AddHours(-1), EndAt = end };
+        t.Db.CalendarEvents.Add(ev); t.Db.SaveChanges();
+        await Gateway(t).PublishInternalAsync("meetings", "meeting.invited", "T", "b", new NotificationTarget(UserIds: [me.Id]), targetUrl: $"/calendar?event={ev.Id}&date=2027-01-04");
+        await Gateway(t).PublishInternalAsync("meetings", "meeting.invited", "T", "b", new NotificationTarget(UserIds: [helper.Id]), targetUrl: "/calendar");
+        var mine = await t.Verify().NotificationDeliveries.SingleAsync(d => d.UserId == me.Id);
+        Assert.Equal(("rsvp", end, $"event:{ev.Id:D}"), (mine.Needs, mine.NeedsUntil!.Value, mine.TargetKey));
+        var copy = await t.Verify().NotificationDeliveries.SingleAsync(d => d.UserId == helper.Id);
+        Assert.Equal((null, null, null), (copy.Needs, copy.NeedsUntil, copy.TargetKey));
+    }
+
+    [Fact]
     public async Task OutsideClient_CannotSendTagsOrNeeds()
     {
         using var t = new TestDb();
