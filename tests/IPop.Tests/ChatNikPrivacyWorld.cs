@@ -68,7 +68,7 @@ internal sealed class ChatNikPrivacyWorld : IDisposable
 
     public void Dispose() => T.Dispose();
 
-    public async Task<(WebApplication App, HttpClient Client)> StartAsync(Action<WebApplication>? mapMore = null)
+    public async Task<(WebApplication App, HttpClient Client)> StartAsync(Action<WebApplication>? mapMore = null, Action<WebApplicationBuilder>? configure = null)
     {
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseUrls("http://127.0.0.1:0");
@@ -86,6 +86,7 @@ internal sealed class ChatNikPrivacyWorld : IDisposable
         b.Services.Configure<ChatPrivacyOptions>(o => o.HideNik = HideNik);
         b.Services.AddAuthentication("test").AddScheme<AuthenticationSchemeOptions, TestAuth>("test", _ => { });
         b.Services.AddAuthorization();
+        configure?.Invoke(b);
         var app = b.Build();
         // One request at a time: TestDb is one SQLite connection.
         var gate = new SemaphoreSlim(1, 1);

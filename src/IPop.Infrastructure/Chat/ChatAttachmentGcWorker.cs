@@ -72,7 +72,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
                     && other.SynologyServer == a.SynologyServer
                     && (other.SynologyPath == path || other.ThumbnailPath == path), ct);
                 if (shared) continue;
-                if (!await DeleteFileAsync(a.SynologyServer, path!, files, contentRoot, log, ct))
+                if (!await DeleteFileAsync(a.Id, a.SynologyServer, path!, files, contentRoot, log, ct))
                 {
                     goneOrShared = false;
                     break;
@@ -88,7 +88,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
     }
 
     /// True when the file is gone afterwards (deleted now, or already missing).
-    private static async Task<bool> DeleteFileAsync(string server, string path, IFileAccessService? files, string? contentRoot,
+    private static async Task<bool> DeleteFileAsync(Guid attachmentId, string server, string path, IFileAccessService? files, string? contentRoot,
         ILogger log, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(path)) return true;
@@ -100,8 +100,11 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (!full.StartsWith(root, comparison)) return true; // a sibling with the same prefix is outside the app
             try { if (File.Exists(full)) File.Delete(full); return true; }
-            catch (IOException e) { log.LogWarning("ChatAttachment GC: could not delete {Path} ({Error})", path, e.Message); return false; }
-            catch (UnauthorizedAccessException e) { log.LogWarning("ChatAttachment GC: could not delete {Path} ({Error})", path, e.Message); return false; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning("ChatAttachment GC: could not delete a file of attachment {AttachmentId} ({Error})", attachmentId, ChatLogText.Failure(e));
+                return false;
+            }
         }
         if (files is null || !files.HasServiceAccount) return false;
         try { await files.DeleteAsServiceAsync(path, ct); return true; }
@@ -109,7 +112,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
         catch (SynoException e) when (e.Code == 408) { return true; }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            log.LogWarning("ChatAttachment GC: NAS delete of {Path} failed ({Error}); retried next hour", path, e.Message);
+            log.LogWarning("ChatAttachment GC: NAS delete for attachment {AttachmentId} failed ({Error}); retried next hour", attachmentId, ChatLogText.Failure(e));
             return false;
         }
     }
