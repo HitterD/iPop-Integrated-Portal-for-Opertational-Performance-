@@ -49,6 +49,25 @@ public partial class TicketTests
     }
 
     [Fact]
+    public async Task An_installation_whose_category_was_changed_in_iDesk_is_still_checked()
+    {
+        var (x, u, remote) = await ListedWithoutInstallAsync(); using var _ = x.T;
+        var kept = await x.T.Verify().CalendarEvents.SingleAsync();
+        var recategorised = remote with
+        {
+            Category = "NETWORK", UpdatedAt = DateTime.UtcNow.AddSeconds(1),
+            Visit = new IdeskVisit(kept.StartAt, kept.EndAt, "PRINTER"),
+        };
+        x.Idesk.ByNumber[remote.TicketNumber!] = new(IdeskOutcome.Ok, recategorised);
+        await x.Svc.RefreshAsync((await x.T.Verify().Tickets.SingleAsync()).Id);   // the mirror takes the new category
+
+        var list = await x.Svc.SyncAsync(u.Id, openOnly: false);
+
+        Assert.Single(list.Tickets);
+        await AssertVisitKeptAsync(x, u);
+    }
+
+    [Fact]
     public async Task An_installation_iDesk_says_it_does_not_have_is_removed()
     {
         var (x, u, _) = await ListedWithoutInstallAsync(); using var __ = x.T;   // GET by number: NotFound

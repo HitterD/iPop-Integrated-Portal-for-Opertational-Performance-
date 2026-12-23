@@ -371,7 +371,6 @@ public sealed class HttpIdeskClient : IIdeskClient
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d)
             ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
 
-    /// NestJS puts errors in "message", either a string or an array of strings.
     private static bool IsIdeskNotFound(string json)
     {
         try
@@ -383,6 +382,7 @@ public sealed class HttpIdeskClient : IIdeskClient
         catch (JsonException) { return false; }
     }
 
+    /// NestJS puts errors in "message", either a string or an array of strings.
     private static string? ExtractMessage(string json)
     {
         try

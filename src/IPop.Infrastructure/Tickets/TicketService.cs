@@ -177,8 +177,9 @@ public sealed partial class TicketService(
         foreach (var gone in mine.Where(t => t.RemovedAt == null && t.IdeskTicketId != null && !IsPending(t.Status)
                      && !seen.Contains(t.Id) && t.CreatedAt >= windowStart))
         {
-            // iDesk's list leaves out installation tickets, also the ones filed here: ask for the ticket itself.
-            if (gone.Origin == OriginIpop && gone.Category == HardwareInstallation) { unlisted.Add(gone.Id); continue; }
+            // iDesk's list leaves out installation tickets, also the ones filed here, whatever their category is by
+            // now: ask for the ticket itself.
+            if (gone.Origin == OriginIpop) { unlisted.Add(gone.Id); continue; }
             gone.RemovedAt = DateTime.UtcNow; changed = true;
             if (calendar is not null) await calendar.SyncVisitAsync(gone, ct);
         }
