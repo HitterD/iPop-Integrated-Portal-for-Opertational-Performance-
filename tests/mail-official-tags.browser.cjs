@@ -12,7 +12,7 @@ const fs = require('node:fs');
 
 const BASE = process.env.BASE || 'http://127.0.0.1:5173';
 const SHOT = process.env.SHOT_DIR;
-// The effect texts are hidden until notifications follow the tags; the checks follow the same switch.
+// The checks follow the switch of the effect texts.
 const LIVE = /bool Live = true;/.test(fs.readFileSync(require('node:path').join(__dirname, '../src/IPop.Web/Services/MailTagEffect.cs'), 'utf8'));
 const SHOTS_ONLY = process.env.SHOTS_ONLY === '1';   // pictures of an older build: no checks
 if (SHOT) fs.mkdirSync(SHOT, { recursive: true });
@@ -98,8 +98,8 @@ async function desktop(browser, theme, width, height) {
   if (SHOTS_ONLY) { await item(page, 'URGENT').click(); await page.keyboard.press('Escape'); await shot(page, `picked-${width}-${theme}`); return ctx.close(); }
 
   const effects = await page.$$eval('.mc-tagpop-it', els => els.map(e => [e.querySelector('.mtag').textContent, e.querySelector('em')?.textContent ?? null]));
-  assert.deepEqual(effects, [['KPI', 'Shows a quiet pop-up, no sound'], ['SIGN', 'Notifies, and stays in Needs action until marked Done'],
-    ['INFO', 'Goes to the list only, no pop-up'], ['URGENT', 'Notifies recipients immediately'], ['Line 4', null]].map(([n, e]) => [n, LIVE ? e : null]));
+  assert.deepEqual(effects, [['KPI', 'Shows a normal pop-up'], ['SIGN', 'Notifies, and stays in Needs action until marked Done'],
+    ['INFO', 'Goes to the list only, no pop-up'], ['URGENT', 'Notifies, and stays in Needs action until replied to or marked Done'], ['Line 4', null]].map(([n, e]) => [n, LIVE ? e : null]));
   assert.equal(await page.locator('.mc-tagpop', { hasText: 'no effect on notifications' }).count(), LIVE ? 1 : 0);
   assert.match(await page.locator('.mc-tagpop').innerText(), /Needs attention today/);
   const box = await page.locator('.mc-tagpop').boundingBox();
@@ -113,7 +113,7 @@ async function desktop(browser, theme, width, height) {
   await page.waitForFunction(() => [...document.querySelectorAll('.mc-subj-in .mtag')].some(e => e.textContent.trim() === 'INFO'));
   await item(page, 'Line 4').click();
   await item(page, 'URGENT').click();
-  await effect(page, 'Notifies recipients immediately');
+  await effect(page, 'Notifies, and stays in Needs action until replied to or marked Done');
   assert.equal(await page.locator('.mc-eff').count(), LIVE ? 1 : 0);
   await item(page, 'INFO').click(); await item(page, 'Line 4').click();
   await page.keyboard.press('Escape');
