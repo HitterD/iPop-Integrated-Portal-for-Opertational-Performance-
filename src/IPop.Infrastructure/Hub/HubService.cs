@@ -109,9 +109,15 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
         if (member is null) return HubCore.NotFound<bool>();
         var latest = await db.HubPosts.AsNoTracking().Where(p => p.TopicId == topicId && p.DeletedAt == null)
             .MaxAsync(p => (DateTime?)p.CreatedAt, ct);
-        if (member.LastReadAt is { } was && (latest is null || was >= latest)) return HubResult<bool>.Ok(false);
-        member.LastReadAt = DateTime.UtcNow;
+        if (member.LastReadAt is { } was && (latest is null || was >= latest))
+        {
+            // The post may have been read before its notification was there.
+            await core.CloseNeedsAsync(topicId, [me]);
+            return HubResult<bool>.Ok(false);
+        }
+        member.LastReadAt = latest ?? DateTime.UtcNow;   // not "now": a post being saved at this moment has not been seen
         await db.SaveChangesAsync(ct);
+        await core.CloseNeedsAsync(topicId, [me]);
         await core.PushBadgeAsync([me], ct);
         await core.PushSeenAsync(topicId, ct);   // "Seen by" changed for everyone else (at most every few seconds)
         return HubResult<bool>.Ok(true);
@@ -166,6 +172,7 @@ public sealed partial class HubService(IPopDbContext db, HubCore core, HubTopicB
         var name = await core.NameAsync(me, ct);
         await core.NotifyAsync(others.Select(o => o.Id).ToList(), "hub.topic_new",
             $"{name} needs you in The Hub", $"{title}{Due(topic.DueDate)}", topic.Id, "high", ct);
+        if (req.AskUserId is { } asked) await core.RequireAnswerAsync(topic.Id, asked);
         await core.PushChangedAsync(topic.Id, ct);
         return HubResult<HubTopicDto>.Ok(await builder.BuildAsync(me, topic.Id, now, ct));
     }
