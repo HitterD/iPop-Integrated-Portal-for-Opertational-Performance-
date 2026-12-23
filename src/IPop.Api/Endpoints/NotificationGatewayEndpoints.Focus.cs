@@ -20,6 +20,7 @@ public static partial class NotificationGatewayEndpoints
     /// Left out = unchanged.
     public record FocusRequest(bool? ImportantOnly = null, bool? HideContent = null, IReadOnlyList<string>? TagFilter = null);
     public record SenderRuleDto(Guid UserId, string Name, string? Department);
+    public record FocusPassDto(bool Pass);
     public record ImportantOnlyAdminDto(bool Enabled, IReadOnlyDictionary<string, int> Groups, IReadOnlyList<ImportantOnlyPerson> Items);
     public record ImportantOnlyRequest(bool? Auto);
 
@@ -35,6 +36,11 @@ public static partial class NotificationGatewayEndpoints
             await FocusChangedAsync(http, userId);
             return Results.Ok(await GetFocusCore(db, userId, OptionsOf(http), ct));
         }).RequireAuthorization();
+
+        // For the web's own chat card (it comes from Chat, not from a notification): may this person's direct message
+        // pop up? Yes or no only, never why.
+        v1.MapGet("/preferences/focus/pass", async (Guid senderId, HttpContext http, IPopDbContext db, CancellationToken ct) =>
+            await GetUserIdAsync(http, db, ct) is { } userId ? Results.Ok(new FocusPassDto(await PassesImportantOnlyCore(db, userId, senderId, OptionsOf(http), ct))) : Results.Unauthorized()).RequireAuthorization();
 
         v1.MapGet("/sender-rules", async (HttpContext http, IPopDbContext db, CancellationToken ct) =>
             await GetUserIdAsync(http, db, ct) is { } userId ? Results.Ok(await SenderRulesCore(db, userId, ct)) : Results.Unauthorized()).RequireAuthorization();
@@ -93,6 +99,11 @@ public static partial class NotificationGatewayEndpoints
             options.HideContentAllModules && p is not null && (p.HideContent ?? !p.PushShowPreview), options.HideContentAllModules,
             NotificationViews.ParseTags(p?.TagFilter).Select(NotificationTags.NameOf).ToList());
     }
+
+    /// The same rule as for a chat push under Important only: a direct message passes from a leader or VIP.
+    internal static async Task<bool> PassesImportantOnlyCore(IPopDbContext db, Guid userId, Guid senderId, NotificationOptions options, CancellationToken ct) =>
+        !(await ImportantOnly.ActiveAsync(db, [userId], options, ct)).Contains(userId)
+        || await NotificationLeaders.IsLeaderOrVipAsync(db, userId, senderId, DateTime.UtcNow, ct);
 
     internal static async Task<string?> SaveFocusCore(IPopDbContext db, Guid userId, FocusRequest req, NotificationOptions options, CancellationToken ct)
     {

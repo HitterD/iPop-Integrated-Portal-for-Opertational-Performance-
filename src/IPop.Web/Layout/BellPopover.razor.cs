@@ -7,8 +7,8 @@ using Microsoft.JSInterop;
 
 namespace IPop.Web.Layout;
 
-/// Reads GET /api/notifications/v1/groups while open. What it keeps of a row is already masked: no passcode or
-/// password reaches the popover's data, only the page's preview can show one.
+/// Reads GET /api/notifications/v1/groups while open. The title and text it keeps of a row are already masked, so the
+/// popover never shows a passcode or password; the row's link is kept as it is.
 public partial class BellPopover : IDisposable
 {
     private const int Rows = 6;
@@ -33,6 +33,8 @@ public partial class BellPopover : IDisposable
     private bool failed;
     private bool wasOpen;
     private int loadSeq;
+    /// While we change or re-read things ourselves, the bell's signals are ours: one load follows at the end.
+    private int busy;
 
     protected override void OnInitialized()
     {
@@ -45,14 +47,20 @@ public partial class BellPopover : IDisposable
         if (Open == wasOpen) return;
         wasOpen = Open;
         if (!Open) return;
-        // The bell is re-read too: it may have missed something while the tab slept.
-        _ = Notifs.LoadRecentAsync();
-        await LoadAsync();
+        busy++;
+        try
+        {
+            // The bell is re-read too: it may have missed something while the tab slept.
+            var bell = Notifs.LoadRecentAsync();
+            await LoadAsync();
+            await bell;
+        }
+        finally { busy--; }
     }
 
     private void OnInboxChanged()
     {
-        if (!Open) return;
+        if (!Open || busy > 0) return;
         _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
     }
 
@@ -67,8 +75,9 @@ public partial class BellPopover : IDisposable
         }
         catch { }
         if (seq != loadSeq) return;
-        failed = fresh is null;
         if (fresh is not null) rows = fresh;
+        // A reload that failed leaves good rows where they are.
+        failed = fresh is null && rows is not { Count: > 0 };
     }
 
     private static Row ToRow(Notifications.NotificationItemDto n)
@@ -140,19 +149,19 @@ public partial class BellPopover : IDisposable
     }
 
     /// The bell takes its number from the server, the list its next rows.
-    private async Task RefreshAsync()
+    private Task RefreshAsync() => ThenLoadAsync(() => Notifs.LoadRecentAsync());
+
+    private async Task ThenLoadAsync(Func<Task> change)
     {
-        await Notifs.LoadRecentAsync();
+        busy++;
+        try { await change(); }
+        finally { busy--; }
         if (Open) await LoadAsync();
         StateHasChanged();
     }
 
-    private async Task MarkAllRead()
-    {
-        await Notifs.MarkAllReadAsync();
-        // Read again: a load started while the request was still on its way must not win.
-        if (Open) await LoadAsync();
-    }
+    // The bell announces zero before the request is done: the list is read once, after it.
+    private Task MarkAllRead() => ThenLoadAsync(Notifs.MarkAllReadAsync);
 
     private async Task OpenCentre()
     {

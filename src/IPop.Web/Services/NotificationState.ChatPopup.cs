@@ -217,18 +217,23 @@ public partial class NotificationState
         if (ShouldSuppress(ChatMessageType, $"/chat/{roomId:D}") || _auth.IsBusy || IsRoomSnoozed(roomId))
             return;
 
+        // Important only: a group message waits in Chat (a mention comes as its own notification), a direct one shows
+        // from a leader or VIP.
+        var onlyImportant = Focus?.ImportantOnly == true;
+        if (onlyImportant && m.Room is { Type: "group" }) return;
+
         if (_notifier.Settled)
         {
             if (_notifier.IsHere) return;
-            CommitChatMessagePopup(m);
-            return;
+            if (!onlyImportant) { CommitChatMessagePopup(m); return; }
         }
 
-        PendingChatPopup = CommitChatMessageAfterProbeAsync(m, currentPath, _chatSessionGen, GetRoomClearVersion(roomId));
+        PendingChatPopup = CommitChatMessageLaterAsync(m, currentPath, onlyImportant, _chatSessionGen, GetRoomClearVersion(roomId));
     }
 
-    private async Task CommitChatMessageAfterProbeAsync(IncomingChatMessage m, string currentPath, int sessionGen, int clearVer)
+    private async Task CommitChatMessageLaterAsync(IncomingChatMessage m, string currentPath, bool onlyImportant, int sessionGen, int clearVer)
     {
+        if (onlyImportant && !await PassesFocusAsync(m.Message.SenderId)) return;
         var here = await _notifier.IsHereAfterFirstAnswerAsync(NotifierProbeWaitTimeout);
         if (here || sessionGen != _chatSessionGen || clearVer != GetRoomClearVersion(m.Message.RoomId)) return;
 
@@ -250,7 +255,7 @@ public partial class NotificationState
         var popupMsg = new ChatPopupMessage(
             msg.Id,
             string.IsNullOrWhiteSpace(msg.SenderName) ? roomName : msg.SenderName,
-            FormatChatPopupPreview(msg),
+            Focus?.HideContent == true ? "New message" : FormatChatPopupPreview(msg),
             msg.CreatedAt.Kind == DateTimeKind.Utc ? msg.CreatedAt.ToLocalTime() : msg.CreatedAt);
 
         UpsertPopupRoom(msg.RoomId, roomName, isGroup, $"/chat/{msg.RoomId:D}", popupMsg,
@@ -325,7 +330,7 @@ public partial class NotificationState
         var popupMsg = new ChatPopupMessage(
             jumpId ?? delivery.RequestId,
             sender,
-            text,
+            delivery.HideContent && !isEmergency ? "New message" : text,
             atLocal,
             IsMention: isMention,
             IsEmergency: isEmergency,

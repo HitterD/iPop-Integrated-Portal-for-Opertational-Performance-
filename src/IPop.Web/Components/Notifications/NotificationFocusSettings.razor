@@ -1,0 +1,43 @@
+@* Preferences of /notifications on the desktop: what interrupts you, and whose URGENT mail does not count. Hide content
+   shows only once the server offers it (after Notifier stage 3). The phone twin is NotificationFocusSettingsPhone. *@
+@inherits NotificationFocusBase
+
+<div class="nf-group nf-focus">
+    <div class="nf-group-row">
+        <span class="nf-ico sm k-all"><i data-lucide="bell-ring"></i></span>
+        <span class="nf-group-txt"><b>Important only</b><small>@ImportantText</small></span>
+        <button type="button" class="apple-switch @(ImportantOnly ? "on" : "")" role="switch" aria-checked="@(ImportantOnly ? "true" : "false")" aria-label="Important only" data-a="imp" disabled="@(Notifs.Focus is null)" @onclick="ToggleImportant"><span class="apple-switch-knob"></span></button>
+    </div>
+    @if (Notifs.Focus is { HideContentAvailable: true } hide)
+    {
+        <div class="nf-group-row">
+            <span class="nf-ico sm k-system"><i data-lucide="eye-off"></i></span>
+            <span class="nf-group-txt"><b>Hide content</b><small>@HiddenText</small></span>
+            <button type="button" class="apple-switch @(hide.HideContent ? "on" : "")" role="switch" aria-checked="@(hide.HideContent ? "true" : "false")" aria-label="Hide content" data-a="hide" @onclick="ToggleHide"><span class="apple-switch-knob"></span></button>
+        </div>
+    }
+</div>
+
+<div class="nf-group-label">Not urgent from</div>
+@if (failed || senders is { Count: > 0 })
+{
+    <div class="nf-group nf-senders">
+        @if (failed)
+        {
+            <div class="nf-group-row"><span class="nf-group-txt"><small role="alert">Couldn’t load this list.</small></span><button type="button" class="nf-remove" data-a="retry" @onclick="LoadSenders">Try again</button></div>
+        }
+        else
+        {
+            @foreach (var s in senders!)
+            {
+                var sender = s;
+                <div class="nf-group-row" @key="sender.UserId">
+                    <span class="nf-ico sm k-mail"><i data-lucide="shield-off"></i></span>
+                    <span class="nf-group-txt"><b>@sender.Name</b><small>@sender.Department</small></span>
+                    <button type="button" class="nf-remove" aria-label="@($"Remove {sender.Name}")" @onclick="() => Remove(sender)">Remove</button>
+                </div>
+            }
+        }
+    </div>
+}
+<p class="nf-group-foot">@SenderNote</p>

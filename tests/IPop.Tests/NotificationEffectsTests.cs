@@ -266,6 +266,16 @@ public sealed class NotificationEffectsTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportantOnly_TheWebChatCard_PassesOnlyALeaderOrVip()
+    {
+        async Task<bool> Passes(Guid sender) => await PassesImportantOnlyCore(t.Verify(), me.Id, sender, NotificationOptions.Default, default);
+        Assert.True(await Passes(colleague.Id));   // Important only is off
+        Assert.Null(await SaveFocusCore(t.Verify(), me.Id, new FocusRequest(ImportantOnly: true), NotificationOptions.Default, default));
+        Assert.False(await Passes(colleague.Id));
+        Assert.True(await Passes(boss.Id));        // my VIP
+    }
+
+    [Fact]
     public async Task ImportantOnly_ByDefault_OnlyWhenSwitchedOn_ThenTitleThenAdminThenOwnChoice()
     {
         void Title(string hris) => t.Verify().Users.Where(u => u.Id == me.Id).ExecuteUpdate(s => s.SetProperty(u => u.HrisPosition, hris));
