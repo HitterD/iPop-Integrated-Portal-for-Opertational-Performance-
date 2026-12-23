@@ -260,7 +260,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
             if (pr is not null)
             {
                 var room = await db.ChatRooms.FirstOrDefaultAsync(r => r.Id == pr.RoomId, ct);
-                if (room is not null) room.Name = project.Name;
+                if (room is not null) room.Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax);
             }
         }
 
@@ -1466,7 +1466,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         {
             Id = Guid.NewGuid(),
             Type = "group",
-            Name = project.Name,
+            Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax),
             Description = $"Project room: {project.Name}",
             IsActive = true,
             CreatedAt = now,
@@ -1568,7 +1568,7 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
         {
             Id = Guid.NewGuid(),
             Type = "group",
-            Name = project.Name,
+            Name = NotificationText.Cut(project.Name, ProjectRoom.NameMax),
             Description = $"Project room: {project.Name}",
             IsActive = true,
             CreatedAt = now,

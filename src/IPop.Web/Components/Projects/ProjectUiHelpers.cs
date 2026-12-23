@@ -13,6 +13,10 @@ public static class ProjectUiHelpers
         "#059669", "#dc2626", "#15803d", "#0891b2"
     ];
 
+    /// A title suggested from a project name, such as "… template": the name gives way so the whole fits the 200-long field.
+    public static string NameWithSuffix(string name, string suffix) =>
+        IPop.Application.Notifications.NotificationText.Cut(name, 200 - suffix.Length) + suffix;
+
     public static string GetAvatarBg(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "#2e7d5b";

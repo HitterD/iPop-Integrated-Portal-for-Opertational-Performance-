@@ -260,7 +260,7 @@ else
         catch (InvalidOperationException) { }
     }
 
-    private async Task ScheduleTeam() => Nav.NavigateTo(CalLinks.NewMeeting($"{Project.Name} meeting",
+    private async Task ScheduleTeam() => Nav.NavigateTo(CalLinks.NewMeeting(ProjectUiHelpers.NameWithSuffix(Project.Name, " meeting"),
         await ProjectMeetingInvitees.GetAsync(Auth, Project.Id), from: $"From project {Project.Name}"));
 
     private static List<AppOption>? statusOptions;
