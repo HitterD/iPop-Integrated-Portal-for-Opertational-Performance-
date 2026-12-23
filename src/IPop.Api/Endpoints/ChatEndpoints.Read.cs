@@ -15,7 +15,8 @@ public static partial class ChatEndpoints
     /// The reader's own Notifier gets "chatRead" once per real advance (a repeat call moves nothing and sends nothing),
     /// also when the reader has read receipts off: it goes to the reader alone, so it reveals nothing to anyone else.
     internal static async Task<IResult> MarkRoomReadAsync(Guid roomId, HttpContext http, IChatService svc, IChatNotifier notifier,
-        IPopDbContext db, IRealtime realtime, CancellationToken ct, IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null)
+        IPopDbContext db, IRealtime realtime, CancellationToken ct, IDesktopToastSink? desktop = null, ILogger<ChatHub>? log = null,
+        [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null)
     {
         var userId = await GetUserIdAsync(http, db);
         if (userId is null) return Results.Unauthorized();
@@ -28,6 +29,7 @@ public static partial class ChatEndpoints
         if (!await svc.RecordReadAsync(userId.Value, latest.Id, ct)) return Results.Forbid();
         if (svc is IPop.Infrastructure.Chat.ChatService { LastReadAdvanced: true })
             _ = ChatReadSignal.Send(desktop, log, userId.Value, roomId);
+        await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, roomId, log);
         await RoomsChangedAsync(http, realtime, ct);
         if (await IPop.Infrastructure.Notifications.ChatHistoryNotifications.SyncAfterReadAsync(db, userId.Value, roomId, ct)
             && http.User.FindFirst("nik")?.Value is { } rn)

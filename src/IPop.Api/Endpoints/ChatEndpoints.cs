@@ -692,11 +692,13 @@ public static partial class ChatEndpoints
         });
 
         g.MapPost("/rooms/{roomId:guid}/clear-history", async (Guid roomId,
-            HttpContext http, IChatService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
+            HttpContext http, IChatService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null, ILogger<ChatHub>? log = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
             var result = await svc.ClearRoomHistoryAsync(userId.Value, roomId, ct);
+            if (result.Success) await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, roomId, log);
             if (result.Success) await RoomsChangedAsync(http, realtime, ct);
             return result.Success ? Results.Ok(result)
                 : Results.Json(new { code = result.Error }, statusCode: 403);
@@ -704,12 +706,14 @@ public static partial class ChatEndpoints
 
         // "Hapus chat" for me: history cleared + room hidden until a new message arrives.
         g.MapPost("/rooms/{roomId:guid}/delete-for-me", async (Guid roomId,
-            HttpContext http, IChatService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct) =>
+            HttpContext http, IChatService svc, IPopDbContext db, IRealtime realtime, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] IPop.Application.Notifications.INotificationNeeds? needs = null, ILogger<ChatHub>? log = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
             var result = await svc.DeleteRoomForMeAsync(userId.Value, roomId, ct);
             if (!result.Success) return Results.Json(new { code = result.Error }, statusCode: 403);
+            await IPop.Infrastructure.Chat.ChatMentionNeeds.ResolveIfReadAsync(db, needs, userId.Value, roomId, log);
             await RoomsChangedAsync(http, realtime, ct);
             return Results.Ok(result);
         });
