@@ -30,7 +30,7 @@ public static class ChatHistoryNotifications
         if (recipients.Count == 0) return changed;
         var client = await EnsureClientAsync(db, ct);
         var url = $"/chat/{roomId}";
-        var title200 = name.Length > 150 ? name[..150] : name;
+        var shortName = NotificationText.Cut(name, 150);   // room for the "new messages" count
         var body = preview.Length > 500 ? preview[..500] : preview;
 
         // How far each recipient has read: unread = messages from others after that point.
@@ -56,14 +56,14 @@ public static class ChatHistoryNotifications
                         req = new NotificationRequest
                         {
                             Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = key, Priority = "normal", EventType = EventType,
-                            Title = TitleOf(title200, count), Body = body, TargetUrl = url, ActorUserId = senderId,
+                            Title = TitleOf(shortName, count), Body = body, TargetUrl = url, ActorUserId = senderId,
                             Status = NotificationStatus.Delivered, AcceptedAt = now, DeliveredAt = now, CreatedAt = now, UpdatedAt = now,
                         };
                         db.NotificationRequests.Add(req);
                     }
                     else
                     {
-                        req.Title = TitleOf(title200, count);
+                        req.Title = TitleOf(shortName, count);
                         req.Body = body;
                         req.ActorUserId = senderId;
                         req.DeliveredAt = now;

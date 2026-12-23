@@ -69,7 +69,7 @@ public sealed class NotificationGateway(
             IdempotencyKey = idempotencyKey,
             Priority = isHighPriority ? "high" : "normal",
             EventType = "chat.mention",
-            Title = $"Mention in {roomName}",
+            Title = NotificationText.Title($"Mention in {roomName}"),   // a DM's is the sender's name
             Body = preview,
             TargetUrl = targetUrl,
             ActorUserId = senderId,
@@ -173,7 +173,7 @@ public sealed class NotificationGateway(
             IdempotencyKey = $"chat-emergency-{messageId ?? Guid.NewGuid():N}",
             Priority = "high",
             EventType = "chat.emergency",
-            Title = $"EMERGENCY in {roomName}",
+            Title = NotificationText.Title($"EMERGENCY in {roomName}"),
             Body = content,
             TargetUrl = targetUrl,
             ActorUserId = senderId,

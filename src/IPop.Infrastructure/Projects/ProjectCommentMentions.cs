@@ -26,7 +26,7 @@ public static class ProjectCommentMentions
         foreach (var m in members.Where(m => !string.IsNullOrWhiteSpace(m.Name)).OrderByDescending(m => m.Name.Length))
         {
             if (!Consume(ref rest, m.Name)) continue;
-            var snippet = content.Length > 140 ? content[..140] + "…" : content;
+            var snippet = NotificationText.Cut(content, 141);
             try
             {
                 await gateway.PublishInternalAsync("projects", "project.task_mention", $"{author}{ProjectNotifications.MentionedIn}{task.Title}",

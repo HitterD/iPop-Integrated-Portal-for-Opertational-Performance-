@@ -96,7 +96,7 @@ public sealed class NotificationGatewayService(
             EventType = req.EventType,
             // A quoted chat, mail or comment never brings a meeting link along. A passcode written for invitees stays here
             // and is hidden on the way out (PasscodeMask).
-            Title = MeetingLinkMask.Hide(req.Title),
+            Title = NotificationText.Title(MeetingLinkMask.Hide(req.Title)),
             Body = MeetingLinkMask.Hide(req.Body),
             WebhookUrl = req.WebhookUrl,
             TargetUrl = OpenTarget.PathOrNull(req.TargetUrl),   // a click must stay inside iPop
