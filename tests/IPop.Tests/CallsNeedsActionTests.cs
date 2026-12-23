@@ -119,10 +119,10 @@ public sealed class CallsNeedsActionTests
     public async Task Deleting_part_of_a_series_closes_only_the_invitations_of_the_cancelled_dates()
     {
         await using var h = await Host.StartAsync();
-        var first = (await h.PostAsync("/api/calendar/events", h.Org, Event("Weekly", "FREQ=WEEKLY;COUNT=3", h.Andi))).GetProperty("id").GetGuid();
+        var first = (await h.PostAsync("/api/calendar/events", h.Org, Event("Daily", "D;C:3", h.Andi))).GetProperty("id").GetGuid();
         Guid second;
         using (var db = h.T.Verify())
-            second = db.CalendarEvents.Where(e => e.Title == "Weekly").OrderBy(e => e.StartAt).Select(e => e.Id).Skip(1).First();
+            second = db.CalendarEvents.Where(e => e.Title == "Daily").OrderBy(e => e.StartAt).Select(e => e.Id).Skip(1).First();
 
         await h.SendAsync(HttpMethod.Delete, $"/api/calendar/events/{second}?scope=following", h.Org);
         Assert.True(h.Waits(h.Andi, $"event:{first}"));
@@ -266,9 +266,9 @@ public sealed class CallsNeedsActionTests
     // ---------------------------------------------------------------- reminders
 
     [Theory]
-    [InlineData("SJA Hall · Oval")]   // links to the room
-    [InlineData("Lantai 3")]          // links to the calendar event
-    public async Task A_meeting_reminder_belongs_to_its_meeting_whatever_it_links_to(string place)
+    [InlineData("SJA Hall · Robusta", "/calls?tab=rooms&join=robusta")]
+    [InlineData("Lantai 3", "/calendar?event=")]
+    public async Task A_meeting_reminder_belongs_to_its_meeting_whatever_it_links_to(string place, string link)
     {
         using var t = new TestDb();
         var org = t.AddUser("O1");
@@ -283,6 +283,7 @@ public sealed class CallsNeedsActionTests
         Assert.Equal(1, await MeetingReminderWorker.ProcessDueRemindersAsync(db, Host.Gateway(db), default));
 
         var row = t.Verify().NotificationDeliveries.Include(d => d.Request).Single();
+        Assert.StartsWith(link, row.Request.TargetUrl);
         Assert.Equal(($"meeting:{m.Id}", (string?)null, $"meetings-reminder-{reminder.Id:N}"), (row.TargetKey, row.Needs, row.Request.IdempotencyKey));
     }
 
