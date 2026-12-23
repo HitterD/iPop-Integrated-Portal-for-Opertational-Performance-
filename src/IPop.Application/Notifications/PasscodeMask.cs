@@ -33,15 +33,25 @@ public static partial class PasscodeMask
     /// Our own title "New passcode: {meeting}" names the meeting, whatever it is called ("2026").
     private const string OwnTitle = "New passcode: ";
 
+    /// Every pattern here needs one of these words. Text without any is returned as it is: the patterns are tried at each
+    /// position, which in the browser costs tens of milliseconds for one notification (a list of 50 waited 2 seconds).
+    /// A new word in a pattern belongs here too.
+    [GeneratedRegex("pass|pwd|sandi|kode|code|otp|pin", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Trigger();
+
     public static string Title(string? text)
     {
-        var t = Written().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "$1 hidden");
+        var shown = MeetingLinkMask.Hide(text);
+        if (!Trigger().IsMatch(shown)) return shown;
+        var t = Written().Replace(UrlValue().Replace(shown, "hidden"), "$1 hidden");
         return t.StartsWith(OwnTitle, StringComparison.Ordinal) ? OwnTitle + TypedValues(t[OwnTitle.Length..], wholeText: false, meetingName: true) : TypedValues(t, wholeText: false);
     }
 
     public static string Body(string? text)
     {
-        var t = NoticeLine().Replace(UrlValue().Replace(MeetingLinkMask.Hide(text), "hidden"), "Open iPop to see the passcode.");
+        var shown = MeetingLinkMask.Hide(text);
+        if (!Trigger().IsMatch(shown)) return shown;
+        var t = NoticeLine().Replace(UrlValue().Replace(shown, "hidden"), "Open iPop to see the passcode.");
         return TypedValues(WrittenCut().Replace(Written().Replace(t, "$1 hidden"), "$1 hidden"), wholeText: true);
     }
 

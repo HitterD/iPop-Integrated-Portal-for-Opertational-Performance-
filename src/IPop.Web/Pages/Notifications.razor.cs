@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using IPop.Application;
 using IPop.Application.Notifications;
 using IPop.Web.Components;
@@ -62,7 +63,7 @@ public partial class Notifications
         .Select(t => new PhoneTagChip(t, TagColor(t), unreadByTag.GetValueOrDefault(t.ToLowerInvariant()), tagFilter.Contains(t))).ToList();
 
     private IReadOnlyList<PhoneNotifRow> PhoneRows => GroupedNotifications
-        .SelectMany(g => g.Select(n => new PhoneNotifRow(n.Key, n.Category, IconOf(n), Masked(RowTitle(n), title: true), Preview(n), FormatTime(n.At),
+        .SelectMany(g => g.Select(n => new PhoneNotifRow(n.Key, n.Category, IconOf(n), RowShown(n).Title, RowShown(n).Text, FormatTime(n.At),
             g.Key is "Today" or "Yesterday" ? g.Key : "Earlier", n.IsRead,
             IsSnoozed(n) ? $"Until {SnoozeLabel(n.SnoozedUntil!.Value)}" : null)
         {
@@ -167,8 +168,14 @@ public partial class Notifications
     /// Passcodes and passwords are not shown in the list (owner, 2026-12-23); the preview has a Show button.
     internal static string Masked(string text, bool title = false) => title ? PasscodeMask.Title(text) : PasscodeMask.Body(text);
 
-    internal static string Preview(NotificationItemDto n) =>
-        Masked(n.Category == "mail" ? WithoutTagLabels(n.Body, n.Tags) : NotificationPreview.Of(n.Body, n.TargetUrl));
+    /// A row's title and text as lists show them. Worked out once for a loaded row, however often the page renders;
+    /// a changed row is a new record and is worked out again.
+    internal static RowText RowShown(NotificationItemDto n) => shownRows.GetValue(n, static row => new(
+        Masked(RowTitle(row), title: true),
+        Masked(row.Category == "mail" ? WithoutTagLabels(row.Body, row.Tags) : NotificationPreview.Of(row.Body, row.TargetUrl))));
+
+    internal sealed record RowText(string Title, string Text);
+    private static readonly ConditionalWeakTable<NotificationItemDto, RowText> shownRows = new();
 
     /// "[URGENT] Boiler alarm" reads "Boiler alarm" where the tag already stands as a chip beside it.
     private static string WithoutTagLabels(string subject, IReadOnlyList<string> tags)
