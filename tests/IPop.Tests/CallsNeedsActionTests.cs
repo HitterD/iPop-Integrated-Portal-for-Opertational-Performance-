@@ -131,6 +131,78 @@ public sealed class CallsNeedsActionTests
         Assert.Empty(h.Open(h.Andi));
     }
 
+    // ---------------------------------------------------------------- the meeting moves
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public async Task Moving_a_meeting_from_Calls_moves_the_end_of_unanswered_invitations_only(int days)
+    {
+        await using var h = await Host.StartAsync();
+        var mail = h.Mail(h.Org, h.Andi, h.Budi);
+        var id = (await h.PostAsync("/api/meetings", h.Org, Meeting("Evaluation", mail, h.Andi, h.Budi))).GetProperty("id").GetGuid();
+        var other = (await h.PostAsync("/api/meetings", h.Org, Meeting("Other", null, h.Andi))).GetProperty("id").GetGuid();
+        await h.PostAsync($"/api/meetings/{id}/rsvp", h.Budi, new { response = "accept" });
+        // A reminder and an earlier change under the meeting's own key: they ask for nothing, now or later.
+        using (var db = h.T.Verify())
+            foreach (var type in new[] { "meeting.reminder", "meeting.updated" })
+                await Host.Gateway(db).PublishInternalAsync("meetings", type, type, "x", new NotificationTarget(UserIds: [h.Andi.Id, h.Budi.Id]),
+                    new NotificationMeta(TargetKey: $"meeting:{id}"));
+
+        await h.PutAsync($"/api/meetings/{id}", h.Org, new { title = "Evaluation", startAt = At.AddDays(days), endAt = At.AddDays(days).AddHours(2) });
+
+        Assert.Equal([($"mail:{mail}", At.AddDays(days).AddHours(2)), ($"meeting:{other}", At.AddHours(1))], h.Until(h.Andi).OrderBy(x => x.Key));
+        Assert.Empty(h.Open(h.Budi));   // answered: not asked again
+        using var after = h.T.Verify();
+        Assert.Equal(6, after.NotificationDeliveries.Count(d => d.TargetKey == $"meeting:{id}" && d.Needs == null));   // reminder + two changes, two people
+        Assert.Equal(6, after.NotificationDeliveries.Count(d => d.TargetKey == $"meeting:{id}"));
+    }
+
+    [Fact]
+    public async Task Moving_it_in_Calendar_moves_the_invitation_sent_from_Calendar_or_Calls()
+    {
+        await using var h = await Host.StartAsync();
+        var ev = (await h.PostAsync("/api/calendar/events", h.Org, Event("From Calendar", null, h.Andi))).GetProperty("id").GetGuid();
+        var id = (await h.PostAsync("/api/meetings", h.Org, Meeting("From Calls", null, h.Budi))).GetProperty("id").GetGuid();
+        Guid row;
+        using (var db = h.T.Verify()) row = db.CalendarEvents.Single(e => e.MeetingId == id).Id;
+        var (start, end) = (At.AddDays(4), At.AddDays(4).AddHours(1));
+
+        await h.PutAsync($"/api/calendar/events/{ev}", h.Org, new { title = "From Calendar", startAt = start, endAt = end });
+        await h.PutAsync($"/api/calendar/events/{row}", h.Org, new { title = "From Calls", startAt = start, endAt = end });
+
+        Assert.Equal([($"event:{ev}", end)], h.Until(h.Andi));
+        Assert.Equal([($"meeting:{id}", end)], h.Until(h.Budi));
+    }
+
+    [Fact]
+    public async Task Moving_a_whole_series_moves_its_invitation_with_its_own_date()
+    {
+        await using var h = await Host.StartAsync();
+        var first = (await h.PostAsync("/api/calendar/events", h.Org, Event("Daily", "D;C:3", h.Andi))).GetProperty("id").GetGuid();
+        Guid last;
+        using (var db = h.T.Verify()) last = db.CalendarEvents.Where(e => e.Title == "Daily").OrderByDescending(e => e.StartAt).Select(e => e.Id).First();
+
+        // Edited from the last date, two hours later: the invitation is about the first one.
+        await h.PutAsync($"/api/calendar/events/{last}?scope=all", h.Org,
+            new { title = "Daily", startAt = At.AddDays(2).AddHours(2), endAt = At.AddDays(2).AddHours(3) });
+
+        Assert.Equal([($"event:{first}", At.AddHours(3))], h.Until(h.Andi));
+    }
+
+    [Fact]
+    public async Task An_invitation_that_had_run_out_waits_again_when_the_meeting_is_postponed()
+    {
+        await using var h = await Host.StartAsync();
+        var id = (await h.PostAsync("/api/meetings", h.Org, Meeting("Evaluation", null, h.Andi))).GetProperty("id").GetGuid();
+        using var db = h.T.Verify();
+        await db.NotificationDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.NeedsUntil, DateTime.UtcNow.AddMinutes(-5)));
+
+        await MeetingNeeds.MovedAsync(db, NullService.Of<IRealtime>(), [id], null);
+
+        Assert.Equal([($"meeting:{id}", At.AddHours(1))], h.Until(h.Andi));
+    }
+
     // ---------------------------------------------------------------- an invitation sent by mail
 
     [Fact]
@@ -394,6 +466,20 @@ public sealed class CallsNeedsActionTests
         {
             using var db = T.Verify();
             return db.NotificationDeliveries.Where(d => d.UserId == u.Id && d.Needs != null && d.NeedsResolvedAt == null).Select(d => d.TargetKey!).ToList();
+        }
+
+        /// The same with when each stops waiting.
+        public List<(string Key, DateTime? Until)> Until(User u)
+        {
+            using var db = T.Verify();
+            return db.NotificationDeliveries.Where(d => d.UserId == u.Id && d.Needs != null && d.NeedsResolvedAt == null)
+                .Select(d => new { d.TargetKey, d.NeedsUntil }).AsEnumerable().Select(d => (d.TargetKey!, d.NeedsUntil)).ToList();
+        }
+
+        public async Task PutAsync(string path, User who, object body)
+        {
+            var answer = await SendAsync(HttpMethod.Put, path, who, body);
+            Assert.True(LastOk, $"{path}: {answer}");
         }
 
         public bool Waits(User u, string key) => Open(u).Contains(key);

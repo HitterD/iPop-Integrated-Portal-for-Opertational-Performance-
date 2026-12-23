@@ -256,6 +256,7 @@ public static partial class MeetingEndpoints
                 case UpdateResult.RoomRequired: return KindError(KindResult.RoomRequired);
             }
             await MeetingNeeds.RemovedAsync(db, NeedsOf(http), id, before, NotifyLog(http));
+            await MeetingNeeds.MovedAsync(db, realtime, [id], NotifyLog(http));
             await NotifyMeetingChangedAsync(db, realtime, id, before, ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
             var dto = await LoadMeetingDto(id, userId.Value, db, ct);

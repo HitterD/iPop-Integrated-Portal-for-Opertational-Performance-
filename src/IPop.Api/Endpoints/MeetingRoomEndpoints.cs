@@ -105,6 +105,7 @@ public static class MeetingRoomEndpoints
                     return Results.Json(new { code = error, message = "The meeting server is not reachable right now." }, statusCode: 503);
                 case not null: return Results.Json(new { code = "room_booked", message = "The room is booked right after this meeting." }, statusCode: 409);
             }
+            await IPop.Infrastructure.Meetings.MeetingNeeds.MovedAsync(db, realtime, [meetingId!.Value], MeetingEndpoints.NotifyLog(http));
             // Calendars and meeting lists of everyone involved follow the new end.
             await MeetingEndpoints.NotifyMeetingChangedAsync(db, realtime, meetingId!.Value, [], ct);
             return Results.Ok(new ExtendResponse(endAt!.Value));

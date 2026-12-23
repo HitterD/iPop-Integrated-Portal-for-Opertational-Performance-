@@ -96,6 +96,7 @@ public static partial class CalendarEndpoints
                 var (sr, firstId, touched) = await UpdateSeriesAsync(db, id, sOwner, req, scope, ct, sActed, invitations, seriesIssue);
                 if (sr != SaveResult.Ok) return ErrorFor(sr, seriesIssue);
                 await MeetingNeeds.RemovedFromEventAsync(db, MeetingEndpoints.NeedsOf(http), id, touched, MeetingEndpoints.NotifyLog(http));
+                await MeetingNeeds.MovedEventAsync(db, realtime, id, MeetingEndpoints.NotifyLog(http));
                 await MeetingEndpoints.NotifyCalendarChangedAsync(db, realtime, touched.Append(sOwner).Append(userId.Value), ct);
                 await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, touched, ct);
                 var seriesLog = MeetingEndpoints.NotifyLog(http);
@@ -126,6 +127,7 @@ public static partial class CalendarEndpoints
             if (result != SaveResult.Ok) return ErrorFor(result, issue);
             var log = MeetingEndpoints.NotifyLog(http);
             await MeetingNeeds.RemovedFromEventAsync(db, MeetingEndpoints.NeedsOf(http), id, before, log);
+            await MeetingNeeds.MovedEventAsync(db, realtime, id, log);
             await NotifyChangedAsync(db, realtime, ev!.MeetingId, before.Append(ownerId).Append(userId.Value), ct);
             await IPop.Infrastructure.MeetingRooms.MeetingRemovals.RefreshInboxesAsync(db, realtime, before, ct);
             await NotifyInvitedAsync(db, notifs, ev!, ownerId, invited, log, ct, actedBy);
