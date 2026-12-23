@@ -1,4 +1,5 @@
 using IPop.Application.Notes;
+using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
@@ -11,7 +12,7 @@ namespace IPop.Infrastructure.Notes;
 /// Access to a page is the highest grant on the page or any ancestor: owning any page in the chain
 /// makes you owner, and a share (to you, or to a chat room you are currently in) grants its level.
 /// A sub-page therefore inherits every grant of its parents and can only add more.
-public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? log = null) : INoteService
+public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? log = null, INotificationNeeds? needs = null) : INoteService
 {
     private const int MaxDepth = 32;
     private const int MaxUpdateBytes = 512 * 1024;
@@ -348,7 +349,9 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
         }
 
         await RecordViewAsync(userId, pageId, ct);
-        return Ok(await BuildPageAsync(userId, pageId, chain, access, ct));
+        var page = await BuildPageAsync(userId, pageId, chain, access, ct);
+        await ResolveMentionsAsync(userId, pageId);
+        return Ok(page);
     }
 
     private async Task<NotePageDto> BuildPageAsync(Guid userId, Guid pageId, List<Node> chain, NoteAccess access, CancellationToken ct)
@@ -689,6 +692,7 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
         foreach (var id in ids)
             await db.NotePages.Where(p => p.Id == id).ExecuteDeleteAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
+        await ResolvePurgedAsync(pageId, ids);
         if (attIds.Count == 0) return [];
         var stillLinked = (await db.NoteAttachments.AsNoTracking()
             .Where(a => attIds.Contains(a.AttachmentId))
