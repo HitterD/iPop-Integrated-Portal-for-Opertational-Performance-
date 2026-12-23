@@ -53,6 +53,10 @@ public sealed record NotifierSettings
     private static readonly string[] Themes = ["system", "light", "dark"];
     private static readonly string[] AnimationModes = ["on", "reduced"];
 
+    /// The server's "sound" of a notification: "none" = shown, not heard (a KPI mail). Missing or any other value
+    /// sounds as always, whatever the person picked for that module.
+    public static bool IsSilent(string? sound) => sound == "none";
+
     public const int MaxVips = 50;
     public const string Act = "act", Msg = "msg", Info = "info";
     private static readonly string[] TierValues = [Act, Msg, Info];

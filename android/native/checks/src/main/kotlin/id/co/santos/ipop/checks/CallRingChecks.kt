@@ -2,6 +2,7 @@ package id.co.santos.ipop.checks
 
 import id.co.santos.ipop.CallMedia
 import id.co.santos.ipop.CallRing
+import id.co.santos.ipop.PushSound
 import java.io.File
 import java.net.URLClassLoader
 import kotlin.system.exitProcess
@@ -81,6 +82,13 @@ fun main(args: Array<String>) {
         val cls = URLClassLoader(arrayOf(jar.toURI().toURL()), null).loadClass("android.content.pm.ServiceInfo")
         eq(cls.getField("FOREGROUND_SERVICE_TYPE_CAMERA").getInt(null), CallMedia.FOREGROUND_SERVICE_TYPE_CAMERA)
         eq(cls.getField("FOREGROUND_SERVICE_TYPE_MICROPHONE").getInt(null), CallMedia.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+    }
+    t("push sound: only sound=none is silent; missing or anything else sounds as before") {
+        eq(true, PushSound.silent(mapOf("kind" to "notif", "sound" to "none")))
+        eq(false, PushSound.silent(mapOf("kind" to "notif")))
+        eq(false, PushSound.silent(mapOf("sound" to "normal")))
+        eq(false, PushSound.silent(mapOf("sound" to "long")))
+        eq(false, PushSound.silent(mapOf("sound" to "")))
     }
     println("\n$passed passed, ${failures.size} failed")
     if (failures.isNotEmpty()) exitProcess(1)
