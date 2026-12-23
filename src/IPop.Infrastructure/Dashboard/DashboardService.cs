@@ -4,6 +4,7 @@ using IPop.Application.Rbac;
 using IPop.Infrastructure.Calendar;
 using IPop.Infrastructure.Rbac;
 using IPop.Application.Dashboard;
+using IPop.Application.Notifications;
 using IPop.Core.Presence;
 using IPop.Infrastructure.Persistence;
 using IPop.Infrastructure.Search;
@@ -114,7 +115,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         {
             var last = lastMsgs.FirstOrDefault(m => m.RoomId == r.Id);
             var peer = r.Type == "dm" ? dmPeers.FirstOrDefault(p => p.RoomId == r.Id) : null;
-            var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : r.Name ?? "Group";
+            var name = r.Type == "dm" ? peer?.Name ?? "Direct message" : PasscodeMask.Title(r.Name ?? "Group");
             var text = last is null ? null : last.IsDeleted ? "Message deleted" : ChatSnip(last.Content, 80);
             return new DashboardChatItem(r.Id, r.Type, name, text, last?.CreatedAt ?? r.LastMessageAt, UnreadIn(r.Id), r.AvatarColor,
                 peer is null ? null : PeopleViewer.Nik(isAdmin, peer.Nik), peer?.UserId);
@@ -169,7 +170,9 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .OrderBy(i => i.AllDay ? 0 : 1).ThenBy(i => i.StartAt).ThenBy(i => i.Title)
             .Select(i => new DashboardAgendaItem(
                 i.Kind switch { "task-overdue" => "task", "ticket-due" => "ticket", "company-holiday" or "cuti-holiday" => "holiday", _ => i.Kind },
-                ParseFeedEntityId(i.Id), i.Title, i.Subtitle ?? "Calendar",
+                ParseFeedEntityId(i.Id), i.Title,
+                // A chat meeting's subtitle is the room name, typed by people.
+                (i.Source == "chat" ? PasscodeMask.Title(i.Subtitle) : i.Subtitle) is { Length: > 0 } sub ? sub : "Calendar",
                 i.AllDay ? null : i.StartAt, i.AllDay ? null : i.EndAt,
                 !i.AllDay && i.EndAt < now,
                 i.Kind == "task-overdue" || (!i.AllDay && (i.Source is "projects" or "tickets") && i.EndAt < now),
@@ -253,7 +256,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             .Where(x => !(settingsByRoom.TryGetValue(x.RoomId, out var s) && s.LastReadMessageAt is { } lr && x.CreatedAt <= lr))
             .Take(3)
             .Select(x => new DashboardAttentionItem("mention",
-                x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {x.Room}" : $"{FirstName(x.Sender)} mentioned you",
+                x.Type == "group" && x.Room is not null ? $"{FirstName(x.Sender)} mentioned you in {PasscodeMask.Title(x.Room)}" : $"{FirstName(x.Sender)} mentioned you",
                 ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}", RefId: x.MessageId)));
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
@@ -397,13 +400,14 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
     private static string? Snip(string? s, int max) =>
         s is null ? null : s.Length <= max ? s : s[..max].TrimEnd() + "…";
 
-    /// Chat message text for a Dashboard snippet. A poll message is "[poll]{json}" and its Votes hold voter keys (NIKs in old
+    /// Chat message text for a Dashboard snippet. Outside Chat a typed passcode, OTP or password is hidden (PasscodeMask, as on
+    /// the Notifications page), and hidden before the cut so no part of it is left. A poll message is "[poll]{json}" and its Votes hold voter keys (NIKs in old
     /// rows), so it is never shown raw: "Poll: <question>", or just "Poll" when there is no readable question.
     private static string? ChatSnip(string? content, int max)
     {
         if (content is null) return null;
         // Mention tokens read as "@Name" (Chat's own flattening), flattened before the cut so no half token or id is left.
-        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(IPop.Application.Chat.Mentions.MentionPlainText.Project(content), max);
+        if (!IPop.Application.Chat.PollVotes.IsPoll(content)) return Snip(PasscodeMask.Body(IPop.Application.Chat.Mentions.MentionPlainText.Project(content)), max);
         string? question = null;
         try
         {
@@ -412,7 +416,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 question = string.Join(' ', IPop.Application.Chat.Mentions.MentionPlainText.Project(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         }
         catch (Exception) { /* not valid JSON, or too deep: fall back to plain "Poll" */ }
-        return string.IsNullOrEmpty(question) ? "Poll" : Snip("Poll: " + question, max);
+        return string.IsNullOrEmpty(question) ? "Poll" : Snip(PasscodeMask.Body("Poll: " + question), max);
     }
 
     private static string LocalLabel(DateTime utc, TimeZoneInfo tz, DateTime localToday)
