@@ -177,7 +177,7 @@
   .m-nf-prefs .ph-ico.m-nf-ico { width: 30px; height: 30px; border-radius: 8px; }
   .m-nf-prefs .ph-ico.m-nf-ico .lucide { width: 18px; height: 18px; }
   .m-nf-prefs .ph-row.wrap { padding-top: 10px; padding-bottom: 10px; }
-  .m-nf-prefs .ph-row-sub { white-space: normal; }
+  .m-nf-prefs .ph-row.wrap .ph-row-sub { white-space: normal; }
   .m-nf-prefs .nf-senders .ph-row + .ph-row::before { left: 16px; }
   .m-nf-prefs .ph-sw:disabled { opacity: .5; }
   .m-nf-prefs .nf-remove { flex: none; min-height: 44px; border: 0; background: none; padding: 0 4px; color: var(--ph-green); font: inherit; font-size: 16px; cursor: pointer; }
