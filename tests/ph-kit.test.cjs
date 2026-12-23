@@ -59,6 +59,29 @@ test('calendar swipe listeners detach before a disposed reference can be invoked
   assert.equal(calls, 0, 'an already queued touchend must not invoke a disposed .NET reference');
 });
 
+test('a swipe clears its click guard on the row that was swiped, after the gesture has ended', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const listeners = new Map(), timers = [], open = new Set();
+  const row = {
+    classList: { toggle: (c, on) => (on ? open.add(c) : open.delete(c)), remove: (...c) => c.forEach(x => open.delete(x)) },
+    querySelector: () => ({ style: {} }),
+    getBoundingClientRect: () => ({ width: 360 }),
+  };
+  const target = { closest: sel => (sel === '[data-swipe]' ? row : null) };
+  const container = { addEventListener(name, fn) { listeners.set(name, fn); }, querySelectorAll: () => [row] };
+  const root = { document: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'src/IPop.Web/wwwroot/js/ph-kit.js'), 'utf8'), { window: root, document: root.document, setTimeout: fn => timers.push(fn) });
+  root.ipop.phone.swipeRows(container);
+  listeners.get('pointerdown')({ pointerType: 'touch', target, clientX: 300, clientY: 0 });
+  listeners.get('pointermove')({ clientX: 100, clientY: 0 });
+  listeners.get('pointerup')({});
+  assert.ok(open.has('sw-left'));
+  timers.forEach(fn => fn()); // 350 ms later the gesture is long over
+  let swallowed = false;
+  listeners.get('click')({ target, stopPropagation: () => { swallowed = true; }, preventDefault() {} });
+  assert.equal(swallowed, false, 'a later tap on the row is a real tap');
+});
+
 // ---- Wave 2 ----
 test('long-press fires after 450 ms when the finger stayed put', () => {
   assert.equal(K.longPress(460, 3, 4), true);
