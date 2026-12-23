@@ -13,7 +13,7 @@ public sealed record MailTagEffect(string Icon, string Text, bool Hot = false)
     public static MailTagEffect? Of(MailTagDto tag)
     {
         if (tag.Id == MailOfficialTags.Urgent) return new("bell-ring", "Notifies recipients immediately", true);
-        if (tag.Id == MailOfficialTags.Sign) return new("pen-line", "Notifies, and stays in Needs action until signed");
+        if (tag.Id == MailOfficialTags.Sign) return new("pen-line", "Notifies, and stays in Needs action until marked Done");
         if (tag.Id == MailOfficialTags.Kpi) return new("bell", "Shows a quiet pop-up, no sound");
         if (tag.Id == MailOfficialTags.Info) return new("inbox", "Goes to the list only, no pop-up");
         return null;

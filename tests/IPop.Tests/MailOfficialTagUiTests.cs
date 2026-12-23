@@ -80,7 +80,7 @@ public sealed class MailOfficialTagUiTests
     public void The_effect_texts_are_ready_for_the_switch()
     {
         Assert.Equal("Shows a quiet pop-up, no sound", MailTagEffect.Of(Kpi)!.Text);
-        Assert.Equal("Notifies, and stays in Needs action until signed", MailTagEffect.Of(Sign)!.Text);
+        Assert.Equal("Notifies, and stays in Needs action until marked Done", MailTagEffect.Of(Sign)!.Text);
         Assert.Equal("Goes to the list only, no pop-up", MailTagEffect.Of(Info)!.Text);
         Assert.Equal("Notifies recipients immediately", MailTagEffect.Of(Urgent)!.Text);
     }
@@ -94,7 +94,7 @@ public sealed class MailOfficialTagUiTests
         string? Effect(string name) => cut.FindAll(".mc-tagpop-it").First(b => b.QuerySelector(".mtag")!.TextContent == name).QuerySelector("em")?.TextContent;
         foreach (var name in new[] { "KPI", "SIGN", "INFO", "URGENT" }) Assert.Contains($"{name} meaning", cut.Find(".mc-tagpop").TextContent);
         Assert.Equal(IfLive("Shows a quiet pop-up, no sound"), Effect("KPI"));
-        Assert.Equal(IfLive("Notifies, and stays in Needs action until signed"), Effect("SIGN"));
+        Assert.Equal(IfLive("Notifies, and stays in Needs action until marked Done"), Effect("SIGN"));
         Assert.Equal(IfLive("Goes to the list only, no pop-up"), Effect("INFO"));
         Assert.Equal(IfLive("Notifies recipients immediately"), Effect("URGENT"));
         Assert.Null(Effect("FINANCE"));                                 // an official tag Admin added has no set effect

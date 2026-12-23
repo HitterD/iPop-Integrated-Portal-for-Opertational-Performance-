@@ -98,7 +98,7 @@ async function desktop(browser, theme, width, height) {
   if (SHOTS_ONLY) { await item(page, 'URGENT').click(); await page.keyboard.press('Escape'); await shot(page, `picked-${width}-${theme}`); return ctx.close(); }
 
   const effects = await page.$$eval('.mc-tagpop-it', els => els.map(e => [e.querySelector('.mtag').textContent, e.querySelector('em')?.textContent ?? null]));
-  assert.deepEqual(effects, [['KPI', 'Shows a quiet pop-up, no sound'], ['SIGN', 'Notifies, and stays in Needs action until signed'],
+  assert.deepEqual(effects, [['KPI', 'Shows a quiet pop-up, no sound'], ['SIGN', 'Notifies, and stays in Needs action until marked Done'],
     ['INFO', 'Goes to the list only, no pop-up'], ['URGENT', 'Notifies recipients immediately'], ['Line 4', null]].map(([n, e]) => [n, LIVE ? e : null]));
   assert.equal(await page.locator('.mc-tagpop', { hasText: 'no effect on notifications' }).count(), LIVE ? 1 : 0);
   assert.match(await page.locator('.mc-tagpop').innerText(), /Needs attention today/);

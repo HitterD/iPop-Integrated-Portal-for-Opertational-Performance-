@@ -1,3 +1,4 @@
+using IPop.Application;
 using IPop.Application.Attachments;
 using IPop.Application.Mail;
 using IPop.Application.Notifications;
@@ -16,7 +17,8 @@ using MailEntity = IPop.Core.Entities.Mail;
 namespace IPop.Infrastructure.Mail;
 
 public sealed partial class MailService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, IRealtime? realtime = null,
-    MailNotifySignal? notifySignal = null, ILogger<MailService>? log = null, IAttachmentStore? attachments = null) : IMailService
+    MailNotifySignal? notifySignal = null, ILogger<MailService>? log = null, IAttachmentStore? attachments = null,
+    INotificationNeeds? needs = null) : IMailService
 {
     private static readonly System.Text.Json.JsonSerializerOptions Json = new(System.Text.Json.JsonSerializerDefaults.Web);
     private const int MaxSubjectLength = 500;
@@ -113,6 +115,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (!isScheduled) await BumpThreadAsync(mail, now, ct);
         if (!isScheduled) QueueNotify(mail.Id, now);
         await db.SaveChangesAsync(ct);
+        if (!isScheduled) await ResolveRepliedAsync(mail);
         if (!isScheduled) await RecountThreadAsync(mail.ThreadRootId, now, ct);
 
         var recipientUsers = recipients.Select(r => r.User).ToList();
@@ -917,6 +920,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (recipient.Folder == folderStr) return new SendMailResult(true, mailId, null);
         recipient.Folder = folderStr;
         await db.SaveChangesAsync(ct);
+        if (folderStr == "trash") await ResolveDeletedAsync(userId, [mailId]);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -942,6 +946,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         {
             db.MailRecipients.Remove(recipient);
             await db.SaveChangesAsync(ct);
+            await ResolveDeletedAsync(userId, [mailId]);
             await DropOrphanLabelsAsync(userId, [mailId], ct);
             await SyncUserAsync(userId, ct);
             return new SendMailResult(true, mailId, null);
@@ -949,6 +954,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         recipient.Folder = "trash";
         await db.SaveChangesAsync(ct);
+        await ResolveDeletedAsync(userId, [mailId]);
         await SyncUserAsync(userId, ct);
         return new SendMailResult(true, mailId, null);
     }
@@ -1015,6 +1021,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             moved++;
         }
         await db.SaveChangesAsync(ct);
+        if (folder == MailFolder.Trash) await ResolveDeletedAsync(userId, rows.Where(r => r.Folder == "trash").Select(r => r.MailId).ToList());
         await SyncUserAsync(userId, ct);
         return new BulkResultDto(moved);
     }
@@ -1054,6 +1061,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         foreach (var r in rows.Except(permanent)) r.Folder = "trash";
         foreach (var r in permanent) db.MailRecipients.Remove(r);
         await db.SaveChangesAsync(ct);
+        await ResolveDeletedAsync(userId, rows.Select(r => r.MailId).ToList());
         await DropOrphanLabelsAsync(userId, permanent.Select(r => r.MailId).ToList(), ct);
         await SyncUserAsync(userId, ct);
         return new BulkResultDto(rows.Count);
@@ -1224,6 +1232,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await ResolveRepliedAsync(mail);
         await RecountThreadAsync(mail.ThreadRootId, now, ct);
         await SyncUserAsync(userId, ct);
         notifySignal?.Notify();
@@ -1327,12 +1336,16 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         if (recipientIds.Count == 0) return;
 
         var preview = Truncate(MailHtml.ToPlainText(mail.Body), 120);
+        // The tags picked from the Tag menu and stored with the mail, never what the subject says.
+        var tags = (await MailTagCatalog.OfficialOnMailAsync(db, mail.Id, ct)).Select(t => EffectOf(t.Id)).OfType<NotificationTag>().ToList();
+        var sender = PersonName.Display(mail.Sender?.Name);
         var result = await notificationGateway.PublishInternalAsync(
             clientSlug: "mail",
             eventType: "mail.new",
-            title: $"New email from {mail.Sender?.Name ?? "Someone"}",
+            title: sender.Length > 0 ? sender : "Someone",
             message: string.IsNullOrWhiteSpace(preview) ? mail.Subject : $"{mail.Subject} — {preview}",
             target: new NotificationTarget(UserIds: recipientIds),
+            meta: new NotificationMeta(Tags: tags),
             actorUserId: mail.SenderId,
             // Stable per mail: a retry after a failed job save returns the existing notification (no second toast).
             idempotencyKey: MailRecallNotifications.KeyOf(mail.Id),
@@ -1341,6 +1354,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
             targetUrl: $"/mail?mailId={mail.Id}",
             ct: ct);
         await MailRecallNotifications.CleanAsync(db, mail.Id, ct);   // recalled while this was being published
+        await SettleNeedsAsync(mail, tags, recipientIds);
         // A rejected request (validation) won't succeed on retry; only exceptions are retried.
         if (result is { Success: false }) job.LastError = Truncate($"{result.ErrorCode}: {result.Error}", 1000);
     }
@@ -1391,6 +1405,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
                 delivered.Add(mail);
+                await ResolveRepliedAsync(mail);
                 await AfterDeliveryAsync("thread count", mail.Id, () => RecountThreadAsync(mail.ThreadRootId, now, ct));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1687,7 +1702,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                 // balasan manual yang kebetulan "Re: ..." tidak memblokir OOO berikutnya.
                 var alreadyToday = await db.Mails.AnyAsync(m =>
                     m.SenderId == s.UserId &&
-                    m.Signature == "auto-reply" &&
+                    m.Signature == AutoReplySignature &&
                     m.CreatedAt >= today &&
                     m.Recipients.Any(r => r.UserId == original.SenderId && r.RecipientType == "to"), ct);
                 if (alreadyToday) continue;
@@ -1701,7 +1716,7 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
                     // a plain-text body was rendered as markup by the reading pane (stored XSS).
                     Body = PlainToHtml(s.Message ?? "I'm currently out of the office."),
                     IsHtml = true,
-                    Signature = "auto-reply",
+                    Signature = AutoReplySignature,
                     InReplyToId = original.Id,
                     ThreadRootId = original.ThreadRootId ?? original.Id,
                     Status = "sent",
