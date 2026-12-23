@@ -443,8 +443,8 @@ public class NotificationsHighAuditTests
         {
             var info = cut.Find(".notifs-info").TextContent;
             Assert.Contains("#051026-SEC-0003", info);
-            Assert.Contains("IN PROGRESS", info);
-            Assert.Contains("HIGH", info);
+            Assert.Contains("In progress", info);
+            Assert.Contains("High", info);
             Assert.Contains("Bagastyo", info);
             Assert.Contains("Masih belum bisa", cut.Find(".notifs-msgs").TextContent);
         });

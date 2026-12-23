@@ -1,3 +1,4 @@
+using IPop.Application;
 using IPop.Application.Notifications;
 using IPop.Web.Components;
 using IPop.Web.Components.Phone.Notifications;
@@ -166,7 +167,24 @@ public partial class Notifications
     /// Passcodes and passwords are not shown in the list (owner, 2026-12-23); the preview has a Show button.
     private static string Masked(string text, bool title = false) => title ? PasscodeMask.Title(text) : PasscodeMask.Body(text);
 
-    private static string Preview(NotificationItemDto n) => Masked(NotificationPreview.Of(n.Body, n.TargetUrl));
+    private static string Preview(NotificationItemDto n) =>
+        Masked(n.Category == "mail" ? WithoutTagLabels(n.Body, n.Tags) : NotificationPreview.Of(n.Body, n.TargetUrl));
+
+    /// "[URGENT] Boiler alarm" reads "Boiler alarm" where the tag already stands as a chip beside it.
+    private static string WithoutTagLabels(string subject, IReadOnlyList<string> tags)
+    {
+        var text = subject.TrimStart();
+        while (tags.FirstOrDefault(t => text.StartsWith($"[{t}]", StringComparison.OrdinalIgnoreCase)) is { } tag)
+            text = text[(tag.Length + 2)..].TrimStart();
+        return text.Length == 0 ? subject : text;
+    }
+
+    /// A mail notification reads "subject — start of the text" (MailService).
+    private static (string Subject, string Start) MailParts(NotificationItemDto n)
+    {
+        var at = n.Body.IndexOf(" — ", StringComparison.Ordinal);
+        return at < 0 ? (WithoutTagLabels(n.Body, n.Tags), "") : (WithoutTagLabels(n.Body[..at], n.Tags), n.Body[(at + 3)..]);
+    }
 
     /// What the row still waits for, in words.
     private static (string Text, string Icon)? NeedOf(NotificationItemDto n) => n.IsDone ? null : n.Needs switch
@@ -262,6 +280,8 @@ public partial class Notifications
 
     private static string BodyText(NotificationItemDto n)
     {
+        // Used when the mail itself can't be opened: the subject is the heading, so only the start of the text is left.
+        if (HeadingIsBody(n)) return MailParts(n).Start;
         if (n.Category != "tickets") return n.Body;
         var lines = TicketLines(n).Where(l => !l.StartsWith('#')).ToList();
         return lines.Count > 1 ? string.Join("\n", lines.Skip(1)) : n.Body;
@@ -272,7 +292,7 @@ public partial class Notifications
         "chat" => RowTitle(n),
         "tickets" => TicketLines(n) is { Length: > 1 } tl && !tl[0].StartsWith('#') ? tl[0] : "iDesk",
         "system" => "iPop",
-        _ => !string.IsNullOrEmpty(n.ActorName) ? n.ActorName! : CategoryName(n.Category),
+        _ => !string.IsNullOrEmpty(n.ActorName) ? PersonName.Display(n.ActorName) : CategoryName(n.Category),
     };
 
     /// A mail notification is titled with its sender, who already heads the preview: there the subject is the heading.

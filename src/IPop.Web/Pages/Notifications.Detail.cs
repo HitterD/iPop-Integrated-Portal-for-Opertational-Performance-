@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using IPop.Application.Tickets;
+using IPop.Web.Components.Notifications;
 using IPop.Web.Services;
 using Microsoft.AspNetCore.Components.Web;
 
@@ -11,9 +12,12 @@ public partial class Notifications
     private sealed record DetailMsg(string Name, bool Mine, string Text, DateTime At, bool Deleted = false);
     private sealed record TicketFacts(string? Number, string Status, string? Priority, string? Assignee);
     private sealed record Update(string Icon, string Text, DateTime At, bool IsNew);
+    /// <param name="Text">Passcodes hidden; <paramref name="Original"/> is what "Show passcode" puts in its place.</param>
+    private sealed record MailPreview(string Subject, string Text, string Original, string From, string? Department, string? To, IReadOnlyList<string> Attachments);
     private sealed record DetailData(string Key, IReadOnlyList<DetailMsg>? Messages, TicketFacts? Ticket, string? UnavailableNote = null)
     {
         public IReadOnlyList<Update>? Updates { get; init; }
+        public MailPreview? Mail { get; init; }
     }
 
     private DetailData? detail;
@@ -32,10 +36,48 @@ public partial class Notifications
 
     private bool Revealed(NotificationItemDto n) => revealedKey == n.Key;
     private string Shown(NotificationItemDto n, string text) => Revealed(n) ? text : Masked(text);
-    private bool HasSecret(NotificationItemDto n) =>
-        detail?.Key == n.Key && detail.Messages is { Count: > 0 } msgs
+    private bool HasSecret(NotificationItemDto n)
+    {
+        if (MailOf(n) is { } mail) return Masked(mail.Text) != mail.Original || Masked(mail.Subject) != mail.Subject;
+        return detail?.Key == n.Key && detail.Messages is { Count: > 0 } msgs
             ? msgs.Any(m => Masked(m.Text) != m.Text)
             : Masked(BodyText(n)) != BodyText(n);
+    }
+
+    private MailPreview? MailOf(NotificationItemDto n) => detail?.Key == n.Key ? detail.Mail : null;
+
+    private string MailText(NotificationItemDto n, MailPreview mail) => Revealed(n) ? mail.Original : Masked(mail.Text);
+
+    /// The big heading: a mail's subject (its title is the sender, who already heads the preview), else the title.
+    private string Heading(NotificationItemDto n) =>
+        MailOf(n) is { } mail ? Shown(n, WithoutTagLabels(mail.Subject, n.Tags)) : HeadingIsBody(n) ? Shown(n, MailParts(n).Subject) : DetailTitle(n);
+
+    private (string Title, IReadOnlyList<NotificationFacts.Row> Rows)? FactsOf(NotificationItemDto n)
+    {
+        if (detail?.Key != n.Key) return null;
+        var rows = new List<NotificationFacts.Row>();
+        void Add(string label, string? value, string? pill = null)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) rows.Add(new(label, value, pill));
+        }
+        if (detail.Ticket is { } ticket)
+        {
+            Add("Ticket", ticket.Number);
+            Add("Status", ticket.Status, ticket.Status.Length == 0 ? null : TicketStatusClass(ticket.Status));
+            Add("Priority", ticket.Priority);
+            Add("Handled by", ticket.Assignee);
+            return rows.Count == 0 ? null : ("Ticket", rows);
+        }
+        if (detail.Mail is { } mail)
+        {
+            Add("From", mail.From);
+            Add("Department", mail.Department);
+            Add("To", mail.To);
+            Add(mail.Attachments.Count > 1 ? "Attachments" : "Attachment", string.Join(", ", mail.Attachments));
+            return rows.Count == 0 ? null : ("Details", rows);
+        }
+        return null;
+    }
     private void ToggleReveal(NotificationItemDto n) => revealedKey = Revealed(n) ? null : n.Key;
 
     private static string? TargetOf(NotificationItemDto item) => !string.IsNullOrEmpty(item.TargetUrl) ? item.TargetUrl : item.Category switch
@@ -110,13 +152,51 @@ public partial class Notifications
         ? IPop.Application.PersonName.First(n.ActorName)
         : RowTitle(n).Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? RowTitle(n);
 
+    private static Guid? MailIdOf(string? url)
+    {
+        const string prefix = "/mail?mailId=";
+        return url is not null && url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParse(url[prefix.Length..].Split('&', '#')[0], out var id) ? id : null;
+    }
+
+    /// The mail itself, from the mail API: it answers only a participant, and reading it here does not mark it read
+    /// (that is a separate call, which only the Mail page makes). Null = not mine, gone, or it could not be read.
+    private async Task<MailPreview?> LoadMailAsync(Guid mailId, int seq)
+    {
+        var res = await Auth.GetResultAsync<MailDto>($"/api/mail/{mailId}");
+        // The reader may be on another row by now: nothing more to ask for this one.
+        if (seq != detailSeq || !res.IsOk || res.Value is not { } mail) return null;
+        var sender = await Auth.GetResultAsync<PersonDto>($"/api/chat/users/{mail.SenderId}");
+        var (text, original) = MailPreviewText.Both(mail.Body);
+        return new MailPreview(mail.Subject, text, original, IPop.Application.PersonName.Display(mail.SenderName),
+            sender.IsOk ? sender.Value?.Department : null, ToLine(mail), mail.Attachments?.Select(a => a.FileName).ToList() ?? []);
+    }
+
+    /// "You", "You and 4 others", or the names when the reader is not among them.
+    private string? ToLine(MailDto mail)
+    {
+        var people = (mail.Recipients ?? []).Where(r => r.RecipientType != "from").ToList();
+        var total = Math.Max(mail.RecipientTotal, people.Count);
+        if (total == 0) return null;
+        var me = Auth.Me?.UserId;
+        if (people.Any(r => r.UserId == me))
+        {
+            if (total == 1) return "You";
+            var other = people.FirstOrDefault(r => r.UserId != me);
+            return total == 2 && other is not null ? $"You and {IPop.Application.PersonName.Display(other.Name)}" : $"You and {total - 1} others";
+        }
+        var names = string.Join(", ", people.Take(2).Select(r => IPop.Application.PersonName.Display(r.Name)));
+        return total > 2 ? $"{names} and {total - 2} others" : names;
+    }
+
     private async Task LoadDetailAsync(NotificationItemDto n)
     {
         var seq = ++detailSeq;
         detail = null;
         var talk = n.Category is "chat" or "mention" or "tickets";
-        if (!talk && n.UpdateCount < 2) { detailLoading = false; return; }
-        detailLoading = talk;
+        var mailId = n.Category == "mail" ? MailIdOf(n.TargetUrl) : null;
+        if (!talk && mailId is null && n.UpdateCount < 2) { detailLoading = false; return; }
+        detailLoading = talk || mailId is not null;
         try
         {
             DetailData? d = null;
@@ -138,13 +218,21 @@ public partial class Notifications
             {
                 var tk = await Auth.GetAsync<TicketDetailDto>($"/api/tickets/{ownRef.Ref}");
                 var tm = await Auth.GetAsync<TicketMessagesDto>($"/api/tickets/{ownRef.Ref}/messages?peek=1");
-                var msgs = (tm?.Messages ?? []).TakeLast(5).Select(m => new DetailMsg(m.Mine ? "You" : m.Sender ?? "ICT", m.Mine, m.Content, m.CreatedAt)).ToList();
+                // When iDesk can't be reached the last reply it sent us comes instead of the conversation.
+                var chat = tm?.Offline == true && tm.Last is { } last ? [last] : tm?.Messages ?? [];
+                var msgs = chat.TakeLast(5).Select(m => new DetailMsg(m.Mine ? "You" : m.Sender ?? "ICT", m.Mine,
+                    !string.IsNullOrWhiteSpace(m.Content) ? m.Content : m.Attachments is { Count: > 0 } files ? "📎 " + string.Join(", ", files) : "", m.CreatedAt)).ToList();
                 d = new DetailData(n.Key, msgs.Count > 0 ? msgs : null,
-                    tk is null ? null : new TicketFacts(tk.TicketNumber is { } num ? "#" + num.TrimStart('#') : TicketNumber(n), Humanize(tk.Status), Humanize(tk.Priority), tk.Assignee?.Name));
+                    tk is null ? null : new TicketFacts(tk.TicketNumber is { } num ? "#" + num.TrimStart('#') : TicketNumber(n), Humanize(tk.Status), Humanize(tk.Priority), tk.Assignee?.Name),
+                    tm?.Offline == true ? "Conversation preview isn’t available right now." : null);
             }
             else if (TicketOf(n.TargetUrl) is { Own: false } agentRef)
             {
                 d = await LoadIdeskAgentDetailAsync(n, agentRef.Ref);
+            }
+            else if (mailId is { } id && await LoadMailAsync(id, seq) is { } mail)
+            {
+                d = new DetailData(n.Key, null, null) { Mail = mail };
             }
             if (n.UpdateCount > 1 && await LoadUpdatesAsync(n) is { } updates)
                 d = (d ?? new DetailData(n.Key, null, null)) with { Updates = updates };
@@ -166,10 +254,40 @@ public partial class Notifications
     {
         var history = await Auth.GetAsync<GroupHistoryDto>($"/api/notifications/v1/groups/{Uri.EscapeDataString(n.Key)}");
         return history?.Items?.Select(i => new Update(
-            i.EventType?.Contains("mention") == true ? "at-sign" : i.EventType?.Contains("message") == true ? "message-square"
-                : i.EventType?.EndsWith("resolved") == true ? "circle-check" : "dot",
+            UpdateIcon(i.EventType),
             Masked(i.EventType == "chat.message" ? i.Body : NotificationPreview.Of(i.Body, i.TargetUrl)),
             Utc(i.At).ToLocalTime(), !i.IsRead)).ToList();
+    }
+
+    /// One icon per kind of thing that happened (mockup 2026-12-23).
+    internal static string UpdateIcon(string? eventType)
+    {
+        var e = (eventType ?? "").ToLowerInvariant();
+        bool Has(string part) => e.Contains(part, StringComparison.Ordinal);
+        return e switch
+        {
+            "chat.message" => "message-circle",
+            "ticket.sent" => "send",
+            "call.missed" => "phone-missed",
+            _ when Has("mention") => "at-sign",
+            _ when Has("unassigned") => "user-minus",
+            _ when Has("assigned") => "user-check",
+            _ when Has("resolved") || Has("closed") || Has("solved") => "circle-check-big",
+            _ when Has("reopened") => "rotate-ccw",
+            _ when Has("failed") => "triangle-alert",
+            _ when Has("reminder") || Has("remind") || Has("_due") || Has(".due") => "alarm-clock",
+            _ when Has("cancel") => "calendar-x",
+            _ when Has("invited") => "calendar-plus",
+            _ when Has("message") || Has("reply") || Has("comment") => "message-square",
+            _ when Has("updated") || Has("moved") || Has("status") => "loader",
+            _ when e.StartsWith("mail.") => "mail",
+            _ when e.StartsWith("memo.") => "megaphone",
+            _ when e.StartsWith("news.") => "newspaper",
+            _ when e.StartsWith("hub.") => "messages-square",
+            _ when e.StartsWith("meeting.") || e.StartsWith("calendar.") => "calendar",
+            _ when e.StartsWith("project.") => "kanban",
+            _ => "bell",
+        };
     }
 
     private async Task<DetailData> LoadIdeskAgentDetailAsync(NotificationItemDto n, string ideskTicketId)
@@ -201,8 +319,9 @@ public partial class Notifications
         return new DetailData(n.Key, msgs.Count > 0 ? msgs : null, facts, note);
     }
 
+    /// "IN_PROGRESS" → "In progress".
     private static string Humanize(string? s) => string.IsNullOrWhiteSpace(s) ? "" :
-        char.ToUpperInvariant(s[0]) + s[1..].Replace('_', ' ').Replace('-', ' ');
+        char.ToUpperInvariant(s[0]) + s[1..].ToLowerInvariant().Replace('_', ' ').Replace('-', ' ');
 
     private static string DayLabel(DateTime local) => local.Date == DateTime.Today ? "Today"
         : local.Date == DateTime.Today.AddDays(-1) ? "Yesterday" : local.ToString("ddd d MMM");
@@ -262,8 +381,14 @@ public partial class Notifications
     private record PagedResult<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
     private record TicketDetailDto(Guid Id, string? TicketNumber, string Status, string Priority, TicketPerson? Assignee);
     private record TicketPerson(string Name);
-    private record TicketMessagesDto(IReadOnlyList<TicketMessage> Messages);
-    private record TicketMessage(string Id, string? Sender, bool Mine, string Content, DateTime CreatedAt);
+    private record TicketMessagesDto(IReadOnlyList<TicketMessage> Messages, bool Offline = false, TicketMessage? Last = null);
+    private record TicketMessage(string Id, string? Sender, bool Mine, string Content, DateTime CreatedAt, IReadOnlyList<string>? Attachments = null);
+    // Only what the preview shows; the mail API's NIK fields are never read.
+    private record MailDto(Guid SenderId, string SenderName, string Subject, string Body,
+        List<MailPersonDto>? Recipients = null, List<MailFileDto>? Attachments = null, int RecipientTotal = 0);
+    private record MailPersonDto(Guid UserId, string Name, string RecipientType);
+    private record MailFileDto(string FileName);
+    private record PersonDto(string? Department);
     private record MessageDto(Guid Id, string SenderName, Guid SenderId, string Type, string? Content, DateTime CreatedAt, bool IsDeleted,
         Guid? ThreadParentId, IReadOnlyList<object> Attachments);
 }
