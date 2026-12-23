@@ -853,7 +853,7 @@ public static class ProjectEndpoints
             await db.SaveChangesAsync(ct);
 
             var author = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
-            await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, userId.Value, comment.Content, ct);
+            await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, comment.Id, userId.Value, comment.Content, ct);
             await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt, comment.AuthorId));
         }).RequirePermission("projects.write");
@@ -883,7 +883,8 @@ public static class ProjectEndpoints
                 Id = Guid.NewGuid(), TaskId = taskId, ActorId = userId.Value,
                 Action = "comment_deleted", CreatedAt = DateTime.UtcNow
             });
-            await db.SaveChangesAsync(ct);
+            await IPop.Infrastructure.Projects.ProjectNotifications.StageCommentDeletedAsync(db, comment.Id, ct);
+            await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
             await PushProjectChangedAsync(realtime, taskProjectId);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");

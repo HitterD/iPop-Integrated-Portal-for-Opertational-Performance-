@@ -83,7 +83,7 @@ internal sealed class ProjectDHost : IAsyncDisposable
         return new ProjectDHost { T = t, App = app, Client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) }, Owner = owner, Manager = manager, Member = member, Viewer = viewer, Outsider = outsider, P = project };
     }
 
-    public sealed class NoopNotifier : System.Reflection.DispatchProxy
+    public class NoopNotifier : System.Reflection.DispatchProxy
     {
         protected override object? Invoke(System.Reflection.MethodInfo? m, object?[]? a) => m?.ReturnType == typeof(Task) ? Task.CompletedTask : null;
     }
