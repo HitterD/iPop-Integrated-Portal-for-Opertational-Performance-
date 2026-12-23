@@ -187,12 +187,7 @@ public static partial class NotificationGatewayEndpoints
             if (userId is null) return Results.Unauthorized();
             if (string.IsNullOrWhiteSpace(req.Type)) return Results.BadRequest();
 
-            var pref = await db.NotificationPreferences.FirstOrDefaultAsync(p => p.UserId == userId.Value, ct);
-            if (pref is null)
-            {
-                pref = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value, UpdatedAt = DateTime.UtcNow };
-                db.NotificationPreferences.Add(pref);
-            }
+            var pref = await NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
 
             var types = (pref.MutedTypes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -248,12 +243,7 @@ public static partial class NotificationGatewayEndpoints
                     return Results.Json(new { code = "invalid_quiet_hours", message = "Quiet hours format must be HH:mm." }, statusCode: 422);
             }
 
-            var p = await db.NotificationPreferences.FirstOrDefaultAsync(x => x.UserId == userId.Value, ct);
-            if (p is null)
-            {
-                p = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId.Value };
-                db.NotificationPreferences.Add(p);
-            }
+            var p = await NotificationPreferenceRows.GetOrAddAsync(db, userId.Value, ct);
             p.QuietHoursEnabled = req.QuietHoursEnabled;
             p.QuietStart = req.QuietHoursEnabled ? req.QuietStart : null;
             p.QuietEnd = req.QuietHoursEnabled ? req.QuietEnd : null;

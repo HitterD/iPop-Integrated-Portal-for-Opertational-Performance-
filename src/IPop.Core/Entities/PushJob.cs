@@ -9,7 +9,7 @@ public class PushJob
     public const int MaxExpandAttempts = 5;
 
     public Guid Id { get; set; }
-    /// "chat" (RefId = message) | "notif" (RefId = NotificationRequest) | "call" (RefId = call) | "test".
+    /// "chat" (RefId = message) | "notif" (RefId = NotificationRequest) | "call" (RefId = call) | "digest" (Title = its text) | "test".
     public required string Kind { get; set; }
     public Guid? RefId { get; set; }
     /// Comma-separated recipient ids for "notif"/"test" (already filtered by the producer).

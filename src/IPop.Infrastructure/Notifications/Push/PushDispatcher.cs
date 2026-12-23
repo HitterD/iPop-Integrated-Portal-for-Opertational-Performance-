@@ -364,6 +364,7 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         "notif" => NotifAudienceAsync(job, only, now, ct),
         "close" => Task.FromResult<Audience?>(CloseAudience(job, only)),
         "test" => Task.FromResult<Audience?>(TestAudience(job, only)),
+        DigestKind => DigestAudienceAsync(job, only, now, ct),
         _ => Task.FromResult<Audience?>(null),
     };
 

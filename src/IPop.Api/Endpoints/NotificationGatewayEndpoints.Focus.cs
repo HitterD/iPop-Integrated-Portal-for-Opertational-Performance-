@@ -99,8 +99,7 @@ public static partial class NotificationGatewayEndpoints
         if (req.HideContent is not null && !options.HideContentAllModules) return "Hide content is not available yet.";
         var tags = req.TagFilter is null ? null : NotificationViews.ParseTags(string.Join(',', req.TagFilter));
         if (tags is not null && tags.Count != req.TagFilter!.Distinct(StringComparer.OrdinalIgnoreCase).Count()) return "Unknown tag.";
-        var p = await db.NotificationPreferences.FirstOrDefaultAsync(x => x.UserId == userId, ct);
-        if (p is null) db.NotificationPreferences.Add(p = new NotificationPreference { Id = Guid.NewGuid(), UserId = userId });
+        var p = await NotificationPreferenceRows.GetOrAddAsync(db, userId, ct);
         if (req.ImportantOnly is { } important) p.ImportantOnly = important;
         // The older push setting says the same thing for chat; keep both in step.
         if (req.HideContent is { } hide) (p.HideContent, p.PushShowPreview) = (hide, !hide);

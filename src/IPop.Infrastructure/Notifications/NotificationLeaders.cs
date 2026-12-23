@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace IPop.Infrastructure.Notifications;
 
+/// A leader of the signed-in person for the Notifier's priority inbox. Reason = why ("Manager", "General Manager",
+/// "BOD / GM level"). Never NIK or position (office rule).
 public record NotifierLeader(Guid Id, string Name, string? Department, string Reason);
 public record NotifierPerson(Guid Id, string Name, string? Department);
 public record NotifierLeaders(IReadOnlyList<NotifierLeader> Leaders, IReadOnlyList<NotifierPerson> Vips);
