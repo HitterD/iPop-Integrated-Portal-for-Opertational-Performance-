@@ -127,7 +127,7 @@
     border: 0; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   }
   .m-nf-sw .sw-acts .lucide { width: 20px; height: 20px; }
-  .m-nf-sw .sw-read { background: #0a84ff; } .m-nf-sw .sw-snz { background: #5562b8; } .m-nf-sw .sw-del { background: var(--ph-red); }
+  .m-nf-sw .sw-read { background: #0a84ff; } .m-nf-sw .sw-snz { background: #5562b8; } .m-nf-sw .sw-done { background: #1C7A44; }
   .m-nf-sw .sw-fg { position: relative; z-index: 1; transition: transform .25s var(--ph-ease); }
   .m-nf-sw.sw-left .sw-fg { transform: translateX(-168px); }
   .m-nf-sw.sw-right .sw-fg { transform: translateX(84px); }
@@ -211,3 +211,25 @@
   .m-ns-check { width: 20px; height: 20px; color: var(--ph-green); flex: none; }
   .m-ns .ph-sw:disabled { opacity: .5; }
 }
+
+/* ── One row per thing on a phone (mockup 2026-12-23) ── */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 932px) and (pointer: coarse) {
+  .notifs-v6.m-nf-phone .m-nf-row.is-unread { background: color-mix(in srgb, #0a84ff 6%, var(--ph-card)); }
+  .notifs-v6.m-nf-phone .m-nf-row.is-unread .m-nf-l1 b { font-weight: 700; }
+  .notifs-v6.m-nf-phone .m-nf-ud { width: 10px; height: 10px; }
+  .notifs-v6.m-nf-phone :is(.m-nf-b, .m-nf-tm, .m-nf-sub) { color: var(--ink-2); }
+  .m-nf-row .notifs-row-src { font-size: 13px; }
+  .m-nf-row .mtag { height: 20px; font-size: 11.5px; }
+  .m-nf-chip.tag > span { background: color-mix(in srgb, var(--c) 16%, transparent); color: color-mix(in srgb, var(--c) 58%, var(--ink)); font-size: 13px; font-weight: 750; letter-spacing: .03em; border-radius: 10px; }
+  .m-nf-chip.tag > span i { color: inherit; }
+  .m-nf-chip.tag.on > span { background: color-mix(in srgb, var(--c) 78%, #000); color: #fff; }
+  .m-nf-chip .lucide { width: 13px; height: 13px; stroke-width: 3; }
+  .m-nf-phone .nf-newwrap { position: sticky; top: 8px; z-index: 30; }
+  .m-nf-phone .nf-newpill { top: 0; height: 44px; border-radius: 22px; padding: 0 18px; font-size: 15px; }
+  .m-nf-retry { height: 44px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--ph-fill); color: var(--ph-ink); font: inherit; font-weight: 600; cursor: pointer; }
+  .notifs-v6 .notifs-dt-bar .nf-tb { width: 44px; height: 44px; justify-content: center; padding: 0; }
+  .notifs-v6 .notifs-dt-bar .nf-caret { display: none; }
+  .nf-mfoot .nf-primary, .nf-mfoot .nf-soft { padding: 0 12px; overflow: hidden; }
+  .notifs-v6 .nf-show { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .m-nf-sw .sw-fg { transition: none; } }

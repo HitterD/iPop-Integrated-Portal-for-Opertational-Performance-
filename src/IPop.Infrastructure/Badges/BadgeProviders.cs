@@ -40,7 +40,8 @@ public sealed class MailBadgeProvider(IPopDbContext db) : IBadgeProvider
             .CountAsync(r => r.UserId == userId && r.Folder == "inbox" && !r.IsRead && !r.IsMuted, ct);
 }
 
-/// Same count as GET /api/notifications/v1/unread-count.
+/// The web bell and sidebar: groups with something unread, as /notifications lists them. GET /api/notifications/v1/unread-count
+/// (the Notifier's tray) still counts single notifications.
 public sealed class NotificationBadgeProvider(IPopDbContext db) : IBadgeProvider
 {
     public string Key => "notif";
@@ -48,8 +49,7 @@ public sealed class NotificationBadgeProvider(IPopDbContext db) : IBadgeProvider
     public Task<int> CountAsync(Guid userId, CancellationToken ct)
     {
         // Snoozed items come back (and count again) when the snooze ends.
-        var now = DateTime.UtcNow;
-        return db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId).Badge(now).CountAsync(ct);
+        return NotificationGroupQuery.UnreadGroupsAsync(db, userId, DateTime.UtcNow, ct);
     }
 }
 

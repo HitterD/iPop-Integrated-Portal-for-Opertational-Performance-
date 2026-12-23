@@ -138,7 +138,8 @@ public static partial class NotificationGatewayEndpoints
             .CountAsync(d => d.UserId == userId && d.DoneAt == null && d.SnoozedUntil != null && d.SnoozedUntil > now, ct);
 
         var hasMore = remainingAfterCursor is { } rem ? rem > items.Count : total > (p - 1) * size + items.Count;
-        return new InboxListResult(items, total, unread, p, size, byCategory, snoozedCount, hasMore);
+        int? unreadGroups = !summary ? null : await NotificationGroupQuery.UnreadGroupsAsync(db, userId, now, ct);
+        return new InboxListResult(items, total, unread, p, size, byCategory, snoozedCount, hasMore, unreadGroups);
     }
 
     /// The rows as clients get them, in the order of the query.
@@ -168,6 +169,12 @@ public static partial class NotificationGatewayEndpoints
         var actorNames = actorIds.Count == 0 ? new Dictionary<Guid, string>()
             : await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
 
+        // Whether a chat row's room is a group: the text cannot say once the message is deleted.
+        static Guid? RoomOf(string? url) => NotificationTargetKey.Of(url) is { } key && key.StartsWith("chat:") ? Guid.Parse(key.AsSpan("chat:".Length)) : null;
+        var roomIds = rows.Select(r => RoomOf(r.TargetUrl)).OfType<Guid>().Distinct().ToList();
+        var roomTypes = roomIds.Count == 0 ? new Dictionary<Guid, string>()
+            : await db.ChatRooms.AsNoTracking().Where(c => roomIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Type, ct);
+
         return rows.Select(r =>
         {
             var rawAt = r.DeliveredAt ?? r.UpdatedAt;
@@ -188,7 +195,8 @@ public static partial class NotificationGatewayEndpoints
                 r.EventType,
                 NotificationCategory.Of(r.EventType, r.TargetUrl),
                 NotificationTags.NamesOf(r.TagMask), r.Level, r.TargetKey,
-                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason);
+                r.Needs, Utc(r.NeedsUntil), Utc(r.NeedsResolvedAt), Utc(r.DoneAt), NotificationEffects.SoundOf(r.TagMask, r.Level), r.QuietReason,
+                RoomType: RoomOf(r.TargetUrl) is { } room ? roomTypes.GetValueOrDefault(room) : null);
         }).ToList();
     }
 

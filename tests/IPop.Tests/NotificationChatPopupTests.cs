@@ -209,7 +209,7 @@ public partial class NotificationChatPopupTests
 
         Assert.Empty(h.Notifs.ChatPopups);
         Assert.Empty(h.Notifs.ActiveBanners);
-        Assert.Equal(2, h.Notifs.UnreadCount); // Bell badge still tracks mention + emergency
+        Assert.Equal(1, h.Notifs.UnreadCount); // the bell still counts them: one conversation, so one
         Assert.Empty(h.Ctx.JSInterop.Invocations["ipopSound.playFor"]);
         Assert.Equal(3, h.Ctx.JSInterop.Invocations["ipopSound.play"].Count(i => (string?)i.Arguments[0] == "tick"));
     }

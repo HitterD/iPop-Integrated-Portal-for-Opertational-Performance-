@@ -22,9 +22,9 @@ public class PhoneNotificationsTests
 
     private static IReadOnlyList<PhoneNotifRow> Rows() =>
     [
-        new(Guid.NewGuid(), "chat", "at-sign", "Alphin Santoso mentioned you", "ICT Team: @Bagastyo tolong cek AC", "09:38", "Today", false, null),
-        new(Guid.NewGuid(), "meeting", "calendar", "Weekly ICT starts in 15 min", "Kalosi · 10:00–11:00", "09:45", "Today", false, "Until 10:45"),
-        new(Guid.NewGuid(), "mail", "mail", "Hendra Wijaya", "Undangan Sosialisasi", "Yesterday", "Earlier", true, null),
+        new("chat:1", "chat", "at-sign", "Alphin Santoso mentioned you", "ICT Team: @Bagastyo tolong cek AC", "09:38", "Today", false, null),
+        new("meeting:2", "meeting", "calendar", "Weekly ICT starts in 15 min", "Kalosi · 10:00–11:00", "09:45", "Today", false, "Until 10:45"),
+        new("mail:3", "mail", "mail", "Hendra Wijaya", "Undangan Sosialisasi", "Yesterday", "Earlier", true, null),
     ];
 
     private static IReadOnlyList<SegmentItem> Chips() =>
@@ -48,44 +48,56 @@ public class PhoneNotificationsTests
     }
 
     [Fact]
-    public void Chips_are_tabs_with_string_aria_selected_and_change_the_filter()
+    public void Chips_are_pressed_buttons_in_one_row_with_the_tags_and_change_the_filter()
     {
         using var ctx = Ctx();
-        string? picked = null;
-        var cut = ctx.Render<NotificationListPhone>(p => p.Add(x => x.Rows, Rows()).Add(x => x.Chips, Chips()).Add(x => x.Filter, "all")
-            .Add(x => x.OnFilter, (string f) => picked = f));
-        var chips = cut.FindAll(".m-nf-chips [role=tab]");
-        Assert.Equal(5, chips.Count);
-        Assert.Equal("true", chips[0].GetAttribute("aria-selected"));
-        Assert.Equal("false", chips[1].GetAttribute("aria-selected"));
-        Assert.Contains("2", chips[1].TextContent);
-        chips[3].Click();
-        Assert.Equal("chat", picked);
+        string? picked = null, tagged = null;
+        var cut = ctx.Render<NotificationListPhone>(p => p.Add(x => x.Rows, Rows()).Add(x => x.Chips, Chips().Take(2).ToList())
+            .Add(x => x.MoreChips, Chips().Skip(2).ToList()).Add(x => x.Tags, [new PhoneTagChip("URGENT", "#e5372b", 1, true), new PhoneTagChip("SIGN", "#2e9e5b", 0, false)])
+            .Add(x => x.Filter, "all").Add(x => x.OnFilter, (string f) => picked = f).Add(x => x.OnTag, (string t) => tagged = t));
+        var chips = cut.FindAll(".m-nf-chips button");
+        Assert.Equal(["All", "Unread2", "URGENT1", "SIGN", "Mentions", "Chat", "Mail"], chips.Select(c => c.TextContent.Trim()).ToList());
+        Assert.Equal(["true", "false", "true", "false"], chips.Take(4).Select(c => c.GetAttribute("aria-pressed")).ToList());
+        chips[5].Click();
+        cut.FindAll(".m-nf-chips button")[3].Click();
+        Assert.Equal(("chat", "SIGN"), (picked, tagged));
     }
 
     [Fact]
-    public void Swipe_actions_mark_read_snooze_and_delete_and_tap_opens()
+    public void Swipe_actions_mark_read_snooze_and_done_and_tap_opens()
     {
         using var ctx = Ctx();
         var rows = Rows();
         var log = new List<string>();
         var cut = ctx.Render<NotificationListPhone>(p => p.Add(x => x.Rows, rows).Add(x => x.Chips, Chips()).Add(x => x.Filter, "all")
-            .Add(x => x.OnOpen, (Guid id) => log.Add("open:" + rows.First(r => r.Id == id).Kind))
-            .Add(x => x.OnToggleRead, (Guid id) => log.Add("read"))
-            .Add(x => x.OnSnooze, (Guid id) => log.Add("snooze"))
-            .Add(x => x.OnDelete, (Guid id) => log.Add("delete")));
+            .Add(x => x.OnOpen, (string key) => log.Add("open:" + rows.First(r => r.Key == key).Kind))
+            .Add(x => x.OnToggleRead, (string _) => log.Add("read"))
+            .Add(x => x.OnSnooze, (string _) => log.Add("snooze"))
+            .Add(x => x.OnDoneRow, (string _) => log.Add("done")));
 
         var first = cut.FindAll(".m-nf-sw")[0];
         Assert.Equal("", first.GetAttribute("data-swipe"));
-        Assert.Equal(["Mark read", "Snooze"], first.QuerySelectorAll(".sw-acts.r button").Select(b => b.TextContent.Trim()).ToList());
-        Assert.Equal(["Delete"], first.QuerySelectorAll(".sw-acts.l button").Select(b => b.TextContent.Trim()).ToList());
-        Assert.Contains("Mark unread", cut.FindAll(".m-nf-sw")[2].QuerySelector(".sw-acts.r")!.TextContent);
+        Assert.Equal(["Snooze", "Done"], first.QuerySelectorAll(".sw-acts.r button").Select(b => b.TextContent.Trim()).ToList());
+        Assert.Equal(["Mark read"], first.QuerySelectorAll(".sw-acts.l button").Select(b => b.TextContent.Trim()).ToList());
+        Assert.Contains("Mark unread", cut.FindAll(".m-nf-sw")[2].QuerySelector(".sw-acts.l")!.TextContent);
+        Assert.Empty(cut.FindAll(".sw-del"));   // Delete is in the preview's "…" menu
 
+        cut.FindAll(".m-nf-sw")[0].QuerySelector(".sw-acts.l button")!.Click();
         cut.FindAll(".m-nf-sw")[0].QuerySelector(".sw-acts.r button")!.Click();
         cut.FindAll(".m-nf-sw")[0].QuerySelectorAll(".sw-acts.r button")[1].Click();
-        cut.FindAll(".m-nf-sw")[0].QuerySelector(".sw-acts.l button")!.Click();
         cut.FindAll(".m-nf-row")[2].Click();
-        Assert.Equal(["read", "snooze", "delete", "open:mail"], log);
+        Assert.Equal(["read", "snooze", "done", "open:mail"], log);
+    }
+
+    [Fact]
+    public void A_failed_load_is_an_error_with_a_retry_not_an_empty_inbox()
+    {
+        using var ctx = Ctx();
+        var retried = 0;
+        var cut = ctx.Render<NotificationListPhone>(p => p.Add(x => x.Rows, []).Add(x => x.LoadFailed, true).Add(x => x.OnRetry, () => retried++));
+        Assert.Contains("Couldn’t load your notifications", cut.Find("[role=alert]").TextContent);
+        cut.Find("[data-a=retry]").Click();
+        Assert.Equal(1, retried);
     }
 
     [Fact]

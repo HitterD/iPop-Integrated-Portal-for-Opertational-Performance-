@@ -178,7 +178,7 @@ public partial class NotificationState : IDisposable
                         item.TargetUrl));
                 }
                 var prevUnread = UnreadCount;
-                SetUnread(res.UnreadCount);
+                SetUnread(res.UnreadGroups ?? res.UnreadCount);
                 if (UnreadCount == prevUnread) InboxSynced?.Invoke();
             }
         }
@@ -219,8 +219,10 @@ public partial class NotificationState : IDisposable
     {
         if (PracticeHold is { } hold) { hold(); return; }
         _notifier.RefreshIfStale();
-        // Bump unread count
-        SetUnread(UnreadCount + 1);
+        // The bell counts groups, and news may join one that is already counted: only the server knows. From zero it
+        // is one for certain (a page opening its target right away must see it), the rest comes with the re-read.
+        if (UnreadCount == 0) SetUnread(1);
+        ScheduleResync();
 
         var type = ClassifyEventType(delivery.EventType ?? "system");
         var item = new ShellNotificationItem(
@@ -312,7 +314,6 @@ public partial class NotificationState : IDisposable
         if (idx >= 0 && !_recentNotifications[idx].IsRead)
         {
             _recentNotifications[idx] = _recentNotifications[idx] with { IsRead = true };
-            SetUnread(Math.Max(0, UnreadCount - 1));
             NotificationsChanged?.Invoke();
         }
 
@@ -320,7 +321,9 @@ public partial class NotificationState : IDisposable
 
         try
         {
-            await _auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/notifications/{requestId}/read", new { });
+            var res = await _auth.SendAsync(HttpMethod.Post, $"/api/notifications/v1/notifications/{requestId}/read", new { });
+            // The count drops only when nothing else in its group is unread.
+            if (res.IsSuccessStatusCode) ScheduleResync();
         }
         catch
         {
@@ -413,7 +416,8 @@ public partial class NotificationState : IDisposable
         int TotalCount,
         int UnreadCount,
         int Page,
-        int PageSize);
+        int PageSize,
+        int? UnreadGroups = null);
 
     private record InboxItemRowDto(
         Guid Id,

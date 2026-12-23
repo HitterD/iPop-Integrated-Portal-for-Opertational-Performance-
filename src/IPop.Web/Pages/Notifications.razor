@@ -1,4 +1,4 @@
-﻿@page "/notifications"
+@page "/notifications"
 @page "/notifications/inbox"
 @inject NotificationSettingsState NotifSettings
 @using System.Net.Http.Json
@@ -10,23 +10,25 @@
 @inject ToastService Toasts
 @inject NotificationState Notifs
 @inject PhoneState Phone
+@using IPop.Web.Components.Notifications
 @using IPop.Web.Components.Phone.Notifications
 
 <PageTitle>Notification Center — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="/notifications" OnRefresh="ReloadAsync" />
 
-<div class="notifs-v6 @((mDetail ? "m-detail" : "") + (Phone.IsPhone ? " m-nf-phone" : ""))">
+<div class="notifs-v6 @((mDetail ? "m-detail" : "") + (Phone.IsPhone ? " m-nf-phone" : ""))" @ref="root">
     @if (Phone.IsPhone && !mDetail)
     {
-        <NotificationsScreenPhone UnreadCount="unreadCount" Selecting="selecting" AllSelected="AllSelected" CanSelect="@(FilteredList.Count > 0)"
+        <NotificationsScreenPhone Subtitle="@UnreadLine" UnreadCount="unreadCount" Selecting="selecting" AllSelected="AllSelected" CanSelect="@(items.Count > 0)"
                                   Search="@searchQuery" SearchChanged="PhoneSearch"
-                                  Rows="PhoneRows" Chips="PhoneChips" Filter="@categoryFilter" EmptyHint="@EmptyHint"
-                                  SelectedIds="selectedIds"
+                                  Rows="PhoneRows" Chips="PhoneChips(PhoneViewIds)" MoreChips="PhoneChips(PhoneOtherIds)" Tags="PhoneTagChips" Filter="@(tagFilter.Count > 0 ? "" : categoryFilter)"
+                                  EmptyHint="@EmptyState.Text" LoadFailed="@(loadFailed && items.Count == 0)" Loading="@(isLoading && items.Count == 0)" PendingNew="pendingNew" HasMore="hasMore"
+                                  SelectedKeys="selectedKeys"
                                   OnSelect="() => selecting = true" OnSelectAll="SelectAllToggle" OnDone="EndSelecting"
                                   OnMarkAllRead="MarkAllRead" OnPrefs="TogglePrefs" OnToggleSelect="ToggleItemSelection"
-                                  OnBulkRead="BulkMarkRead" OnBulkDelete="BulkDelete"
-                                  OnFilter="SetCategory" OnOpen="PhoneOpen" OnToggleRead="PhoneToggleRead"
-                                  OnSnooze="PhoneSnoozeAsk" OnDelete="PhoneDelete" />
+                                  OnBulkDone="BulkDone" OnBulkRead="BulkMarkRead" OnBulkDelete="BulkDelete"
+                                  OnFilter="PhoneCategory" OnTag="PhoneTag" OnOpen="PhoneOpen" OnToggleRead="PhoneToggleRead"
+                                  OnSnooze="PhoneSnoozeAsk" OnDoneRow="PhoneDone" OnRetry="ReloadAsync" OnShowNew="ShowNewAsync" OnLoadMore="LoadMoreAsync" />
     }
     <div class="notifs-toolbar">
         <div class="v6-search notifs-search">
@@ -34,7 +36,7 @@
             <input type="text" placeholder="Search notifications" aria-label="Search notifications" @bind="searchQuery" @bind:event="oninput" @bind:after="OnSearchChanged" />
         </div>
         <div class="notifs-toolbar-actions">
-            <button type="button" class="nf-btn" disabled="@(unreadCount == 0)" @onclick="MarkAllRead">
+            <button type="button" class="nf-btn" data-a="readall" disabled="@(unreadCount == 0)" @onclick="MarkAllRead">
                 <i data-lucide="check-check"></i><span>Mark all read</span>
             </button>
             <button type="button" class="nf-btn @(showPrefs ? "on" : "")" aria-pressed="@(showPrefs ? "true" : "false")" @onclick="TogglePrefs">
@@ -89,34 +91,65 @@
                     @if (selecting)
                     {
                         <button type="button" class="nf-link" @onclick="SelectAllToggle">@(AllSelected ? "Deselect all" : "Select all")</button>
-                        <span class="notifs-list-title center">@(selectedIds.Count == 0 ? "Select items" : $"{selectedIds.Count} selected")</span>
-                        <button type="button" class="nf-link strong" @onclick="EndSelecting">Done</button>
+                        <span class="notifs-list-title center">@(selectedKeys.Count == 0 ? "Select items" : $"{selectedKeys.Count} selected")</span>
+                        <button type="button" class="nf-link strong" @onclick="EndSelecting">Cancel</button>
                     }
                     else
                     {
                         <span class="notifs-list-title">
                             <b>@CurrentCategoryTitle</b>
-                            <small>@ListSummary</small>
+                            <small aria-live="polite">@ListSummary</small>
                         </span>
                         <button type="button" class="nf-icon" title="Refresh" aria-label="Refresh" @onclick="ReloadAsync"><i data-lucide="rotate-cw"></i></button>
-                        <button type="button" class="nf-link" disabled="@(FilteredList.Count == 0)" @onclick="() => selecting = true">Select</button>
+                        <button type="button" class="nf-link" data-a="select" disabled="@(items.Count == 0)" @onclick="() => selecting = true">Select</button>
                     }
                 </header>
+
+                <div class="nf-tags" role="group" aria-label="Filter by tag">
+                    @foreach (var tag in TagNames)
+                    {
+                        var on = tagFilter.Contains(tag);
+                        var n = unreadByTag.GetValueOrDefault(tag.ToLowerInvariant());
+                        <button type="button" class="mtag nf-tagf @(on ? "on" : "")" style="--c:@TagColor(tag)" data-tag="@tag" aria-pressed="@(on ? "true" : "false")"
+                                aria-label="@(n > 0 ? $"{tag}, {n} unread" : tag)" @onclick="() => ToggleTag(tag)">
+                            @if (on) { <i data-lucide="check"></i> }@tag@if (n > 0) { <small>@n</small> }
+                        </button>
+                    }
+                </div>
+
+                @if (pendingNew > 0 && !Phone.IsPhone)
+                {
+                    <div class="nf-newwrap"><button type="button" class="nf-newpill" @onclick="ShowNewAsync"><i data-lucide="arrow-up"></i>@pendingNew new</button></div>
+                }
 
                 <div class="notifs-scroll">
                     @if (isLoading && items.Count == 0)
                     {
-                        <div class="notifs-skel"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+                        <div class="notifs-skel" role="status" aria-label="Loading notifications"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
                     }
-                    else if (FilteredList.Count == 0)
+                    else if (loadFailed && items.Count == 0)
                     {
+                        <div class="notifs-empty" role="alert">
+                            <span class="notifs-empty-ico bad"><i data-lucide="cloud-off"></i></span>
+                            <b>Couldn’t load your notifications</b>
+                            <span>iPop didn’t answer in time. Your notifications are safe.</span>
+                            <button type="button" class="nf-btn" data-a="retry" @onclick="ReloadAsync"><i data-lucide="rotate-cw"></i><span>Try again</span></button>
+                        </div>
+                    }
+                    else if (items.Count == 0)
+                    {
+                        var empty = EmptyState;
                         <div class="notifs-empty">
-                            <span class="notifs-empty-ico"><i data-lucide="@(string.IsNullOrWhiteSpace(searchQuery) ? "bell" : "search")"></i></span>
-                            <b>@(string.IsNullOrWhiteSpace(searchQuery) ? "All caught up" : "No results")</b>
-                            <span>@(string.IsNullOrWhiteSpace(searchQuery) ? EmptyHint : $"Nothing matches “{searchQuery.Trim()}” in {CurrentCategoryTitle}.")</span>
+                            <span class="notifs-empty-ico"><i data-lucide="@empty.Icon"></i></span>
+                            <b>@empty.Title</b>
+                            <span>@empty.Text</span>
                             @if (!string.IsNullOrWhiteSpace(searchQuery) && categoryFilter != "all")
                             {
-                                <button type="button" class="nf-btn" style="margin-top:8px" @onclick='() => SetCategory("all")'><i data-lucide="search"></i><span>Search all notifications</span></button>
+                                <button type="button" class="nf-btn" @onclick='() => SetCategory("all")'><i data-lucide="search"></i><span>Search all notifications</span></button>
+                            }
+                            else if (tagFilter.Count > 0)
+                            {
+                                <button type="button" class="nf-btn" data-a="cleartags" @onclick="ClearTags"><span>Clear tag filter</span></button>
                             }
                         </div>
                     }
@@ -127,20 +160,20 @@
                             <div class="notifs-day">@grp.Key</div>
                             @foreach (var n in grp)
                             {
-                                var isSel = !selecting && selectedItem?.Id == n.Id;
-                                var isChecked = selectedIds.Contains(n.Id);
-                                var kind = n.Category;
-                                var cnt = NewCount(n);
-                                <div class="notifs-row k-@kind @(isSel ? "sel" : "") @(n.IsRead ? "" : "unread") @(isChecked ? "checked" : "")" @key="n.Id" data-nid="@n.Id"
-                                     role="button" tabindex="0" aria-pressed="@(selecting ? (isChecked ? "true" : "false") : null)"
-                                     @onclick="() => RowClick(n)" @onkeydown="e => SelectOnKey(e, n)">
+                                var isSel = !selecting && selectedItem?.Key == n.Key;
+                                var isChecked = selectedKeys.Contains(n.Key);
+                                var fresh = NewCount(n);
+                                var need = NeedOf(n);
+                                <div class="notifs-row k-@n.Category @(isSel ? "sel" : "") @(n.IsRead ? "" : "unread") @(isChecked ? "checked" : "")" @key="n.Key" data-nkey="@n.Key"
+                                     role="button" tabindex="0" aria-current="@(isSel ? "true" : null)" aria-pressed="@(selecting ? (isChecked ? "true" : "false") : null)"
+                                     @onclick="() => RowClick(n)" @onkeydown="e => RowKey(e, n)">
                                     @if (selecting)
                                     {
                                         <span class="notifs-check" aria-hidden="true">@if (isChecked) { <i data-lucide="check"></i> }</span>
                                     }
                                     else
                                     {
-                                        <span class="notifs-dot" title="@(n.IsRead ? null : "Unread")"></span>
+                                        <span class="notifs-dot">@if (!n.IsRead) { <span class="nf-sr">Unread</span> }</span>
                                     }
                                     <span class="nf-ico">
                                         <i data-lucide="@IconOf(n)"></i>
@@ -151,16 +184,28 @@
                                     </span>
                                     <span class="notifs-row-txt">
                                         <span class="notifs-row-top">
-                                            <span class="notifs-row-title">@RowTitle(n)</span>
+                                            <span class="notifs-row-title">@Masked(RowTitle(n), title: true)</span>
                                             <span class="notifs-row-time">@FormatTime(n.At)</span>
                                         </span>
-                                        <span class="notifs-row-body">@NotificationPreview.Of(n.Body, n.TargetUrl)</span>
+                                        <span class="notifs-row-body">@Preview(n)</span>
                                         <span class="notifs-row-src">
-                                            <span>@SourceLine(n)</span>
-                                            @if (cnt > 1 && !n.IsRead)
+                                            @foreach (var tag in n.Tags)
                                             {
-                                                <span class="notifs-new">@cnt new</span>
+                                                <span class="mtag" style="--c:@TagColor(tag)" title="Official tag">@tag</span>
                                             }
+                                            @if (need is { } w)
+                                            {
+                                                <span class="nf-need"><i data-lucide="@w.Icon"></i>@w.Text</span>
+                                            }
+                                            @if (n.UpdateCount > 1)
+                                            {
+                                                <span class="nf-ups"><i data-lucide="layers"></i>@n.UpdateCount updates</span>
+                                            }
+                                            @if (fresh > 1 && !n.IsRead)
+                                            {
+                                                <span class="notifs-new">@fresh new</span>
+                                            }
+                                            <span class="nf-src">@SourceLine(n)</span>
                                             @if (IsSnoozed(n))
                                             {
                                                 <span class="notifs-row-snz"><i data-lucide="alarm-clock"></i>Until @SnoozeLabel(n.SnoozedUntil!.Value)</span>
@@ -169,9 +214,9 @@
                                     </span>
                                     @if (!selecting)
                                     {
-                                        <span class="notifs-row-acts" @onclick:stopPropagation="true">
-                                            <button type="button" class="nf-icon sm" title="@(n.IsRead ? "Mark as unread" : "Mark as read")" aria-label="@(n.IsRead ? "Mark as unread" : "Mark as read")" @onclick="() => ToggleReadStatus(n)"><i data-lucide="@(n.IsRead ? "mail" : "mail-open")"></i></button>
-                                            <button type="button" class="nf-icon sm danger" title="Delete" aria-label="Delete" @onclick="() => DeleteItem(n)"><i data-lucide="trash-2"></i></button>
+                                        <span class="notifs-row-acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                            <button type="button" class="nf-icon sm ok" data-a="done" title="@(n.IsDone ? "Move to inbox" : "Done")" aria-label="@(n.IsDone ? "Move to inbox" : "Done")" @onclick="() => DoneOne(n)"><i data-lucide="@(n.IsDone ? "undo-2" : "check")"></i></button>
+                                            <button type="button" class="nf-icon sm" data-a="read" title="@(n.IsRead ? "Mark as unread" : "Mark as read")" aria-label="@(n.IsRead ? "Mark as unread" : "Mark as read")" @onclick="() => ToggleReadStatus(n)"><i data-lucide="@(n.IsRead ? "mail" : "mail-open")"></i></button>
                                         </span>
                                     }
                                 </div>
@@ -187,8 +232,9 @@
                 @if (selecting)
                 {
                     <footer class="notifs-bulk">
-                        <button type="button" class="nf-btn" disabled="@(selectedIds.Count == 0)" @onclick="BulkMarkRead"><i data-lucide="mail-open"></i><span>Mark as read</span></button>
-                        <button type="button" class="nf-btn danger" disabled="@(selectedIds.Count == 0)" @onclick="BulkDelete"><i data-lucide="trash-2"></i><span>Delete</span></button>
+                        <button type="button" class="nf-btn" data-a="bdone" disabled="@(selectedKeys.Count == 0)" @onclick="BulkDone"><i data-lucide="@(categoryFilter == "done" ? "undo-2" : "check")"></i><span>@(categoryFilter == "done" ? "Move to inbox" : "Done")</span></button>
+                        <button type="button" class="nf-btn" data-a="bread" disabled="@(selectedKeys.Count == 0)" @onclick="BulkMarkRead"><i data-lucide="mail-open"></i><span>Mark read</span></button>
+                        <button type="button" class="nf-btn danger" data-a="bdel" disabled="@(selectedKeys.Count == 0)" @onclick="BulkDelete"><i data-lucide="trash-2"></i><span>Delete</span></button>
                     </footer>
                 }
             </section>
@@ -208,37 +254,8 @@
                     }
                     else
                     {
-                    <div class="notifs-dt-body">
-                        <div class="nf-group">
-                            <div class="nf-group-row">
-                                <span class="nf-ico sm k-dnd"><i data-lucide="moon"></i></span>
-                                <span class="nf-group-txt"><b>Do Not Disturb</b><small>Silence alerts from 22:00 to 07:00</small></span>
-                                <button type="button" class="apple-switch @(quietHoursEnabled ? "on" : "")" role="switch" aria-checked="@(quietHoursEnabled ? "true" : "false")" aria-label="Do Not Disturb" @onclick="ToggleDnd"><span class="apple-switch-knob"></span></button>
-                            </div>
-                        </div>
-
-                        <div class="nf-group-label">Allow notifications from</div>
-                        <div class="nf-group">
-                            @foreach (var c in NotificationCategories.All)
-                            {
-                                var allowed = !mutedCategories.Contains(c.Id);
-                                <div class="nf-group-row">
-                                    <span class="nf-ico sm k-@c.Id"><i data-lucide="@c.Icon"></i></span>
-                                    <span class="nf-group-txt"><b>@c.Label</b></span>
-                                    <button type="button" class="apple-switch @(allowed ? "on" : "")" role="switch" aria-checked="@(allowed ? "true" : "false")" aria-label="@c.Label" @onclick="() => ToggleMuteCategory(c.Id)"><span class="apple-switch-knob"></span></button>
-                                </div>
-                            }
-                        </div>
-                        <p class="nf-group-foot">Muted categories still collect here, but they don’t show banners or play sounds.</p>
-
-                        <a class="nf-group nf-group-link" href="/notifications/settings" @onclick="NotifSettings.Open" @onclick:preventDefault>
-                            <span class="nf-group-row">
-                                <span class="nf-ico sm k-system"><i data-lucide="settings"></i></span>
-                                <span class="nf-group-txt"><b>More settings</b><small>Channels, schedules and delivery history</small></span>
-                                <i data-lucide="chevron-right" class="nf-chev"></i>
-                            </span>
-                        </a>
-                    </div>
+                        <NotificationPrefsDesktop Dnd="quietHoursEnabled" Muted="mutedCategories"
+                                                  OnDnd="ToggleDnd" OnCategory="ToggleMuteCategory" OnMore="NotifSettings.Open" />
                     }
                 }
                 else if (selectedItem is not null)
@@ -247,15 +264,26 @@
                     var kind = n.Category;
                     var snoozed = IsSnoozed(n);
                     var muted = mutedCategories.Contains(kind);
+                    var need = NeedOf(n);
+                    var doneText = n.IsDone ? "Move to inbox" : "Done";
                     <header class="notifs-dt-bar">
                         @if (mDetail) { <button type="button" class="m-back nf-icon" aria-label="Back" @onclick="BackToList"><i data-lucide="chevron-left"></i></button> }
-                        <button type="button" class="nf-tb" @onclick="ToggleReadSelected"><i data-lucide="@(n.IsRead ? "mail" : "mail-open")"></i><span>@(n.IsRead ? "Mark unread" : "Mark read")</span></button>
-                        <button type="button" class="nf-tb @(snoozed ? "on" : "")" aria-haspopup="menu" @onclick="OpenSnoozeMenu"><i data-lucide="alarm-clock"></i><span>@(snoozed ? "Snoozed" : "Snooze")</span><i data-lucide="chevron-down" class="nf-caret"></i></button>
-                        <button type="button" class="nf-tb @(muted ? "on" : "")" aria-pressed="@(muted ? "true" : "false")" @onclick="() => MuteType(kind)"><i data-lucide="@(muted ? "bell-off" : "bell")"></i><span>@MuteLabel(kind, muted)</span></button>
-                        <span class="notifs-dt-bar-title"></span>
-                        <button type="button" class="nf-tb danger" @onclick="DeleteSelected"><i data-lucide="trash-2"></i><span>Delete</span></button>
+                        else { <button type="button" class="nf-tb nf-done" data-a="done" title="@doneText" @onclick="() => DoneOne(n)"><i data-lucide="@(n.IsDone ? "undo-2" : "check")"></i><span>@doneText</span></button> }
+                        @if (mDetail) { <span class="notifs-dt-bar-title"></span> }
+                        <button type="button" class="nf-tb" data-a="read" title="@(n.IsRead ? "Mark unread" : "Mark read")" aria-label="@(n.IsRead ? "Mark unread" : "Mark read")" @onclick="ToggleReadSelected"><i data-lucide="@(n.IsRead ? "mail" : "mail-open")"></i><span>@(n.IsRead ? "Mark unread" : "Mark read")</span></button>
+                        <button type="button" class="nf-tb @(snoozed ? "on" : "")" data-a="snooze" title="Snooze" aria-label="@(snoozed ? "Snoozed" : "Snooze")" aria-haspopup="menu" @onclick="OpenSnoozeMenu"><i data-lucide="alarm-clock"></i><span>@(snoozed ? "Snoozed" : "Snooze")</span><i data-lucide="chevron-down" class="nf-caret"></i></button>
+                        @if (!mDetail)
+                        {
+                            <button type="button" class="nf-tb @(muted ? "on" : "")" data-a="mute" title="@MuteLabel(kind, muted)" aria-label="@MuteLabel(kind, muted)" aria-pressed="@(muted ? "true" : "false")" @onclick="() => ToggleMuteCategory(kind)"><i data-lucide="@(muted ? "bell-off" : "bell")"></i><span>@MuteLabel(kind, muted)</span></button>
+                            <span class="notifs-dt-bar-title"></span>
+                            @if (n.EventType != "call.missed" && TargetOf(n) is not null)
+                            {
+                                <button type="button" class="nf-btn nf-open" data-a="open" title="@OpenLabel(n)" @onclick="() => NavigateToTarget(n)"><i data-lucide="arrow-up-right"></i><span class="lg">@OpenLabel(n)</span><span class="sm">Open</span></button>
+                            }
+                        }
+                        <button type="button" class="nf-icon" data-a="more" title="More" aria-label="More actions" aria-haspopup="menu" @onclick="OpenMoreMenu"><i data-lucide="ellipsis"></i></button>
                     </header>
-                    <div class="notifs-dt-body k-@kind" @key="n.Id">
+                    <div class="notifs-dt-body k-@kind" @key="n.Key">
                         <div class="notifs-dt-meta">
                             <span class="nf-ico lg"><i data-lucide="@IconOf(n)"></i></span>
                             <span>
@@ -264,7 +292,21 @@
                             </span>
                         </div>
 
-                        <h2 class="notifs-dt-title">@DetailTitle(n)</h2>
+                        <h2 class="notifs-dt-title">@(HeadingIsBody(n) ? Shown(n, n.Body) : DetailTitle(n))</h2>
+
+                        @if (n.Tags.Count > 0 || need is not null)
+                        {
+                            <div class="nf-dt-tags">
+                                @foreach (var tag in n.Tags)
+                                {
+                                    <span class="mtag lg" style="--c:@TagColor(tag)" title="Official tag">@tag</span>
+                                }
+                                @if (need is { } w)
+                                {
+                                    <span class="nf-need"><i data-lucide="@w.Icon"></i>@w.Text</span>
+                                }
+                            </div>
+                        }
 
                         @if (snoozed)
                         {
@@ -285,15 +327,31 @@
                             </dl>
                         }
 
+                        @if (UnreadInChat(n) is > 0 and var chatNew)
+                        {
+                            <div class="nf-chatn"><i data-lucide="message-circle"></i><span><b>@chatNew unread in Chat</b> · they stay unread there until you open the chat</span></div>
+                        }
+
                         @if (detail?.Messages is { Count: > 0 } msgs)
                         {
                             <div class="notifs-msgs" aria-label="Latest messages">
+                                @{ var day = ""; }
                                 @foreach (var m in msgs)
                                 {
                                     var who = m.Mine ? "You" : m.Name;
+                                    var at = m.At.ToLocalTime();
+                                    if (DayLabel(at) != day)
+                                    {
+                                        day = DayLabel(at);
+                                        <div class="nf-daysep"><span>@day</span></div>
+                                    }
                                     <div class="notifs-msg @(m.Mine ? "me" : "")">
                                         <span class="nf-av lg" style="background:@AvatarColor(who)">@Initials(who)</span>
-                                        <div><b>@who</b><span>@m.At.ToLocalTime().ToString("HH:mm")</span><p>@m.Text</p></div>
+                                        <div>
+                                            <b>@who</b><span>@at.ToString("HH:mm")</span>
+                                            @if (m.Deleted) { <p class="nf-del"><i data-lucide="ban"></i>Message deleted</p> }
+                                            else { <p>@Shown(n, m.Text)</p> }
+                                        </div>
                                     </div>
                                 }
                             </div>
@@ -302,9 +360,13 @@
                         {
                             <div class="notifs-msgs notifs-msgs-skel"><div class="skel"></div><div class="skel"></div></div>
                         }
-                        else if (!string.IsNullOrWhiteSpace(n.Body))
+                        else if (!string.IsNullOrWhiteSpace(n.Body) && !HeadingIsBody(n))
                         {
-                            <p class="notifs-dt-text">@BodyText(n)</p>
+                            <p class="notifs-dt-text">@Shown(n, BodyText(n))</p>
+                        }
+                        @if (HasSecret(n))
+                        {
+                            <button type="button" class="nf-link nf-show" data-a="show" aria-pressed="@(Revealed(n) ? "true" : "false")" @onclick="() => ToggleReveal(n)"><i data-lucide="@(Revealed(n) ? "eye-off" : "eye")"></i>@(Revealed(n) ? "Hide passcode" : "Show passcode")</button>
                         }
                         @if (detail?.UnavailableNote is { } unavailableNote)
                         {
@@ -317,26 +379,44 @@
                                 <label class="notifs-reply-box">
                                     <input type="text" placeholder="@ReplyPlaceholder(n)" aria-label="Reply" @bind="replyText" @bind:event="oninput" @onkeydown="ReplyKey" disabled="@replySending" />
                                 </label>
-                                <button type="button" class="nf-primary" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sending…" : "Send")</span></button>
+                                <button type="button" class="nf-primary" data-a="send" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sending…" : "Send")</span></button>
                             </div>
                         }
 
-                        <div class="notifs-acts">
-                            @if (n.EventType == "call.missed")
-                            {
-                                <button type="button" class="nf-primary" @onclick="() => CallBack(n)"><i data-lucide="phone"></i><span>Call back</span></button>
-                            }
-                            else if (TargetOf(n) is not null)
-                            {
-                                <button type="button" class="@(CanReply(n) ? "nf-soft" : "nf-primary")" @onclick="() => NavigateToTarget(n)"><i data-lucide="@(CanReply(n) ? "message-square" : "arrow-up-right")"></i><span>@OpenLabel(n)</span></button>
-                            }
-                        </div>
-
-                        @if (kind is "chat" or "mention")
+                        @if (n.EventType == "call.missed")
                         {
-                            <p class="notifs-hint"><i data-lucide="info"></i>Opening this chat in iPop marks it as read here and in the iPop Notifier.</p>
+                            <div class="notifs-acts">
+                                <button type="button" class="nf-primary" data-a="call" @onclick="() => CallBack(n)"><i data-lucide="phone"></i><span>Call back</span></button>
+                            </div>
+                        }
+
+                        @if (detail?.Updates is { Count: > 1 } updates)
+                        {
+                            <section class="nf-hist">
+                                <h3>@updates.Count updates</h3>
+                                <ol>
+                                    @foreach (var u in updates)
+                                    {
+                                        <li class="@(u.IsNew ? "new" : "")">
+                                            <span class="hi"><i data-lucide="@u.Icon"></i></span><span class="tx">@u.Text</span>
+                                            @if (u.IsNew) { <em>New</em> }
+                                            <time>@(u.At.Date == DateTime.Today ? u.At.ToString("HH:mm") : u.At.ToString("d MMM"))</time>
+                                        </li>
+                                    }
+                                </ol>
+                            </section>
                         }
                     </div>
+                    @if (mDetail)
+                    {
+                        <footer class="nf-mfoot">
+                            <button type="button" class="nf-soft nf-done" data-a="done" @onclick="() => DoneOne(n)"><i data-lucide="@(n.IsDone ? "undo-2" : "check")"></i><span>@doneText</span></button>
+                            @if (n.EventType != "call.missed" && TargetOf(n) is not null)
+                            {
+                                <button type="button" class="nf-primary" data-a="open" @onclick="() => NavigateToTarget(n)"><i data-lucide="arrow-up-right"></i><span>@OpenLabel(n)</span></button>
+                            }
+                        </footer>
+                    }
                 }
                 else
                 {
@@ -359,4 +439,8 @@
 else if (snoozeMenuOpen)
 {
     <ContextMenu @ref="snoozeMenu" Items="SnoozeItems" OnClosed="() => snoozeMenuOpen = false" />
+}
+@if (moreMenuOpen)
+{
+    <ContextMenu @ref="moreMenu" Items="MoreItems" OnClosed="() => moreMenuOpen = false" />
 }
