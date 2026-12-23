@@ -4,6 +4,8 @@ using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Application.Tickets;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Meetings;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -62,6 +64,7 @@ public sealed class IdeskCalendarSync(
         var moved = new List<Guid>();
         var dropped = rows.Where(r => !owners.Contains(r.OwnerId)).ToList();
         db.CalendarEvents.RemoveRange(dropped);
+        await CalendarNotifications.StageZoomRemovedAsync(db, b.BookingId, dropped, ct);
         foreach (var owner in owners)
         {
             var row = rows.FirstOrDefault(r => r.OwnerId == owner);
@@ -77,16 +80,16 @@ public sealed class IdeskCalendarSync(
             }
             FillBooking(row, b, people);
         }
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
 
         var when = Local(b.Start);
         var url = (Guid owner) => $"/calendar?date={when:yyyy-MM-dd}";
         var booker = people.FirstOrDefault(p => p.Booker)?.Name ?? "Someone";
         await PublishAsync("calendar.idesk_zoom_invited", $"{booker} invited you to a Zoom meeting",
-            $"{b.Title} · {when:ddd d MMM, HH:mm}. Added to your calendar.", invited, url(Guid.Empty), ct);
+            $"{b.Title} · {when:ddd d MMM, HH:mm}. Added to your calendar.", invited, url(Guid.Empty), ct, b.BookingId);
         if (isUpdate)
             await PublishAsync("calendar.idesk_zoom_moved", "Zoom meeting moved",
-                $"{b.Title} · now {when:ddd d MMM, HH:mm}.", moved, url(Guid.Empty), ct);
+                $"{b.Title} · now {when:ddd d MMM, HH:mm}.", moved, url(Guid.Empty), ct, b.BookingId);
         await DroppedAsync(dropped, bookerId, ct);
         await ChangedAsync(owners.Concat(dropped.Select(d => d.OwnerId)), ct);
     }
@@ -99,7 +102,8 @@ public sealed class IdeskCalendarSync(
         if (rows.Count == 0) return;
         var bookerId = People(rows[0].ExternalPeople).FirstOrDefault(p => p.Booker)?.UserId;
         db.CalendarEvents.RemoveRange(rows);
-        await db.SaveChangesAsync(ct);
+        await CalendarNotifications.StageZoomCancelledAsync(db, bookingId, rows, ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await DroppedAsync(rows, bookerId, ct);
         await ChangedAsync(rows.Select(r => r.OwnerId), ct);
     }
@@ -120,6 +124,8 @@ public sealed class IdeskCalendarSync(
         var changed = false;
         foreach (var gone in held.Where(h => !listed.ContainsKey(h.ExternalId!)))
         {
+            // Dropped from it or cancelled: iDesk does not say which, so only this person's copies go.
+            await CalendarNotifications.StageZoomRemovedAsync(db, gone.ExternalId!, [gone], ct);
             db.CalendarEvents.Remove(gone); changed = true;
         }
         foreach (var b in listed.Values)
@@ -133,7 +139,7 @@ public sealed class IdeskCalendarSync(
             changed |= before != (row.Title, row.StartAt, row.EndAt, row.Link, row.Notes, row.ExternalPeople);
         }
         if (!changed) return true;
-        await db.SaveChangesAsync(ct);
+        await TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         await ChangedAsync([userId], ct);
         return true;
     }
@@ -237,13 +243,15 @@ public sealed class IdeskCalendarSync(
         }
     }
 
-    private async Task PublishAsync(string eventType, string title, string message, IReadOnlyList<Guid> users, string url, CancellationToken ct)
+    private async Task PublishAsync(string eventType, string title, string message, IReadOnlyList<Guid> users, string url, CancellationToken ct,
+        string? bookingId = null)
     {
         if (notify is null || users.Count == 0) return;
         try
         {
             await notify.PublishInternalAsync("meetings", eventType, title, message,
-                new NotificationTarget(UserIds: users.ToList()), "normal", url, ct);
+                new NotificationTarget(UserIds: users.ToList()), actorUserId: null,
+                idempotencyKey: bookingId is null ? null : CalendarNotifications.ZoomKey(bookingId), "normal", url, ct);
         }
         catch (Exception ex) { _log.LogWarning(ex, "iDesk calendar notification {Event} failed", eventType); }
     }

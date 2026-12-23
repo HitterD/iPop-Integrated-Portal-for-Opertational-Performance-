@@ -264,7 +264,8 @@ public static partial class MeetingEndpoints
                 await PublishBestEffortAsync(notifs, log, "meeting.updated", $"Meeting updated: {dto.Title}",
                     $"{dto.OrganizerName} updated \"{dto.Title}\".",
                     others.ToList(), "normal", link, dto.OrganizerId);
-                await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, added, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
+                await IPop.Infrastructure.Meetings.CalendarNotifications.RecheckAsync(db, id, others, log);
+                await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, id, added, dto.Title, dto.StartAt, dto.OrganizerName, null, ct);
             }
             return Results.Ok(dto);
         });
@@ -560,9 +561,11 @@ public static partial class MeetingEndpoints
             await IPop.Infrastructure.Hall.RoomAccess.BookingsAsync(db, originalRoom, DateTime.UtcNow,
                 IPop.Infrastructure.Hall.RoomOccupancy.Empty, ct);
         meeting.Status = MeetingStatus.Cancelled;
+        await IPop.Infrastructure.Meetings.CalendarNotifications.StageMeetingDeletedAsync(db, meetingId,
+            meeting.Attendees.Select(a => a.UserId).Append(userId).Distinct().ToList(), ct);
         db.MeetingReminders.RemoveRange(await db.MeetingReminders.Where(r => r.MeetingId == meetingId && r.SentAt == null).ToListAsync(ct));
         db.CalendarEvents.RemoveRange(await db.CalendarEvents.Where(e => e.MeetingId == meetingId).ToListAsync(ct));
-        await db.SaveChangesAsync(ct);
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return (CancelResult.Applied, meeting, meeting.Attendees.Where(a => a.UserId != userId).Select(a => a.UserId).ToList());
     }
 

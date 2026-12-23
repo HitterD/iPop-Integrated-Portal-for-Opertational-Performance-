@@ -472,12 +472,17 @@ public static partial class CalendarEndpoints
                 if (m.OrganizerId != userId) return (SaveResult.Forbidden, "", []);
                 m.Status = MeetingStatus.Cancelled;
                 attendees = m.Attendees.Where(a => a.UserId != userId).Select(a => a.UserId).ToList();
+                await IPop.Infrastructure.Meetings.CalendarNotifications.StageMeetingDeletedAsync(db, meetingId, m.Attendees.Select(a => a.UserId).Append(userId).Distinct().ToList(), ct);
                 db.MeetingReminders.RemoveRange(await db.MeetingReminders.Where(x => x.MeetingId == meetingId && x.SentAt == null).ToListAsync(ct));
             }
             db.CalendarEvents.RemoveRange(await db.CalendarEvents.Where(e => e.MeetingId == meetingId).ToListAsync(ct));
         }
-        else db.CalendarEvents.Remove(ev);
-        await db.SaveChangesAsync(ct);
+        else
+        {
+            await IPop.Infrastructure.Meetings.CalendarNotifications.StageEventDeletedAsync(db, id, userId, ct);
+            db.CalendarEvents.Remove(ev);
+        }
+        await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
         return (SaveResult.Ok, ev.Title, attendees);
     }
 
@@ -530,7 +535,7 @@ public static partial class CalendarEndpoints
             MeetingEndpoints.InviteMessage(who, ev.Title, ev.StartAt, place?.Location, place?.RoomPassword),
             invited.Where(i => i != sentBy).ToList(), "normal", $"/calendar?event={ev.Id}&date={ev.StartAt.ToLocalTime():yyyy-MM-dd}",
             organizerId);
-        await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, invited, ev.Title, ev.StartAt, organizer, sentBy, ct);
+        await CalendarDelegateEndpoints.ForwardInvitesAsync(db, notifs, log, ev.MeetingId, invited, ev.Title, ev.StartAt, organizer, sentBy, ct);
     }
 
     public static async Task<CalendarEventDetailDto?> LoadDetailAsync(IPopDbContext db, Guid id, Guid viewerId, CancellationToken ct)
