@@ -131,6 +131,25 @@ public class GatewayClientSecurityTests
         Assert.DoesNotContain(w.Db.Verify().NotificationRequests, r => r.EventType.ToLower().Contains("emergency"));
     }
 
+    [Theory]
+    [InlineData("chat.emergency", HttpStatusCode.UnprocessableEntity, 1)]
+    [InlineData("payroll.ready", HttpStatusCode.OK, 2)]
+    public async Task Retry_refuses_a_module_type_sent_before_the_rule(string type, HttpStatusCode expected, int attempts)
+    {
+        await using var w = await World.StartAsync();
+        var id = NewId();
+        var c = w.Db.AddNotificationClient(id, "h:s");
+        var now = DateTime.UtcNow;
+        var r = new IPop.Core.Entities.NotificationRequest { Id = Guid.NewGuid(), ClientId = c.Id, IdempotencyKey = "k", Priority = "high", EventType = type,
+            Title = "T", Body = "B", Status = "failed", AcceptedAt = now, CreatedAt = now, UpdatedAt = now };
+        w.Db.Db.NotificationRequests.Add(r);
+        w.Db.Db.NotificationDeliveries.Add(new IPop.Core.Entities.NotificationDelivery { Id = Guid.NewGuid(), RequestId = r.Id, AttemptCount = 1,
+            UserId = w.Db.Db.Users.Single(u => u.Nik == "U1").Id, Status = "failed", CreatedAt = now, UpdatedAt = now });
+        w.Db.Db.SaveChanges();
+        Assert.Equal(expected, (await w.Publish(id, "s", "", path: $"notifications/{r.Id}/retry")).StatusCode);
+        Assert.Equal(attempts, w.Db.Verify().NotificationDeliveries.Single().AttemptCount);
+    }
+
     [Fact]
     public async Task IPop_modules_still_publish_their_own_types()
     {

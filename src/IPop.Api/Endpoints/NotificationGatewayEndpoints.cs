@@ -77,9 +77,7 @@ public static partial class NotificationGatewayEndpoints
             if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
 
             // Only iPop's modules may speak as Chat, The Hub, ...: "chat.emergency" breaks through mute and quiet hours.
-            if (GatewayModules.Owns(req.EventType))
-                return Results.Json(new { code = NotificationErrors.EventTypeNotAllowed,
-                    message = $"Event type \"{req.EventType}\" belongs to an iPop module." }, statusCode: 422);
+            if (GatewayModules.Owns(req.EventType)) return ModuleEventType(req.EventType);
 
             // The actor is for iPop's own modules only: an outside client can't claim to be someone (a leader's
             // notification breaks through the Notifier's quiet tiers).
@@ -386,8 +384,11 @@ public static partial class NotificationGatewayEndpoints
             var (client, refused) = await SignInClientAsync(http, svc, ct);
             if (client is null) return refused!;
             if (!await TryTakeRateTicketAsync(client.Id, client.RateLimitPerSecond, ct)) return RateLimited();
-            if (!await db.NotificationRequests.AsNoTracking().AnyAsync(r => r.Id == requestId && r.ClientId == client.Id, ct))
+            var eventType = await db.NotificationRequests.AsNoTracking().Where(r => r.Id == requestId && r.ClientId == client.Id)
+                .Select(r => r.EventType).FirstOrDefaultAsync(ct);
+            if (eventType is null)
                 return Results.Json(new { code = "request_not_found", message = "Request not found for this client." }, statusCode: 404);
+            if (GatewayModules.Owns(eventType)) return ModuleEventType(eventType);   // sent before the rule existed
 
             var nik = req.UserNik;
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Nik == nik, ct);

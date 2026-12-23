@@ -42,6 +42,9 @@ public static partial class NotificationGatewayEndpoints
     private static IResult RateLimited() =>
         Results.Json(new { code = NotificationErrors.RateLimited, message = "Rate limit exceeded." }, statusCode: 429);
 
+    private static IResult ModuleEventType(string eventType) =>
+        Results.Json(new { code = NotificationErrors.EventTypeNotAllowed, message = $"Event type \"{eventType}\" belongs to an iPop module." }, statusCode: 422);
+
     internal static void MapClientAdmin(RouteGroupBuilder v1)
     {
         // Off = every call with its secret is refused from now on. Notifications already sent stay.

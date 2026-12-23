@@ -69,6 +69,40 @@ public class PushEndpointHostTests
         Assert.DoesNotContain(t.Verify().PushSubscriptions, s => s.Endpoint.EndsWith("/90"));
     }
 
+    /// A shared browser or phone still registered to the previous person: refusing the next one must not leave it theirs.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refusing_a_full_account_still_takes_the_device_from_the_previous_person(bool phone)
+    {
+        using var t = new TestDb();
+        var (before, full, roomy) = (t.AddUser("OLD"), t.AddUser("FULL"), t.AddUser("ROOMY"));
+        var now = DateTime.UtcNow;
+        for (var i = 0; i < PushEndpoints.MaxDevices; i++) Add(t, full.Id, i, now);
+        var shared = phone ? NativePush.EndpointOf("tok") : "https://fcm.googleapis.com/fcm/send/shared";
+        t.Db.PushSubscriptions.Add(new PushSubscription { Id = Guid.NewGuid(), UserId = before.Id, Endpoint = shared, P256dh = "k", Auth = "a", CreatedAt = now, LastSeenAt = now });
+        t.Db.SaveChanges();
+        var serviceAccount = Path.GetTempFileName();
+        try
+        {
+            await using var host = await AndroidReleaseHost.StartAsync(t, new PushOptions { VapidPublicKey = "p", VapidPrivateKey = "k" },
+                new FcmOptions { ProjectId = "p", ServiceAccountPath = serviceAccount, ApplicationId = "a", ApiKey = "k", SenderId = "s" });
+            Task<HttpResponseMessage> Register(string nik, string key) => phone
+                ? host.Send(HttpMethod.Post, "/api/push/native/devices", AndroidReleaseHost.Token(nik), new { token = key })
+                : host.Send(HttpMethod.Post, "/api/push/subscriptions", AndroidReleaseHost.Token(nik), new { endpoint = "https://fcm.googleapis.com/fcm/send/" + key, p256dh = "k", auth = "a" });
+            var name = phone ? "tok" : "shared";
+
+            Assert.Equal(HttpStatusCode.Conflict, (await Register("FULL", name)).StatusCode);
+            Assert.DoesNotContain(t.Verify().PushSubscriptions, s => s.Endpoint == shared);
+            Assert.Equal(PushEndpoints.MaxDevices, t.Verify().PushSubscriptions.Count(s => s.UserId == full.Id));
+
+            if (!phone) Assert.Equal(HttpStatusCode.OK, (await Register("FULL", "3")).StatusCode);   // a device they already have
+            Assert.Equal(HttpStatusCode.OK, (await Register("ROOMY", name)).StatusCode);
+            Assert.Equal(roomy.Id, t.Verify().PushSubscriptions.Single(s => s.Endpoint == shared).UserId);
+        }
+        finally { File.Delete(serviceAccount); }
+    }
+
     private static void Add(TestDb t, Guid user, int n, DateTime seen)
     {
         t.Db.PushSubscriptions.Add(new PushSubscription { Id = Guid.NewGuid(), UserId = user, Endpoint = $"https://fcm.googleapis.com/fcm/send/{n}", P256dh = "k", Auth = "a", CreatedAt = seen, LastSeenAt = seen });

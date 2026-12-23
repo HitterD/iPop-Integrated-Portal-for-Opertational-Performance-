@@ -34,7 +34,7 @@ public static class PushEndpoints
 
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == req.Endpoint, ct);
-            if (sub?.UserId != userId && !await MakeRoomAsync(db, userId.Value, now, ct)) return TooManyDevices();
+            if (!await MayRegisterAsync(db, sub, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = req.Endpoint, P256dh = req.P256dh, Auth = req.Auth, CreatedAt = now };
@@ -69,7 +69,7 @@ public static class PushEndpoints
             var endpoint = NativePush.EndpointOf(req.Token);
             var now = DateTime.UtcNow;
             var sub = await db.PushSubscriptions.FirstOrDefaultAsync(s => s.Endpoint == endpoint, ct);
-            if (sub?.UserId != userId && !await MakeRoomAsync(db, userId.Value, now, ct)) return TooManyDevices();
+            if (!await MayRegisterAsync(db, sub, userId.Value, now, ct)) return TooManyDevices();
             if (sub is null)
             {
                 sub = new PushSubscription { Id = Guid.NewGuid(), Endpoint = endpoint, P256dh = "-", Auth = "-", CreatedAt = now };
@@ -231,6 +231,15 @@ public static class PushEndpoints
         if (now - oldest.LastSeenAt < IdleDevice) return false;
         db.PushSubscriptions.Remove(oldest);
         return true;
+    }
+
+    /// Refused (no room) for a browser or phone that still belongs to someone else: that row goes, so the earlier person's
+    /// notifications never reach whoever uses the device now.
+    private static async Task<bool> MayRegisterAsync(IPopDbContext db, PushSubscription? existing, Guid userId, DateTime now, CancellationToken ct)
+    {
+        if (existing?.UserId == userId || await MakeRoomAsync(db, userId, now, ct)) return true;
+        if (existing is not null) await db.PushSubscriptions.Where(s => s.Id == existing.Id).ExecuteDeleteAsync(ct);
+        return false;
     }
 
     private static IResult TooManyDevices() =>

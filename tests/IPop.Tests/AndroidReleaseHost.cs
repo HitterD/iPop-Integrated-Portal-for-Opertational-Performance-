@@ -28,7 +28,8 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
 
     private AndroidReleaseHost(WebApplication app, HttpClient client, string dir) { this.app = app; Client = client; Dir = dir; }
 
-    public static async Task<AndroidReleaseHost> StartAsync(TestDb t)
+    public static async Task<AndroidReleaseHost> StartAsync(TestDb t, IPop.Infrastructure.Notifications.Push.PushOptions? push = null,
+        IPop.Infrastructure.Notifications.Push.FcmOptions? fcm = null)
     {
         var dir = Directory.CreateTempSubdirectory("ipop-android-").FullName;
         var b = WebApplication.CreateBuilder();
@@ -41,8 +42,8 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         });
         b.Services.AddScoped(_ => new IPopDbContext(t.Options));
         // MapPush (only for the unchanged /api/app/android/latest) binds these when it builds its other routes.
-        b.Services.AddSingleton(new IPop.Infrastructure.Notifications.Push.FcmOptions());
-        b.Services.AddSingleton(new IPop.Infrastructure.Notifications.Push.PushOptions());
+        b.Services.AddSingleton(fcm ?? new IPop.Infrastructure.Notifications.Push.FcmOptions());
+        b.Services.AddSingleton(push ?? new IPop.Infrastructure.Notifications.Push.PushOptions());
         b.Services.AddSingleton<IPop.Infrastructure.Notifications.Push.PushQueue>();
         b.Services.AddSingleton(typeof(IPop.Application.Calls.ICallService), RemoteAuthHost.Noop.For(typeof(IPop.Application.Calls.ICallService)));
         b.Services.AddDataProtection();
@@ -58,7 +59,7 @@ public sealed class AndroidReleaseHost : IAsyncDisposable
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapAndroidRelease();
-        app.MapPush();   // only for the unchanged anonymous /api/app/android/latest; its other routes are not called here
+        app.MapPush();   // /api/app/android/latest; PushEndpointHostTests also registers devices through it
         await app.StartAsync();
         return new AndroidReleaseHost(app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) }, dir);
     }
