@@ -33,7 +33,8 @@ public partial class NotificationState
     {
         while (_activeBanners.Count >= 3)
         {
-            var oldest = _activeBanners[0];
+            // The oldest that would leave by itself anyway; one that stays (the summary) is not pushed out by newer ones.
+            var oldest = _activeBanners.FirstOrDefault(b => !b.Stays) ?? _activeBanners[0];
             DismissBanner(oldest.Id);
         }
 

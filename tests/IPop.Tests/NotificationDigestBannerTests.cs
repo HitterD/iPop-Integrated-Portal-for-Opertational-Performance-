@@ -44,6 +44,37 @@ public class NotificationDigestBannerTests
         Assert.Empty(ctx.JSInterop.Invocations["ipopSound.play"]);
     }
 
+    private static NotificationDeliveryState Mail(string title) => new(Guid.NewGuid(), Guid.NewGuid(), "delivered", "signalr", 1, DateTime.UtcNow,
+        null, null, title, "text", "mail.new", "normal", "/mail");
+
+    [Fact]
+    public async Task Newer_banners_push_each_other_out_never_the_summary()
+    {
+        var (ctx, notifs) = Start(pageShows: true);
+        using var _ctx = ctx;
+        await notifs.OnDigestAsync(Morning);
+        foreach (var title in new[] { "one", "two", "three", "four" }) notifs.OnNotificationReceived(Mail(title));
+        Assert.Equal(["12 notifications while pop-ups were quiet", "three", "four"], notifs.ActiveBanners.Select(b => b.Item.Title));
+    }
+
+    [Fact]
+    public async Task Opening_the_notification_page_closes_the_summary_and_only_it()
+    {
+        var (ctx, notifs) = Start(pageShows: true);
+        using var _ctx = ctx;
+        var cut = ctx.Render<GlobalNotificationBanner>();
+        var nav = ctx.Services.GetRequiredService<NavigationManager>();
+        await cut.InvokeAsync(async () => { await notifs.OnDigestAsync(Morning); notifs.OnNotificationReceived(Mail("one")); });
+
+        await cut.InvokeAsync(() => nav.NavigateTo("/calendar"));
+        Assert.Equal(2, notifs.ActiveBanners.Count);
+        await cut.InvokeAsync(() => nav.NavigateTo("/notifications"));   // the menu and the bell do the same
+        Assert.Equal("one", Assert.Single(notifs.ActiveBanners).Item.Title);
+
+        await cut.InvokeAsync(() => notifs.OnDigestAsync(Morning));   // already looking at the list
+        Assert.Equal("one", Assert.Single(notifs.ActiveBanners).Item.Title);
+    }
+
     [Fact]
     public async Task Where_the_push_shows_it_the_page_does_not()
     {

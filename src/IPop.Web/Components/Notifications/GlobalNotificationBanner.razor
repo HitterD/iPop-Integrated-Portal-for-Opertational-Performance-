@@ -49,10 +49,21 @@
     {
         Notifs.BannersChanged += OnBannersChanged;
         Notifs.PreferencesChanged += OnPreferencesChanged;
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e) => CloseSummaryOnItsPage();
+
+    /// The summary points to the list: opening the list (menu, bell) or having it open answers it.
+    private void CloseSummaryOnItsPage()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].TrimEnd('/');
+        if (path is "notifications" or "notifications/inbox") Notifs.DismissBanner(NotificationState.DigestBannerId);
     }
 
     private void OnBannersChanged()
     {
+        CloseSummaryOnItsPage();
         _ = InvokeAsync(async () =>
         {
             try
@@ -94,5 +105,6 @@
     {
         Notifs.BannersChanged -= OnBannersChanged;
         Notifs.PreferencesChanged -= OnPreferencesChanged;
+        Nav.LocationChanged -= OnLocationChanged;
     }
 }
