@@ -69,5 +69,10 @@ async function push(d) { let task; events.push({data:{json:()=>d},waitUntil(p){t
   assert.deepEqual(await closes({},toast('m2')),[true]);
   notifications=[];context.self.registration.showNotification=async(title,options)=>{shown.push({title,options});};
   await push({kind:'chat',acct:'a'.repeat(16),tag:'chat:r',title:'R',messageId:'m9'});assert.equal(shown.at(-1).options.data.messageId,'m9');
+  // A KPI mail (sound "none") is shown without sound or vibration; any other notification still sounds.
+  windows=[];await message({type:'ipop-push-preferences',v:1,soundEnabled:true,volume:1});
+  const mail=async sound=>{const n=shown.length;await push({kind:'notif',acct:'a'.repeat(16),tag:'notif:m',title:'M',sound});assert.equal(shown.length,n+1);return shown.at(-1).options;};
+  let o=await mail('none');assert.equal(o.silent,true);assert.equal(o.vibrate,undefined,'silent with vibrate is refused by the browser');
+  for(const s of [undefined,'normal','long']){o=await mail(s);assert.equal(o.silent,false);assert.deepEqual(Array.from(o.vibrate),[200,100,200]);}
   console.log('Push worker tests passed: focus/background/cooldown, calls, repair, account privacy, preferences, failure diagnostics, bounded state.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

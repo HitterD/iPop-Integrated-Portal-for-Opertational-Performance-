@@ -305,7 +305,8 @@ async function onPush(e) {
     data,
     // Background windows are not proof the user heard an in-app sound. Keep burst replacements
     // quiet, but permit the first/cooldown alert even with a minimized iPop window.
-    silent: !alert || (d.kind !== "test" && (prefs?.soundEnabled === false || prefs?.volume === 0)),
+    // sound "none": the server wants this one seen, not heard (a KPI mail).
+    silent: !alert || d.sound === "none" || (d.kind !== "test" && (prefs?.soundEnabled === false || prefs?.volume === 0)),
   };
   if (d.kind === "call") {
     options.actions = [{ action: "jawab", title: "Answer" }, { action: "tolak", title: "Decline" }];

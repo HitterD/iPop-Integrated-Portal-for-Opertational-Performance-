@@ -258,6 +258,7 @@ public partial class NotificationState : IDisposable
         // The banner is the single on-screen surface for incoming notifications; toasts are
         // reserved for feedback on the user's own actions, so the two never duplicate.
         AddBanner(item);
+        if (delivery.Sound == "none") return;   // a KPI mail: shown, not heard
         var (module, urgent) = SoundFor(delivery.EventType, item.Priority);
         PlaySound("ipopSound.playFor", module, urgent);
     }

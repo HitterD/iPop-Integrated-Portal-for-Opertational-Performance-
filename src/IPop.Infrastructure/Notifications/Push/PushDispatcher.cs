@@ -31,7 +31,9 @@ public sealed record PushPayload(
     Guid? SenderId = null,
     Guid? MessageId = null,
     /// PushSessions.Report / Require: the service worker looks for an open iPop tab first.
-    string? TabCheck = null);
+    string? TabCheck = null,
+    /// NotificationEffects.SoundOf: "none" = the toast shows without sound or vibration. Null = as always.
+    string? Sound = null);
 
 /// Web Push from the durable outbox. A <see cref="PushJob"/> is expanded once into one
 /// <see cref="PushDelivery"/> per browser; each delivery is sent and retried on its own, and the
@@ -590,7 +592,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         return new Audience(isChat ? "chat" : "notif", recipients.ToList(),
             uid => recipients.Contains(uid)
                 ? new PushPayload(isChat ? "chat" : "notif", previewOff.Contains(uid) ? hidden.Title : title, previewOff.Contains(uid) ? hidden.Body : req.Body,
-                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null)
+                    req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null,
+                    Sound: NotificationEffects.SoundOf(req.TagMask, levels.GetValueOrDefault(uid)))
                 : null,
             priority == "high", job.CreatedAt + TimeSpan.FromHours(emergency ? 1 : 24));
     }
