@@ -131,6 +131,7 @@
   .m-nf-sw .sw-fg { position: relative; z-index: 1; transition: transform .25s var(--ph-ease); }
   .m-nf-sw.sw-left .sw-fg { transform: translateX(-168px); }
   .m-nf-sw.sw-right .sw-fg { transform: translateX(84px); }
+  @media (prefers-reduced-motion: reduce) { .m-nf-sw .sw-fg { transition: none; } }
   .m-nf-row {
     display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 64px; padding: 11px 16px 11px 8px;
     border: 0; background: var(--ph-card); color: var(--ph-ink); text-align: left; font: inherit; cursor: pointer; touch-action: pan-y;
@@ -232,4 +233,3 @@
   .nf-mfoot .nf-primary, .nf-mfoot .nf-soft { padding: 0 12px; overflow: hidden; }
   .notifs-v6 .nf-show { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .m-nf-sw .sw-fg { transition: none; } }
