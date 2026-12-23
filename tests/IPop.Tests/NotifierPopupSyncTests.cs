@@ -1,4 +1,5 @@
 using IPop.Notifier.Core;
+using Xunit;
 
 namespace IPop.Tests;
 
