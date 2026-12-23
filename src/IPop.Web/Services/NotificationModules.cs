@@ -58,6 +58,7 @@ public static class NotificationModules
     public static readonly NotificationModule Hub = new("hub", "The Hub", "messages-square");
     public static readonly NotificationModule Admin = new("admin", "Administration", "shield-check");
     public static readonly NotificationModule System = new("system", "System", "bell");
+    public static readonly NotificationModule Summary = new("system", "Summary", "bell");
 
     public static NotificationModule For(ShellNotificationItem item) => For(item.Type, item.Title, item.TargetUrl);
 
@@ -67,6 +68,7 @@ public static class NotificationModules
         var t = (title ?? "").ToLowerInvariant();
         var path = (targetUrl ?? "").Split('?', '#')[0].ToLowerInvariant();
 
+        if (e == "digest") return Summary;
         if (e.Contains("mention") || t.Contains("menyebut") || t.Contains("mentioned"))
             return path.StartsWith("/notes") ? Notes : Mention;
         if (path.StartsWith("/notes")) return Notes;

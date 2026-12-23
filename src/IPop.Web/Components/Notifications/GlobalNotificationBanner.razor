@@ -35,7 +35,10 @@
             <button type="button" class="apple-banner-close" title="Close" aria-label="Close notification" @onclick="() => Notifs.DismissBanner(b.Id)" @onclick:stopPropagation>
                 <i data-lucide="x"></i>
             </button>
-            <span class="nb-timer"></span>
+            @if (!b.Stays)
+            {
+                <span class="nb-timer"></span>
+            }
         </div>
     }
 </div>

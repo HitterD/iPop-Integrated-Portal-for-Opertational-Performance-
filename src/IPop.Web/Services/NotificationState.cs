@@ -30,6 +30,8 @@ public class ShellNotificationBanner
     public ShellNotificationItem Item { get; }
     public DateTime CreatedAt { get; }
     public bool IsPaused { get; set; }
+    /// No timer: it goes when the person closes it (the summary).
+    public bool Stays { get; init; }
     public CancellationTokenSource Cts { get; } = new();
 
     public ShellNotificationBanner(Guid id, ShellNotificationItem item)
@@ -126,6 +128,7 @@ public partial class NotificationState : IDisposable
             .Build();
 
         _hub.On<NotificationDeliveryState>("notificationReceived", OnNotificationReceived);
+        _hub.On<NotificationDigest>("notificationDigest", digest => _ = OnDigestAsync(digest));
         // The sound picks were changed on another browser / PC: take them over.
         _hub.On("soundsChanged", () => _ = _sounds.PullAsync());
         _hub.On("focusChanged", OnFocusChangedElsewhere);
@@ -327,6 +330,7 @@ public partial class NotificationState : IDisposable
 
     public async Task MarkReadAsync(Guid requestId)
     {
+        if (requestId == DigestBannerId) { DismissBanner(requestId); return; }   // a summary, not a notification
         var idx = _recentNotifications.FindIndex(n => n.Id == requestId);
         if (idx >= 0 && !_recentNotifications[idx].IsRead)
         {
