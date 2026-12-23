@@ -88,7 +88,7 @@ public partial class TicketNew
 
     private string ScheduleSummary => s.ScheduledDate is null ? "Pick a date and time"
         : s.ScheduledTime is null ? $"{TicketUi.ScheduleLabel(s.ScheduledDate, null)} · now pick a time"
-        : $"{TicketUi.ScheduleLabel(s.ScheduledDate, s.ScheduledTime)} · ICT confirms the slot in iDesk";
+        : $"{TicketUi.ScheduleLabel(s.ScheduledDate, s.ScheduledTime)} · requested time";
 
     private string Err(string key) => errKey == key ? "err" : "";
 

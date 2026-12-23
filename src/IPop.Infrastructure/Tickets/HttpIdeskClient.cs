@@ -316,7 +316,8 @@ public sealed class HttpIdeskClient : IIdeskClient
             ParseVisit(t),
             assigneeEl.ValueKind == JsonValueKind.Object ? Str(assigneeEl, "nik") : null,
             Date(t, "resolutionDeadlineAt"),
-            Str(t, "description"));
+            Str(t, "description"),
+            t.TryGetProperty("visit", out var v) && v.ValueKind == JsonValueKind.Null);
     }
 
     private static IdeskVisit? ParseVisit(JsonElement t)

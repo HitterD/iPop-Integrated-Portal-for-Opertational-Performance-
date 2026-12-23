@@ -286,8 +286,8 @@ else { @FormContent }
                 }
                 else
                 {
-                    <h3 id="tk-sheet-h">@(done.Ticket.Visit is null ? "Ticket sent to ICT" : "Installation booked")</h3>
-                    <p>@(done.Ticket.Visit is null ? "You'll get a notification when ICT picks it up or replies." : "ICT will come by at the slot you picked.")</p>
+                    <h3 id="tk-sheet-h">@(done.Ticket.Visit is null ? "Ticket sent to ICT" : "Requested time sent")</h3>
+                    <p>@(done.Ticket.Visit is null ? "You'll get a notification when ICT picks it up or replies." : "This is the time you asked for. ICT hasn't scheduled it yet.")</p>
                     <div class="num">@TicketUi.Number(done.Ticket)</div>
                     @if (done.Ticket.Visit is { } v)
                     {

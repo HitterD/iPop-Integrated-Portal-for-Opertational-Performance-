@@ -149,7 +149,7 @@ public sealed class IdeskCalendarSync(
 
     /// Keeps the requester's visit entry in line with the ticket (call before saving the ticket, with
     /// TargetNotifications.SaveSkippingDeletedAsync). A cancelled or removed ticket loses it and its reminder
-    /// reads "Message deleted"; a closed one keeps both as history.
+    /// reads "Message deleted"; a resolved or closed one keeps both as history and is reminded no more.
     public async Task<bool> SyncVisitAsync(Ticket ticket, CancellationToken ct = default)
     {
         var key = ticket.IdeskTicketId ?? ticket.Id.ToString();
@@ -167,10 +167,14 @@ public sealed class IdeskCalendarSync(
         else if (row.StartAt != visit.Value.Start) await RetractRemindersAsync(row.Id, ct);
         var before = (row.Title, row.StartAt, row.EndAt, row.Notes, row.ExternalUrl, row.ExternalId);
         row.ExternalId = key;
-        row.Title = Trim(string.IsNullOrWhiteSpace(ticket.HardwareType) ? "ICT visit" : $"{Humanize(ticket.HardwareType)} installation", 300);
+        // Every slot is still the requester's wish: iDesk has no point yet where ICT confirms one.
+        row.Title = Trim((string.IsNullOrWhiteSpace(ticket.HardwareType) ? "ICT visit" : $"{Humanize(ticket.HardwareType)} installation")
+            + " (requested time)", 300);
         if (row.StartAt != visit.Value.Start) row.ReminderSentAt = null;
         row.StartAt = visit.Value.Start;
         row.EndAt = visit.Value.End;
+        // A finished job keeps its entry but is not reminded; reopening brings the reminder back.
+        row.ReminderMinutes = ticket.Status is TicketStatus.Resolved or TicketStatus.Closed ? null : DefaultReminderMinutes;
         row.Location = "ICT visit";
         row.Notes = Trim(string.Join("\n", new[]
         {

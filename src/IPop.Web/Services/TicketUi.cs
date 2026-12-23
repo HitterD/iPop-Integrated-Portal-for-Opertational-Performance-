@@ -220,6 +220,13 @@ public static class TicketUi
         return string.IsNullOrEmpty(time) ? s : $"{s}, {time}";
     }
 
+    /// "PC · Requested time: Tue 13 Oct, 09:00": the visit on the ticket, else the slot picked on the form.
+    public static string InstallLine(string hardware, TicketVisitDto? visit, string? date, string? time)
+    {
+        var when = visit is { } v ? Local(v.Start).ToString("ddd d MMM, HH:mm", En) : ScheduleLabel(date, time);
+        return when.Length == 0 ? hardware : $"{hardware} · Requested time: {when}";
+    }
+
     // ── SLA ──
     /// (css, label) for the Target row: Met / Missed / On track / "x h left" / Overdue.
     public static (string Css, string Label)? Sla(TicketDetailDto t, DateTime? nowUtc = null)
@@ -293,7 +300,7 @@ public static class TicketUi
                 "resolved" => ("hot", "check", string.IsNullOrWhiteSpace(e.Assignee) ? "Marked <b>resolved</b>" : $"Marked <b>resolved</b> by {E(e.Assignee)}", when),
                 "closed" => ("ok", "check-check", "<b>Closed</b>", when),
                 "message_created" => ("inf", "message-square", string.IsNullOrWhiteSpace(e.Assignee) ? "ICT replied" : $"<b>{E(e.Assignee)}</b> replied", when),
-                "visit_changed" => ("inf", "calendar-clock", "ICT visit <b>rescheduled</b>", when),
+                "visit_changed" => ("inf", "calendar-clock", "Requested time <b>changed</b>", when),
                 _ => StatusChange(e.ToStatus, when),
             };
             rows.Add(new(key, css, icon, new MarkupString(html), sub));

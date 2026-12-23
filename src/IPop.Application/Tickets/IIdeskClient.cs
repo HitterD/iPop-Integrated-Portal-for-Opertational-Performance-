@@ -47,7 +47,9 @@ public sealed record IdeskTicket(
     /// When a Resolved ticket closes by itself unless the requester confirms (newer iDesk builds only).
     DateTime? ResolutionDeadlineAt = null,
     /// The ticket's description, when iDesk sends it.
-    string? Description = null);
+    string? Description = null,
+    /// iDesk sent "visit": null - there is no slot. Older builds leave the field out, which says nothing.
+    bool NoVisit = false);
 
 /// The ICT visit of a hardware-installation ticket (UTC).
 public sealed record IdeskVisit(DateTime Start, DateTime End, string? HardwareType);

@@ -78,7 +78,7 @@ public static partial class TicketNotificationText
                 if (IsReopen(f.PreviousStatus, it.Status)) return by is null ? "Reopened." : $"Reopened by {by}.";
                 return StatusSentence(f.PreviousStatus, it.Status);
             case "visit_changed":
-                return visitLabel is null ? null : $"ICT visit moved to {visitLabel}.";
+                return visitLabel is null ? null : $"Requested time changed to {visitLabel}.";
             default:
                 return null;
         }
@@ -106,7 +106,7 @@ public static partial class TicketNotificationText
                                || (f.ClosedReason is null && f.Actor is not null && f.Actor.Nik == it.RequesterNik):
                 return $"Confirmed as fixed by {requester}. The ticket is closed.";
             case "visit_changed" when visitLabel is not null:
-                return $"Visit moved to {visitLabel}.";
+                return $"Requested time changed to {visitLabel}.";
             default:
                 return null;
         }
