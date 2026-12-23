@@ -368,7 +368,7 @@ public sealed class NotificationGroupsTests : IDisposable
     {
         NewsPost Memo(string status = "published", bool ack = true)
         {
-            var p = new NewsPost { Id = Guid.NewGuid(), Type = "memo", Title = "M", Body = "b", AuthorId = other.Id, Status = status, RequiresAcknowledgement = ack, CreatedAt = Now, UpdatedAt = Now };
+            var p = new NewsPost { Id = Guid.NewGuid(), Type = "memo", Title = "M", Body = "b", AuthorId = other.Id, Status = status, RequiresAcknowledgement = ack, PublishedAt = Now, CreatedAt = Now, UpdatedAt = Now };
             t.Db.NewsPosts.Add(p); t.Db.SaveChanges(); return p;
         }
         void NoNeed(NotificationDelivery d) => d.Needs = null;
@@ -377,10 +377,35 @@ public sealed class NotificationGroupsTests : IDisposable
         t.Db.SaveChanges();
         var a = Add("memo.mandatory", $"/news/{open.Id}", 9, with: NoNeed); var b = Add("memo.reminder", $"/news?post={open.Id}", 8, with: NoNeed);
         var c = Add("memo.mandatory", $"/news/{answered.Id}", 9, with: NoNeed); var d = Add("memo.mandatory", $"/news/{late.Id}", 9); var e = Add("memo.mandatory", $"/news/{pulled.Id}", 9, with: NoNeed);
-        Assert.Equal(3, await NotificationFocusBackfill.MemosAsync(t.Verify(), default));
-        Assert.Equal(0, await NotificationFocusBackfill.MemosAsync(t.Verify(), default));
+        Assert.Equal(3, await NotificationFocusBackfill.MemosAsync(t.Verify(), Now, default));
+        Assert.Equal(0, await NotificationFocusBackfill.MemosAsync(t.Verify(), Now, default));
         Assert.Equal(("ack", "ack", null, null), ((await Row(a)).Needs, (await Row(b)).Needs, (await Row(c)).Needs, (await Row(e)).Needs));
         Assert.NotNull((await Row(d)).NeedsResolvedAt); Assert.Null((await Row(a)).NeedsResolvedAt);
+    }
+
+    [Fact]
+    public async Task Backfill_LeavesOldMemosAlone_AlsoWhenOneIsPublishedAgain()
+    {
+        const double day = 60 * 24;
+        NewsPost Memo(double publishedDaysAgo)
+        {
+            var at = Now.AddDays(-publishedDaysAgo);
+            var p = new NewsPost { Id = Guid.NewGuid(), Type = "memo", Title = "M", Body = "b", AuthorId = other.Id, Status = "published", RequiresAcknowledgement = true, PublishedAt = at, CreatedAt = at, UpdatedAt = at };
+            t.Db.NewsPosts.Add(p); t.Db.SaveChanges(); return p;
+        }
+        void NoNeed(NotificationDelivery d) => d.Needs = null;
+        var (recent, old, again) = (Memo(29), Memo(31), Memo(1));
+        var filled = Add("memo.mandatory", $"/news/{recent.Id}", 29 * day, with: NoNeed);
+        var left = Add("memo.mandatory", $"/news/{old.Id}", 31 * day, with: NoNeed);
+        var reminded = Add("memo.reminder", $"/news?post={old.Id}", 2 * day);                  // a reminder sent now brings its own need
+        var first = Add("memo.mandatory", $"/news/{again.Id}", 85 * day, with: NoNeed);        // published again yesterday: the old notification stays as it is
+        var second = Add("memo.mandatory", $"/news/{again.Id}", 1 * day);                      // and the new one asks, as always
+        var answeredLate = Add("memo.mandatory", $"/news/{old.Id}", 31 * day, to: other);
+        t.Db.NewsAcknowledgements.Add(new NewsAcknowledgement { NewsPostId = old.Id, UserId = other.Id, AcknowledgedAt = Now }); t.Db.SaveChanges();
+
+        Assert.Equal(2, await NotificationFocusBackfill.MemosAsync(t.Verify(), Now, default));
+        Assert.Equal(("ack", null, "ack", null, "ack"), ((await Row(filled)).Needs, (await Row(left)).Needs, (await Row(reminded)).Needs, (await Row(first)).Needs, (await Row(second)).Needs));
+        Assert.NotNull((await Row(answeredLate)).NeedsResolvedAt);                             // closing an answered one has no age limit
     }
 
     [Fact]

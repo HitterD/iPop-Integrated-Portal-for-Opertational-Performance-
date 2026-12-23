@@ -24,7 +24,7 @@ public sealed class NotificationFocusBackfill(IServiceScopeFactory scopes, ILogg
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<IPopDbContext>();
             var keys = await KeysAsync(db, stoppingToken);
-            var needs = await MemosAsync(db, stoppingToken) + await InvitationsAsync(db, DateTime.UtcNow, stoppingToken);
+            var needs = await MemosAsync(db, DateTime.UtcNow, stoppingToken) + await InvitationsAsync(db, DateTime.UtcNow, stoppingToken);
             if (keys + needs > 0) logger.LogInformation("Notification backfill: {Keys} target key(s), {Needs} needed action(s) filled in or closed.", keys, needs);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
@@ -56,18 +56,25 @@ public sealed class NotificationFocusBackfill(IServiceScopeFactory scopes, ILogg
     private static string? CallKeyOf(string idempotencyKey) =>
         idempotencyKey.Split('-') is ["call", "missed", var call, _] && Guid.TryParseExact(call, "N", out var id) ? NotificationTargetKey.For("call", id) : null;
 
-    public static async Task<int> MemosAsync(IPopDbContext db, CancellationToken ct)
+    /// Only recent memos and recent notifications start waiting here. An old memo published again tells people with a new
+    /// notification, which carries its own Needs action; its old ones must not come back for thousands of people at a restart.
+    public static readonly TimeSpan MemoWindow = TimeSpan.FromDays(30);
+
+    public static async Task<int> MemosAsync(IPopDbContext db, DateTime now, CancellationToken ct)
     {
+        var since = now - MemoWindow;
         string[] events = ["memo.mandatory", "memo.reminder"];
         var changed = 0;
-        foreach (var id in await db.NewsPosts.AsNoTracking().Where(p => p.RequiresAcknowledgement && p.Status == "published").Select(p => p.Id).ToListAsync(ct))
+        foreach (var post in await db.NewsPosts.AsNoTracking().Where(p => p.RequiresAcknowledgement && p.Status == "published").Select(p => new { p.Id, p.PublishedAt }).ToListAsync(ct))
         {
+            var id = post.Id;
             var key = NotificationTargetKey.For("news", id);
             var rows = db.NotificationDeliveries.Where(d => d.TargetKey == key && d.NeedsResolvedAt == null && events.Contains(d.Request.EventType));
-            changed += await rows.Where(d => d.Needs == null && !db.NewsAcknowledgements.Any(a => a.NewsPostId == id && a.UserId == d.UserId))
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Needs, NotificationNeed.Ack), ct);
+            if (post.PublishedAt >= since)
+                changed += await rows.Where(d => d.Needs == null && d.CreatedAt >= since && !db.NewsAcknowledgements.Any(a => a.NewsPostId == id && a.UserId == d.UserId))
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.Needs, NotificationNeed.Ack), ct);
             changed += await rows.Where(d => d.Needs == NotificationNeed.Ack && db.NewsAcknowledgements.Any(a => a.NewsPostId == id && a.UserId == d.UserId))
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.NeedsResolvedAt, DateTime.UtcNow), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.NeedsResolvedAt, now), ct);
         }
         return changed;
     }
