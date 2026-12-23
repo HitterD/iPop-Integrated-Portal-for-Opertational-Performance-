@@ -54,6 +54,25 @@ public class OutsideTextTests
         else if (a.ValueKind == JsonValueKind.Object) Assert.Equal(a.EnumerateObject().Select(p => p.Name), b.EnumerateObject().Select(p => p.Name));
     }
 
+    /// Every text in the answer without ids and times: digits alone ("4821") also turn up by chance in a Guid or a fraction of a second.
+    private static string Texts(string json)
+    {
+        static IEnumerable<string> All(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Array => e.EnumerateArray().SelectMany(All),
+            JsonValueKind.Object => e.EnumerateObject().SelectMany(p => All(p.Value)),
+            JsonValueKind.String when !e.TryGetGuid(out _) && !e.TryGetDateTimeOffset(out _) => [e.GetString()!],
+            _ => [],
+        };
+        return string.Join('\n', All(Parse(json)));
+    }
+
+    [Fact]
+    public void Digits_in_an_id_or_a_time_are_not_a_leak()
+    {
+        Assert.Equal("PIN: 4821", Texts("""[{"id":"4821a0f1-0000-4821-8000-000000004821","at":"2026-12-23T03:00:00.4821937Z","day":"2026-12-23T03:00:00.4821","n":4821,"rows":[{"tags":"PIN: 4821"}]}]"""));
+    }
+
     // ── Projects: the real service, after which ProjectNikPrivacy still clears NIKs ──
 
     [Fact]
@@ -79,7 +98,8 @@ public class OutsideTextTests
                 Assert.Equal(HttpStatusCode.OK, res.StatusCode);
                 return await res.Content.ReadAsStringAsync();
             });
-            Assert.DoesNotContain("4821", app);
+            if (!path.EndsWith("/comments")) Assert.Contains("PIN: 4821", Texts(web));
+            Assert.DoesNotContain("4821", Texts(app));
             foreach (var nik in new[] { h.Owner.Nik, h.Manager.Nik }) { Assert.DoesNotContain($"\"{nik}\"", web); Assert.DoesNotContain($"\"{nik}\"", app); }
         }
         Assert.Equal(Said, h.T.Verify().ProjectTasks.Single(x => x.Id == task.Id).Title);
@@ -115,7 +135,8 @@ public class OutsideTextTests
             Assert.Contains("aB3xY9", web);
             Assert.Equal(link, Parse(app).GetProperty("link").GetString());
             Assert.DoesNotContain("aB3xY9", app.Replace(meeting.Link, ""));
-            Assert.DoesNotContain("483920", app);
+            Assert.Contains("483920", Texts(web));
+            Assert.DoesNotContain("483920", Texts(app));
         }
         Assert.Equal("483920", t.Verify().Meetings.Single().RoomPassword);
     }
