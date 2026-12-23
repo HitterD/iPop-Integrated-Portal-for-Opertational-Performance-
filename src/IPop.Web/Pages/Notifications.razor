@@ -12,7 +12,7 @@
 @inject PhoneState Phone
 @using IPop.Web.Components.Phone.Notifications
 
-<PageTitle>Notification Center â€” IPop</PageTitle>
+<PageTitle>Notification Center — IPop</PageTitle>
 <IPop.Web.Components.Phone.PullRefresh Prefix="/notifications" OnRefresh="ReloadAsync" />
 
 <div class="notifs-v6 @((mDetail ? "m-detail" : "") + (Phone.IsPhone ? " m-nf-phone" : ""))">
@@ -113,7 +113,7 @@
                         <div class="notifs-empty">
                             <span class="notifs-empty-ico"><i data-lucide="@(string.IsNullOrWhiteSpace(searchQuery) ? "bell" : "search")"></i></span>
                             <b>@(string.IsNullOrWhiteSpace(searchQuery) ? "All caught up" : "No results")</b>
-                            <span>@(string.IsNullOrWhiteSpace(searchQuery) ? EmptyHint : $"Nothing matches â€œ{searchQuery.Trim()}â€ in {CurrentCategoryTitle}.")</span>
+                            <span>@(string.IsNullOrWhiteSpace(searchQuery) ? EmptyHint : $"Nothing matches “{searchQuery.Trim()}” in {CurrentCategoryTitle}.")</span>
                             @if (!string.IsNullOrWhiteSpace(searchQuery) && categoryFilter != "all")
                             {
                                 <button type="button" class="nf-btn" style="margin-top:8px" @onclick='() => SetCategory("all")'><i data-lucide="search"></i><span>Search all notifications</span></button>
@@ -179,7 +179,7 @@
                         }
                         @if (hasMore)
                         {
-                            <button type="button" class="notifs-more" disabled="@loadingMore" @onclick="LoadMoreAsync">@(loadingMore ? "Loadingâ€¦" : "Show older notifications")</button>
+                            <button type="button" class="notifs-more" disabled="@loadingMore" @onclick="LoadMoreAsync">@(loadingMore ? "Loading…" : "Show older notifications")</button>
                         }
                     }
                 </div>
@@ -229,7 +229,7 @@
                                 </div>
                             }
                         </div>
-                        <p class="nf-group-foot">Muted categories still collect here, but they donâ€™t show banners or play sounds.</p>
+                        <p class="nf-group-foot">Muted categories still collect here, but they don’t show banners or play sounds.</p>
 
                         <a class="nf-group nf-group-link" href="/notifications/settings" @onclick="NotifSettings.Open" @onclick:preventDefault>
                             <span class="nf-group-row">
@@ -260,7 +260,7 @@
                             <span class="nf-ico lg"><i data-lucide="@IconOf(n)"></i></span>
                             <span>
                                 <b>@WhoLine(n)</b>
-                                <small>@SourceLine(n) Â· @WhenLong(n.At)</small>
+                                <small>@SourceLine(n) · @WhenLong(n.At)</small>
                             </span>
                         </div>
 
@@ -317,7 +317,7 @@
                                 <label class="notifs-reply-box">
                                     <input type="text" placeholder="@ReplyPlaceholder(n)" aria-label="Reply" @bind="replyText" @bind:event="oninput" @onkeydown="ReplyKey" disabled="@replySending" />
                                 </label>
-                                <button type="button" class="nf-primary" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sendingâ€¦" : "Send")</span></button>
+                                <button type="button" class="nf-primary" disabled="@(replySending || string.IsNullOrWhiteSpace(replyText))" @onclick="SendReply"><i data-lucide="send"></i><span>@(replySending ? "Sending…" : "Send")</span></button>
                             </div>
                         }
 
