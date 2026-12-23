@@ -84,11 +84,13 @@ public static class ChatHistoryNotifications
                         d.Status = NotificationStatus.Delivered;
                         d.ReadAt = null;
                         d.AcknowledgedAt = null;
+                        d.DoneAt = null;
                         d.DeliveredAt = at;
                         d.TargetKey ??= NotificationTargetKey.Of(url);   // a row from before grouping
                         d.UpdatedAt = now;
                     }
                     await db.SaveChangesAsync(ct);
+                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, ct);   // its mentions, when all was Done
                     changed.Add(uid);
                     break;
                 }

@@ -485,6 +485,7 @@ builder.Services.AddHostedService(sp => new IPop.Infrastructure.Files.LocalToNas
     sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<ILogger<IPop.Infrastructure.Files.LocalToNasWorker>>(), builder.Environment.ContentRootPath));
 builder.Services.AddHostedService<IPop.Infrastructure.Notifications.NotificationLinkBackfill>();
+builder.Services.AddHostedService<NotificationFocusBackfill>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationWorker>();
 builder.Services.AddHostedService<IPop.Infrastructure.Files.FileOperationRetentionWorker>();
 // Files audit rows are queued by the endpoints and saved in batches, off the folder-open path (audit item 62, F-3).

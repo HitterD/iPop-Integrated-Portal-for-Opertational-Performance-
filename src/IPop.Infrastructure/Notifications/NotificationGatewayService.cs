@@ -146,6 +146,8 @@ public sealed class NotificationGatewayService(
             throw;
         }
 
+        await NotificationGroupActions.BringBackAsync(db, recipients, meta?.TargetKey ?? NotificationTargetKey.Of(request.TargetUrl), request.Id, ct);
+
         // ── Process in-line (v1 stub; v2 moves this to a worker) ────────────────
         request.Status = NotificationStatus.Processing;
         request.QueuedAt = now;
@@ -179,6 +181,7 @@ public sealed class NotificationGatewayService(
             .Where(d => d.UserId == userId &&
                         d.Status != NotificationStatus.Read &&
                         d.Status != NotificationStatus.Acknowledged &&
+                        d.DoneAt == null &&
                         (d.SnoozedUntil == null || d.SnoozedUntil <= now))
             .ToListAsync(ct);
         if (deliveries.Count == 0) return 0;

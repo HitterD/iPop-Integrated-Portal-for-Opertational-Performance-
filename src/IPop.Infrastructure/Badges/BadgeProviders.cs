@@ -1,6 +1,7 @@
 using IPop.Application.Notifications;
 using IPop.Application.Realtime;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -48,11 +49,7 @@ public sealed class NotificationBadgeProvider(IPopDbContext db) : IBadgeProvider
     {
         // Snoozed items come back (and count again) when the snooze ends.
         var now = DateTime.UtcNow;
-        return db.NotificationDeliveries.AsNoTracking()
-            .CountAsync(d => d.UserId == userId
-                && d.Status != NotificationStatus.Read
-                && d.Status != NotificationStatus.Acknowledged
-                && (d.SnoozedUntil == null || d.SnoozedUntil <= now), ct);
+        return db.NotificationDeliveries.AsNoTracking().Where(d => d.UserId == userId).Badge(now).CountAsync(ct);
     }
 }
 
