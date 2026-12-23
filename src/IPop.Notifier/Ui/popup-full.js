@@ -200,7 +200,7 @@
     let list = [];
     if (t) {
       const evText = e => ({ created: 'Ticket created', assigned: e.assignee ? `Assigned to ${e.assignee}` : 'Assigned', resolved: 'Marked as resolved', closed: 'Closed',
-        visit_changed: 'Visit changed', sent: 'Sent to iDesk', send_failed: "Couldn't reach iDesk",
+        visit_changed: 'Requested time changed', sent: 'Sent to iDesk', send_failed: "Couldn't reach iDesk",
         status_changed: e.toStatus ? `Status: ${human(e.toStatus)}` : 'Status changed' })[e.kind];
       const evIcon = k => ({ created: 'circle-plus', assigned: 'user-check', resolved: 'circle-check', closed: 'lock', visit_changed: 'calendar', sent: 'send', send_failed: 'circle-alert' })[k] || 'circle-dot';
       for (const e of t.events || []) { const tx = evText(e); if (tx) list.push({ sys: true, text: tx, icon: evIcon(e.kind), at: e.occurredAt }); }

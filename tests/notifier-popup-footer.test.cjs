@@ -45,6 +45,12 @@ assert.ok(!/Show full message|Read in iPop/.test(words), "old 'Show full message
 assert.match(src, /Read full message/);
 assert.match(src, /type: 'readFull'/);
 
+// An installation time is the requester's wish, so it reads as on iPop web (PR #247), never as a booked visit.
+const settings = fs.readFileSync(path.join(ui, "settings.js"), "utf8");
+assert.ok(words.includes("t: 'Requested time: ' + new Date(t.visit.start)"), "ticket popup chip says Requested time");
+assert.ok(!/'Visit /.test(words), "no 'Visit …' chip");
+assert.ok(settings.includes("'Resolved, closed, requested time changed…'"), "settings hint says requested time");
+
 // Layout: one size, header/footer fixed, 40 px buttons, maximised reading column.
 assert.match(css, /\.body\{flex:1;overflow:auto;padding:20px;min-height:0\}/);
 assert.match(css, /\.col>\*\+\*\{margin-top:16px\}/);

@@ -164,7 +164,7 @@
         : x.who && x.who.sub !== 'Not assigned yet' ? x.who
         : last ? { name: last.sender, sub: t.moduleName || 'ICT' } : x.who;
       view.chips = [t.ticketNumber && { t: '#' + t.ticketNumber }, t.priority && { t: human(t.priority) },
-        t.visit && { t: 'Visit ' + new Date(t.visit.start).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }].filter(Boolean);
+        t.visit && { t: 'Requested time: ' + new Date(t.visit.start).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }].filter(Boolean);
       const chats = msgs.slice(-3).map(y => tkChat(y.mine ? (ME || 'You') : y.sender, y.mine, y.createdAt, y.content)).join('');
       const sentence = isChat ? '' : x.sentence;
       view.body = `<div class="tk">${tkProg(tkStep(t.status))}${tkEvent(N.eventType, sentence)}`
