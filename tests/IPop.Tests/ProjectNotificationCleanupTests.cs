@@ -6,6 +6,7 @@ using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Notifications.Push;
 using IPop.Infrastructure.Persistence;
 using IPop.Infrastructure.Projects;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -280,5 +281,105 @@ public class ProjectNotificationCleanupTests
         Assert.Equal(["project.form_request_update"], Types(h.T, h.Outsider));
         await StartAsync(await RequestAsync(h.Member), () => Projects(h.T).RemoveMemberAsync(h.Owner.Id, h.P, h.Member.Id, default).GetAwaiter().GetResult());
         Assert.Empty(Inbox(h.T, h.Member));
+
+        // The project is deleted while it is written, then an old tab still moves a task of it.
+        var (byManager, byViewer) = (await RequestAsync(h.Manager), await RequestAsync(h.Viewer));
+        var late = await RequestAsync(h.Outsider);
+        await StartAsync(byManager, () => Assert.True(Projects(h.T).DeleteProjectAsync(h.Owner.Id, h.P, default).GetAwaiter().GetResult().Success));
+        Assert.Empty(Inbox(h.T, h.Manager));
+        await StartAsync(byViewer);
+        await StartAsync(late);
+        Assert.Empty(Inbox(h.T, h.Viewer));
+        Assert.Single(Inbox(h.T, h.Outsider));   // only the first one
     }
+
+    private static Task<int> SweepAsync(ProjectDHost h, TimeSpan later) =>
+        ProjectNotifications.CleanDeletedTasksAsync(h.T.Verify(), DateTime.UtcNow + later, default);
+
+    private static List<(string Title, string Body)> Texts(TestDb t, User u) => t.Verify().NotificationDeliveries.Where(d => d.UserId == u.Id)
+        .Select(d => new { d.Request.Title, d.Request.Body }).AsEnumerable().Select(x => (x.Title, x.Body)).OrderBy(x => x).ToList();
+
+    [Fact]
+    public async Task Notifications_of_a_deleted_task_read_Task_deleted_once_Undo_is_over_the_others_stay()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var (task, other) = (await TaskAsync(h), await TaskAsync(h));
+        await Projects(h.T).AssignUserAsync(h.Owner.Id, task, h.Member.Id, null, default);
+        await CommentAsync(h, task, null, h.Member, h.Manager);
+        await CommentAsync(h, other, null, h.Manager);
+        var before = Texts(h.T, h.Member);
+
+        async Task<Guid> DeleteAsync() => (await Projects(h.T).DeleteTaskAsync(h.Owner.Id, task, default)).BatchId!.Value;
+        // Undo in time: nothing changes, not even later.
+        var batch = await DeleteAsync();
+        Assert.Equal(0, await SweepAsync(h, TimeSpan.FromSeconds(100)));
+        Assert.True((await Projects(h.T).RestoreTasksAsync(h.Owner.Id, h.P, batch, default)).Success);
+        Assert.Equal(0, await SweepAsync(h, TimeSpan.FromHours(1)));
+        Assert.Equal(before, Texts(h.T, h.Member));
+
+        batch = await DeleteAsync();
+        // The worker's own tick does it, before 07:30 too.
+        var db = h.T.Verify();
+        await ProjectAutomationWorker.RunOnceAsync(db, null, DateTime.Today.AddHours(3), DateTime.UtcNow.AddMinutes(3), NullLogger.Instance, default);
+        Assert.Equal(new[] { ("Task Assignment", "Task deleted"), ($"{h.Owner.Name} mentioned you in a task", "Task deleted") }.Order(), Texts(h.T, h.Member));
+        var manager = Texts(h.T, h.Manager);
+        Assert.Equal(2, manager.Count);
+        Assert.Single(manager, x => x.Body == "Task deleted");
+        Assert.Single(manager, x => x.Body.Contains(Secret) && x.Title.EndsWith("Pump"));
+        Assert.Equal(3, h.T.Verify().PushJobs.Count(j => j.Kind == "close"));
+        Assert.Equal(0, await SweepAsync(h, TimeSpan.FromMinutes(5)));   // once
+
+        // The API still restores for a day; the old text is gone by then.
+        Assert.True((await Projects(h.T).RestoreTasksAsync(h.Owner.Id, h.P, batch, default)).Success);
+        Assert.All(Texts(h.T, h.Member), x => Assert.Equal("Task deleted", x.Body));
+    }
+
+    [Fact]
+    public async Task The_timer_notice_of_a_deleted_task_is_found_although_it_links_to_the_project()
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var (task, other) = (await TaskAsync(h), await TaskAsync(h));
+        foreach (var t in new[] { task, other })
+        {
+            var db = h.T.Verify();
+            var entry = new TaskTimeEntry { Id = Guid.NewGuid(), TaskId = t, UserId = h.Member.Id, StartedAt = DateTime.UtcNow.AddHours(-11), EndedAt = DateTime.UtcNow.AddHours(-1), Minutes = 600, Source = "timer", AutoStopped = true, CreatedAt = DateTime.UtcNow };
+            db.TaskTimeEntries.Add(entry);
+            await db.SaveChangesAsync();
+            await ProjectNotifications.PublishAsync(db, Gateway(db), h.P, h.Member.Id, "project.timer_auto_stopped", "Timer auto-stopped: Pump", Secret, ProjectNotifications.TimerKey(entry.Id), $"/projects/{h.P}", default);
+        }
+        await Projects(h.T).DeleteTaskAsync(h.Owner.Id, task, default);
+        Assert.Equal(1, await SweepAsync(h, TimeSpan.FromMinutes(3)));
+        Assert.Equal(new[] { ("Timer auto-stopped", "Task deleted"), ("Timer auto-stopped: Pump", Secret) }.Order(), Texts(h.T, h.Member));
+    }
+
+    private sealed class Browser : IWebPushTransport
+    {
+        public readonly List<string> Shown = [];
+        public bool IsConfigured => true;
+        public Task<PushSendOutcome> SendAsync(PushSubscription sub, string json, TimeSpan ttl, bool urgent, string? topic, CancellationToken ct) { Shown.Add(json); return Task.FromResult(PushSendOutcome.Accepted); }
+    }
+
+    /// The push worker was behind: what it still had to send names the task.
+    [Theory]
+    [InlineData("Task deleted", 0)]
+    [InlineData("Message deleted", 0)]
+    [InlineData("Task deleted yesterday", 1)]
+    public async Task A_push_that_still_waits_is_not_sent(string body, int sent)
+    {
+        await using var h = await ProjectDHost.StartAsync();
+        var (now, db, web) = (DateTime.UtcNow, h.T.Verify(), new Browser());
+        db.PushSubscriptions.Add(new PushSubscription { Id = Guid.NewGuid(), UserId = h.Member.Id, Endpoint = "https://fcm.googleapis.com/fcm/send/x", P256dh = "k", Auth = "a", Label = "Chrome", CreatedAt = now, LastSeenAt = now });
+        db.AuthSessions.Add(new AuthSession { Id = Guid.NewGuid(), UserId = h.Member.Id, RefreshTokenHash = "x", CreatedAt = now, ExpiresAt = now.AddDays(90) });
+        await db.SaveChangesAsync();
+        await Projects(h.T).AssignUserAsync(h.Owner.Id, await TaskAsync(h), h.Member.Id, null, default);
+        h.T.Verify().NotificationRequests.ExecuteUpdate(s => s.SetProperty(r => r.Body, body));
+        await new PushDispatcher(h.T.Verify(), web, new EphemeralDataProtectionProvider(), NullLogger<PushDispatcher>.Instance).ProcessAsync(DateTime.UtcNow, default);
+        Assert.Equal(sent, web.Shown.Count);
+    }
+
+    [Theory]
+    [InlineData("Sari mentioned you in Pump: urgent", "Sari mentioned you in a task")]
+    [InlineData("Task moved: Pump: urgent", "Task moved")]
+    [InlineData("Your request is done", "Your request is done")]
+    public void The_title_no_longer_names_the_task(string title, string expected) => Assert.Equal(expected, ProjectNotifications.TitleWithoutTask(title));
 }

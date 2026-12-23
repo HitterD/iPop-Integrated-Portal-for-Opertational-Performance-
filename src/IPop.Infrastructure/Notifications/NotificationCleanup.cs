@@ -11,6 +11,10 @@ namespace IPop.Infrastructure.Notifications;
 public static class NotificationCleanup
 {
     public const string DeletedText = "Message deleted";
+    public const string TaskDeletedText = "Task deleted";
+
+    /// The source is gone: a push that still waits is not sent.
+    internal static bool IsDeletedText(string body) => body is DeletedText or TaskDeletedText;
 
     /// Toasts older than this are gone from Windows and phones anyway.
     public static readonly TimeSpan ToastLife = TimeSpan.FromDays(3);
@@ -28,9 +32,9 @@ public static class NotificationCleanup
         return rows.SelectMany(r => r.Deliveries).Select(d => d.UserId).Distinct().ToList();
     }
 
-    internal static void StageDeletedText(IEnumerable<NotificationRequest> rows)
+    internal static void StageDeletedText(IEnumerable<NotificationRequest> rows, string text = DeletedText)
     {
-        foreach (var r in rows) { r.Body = DeletedText; r.UpdatedAt = DateTime.UtcNow; }
+        foreach (var r in rows) { r.Body = text; r.UpdatedAt = DateTime.UtcNow; }
     }
 
     /// Queues a "close" for toasts with this tag. The push worker sends it to the browsers and phones that showed one, tells the

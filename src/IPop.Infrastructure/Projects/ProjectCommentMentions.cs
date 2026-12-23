@@ -29,7 +29,7 @@ public static class ProjectCommentMentions
             var snippet = content.Length > 140 ? content[..140] + "…" : content;
             try
             {
-                await gateway.PublishInternalAsync("projects", "project.task_mention", $"{author} mentioned you in {task.Title}",
+                await gateway.PublishInternalAsync("projects", "project.task_mention", $"{author}{ProjectNotifications.MentionedIn}{task.Title}",
                     $"\"{snippet}\" · {task.ProjectName}", new NotificationTarget(UserId: m.UserId), authorId,
                     $"{ProjectNotifications.CommentKey(commentId)}-{m.UserId:N}", "normal",
                     $"/projects/{task.ProjectId}?task={taskId}", ct);

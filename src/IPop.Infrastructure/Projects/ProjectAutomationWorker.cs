@@ -2,6 +2,7 @@ using System.Text.Json;
 using IPop.Application.Notifications;
 using IPop.Application.Projects;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Notifications;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +13,8 @@ namespace IPop.Infrastructure.Projects;
 
 /// Time-driven automation rules, checked every minute against the server's local time:
 /// weekly_recurring_task from 07:30 on the chosen weekday, due_tomorrow_remind from 08:00.
-/// Both are safe to re-run: a task is created once per week (LastRunAt) and a reminder is sent once per task per day.
+/// Every tick also cleans the notifications of deleted tasks.
+/// All are safe to re-run: a task is created once per week (LastRunAt) and a reminder is sent once per task per day.
 public sealed class ProjectAutomationWorker(IServiceScopeFactory scopeFactory, ILogger<ProjectAutomationWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -55,6 +57,17 @@ public sealed class ProjectAutomationWorker(IServiceScopeFactory scopeFactory, I
     /// <param name="localNow">Server wall-clock time (decides which rules are due).</param>
     public static async Task RunOnceAsync(IPopDbContext db, INotificationGatewayService? gateway, DateTime localNow, DateTime utcNow, ILogger log, CancellationToken ct)
     {
+        try
+        {
+            var cleaned = await ProjectNotifications.CleanDeletedTasksAsync(db, utcNow, ct);
+            if (cleaned > 0) log.LogInformation("{Count} notifications of deleted tasks now read \"Task deleted\"", cleaned);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            TargetNotifications.ForgetUnsaved(db);   // must not break the rules below
+            log.LogWarning(ex, "Cleaning notifications of deleted tasks failed");
+        }
+
         var time = localNow.TimeOfDay;
         if (time >= new TimeSpan(7, 30, 0)) await WeeklyTasksAsync(db, localNow, utcNow, log, ct);
         if (time >= new TimeSpan(8, 0, 0) && gateway is not null) await DueTomorrowAsync(db, gateway, localNow, utcNow, log, ct);
