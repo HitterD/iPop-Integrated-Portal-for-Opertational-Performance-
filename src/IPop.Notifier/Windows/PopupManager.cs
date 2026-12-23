@@ -72,7 +72,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (s.HideMessageToasts) continue;
             if (s.Popups != "on" || Held(newest, s)) { foreach (var n in group) Hold(n); continue; }
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
-            Toasts.ShowNotice(newest with { Title = title }, api.Server);
+            Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
         }
         foreach (var n in fresh.Where(n => n.NeedsAction)) backlog.Enqueue(n);
         backlogTotal = backlogShown + backlog.Count + (backlogWindow is null ? 0 : 1);
@@ -80,6 +80,9 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         NextBacklog();
         CountChanged?.Invoke();
     }
+
+    private void Remember((string Tag, string Group) toast, IEnumerable<Notice> items) => ToastRecord.Remember(state.Toasts,
+        new ToastRecord { Tag = toast.Tag, Group = toast.Group, Ids = [.. items.Select(n => n.Id)], At = items.Min(n => n.At) });
 
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");
@@ -142,7 +145,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Toasts.ShowNotice(n, api.Server); Sounds.Play(Sounds.For(n), s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(Sounds.For(n), s); }
             }
             state.Save();
             CountChanged?.Invoke();
@@ -185,9 +188,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
 
     private void SnoozeAgain(Notice n, DateTime? until)
     {
-        if (!snoozed.Add(n.Id)) return;
         var now = DateTime.UtcNow;
-        var due = until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor;
+        Schedule(n, until is { } u && u > now && u < now.AddDays(8) ? u : now + SnoozeFor);
+    }
+
+    private void Schedule(Notice n, DateTime due)
+    {
+        if (!snoozed.Add(n.Id)) return;
         dueAgain.Add((n, due));
         snoozeTimer ??= new System.Windows.Forms.Timer { Interval = 15_000 };
         snoozeTimer.Tick -= OnSnoozeTick;
@@ -204,7 +211,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             snoozed.Remove(due.Notice.Id);
             state.Shown.Remove(due.Notice.Id);
             state.Held.Remove(due.Notice.Id);
-            Show(due.Notice with { Priority = "high" });
+            Show(due.Notice with { Priority = "high", Again = true });
         }
         if (dueAgain.Count == 0) snoozeTimer?.Stop();
     }
@@ -308,9 +315,11 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public void CloseAll()
     {
         dueAgain.Clear(); snoozed.Clear(); snoozeTimer?.Stop();
+        readAway.Clear();
         waiting.Clear();
         backlog.Clear();
         ResetChat();
+        seenOpen.Clear();
         actCount = 0;
         foreach (var w in open.ToList()) w.Close();
     }
@@ -324,7 +333,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// The style changed in Settings: open windows/cards are rebuilt in the new style.
     public void Restyle()
     {
-        var notices = open.Select(w => w.Notice).Concat(waiting).ToList();
+        var notices = open.Select(w => (w.Notice, w.Manual)).Concat(waiting.Select(n => (Notice: n, Manual: false))).ToList();
         var card = chatCard?.Notice;
         ForgetChatCard(); // the chat card is tracked again below; the other chats stay
         waiting.Clear();
@@ -333,10 +342,11 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         restyling = false;
         open.Clear();
         var s = settings.Effective(DateTime.UtcNow);
-        foreach (var n in notices)
+        foreach (var (n, manual) in notices)
         {
-            if (s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
-            else Open(n, s, minimized: false, chat: card is not null && n.Id == card.Id);
+            // Opened by hand stays opened by hand: a window of its own, never queued behind the stack.
+            if (!manual && s.Style == "stack" && !StackHasRoom()) waiting.Enqueue(n);
+            else Open(n, manual ? s with { Style = "windows" } : s, minimized: false, chat: card is not null && n.Id == card.Id, manual: manual);
         }
         Layout();
     }

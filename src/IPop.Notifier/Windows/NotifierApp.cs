@@ -121,6 +121,7 @@ public sealed partial class NotifierApp : ApplicationContext
         tick.Start();
         unreadSoon.Tick += (_, _) => { unreadSoon.Stop(); _ = RefreshUnreadAsync(); };
         inboxSoon.Tick += (_, _) => { inboxSoon.Stop(); if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); };
+        syncSoon.Tick += (_, _) => { syncSoon.Stop(); _ = SyncElsewhereAsync(); };
 
         // Sign-in depends on the saved session only: an update restart (--updated) or a Start menu start keeps it.
         var plan = StartupPlan.Decide(args, api.IsSignedIn);
@@ -165,9 +166,9 @@ public sealed partial class NotifierApp : ApplicationContext
         feed = new Feed(api, state);
         feed.Received += n => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.Show(n); RefreshUnreadSoon(); });
         feed.Backlog += items => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ShowBacklog(items); RefreshUnreadSoon(); });
-        feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); });
-        feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); RefreshUnreadSoon(); });
-        feed.ReadElsewhere += () => Post(RefreshUnreadSoon);
+        feed.TicketChatRead += refs => Post(() => { foreach (var r in refs) Toasts.RemoveTicket(r); RefreshUnreadSoon(); SyncSoon(); });
+        feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); state.Toasts.RemoveAll(t => t.Room == room); RefreshUnreadSoon(); SyncSoon(); });
+        feed.ReadElsewhere += () => Post(() => { RefreshUnreadSoon(); SyncSoon(); });
         feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
         feed.ChatToast += t => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnChatToast(t); });
         feed.Remote += (ev, n) => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnRemote(ev, n); });
@@ -177,8 +178,10 @@ public sealed partial class NotifierApp : ApplicationContext
             if (generation != api.Generation || ct.IsCancellationRequested) return;
             if (c) lastConnectedAt = DateTime.Now;
             connected = c; UpdateTray(); if (inbox is { IsDisposed: false }) inbox.Connection(c);
+            if (c) SyncSoon(); // what happened while the connection was down
         });
         try { await feed.StartAsync(ct); } catch (OperationCanceledException) { }
+        SyncSoon(); // toasts from before a restart
         await RefreshUnreadAsync();
     }
 
@@ -195,6 +198,8 @@ public sealed partial class NotifierApp : ApplicationContext
         if (s.HideMessageToasts) return;
         if (s.Popups != "on" || popups.Held(n, s)) return;
         Toasts.ShowChat(t);
+        ToastRecord.Remember(state.Toasts, new ToastRecord { Tag = Toasts.TagOf(t.Tag), Room = Toasts.RoomOf(t.Url), At = DateTime.UtcNow });
+        state.Save();
         Sounds.Play(Sounds.ForModule(t.Title.Contains(" · ") ? "group" : "dm"), s);
     }
 
@@ -310,7 +315,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.LastShownAt = null; state.SettingsJson = null;
+                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null;
                 soundPrefs.Reset();
                 state.Save();
                 UpdateTray();

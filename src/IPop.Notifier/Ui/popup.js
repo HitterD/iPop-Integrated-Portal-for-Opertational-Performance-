@@ -228,9 +228,10 @@
     });
     const inp = box.querySelector('[data-reply]'), sendBtn = box.querySelector('[data-fsend]');
     if (inp) {
-      inp.addEventListener('input', () => { sendBtn.disabled = !inp.value.trim(); fullDraft = inp.value; });
+      // A typed quick reply counts as replying: the window is not closed or taken over under the person's hands.
+      inp.addEventListener('input', () => { sendBtn.disabled = !inp.value.trim(); fullDraft = inp.value; post({ type: 'replying', on: !!inp.value.trim() }); });
       // The quick reply is one line: Enter sends (mail too). Formatting and long replies: open it in iPop.
-      inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFull(box); } if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; fullDraft = ''; sendBtn.disabled = true; } });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFull(box); } if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; fullDraft = ''; sendBtn.disabled = true; post({ type: 'replying', on: false }); } });
       inp.addEventListener('focus', () => post({ type: 'focus' }));
     }
     const file = box.querySelector('[data-file]');
@@ -272,6 +273,7 @@
     btn.classList.remove('busy'); inp.disabled = false;
     if (fail) { btn.disabled = false; failSnack(fail); inp.focus(); return; }
     inp.value = ''; fullDraft = ''; fullAtt = ''; btn.disabled = true;
+    post({ type: 'replying', on: false });
     box.querySelectorAll('.attq span').forEach(s => s.remove());
     const convo = box.querySelector('[data-convo]');
     if (convo) {
@@ -523,7 +525,9 @@
       e.stopPropagation(); m.remove();
       const o = opts[+b.dataset.sn];
       const until = o.at.toISOString();
-      const done = room ? await window.popupChat.snoozeChat(api, n, room, until) : (await onRow('snooze', { until })).ok && o;
+      const res = room ? null : await onRow('snooze', { until });
+      if (res && isGone(res)) return finishGone();
+      const done = room ? await window.popupChat.snoozeChat(api, n, room, until) : res.ok && o;
       if (done) finish(done.text, done.again === false ? 'done' : 'snooze', until); else { free(); snack("Couldn't snooze. Try again."); }
     };
     setTimeout(() => document.addEventListener('click', () => { if (m.isConnected) { m.remove(); free(); } }, { once: true }), 0);
@@ -534,8 +538,12 @@
   // Snooze / read of this notification (a live chat card has a made-up id: popup-chat.js rowId finds the real one).
   const onRow = async (action, body) => {
     const id = await window.popupChat.rowId(api, N);
-    return id ? api('POST', `api/notifications/v1/notifications/${id}/${action}`, body) : { ok: false, status: 404 };
+    // No row found for a made-up id is not "deleted": it may not be written yet, or iPop wasn't reachable.
+    return id ? api('POST', `api/notifications/v1/notifications/${id}/${action}`, body) : { ok: false, status: 0 };
   };
+  // 404 = deleted elsewhere: trying again can never work, so say so and close.
+  const isGone = r => !!r && r.status === 404;
+  const finishGone = () => finish('This notification no longer exists', 'gone');
   const markRead = () => onRow('read');
   // Footer (1.4.0): the tool with cls 'p' is row 1; the others are row 2 (≤3, else "More" — `more: true` goes there
   // first); cls 'r' = soft red. "Open in iPop" as the main action, "Open" in row 2. Always "Mark as read" in full.
@@ -547,19 +555,30 @@
   const failStrip = () => loaded && view.detailFailed
     ? `<div class="dfail" role="status">${IC('cloud-off')}<span>Showing the short version. The full message couldn't load.</span><button type="button" data-retry>${IC('rotate-cw')}Retry</button></div>` : '';
 
+  // What a "Mark as read" came to (tests/notifier-popup-gone.test.cjs).
+  function readOutcome(res) {
+    const failed = res.filter(r => !(r && r.ok));
+    if (!failed.length) return 'read';
+    if (failed.every(isGone)) return 'gone';
+    return failed.some(r => !r || !r.status || r.status >= 500) ? 'offline' : 'failed';
+  }
+  window.__notifierReadOutcome = readOutcome;
+
   // Mark as read closes the window only once iPop saved it; a failure keeps it open with the reason and Try again.
   async function saveRead(b, fn) {
     const box = root.firstElementChild; if (!box) return;
     box.querySelectorAll('.rerr').forEach(x => x.remove());
     const html = b ? b.innerHTML : '';
     if (b) b.innerHTML = IC('loader-circle', 'spin') + (b.classList.contains('ib2') ? '' : 'Saving…');
-    let ok = false;
-    try { ok = [].concat(await fn()).every(r => r && r.ok); } catch { ok = false; }
-    if (ok) return closeOut('read');
+    let res = [];
+    try { res = [].concat(await fn()); } catch { res = [null]; }
+    const outcome = readOutcome(res);
+    if (outcome === 'read') return closeOut('read');
+    if (outcome === 'gone') return finishGone();
     if (b && document.body.contains(b)) b.innerHTML = html;
     const foot = box.querySelector('.tools, .factions, .acts'); if (!foot) return;
     const err = document.createElement('div'); err.className = 'rerr'; err.setAttribute('role', 'alert');
-    err.innerHTML = `${IC('circle-alert')}<span>Couldn't mark it as read. iPop isn't reachable right now.</span><button type="button">Try again</button>`;
+    err.innerHTML = `${IC('circle-alert')}<span>Couldn't mark it as read.${outcome === 'offline' ? " iPop isn't reachable right now." : ''}</span><button type="button">Try again</button>`;
     foot.before(err);
     err.querySelector('button').onclick = () => { err.remove(); saveRead(b && document.body.contains(b) ? b : null, fn); };
     size();
@@ -658,6 +677,7 @@
     const list = box.querySelector('.attq') || box.querySelector('.att');
     for (const f of [...input.files].slice(0, 5)) {
       if (f.size > 25 * 1024 * 1024) { snack(`${f.name} is too large here — attach it in iPop.`); continue; }
+      post({ type: 'replying', on: true }); // an attached file is a reply in the making
       const chip = document.createElement('span'); chip.innerHTML = IC('loader-circle', 'spin') + esc(f.name); list.appendChild(chip); size();
       const data = await new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(f); });
       const r = await new Promise(res => { const idn = Math.random(); const h = m => { if (m.ref === idn) res(m); }; app.on('uploadResult', h); post({ type: 'upload', ref: idn, name: f.name, mime: f.type || 'application/octet-stream', data }); });
