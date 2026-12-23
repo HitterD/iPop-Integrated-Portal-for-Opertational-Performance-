@@ -268,7 +268,7 @@ else
                     }
                     @if (!string.IsNullOrEmpty(t.HardwareType))
                     {
-                        <div class="r"><span>Installation</span><span class="v">@t.HardwareType · @TicketUi.ScheduleLabel(t.ScheduledDate, t.ScheduledTime)</span></div>
+                        <div class="r"><span>Installation</span><span class="v">@TicketUi.InstallLine(t.HardwareType, t.Visit, t.ScheduledDate, t.ScheduledTime)</span></div>
                     }
                     @if (!string.IsNullOrEmpty(t.Device)) { <div class="r"><span>Device</span><span class="v">@t.Device</span></div> }
                     @if (!string.IsNullOrEmpty(t.Software)) { <div class="r"><span>Software</span><span class="v">@t.Software</span></div> }

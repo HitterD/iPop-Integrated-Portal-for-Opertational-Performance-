@@ -623,7 +623,7 @@ public sealed partial class TicketService(
     private bool Apply(Ticket row, IdeskTicket it)
     {
         var before = (row.Status, row.AssigneeName, row.TicketNumber, row.Title, row.Priority, row.Category, row.SlaTarget,
-            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd);
+            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd, row.ScheduledDate);
         row.IdeskTicketId = it.TicketId;
         row.TicketNumber = it.TicketNumber ?? row.TicketNumber;
         row.Status = it.Status;
@@ -634,6 +634,8 @@ public sealed partial class TicketService(
         row.AssigneeName = it.AssigneeName;
         row.SlaTarget = it.SlaTarget;
         if (it.Visit is { } visit) { row.VisitStart = visit.Start; row.VisitEnd = visit.End; }
+        // No slot at all: the one picked on the form is gone too, or it would show up again as the fallback.
+        else if (it.NoVisit) { row.VisitStart = null; row.VisitEnd = null; row.ScheduledDate = null; row.ScheduledTime = null; }
         else if (it.Origin == OriginIdesk || row.VisitStart is not null) { row.VisitStart = null; row.VisitEnd = null; }
         row.ResolvedAt = it.ResolvedAt;
         row.ClosedAt = it.ClosedAt;
@@ -641,7 +643,7 @@ public sealed partial class TicketService(
         row.UpdatedAt = it.UpdatedAt > row.UpdatedAt ? it.UpdatedAt : row.UpdatedAt;
         row.RemovedAt = null;
         return before != (row.Status, row.AssigneeName, row.TicketNumber, row.Title, row.Priority, row.Category, row.SlaTarget,
-            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd);
+            row.ResolvedAt, row.ClosedAt, row.Url, row.IdeskTicketId, row.RemovedAt, row.VisitStart, row.VisitEnd, row.ScheduledDate);
     }
 
     private void AddEvent(Ticket row, string kind, string? from, string? to, string? assignee, DateTime at) =>

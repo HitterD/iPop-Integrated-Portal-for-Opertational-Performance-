@@ -818,7 +818,7 @@ public partial class TicketTests
         await x.Svc.ApplyWebhookAsync(Webhook("v2", "ticket.visit_changed", remote with { UpdatedAt = DateTime.UtcNow }, visit: moved));
         ev = await x.T.Verify().CalendarEvents.SingleAsync();
         Assert.Equal(new DateTime(2026, 10, 14, 7, 0, 0, DateTimeKind.Utc), ev.StartAt);
-        Assert.Contains(x.Gw.Sent, n => n.Message.Contains("\nICT visit moved to Wed 14 Oct, 14:00.\n"));
+        Assert.Contains(x.Gw.Sent, n => n.Message.Contains("\nRequested time changed to Wed 14 Oct, 14:00.\n"));
 
         await x.Svc.ApplyWebhookAsync(Webhook("v3", "ticket.status_changed",
             remote with { Status = TicketStatus.Cancelled, UpdatedAt = DateTime.UtcNow.AddSeconds(1) }, visit: moved));
