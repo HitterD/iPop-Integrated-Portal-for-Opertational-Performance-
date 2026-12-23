@@ -25,7 +25,7 @@ public class NotificationQuickActionTests
         public List<string> Sent { get; } = [];
         public List<string> Read { get; } = [];
         public string Answer = "pending", MeetingStatus = "aktif", TaskStatus = "todo", MemoBody = "Warehouses close on 30 December.";
-        public bool Acknowledged, MemoHasFile, Gone;
+        public bool Acknowledged, MemoHasFile, Gone, MemoHtml;
         public int MemoVersion = 3;
         /// Status and code the next action is refused with; null = it succeeds.
         public (HttpStatusCode Status, string Code)? Refuse;
@@ -59,7 +59,7 @@ public class NotificationQuickActionTests
                 });
                 if (path == $"/api/news/{Memo}") return Ok(new NewsDetailDto(Memo, "memo", "Stock count", MemoBody, "published", Guid.NewGuid(), "Human Capital", "", null, null, null,
                     null, DateTime.UtcNow, false, null, true, [], [], Acknowledged, 0, 1, DateTime.UtcNow, DateTime.UtcNow, DateTime.UtcNow.AddDays(3),
-                    BodyFormat: MemoBody.StartsWith('<') ? "html" : "plain", Attachments: MemoHasFile ? [new NewsAttachmentDto(Guid.NewGuid(), "plan.pdf", "application/pdf", 10)] : [], ContentVersion: MemoVersion));
+                    BodyFormat: MemoHtml || MemoBody.StartsWith('<') ? "html" : "plain", Attachments: MemoHasFile ? [new NewsAttachmentDto(Guid.NewGuid(), "plan.pdf", "application/pdf", 10)] : [], ContentVersion: MemoVersion));
                 if (path == $"/api/projects/tasks/{Task_}") return Ok(TaskDto());
                 return new(HttpStatusCode.NotFound);
             }
@@ -101,7 +101,7 @@ public class NotificationQuickActionTests
 
     private static IRenderedComponent<NotificationQuickAction> Render(BunitContext ctx, QuickKind kind, Guid id)
     {
-        var cut = ctx.Render<NotificationQuickAction>(p => p.Add(x => x.Target, new QuickTarget(kind, id)).Add(x => x.Excerpt, "excerpt"));
+        var cut = ctx.Render<NotificationQuickAction>(p => p.Add(x => x.Target, new QuickTarget(kind, id)).Add(x => x.Excerpt, "excerpt").Add(x => x.Chosen, true));
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=status][aria-label=Loading]")));
         return cut;
     }
@@ -182,6 +182,7 @@ public class NotificationQuickActionTests
     [Theory]
     [InlineData(true, "Warehouses close.")]
     [InlineData(false, "<p>Read the plan</p><img src=\"x.png\">")]
+    [InlineData(false, "<p>Fill in <a href=\"https://example.invalid/form\">the form</a> today.</p>")]
     public async Task A_memo_with_more_than_text_is_not_confirmed_from_here(bool file, string body)
     {
         var api = new Api { MemoHasFile = file, MemoBody = body };
@@ -190,6 +191,45 @@ public class NotificationQuickActionTests
         var cut = Render(ctx, QuickKind.Memo, Memo);
         Assert.Empty(cut.FindAll("[data-a=confirm]"));
         if (file) Assert.Contains("Open it to read everything", cut.Markup);
+    }
+
+    [Fact]
+    public async Task A_long_memo_is_shown_to_its_last_word_before_it_can_be_confirmed()
+    {
+        var api = new Api { MemoBody = "<p>" + string.Concat(Enumerable.Repeat("Count every pallet in the warehouse. ", 200)) + "</p><p>The last word is Friday.</p>" };
+        var (ctx, _) = await Context(api);
+        using var _c = ctx;
+        var cut = Render(ctx, QuickKind.Memo, Memo);
+        Assert.Contains("The last word is Friday.", cut.Find(".notifs-dt-text").TextContent);
+        Assert.Single(cut.FindAll("[data-a=confirm]"));
+    }
+
+    [Fact]
+    public async Task A_memo_longer_than_the_preview_reads_is_not_confirmed_from_here()
+    {
+        var api = new Api { MemoBody = "<p>" + new string('a', 100_001) + "</p>" };
+        var (ctx, _) = await Context(api);
+        using var _c = ctx;
+        var cut = Render(ctx, QuickKind.Memo, Memo);
+        Assert.Empty(cut.FindAll("[data-a=confirm]"));
+    }
+
+    [Fact]
+    public async Task A_memo_selected_for_the_person_is_not_fetched_until_they_ask()
+    {
+        var api = new Api();
+        api.Rows.Add(new FakeRow { GroupKey = $"news:{Memo}", Category = "news", EventType = "memo.mandatory", Title = "Stock count", Body = "Warehouses close.",
+            Needs = "ack", TargetUrl = $"/news/{Memo}" });
+        var (ctx, _) = await Context(api);
+        using var _c = ctx;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => cut.Find("[data-a=read-memo]"));
+        Assert.DoesNotContain(api.Read, p => p.StartsWith("/api/news/"));
+        Assert.Empty(cut.FindAll("[data-a=confirm]"));
+
+        cut.FindAll(".notifs-row")[0].Click();   // the person opens the row themselves
+        cut.WaitForAssertion(() => cut.Find("[data-a=confirm]"));
+        Assert.Single(api.Read, p => p.StartsWith("/api/news/"));
     }
 
     [Fact]
@@ -213,6 +253,7 @@ public class NotificationQuickActionTests
         using var _c = ctx;
         var cut = Render(ctx, QuickKind.Task, Task_);
         Assert.Contains("3 of 4 done", cut.Markup);
+        Assert.Contains("To do", cut.Find(".notifs-info").TextContent);
         cut.Find("[data-a=complete]").Click();
         cut.WaitForAssertion(() => Assert.Contains("This task is complete.", cut.Markup));
         var card = toasts.Active.Single(t => t.Undo != null);
@@ -234,6 +275,14 @@ public class NotificationQuickActionTests
         cut.Find("[data-a=complete]").Click();
         cut.WaitForAssertion(() => Assert.Contains(said, cut.Find("[role=alert]").TextContent));
         Assert.Single(cut.FindAll("[data-a=complete]"));
+    }
+
+    [Fact]
+    public async Task A_task_under_way_reads_In_progress()
+    {
+        var (ctx, _) = await Context(new Api { TaskStatus = "doing" });
+        using var _c = ctx;
+        Assert.Contains("In progress", Render(ctx, QuickKind.Task, Task_).Find(".notifs-info").TextContent);
     }
 
     [Fact]

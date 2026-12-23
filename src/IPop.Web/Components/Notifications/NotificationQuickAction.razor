@@ -39,6 +39,12 @@
                 <button type="button" class="nf-soft" data-a="decline" @onclick='() => Answer("decline")'><i data-lucide="x"></i><span>Decline</span></button>
             </div>
         }
+        else if (MemoWaits)
+        {
+            <div class="notifs-acts">
+                <button type="button" class="nf-soft" data-a="read-memo" @onclick="ReadMemoHere"><i data-lucide="book-open"></i><span>Read the memo here</span></button>
+            </div>
+        }
         else if (CanConfirm)
         {
             <div class="notifs-acts">

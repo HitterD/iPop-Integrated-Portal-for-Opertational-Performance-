@@ -375,7 +375,7 @@
 
                                 @if (quick is not null)
                                 {
-                                    <NotificationQuickAction @key="(n.Key, n.At)" Target="quick" Excerpt="@Masked(BodyText(n))" />
+                                    <NotificationQuickAction @key="(n.Key, n.At)" Target="quick" Excerpt="@Masked(BodyText(n))" Chosen="chosenKey == n.Key" />
                                 }
 
                                 @if (CanReply(n))

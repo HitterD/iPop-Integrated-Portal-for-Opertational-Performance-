@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using IPop.Application.News;
 using IPop.Application.Notifications;
 using IPop.Application.Projects;
@@ -42,6 +43,9 @@ public partial class NotificationQuickAction : ComponentBase
     [Parameter, EditorRequired] public QuickTarget Target { get; set; } = default!;
     /// The notification's own text, shown when the module has nothing better to show (already masked).
     [Parameter] public string Excerpt { get; set; } = "";
+    /// The person opened this row (it was not just selected for them). Reading a memo counts as reading it in News, so it
+    /// is only fetched then.
+    [Parameter] public bool Chosen { get; set; }
 
     private sealed record Meeting(Guid Id, DateTime StartAt, DateTime EndAt, string? Location, string? RoomName, string OrganizerName,
         string Status, List<Attendee>? Attendees, int AcceptCount, int DeclineCount, int PendingCount, string? Agenda);
@@ -66,16 +70,39 @@ public partial class NotificationQuickAction : ComponentBase
 
     private string Text => revealed ? originalText : shownText;
     private bool HiddenValue => shownText != originalText;
+    private bool asked;
+    private bool fetched;
+    private bool MemoWaits => Kind == QuickKind.Memo && !Chosen && !asked;
 
     private string? MyAnswer => meeting?.Attendees?.FirstOrDefault(a => a.UserId == Auth.Me?.UserId)?.RsvpStatus;
     private bool CanAnswer => meeting is { Status: "aktif" } m && Utc(m.EndAt) > DateTime.UtcNow && MyAnswer == "pending";
     private bool CanConfirm => memo is { RequiresAcknowledgement: true, IsAcknowledged: false, Status: "published" } && memoWhole;
     private bool CanComplete => task is not null && task.Status != "done";
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
+        if (fetched) return;
+        if (MemoWaits)
+        {
+            shownText = originalText = Excerpt;
+            loading = false;
+            return;
+        }
+        await FetchAsync();
+    }
+
+    private async Task FetchAsync()
+    {
+        fetched = true;
+        loading = true;
         await LoadAsync();
         loading = false;
+    }
+
+    private Task ReadMemoHere()
+    {
+        asked = true;
+        return FetchAsync();
     }
 
     private Task LoadAsync() => Kind switch
@@ -141,9 +168,11 @@ public partial class NotificationQuickAction : ComponentBase
         if (memo is null) { shownText = originalText = Excerpt; return; }
 
         var html = memo.BodyFormat == "html";
-        (shownText, originalText) = html ? MailPreviewText.Both(memo.Body) : (PasscodeMask.Body(memo.Body), memo.Body);
+        // Never cut here: what the person confirms must stand above the button.
+        (shownText, originalText) = html ? MailPreviewText.Both(memo.Body, int.MaxValue) : (PasscodeMask.Body(memo.Body), memo.Body);
         // News lets nobody confirm a memo they did not see: offered here only when the text above is all of it.
-        memoWhole = memo.Video is null && memo.Attachments is not { Count: > 0 } && !(html && HasMedia(memo.Body));
+        memoWhole = memo.Video is null && memo.Attachments is not { Count: > 0 }
+            && !(html && (memo.Body.Length > MailPreviewText.MaxHtml || MoreThanText().IsMatch(memo.Body)));
 
         Facts = ("Memo", Rows(
             ("From", IPop.Application.PersonName.Display(memo.AuthorName)),
@@ -151,12 +180,13 @@ public partial class NotificationQuickAction : ComponentBase
 
         state = !memo.RequiresAcknowledgement || memo.Status != "published" ? null
             : memo.IsAcknowledged ? new("circle-check", "You confirmed this memo.")
-            : !memoWhole ? new("info", "This memo has more than text (files, pictures or video). Open it to read everything and confirm there.")
+            : !memoWhole ? new("info", "This memo has more than text (files, links, pictures or video). Open it to read everything and confirm there.")
             : null;
     }
 
-    private static bool HasMedia(string body) =>
-        new[] { "<img", "<video", "<audio", "<iframe", "<table", "<figure", "<object", "<embed" }.Any(tag => body.Contains(tag, StringComparison.OrdinalIgnoreCase));
+    /// Markup the plain text would not show: a picture or a file, but also a link, whose address is not in the words.
+    [GeneratedRegex(@"<(?:a|img|video|audio|iframe|table|figure|object|embed|svg|canvas)(?![a-z0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex MoreThanText();
 
     private async Task LoadTask()
     {
@@ -175,7 +205,7 @@ public partial class NotificationQuickAction : ComponentBase
 
     private static string StatusName(string status) => status switch
     {
-        "todo" => "To do", "inprogress" or "in_progress" => "In progress", "review" => "In review", "done" => "Done", _ => status,
+        "todo" => "To do", "doing" => "In progress", "review" => "In review", "done" => "Done", _ => status,
     };
 
     private static IReadOnlyList<NotificationFacts.Row> Rows(params (string Label, string? Value)[] rows) =>
