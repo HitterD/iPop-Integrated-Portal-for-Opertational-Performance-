@@ -144,6 +144,32 @@ public class HubNeedsTests
         Assert.True(await v.NotificationDeliveries.AnyAsync(d => d.UserId == w.Dedi.Id && d.NeedsResolvedAt == null && d.TargetKey == $"hub:{other}"));
     }
 
+    /// She never opened the topic: a solved topic can't be answered, so her question must not wait for ever.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unread_question_ends_when_the_topic_is_solved(bool beforeItsNotification)
+    {
+        var w = HubWorld.Make(); var s = Over(w, w.T.Db);
+        var topic = await TopicAsync(w, s);
+        async Task SolveAsync()
+        {
+            await using var other = w.T.Verify();
+            var core = Over(w, other).Core;
+            var res = new HubResolutionService(other, core, new HubTopicBuilder(core), HubWorld.Projects.New().Service);
+            Assert.True((await res.AddPointAsync(w.Rina.Id, topic, new HubPointRequest(HubPointKinds.Decision, "Stop buying.", null, null), default)).Success);
+            Assert.True((await res.SolveAsync(w.Rina.Id, topic, new HubSolveRequest(false, null), default)).Success);
+        }
+        await using var racing = With(w, Saving<NotificationDelivery>(EntityState.Added), SolveAsync);
+        await PostAsync(beforeItsNotification ? Over(w, racing) : s, w.Rina.Id, topic, "How many?", ask: w.Yuli.Id);
+        if (!beforeItsNotification)
+        {
+            Assert.Equal(["hub.ask"], await OpenAsync(w, w.Yuli.Id));
+            await SolveAsync();
+        }
+        Assert.Empty(await OpenAsync(w, w.Yuli.Id));
+    }
+
     /// The page shows the post (another live update) and marks it read before the mention is in the inbox.
     [Fact]
     public async Task A_mention_read_before_its_notification_was_written_does_not_stay()

@@ -18,7 +18,7 @@ public sealed partial class HubCore
             var open = db.NotificationDeliveries.AsNoTracking()
                 .Where(d => d.TargetKey == key && d.Needs == NotificationNeed.Reply && d.NeedsResolvedAt == null);
             if (people is not null) open = open.Where(d => people.Contains(d.UserId));
-            var rows = await open.Select(d => new { d.UserId, d.Request.TargetUrl }).ToListAsync();
+            var rows = await open.Select(d => new { d.UserId, d.Request.EventType, d.Request.TargetUrl }).ToListAsync();
             if (rows.Count == 0) return;
 
             var asked = await (from a in db.HubAsks.AsNoTracking()
@@ -31,11 +31,11 @@ public sealed partial class HubCore
             var posts = await db.HubPosts.AsNoTracking().Where(p => linked.Contains(p.Id) && p.TopicId == topicId && p.DeletedAt == null)
                 .ToDictionaryAsync(p => p.Id, p => p.CreatedAt);
 
-            // A deleted post, or a row without one, has nothing left to read.
-            bool Unread(Guid user, string? url) => PostOf(url) is { } id && posts.TryGetValue(id, out var at)
+            // Only a mention waits to be read, and a deleted post has nothing left to read. Questions are decided by "asked" alone.
+            bool Unread(Guid user, string type, string? url) => type == "hub.mention" && PostOf(url) is { } id && posts.TryGetValue(id, out var at)
                 && !(read.GetValueOrDefault(user) is { } upTo && upTo >= at);
             var done = rows.GroupBy(r => r.UserId)
-                .Where(g => !asked.Contains(g.Key) && !g.Any(r => Unread(g.Key, r.TargetUrl))).Select(g => g.Key).ToList();
+                .Where(g => !asked.Contains(g.Key) && !g.Any(r => Unread(g.Key, r.EventType, r.TargetUrl))).Select(g => g.Key).ToList();
             await needs.ResolveAsync(done, key, NotificationNeed.Reply, CancellationToken.None);
         });
 
