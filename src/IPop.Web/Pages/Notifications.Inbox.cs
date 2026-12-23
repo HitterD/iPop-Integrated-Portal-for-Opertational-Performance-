@@ -170,6 +170,7 @@ public partial class Notifications
             if (seq != reloadSeq || query != CurrentQuery || disposed) return;
             if (fetched is null) { loadFailed = true; return; }
             var gone = await DeletedAsync(fetched.Items);
+            if (await OpenRowLeftAsync(fetched.Items, gone) is { } left) gone.Add(left);
             var scrolled = items.Count > 0 && await ScrollTopAsync() > 40;
             if (seq != reloadSeq || disposed) return;
             loadFailed = false;
@@ -259,6 +260,35 @@ public partial class Notifications
         }
         catch { return []; }
     }
+
+    /// The open row stays although the list no longer returns it: it was read, resolved or lies further down. Snoozed or
+    /// done elsewhere (the Notifier, another tab) it must go like any other row, so the server is asked which. Returns its
+    /// key when it left this view; else its unread count is brought up to date. A failed question changes nothing.
+    private async Task<string?> OpenRowLeftAsync(List<NotificationItemDto> fresh, HashSet<string> gone)
+    {
+        if (selectedItem is not { } open || gone.Contains(open.Key) || fresh.Any(f => f.Key == open.Key)) return null;
+        try
+        {
+            var history = await Auth.GetAsync<GroupStateDto>($"/api/notifications/v1/groups/{Uri.EscapeDataString(open.Key)}");
+            if (history?.Items is not { Count: > 0 } rows) return null;
+            var now = DateTime.UtcNow;
+            var notDone = rows.Where(r => r.DoneAt is null).ToList();
+            var active = notDone.Where(r => r.SnoozedUntil is not { } until || Utc(until) <= now).ToList();
+            var stillHere = categoryFilter switch
+            {
+                "snoozed" => active.Count < notDone.Count,
+                "done" => notDone.Count == 0,
+                _ => active.Count > 0,
+            };
+            if (!stillHere) return open.Key;
+            open.UnreadCount = active.Count(r => !r.IsRead);
+            return null;
+        }
+        catch { return null; }
+    }
+
+    private sealed record GroupStateDto(List<RowStateDto>? Items);
+    private sealed record RowStateDto(bool IsRead, DateTime? SnoozedUntil = null, DateTime? DoneAt = null);
 
     internal static List<NotificationItemDto> MergeLiveItems(
         List<NotificationItemDto> current,
