@@ -3,8 +3,8 @@ using IPop.Application.Notifications;
 
 namespace IPop.Api.Notifications;
 
-/// Meetings and calendar events. The Notifier prints the join link as text, so its passcode goes as well: the link still opens,
-/// an iPop room lets an invitee in by name, and Zoom asks for the passcode (it is in the invite on the web).
+/// Meetings and calendar events. The address in the link field stays whole for "Join now"; text typed around it is masked like
+/// the rest, and the room password is left out.
 public static class OutsideCalendarFilter
 {
     public static ValueTask<object?> Filter(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next) => OutsideText.FilterAsync(ctx, next, Hide);

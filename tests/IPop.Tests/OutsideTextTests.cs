@@ -100,20 +100,21 @@ public class OutsideTextTests
     }
 
     [Fact]
-    public async Task Meetings_and_events_hide_the_text_the_link_and_the_room_password()
+    public async Task Meetings_and_events_hide_the_text_and_the_room_password_but_keep_the_link()
     {
         using var t = new TestDb();
         var me = t.AddUser("ME");
         var meeting = new Meeting { Id = Guid.NewGuid(), Title = "Zoom, " + Said, OrganizerId = me.Id, StartAt = At, EndAt = At.AddHours(1), Status = "scheduled", Location = "Lt. 2, " + Said,
             Link = "https://us02web.zoom.us/j/102938?pwd=aB3xY9&uname=x", Agenda = Said, RoomPassword = "483920", CreatedAt = At };
-        var ev = new CalendarEvent { Id = Guid.NewGuid(), OwnerId = me.Id, Title = "Zoom, " + Said, StartAt = At, EndAt = At.AddHours(1), Notes = Said, Location = Said, Link = meeting.Link, CreatedAt = At };
+        var ev = new CalendarEvent { Id = Guid.NewGuid(), OwnerId = me.Id, Title = "Zoom, " + Said, StartAt = At, EndAt = At.AddHours(1), Notes = Said, Location = Said, Link = meeting.Link + " Passcode: 483920", CreatedAt = At };
         t.Db.Meetings.Add(meeting); t.Db.CalendarEvents.Add(ev); t.Db.SaveChanges();
         await using var host = await Host.StartAsync(t);
-        foreach (var path in new[] { $"/api/meetings/{meeting.Id}", $"/api/calendar/events/{ev.Id}" })
+        foreach (var (path, link) in new[] { ($"/api/meetings/{meeting.Id}", meeting.Link), ($"/api/calendar/events/{ev.Id}", meeting.Link + " Passcode hidden") })
         {
             var (web, app) = await Both(a => host.Get(path, me, a));
             Assert.Contains("aB3xY9", web);
-            Assert.Equal("https://us02web.zoom.us/j/102938?uname=x", Parse(app).GetProperty("link").GetString());
+            Assert.Equal(link, Parse(app).GetProperty("link").GetString());
+            Assert.DoesNotContain("aB3xY9", app.Replace(meeting.Link, ""));
             Assert.DoesNotContain("483920", app);
         }
         Assert.Equal("483920", t.Verify().Meetings.Single().RoomPassword);
@@ -152,33 +153,29 @@ public class OutsideTextTests
     [Fact]
     public void Message_deleted_stays_as_it_is() => Assert.Equal("Message deleted", PasscodeMask.Body("Message deleted"));
 
+    /// Whole, passcode included, so "Join now" stays one click (owner, 2026-12-23).
     [Theory]
-    [InlineData("https://us02web.zoom.us/j/1?pwd=aB3", "https://us02web.zoom.us/j/1")]
-    [InlineData("https://us02web.zoom.us/j/1?tk=1&pwd=aB3#x", "https://us02web.zoom.us/j/1?tk=1&#x")]
-    [InlineData("https://ipop.test/calls/j/482193706#p=483920", "https://ipop.test/calls/j/482193706")]
-    [InlineData("https://meet.google.com/abc-defg-hij?authuser=0", "https://meet.google.com/abc-defg-hij?authuser=0")]
-    [InlineData(null, null)]
-    public void A_join_link_still_opens(string? link, string? expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
+    [InlineData("https://us02web.zoom.us/j/1?pwd=aB3xY9&tk=1#x")]
+    [InlineData("https://ipop.test/calls/j/482193706#p=483920")]
+    [InlineData("/calls/j/482193706#p=483920")]
+    [InlineData("zoom.us/j/1?pwd=aB3xY9")]
+    [InlineData("https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3xY9%26tk%3D7&data=5")]
+    [InlineData("https://meet.google.com/abc-defg-hij?authuser=0")]
+    [InlineData(null)]
+    public void A_join_link_stays_whole(string? link) => Assert.Equal(link, PasscodeMask.JoinLink(link));
 
     /// The field takes any text, so people paste the passcode after the address.
     [Theory]
     [InlineData("https://zoom.us/j/1?x=1 Passcode: 123456", "https://zoom.us/j/1?x=1 Passcode hidden")]
-    [InlineData("https://zoom.us/j/1?pwd=aB3 (Passcode: aB3xY9)", "https://zoom.us/j/1 (Passcode hidden")]
+    [InlineData("https://zoom.us/j/1?pwd=aB3 (Passcode: aB3xY9)", "https://zoom.us/j/1?pwd=aB3 (Passcode hidden")]
     [InlineData("https://zoom.us/j/1,Passcode:123456", "https://zoom.us/j/1,Passcode hidden")]
     [InlineData("https://zoom.us/j/1\nMeeting ID: 812 3456 7890\nPassword: rahasia", "https://zoom.us/j/1\nMeeting ID: 812 3456 7890\nPassword hidden")]
-    [InlineData("Passcode: 123456 https://zoom.us/j/1?tk=2&pwd=aB3", "Passcode hidden https://zoom.us/j/1?tk=2")]
-    [InlineData("zoom.us/j/1?pwd=aB3 PIN: 4821", "zoom.us/j/1 PIN hidden")]
-    [InlineData("/calls/j/482193706#p=483920 passcode 483920", "/calls/j/482193706 passcode hidden")]
+    [InlineData("Passcode: 123456 https://zoom.us/j/1?tk=2&pwd=aB3", "Passcode hidden https://zoom.us/j/1?tk=2&pwd=aB3")]
+    [InlineData("zoom.us/j/1?pwd=aB3 PIN: 4821", "zoom.us/j/1?pwd=aB3 PIN hidden")]
+    [InlineData("/calls/j/482193706#p=483920 passcode 483920", "/calls/j/482193706#p=483920 passcode hidden")]
     [InlineData("Passcode: aB3.x/9", "Passcode hidden")]
     [InlineData("Zoom, room 5", "Zoom, room 5")]
     public void Text_around_a_join_link_is_hidden_too(string link, string expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
-
-    /// Outlook safe links carry the address encoded, some twice.
-    [Theory]
-    [InlineData("https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3%252F9&data=5", "https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3F&data=5")]
-    [InlineData("https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Fpwd%3DaB3%2526z%26tk%3D7&data=5", "https://x.safelinks.test/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%3Ftk%3D7&data=5")]
-    [InlineData("https://x.test/?u=zoom.us%252Fj%252F1%253Ftk%253D7%2526pwd%253DaB3", "https://x.test/?u=zoom.us%252Fj%252F1%253Ftk%253D7%2526")]
-    public void A_safe_link_loses_its_passcode_and_nothing_else(string link, string expected) => Assert.Equal(expected, PasscodeMask.JoinLink(link));
 
     [Theory]
     [InlineData("https://zoom.us/j/1?pwd=a ")]
