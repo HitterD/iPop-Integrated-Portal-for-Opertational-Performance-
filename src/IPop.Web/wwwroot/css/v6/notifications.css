@@ -683,3 +683,32 @@
 .notifs-row .notifs-dot { transition: background-color .3s, transform .25s var(--ease-out), opacity .25s; }
 .notifs-row:not(.unread) .notifs-dot { transform: scale(.3); opacity: 0; }
 .apple-notif-row, .apple-notif-row .apple-notif-row-title { transition: background-color .35s, color .35s, font-weight .35s; }
+
+/* One row per thing (mockup 2026-12-23): tags and "N updates" beside the module, "N new" by the time, Done and Mark read. */
+.topbar-right .apple-notif-row { position:relative; }
+.topbar-right .apple-notif-row:focus-visible { outline:2px solid #1C7A44; outline-offset:-2px; }
+[data-theme="dark"] .topbar-right .apple-notif-row:focus-visible { outline-color:#30D158; }
+.topbar-right .apple-notif-mod { display:flex; align-items:center; gap:6px; }
+.topbar-right .apple-notif-mod .mtag { height:16px; font-size:10px; color:color-mix(in srgb, var(--c) 42%, var(--ink)); }
+.topbar-right .apple-notif-mod .nf-ups { height:17px; font-size:11px; letter-spacing:0; text-transform:none; }
+.topbar-right .apple-notif-row-time, .topbar-right .apple-notif-row-desc { color:var(--ink-2) !important; }
+.nf-popnew { display:inline-grid; place-items:center; height:18px; margin-right:6px; padding:0 6px; border-radius:9px; background:#1C7A44; color:#fff; font-size:11px; }
+.nf-pacts {
+  position:absolute; right:12px; top:8px; display:flex; gap:2px; padding:3px; border-radius:11px; background:var(--surface);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.12), 0 2px 8px rgba(0,0,0,.1); opacity:0; pointer-events:none; transition:opacity .15s;
+}
+[data-theme="dark"] .nf-pacts { background:var(--tray); box-shadow:0 0 0 .5px rgba(255,255,255,.14); }
+.apple-notif-row:hover .nf-pacts, .apple-notif-row:focus-within .nf-pacts { opacity:1; pointer-events:auto; }
+.apple-notif-row:hover .apple-notif-row-time, .apple-notif-row:focus-within .apple-notif-row-time { visibility:hidden; }   /* the buttons sit on top of it */
+/* The top bar squares every button in it (shell/topbar.css); these keep their own size. */
+.topbar-right .nf-pacts .nf-pb { width:30px !important; height:30px !important; padding:0; border:0; border-radius:8px; background:none; color:var(--ink-2); display:grid; place-items:center; cursor:pointer; }
+.topbar-right .nf-pacts .nf-pb:hover { background:#E4F4EA; color:#1C7A44; transform:none; }
+[data-theme="dark"] .topbar-right .nf-pacts .nf-pb:hover { background:rgba(48,209,88,.16); color:#30D158; }
+.topbar-right .nf-pacts .nf-pb .lucide { width:16px; height:16px; }
+.topbar-right .apple-notif-readall-btn.nf-retry { margin:10px auto 0 !important; }
+.topbar-right :is(.apple-notif-readall-btn, button.apple-notif-footer, button.apple-notif-footer .lucide) { color:#1C7A44 !important; }
+[data-theme="dark"] .topbar-right :is(.apple-notif-readall-btn, button.apple-notif-footer, button.apple-notif-footer .lucide) { color:#30D158 !important; }
+@media (prefers-reduced-motion:reduce) {
+  .nf-pacts { transition:none; }
+  .topbar-right .notif-pop { transition:none; }
+}

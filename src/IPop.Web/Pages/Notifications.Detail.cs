@@ -80,7 +80,7 @@ public partial class Notifications
     }
     private void ToggleReveal(NotificationItemDto n) => revealedKey = Revealed(n) ? null : n.Key;
 
-    private static string? TargetOf(NotificationItemDto item) => !string.IsNullOrEmpty(item.TargetUrl) ? item.TargetUrl : item.Category switch
+    internal static string? TargetOf(NotificationItemDto item) => !string.IsNullOrEmpty(item.TargetUrl) ? item.TargetUrl : item.Category switch
     {
         "mention" => MentionOrigin(item) switch { "The Hub" => "/hub", "Notes" => "/notes", "Projects" => "/projects", _ => "/chat" },
         "chat" => "/chat",

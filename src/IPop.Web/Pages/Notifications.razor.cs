@@ -106,7 +106,7 @@ public partial class Notifications
 
     // ── The official mail tags, the only ones a notification carries (MailTagModel: same names and colours) ──
     private static readonly string[] TagNames = ["URGENT", "SIGN", "KPI", "INFO"];
-    private static string TagColor(string tag) => tag.ToUpperInvariant() switch
+    internal static string TagColor(string tag) => tag.ToUpperInvariant() switch
     {
         "URGENT" => "#e5372b", "SIGN" => "#2e9e5b", "KPI" => "#3a86c8", _ => "#6f8290",
     };
@@ -165,9 +165,9 @@ public partial class Notifications
     // ---- What each row / the detail shows ----
 
     /// Passcodes and passwords are not shown in the list (owner, 2026-12-23); the preview has a Show button.
-    private static string Masked(string text, bool title = false) => title ? PasscodeMask.Title(text) : PasscodeMask.Body(text);
+    internal static string Masked(string text, bool title = false) => title ? PasscodeMask.Title(text) : PasscodeMask.Body(text);
 
-    private static string Preview(NotificationItemDto n) =>
+    internal static string Preview(NotificationItemDto n) =>
         Masked(n.Category == "mail" ? WithoutTagLabels(n.Body, n.Tags) : NotificationPreview.Of(n.Body, n.TargetUrl));
 
     /// "[URGENT] Boiler alarm" reads "Boiler alarm" where the tag already stands as a chip beside it.
@@ -202,7 +202,7 @@ public partial class Notifications
     private static string DueText(NotificationItemDto n) => n.At.Date != DateTime.Today ? "Task due"
         : n.EventType switch { "project.task_due_today" => "Due today", "project.task_due_tomorrow" => "Due tomorrow", _ => "Task due" };
 
-    private static string IconOf(NotificationItemDto n)
+    internal static string IconOf(NotificationItemDto n)
     {
         var e = n.EventType.ToLowerInvariant();
         var u = n.TargetUrl ?? "";
@@ -223,7 +223,7 @@ public partial class Notifications
         !string.IsNullOrEmpty(n.ActorName) && n.Category is "chat" or "mention" or "mail" or "meeting";
 
     /// Chat rows are titled "Name · 3 new messages": the list shows the name and a "3 new" chip instead.
-    private static string RowTitle(NotificationItemDto n) =>
+    internal static string RowTitle(NotificationItemDto n) =>
         n.EventType == "chat.message" ? StripCount(n.Title) : n.Title;
 
     private static string StripCount(string title)
@@ -232,7 +232,7 @@ public partial class Notifications
         return i > 0 && title.EndsWith(" new messages", StringComparison.Ordinal) ? title[..i] : title;
     }
 
-    private static int NewCount(NotificationItemDto n)
+    internal static int NewCount(NotificationItemDto n)
     {
         if (n.EventType != "chat.message") return 0;
         var i = n.Title.LastIndexOf(" · ", StringComparison.Ordinal);
@@ -340,7 +340,7 @@ public partial class Notifications
         return parts.Length switch { 0 => "?", 1 => parts[0][..1].ToUpperInvariant(), _ => (parts[0][..1] + parts[1][..1]).ToUpperInvariant() };
     }
 
-    private static string FormatTime(DateTime dt)
+    internal static string FormatTime(DateTime dt)
     {
         var now = DateTime.Now;
         var diff = now - dt;
