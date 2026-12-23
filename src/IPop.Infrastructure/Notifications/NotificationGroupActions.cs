@@ -2,6 +2,7 @@ using IPop.Application.Notifications;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Notifications;
 
@@ -50,17 +51,25 @@ public static class NotificationGroupActions
     }
 
     /// There is news about something these people had put away: the rest of the group comes back with it, read, so only the
-    /// news counts as new. What it waited for stays closed: Done closed it.
-    public static async Task BringBackAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, string? targetKey, Guid newsRequestId, CancellationToken ct)
+    /// news counts as new. What it waited for stays closed: Done closed it. The news is already saved and must still be sent, so
+    /// a failure here is logged and the old rows simply stay in Done.
+    public static async Task BringBackAsync(IPopDbContext db, IReadOnlyCollection<Guid> userIds, string? targetKey, Guid newsRequestId, ILogger? log, CancellationToken ct)
     {
         if (targetKey is null || userIds.Count == 0) return;
-        var now = DateTime.UtcNow;
-        await db.NotificationDeliveries.Where(d => userIds.Contains(d.UserId) && d.TargetKey == targetKey && d.DoneAt != null && d.RequestId != newsRequestId)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(d => d.NeedsResolvedAt, d => d.Needs == null ? null : d.NeedsResolvedAt ?? d.DoneAt)
-                .SetProperty(d => d.Status, d => d.Status == NotificationStatus.Acknowledged ? NotificationStatus.Acknowledged : NotificationStatus.Read)
-                .SetProperty(d => d.ReadAt, d => d.ReadAt ?? now)
-                .SetProperty(d => d.DoneAt, (DateTime?)null)
-                .SetProperty(d => d.UpdatedAt, now), ct);
+        try
+        {
+            var now = DateTime.UtcNow;
+            await db.NotificationDeliveries.Where(d => userIds.Contains(d.UserId) && d.TargetKey == targetKey && d.DoneAt != null && d.RequestId != newsRequestId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.NeedsResolvedAt, d => d.Needs == null ? null : d.NeedsResolvedAt ?? d.DoneAt)
+                    .SetProperty(d => d.Status, d => d.Status == NotificationStatus.Acknowledged ? NotificationStatus.Acknowledged : NotificationStatus.Read)
+                    .SetProperty(d => d.ReadAt, d => d.ReadAt ?? now)
+                    .SetProperty(d => d.DoneAt, (DateTime?)null)
+                    .SetProperty(d => d.UpdatedAt, now), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            log?.LogWarning(ex, "Bringing back {TargetKey} from Done failed; the news itself is sent.", targetKey);
+        }
     }
 }

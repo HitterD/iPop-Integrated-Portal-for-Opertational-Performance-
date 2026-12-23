@@ -90,7 +90,7 @@ public static class ChatHistoryNotifications
                         d.UpdatedAt = now;
                     }
                     await db.SaveChangesAsync(ct);
-                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, ct);   // its mentions, when all was Done
+                    await NotificationGroupActions.BringBackAsync(db, [uid], d.TargetKey, req.Id, null, ct);   // its mentions, when all was Done
                     changed.Add(uid);
                     break;
                 }

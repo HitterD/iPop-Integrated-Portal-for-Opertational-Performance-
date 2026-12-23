@@ -104,7 +104,7 @@ public sealed class NotificationGateway(
                 $"{senderName} mentioned you · {roomName}");
 
         await db.SaveChangesAsync(ct);
-        await NotificationGroupActions.BringBackAsync(db, [recipientId], delivery.TargetKey, request.Id, ct);
+        await NotificationGroupActions.BringBackAsync(db, [recipientId], delivery.TargetKey, request.Id, logger, ct);
         push?.Notify();
 
         // Push to the recipient's live connections so badge + inbox react immediately.
@@ -203,7 +203,7 @@ public sealed class NotificationGateway(
         // message's own push job, which already ignores mutes for emergencies; queueing one here
         // too would toast every recipient twice.
         await db.SaveChangesAsync(ct);
-        await NotificationGroupActions.BringBackAsync(db, recipientIds, NotificationTargetKey.Of(targetUrl), request.Id, ct);
+        await NotificationGroupActions.BringBackAsync(db, recipientIds, NotificationTargetKey.Of(targetUrl), request.Id, logger, ct);
 
         try
         {

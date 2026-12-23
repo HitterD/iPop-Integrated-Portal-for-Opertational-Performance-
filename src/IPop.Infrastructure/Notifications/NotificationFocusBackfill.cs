@@ -83,7 +83,8 @@ public sealed class NotificationFocusBackfill(IServiceScopeFactory scopes, ILogg
             var keys = (await db.CalendarEvents.AsNoTracking().Where(e => e.MeetingId == m.Id).Select(e => e.Id).ToListAsync(ct))
                 .Select(e => NotificationTargetKey.For("event", e)).Append(NotificationTargetKey.For("meeting", m.Id)).ToList();
             var mail = m.SourceMailId is { } mailId ? NotificationTargetKey.For("mail", mailId) : null;
-            var rows = db.NotificationDeliveries.Where(d => d.NeedsResolvedAt == null
+            var people = await db.MeetingAttendees.AsNoTracking().Where(a => a.MeetingId == m.Id).Select(a => a.UserId).ToListAsync(ct);   // finds the rows by (UserId, TargetKey)
+            var rows = db.NotificationDeliveries.Where(d => people.Contains(d.UserId) && d.NeedsResolvedAt == null
                 && ((keys.Contains(d.TargetKey!) && d.Request.EventType == "meeting.invited") || (mail != null && d.TargetKey == mail && d.Request.EventType == "mail.new")));
             var end = m.EndAt;
             if (!m.Cancelled)

@@ -184,6 +184,31 @@ public sealed class NotificationGroupsTests : IDisposable
         Assert.Null((await Row(theirs)).NeedsResolvedAt);
     }
 
+    private sealed class DoneFails : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public int Failed { get; private set; }
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData e, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (!command.CommandText.StartsWith("UPDATE") || !command.CommandText.Contains("\"DoneAt\" = NULL")) return new(result);
+            Failed++;
+            throw new InvalidOperationException("deadlock");
+        }
+    }
+
+    [Fact]
+    public async Task News_IsStillDelivered_WhenTheOldRowsCannotComeBack()
+    {
+        var id = Guid.NewGuid();
+        Add("ticket.sent", Ticket(id), 30, with: d => d.DoneAt = Now);
+        var fails = new DoneFails();
+        using var db = new IPop.Infrastructure.Persistence.IPopDbContext(new DbContextOptionsBuilder<IPop.Infrastructure.Persistence.IPopDbContext>(t.Options).AddInterceptors(fails).Options);
+        var result = await new NotificationGatewayService(db, new Hasher(), NullLogger<NotificationGatewayService>.Instance, new Quiet())
+            .PublishInternalAsync("x", "ticket.assigned", "news", "b", new NotificationTarget(UserIds: [me.Id]), targetUrl: Ticket(id));
+        Assert.Equal((1, true, "delivered"), (fails.Failed, result.Success, result.Status));
+        Assert.Equal("news", Assert.Single((await List()).Items).Latest.Title);
+    }
+
     [Fact]
     public async Task ChatNews_BringsBackTheRoom_WhateverKindItIs()
     {
