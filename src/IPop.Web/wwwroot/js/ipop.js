@@ -2713,6 +2713,9 @@ if ("serviceWorker" in navigator) {
 
 // Installed app (manifest launch_handler "focus-existing"): a web+ipop: link or Notifier click focuses
 // this window and hands the target here instead of opening a second app window.
+// Closing or reloading the tab: a microphone still recording is released before the page goes.
+window.addEventListener("pagehide", () => window.ipop.cancelAudioRecord());
+
 if ("launchQueue" in window && ipop.isStandalone()) {
   window.launchQueue.setConsumer(p => {
     const to = p?.targetURL && window.ipopTargetFromLaunch ? ipopTargetFromLaunch(p.targetURL) : null;

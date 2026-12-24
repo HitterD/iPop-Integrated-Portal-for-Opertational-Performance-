@@ -428,5 +428,6 @@
 /* The info panel (z 200, its backdrop 199) lies over the shared confirm (z 91). A confirm raised from it
    (Block, Clear history, Archive, Leave) is lifted above the panel so the first click answers it. */
 body:has(.chat-detail-panel.on) .confirm-backdrop,
-body:has(.chat-detail-panel.on) .backdrop:has(+ .confirm-center) { z-index: 201; }
+body:has(.chat-detail-panel.on) .backdrop:has(+ .confirm-center),
+body:has(.chat-detail-panel.on) .backdrop:has(+ .event-modal) { z-index: 201; }   /* the event modal itself is z 10001 */
 body:has(.chat-detail-panel.on) .confirm-center { z-index: 202; }

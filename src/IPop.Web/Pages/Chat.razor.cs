@@ -666,6 +666,7 @@ public partial class Chat
     protected override async Task OnInitializedAsync()
     {
         InitializeDraftLifecycle();
+        WatchForRecording();
         InitializeMediaGallery();
         SubscribePhotos();
         Layout.SetHeader("Messages");
@@ -980,6 +981,7 @@ public partial class Chat
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();
         DropRecording();   // leaving the page turns the microphone off
+        UnwatchForRecording();
         _disposed = true;
         DisposePhone();
         A11yDispose();
@@ -995,7 +997,7 @@ public partial class Chat
         try { _ = JS.InvokeVoidAsync("ipop.mobile.hideTabbar", false); } catch { }
         if (mPanelPushed) try { _ = JS.InvokeVoidAsync("ipop.mobile.clearDetail"); } catch { }
         ClearPendingPreviews();
-        selfRef?.Dispose();
+        if (!voiceStopping) selfRef?.Dispose();   // a recording just sent still has to reach OnVoiceRecorded
         if (_navSubscribed) Nav.LocationChanged -= OnLocationChanged;
         ChatSvc.PinnedChanged -= OnPinnedChanged;
         ChatSvc.ThreadReplyReceived -= OnThreadReplyReceived;

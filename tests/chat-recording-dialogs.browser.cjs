@@ -1,5 +1,6 @@
-// The microphone stops when the recording's chat or page is left, a voice message the server refuses says so, and a confirm
-// raised from the info panel answers on the first click. Real Chromium with its fake microphone, real clicks and taps, over the
+// The microphone stops the moment the recording's chat or page is left by any road (module, Back, reload, sign-out, a call,
+// another tab), a dropped recording says so, a voice message the server refuses is kept with "Try again", and a dialog raised
+// from the info panel works on the first click. Real Chromium with its fake microphone, real clicks and taps, over the
 // real Chat API (tests/IPop.ChatApiHost). Sign-in and the shell's other modules are stubbed; nothing leaves the loopback.
 // Run: BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-recording-dialogs.browser.cjs   (CHROME=<path>, ONLY=<text> optional)
 const { chromium } = require('playwright');
@@ -30,22 +31,24 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
   const errors = [], sessions = [], failed = [];
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  const open = async ({ phone = false } = {}) => {
+  const open = async ({ phone = false, theme = 'light', calls = false } = {}) => {
     const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, serviceWorkers: 'block', hasTouch: phone, isMobile: phone, permissions: ['microphone'] });
-    await ctx.addInitScript(nik => {
-      try { localStorage.setItem('ipop.refresh', 'r'); localStorage.setItem('onboarded@' + nik, '1'); } catch {}
+    await ctx.addInitScript(([nik, theme]) => {
+      try { localStorage.setItem('ipop.refresh', 'r'); localStorage.setItem('onboarded@' + nik, '1'); localStorage.setItem('ipop-theme', theme); } catch {}
       // Every microphone the page is given is remembered; window.__gate, when set, is the permission prompt still open.
       window.__mics = [];
       const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async c => { if (window.__gate) await window.__gate; const s = await real(c); window.__mics.push(s); return s; };
-    }, ME.nik);
+    }, [ME.nik, theme]);
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error' && /Unhandled exception/i.test(m.text())) errors.push(m.text().slice(0, 400)); });
     const me = { nik: ME.nik, name: ME.name, position: null, department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ', manager: null, email: ME.email,
       extension: null, location: null, status: 'online', roles: ['Employee'], userId: ME.id };
     // stubs: "METHOD /path" answered here (and never reaching the server); holds: kept waiting until released; asked: what was requested.
-    const s = { page, ctx, stubs: {}, holds: [], asked: [] };
+    const s = { page, ctx, stubs: {}, holds: [], asked: [], calls, callHub: null };
+    s.wire = async page => {
+    if (calls) await page.routeWebSocket(/\/hubs\/calls/, ws => { s.callHub = ws; ws.onMessage(m => { if (String(m).includes('"protocol"')) ws.send('{}\x1e'); }); });
     await page.route(/\/appsettings[^/]*\.json/, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ApiBase: API }) }));
     await page.route(API + '/**', async r => {
       const req = r.request(), p = new URL(req.url()).pathname, key = `${req.method()} ${p}`;
@@ -58,10 +61,13 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
       if (p === '/api/directory/me') return json(me);
       if (p === '/api/me/ui-prefs/notif-card') return json('dismissed');
       if (p === '/api/me/permissions') return json(['chat.read', 'chat.write', 'chat.send', 'hub.use', 'directory.read']);
+      if (calls && p === '/hubs/calls/negotiate') return json({ negotiateVersion: 1, connectionId: 'c', connectionToken: 't', availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] });
       if (p.startsWith('/hubs/') || p.startsWith('/api/chat') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) return r.continue();
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes|meetings)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
       return json({}, 404);
     });
+    };
+    await s.wire(page);
     sessions.push(s);
     return s;
   };
@@ -84,8 +90,8 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
   const header = (s, name) => s.page.locator(`.conv-header .header-name:has-text("${name}")`);
   const link = (s, url) => s.page.evaluate(u => Blazor.navigateTo(u), url);   // what a tapped notification or a sidebar entry does
   const press = (s, locator) => s.phone ? locator.tap() : locator.click();
-  const openRoom = async (name, id, { phone = false } = {}) => {
-    const s = await open({ phone }); s.phone = phone;
+  const openRoom = async (name, id, options = {}) => {
+    const s = await open(options); s.phone = !!options.phone;
     await s.page.goto(BASE + '/chat');
     await s.page.waitForSelector('.room-item', { state: 'attached', timeout: 90000 });
     await s.page.waitForSelector('.offline-banner', { state: 'detached', timeout: 30000 });
@@ -160,14 +166,6 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
     await micsOff(s, 'after sending');
   });
 
-  for (const phone of [false, true])
-    await run(`${phone ? 'Phone' : 'Desktop'}: a voice message the server refuses says it was not sent`, async () => {
-      const s = await openRoom(RATNA_NAME, DM, { phone });
-      s.stubs['POST /api/chat/attachments/upload'] = { body: { code: 'storage_unavailable' }, status: 503 };
-      await startRecording(s); await press(s, sendVoice(s));
-      await s.page.getByText("Couldn't send the voice message", { exact: false }).first().waitFor({ timeout: 8000 });
-    });
-
   // ── Confirms raised from the info panel ──
 
   /// One real click (desktop) or tap (phone) on the dialog's confirm button, exactly where it is drawn.
@@ -216,6 +214,186 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
       await answer(s); await sent(s, `POST /api/chat/rooms/${crew}/archive`, 'archive');
     });
   }
+
+  // ── Every other way out ──
+
+  const toast = (s, text) => s.page.locator('.toast, [role=status], [role=alert]').filter({ hasText: text }).first();
+  const discarded = s => toast(s, 'Recording discarded').waitFor({ timeout: 5000 });
+
+  await run('Reloading the tab: the track has ended before the page goes', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await startRecording(s);
+    // Registered after the app's own handlers, so it sees what they left behind.
+    await s.page.evaluate(() => addEventListener('pagehide', () => sessionStorage.setItem('mics-at-exit', window.__mics.flatMap(x => x.getTracks()).map(t => t.readyState).join(','))));
+    await s.page.reload(); await s.page.waitForSelector('.room-item', { state: 'attached', timeout: 90000 });
+    assert.equal(await s.page.evaluate(() => sessionStorage.getItem('mics-at-exit')), 'ended');
+  });
+
+  await run('Signing out: the track ends at once, not after the server has answered', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await startRecording(s);
+    // Sign-out talks to the server several times first; keep the first of those waiting.
+    const slow = [hold(s, 'POST /api/presence/leave'), hold(s, 'POST /api/auth/logout')];
+    s.stubs['POST /api/presence/leave'] = s.stubs['POST /api/auth/logout'] = { body: {}, status: 200 };
+    await s.page.locator('.me-btn, .sb-user, [aria-haspopup="menu"]', { hasText: ME.name }).first().click();
+    await s.page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await micsOff(s, 'signing out');
+    assert.equal(await s.page.evaluate(() => window.__mics[0].getTracks()[0].readyState), 'ended');
+    for (const h of slow) h.done();
+  });
+
+  await run('Another tab takes over (this one locks): the track ends', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await startRecording(s);
+    const other = await s.ctx.newPage(); await s.wire(other);
+    await other.goto(BASE + '/chat');
+    await micsOff(s, 'after the other tab took over');
+  });
+
+  for (const phone of [false, true])
+    await run(`${phone ? 'Phone' : 'Desktop'}: an incoming call ends the track and says the recording was discarded`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone, calls: true });
+      await eventually(() => !!s.callHub, 'the call hub connected'); await s.page.waitForTimeout(500);
+      await startRecording(s);
+      const who = (user, status) => ({ userId: user.id, nik: null, name: user.name, status, isMuted: false, isScreenSharing: false, leftAt: null });
+      s.callHub.send(JSON.stringify({ type: 1, target: 'callStateChanged', arguments: [{ id: crypto.randomUUID(), kind: 'user', status: 'ringing', token: null, creatorId: RATNA.id,
+        startedAt: new Date().toISOString(), establishedAt: null, endedAt: null, quality: null, participants: [who(RATNA, 'accepted'), who(ME, 'invited')] }] }) + '\x1e');
+      await micsOff(s, 'when the call rang'); await discarded(s);
+    });
+
+  await run('Placing a call from the chat ends the track', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await startRecording(s);
+    await s.page.locator('.conv-header button[aria-label="Start call"]').click();
+    await eventually(async () => (await s.page.evaluate(() => window.__mics[0].getTracks()[0].readyState)) === 'ended', 'the recording track is still live', 5000);
+    await discarded(s);
+  });
+
+  await run('Send pressed, then the page left before the recorder finished: the voice message still arrives', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    const before = await voices(DM);
+    await startRecording(s);
+    await s.page.evaluate(() => { const stop = MediaRecorder.prototype.stop; MediaRecorder.prototype.stop = function () { setTimeout(() => stop.call(this), 1500); }; });
+    await sendVoice(s).click(); await s.page.waitForTimeout(100);
+    await link(s, '/notifications'); await eventually(() => path(s) === '/notifications', 'left Chat');
+    await eventually(async () => await voices(DM) === before + 1, 'the sent recording was lost', 10000);
+    await micsOff(s, 'after sending');
+  });
+
+  // ── "Recording discarded" ──
+
+  for (const [phone, theme] of [[false, 'light'], [true, 'dark']]) {
+    const size = `${phone ? 'Phone' : 'Desktop'} (${theme})`;
+
+    await run(`${size}: picking another chat or leaving the page says "Recording discarded"; the trash button does not`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone, theme });
+      await startRecording(s);
+      await s.page.locator('button[aria-label="Discard recording"]').click(); await micsOff(s, 'trash');
+      await s.page.waitForTimeout(500);
+      assert.equal(await toast(s, 'Recording discarded').count(), 0, 'the user threw it away: nothing to report');
+      await press(s, mic(s)); await sendVoice(s).waitFor();
+      await link(s, `/chat/${GRP}`); await discarded(s); await micsOff(s, 'another chat');
+      await eventually(async () => await toast(s, 'Recording discarded').count() === 0, 'the toast goes', 10000);
+      await press(s, mic(s)); await sendVoice(s).waitFor(); await s.page.waitForTimeout(500);
+      await link(s, '/notifications'); await discarded(s); await micsOff(s, 'another module');
+    });
+
+    await run(`${size}: the first Escape drops only the recording; the reply and the panel stay`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone, theme });
+      await api('POST', `/api/chat/rooms/${DM}/messages`, { content: 'answer me', type: 'text', idempotencyKey: crypto.randomUUID() });
+      const message = s.page.locator('.messages > .msg', { has: s.page.locator('.message-text', { hasText: 'answer me' }) }).last();
+      await message.scrollIntoViewIfNeeded(); await s.page.waitForTimeout(700);
+      if (phone) {   // a long press opens the actions on a phone
+        const b = await message.locator('.bubble').first().boundingBox(), cdp = await s.ctx.newCDPSession(s.page);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }] });
+        await s.page.waitForTimeout(700);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await s.page.locator('.m-chat-acts').waitFor(); await s.page.waitForTimeout(1000);   // ph-kit swallows the click after a long press
+        await s.page.locator('.m-chat-amenu [role=menuitem]', { hasText: 'Reply' }).click();
+      } else {
+        await message.locator('.bubble').first().click({ button: 'right' });
+        await s.page.locator('.ctx-menu button', { hasText: 'Reply' }).first().click();
+      }
+      const reply = s.page.locator('.reply-bar').first(); await reply.waitFor();
+      await press(s, mic(s)); await sendVoice(s).waitFor(); await s.page.waitForTimeout(500);
+      await s.page.keyboard.press('Escape');
+      await micsOff(s, 'Escape'); await discarded(s);
+      await s.page.waitForTimeout(400);
+      assert.ok(await reply.isVisible(), 'the reply survived the first Escape');
+      // The next Escape is the reply's. (On a desktop the closed Ctrl+K palette may still take one, once per load: not Chat's.)
+      for (let n = 0; n < 2 && await reply.count(); n++) { await s.page.waitForTimeout(300); await s.page.keyboard.press('Escape'); }
+      await reply.waitFor({ state: 'detached' });
+      await press(s, mic(s)); await sendVoice(s).waitFor(); await s.page.waitForTimeout(500);
+      await openInfo(s, RATNA_NAME);
+      await s.page.keyboard.press('Escape'); await micsOff(s, 'Escape with the panel open');
+      await s.page.waitForTimeout(400);
+      assert.equal(await s.page.locator('.chat-detail-panel.on').count(), 1, 'the panel survived the first Escape');
+      await s.page.keyboard.press('Escape'); await s.page.locator('.chat-detail-panel.on').waitFor({ state: 'detached' });
+    });
+  }
+
+  // ── A voice message the server does not take ──
+
+  const bar = s => s.page.locator('.upload-error', { hasText: "Couldn't send the voice message" });
+  for (const [phone, theme] of [[false, 'light'], [false, 'dark'], [true, 'light'], [true, 'dark']])
+    await run(`${phone ? 'Phone' : 'Desktop'} (${theme}): a refused voice message is kept with "Try again" and sent once`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone, theme });
+      const before = await voices(DM);
+      s.stubs['POST /api/chat/attachments/upload'] = { body: { code: 'storage_unavailable' }, status: 503 };
+      await startRecording(s); await press(s, sendVoice(s));
+      await bar(s).waitFor({ timeout: 8000 });
+      if (process.env.OUT) await s.page.screenshot({ path: `${process.env.OUT}/voice-failed-${phone ? 'phone' : 'desktop'}-${theme}.png` });
+      // Kept through another chat and another module.
+      await link(s, `/chat/${GRP}`); await shown(s, GRP, GROUP);
+      assert.equal(await bar(s).count(), 0, 'not offered in another chat');
+      await link(s, '/notifications'); await eventually(() => path(s) === '/notifications', 'left Chat');
+      await link(s, `/chat/${DM}`); await shown(s, DM, RATNA_NAME);
+      await bar(s).waitFor();
+      delete s.stubs['POST /api/chat/attachments/upload'];
+      const again = hold(s, 'POST /api/chat/attachments/upload');
+      const retry = bar(s).getByRole('button', { name: 'Try again' });
+      await press(s, retry); await again.wanted(); await press(s, retry).catch(() => {});   // a second tap while it is on its way
+      await s.page.waitForTimeout(500);
+      assert.equal(s.asked.filter(a => a === 'POST /api/chat/attachments/upload').length, 2, 'the refused one and one retry');
+      await again.release();
+      await bar(s).waitFor({ state: 'detached' });
+      await eventually(async () => await voices(DM) === before + 1, 'the recording was sent');
+      await s.page.waitForTimeout(1000); assert.equal(await voices(DM), before + 1, 'sent once');
+    });
+
+  await run('A refused voice message can be discarded', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    s.stubs['POST /api/chat/attachments/upload'] = { body: { code: 'storage_unavailable' }, status: 503 };
+    await startRecording(s); await sendVoice(s).click(); await bar(s).waitFor({ timeout: 8000 });
+    await bar(s).getByRole('button', { name: 'Discard voice message' }).click();
+    await bar(s).waitFor({ state: 'detached' });
+    await link(s, `/chat/${GRP}`); await shown(s, GRP, GROUP); await link(s, `/chat/${DM}`); await shown(s, DM, RATNA_NAME);
+    assert.equal(await bar(s).count(), 0);
+  });
+
+  // ── The other dialogs raised from the panel ──
+
+  await run('Desktop: "Remove member" from the panel is confirmed with one click', async () => {
+    const s = await openRoom(CREW, crew);
+    s.stubs[`DELETE /api/chat/rooms/${crew}/members/${BUDI.id}`] = { body: {}, status: 200 };
+    await openInfo(s, CREW);
+    await s.page.locator('.chat-detail-panel .inset-see-all, .chat-detail-panel .hero-btn[aria-label="View members"]').first().click();
+    await s.page.locator(`.chat-detail-panel button[aria-label="Manage ${BUDI.name}"]`).first().click();
+    await s.page.locator('.member-menu button', { hasText: 'Remove from group' }).click();
+    await answer(s); await sent(s, `DELETE /api/chat/rooms/${crew}/members/${BUDI.id}`, 'remove member');
+  });
+
+  await run('Desktop: an event opened from the panel closes on a click outside, and the panel stays', async () => {
+    const s = await openRoom(CREW, crew);
+    s.stubs[`GET /api/meetings/room/${crew}`] = { body: [{ id: crypto.randomUUID(), title: 'Panel Meeting', startAt: new Date(Date.now() + 864e5).toISOString(), endAt: new Date(Date.now() + 90e6).toISOString(), type: 'meeting' }], status: 200 };
+    await openInfo(s, CREW);
+    await s.page.locator('.chat-detail-panel .inset-sec-header:has-text("Events") .inset-see-all').click();
+    await s.page.locator('.chat-detail-panel').getByText('Panel Meeting').first().click();
+    const modal = s.page.locator('.event-modal'); await modal.waitFor(); await s.page.waitForTimeout(500);
+    await s.page.mouse.click(1300, 200);                                   // outside the dialog, over the panel
+    await modal.waitFor({ state: 'detached', timeout: 4000 });
+    assert.equal(await s.page.locator('.chat-detail-panel.on').count(), 1, 'the panel stays');
+  });
 
   // ── Review nit ──
 

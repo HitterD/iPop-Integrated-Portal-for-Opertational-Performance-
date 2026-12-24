@@ -735,6 +735,13 @@
                                 <button type="button" class="icon-btn" aria-label="Dismiss upload message" @onclick="() => { uploadError = null; failedUpload = null; }"><i data-lucide="x"></i></button>
                             </div>
                         }
+                        @if (ChatSvc.ActiveRoomId is { } voiceRoom)
+                        {
+                            @foreach (var voice in ChatSvc.FailedVoices(voiceRoom))
+                            {
+                                <VoiceRetryBar @key="voice.Key" Busy="ChatSvc.IsVoiceSending(voice.Key)" OnRetry="() => SendVoiceAsync(voice)" OnDiscard="() => ChatSvc.ForgetVoice(voice.Key)" />
+                            }
+                        }
 
                         @if (edit is null)
                         {
@@ -764,6 +771,8 @@
                             }
                             @if (isRecordingVoice)
                             {
+                                @* Escape drops the recording and nothing under it (on top of the stack, so nothing else takes the key). *@
+                                <OverlayHook OnClose="() => DropRecording()" History="false" />
                                 <button type="button" class="v6-rec-trash" title="Discard recording" aria-label="Discard recording" @onclick="CancelVoiceRecord">
                                     <i data-lucide="trash-2"></i>
                                 </button>

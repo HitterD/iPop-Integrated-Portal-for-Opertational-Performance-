@@ -1358,6 +1358,7 @@ public partial class ChatState : IAsyncDisposable
         RoomsLoaded = false;
         _mentionFlags.Clear();
         _fresh.Clear();
+        _failedVoices.Clear();
         Stickers = new([], [], [], []);
         _stickersLoaded = false;
         ConnectionChanged?.Invoke();
