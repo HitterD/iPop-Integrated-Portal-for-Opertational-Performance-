@@ -646,7 +646,7 @@ public partial class Chat
         uploadError = null;
         openedRoomId = null;
         // Keep RoomId out of the reopen path until the URL actually reaches /chat.
-        closedRoomId = roomId;
+        closedRoomId = RoomId;
         ChatSvc.CloseActiveRoom();
         if (RoomId is not null) Nav.NavigateTo("/chat", replace: true);
         mobileRoomsOpen = true;
@@ -725,8 +725,8 @@ public partial class Chat
     private bool openingRoom;
     private bool _navSubscribed;
 
-    /// Room Escape dismissed. Cleared as soon as the URL reaches /chat, and used to stop the
-    /// still-stale RoomId parameter from reopening the room during that same transition.
+    /// Room closed while the URL still names it: keeps the stale RoomId from reopening it until the URL reaches /chat.
+    /// Set from RoomId only: closed with the URL already on /chat (phone Back), a kept id blocked the next tap on that chat.
     private Guid? closedRoomId;
 
     protected override async Task OnParametersSetAsync()
@@ -1007,7 +1007,7 @@ public partial class Chat
         {
             // Removed from (or left) the open room. Same transition as Escape-dismiss: keep
             // RoomId out of the reopen path until the URL lands on /chat.
-            closedRoomId = openedRoomId;
+            closedRoomId = RoomId;
             openedRoomId = null;
             EndEdit();   // the edit goes with the room
             afterDiscard = null;
