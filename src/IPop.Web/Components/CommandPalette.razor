@@ -201,11 +201,7 @@
         "forbidden" => "No access", _ => "",
     };
 
-    protected override void OnInitialized()
-    {
-        Palette.Changed += OnPaletteChanged;
-        if (!Phone.IsPhone) _reg = Overlays.Push(CloseAsync);
-    }
+    protected override void OnInitialized() => Palette.Changed += OnPaletteChanged;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -226,6 +222,8 @@
     {
         if (Palette.IsOpen)
         {
+            // An Escape layer only while open, so it sits above any dialog below. Phone: GlobalSearchPhone has its own.
+            if (!Phone.IsPhone) _reg ??= Overlays.Push(CloseAsync);
             _exitCts?.Cancel(); closing = false;
             Reset();
             query = "";
@@ -236,6 +234,7 @@
         }
         else
         {
+            _reg?.Dispose(); _reg = null;
             // Cancel everything in flight; a late answer must not resurface in the next session.
             Reset();
             var exit = _exitCts = new CancellationTokenSource();
@@ -347,11 +346,8 @@
         StateHasChanged();
     }
 
-    private async Task CloseAsync()
-    {
-        Palette.Close();
-        await Task.CompletedTask;
-    }
+    /// Escape comes only through this layer (ipop.shortcuts → OnEscape): a second handler on the input also closed the dialog below.
+    private Task CloseAsync() { Palette.Close(); return Task.CompletedTask; }
 
     private void PhoneInput(string value) { query = value; StartSearch(immediate: false); }
 
@@ -585,7 +581,6 @@
                 case "ArrowDown": if (n > 0) { startIdx = (startIdx + 1) % n; StateHasChanged(); } break;
                 case "ArrowUp": if (n > 0) { startIdx = startIdx <= 0 ? n - 1 : startIdx - 1; StateHasChanged(); } break;
                 case "Enter": if (startIdx >= 0 && startIdx < n) await SelectHistory(historyList[startIdx].Query); break;
-                case "Escape": Palette.Close(); break;
             }
             return;
         }
@@ -601,7 +596,6 @@
                 }
                 if (flat.Count > 0) await Go(flat[Math.Clamp(activeIdx, 0, flat.Count - 1)]);
                 break;
-            case "Escape": Palette.Close(); break;
         }
     }
 
