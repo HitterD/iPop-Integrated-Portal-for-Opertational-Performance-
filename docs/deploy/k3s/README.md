@@ -29,7 +29,7 @@ Browser ──https──▶ Zoraxy 192.168.2.2 ──http──▶ VIP 192.168.
                                                      ├─ /rtc ───────────────▶ LiveKit
                                                      ├─ /onlyoffice ────────▶ ONLYOFFICE
                                                      └─ selain itu ─────────▶ iPop Web (2 pod)
-Media panggilan (UDP 50000-50100, TCP 7881, UDP 3478) ─▶ langsung ke node LiveKit (ipop-01 / ipop-02)
+Media panggilan (UDP 50000-50600, TCP 7881, UDP 3478) ─▶ langsung ke node LiveKit (ipop-01 / ipop-02)
 
 GitHub main ─▶ Actions: test → build image → GHCR → tulis tag baru ─▶ Argo CD di cluster menarik & deploy
 ```
