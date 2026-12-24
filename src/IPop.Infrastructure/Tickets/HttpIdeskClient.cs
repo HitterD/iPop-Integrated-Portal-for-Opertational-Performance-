@@ -200,13 +200,25 @@ public sealed class HttpIdeskClient : IIdeskClient
         }
     }
 
-    public async Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)
+    public async Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default)
     {
-        var body = JsonSerializer.Serialize(new { nik, content });
-        // Never resent by itself: without an idempotency key iDesk would post the message twice.
-        var (outcome, _, msg) = await SendAsync(HttpMethod.Post, "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages", body, ct, once: true);
+        var path = "tickets/" + Uri.EscapeDataString(ticketRef) + "/messages";
+        // Never resent by itself: without a clientRequestId (older Notifier, older iDesk) iDesk would post it twice.
+        Task<(IdeskOutcome, string?, string?)> Post(object body) => SendAsync(HttpMethod.Post, path, JsonSerializer.Serialize(body), ct, once: true);
+        var (outcome, json, msg) = await (clientRequestId is { } key ? Post(new { nik, content, clientRequestId = key }) : Post(new { nik, content }));
+        // An iDesk rolled back to before the field refuses it before storing anything, so this one resend is safe.
+        if (clientRequestId is not null && outcome == IdeskOutcome.Rejected && RefusesRequestId(json))
+        {
+            _logger.LogWarning("iDesk does not accept clientRequestId; ticket reply sent again without it");
+            (outcome, _, msg) = await Post(new { nik, content });
+        }
         return new(outcome, outcome == IdeskOutcome.Ok, msg);
     }
+
+    /// iDesk's ValidationPipe naming the unknown field. The whole body is searched: with a second invalid field the
+    /// summary in "message" no longer names it.
+    private static bool RefusesRequestId(string? json) => json is not null && IsIdeskAnswer(json, 400)
+        && json.Contains("property clientRequestId should not exist", StringComparison.Ordinal);
 
     public async Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
     {
@@ -285,7 +297,7 @@ public sealed class HttpIdeskClient : IIdeskClient
             422 => (IdeskOutcome.NotRegistered, null, message),
             // 401/403 = clock or secret mismatch, 408/429/5xx = transient: none is the user's fault.
             401 or 403 or 404 or 408 or 429 or >= 500 => (IdeskOutcome.Unreachable, null, message ?? "iDesk could not be reached."),
-            _ => (IdeskOutcome.Rejected, null, message ?? "iDesk rejected the ticket."),
+            _ => (IdeskOutcome.Rejected, json, message ?? "iDesk rejected the ticket."),
         };
     }
 

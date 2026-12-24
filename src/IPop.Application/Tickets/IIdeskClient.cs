@@ -98,7 +98,7 @@ public interface IIdeskClient
     Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default);
     /// Posts a text reply to the ticket's public chat as the person with this NIK (requester side or the
     /// assigned agent; iDesk enforces it). ticketRef = ticket number or iDesk ticket id.
-    Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default);
+    Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default);
     /// The requester confirms a RESOLVED ticket; Ok carries it, now CLOSED. nik must come from the signed-in session:
     /// iDesk trusts iPop for who this is. Never resent: after an unknown outcome read the ticket first.
     Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default);

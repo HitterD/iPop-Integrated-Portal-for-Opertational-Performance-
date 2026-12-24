@@ -92,11 +92,11 @@ public static class TicketEndpoints
             }))
             .RequireAuthorization().RequirePermission("tickets.read").AddEndpointFilter<IPop.Api.Notifications.OutsideTicketFilter>();
 
-        // A text reply from the iPop Notifier toast: on my ticket (id), or as the assigned agent on an iDesk ticket id.
+        // A text reply (web and iPop Notifier): on my ticket (id), or as the assigned agent on an iDesk ticket id.
         g.MapPost("/{ticketRef}/reply", (string ticketRef, TicketReplyRequest req, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me =>
             {
-                var r = await svc.ReplyAsync(me, ticketRef, req.Content ?? "", ct);
+                var r = await svc.ReplyAsync(me, ticketRef, req.Content ?? "", req.ClientRequestId, ct);
                 return r.Kind switch
                 {
                     TicketReplyKind.Sent => Results.Ok(new { ok = true }),
@@ -237,4 +237,5 @@ public static class TicketEndpoints
     }
 }
 
-public sealed record TicketReplyRequest(string? Content);
+/// ClientRequestId: one per message, the same on "Try again", so iDesk stores it once. Older Notifiers send none.
+public sealed record TicketReplyRequest(string? Content, Guid? ClientRequestId = null);

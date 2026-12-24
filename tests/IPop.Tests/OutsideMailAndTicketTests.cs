@@ -285,6 +285,21 @@ public class OutsideMailAndTicketTests
         Assert.DoesNotContain("San", shown);
     }
 
+    [Fact]
+    public async Task The_reply_key_reaches_the_ticket_service_and_an_older_Notifier_may_leave_it_out()
+    {
+        using var t = new TestDb();
+        var me = t.AddUser("NIK-ME");
+        await using var host = await Host.StartAsync(t);
+        var (path, key) = ($"/api/tickets/{Guid.NewGuid()}/reply", Guid.NewGuid());
+
+        var keyed = await host.Post(path, me, Browser, new { content = "halo", clientRequestId = key });
+        var plain = await host.Post(path, me, Notifier, new { content = "halo" });
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (keyed.StatusCode, plain.StatusCode));
+        Assert.Equal([key, null], Tickets.ReplyKeys.TakeLast(2));
+    }
+
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
 
     private class Unused : DispatchProxy { protected override object? Invoke(MethodInfo? m, object?[]? a) => m!.ReturnType == typeof(Task) ? Task.CompletedTask : null; }
@@ -294,8 +309,15 @@ public class OutsideMailAndTicketTests
     {
         private static readonly DateTime At = DateTime.UtcNow;
         private static readonly TicketMessageDto Said = new("m1", "Rina", false, "password: Santos2026 untuk Printer 102938", [], At);
+        public static readonly List<Guid?> ReplyKeys = [];
+        private static Task<TicketReplyOutcome> Reply(object? key)
+        {
+            ReplyKeys.Add((Guid?)key);
+            return Task.FromResult(new TicketReplyOutcome(TicketReplyKind.Sent, null));
+        }
         protected override object? Invoke(MethodInfo? m, object?[]? a) => m!.Name switch
         {
+            nameof(ITicketService.ReplyAsync) => Reply(a![3]),
             nameof(ITicketService.GetMessagesAsync) => Task.FromResult<TicketMessagesDto?>(new([Said], 1, null, false, Said)),
             nameof(ITicketService.GetIdeskPreviewAsync) => Task.FromResult(new IdeskPreviewOutcome(IdeskPreviewKind.Ok, new("1", "T1", "Open", "High", null, [Said]))),
             nameof(ITicketService.GetIdeskDetailAsync) => Task.FromResult(new IdeskDetailOutcome(IdeskPreviewKind.Ok, new("1", "T1", "Printer 102938, password: Santos2026", "Open", "High", null, null, null, null, "Rina", At, "<p>PIN: <b>4821</b></p><p>password: Santos2026</p>", null, Said, null))),

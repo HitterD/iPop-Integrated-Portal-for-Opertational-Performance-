@@ -73,9 +73,11 @@ public partial class TicketTests
 
         public List<(string Ref, string Nik, string Content)> Replies { get; } = [];
         public IdeskOutcome ReplyOutcome { get; set; } = IdeskOutcome.Ok;
-        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default)
+        public List<Guid?> ReplyKeys { get; } = [];
+        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default)
         {
             Replies.Add((ticketRef, nik, content));
+            ReplyKeys.Add(clientRequestId);
             return Task.FromResult(new IdeskResult<bool>(ReplyOutcome, ReplyOutcome == IdeskOutcome.Ok, ReplyOutcome == IdeskOutcome.Ok ? null : "refused"));
         }
 

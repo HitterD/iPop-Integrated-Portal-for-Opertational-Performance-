@@ -1,5 +1,5 @@
-// Replying from the web. iDesk takes no idempotency key from iPop, so a reply whose outcome is unknown is looked
-// up in the chat before "Try again" or "Edit" lets it go out a second time.
+// Replying from the web. "Try again" repeats the reply's clientRequestId, and a reply whose outcome is unknown is
+// still looked up in the chat before it (or "Edit") lets it go out a second time: a rolled-back iDesk has no key.
 using IPop.Application.Tickets;
 using IPop.Web.Services;
 using Microsoft.JSInterop;
@@ -33,7 +33,7 @@ public partial class Tickets
     private async Task DeliverAsync(Guid id, TicketReplies.Reply reply)
     {
         StateHasChanged();
-        var r = await Api.ReplyAsync(id, reply.Text);
+        var r = await Api.ReplyAsync(id, reply.Text, reply.RequestId);
         switch (r.Status)
         {
             case TicketCallStatus.Ok:
@@ -88,7 +88,7 @@ public partial class Tickets
         }
         var draft = replies.Draft(t.Id);
         replies.SetDraft(t.Id, draft.Length == 0 ? reply.Text : $"{reply.Text}\n{draft}");
-        replies.Remove(t.Id, reply);
+        replies.TakeBack(t.Id, reply);
         try { await JS.InvokeVoidAsync("ipopTickets.caretEnd", ".tk2-cmp textarea"); }
         catch (JSException) { } catch (InvalidOperationException) { }
     }

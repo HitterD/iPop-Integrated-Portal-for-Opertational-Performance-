@@ -31,13 +31,16 @@ public class TicketDetailUiTests
         public HttpStatusCode ReplyStatus = HttpStatusCode.OK;
         public string? ReplyError;
         public List<string> Posted { get; } = [];
+        public List<string> Keys { get; } = [];   // the clientRequestId of each posted reply
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var path = req.RequestUri!.AbsolutePath;
             if (path.EndsWith("/reply"))
             {
-                Posted.Add((await req.Content!.ReadFromJsonAsync<Dictionary<string, string>>(ct))!["content"]);
+                var body = (await req.Content!.ReadFromJsonAsync<Dictionary<string, string>>(ct))!;
+                Posted.Add(body["content"]);
+                Keys.Add(body.GetValueOrDefault("clientRequestId", ""));
                 if (ReplyStatus == HttpStatusCode.OK) return Json(new { ok = true });
                 return new HttpResponseMessage(ReplyStatus) { Content = JsonContent.Create(new { code = ReplyStatus == HttpStatusCode.BadRequest ? "rejected" : "unreachable", message = ReplyError }) };
             }
@@ -113,6 +116,58 @@ public class TicketDetailUiTests
 
         cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".tk2-fail")));
         Assert.Equal(delivered ? 1 : 2, api.Posted.Count);
+        Assert.True(Guid.TryParseExact(api.Keys[0], "D", out var parsed));
+        Assert.All(api.Keys, k => Assert.Equal(api.Keys[0], k));   // same words, same key: iDesk keeps one
+    }
+
+    [Theory]
+    [InlineData("halo", true)]          // taken back and sent as it was: still the same message
+    [InlineData("halo lagi", false)]    // edited: a new key, or iDesk would keep the old words
+    public void An_edited_reply_gets_a_new_key(string sent, bool sameKey)
+    {
+        var (ctx, cut, api) = Open(a => a.ReplyStatus = HttpStatusCode.ServiceUnavailable); using var _ = ctx;
+        Send(cut, "halo");
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".tk2-fail")));
+        Press(cut, "Edit");
+        cut.WaitForAssertion(() => Assert.Equal("halo", Box(cut)));
+        api.ReplyStatus = HttpStatusCode.OK;
+
+        Send(cut, sent);
+
+        cut.WaitForAssertion(() => Assert.Equal(2, api.Keys.Count));
+        Assert.Equal(sameKey, api.Keys[0] == api.Keys[1]);
+    }
+
+    [Fact]
+    public void A_new_message_gets_its_own_key_even_with_the_same_words()
+    {
+        var (ctx, cut, api) = Open(); using var _ = ctx;
+
+        Send(cut, "ok");
+        cut.WaitForAssertion(() => Assert.Equal("", Box(cut)));
+        Send(cut, "ok");
+
+        cut.WaitForAssertion(() => Assert.Equal(2, api.Keys.Count));
+        Assert.NotEqual(api.Keys[0], api.Keys[1]);
+    }
+
+    /// The chat was not read when the reply went out, so nothing tells an old message from this one (the PC clock
+    /// is not trusted): "Try again" sends it with the same key and iDesk answers with the message it already has.
+    [Fact]
+    public void Try_again_after_an_unread_chat_relies_on_the_key()
+    {
+        var (ctx, cut, api) = Open(a => { a.Offline = true; a.ReplyStatus = HttpStatusCode.ServiceUnavailable; }); using var _ = ctx;
+        Send(cut, "halo");
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".tk2-fail")));
+        api.Offline = false; api.ReplyStatus = HttpStatusCode.OK;
+        api.Chat.Add(Mine("new", "halo"));
+
+        Press(cut, "Try again");
+
+        cut.WaitForAssertion(() => Assert.Single(cut.FindAll(".tk-msg")));
+        Assert.Empty(cut.FindAll(".tk2-fail"));
+        Assert.Equal(2, api.Keys.Count);
+        Assert.Equal(api.Keys[0], api.Keys[1]);
     }
 
     [Fact]
@@ -257,8 +312,34 @@ public class TicketDetailUiTests
         replies.Delivered(Id, reply, "hit");
         Assert.Null(replies.FindDelivered(replies.Add(Id, "a < b\nok", sentAt, ["known"]), chat));
 
-        var unread = new TicketReplies();   // the chat wasn't loaded when it was sent: go by time
-        Assert.Null(unread.FindDelivered(unread.Add(Id, "halo", sentAt, null), [Mine("o", "halo", sentAt.AddHours(-1))]));
-        Assert.Equal("n", unread.FindDelivered(unread.Add(Id, "halo", sentAt, null), [Mine("n", "halo", sentAt.AddSeconds(5))])?.Id);
+    }
+
+    /// The PC clock can be minutes or years off iDesk's, so it decides nothing: without a chat read at send time
+    /// a failed reply is never matched, and an accepted one is dropped by the first read (iDesk has it).
+    [Fact]
+    public void A_reply_sent_before_the_chat_was_read_is_not_matched_by_time()
+    {
+        var replies = new TicketReplies();
+        var lost = replies.Add(Id, "halo", DateTime.UtcNow, null);
+        lost.Fail("Not sent.", mayHaveArrived: true);
+        replies.Add(Id, "sudah", DateTime.UtcNow, null).Accept();
+        var chat = new[] { Mine("o", "halo", DateTime.UtcNow.AddSeconds(5)) };
+
+        Assert.Null(replies.FindDelivered(lost, chat));
+        replies.Settle(Id, chat);
+
+        Assert.Same(lost, Assert.Single(replies.Pending(Id)));
+    }
+
+    [Fact]
+    public void Clearing_the_box_forgets_the_key_of_the_reply_taken_back()
+    {
+        var replies = new TicketReplies();
+        var first = replies.Add(Id, "halo", DateTime.UtcNow, []);
+        first.Fail("Not sent.", mayHaveArrived: true);
+        replies.TakeBack(Id, first);
+        replies.SetDraft(Id, "");
+
+        Assert.NotEqual(first.RequestId, replies.Add(Id, "halo", DateTime.UtcNow, []).RequestId);
     }
 }
