@@ -242,6 +242,24 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
     for (const h of slow) h.done();
   });
 
+  for (const phone of [false, true])
+    await run(`${phone ? 'Phone' : 'Desktop'}: signing out still works when the microphone call fails`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone });
+      s.stubs['POST /api/presence/leave'] = s.stubs['POST /api/auth/logout'] = { body: {}, status: 200 };
+      // Fails on the first call only: the one made by Sign out (the page's own exit handler calls it again later).
+      await s.page.evaluate(() => { ipop.cancelAudioRecord = () => { ipop.cancelAudioRecord = () => {}; throw new Error('no recorder'); }; });
+      // With service workers blocked the push unsubscribe before a desktop sign-out never resolves; answer it here.
+      await s.page.evaluate(() => { for (const k of Object.keys(window.ipopPush || {})) if (typeof ipopPush[k] === 'function') ipopPush[k] = async () => null; });
+      // The stubbed refresh signs the reloaded app straight back in, so remember that it went to the sign-in page.
+      const went = []; s.page.on('framenavigated', f => went.push(new URL(f.url()).pathname));
+      if (phone) { await link(s, '/settings'); await s.page.getByText('Sign out', { exact: true }).first().tap(); }
+      else {
+        await s.page.locator('.me-btn, .sb-user, [aria-haspopup="menu"]', { hasText: ME.name }).first().click();
+        await s.page.getByRole('menuitem', { name: 'Sign out' }).click();
+      }
+      await eventually(() => went.includes('/login'), 'did not sign out', 20000);
+    });
+
   await run('Another tab takes over (this one locks): the track ends', async () => {
     const s = await openRoom(RATNA_NAME, DM);
     await startRecording(s);
