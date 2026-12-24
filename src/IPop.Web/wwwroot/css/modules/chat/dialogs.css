@@ -424,3 +424,9 @@
 .event-modal-body .ev-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-2); }
 .event-modal-body .ev-row > i { width: 15px; height: 15px; color: var(--ink-3); flex-shrink: 0; }
 .event-modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line-soft); }
+
+/* The info panel (z 200, its backdrop 199) lies over the shared confirm (z 91). A confirm raised from it
+   (Block, Clear history, Archive, Leave) is lifted above the panel so the first click answers it. */
+body:has(.chat-detail-panel.on) .confirm-backdrop,
+body:has(.chat-detail-panel.on) .backdrop:has(+ .confirm-center) { z-index: 201; }
+body:has(.chat-detail-panel.on) .confirm-center { z-index: 202; }

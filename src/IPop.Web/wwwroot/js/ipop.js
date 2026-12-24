@@ -2122,10 +2122,14 @@ window.ipop = {
   _audioLimitTimer: null,
 
   async startAudioRecord(dotNet) {
+    // A later start or a cancel makes this one stale: its microphone is closed as soon as the browser hands it over.
+    const mine = this._audioStart = (this._audioStart || 0) + 1;
     try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (mine !== this._audioStart) { stream.getTracks().forEach(t => t.stop()); return false; }
       this._audioDotNet = dotNet;
       this._audioChunks = [];
-      this._audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this._audioStream = stream;
       this._mediaRecorder = new MediaRecorder(this._audioStream);
       this._mediaRecorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) this._audioChunks.push(e.data);
@@ -2174,6 +2178,7 @@ window.ipop = {
   },
 
   cancelAudioRecord() {
+    this._audioStart = (this._audioStart || 0) + 1;
     clearTimeout(this._audioLimitTimer);
     this._audioLimitTimer = null;
     if (this._mediaRecorder && this._mediaRecorder.state !== "inactive") {

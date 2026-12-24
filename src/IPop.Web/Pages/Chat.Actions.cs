@@ -94,6 +94,7 @@ public partial class Chat
     {
         if (forwardMsgId is null || forwarding) return;
         forwarding = true;
+        var operation = forwardOperationKey;
         try
         {
             using var res = await Auth.SendAsync(HttpMethod.Post,
@@ -103,8 +104,8 @@ public partial class Chat
                 Toasts.Show("Message forwarded successfully.", ToastKind.Success);
             else
                 Toasts.Show("Failed to forward message.", ToastKind.Error);
-            forwardOpen = false;
-            forwardMsgId = null;
+            // Not the dialog opened since for another message (the chat was switched while this one was on its way).
+            if (forwardOperationKey == operation) { forwardOpen = false; forwardMsgId = null; }
         }
         finally { forwarding = false; }
     }
@@ -112,18 +113,29 @@ public partial class Chat
     private async Task OnPollCreated(string pollPayload)
     {
         pollModalOpen = false;
-        if (ChatSvc.ActiveRoomId is null) return;
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
         await ChatSvc.SendMessageAsync(pollPayload, null, "poll");
-        scrollToBottom = true;
+        if (ChatSvc.ActiveRoomId == roomId) scrollToBottom = true;
     }
+
+    /// The browser is still asking for the microphone: another tap must not ask a second time.
+    private bool voiceStarting;
 
     private async Task StartVoiceRecord()
     {
+        if (voiceStarting || isRecordingVoice) return;
+        voiceStarting = true;
         selfRef ??= DotNetObjectReference.Create(this);
         var roomId = ChatSvc.ActiveRoomId;
-        var ok = await JS.InvokeAsync<bool>("ipop.startAudioRecord", selfRef);
-        // Another chat picked while the browser asked for the microphone: nothing is recorded into it.
-        if (ok && ChatSvc.ActiveRoomId != roomId) { await JS.InvokeVoidAsync("ipop.cancelAudioRecord"); return; }
+        bool ok;
+        try { ok = await JS.InvokeAsync<bool>("ipop.startAudioRecord", selfRef); }
+        finally { voiceStarting = false; }
+        // The permission can be given after this page, or this chat, was left: nothing records then.
+        if (_disposed || ChatSvc.ActiveRoomId != roomId)
+        {
+            if (ok) await JS.InvokeVoidAsync("ipop.cancelAudioRecord");
+            return;
+        }
         if (ok)
         {
             voiceRoomId = roomId;
@@ -141,8 +153,9 @@ public partial class Chat
     {
         selfRef ??= DotNetObjectReference.Create(this);
         MicroVoiceStopped();
-        await JS.InvokeVoidAsync("ipop.stopAudioRecord", selfRef);
+        // Sent from this moment: picking another chat while the recorder finishes must not throw it away.
         isRecordingVoice = false;
+        await JS.InvokeVoidAsync("ipop.stopAudioRecord", selfRef);
         StateHasChanged();
     }
 
@@ -174,15 +187,14 @@ public partial class Chat
             form.Add(byteContent, "file", $"voice_{DateTime.UtcNow:yyyyMMdd_HHmmss}.webm");
 
             var res = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={room}", form);
-            if (res.IsSuccessStatusCode)
+            var attachments = res.IsSuccessStatusCode ? await res.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>() : null;
+            if (attachments?.FirstOrDefault() is not { } att)
             {
-                var attachments = await res.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>();
-                if (attachments?.FirstOrDefault() is { } att)
-                {
-                    await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att], toRoom: room);
-                    if (ChatSvc.ActiveRoomId == room) scrollToBottom = true;
-                }
+                Toasts.Show("Couldn't send the voice message. Please record it again.", ToastKind.Error);
+                return;
             }
+            await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att], toRoom: room);
+            if (ChatSvc.ActiveRoomId == room) scrollToBottom = true;
         }
         catch (Exception ex)
         {

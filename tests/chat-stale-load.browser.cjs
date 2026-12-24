@@ -120,17 +120,12 @@ const RATNA_NAME = 'Ratna Wulandari', BUDI_NAME = 'Budi Santoso', GROUP = 'Line 
     await s.page.keyboard.type(hit.title.slice(0, 5));
     await s.page.locator('.cp-backdrop').getByText(hit.title, { exact: false }).first().click();
   };
-  /// Real clicks on the confirm button. The open info panel's backdrop lies over the dialog, so the first click only closes
-  /// the panel (as it does for a user); the next one answers.
+  /// One real click on the confirm button, where it is drawn: it lies above the open info panel.
   const confirmIt = async s => {
     const yes = s.page.locator('.confirm-submit').last();
-    await yes.waitFor();
-    for (let i = 0; i < 3 && await yes.count(); i++) {
-      await s.page.waitForTimeout(600);
-      const r = await yes.boundingBox();
-      await s.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
-      await s.page.waitForTimeout(400);
-    }
+    await yes.waitFor(); await s.page.waitForTimeout(600);
+    const r = await yes.boundingBox();
+    await s.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
   };
   const openInfo = async (s, name) => { await header(s, name).click(); await s.page.locator('.chat-detail-panel.on').waitFor(); };
 
@@ -339,6 +334,7 @@ const RATNA_NAME = 'Ratna Wulandari', BUDI_NAME = 'Budi Santoso', GROUP = 'Line 
     await openInfo(s, RATNA_NAME);
     await s.page.locator('.inset-action-row', { hasText: 'Block contact' }).click();
     await confirmIt(s); await block.wanted();
+    await s.page.mouse.click(300, 500);                                  // closes the panel, as a click outside it does
     await click(s, BUDI_NAME); await shown(s, budiDm, BUDI_NAME, 'the next chat');
     await block.release();
     if (!await s.page.locator('.inset-action-row', { hasText: /lock contact/ }).count()) await openInfo(s, BUDI_NAME);

@@ -1,0 +1,242 @@
+// The microphone stops when the recording's chat or page is left, a voice message the server refuses says so, and a confirm
+// raised from the info panel answers on the first click. Real Chromium with its fake microphone, real clicks and taps, over the
+// real Chat API (tests/IPop.ChatApiHost). Sign-in and the shell's other modules are stubbed; nothing leaves the loopback.
+// Run: BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-recording-dialogs.browser.cjs   (CHROME=<path>, ONLY=<text> optional)
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+
+const BASE = process.env.BASE || 'http://127.0.0.1:5173';
+const API = process.env.CHAT_API;
+if (!API) { console.error('CHAT_API is not set (start tests/IPop.ChatApiHost and pass its URL)'); process.exit(2); }
+const RUN = Math.random().toString(36).slice(2, 6);
+const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + RUN;
+
+(async () => {
+  const users = await (await fetch(API + '/__test/users')).json();
+  const seed = await (await fetch(API + '/__test/seed')).json();
+  const U = nik => users.find(u => u.nik === nik);
+  const ME = U('ME-1'), RATNA = U('19-0100'), BUDI = U('19-0500');
+  const api = async (method, url, body) => {
+    const r = await fetch(API + url, { method, headers: { authorization: 'Bearer test.' + ME.nik, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    assert.ok(r.ok, `${method} ${url}: ${r.status}`);
+    return r.json().catch(() => null);
+  };
+  const DM = seed.dmRoomId, GRP = seed.groupRoomId;
+  const crew = (await api('POST', '/api/chat/rooms/group', { name: CREW, memberIds: [RATNA.id, BUDI.id] })).id;
+  await api('POST', `/api/chat/rooms/${crew}/messages`, { content: 'crew hello', type: 'text', idempotencyKey: crypto.randomUUID() });
+  const voices = async id => (await api('GET', `/api/chat/rooms/${id}/messages?pageSize=50`)).items.filter(m => m.content === '(voice)').length;
+
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], ...(process.env.CHROME ? { executablePath: process.env.CHROME } : {}) });
+  const errors = [], sessions = [], failed = [];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  const open = async ({ phone = false } = {}) => {
+    const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, serviceWorkers: 'block', hasTouch: phone, isMobile: phone, permissions: ['microphone'] });
+    await ctx.addInitScript(nik => {
+      try { localStorage.setItem('ipop.refresh', 'r'); localStorage.setItem('onboarded@' + nik, '1'); } catch {}
+      // Every microphone the page is given is remembered; window.__gate, when set, is the permission prompt still open.
+      window.__mics = [];
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async c => { if (window.__gate) await window.__gate; const s = await real(c); window.__mics.push(s); return s; };
+    }, ME.nik);
+    const page = await ctx.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error' && /Unhandled exception/i.test(m.text())) errors.push(m.text().slice(0, 400)); });
+    const me = { nik: ME.nik, name: ME.name, position: null, department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ', manager: null, email: ME.email,
+      extension: null, location: null, status: 'online', roles: ['Employee'], userId: ME.id };
+    // stubs: "METHOD /path" answered here (and never reaching the server); holds: kept waiting until released; asked: what was requested.
+    const s = { page, ctx, stubs: {}, holds: [], asked: [] };
+    await page.route(/\/appsettings[^/]*\.json/, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ApiBase: API }) }));
+    await page.route(API + '/**', async r => {
+      const req = r.request(), p = new URL(req.url()).pathname, key = `${req.method()} ${p}`;
+      const json = (body, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+      if (req.method() === 'OPTIONS') return r.fallback();
+      s.asked.push(key);
+      const held = s.holds.find(h => h.key === key); if (held) { held.count++; await held.until; }
+      if (s.stubs[key]) return json(s.stubs[key].body, s.stubs[key].status);
+      if (p === '/api/auth/refresh') return json({ accessToken: 'test.' + ME.nik, refreshToken: 'r', accessTokenExpiresAt: new Date(Date.now() + 3600e3).toISOString(), mustChangePassword: false });
+      if (p === '/api/directory/me') return json(me);
+      if (p === '/api/me/ui-prefs/notif-card') return json('dismissed');
+      if (p === '/api/me/permissions') return json(['chat.read', 'chat.write', 'chat.send', 'hub.use', 'directory.read']);
+      if (p.startsWith('/hubs/') || p.startsWith('/api/chat') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) return r.continue();
+      if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes|meetings)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
+      return json({}, 404);
+    });
+    sessions.push(s);
+    return s;
+  };
+
+  const run = async (name, fn) => {
+    if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
+    const before = sessions.length;
+    try { await fn(); console.log('ok  ', name); }
+    catch (e) { failed.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, +process.env.LINES || 6).join('\n     ')); }
+    for (const s of sessions.splice(before)) { for (const h of s.holds) h.done(); await s.page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {}); await s.ctx.close(); }
+  };
+
+  const eventually = async (fn, what, ms = 8000) => { const end = Date.now() + ms; let last; for (;;) { try { if (await fn()) return; } catch (e) { last = e; } if (Date.now() > end) assert.fail(`${what}${last ? ': ' + last.message : ''}`); await sleep(100); } };
+  const hold = (s, key) => { let done; const h = { key, count: 0, until: new Promise(r => done = r) }; h.done = done; s.holds.push(h);
+    h.wanted = () => eventually(() => h.count > 0, `never asked for ${key}`);
+    h.release = async () => { s.holds.splice(s.holds.indexOf(h), 1); done(); await s.page.waitForTimeout(1500); }; return h; };
+
+  const path = s => new URL(s.page.url()).pathname;
+  const row = (s, name) => s.page.locator(`.room-item:has(.room-name:text-is("${name}"))`);
+  const header = (s, name) => s.page.locator(`.conv-header .header-name:has-text("${name}")`);
+  const link = (s, url) => s.page.evaluate(u => Blazor.navigateTo(u), url);   // what a tapped notification or a sidebar entry does
+  const press = (s, locator) => s.phone ? locator.tap() : locator.click();
+  const openRoom = async (name, id, { phone = false } = {}) => {
+    const s = await open({ phone }); s.phone = phone;
+    await s.page.goto(BASE + '/chat');
+    await s.page.waitForSelector('.room-item', { state: 'attached', timeout: 90000 });
+    await s.page.waitForSelector('.offline-banner', { state: 'detached', timeout: 30000 });
+    await s.page.locator('.tut-x').click({ timeout: 4000 }).catch(() => {});
+    await press(s, row(s, name)); await shown(s, id, name);
+    await s.page.locator('.tut-x').click({ timeout: 1500 }).catch(() => {});
+    return s;
+  };
+  const shown = async (s, id, name) => {
+    await eventually(async () => path(s) === `/chat/${id}` && await header(s, name).isVisible() && await s.page.locator('.messages > .msg').count() > 0, `${name} did not open (at ${path(s)})`);
+    await s.page.waitForTimeout(1000);
+  };
+
+  // ── The microphone ──
+
+  const mic = s => s.page.locator('button[aria-label="Record voice message"]');
+  const sendVoice = s => s.page.locator('button[aria-label="Send voice message"]');
+  const liveMics = s => s.page.evaluate(() => window.__mics.flatMap(x => x.getTracks()).filter(t => t.readyState === 'live').length);
+  const given = s => s.page.evaluate(() => window.__mics.length);
+  const askPermission = s => s.page.evaluate(() => { window.__gate = new Promise(r => window.__grant = r); });
+  const grant = s => s.page.evaluate(() => { window.__grant(); window.__gate = null; });
+  const startRecording = async s => { await press(s, mic(s)); await sendVoice(s).waitFor(); await s.page.waitForTimeout(800); assert.equal(await liveMics(s), 1, 'recording'); };
+  const micsOff = async (s, what) => { await eventually(async () => await liveMics(s) === 0, `${what}: a microphone is still on`, 5000); };
+
+  for (const phone of [false, true]) {
+    const size = phone ? 'Phone' : 'Desktop';
+
+    await run(`${size}: leaving the Chat page while recording turns the microphone off`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone });
+      await startRecording(s);
+      await link(s, '/notifications'); await eventually(() => path(s) === '/notifications', 'left Chat');
+      await micsOff(s, 'after leaving');
+    });
+
+    await run(`${size}: permission granted after the page was left: the microphone does not stay on`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone });
+      await askPermission(s); await press(s, mic(s)); await s.page.waitForTimeout(500);
+      await link(s, '/notifications'); await eventually(() => path(s) === '/notifications', 'left Chat');
+      await grant(s); await eventually(async () => await given(s) > 0, 'permission answered');
+      await micsOff(s, 'after the late grant');
+      assert.equal(await s.page.getByText('Microphone permission is required').count(), 0);
+    });
+  }
+
+  await run('Two taps while the browser asks: no microphone is left over', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await askPermission(s); await mic(s).click(); await s.page.waitForTimeout(300); await mic(s).click(); await s.page.waitForTimeout(300);
+    await grant(s); await sendVoice(s).waitFor(); await s.page.waitForTimeout(1000);
+    await s.page.locator('button[aria-label="Discard recording"]').click();
+    await micsOff(s, 'after cancelling the recording');
+  });
+
+  await run('Asked, left, came back and recorded again: only the new recording holds the microphone', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    await askPermission(s); await mic(s).click(); await s.page.waitForTimeout(500);
+    await link(s, '/notifications'); await eventually(() => path(s) === '/notifications', 'left Chat');
+    await link(s, `/chat/${DM}`); await shown(s, DM, RATNA_NAME);
+    await mic(s).click(); await s.page.waitForTimeout(500);
+    await grant(s); await sendVoice(s).waitFor(); await s.page.waitForTimeout(1500);
+    assert.equal(await liveMics(s), 1, 'exactly the recording on screen');
+    await link(s, '/notifications'); await micsOff(s, 'after leaving again');
+  });
+
+  await run('Send pressed, another chat picked before the recorder finished: the voice message still goes out', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    const before = await voices(DM);
+    await startRecording(s);
+    await s.page.evaluate(() => { const stop = MediaRecorder.prototype.stop; MediaRecorder.prototype.stop = function () { setTimeout(() => stop.call(this), 1500); }; });
+    await sendVoice(s).click(); await s.page.waitForTimeout(100);
+    await row(s, GROUP).click(); await shown(s, GRP, GROUP);
+    await eventually(async () => await voices(DM) === before + 1, 'the recording was thrown away', 10000);
+    await micsOff(s, 'after sending');
+  });
+
+  for (const phone of [false, true])
+    await run(`${phone ? 'Phone' : 'Desktop'}: a voice message the server refuses says it was not sent`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone });
+      s.stubs['POST /api/chat/attachments/upload'] = { body: { code: 'storage_unavailable' }, status: 503 };
+      await startRecording(s); await press(s, sendVoice(s));
+      await s.page.getByText("Couldn't send the voice message", { exact: false }).first().waitFor({ timeout: 8000 });
+    });
+
+  // ── Confirms raised from the info panel ──
+
+  /// One real click (desktop) or tap (phone) on the dialog's confirm button, exactly where it is drawn.
+  const answer = async s => {
+    const yes = s.page.locator('.confirm-submit').last();
+    await yes.waitFor(); await s.page.waitForTimeout(700);
+    const r = await yes.boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+    if (s.phone) await s.page.touchscreen.tap(x, y); else await s.page.mouse.click(x, y);
+  };
+  const openInfo = async (s, name) => { await press(s, header(s, name)); await s.page.locator('.chat-detail-panel.on').waitFor(); await s.page.waitForTimeout(400); };
+  const sent = async (s, request, what) => { await eventually(() => s.asked.includes(request), `${what}: the first click did not answer the dialog`, 4000); };
+
+  await run('Desktop: "Block contact" is confirmed with one click', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    s.stubs[`POST /api/chat/users/${RATNA.id}/block`] = { body: {}, status: 200 };
+    await openInfo(s, RATNA_NAME);
+    await s.page.locator('.inset-action-row', { hasText: 'Block contact' }).click();
+    await answer(s); await sent(s, `POST /api/chat/users/${RATNA.id}/block`, 'block');
+  });
+
+  await run('Desktop: "Clear my history" is confirmed with one click', async () => {
+    const s = await openRoom(RATNA_NAME, DM);
+    s.stubs[`POST /api/chat/rooms/${DM}/clear-history`] = { body: {}, status: 200 };
+    await openInfo(s, RATNA_NAME);
+    await s.page.locator('.inset-action-row', { hasText: /clear/i }).click();
+    await answer(s); await sent(s, `POST /api/chat/rooms/${DM}/clear-history`, 'clear history');
+  });
+
+  for (const phone of [false, true]) {
+    const size = phone ? 'Phone' : 'Desktop';
+
+    await run(`${size}: "Leave group" is confirmed with one ${phone ? 'tap' : 'click'}`, async () => {
+      const s = await openRoom(CREW, crew, { phone });
+      s.stubs[`DELETE /api/chat/rooms/${crew}/leave`] = { body: {}, status: 200 };
+      await openInfo(s, CREW);
+      await press(s, s.page.locator('.chat-detail-panel').getByText('Leave group', { exact: true }).first());
+      await answer(s); await sent(s, `DELETE /api/chat/rooms/${crew}/leave`, 'leave');
+    });
+
+    await run(`${size}: archiving from Group settings is confirmed with one ${phone ? 'tap' : 'click'}`, async () => {
+      const s = await openRoom(CREW, crew, { phone });
+      s.stubs[`POST /api/chat/rooms/${crew}/archive`] = { body: {}, status: 200 };
+      await openInfo(s, CREW);
+      await press(s, s.page.locator('.chat-detail-panel').locator('.inset-action-row, .ph-row').filter({ hasText: 'Group settings' }).first());
+      await press(s, s.page.locator('.chat-detail-panel .gs-danger-row button', { hasText: 'Archive' }));
+      await answer(s); await sent(s, `POST /api/chat/rooms/${crew}/archive`, 'archive');
+    });
+  }
+
+  // ── Review nit ──
+
+  await run('A forward that finishes late does not close the forward dialog of the next chat', async () => {
+    const s = await openRoom(GROUP, GRP);
+    const mine = (await api('GET', `/api/chat/rooms/${GRP}/messages?pageSize=50`)).items.find(m => m.content === 'Line 2 report is ready.');
+    const forward = hold(s, `POST /api/chat/rooms/${GRP}/messages/${mine.id}/forward`);
+    s.stubs[forward.key] = { body: {}, status: 200 };
+    const dialog = s.page.locator('.forward-room-item');
+    const openForward = async text => { await s.page.locator('.messages > .msg', { hasText: text }).first().locator('.bubble').first().click({ button: 'right' });
+      await s.page.locator('.ctx-menu button', { hasText: 'Forward' }).click(); await dialog.first().waitFor(); };
+    await openForward('Line 2 report is ready.');
+    await dialog.filter({ hasText: CREW }).first().click(); await forward.wanted();
+    await link(s, `/chat/${DM}`); await shown(s, DM, RATNA_NAME);
+    await openForward('Morning!');
+    await forward.release();
+    assert.ok(await dialog.first().isVisible(), 'the dialog of the chat on screen was closed');
+  });
+
+  await browser.close();
+  if (errors.length) console.log('page errors:\n  ' + errors.join('\n  '));
+  console.log(failed.length ? `${failed.length} failed` : 'all passed');
+  process.exit(failed.length || errors.length ? 1 : 0);
+})();

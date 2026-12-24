@@ -58,7 +58,8 @@
 
     private async Task SelectRoom(Guid roomId)
     {
+        query = "";
+        // The page closes the dialog it sent from. Closing here, after the answer, would close one opened since.
         await OnForward.InvokeAsync(roomId);
-        Close();
     }
 }

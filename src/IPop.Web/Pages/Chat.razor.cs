@@ -979,7 +979,7 @@ public partial class Chat
         CancelComposerUpload();
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();
-        if (isRecordingVoice) MicroVoiceStopped();
+        DropRecording();   // leaving the page turns the microphone off
         _disposed = true;
         DisposePhone();
         A11yDispose();
