@@ -1,5 +1,6 @@
 // Coming back to the list and opening the SAME chat again, and leaving a chat while it is still loading, in real Chromium with
-// real taps, clicks and the browser's Back. A slow load is a GET the test holds until it releases it.
+// real taps, clicks and the browser's Back. A slow load is a GET the test holds until it releases it. Also choosing another chat
+// (click, tap, notification or link) before the first has loaded: the newest one wins, and nothing of the old one lands on it.
 // Same setup as chat-edit.browser.cjs: the Blazor app from IPop.WebHost, its ApiBase pointed at tests/IPop.ChatApiHost (real REST
 // and SignalR over seeded SQLite); only sign-in and the shell's unrelated modules are stubbed, nothing leaves the loopback.
 // Run: BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-phone-reopen.browser.cjs   (CHROME=<path>, ONLY=<text> optional)
@@ -33,7 +34,7 @@ const NAME = 'Ratna Wulandari';
     const me = { nik: ME.nik, name: ME.name, position: null, department: 'ICT', departmentCode: 'ICT', site: 'HQ', siteCode: 'HQ', manager: null, email: ME.email,
       extension: null, location: null, status: 'online', roles: ['Employee'], userId: ME.id };
     await page.route(/\/appsettings[^/]*\.json/, r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ ApiBase: API }) }));
-    const s = { page, ctx, holds: [] };
+    const s = { page, ctx, holds: [], roomGets: [], bellReads: [], bellUnread: 0 };
     await page.route(API + '/**', async r => {
       const req = r.request(), p = new URL(req.url()).pathname;
       const json = body => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
@@ -42,6 +43,9 @@ const NAME = 'Ratna Wulandari';
       if (p === '/api/directory/me') return json(me);
       if (p === '/api/me/ui-prefs/notif-card') return json('dismissed');
       if (p === '/api/me/permissions') return json(['chat.read', 'chat.write', 'chat.send', 'hub.use', 'directory.read']);
+      if (req.method() === 'GET' && /^\/api\/chat\/rooms\/[0-9a-f-]+$/.test(p)) s.roomGets.push(p);
+      if (s.bellUnread && p === '/api/notifications/v1/inbox') return json({ items: [], unreadCount: s.bellUnread, total: 0, page: 1, pageSize: 6 });
+      if (p === '/api/notifications/v1/read-by-target') { s.bellReads.push(JSON.parse(req.postData()).id); return json({ updated: 0 }); }
       const held = req.method() === 'GET' && s.holds.find(h => !(h.once && h.hits) && h.paths.includes(p));
       if (held) { held.hits++; await held.until; if (held.reply !== undefined) return json(held.reply); }
       if (p.startsWith('/hubs/') || p.startsWith('/api/chat') || p.startsWith('/api/presence/') || p.startsWith('/api/photos')) return r.continue();
@@ -298,6 +302,161 @@ const NAME = 'Ratna Wulandari';
     assert.equal(await s.page.locator('.inset-action-row', { hasText: 'Unblock contact' }).count(), 0, "Ratna's block answer landed on Budi");
     await s.page.waitForTimeout(300); await s.page.keyboard.press('Escape');          // closes the info panel
     await row(NAME).click(); await isOpen(s, 'tidy'); await box(s).fill('');
+  });
+
+  // ── Choosing another chat before the first has loaded ──
+
+  const row = (s, name) => s.page.locator(`.room-item:has(.room-name:text-is("${name}"))`);
+  const click = (s, name) => row(s, name).click();
+  const link = (s, id) => s.page.evaluate(url => Blazor.navigateTo(url), `/chat/${id}`);
+  const post = text => ({ content: text, type: 'text', idempotencyKey: crypto.randomUUID() });
+  const history = async id => (await api('GET', `/api/chat/rooms/${id}/messages?pageSize=50`)).items.map(m => m.content);
+  /// Drafts for both chats, each typed in its own composer; leaves the desktop on a third chat.
+  const twoDrafts = async (s, third) => {
+    for (const [name, id, text] of [[NAME, seed.dmRoomId, 'draft for Ratna'], [GROUP, seed.groupRoomId, 'draft for Line 2']]) {
+      await click(s, name); await roomShown(s, id, name, 'draft'); await dismissTour(s, 300);
+      await box(s).click(); await s.page.keyboard.type(text);
+    }
+    await click(s, BUDI.name); await roomShown(s, third, BUDI.name, 'away from both');
+  };
+  /// The newest choice is on screen and stays there; the page is not opening rooms back and forth.
+  const settled = async (s, id, name, draft, what) => {
+    await roomShown(s, id, name, what);
+    await eventually(async () => (await box(s).inputValue()) === draft, `${what}: the composer should hold "${draft}"`);
+    const gets = s.roomGets.length;
+    await s.page.waitForTimeout(2000);
+    assert.ok(s.roomGets.length - gets <= 0, `${what}: the page keeps re-opening rooms (${s.roomGets.length - gets} more requests)`);
+    assert.equal(path(s), `/chat/${id}`);
+    assert.ok(await header(s, name).isVisible(), `${what}: the header changed`);
+  };
+
+  await run('Desktop: a second chat picked while the first loads opens, and a message goes there', async () => {
+    const budi = await budiDm();
+    const s = await open({ phone: false }); await openChat(s); await twoDrafts(s, budi);
+    const slow = hold(s, room(seed.dmRoomId));
+    await click(s, NAME); await slow.asked();
+    await click(s, GROUP); await roomShown(s, seed.groupRoomId, GROUP, 'the second chat, the first still loading');
+    await slow.release(); await settled(s, seed.groupRoomId, GROUP, 'draft for Line 2', 'after the first landed');
+    const tag = 'to-group-' + Math.random().toString(36).slice(2, 7);
+    await box(s).fill(tag); await box(s).press('Enter');
+    await eventually(async () => (await history(seed.groupRoomId)).includes(tag), 'the message is in the chat on screen');
+    assert.ok(!(await history(seed.dmRoomId)).includes(tag), 'and not in the one picked first');
+    await click(s, NAME); await settled(s, seed.dmRoomId, NAME, 'draft for Ratna', 'the first chat');
+  });
+
+  await run('Desktop: A, B, A before anything loads ends on A, with both drafts and no re-open loop', async () => {
+    const budi = await budiDm();
+    const s = await open({ phone: false }); await openChat(s); await twoDrafts(s, budi);
+    const a = hold(s, room(seed.dmRoomId)), b = hold(s, room(seed.groupRoomId));
+    await click(s, NAME); await a.asked();
+    await click(s, GROUP); await b.asked();
+    await click(s, NAME); await eventually(() => path(s) === `/chat/${seed.dmRoomId}`, 'back on A');
+    await b.release(); await a.release();
+    await settled(s, seed.dmRoomId, NAME, 'draft for Ratna', 'A again');
+    await click(s, GROUP); await settled(s, seed.groupRoomId, GROUP, 'draft for Line 2', 'B');
+  });
+
+  await run('Desktop: hammering between two chats ends on the last one, with both drafts and no re-open loop', async () => {
+    const budi = await budiDm();
+    const s = await open({ phone: false }); await openChat(s); await twoDrafts(s, budi);
+    for (let i = 0; i < 6; i++) { await click(s, NAME); await click(s, GROUP); }
+    await settled(s, seed.groupRoomId, GROUP, 'draft for Line 2', 'last click');
+    await click(s, NAME); await settled(s, seed.dmRoomId, NAME, 'draft for Ratna', 'the other one');
+  });
+
+  await run('Phone: a notification or link to another chat while the first loads opens it; A, B, A too', async () => {
+    const s = await open(); await openChat(s);
+    await openAndType(s, NAME, seed.dmRoomId, 'draft for Ratna');
+    await openAndType(s, GROUP, seed.groupRoomId, 'draft for Line 2');
+    const slow = hold(s, room(seed.dmRoomId));
+    await tapChat(s); await slow.asked();
+    await link(s, seed.groupRoomId); await roomShown(s, seed.groupRoomId, GROUP, 'the linked chat, the first still loading');
+    await slow.release(); await settled(s, seed.groupRoomId, GROUP, 'draft for Line 2', 'after the first landed');
+    const a = hold(s, room(seed.dmRoomId));
+    await link(s, seed.dmRoomId); await a.asked();
+    await link(s, seed.groupRoomId); await roomShown(s, seed.groupRoomId, GROUP, 'B again');
+    await link(s, seed.dmRoomId); await eventually(() => path(s) === `/chat/${seed.dmRoomId}`, 'A again');
+    await a.release(); await settled(s, seed.dmRoomId, NAME, 'draft for Ratna', 'A, B, A');
+  });
+
+  await run('Desktop: a saved-message jump still lands; picking another chat first drops it', async () => {
+    const budi = await budiDm();
+    const message = (await api('GET', `/api/chat/rooms/${seed.groupRoomId}/messages?pageSize=50`)).items.find(m => m.type === 'text');
+    await api('POST', `/api/chat/saved/${message.id}`);
+    try {
+      const s = await open({ phone: false }); await openChat(s);
+      await click(s, BUDI.name); await roomShown(s, budi, BUDI.name, 'start'); await dismissTour(s, 300);
+      const savedCard = async () => {
+        if (!await s.page.locator('.cgd-card').count()) {
+          await s.page.locator('.room-more-menu-btn').click();
+          await s.page.locator('.room-more-pop button', { hasText: 'Saved messages' }).click();
+        }
+        await s.page.locator('.cgd-card').first().click();
+      };
+      // Ratna's chat claims older pages, so a jump that wrongly landed there would go and fetch them.
+      const claimsOlder = await api('GET', `/api/chat/rooms/${seed.dmRoomId}/messages?pageSize=50`);
+      claimsOlder.totalCount = 999;
+      const older = [];
+      s.page.on('request', r => { if (r.url().includes(`/api/chat/rooms/${seed.dmRoomId}/messages?before=`)) older.push(r.url()); });
+      const group = hold(s, room(seed.groupRoomId)), dm = hold(s, [`/api/chat/rooms/${seed.dmRoomId}/messages`], { reply: claimsOlder });
+      await savedCard(); await group.asked();
+      await click(s, NAME); await dm.asked(); await dm.release(); await group.release();
+      await roomShown(s, seed.dmRoomId, NAME, 'the chat picked instead');
+      assert.equal(older.length, 0, 'the dropped jump searched the other chat');
+      await savedCard(); await roomShown(s, seed.groupRoomId, GROUP, 'the card');
+      await s.page.locator(`.messages > .msg[data-msg-id="${message.id}"].highlighted`).waitFor({ timeout: 10000 });
+    } finally { await api('DELETE', `/api/chat/saved/${message.id}`); }
+  });
+
+  // ── The old chat's late profile ──
+
+  const oldProfile = () => ({ nik: '', name: NAME, department: 'Old Room Dept', email: RATNA.email, status: 'online', userId: RATNA.id });
+
+  await run("Phone: the previous person's late profile does not land in the open contact info", async () => {
+    const budi = await budiDm();
+    const s = await open(); await openChat(s);
+    const profile = hold(s, [`/api/chat/users/${RATNA.id}`], { reply: oldProfile() });
+    await tapChat(s); await profile.asked(); await isOpen(s, 'first chat');
+    await chevron(s); await isList(s, 'back');
+    await tap(s, BUDI.name); await roomShown(s, budi, BUDI.name, 'the next chat');
+    await header(s, BUDI.name).tap();
+    const info = s.page.locator('.m-chat-info small').first();
+    await eventually(async () => /ICT/.test(await info.innerText()), "Budi's department shows");
+    await profile.release();
+    assert.doesNotMatch(await info.innerText(), /Old Room Dept/, "the other person's department");
+  });
+
+  await run("Desktop: the previous person's late profile does not land in the open info panel", async () => {
+    const budi = await budiDm();
+    const s = await open({ phone: false }); await openChat(s);
+    const profile = hold(s, [`/api/chat/users/${RATNA.id}`], { reply: oldProfile() });
+    await click(s, NAME); await profile.asked(); await isOpen(s, 'first chat'); await dismissTour(s, 300);
+    await click(s, BUDI.name); await roomShown(s, budi, BUDI.name, 'the next chat');
+    await header(s, BUDI.name).click();
+    const card = s.page.locator('.panel-main-col').first();   // the contact card: a wrong profile would empty it
+    await eventually(async () => /ICT/.test(await card.innerText()), "Budi's department shows");
+    await profile.release();
+    assert.match(await card.innerText(), /ICT/, "Budi's own department is still there");
+    assert.doesNotMatch(await card.innerText(), /Old Room Dept/, "the other person's department");
+  });
+
+  // ── The bell ──
+
+  await run('A chat left before it loaded keeps its bell notification; the chat that opens marks its own', async () => {
+    const budi = await budiDm();
+    for (const phone of [true, false]) {
+      const s = await open({ phone }); s.bellUnread = 2;
+      const bell = s.page.waitForResponse(r => r.url().includes('/api/notifications/v1/inbox'), { timeout: 90000 });
+      await openChat(s); await bell; await s.page.waitForTimeout(500);
+      const slow = hold(s, room(seed.dmRoomId));
+      if (phone) { await tapChat(s); await slow.asked(); await s.page.goBack(); await isList(s, 'back'); await tap(s, BUDI.name); }
+      else { await click(s, NAME); await slow.asked(); await click(s, BUDI.name); }
+      await roomShown(s, budi, BUDI.name, 'the chat that does open');
+      await slow.release();
+      const size = phone ? 'phone' : 'desktop';
+      assert.ok(!s.bellReads.includes(seed.dmRoomId), `${size}: the chat left while loading was marked read`);
+      await eventually(() => s.bellReads.includes(budi), `${size}: the open chat was not marked read`);
+    }
   });
 
   await browser.close();

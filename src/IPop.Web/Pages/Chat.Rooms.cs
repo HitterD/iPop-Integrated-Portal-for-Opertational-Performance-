@@ -225,16 +225,25 @@ public partial class Chat
 
     private async Task OpenRoomCore(Guid roomId)
     {
-        if (openingRoom || roomId == openedRoomId) return;
+        // Only the same room is refused. Another one supersedes an open still loading: refusing it left the URL on one
+        // chat and the screen (and the composer's send) on the other.
+        if (roomId == openedRoomId) return;
         openingRoom = true;
         var ticket = ++openTicket;
         var previousRoomId = openedRoomId;
+        var jump = jumpAfterOpen;   // this open's jump: it dies with the open if another chat is picked first
+        jumpAfterOpen = null;
         // Unsaved changes were asked about before the navigation (OnBeforeNavigation).
         EndEdit();
         afterDiscard = null;
         threadMenu = null;
         openedRoomId = roomId;
-        _ = Notifs.MarkReadByTargetAsync("chat", roomId);
+        // ipop-38: persist the outgoing room's half-typed composer text BEFORE clearing. Both before the first await:
+        // an open that supersedes this one must not find this composer's text under this room's id.
+        if (previousRoomId is not null)
+            FlushComposerDraft(previousRoomId.Value);
+        messageText = "";
+        draftPendingRoom = roomId;
         CancelComposerUpload();
         ClearPendingPreviews();
         pendingAttachments = [];
@@ -271,14 +280,6 @@ public partial class Chat
         newBelowCount = 0;
         showJumpToLatest = false;
         // Attachment blobs stay cached (LRU-bounded in ChatAttachments) so coming back is instant.
-        // ipop-38: persist the outgoing room's half-typed composer text BEFORE clearing,
-        // and restore the incoming room's draft. Both draft ops are fire-safe (store
-        // swallows storage failures); messageText clears synchronously here so a slow
-        // LoadAsync can never leave room B showing room A's text.
-        if (previousRoomId is not null)
-            FlushComposerDraft(previousRoomId.Value);
-        messageText = "";
-        draftPendingRoom = roomId;
         ResetComposerLink();
         replyToMsg = null;
         plusMenuOpen = false;
@@ -324,6 +325,8 @@ public partial class Chat
                     dmUserBlocked = blocked?.Contains(other.UserId) == true;
                 }
             }
+            // The bell too only now: a chat left before it loaded was not read.
+            _ = Notifs.MarkReadByTargetAsync("chat", roomId);
             // No-ops if the hub is still connecting (fresh tab); ChatState re-runs it on connect.
             await ChatSvc.MarkActiveRoomReadAsync();
             if (ticket != openTicket) return;
@@ -334,11 +337,10 @@ public partial class Chat
             {
                 _ = JumpToMessage(jumpId);
             }
-            else if (jumpAfterOpen is { } pendingJump)
+            else if (jump is { } pendingJump)
             {
                 // Set by a global-drawer card that targeted a different room: the room
                 // switch and the scroll land together instead of two competing navigations.
-                jumpAfterOpen = null;
                 _ = JumpToMessage(pendingJump);
             }
             // Old /chat/group/{id}/settings links land here as ?panel=settings.

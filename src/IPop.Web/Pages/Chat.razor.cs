@@ -138,12 +138,14 @@ public partial class Chat
         var dmMember = ChatSvc.ActiveRoom.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
         if (dmMember is null || dmMember.UserId == Guid.Empty) { dmPerson = null; return; }
         if (dmPerson?.UserId == dmMember.UserId) return;
+        var roomId = ChatSvc.ActiveRoomId;
         try
         {
             var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{dmMember.UserId:D}");
+            if (ChatSvc.ActiveRoomId != roomId) return;   // another chat by now: not its person
             if (d is not null) dmPerson = MapEmployee(d, dmMember.UserId);
         }
-        catch { dmPerson = null; }
+        catch { if (ChatSvc.ActiveRoomId == roomId) dmPerson = null; }
         StateHasChanged();
     }
 
