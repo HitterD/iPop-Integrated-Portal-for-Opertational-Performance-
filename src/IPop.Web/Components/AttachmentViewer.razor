@@ -249,7 +249,11 @@
                 case AttachmentKind.Video:
                 case AttachmentKind.Audio:
                     if (kind == AttachmentKind.Video && !string.IsNullOrEmpty(att.ThumbnailUrl))
-                        posterUrl = Att.UrlFor(id, thumb: true) ?? await Att.GetAsync(id, thumb: true);
+                    {
+                        var poster = Att.UrlFor(id, thumb: true) ?? await Att.GetAsync(id, thumb: true);
+                        if (loadedId != id) return;   // stepped to another item meanwhile
+                        posterUrl = poster;
+                    }
                     var stream = await Media.ChatAsync(id, Att.IsShared(id));
                     var reason = stream is null ? Media.LastError ?? "server" : await Media.WhenReadyAsync(stream, () => loadedId == id);
                     if (loadedId != id) return;

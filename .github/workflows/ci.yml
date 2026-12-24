@@ -231,6 +231,9 @@ jobs:
       - name: The same chat reopens after every Back (phone taps, browser Back, links, discard question, desktop Escape; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-phone-reopen.browser.cjs
+      - name: Nothing answering late lands on the chat picked next (Ctrl+K, links, notifications, dialogs, voice; slow answers released out of order; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-stale-load.browser.cjs
       - name: Presence without NIK for an ordinary user (/hubs/app?idOnly=1, dots live by user id, no NIK frame; admin keeps the legacy event; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/presence-idonly.browser.cjs

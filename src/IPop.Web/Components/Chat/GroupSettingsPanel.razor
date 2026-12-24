@@ -160,7 +160,7 @@
     [Parameter] public EventCallback OnChanged { get; set; }
     /// Raised after the user archived or left the group — the host closes the drawer
     /// and the conversation, since the room is no longer in the list.
-    [Parameter] public EventCallback OnRoomRemoved { get; set; }
+    [Parameter] public EventCallback<Guid> OnRoomRemoved { get; set; }
 
     private ChatRoomDto? room;
     private bool loading = true, muteBusy, saving, uploading, editingName, editingDesc;
@@ -330,25 +330,27 @@
 
     private async Task ArchiveAsync()
     {
+        var removed = RoomId;   // told to the page: another chat may be on screen by the time the server answers
         if (!await Confirm.AskAsync("Archive this group?", "It disappears from your list. Reopen it any time from Archived.", "Archive", danger: false)) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{RoomId}/archive");
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{removed}/archive");
         await ChatSvc.LoadRoomsAsync();
         await ChatSvc.LoadArchivedRoomsAsync();
         Toasts.Show("Group archived. Reopen from the Archived list.", ToastKind.Success);
-        await OnRoomRemoved.InvokeAsync();
+        await OnRoomRemoved.InvokeAsync(removed);
     }
 
     private async Task LeaveAsync()
     {
+        var removed = RoomId;
         var others = room?.Members.Where(m => m.UserId != Auth.Me?.UserId).ToList() ?? [];
         var body = room?.CurrentUserRole == "owner" && others.Count > 0
             ? $"You are the owner. Ownership will transfer to {others.OrderBy(m => m.Role == "admin" ? 0 : 1).First().Name}."
             : room?.CurrentUserRole == "owner" ? "You are the last member. The group will be archived."
             : "You will stop receiving messages from this group.";
         if (!await Confirm.AskAsync($"Leave {room?.Name}?", body, "Leave")) return;
-        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{RoomId}/leave");
+        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{removed}/leave");
         await ChatSvc.LoadRoomsAsync();
-        await OnRoomRemoved.InvokeAsync();
+        await OnRoomRemoved.InvokeAsync(removed);
     }
 
     private static async Task<string> ErrorMessageAsync(HttpResponseMessage res)

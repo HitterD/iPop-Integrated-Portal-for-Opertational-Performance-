@@ -204,9 +204,12 @@ public partial class ChatPopupStack
 
     private async Task HandleOpenChatAsync(Guid roomId, string targetUrl)
     {
-        await Notifs.OpenChatPopupAsync(roomId);
+        // Navigate first: the popup is dismissed at once, and a slow mark-read must not move the page later,
+        // over a chat picked in the meantime.
+        var read = Notifs.OpenChatPopupAsync(roomId);
         var dest = string.IsNullOrWhiteSpace(targetUrl) ? $"/chat/{roomId:D}" : targetUrl;
         Nav.NavigateTo(IPop.Application.Notifications.OpenTarget.Safe(dest));
+        await read;
     }
 
     private async Task HandleMarkReadAsync(Guid roomId)

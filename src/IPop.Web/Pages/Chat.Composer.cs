@@ -363,8 +363,12 @@ public partial class Chat
     }
 
     /// "+ Create" tile: the picker closes and the editor opens empty (file or paste).
+    /// The chat the sticker editor was opened in: "Save and send" goes there, however long the save takes.
+    private Guid? stickerRoomId;
+
     private void OpenStickerEditor()
     {
+        stickerRoomId = ChatSvc.ActiveRoomId;
         stickerOpen = false;
         stickerEditor?.Open();
     }
@@ -372,8 +376,11 @@ public partial class Chat
     private async Task OnStickerEditorSaved((Guid Id, bool Send) saved)
     {
         ChatSvc.StickerTab = "mine";
-        if (saved.Send) await SendStickerKey(IPop.Application.Chat.StickerLimits.Content(saved.Id));
-        else Toasts.Show("Added to My stickers.", ToastKind.Success);
+        if (!saved.Send) { Toasts.Show("Added to My stickers.", ToastKind.Success); return; }
+        var key = IPop.Application.Chat.StickerLimits.Content(saved.Id);
+        await ChatSvc.SendMessageAsync(key, null, "sticker", toRoom: stickerRoomId);
+        ChatSvc.NoteStickerUsed(key);
+        if (ChatSvc.ActiveRoomId == stickerRoomId) scrollToBottom = focusComposerPending = true;
     }
 
     private async Task RemoveSticker(Guid id)
@@ -404,6 +411,7 @@ public partial class Chat
     private void MakeStickerFromAttachment(IPop.Application.Chat.AttachmentDto a)
     {
         ctxMsgId = null;
+        stickerRoomId = ChatSvc.ActiveRoomId;
         stickerEditor?.OpenAttachment(a.Id);
     }
 
@@ -666,6 +674,8 @@ public partial class Chat
 
     // ---- Profile Drawer (avatar click) ----
 
+    private int profileTicket;
+
     private async Task OpenUserProfile(Guid? userId)
     {
         if (userId is not { } id || id == Guid.Empty) return;
@@ -679,6 +689,7 @@ public partial class Chat
             else OpenDetailView(DetailPanelView.Main);
             return;
         }
+        var ticket = ++profileTicket;   // answers can come back in any order: only the person picked last is shown
         // From inside the drawer (member rows) push so Back returns there; otherwise fresh.
         if (drawerOpen) NavigateDetail(DetailPanelView.Person);
         else OpenDetailView(DetailPanelView.Person);
@@ -689,9 +700,9 @@ public partial class Chat
         {
             var d = await Auth.GetAsync<IPop.Web.Services.DirectoryEmployeeDto>($"/api/chat/users/{id:D}");
             // Ignore a late answer if the user already moved on.
-            if (d is not null && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d, id);
+            if (d is not null && ticket == profileTicket && panelView == DetailPanelView.Person) profilePerson = MapEmployee(d, id);
         }
-        catch { profilePerson = null; }
+        catch { if (ticket == profileTicket) profilePerson = null; }
         StateHasChanged();
     }
 

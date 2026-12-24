@@ -324,9 +324,11 @@ public partial class Chat
     /// (members only — the server decides), else a DM with the person who wrote it.
     private async Task OpenForwardOrigin(Guid messageId)
     {
+        var pick = NewPick();
         ForwardOrigin? o;
         try { o = await Auth.GetAsync<ForwardOrigin>($"/api/chat/messages/{messageId}/forward-origin"); }
         catch { o = null; }
+        if (!StillWanted(pick)) return;
         switch (o?.Kind)
         {
             case "original" when o.RoomId is { } room && o.MessageId is { } original:
@@ -343,7 +345,7 @@ public partial class Chat
                 var dm = res.IsSuccessStatusCode ? await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<IPop.Application.Chat.ChatRoomDto>(res.Content) : null;
                 if (dm is null) { Toasts.Show("Could not open that conversation.", ToastKind.Error); return; }
                 await ChatSvc.LoadRoomsAsync();
-                OpenRoom(dm.Id);
+                if (StillWanted(pick)) OpenRoom(dm.Id);
                 return;
             default:
                 Toasts.Show("The original message is no longer available.", ToastKind.Info);

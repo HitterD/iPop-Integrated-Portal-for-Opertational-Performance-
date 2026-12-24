@@ -761,15 +761,16 @@ public partial class ChatState : IAsyncDisposable
         if (messageId == Guid.Empty) return;
         if (_hub?.State != HubConnectionState.Connected) return;
         if (!_markedRead.Add(messageId)) return;
+        var roomId = ActiveRoomId;   // the chat this message is on screen in: another may be open by the time the hub answers
         try
         {
             await _hub.InvokeAsync("MarkRead", messageId);
             // Clear mention flag for the active room (Req 7.4)
-            if (ActiveRoomId.HasValue) ClearMentionFlag(ActiveRoomId.Value);
+            if (roomId.HasValue) ClearMentionFlag(roomId.Value);
             // Also clear the RoomListDto flag
             foreach (var list in new[] { DirectRooms, GroupRooms })
             {
-                var idx = list.FindIndex(r => r.Id == ActiveRoomId);
+                var idx = list.FindIndex(r => r.Id == roomId);
                 if (idx >= 0 && list[idx].HasUnreadMention)
                     list[idx] = list[idx] with { HasUnreadMention = false };
             }
