@@ -73,7 +73,7 @@ public partial class Chat
 
     private async Task StartVoiceRecord()
     {
-        if (voiceStarting || isRecordingVoice) return;
+        if (voiceStarting || voiceStopping || isRecordingVoice) return;   // a new start would take the finishing one's audio
         voiceStarting = true;
         selfRef ??= DotNetObjectReference.Create(this);
         var roomId = ChatSvc.ActiveRoomId;

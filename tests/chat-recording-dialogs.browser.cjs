@@ -217,6 +217,20 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
     });
   }
 
+  // The microphone is granted, then the recorder itself fails: nothing is recording, so nothing may keep the microphone.
+  for (const [phone, how] of [[false, 'cannot be created'], [true, 'cannot start']])
+    await run(`${phone ? 'Phone' : 'Desktop'}: the recorder ${how}: the granted microphone is switched off`, async () => {
+      const s = await openRoom(RATNA_NAME, DM, { phone });
+      await s.page.evaluate(constructing => {
+        if (constructing) window.MediaRecorder = function () { throw new Error('no recorder'); };
+        else MediaRecorder.prototype.start = () => { throw new Error('cannot start'); };
+      }, !phone);
+      await press(s, mic(s));
+      await eventually(async () => await given(s) === 1, 'the microphone was granted');
+      await micsOff(s, 'after the recorder failed');
+      assert.equal(await sendVoice(s).count(), 0, 'not recording');
+    });
+
   // ── Every other way out ──
 
   const toast = (s, text) => s.page.locator('.toast, [role=status], [role=alert]').filter({ hasText: text }).first();
@@ -370,7 +384,9 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
       delete s.stubs['POST /api/chat/attachments/upload'];
       const again = hold(s, 'POST /api/chat/attachments/upload');
       const retry = bar(s).getByRole('button', { name: 'Try again' });
-      await press(s, retry); await again.wanted(); await press(s, retry).catch(() => {});   // a second tap while it is on its way
+      await press(s, retry); await again.wanted();
+      // A second tap while it is on its way: the button is disabled by then, so give up on it quickly.
+      await (phone ? retry.tap({ timeout: 1500 }) : retry.click({ timeout: 1500 })).catch(() => {});
       await s.page.waitForTimeout(500);
       assert.equal(s.asked.filter(a => a === 'POST /api/chat/attachments/upload').length, 2, 'the refused one and one retry');
       await again.release();

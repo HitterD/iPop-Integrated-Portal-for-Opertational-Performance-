@@ -2140,6 +2140,9 @@ window.ipop = {
       return true;
     } catch (e) {
       console.warn("Audio record permission error:", e);
+      // The microphone may already have been handed over (the recorder failed after it): switch it off. A stale start has
+      // nothing of its own to close, and cancelling for it would drop the newer one.
+      if (mine === this._audioStart) this.cancelAudioRecord();
       return false;
     }
   },
