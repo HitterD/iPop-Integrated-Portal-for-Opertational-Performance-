@@ -227,6 +227,7 @@ public partial class Chat
     {
         if (openingRoom || roomId == openedRoomId) return;
         openingRoom = true;
+        var ticket = ++openTicket;
         var previousRoomId = openedRoomId;
         // Unsaved changes were asked about before the navigation (OnBeforeNavigation).
         EndEdit();
@@ -265,6 +266,7 @@ public partial class Chat
         unreadDividerMsgId = null;
         // The messages element is replaced on room switch, so re-bind the scroll watcher.
         try { await JS.InvokeVoidAsync("ipop.unbindScrollWatch", messagesRef); } catch { }
+        if (ticket != openTicket) return;
         scrollWatchBoundId = null;
         newBelowCount = 0;
         showJumpToLatest = false;
@@ -276,6 +278,7 @@ public partial class Chat
         if (previousRoomId is not null)
             FlushComposerDraft(previousRoomId.Value);
         messageText = "";
+        draftPendingRoom = roomId;
         ResetComposerLink();
         replyToMsg = null;
         plusMenuOpen = false;
@@ -287,16 +290,18 @@ public partial class Chat
         try
         {
             await ChatSvc.OpenRoomAsync(roomId);
-            if (ChatSvc.ActiveRoomId != roomId) return; // superseded by a newer open
+            if (ticket != openTicket || ChatSvc.ActiveRoomId != roomId) return; // left, or the room is gone
             // ipop-38: superseded-request guard before assigning — a second room switch
             // during OpenRoomAsync must not paste this room's draft into that one.
             if (roomId == openedRoomId)
                 {
                     var draft = await SafeLoadDraftAsync(roomId);
                     // Never over an edit: its text is in the composer and the draft is with the session.
-                    if (edit is null && openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
+                    if (ticket == openTicket && edit is null && openedRoomId == roomId && ChatSvc.ActiveRoomId == roomId && ChatSvc.RoomError != IPop.Web.Services.ChatLoadError.Gone)
                         LoadComposerFromWire(draft);
                 }
+            if (ticket != openTicket) return;
+            draftPendingRoom = null;
             scrollToBottom = true;
             focusComposerPending = true;
             // Must run before MarkReadAsync: marking read zeroes the room's UnreadCount,
@@ -315,11 +320,13 @@ public partial class Chat
                 if (other is not null)
                 {
                     var blocked = await Auth.GetAsync<List<Guid>>("/api/chat/blocked-users");
+                    if (ticket != openTicket) return;
                     dmUserBlocked = blocked?.Contains(other.UserId) == true;
                 }
             }
             // No-ops if the hub is still connecting (fresh tab); ChatState re-runs it on connect.
             await ChatSvc.MarkActiveRoomReadAsync();
+            if (ticket != openTicket) return;
             // Entry point for cross-page jumps (e.g. /chat/pins "open in chat"):
             // ?jump=<messageId> scrolls to that message, pulling older pages as needed.
             var jumpRaw = QueryValue("jump");
@@ -343,7 +350,7 @@ public partial class Chat
         }
         finally
         {
-            openingRoom = false;
+            if (ticket == openTicket) openingRoom = false;
             await InvokeAsync(StateHasChanged);
         }
     }
