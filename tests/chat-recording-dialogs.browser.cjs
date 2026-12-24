@@ -75,9 +75,11 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
   const run = async (name, fn) => {
     if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
     const before = sessions.length;
-    try { await fn(); console.log('ok  ', name); }
+    let timer; const stall = new Promise((_, no) => { timer = setTimeout(() => no(new Error('stalled: no result after 120 s')), 120000); });   // a stuck call fails by name
+    try { await Promise.race([fn(), stall]); console.log('ok  ', name); }
     catch (e) { failed.push(name); console.log('FAIL', name, '\n    ', e.message.split('\n').slice(0, +process.env.LINES || 6).join('\n     ')); }
     for (const s of sessions.splice(before)) { for (const h of s.holds) h.done(); await s.page.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {}); await s.ctx.close(); }
+    clearTimeout(timer);
   };
 
   const eventually = async (fn, what, ms = 8000) => { const end = Date.now() + ms; let last; for (;;) { try { if (await fn()) return; } catch (e) { last = e; } if (Date.now() > end) assert.fail(`${what}${last ? ': ' + last.message : ''}`); await sleep(100); } };
@@ -338,9 +340,7 @@ const RATNA_NAME = 'Ratna Wulandari', GROUP = 'Line 2 Daily', CREW = 'Voice ' + 
       await micsOff(s, 'Escape'); await discarded(s);
       await s.page.waitForTimeout(400);
       assert.ok(await reply.isVisible(), 'the reply survived the first Escape');
-      // The next Escape is the reply's. (On a desktop the closed Ctrl+K palette may still take one, once per load: not Chat's.)
-      for (let n = 0; n < 2 && await reply.count(); n++) { await s.page.waitForTimeout(300); await s.page.keyboard.press('Escape'); }
-      await reply.waitFor({ state: 'detached' });
+      await s.page.keyboard.press('Escape'); await reply.waitFor({ state: 'detached' });   // the next one is the reply's
       await press(s, mic(s)); await sendVoice(s).waitFor(); await s.page.waitForTimeout(500);
       await openInfo(s, RATNA_NAME);
       await s.page.keyboard.press('Escape'); await micsOff(s, 'Escape with the panel open');
