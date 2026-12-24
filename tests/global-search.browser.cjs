@@ -185,6 +185,50 @@ async function open(page) {
       assert.deepEqual(errors, [], 'no page errors (admin)');
       await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
     }
+    // Item 734 · Escape layering with real keys. The closed palette holds no layer (it used to swallow the first Escape after load), and
+    // over a dialog one Escape closes the palette only. The second round covers the other keydown listener order (Blazor's is now first).
+    {
+      const { page, errors } = await newPage(browser, { width: 1280, height: 800 });
+      await page.goto(`${BASE}/dashboard`);
+      await page.waitForSelector('.me-card', { timeout: 90000 });
+      await page.waitForTimeout(1500);
+      await page.click('.me-card');
+      await page.waitForSelector('.me-menu');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.me-menu', { state: 'detached', timeout: 3000 });   // the very first Escape after load
+      await page.click('.me-card');
+      await page.click('.me-menu button:has-text("Edit profile")');
+      await page.waitForSelector('.acct-sheet');
+      for (const round of [1, 2]) {
+        await page.keyboard.press('Control+k');
+        await page.waitForFunction(() => document.activeElement?.matches('.cp-card input'), null, { timeout: 10000 });
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('.cp-card', { state: 'detached', timeout: 3000 });
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('.acct-sheet').count(), 1, `round ${round}: the dialog under the palette stays open`);
+      }
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.acct-sheet', { state: 'detached', timeout: 3000 });
+      assert.deepEqual(errors, [], 'no page errors (Escape)');
+      await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+    }
+    // Item 734 · phone: the system Back button and Escape each close the search, and the page stays
+    {
+      const { page, errors } = await newPage(browser, { width: 390, height: 844, phone: true });
+      await page.goto(`${BASE}/dashboard`);
+      await page.waitForTimeout(3500);
+      for (const close of [() => page.goBack(), () => page.keyboard.press('Escape')]) {
+        await page.keyboard.press('Control+k');
+        await page.waitForSelector('.m-search .gs-mqa button', { timeout: 20000 });
+        await page.waitForTimeout(400);
+        await close();
+        await page.waitForSelector('.m-search', { state: 'detached', timeout: 5000 });
+        await page.waitForTimeout(400);
+        assert.equal(new URL(page.url()).pathname, '/dashboard');
+      }
+      assert.deepEqual(errors, [], 'no page errors (phone Back)');
+      await page.unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close();
+    }
     // Phone 390x844: taps only, no preview
     for (const theme of ['light', 'dark']) {
       const { page, errors } = await newPage(browser, { width: 390, height: 844, phone: true, theme });

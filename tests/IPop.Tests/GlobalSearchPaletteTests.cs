@@ -220,6 +220,48 @@ public class GlobalSearchPaletteTests
         Assert.Empty(cut.FindAll(".gs-ppl"));
     }
 
+    /// Item 734: a layer registered while the palette was closed swallowed the first Escape after load, everywhere in the app.
+    [Fact]
+    public async Task Only_an_open_palette_takes_an_Escape_layer_and_closing_it_releases_the_layer()
+    {
+        var (ctx, palette) = Context(new Api());
+        using var _ = ctx;
+        var overlays = ctx.Services.GetRequiredService<OverlayStack>();
+        var cut = ctx.Render<CommandPalette>();
+        Assert.Empty(overlays.Stack);
+
+        for (var visit = 0; visit < 2; visit++)
+        {
+            await cut.InvokeAsync(palette.Open);
+            Assert.Single(overlays.Stack);
+            await cut.InvokeAsync(palette.Close);   // backdrop, Enter on a result, Ctrl+K again
+            Assert.Empty(overlays.Stack);
+        }
+    }
+
+    /// Escape reaches both the search box and the page's key listener (ipop.shortcuts → OnEscape → CloseTopAsync), in either
+    /// order. Over a dialog, one press must close the palette only.
+    [Fact]
+    public async Task One_Escape_over_a_dialog_closes_the_palette_only()
+    {
+        var (ctx, palette) = Context(new Api());
+        using var _ = ctx;
+        var overlays = ctx.Services.GetRequiredService<OverlayStack>();
+        var cut = ctx.Render<CommandPalette>();   // rendered at app load, before any dialog opens
+        var dialogOpen = true;
+        using var dialog = overlays.Push(() => { dialogOpen = false; return Task.CompletedTask; });
+        await cut.InvokeAsync(palette.Open);
+        cut.WaitForElement(".cp-card input");
+
+        cut.Find(".cp-card input").KeyDown(new KeyboardEventArgs { Key = "Escape" });   // the box first, as on a later visit
+        await cut.InvokeAsync(overlays.CloseTopAsync);
+
+        Assert.False(palette.IsOpen);
+        Assert.True(dialogOpen);
+        await cut.InvokeAsync(overlays.CloseTopAsync);
+        Assert.False(dialogOpen);
+    }
+
     private static List<string> Chips(IRenderedComponent<CommandPalette> cut) =>
         cut.FindAll(".cp-chip").Select(c => c.ChildNodes.First().TextContent.Trim()).ToList();
 
