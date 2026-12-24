@@ -1,0 +1,12 @@
+@* A voice message the server did not take. The recording is kept: "Try again" sends it, ✕ throws it away. *@
+<div class="upload-error" role="alert">
+    <span>Couldn't send the voice message.</span>
+    <button type="button" class="upload-retry" disabled="@Busy" @onclick="OnRetry"><i data-lucide="rotate-ccw"></i> Try again</button>
+    <button type="button" class="icon-btn" aria-label="Discard voice message" title="Discard voice message" disabled="@Busy" @onclick="OnDiscard"><i data-lucide="x"></i></button>
+</div>
+
+@code {
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+    [Parameter] public EventCallback OnDiscard { get; set; }
+}

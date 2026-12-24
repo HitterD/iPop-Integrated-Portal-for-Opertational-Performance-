@@ -69,6 +69,6 @@
     private Task ToggleXmas() => XmasPrefs.SetEnabledAsync(!XmasPrefs.Enabled);
     private async Task ToggleHaptics() { haptics = !haptics; try { await JS.InvokeVoidAsync("ipop.motion.setHaptics", haptics); } catch { } }
     private async Task SetDensity(string value) { await Auth.SetUserSettingAsync(MailListDensity.Key, value); density = value; }
-    private async Task SignOut() { XmasPrefs.ResetOnSignOut(); await Auth.SignOutAsync(); Nav.NavigateTo("/login", forceLoad: true); }
+    private async Task SignOut() { try { await JS.InvokeVoidAsync("ipop.cancelAudioRecord"); } catch { } XmasPrefs.ResetOnSignOut(); await Auth.SignOutAsync(); Nav.NavigateTo("/login", forceLoad: true); }
     public void Dispose() { Phone.Changed -= Changed; XmasPrefs.Changed -= Changed; }
 }

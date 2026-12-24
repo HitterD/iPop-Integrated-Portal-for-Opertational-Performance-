@@ -94,6 +94,7 @@ public partial class Chat
     {
         if (forwardMsgId is null || forwarding) return;
         forwarding = true;
+        var operation = forwardOperationKey;
         try
         {
             using var res = await Auth.SendAsync(HttpMethod.Post,
@@ -103,8 +104,8 @@ public partial class Chat
                 Toasts.Show("Message forwarded successfully.", ToastKind.Success);
             else
                 Toasts.Show("Failed to forward message.", ToastKind.Error);
-            forwardOpen = false;
-            forwardMsgId = null;
+            // Not the dialog opened since for another message (the chat was switched while this one was on its way).
+            if (forwardOperationKey == operation) { forwardOpen = false; forwardMsgId = null; }
         }
         finally { forwarding = false; }
     }
@@ -112,82 +113,9 @@ public partial class Chat
     private async Task OnPollCreated(string pollPayload)
     {
         pollModalOpen = false;
-        if (ChatSvc.ActiveRoomId is null) return;
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
         await ChatSvc.SendMessageAsync(pollPayload, null, "poll");
-        scrollToBottom = true;
-    }
-
-    private async Task StartVoiceRecord()
-    {
-        selfRef ??= DotNetObjectReference.Create(this);
-        var roomId = ChatSvc.ActiveRoomId;
-        var ok = await JS.InvokeAsync<bool>("ipop.startAudioRecord", selfRef);
-        // Another chat picked while the browser asked for the microphone: nothing is recorded into it.
-        if (ok && ChatSvc.ActiveRoomId != roomId) { await JS.InvokeVoidAsync("ipop.cancelAudioRecord"); return; }
-        if (ok)
-        {
-            voiceRoomId = roomId;
-            isRecordingVoice = true;
-            MicroVoiceStarted();
-            StateHasChanged();
-        }
-        else
-        {
-            Toasts.Show("Microphone permission is required to record audio.", ToastKind.Warning);
-        }
-    }
-
-    private async Task StopAndSendVoiceRecord()
-    {
-        selfRef ??= DotNetObjectReference.Create(this);
-        MicroVoiceStopped();
-        await JS.InvokeVoidAsync("ipop.stopAudioRecord", selfRef);
-        isRecordingVoice = false;
-        StateHasChanged();
-    }
-
-    private async Task CancelVoiceRecord()
-    {
-        MicroVoiceStopped();
-        await JS.InvokeVoidAsync("ipop.cancelAudioRecord");
-        isRecordingVoice = false;
-        StateHasChanged();
-    }
-
-    /// The chat the recording was made in: that is where it goes, whatever is on screen when the upload ends.
-    private Guid? voiceRoomId;
-
-    [Microsoft.JSInterop.JSInvokable]
-    public async Task OnVoiceRecorded(string base64Audio, long fileSize, long durationMs)
-    {
-        if (isRecordingVoice) MicroVoiceStopped(); // 2-minute limit stopped it from JS
-        isRecordingVoice = false;
-        await InvokeAsync(StateHasChanged);
-        if (durationMs > 120000 || string.IsNullOrWhiteSpace(base64Audio) || voiceRoomId is not { } room) return;
-        try
-        {
-            var bytes = Convert.FromBase64String(base64Audio);
-            using var form = new MultipartFormDataContent();
-            form.Add(new StringContent(room.ToString()), "roomId");
-            var byteContent = new ByteArrayContent(bytes);
-            byteContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/webm");
-            form.Add(byteContent, "file", $"voice_{DateTime.UtcNow:yyyyMMdd_HHmmss}.webm");
-
-            var res = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={room}", form);
-            if (res.IsSuccessStatusCode)
-            {
-                var attachments = await res.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>();
-                if (attachments?.FirstOrDefault() is { } att)
-                {
-                    await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att], toRoom: room);
-                    if (ChatSvc.ActiveRoomId == room) scrollToBottom = true;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Toasts.Show("Failed to send voice message: " + ex.Message, ToastKind.Error);
-        }
+        if (ChatSvc.ActiveRoomId == roomId) scrollToBottom = true;
     }
 
     // ---- Reactions (Task 13.5) ----

@@ -567,6 +567,7 @@
 
     private async Task SignOut()
     {
+        try { await JS.InvokeVoidAsync("ipop.cancelAudioRecord"); } catch { }   // the microphone goes off before the server is asked
         meMenuOpen = false;
         await CallSvc.EndForSignOutAsync();
         await Push.SignOutAsync();
