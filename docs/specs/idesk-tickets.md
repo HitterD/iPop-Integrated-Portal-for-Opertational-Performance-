@@ -15,8 +15,10 @@ HC ticketing comes later through the same page; for now there is one provider (i
   the server sends iDesk the signed-in user's own NIK. A lost answer is settled by reading the ticket, never by confirming twice.
 - No cancel/edit after creation. Text replies can be sent from the ticket (files stay in iDesk);
   Closed and Cancelled tickets take none. "Open in iDesk" for the rest.
-- Replies carry no idempotency key (iDesk's iPop endpoint takes none): iPop never resends by itself, and
-  "Try again" / "Edit" first re-read the chat and drop the reply if it is already there.
+- Each reply carries a `clientRequestId` (UUID): "Try again" repeats it, edited words get a new one, and iDesk stores
+  one message per ticket, person and id. iPop still never resends by itself (older Notifiers send no id). An iDesk
+  from before the field answers 400 "property clientRequestId should not exist"; iPop then sends that reply once more
+  without it. So the Tickets page still re-reads the chat before "Try again" / "Edit" sends again.
 - The detail is two columns (chat left, details right). The installation slot is labelled "Requested time":
   iDesk's `visit` does not say whether ICT arranged it.
 - Queues come live from iDesk `GET /modules` (cache ~10 min). Defaults: `it-support`, `MEDIUM`; category =

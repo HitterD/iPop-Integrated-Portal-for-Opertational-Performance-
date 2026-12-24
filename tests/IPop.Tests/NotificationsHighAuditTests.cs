@@ -24,6 +24,8 @@ public class NotificationsHighAuditTests
     private sealed class FakeApi : HttpMessageHandler
     {
         public bool QuietHoursEnabled { get; set; }
+        public HttpStatusCode ReplyStatus { get; set; } = HttpStatusCode.OK;
+        public List<string> ReplyKeys { get; } = [];
         public string QuietStart { get; set; }
         public string QuietEnd { get; set; }
         public string QuietDays { get; set; } = "mon,tue,wed,thu,fri,sat,sun";
@@ -159,6 +161,8 @@ public class NotificationsHighAuditTests
             {
                 using var doc = JsonDocument.Parse(body);
                 var text = doc.RootElement.GetProperty("content").GetString() ?? "";
+                ReplyKeys.Add(doc.RootElement.TryGetProperty("clientRequestId", out var key) ? key.GetString()! : "");
+                if (ReplyStatus != HttpStatusCode.OK) return new HttpResponseMessage(ReplyStatus);
                 AgentMessages.Add(new TicketMessageDto(Guid.NewGuid().ToString(), "Bagastyo", true, text, [], DateTime.UtcNow));
                 return JsonOk(new { ok = true });
             }
@@ -355,7 +359,7 @@ public class NotificationsHighAuditTests
         public Task<IdeskResult<IReadOnlyList<IdeskTicket>>> ListByNikAsync(string nik, string state, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(Messages.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskMessages>(IdeskOutcome.NotFound));
-        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IdeskResult<bool>> ReplyAsync(string ticketRef, string nik, string content, Guid? clientRequestId = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IReadOnlyList<IdeskBooking>>> ListZoomBookingsAsync(string nik, DateOnly from, DateOnly to, CancellationToken ct = default) => throw new NotImplementedException();
     }
@@ -460,6 +464,32 @@ public class NotificationsHighAuditTests
             Assert.Contains("Sudah normal ya", msgs[1].TextContent);
             Assert.Contains("me", msgs[1].ClassList);
         });
+    }
+
+    [Theory]
+    [InlineData("Sudah normal ya", true)]     // Send again with the same words: same key
+    [InlineData("Sudah normal kok", false)]   // edited: a new one
+    public void Notifications_page_keeps_the_reply_key_for_the_same_words(string again, bool sameKey)
+    {
+        var api = new FakeApi { TargetUrl = $"/idesk/tickets/{Guid.NewGuid():D}#update", ReplyStatus = HttpStatusCode.ServiceUnavailable };
+        var (ctx, _, _, _) = CreateWebContext(api);
+        using var _ = ctx;
+        var cut = ctx.Render<Notifications>();
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".notifs-reply-box input")));
+        void Send(string text) { cut.Find(".notifs-reply-box input").Input(text); cut.Find(".notifs-reply button").Click(); }
+
+        Send("Sudah normal ya");
+        cut.WaitForAssertion(() => Assert.Single(api.ReplyKeys));
+        api.ReplyStatus = HttpStatusCode.OK;
+        Send(again);
+        cut.WaitForAssertion(() => Assert.Equal(2, api.ReplyKeys.Count));
+        cut.WaitForAssertion(() => Assert.Equal("", cut.Find(".notifs-reply-box input").GetAttribute("value") ?? ""));
+        Send(again);   // the same words as a new message
+        cut.WaitForAssertion(() => Assert.Equal(3, api.ReplyKeys.Count));
+
+        Assert.True(Guid.TryParseExact(api.ReplyKeys[0], "D", out var _));
+        Assert.Equal(sameKey, api.ReplyKeys[0] == api.ReplyKeys[1]);
+        Assert.NotEqual(api.ReplyKeys[1], api.ReplyKeys[2]);
     }
 
     [Fact]

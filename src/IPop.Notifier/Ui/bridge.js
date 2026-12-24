@@ -61,8 +61,18 @@
     return mentions(t);
   };
 
+  // A ticket reply carries a clientRequestId: Send again with the same words keeps it, so iDesk stores it once.
+  const unsent = new Map();
+  async function ticketReply(ref, text) {
+    let t = unsent.get(ref);
+    if (t?.text !== text) unsent.set(ref, t = { text, id: crypto.randomUUID() });
+    const res = await api('POST', `api/tickets/${ref}/reply`, { content: text, clientRequestId: t.id });
+    if (res.ok) unsent.delete(ref);
+    return res;
+  }
+
   window.app = {
-    post, api, image, snack, esc, plainChat,
+    post, api, image, snack, esc, plainChat, ticketReply,
     on: (type, h) => (handlers[type] = handlers[type] || []).push(h),
     syncMax: () => syncMax(),
     ready: () => post({ type: 'ready' }),

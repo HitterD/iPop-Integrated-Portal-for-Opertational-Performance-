@@ -59,9 +59,9 @@ public sealed class TicketApi(AuthState auth)
     public Task<TicketCall<TicketMessagesDto>> GetMessagesAsync(Guid id, CancellationToken ct = default)
         => GetAsync<TicketMessagesDto>($"/api/tickets/{id}/messages", ct);
 
-    /// Text reply to the ticket's chat. No idempotency key exists, so callers re-read the chat before sending again.
-    public Task<TicketCall<object>> ReplyAsync(Guid id, string content, CancellationToken ct = default)
-        => SendAsync<object>(HttpMethod.Post, $"/api/tickets/{id}/reply", new { content }, ct);
+    /// Text reply to the ticket's chat. clientRequestId: the same when this reply is sent again, so iDesk stores it once.
+    public Task<TicketCall<object>> ReplyAsync(Guid id, string content, Guid clientRequestId, CancellationToken ct = default)
+        => SendAsync<object>(HttpMethod.Post, $"/api/tickets/{id}/reply", new { content, clientRequestId }, ct);
 
     /// "It works, close it": iPop's server confirms at iDesk as the signed-in user. The value is the closed ticket.
     public Task<TicketCall<TicketDetailDto>> ConfirmAsync(Guid id, CancellationToken ct = default)

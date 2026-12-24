@@ -50,7 +50,7 @@ public interface ITicketService
     Task<TicketRetryOutcome> RetryAsync(Guid userId, Guid id, CancellationToken ct = default);
     Task<TicketDiscardKind> DiscardAsync(Guid userId, Guid id, CancellationToken ct = default);
     /// A text reply from the iPop Notifier: ticketRef is my ticket's id, or (assigned agent) the iDesk ticket id.
-    Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, CancellationToken ct = default);
+    Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, Guid? clientRequestId = null, CancellationToken ct = default);
     /// The requester confirms that their RESOLVED ticket is solved; iDesk closes it. userId = the signed-in user.
     Task<TicketConfirmOutcome> ConfirmAsync(Guid userId, Guid id, CancellationToken ct = default);
     /// The body must already be signature-checked.

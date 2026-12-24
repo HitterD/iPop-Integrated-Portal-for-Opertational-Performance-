@@ -98,7 +98,7 @@
     const ticketReply = ref => {
       view.reply = { rich: false, placeholder: 'Reply in the ticket chat…', hint: 'Sent to the ticket chat in iDesk' };
       view.send = async text => {
-        const res = await api('POST', `api/tickets/${ref}/reply`, { content: text });
+        const res = await window.app.ticketReply(ref, text);
         if (res.ok) { await markRead(); return null; }
         return res.json?.message || "Couldn't send the reply. Open the ticket in iDesk to try again.";
       };

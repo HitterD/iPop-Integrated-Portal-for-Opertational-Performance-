@@ -953,9 +953,9 @@ public sealed partial class TicketService(
         catch (Exception ex) { _log.LogDebug(ex, "Clearing ticket chat notifications failed (non-fatal)"); }
     }
 
-    /// Text reply typed in the iPop Notifier, posted to iDesk as this user. The requester replies on their own
+    /// Text reply (web or iPop Notifier), posted to iDesk as this user. The requester replies on their own
     /// ticket (mirror id); the assigned agent on an iDesk ticket id. iDesk enforces who may reply.
-    public async Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, CancellationToken ct = default)
+    public async Task<TicketReplyOutcome> ReplyAsync(Guid userId, string ticketRef, string content, Guid? clientRequestId = null, CancellationToken ct = default)
     {
         var text = (content ?? "").Trim();
         if (text.Length == 0) return new(TicketReplyKind.Invalid, "Type a message first.");
@@ -984,7 +984,8 @@ public sealed partial class TicketService(
         if (finished is not null)
             return new(TicketReplyKind.Rejected, finished == TicketStatus.Closed ? "This ticket is closed." : "This ticket was cancelled.");
 
-        var r = await idesk.ReplyAsync(remote, nik, text, ct);
+        // An all-zero id is no key: iDesk would answer every later message that sent it with the first one.
+        var r = await idesk.ReplyAsync(remote, nik, text, clientRequestId == Guid.Empty ? null : clientRequestId, ct);
         if (r.Ok)
         {
             await RepliedAsync(userId, mirrorId, mirrorStatus, ideskId);

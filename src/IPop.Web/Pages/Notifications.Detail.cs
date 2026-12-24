@@ -25,6 +25,8 @@ public partial class Notifications
     private int detailSeq;
     private string replyText = "";
     private bool replySending;
+    // The ticket reply not yet accepted: sent again with the same words it keeps its clientRequestId.
+    private (string Ref, string Text, Guid Id) ticketTry;
     /// The open row was unread when it was opened: reading it here does not read the chat itself.
     private string? unreadChatKey;
 
@@ -341,7 +343,11 @@ public partial class Notifications
         {
             HttpResponseMessage res;
             if (n.Category == "tickets" && TicketOf(n.TargetUrl) is { } t)
-                res = await Auth.SendAsync(HttpMethod.Post, $"/api/tickets/{t.Ref}/reply", new { content = text });
+            {
+                if (ticketTry.Ref != t.Ref || ticketTry.Text != text) ticketTry = (t.Ref, text, Guid.NewGuid());
+                res = await Auth.SendAsync(HttpMethod.Post, $"/api/tickets/{t.Ref}/reply", new { content = text, clientRequestId = ticketTry.Id });
+                if (res.IsSuccessStatusCode) ticketTry = default;
+            }
             else if (ChatRoomOf(n.TargetUrl) is { } room)
             {
                 res = await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{room}/messages", new { content = text, idempotencyKey = Guid.NewGuid() });

@@ -522,7 +522,7 @@
       }
       if (ref) d.reply = {
         to: t.line.who || 'the ticket chat',
-        send: async text => { const res = await api('POST', `api/tickets/${ref}/reply`, { content: text }); return res.ok ? null : (res.json?.message || "Couldn't send — open the ticket in iDesk to try again"); },
+        send: async text => { const res = await window.app.ticketReply(ref, text); return res.ok ? null : (res.json?.message || "Couldn't send — open the ticket in iDesk to try again"); },
       };
       d.open = 'Open in iDesk';
     }
