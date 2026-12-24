@@ -416,8 +416,10 @@ public partial class Chat
 
     private async Task LoadPinnedMessagesAsync()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
-        pinnedMessages = (await Auth.GetAsync<List<IPop.Application.Chat.PinnedMessageDto>>($"/api/chat/rooms/{ChatSvc.ActiveRoomId}/pins")) ?? [];
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
+        var pins = await Auth.GetAsync<List<IPop.Application.Chat.PinnedMessageDto>>($"/api/chat/rooms/{roomId}/pins");
+        if (ChatSvc.ActiveRoomId != roomId) return;   // left meanwhile: not the next room's pins
+        pinnedMessages = pins ?? [];
         pinCursor = 0;
         StateHasChanged();
     }
@@ -620,7 +622,7 @@ public partial class Chat
     /// exit does. Mobile already collapses the list, so it re-opens to show the picker.
     private bool CloseActiveConversation()
     {
-        if (ChatSvc.ActiveRoomId is null && ChatSvc.ActiveRoom is null) return false;
+        if (ChatSvc.ActiveRoomId is null && ChatSvc.ActiveRoom is null && !openingRoom) return false;
 
         // Callers that can lose typed changes ask first (NavigationLock, MobileBackToList).
         EndEdit();
@@ -634,6 +636,7 @@ public partial class Chat
             // survive Escape and come back when the conversation is reopened.
             FlushComposerDraft(roomId.Value);
         }
+        AbandonOpen();
         messageText = "";
         replyToMsg = null;
         expandedThreadId = null;
@@ -739,7 +742,7 @@ public partial class Chat
             closedRoomId = null;
             // Phone: /chat/{id} -> /chat (phone Back or the in-app "‹") means "back to the list".
             // Desktop keeps the room open exactly as before.
-            if (openedRoomId is not null && !openingRoom && await IsMobileAsync())
+            if (openedRoomId is not null && await IsMobileAsync())   // also while the room is still loading
                 CloseActiveConversation();
             return;
         }
@@ -963,6 +966,7 @@ public partial class Chat
     public void Dispose()
     {
         DisposeDraftLifecycle();
+        AbandonOpen();   // a room still loading stops here: not marked read, no draft put into a gone page
         DisposeMediaGallery();
         UnsubscribePhotos();
         CancelComposerUpload();

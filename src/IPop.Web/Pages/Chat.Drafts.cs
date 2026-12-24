@@ -53,7 +53,7 @@ public partial class Chat
         var wire = ComposerWireText();
         // Empty composer while a send of this room still owns the stored text: leave it, the
         // confirmation (RemoveIfMatches) decides. Otherwise an empty composer removes it.
-        if (string.IsNullOrWhiteSpace(wire) && draftSends.HoldsDraft(room, Drafts)) return;
+        if (string.IsNullOrWhiteSpace(wire) && (room == draftPendingRoom || draftSends.HoldsDraft(room, Drafts))) return;
         Drafts.Stage(room, wire);
     }
 
