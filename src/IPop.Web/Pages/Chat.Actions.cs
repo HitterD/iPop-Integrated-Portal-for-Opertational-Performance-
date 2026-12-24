@@ -120,9 +120,13 @@ public partial class Chat
     private async Task StartVoiceRecord()
     {
         selfRef ??= DotNetObjectReference.Create(this);
+        var roomId = ChatSvc.ActiveRoomId;
         var ok = await JS.InvokeAsync<bool>("ipop.startAudioRecord", selfRef);
+        // Another chat picked while the browser asked for the microphone: nothing is recorded into it.
+        if (ok && ChatSvc.ActiveRoomId != roomId) { await JS.InvokeVoidAsync("ipop.cancelAudioRecord"); return; }
         if (ok)
         {
+            voiceRoomId = roomId;
             isRecordingVoice = true;
             MicroVoiceStarted();
             StateHasChanged();
@@ -150,30 +154,33 @@ public partial class Chat
         StateHasChanged();
     }
 
+    /// The chat the recording was made in: that is where it goes, whatever is on screen when the upload ends.
+    private Guid? voiceRoomId;
+
     [Microsoft.JSInterop.JSInvokable]
     public async Task OnVoiceRecorded(string base64Audio, long fileSize, long durationMs)
     {
         if (isRecordingVoice) MicroVoiceStopped(); // 2-minute limit stopped it from JS
         isRecordingVoice = false;
         await InvokeAsync(StateHasChanged);
-        if (durationMs > 120000 || string.IsNullOrWhiteSpace(base64Audio) || ChatSvc.ActiveRoomId is null) return;
+        if (durationMs > 120000 || string.IsNullOrWhiteSpace(base64Audio) || voiceRoomId is not { } room) return;
         try
         {
             var bytes = Convert.FromBase64String(base64Audio);
             using var form = new MultipartFormDataContent();
-            form.Add(new StringContent(ChatSvc.ActiveRoomId.Value.ToString()), "roomId");
+            form.Add(new StringContent(room.ToString()), "roomId");
             var byteContent = new ByteArrayContent(bytes);
             byteContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/webm");
             form.Add(byteContent, "file", $"voice_{DateTime.UtcNow:yyyyMMdd_HHmmss}.webm");
 
-            var res = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={ChatSvc.ActiveRoomId.Value}", form);
+            var res = await Auth.SendMultipartAsync($"/api/chat/attachments/upload?roomId={room}", form);
             if (res.IsSuccessStatusCode)
             {
                 var attachments = await res.Content.ReadFromJsonAsync<List<IPop.Application.Chat.AttachmentDto>>();
                 if (attachments?.FirstOrDefault() is { } att)
                 {
-                    await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att]);
-                    scrollToBottom = true;
+                    await ChatSvc.SendMessageAsync("(voice)", null, "text", [att.Id], [att], toRoom: room);
+                    if (ChatSvc.ActiveRoomId == room) scrollToBottom = true;
                 }
             }
         }
@@ -304,8 +311,9 @@ public partial class Chat
     private async Task ConfirmLeaveGroup()
     {
         leaveConfirmOpen = false;
-        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/leave");
-        CloseDetail();
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Delete, $"/api/chat/rooms/{roomId}/leave");
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         await ChatSvc.LoadRoomsAsync();
     }
 
@@ -329,8 +337,10 @@ public partial class Chat
 
     private async Task DoSearch()
     {
-        if (searchQuery.Length < 2 || ChatSvc.ActiveRoomId is null) { searchResults = []; return; }
-        var result = await Auth.GetAsync<IPop.Application.Chat.PagedResult<IPop.Application.Chat.MessageDto>>($"/api/chat/rooms/{ChatSvc.ActiveRoomId}/search?q={Uri.EscapeDataString(searchQuery)}&pageSize=20");
+        if (searchQuery.Length < 2 || ChatSvc.ActiveRoomId is not { } roomId) { searchResults = []; return; }
+        var query = searchQuery;
+        var result = await Auth.GetAsync<IPop.Application.Chat.PagedResult<IPop.Application.Chat.MessageDto>>($"/api/chat/rooms/{roomId}/search?q={Uri.EscapeDataString(query)}&pageSize=20");
+        if (ChatSvc.ActiveRoomId != roomId || searchQuery != query) return;   // another chat, or newer text
         searchResults = result?.Items.ToList() ?? [];
     }
 
@@ -345,15 +355,18 @@ public partial class Chat
     private async Task SendEmergency()
     {
         if (string.IsNullOrWhiteSpace(emergencyContent) || ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/emergency", new { content = emergencyContent.Trim() });
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/emergency", new { content = emergencyContent.Trim() });
+        if (ChatSvc.ActiveRoomId != roomId) return;
         emergencyContent = "";
         emergencyConfirmOpen = false;
     }
 
     // ---- New DM / group creation (driven by the New chat panel) ----
 
-    private async Task CreateDmWith(UserSearchResult user)
+    private async Task CreateDmWith(UserSearchResult user, (int Ticket, string Url)? asked = null)
     {
+        var pick = asked ?? NewPick();
         var response = await Auth.SendAsync(HttpMethod.Post, "/api/chat/rooms/dm", new { recipientId = user.Id });
         if (response.IsSuccessStatusCode)
         {
@@ -363,7 +376,7 @@ public partial class Chat
                 newChatOpen = false;
                 await ChatSvc.LoadRoomsAsync();
                 if (roomFilter == RoomFilter.Groups) roomFilter = RoomFilter.All;
-                OpenRoom(room.Id);
+                if (StillWanted(pick)) OpenRoom(room.Id);
                 return;
             }
         }
@@ -375,6 +388,7 @@ public partial class Chat
     private async Task<bool> CreateGroupWith(string name, IReadOnlyList<UserSearchResult> members,
         byte[]? photo = null, string? photoType = null, string? photoName = null)
     {
+        var pick = NewPick();
         var response = await Auth.SendAsync(HttpMethod.Post, "/api/chat/rooms/group", new
         {
             name,
@@ -412,7 +426,7 @@ public partial class Chat
         newChatOpen = false;
         await ChatSvc.LoadRoomsAsync();
         if (roomFilter == RoomFilter.Unread) roomFilter = RoomFilter.All;
-        OpenRoom(room.Id);
+        if (StillWanted(pick)) OpenRoom(room.Id);
         return true;
     }
 
@@ -431,14 +445,18 @@ public partial class Chat
     private async Task SearchAddMember()
     {
         if (addMemberQuery.Length < 2) { addMemberResults = []; return; }
-        var results = await Auth.GetAsync<List<UserSearchResult>>($"/api/chat/users/search?q={Uri.EscapeDataString(addMemberQuery)}");
+        var query = addMemberQuery;
+        var results = await Auth.GetAsync<List<UserSearchResult>>($"/api/chat/users/search?q={Uri.EscapeDataString(query)}");
+        if (addMemberQuery != query) return;
         addMemberResults = results ?? [];
     }
 
     private async Task AddMemberToGroup(UserSearchResult user)
     {
         if (ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/members", new { userId = user.Id });
+        var roomId = ChatSvc.ActiveRoomId;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/members", new { userId = user.Id });
+        if (ChatSvc.ActiveRoomId != roomId) return;
         addMemberOpen = false;
         addMemberQuery = "";
         addMemberResults = [];
@@ -462,9 +480,9 @@ public partial class Chat
 
     private async Task ArchiveRoom()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
-        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{ChatSvc.ActiveRoomId}/archive");
-        CloseDetail();
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
+        await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/archive");
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         await ChatSvc.LoadRoomsAsync();
     }
 
@@ -477,7 +495,7 @@ public partial class Chat
         using var res = await Auth.SendAsync(HttpMethod.Post, $"/api/chat/rooms/{roomId}/clear-history");
         if (!res.IsSuccessStatusCode) { Toasts.Show("Could not clear history.", ToastKind.Error); return; }
         await ChatSvc.LoadActiveRoomAsync();
-        CloseDetail();
+        if (ChatSvc.ActiveRoomId == roomId) CloseDetail();
         Toasts.Show("Conversation history cleared for you.", ToastKind.Success);
     }
 
@@ -485,12 +503,14 @@ public partial class Chat
     {
         var other = ChatSvc.ActiveRoom?.Members.FirstOrDefault(m => m.UserId != GetCurrentUserId());
         if (other is null) return;
-        var method = dmUserBlocked ? HttpMethod.Delete : HttpMethod.Post;
-        if (!dmUserBlocked && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
+        var roomId = ChatSvc.ActiveRoomId;
+        var block = !dmUserBlocked;
+        var method = block ? HttpMethod.Post : HttpMethod.Delete;
+        if (block && !await Confirm.AskAsync("Block contact?", $"{other.Name} will no longer be able to send you direct messages.", "Block")) return;
         using var res = await Auth.SendAsync(method, $"/api/chat/users/{other.UserId}/block");
         if (!res.IsSuccessStatusCode) { Toasts.Show("Could not update blocked contact.", ToastKind.Error); return; }
-        dmUserBlocked = !dmUserBlocked;
-        Toasts.Show(dmUserBlocked ? "Contact blocked." : "Contact unblocked.", ToastKind.Success);
+        if (ChatSvc.ActiveRoomId == roomId) dmUserBlocked = block;
+        Toasts.Show(block ? "Contact blocked." : "Contact unblocked.", ToastKind.Success);
     }
 
     // ---- Read receipts toggle (reciprocal for DMs) ----
@@ -537,6 +557,7 @@ public partial class Chat
         {
             var role = room.Id == ChatSvc.ActiveRoomId ? ChatSvc.ActiveRoom?.CurrentUserRole
                 : (await Auth.GetAsync<IPop.Application.Chat.ChatRoomDto>($"/api/chat/rooms/{room.Id}"))?.CurrentUserRole;
+            if (deleteRoom?.Id != room.Id) return;   // the answer is for a dialog since closed or replaced
             deleteRoomCanPurge = role is "owner" or "admin";
         }
         StateHasChanged();

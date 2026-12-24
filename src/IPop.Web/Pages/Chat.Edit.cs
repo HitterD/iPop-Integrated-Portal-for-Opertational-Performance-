@@ -113,6 +113,7 @@ public partial class Chat : IChatThreadEditHost
     {
         holdingRoute = false;
         afterDiscard = null;
+        jumpAfterOpen = null;   // the chat it was for is not being opened after all
         FocusEdit();
     }
 

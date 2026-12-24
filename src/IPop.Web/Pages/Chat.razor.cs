@@ -318,8 +318,10 @@ public partial class Chat
     }
 
     /// Archived or left from the settings view: the room is gone from the list.
-    private Task OnGroupSettingsRoomRemoved()
+    private Task OnGroupSettingsRoomRemoved(Guid roomId)
     {
+        // Another chat may have been picked while the server was archiving or leaving this one.
+        if (roomId != ChatSvc.ActiveRoomId) return Task.CompletedTask;
         CloseDetail();
         CloseActiveConversation();
         StateHasChanged();
@@ -349,14 +351,14 @@ public partial class Chat
 
     private async Task LoadRoomEventsAsync()
     {
-        if (ChatSvc.ActiveRoomId is null) return;
+        if (ChatSvc.ActiveRoomId is not { } roomId) return;
         roomEventsLoading = true;
         StateHasChanged();
-        try
-        {
-            roomEvents = await Auth.GetAsync<List<RoomEventRow>>($"/api/meetings/room/{ChatSvc.ActiveRoomId}") ?? [];
-        }
-        catch { roomEvents = []; }
+        List<RoomEventRow> events;
+        try { events = await Auth.GetAsync<List<RoomEventRow>>($"/api/meetings/room/{roomId}") ?? []; }
+        catch { events = []; }
+        if (ChatSvc.ActiveRoomId != roomId) return;
+        roomEvents = events;
         roomEventsLoading = false;
         StateHasChanged();
     }
@@ -374,6 +376,7 @@ public partial class Chat
 
     private async Task OpenRoomEventDetailAsync(RoomEventRow ev)
     {
+        var roomId = ChatSvc.ActiveRoomId;
         string? location = null;
         string? link = null;
         IReadOnlyList<string> attendees = ChatSvc.ActiveRoom?.Members.Select(m => m.Name).ToList() ?? [];
@@ -391,6 +394,7 @@ public partial class Chat
             }
             catch { }
         }
+        if (ChatSvc.ActiveRoomId != roomId) return;   // not the chat it was opened from any more
         roomEventDetail = new IPop.Web.Components.Chat.EventDetailModal.EventModel(
             ev.Id, ev.Title, ev.StartAt, ev.EndAt, location, link, attendees);
         roomEventModalOpen = true;
@@ -653,6 +657,7 @@ public partial class Chat
         // Keep RoomId out of the reopen path until the URL actually reaches /chat.
         closedRoomId = RoomId;
         ChatSvc.CloseActiveRoom();
+        ResetPerChatState();
         if (RoomId is not null) Nav.NavigateTo("/chat", replace: true);
         mobileRoomsOpen = true;
         return true;
@@ -1016,6 +1021,7 @@ public partial class Chat
             closedRoomId = RoomId;
             openedRoomId = null;
             EndEdit();   // the edit goes with the room
+            ResetPerChatState();
             afterDiscard = null;
             if (RoomId is not null) Nav.NavigateTo("/chat", replace: true);
         }

@@ -102,7 +102,8 @@
     /// Tells the server a mention of me in this thread was seen: only from an attended page, and only up to what is shown.
     private async Task ReportSeen()
     {
-        if (ParentId is not { } parentId || !ChatSvc.CanMarkRead || !replies.Any(r => ChatIdentity.MentionsMe(r, Auth.Me))) return;
+        // A thread that finishes loading after its chat was left was never on screen.
+        if (disposed || ParentId is not { } parentId || !ChatSvc.CanMarkRead || !replies.Any(r => ChatIdentity.MentionsMe(r, Auth.Me))) return;
         if (seenFor != parentId) { seenFor = parentId; seenUpTo = null; }
         var upTo = loadedUpTo ?? replies[^1].Id;
         if (seenUpTo == upTo) return;
@@ -197,8 +198,11 @@
 
 @implements IDisposable
 @code {
+    private bool disposed;
+
     public void Dispose()
     {
+        disposed = true;
         ChatSvc.ThreadReplyReceived -= OnThreadReply;
         ChatSvc.MessageEdited -= OnEdited;
         ChatSvc.MessageDeleted -= OnDeleted;

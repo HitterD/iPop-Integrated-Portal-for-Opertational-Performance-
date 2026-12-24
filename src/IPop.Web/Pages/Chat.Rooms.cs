@@ -210,6 +210,7 @@ public partial class Chat
     /// of truth the two can no longer disagree.
     private void OpenRoom(Guid roomId)
     {
+        pickTicket++;   // also the chat already open: it is now the latest choice
         if (roomId == openedRoomId) return;
         mobileRoomsOpen = false;
         var target = $"/chat/{roomId}";
@@ -230,6 +231,7 @@ public partial class Chat
         if (roomId == openedRoomId) return;
         openingRoom = true;
         var ticket = ++openTicket;
+        ResetPerChatState();
         var previousRoomId = openedRoomId;
         var jump = jumpAfterOpen;   // this open's jump: it dies with the open if another chat is picked first
         jumpAfterOpen = null;
@@ -325,8 +327,8 @@ public partial class Chat
                     dmUserBlocked = blocked?.Contains(other.UserId) == true;
                 }
             }
-            // The bell too only now: a chat left before it loaded was not read.
-            _ = Notifs.MarkReadByTargetAsync("chat", roomId);
+            // The bell too only now: a chat left before it loaded, or that failed to load, was not read.
+            if (ChatSvc.RoomError == IPop.Web.Services.ChatLoadError.None) _ = Notifs.MarkReadByTargetAsync("chat", roomId);
             // No-ops if the hub is still connecting (fresh tab); ChatState re-runs it on connect.
             await ChatSvc.MarkActiveRoomReadAsync();
             if (ticket != openTicket) return;
@@ -417,9 +419,10 @@ public partial class Chat
     /// key: a user id (current links) or, for an old link, a NIK.
     private async Task OpenDmWith(string key)
     {
+        var pick = NewPick();
         var user = await LookupUserAsync(key);
-        if (user is not null)
-            await CreateDmWith(user);
+        if (user is not null && StillWanted(pick))
+            await CreateDmWith(user, pick);
     }
 
     /// Directory bulk "Create group" lands here with ?new=group&members=nik1,nik2 —

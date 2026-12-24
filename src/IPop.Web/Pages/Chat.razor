@@ -576,7 +576,7 @@
                                          IsFailed="ChatSvc.IsFailed"
                                          SendFailureText="ChatSvc.SendFailureText"
                                          A11yLabel="A11yRowLabel"
-                                         OnRetryRoom="ChatSvc.RetryActiveRoomAsync"
+                                         OnRetryRoom="RetryRoom"
                                          OnRetryOlder="RetryOlder"
                                          OnLoadOlder="LoadOlder"
                                          OnToggleMobileTools="ToggleMobileTools"
@@ -1535,7 +1535,7 @@
                 {
                     <div class="empty-state" role="alert">
                         <div class="sub">Couldn't load this conversation.</div>
-                        <button type="button" class="btn" @onclick="ChatSvc.RetryActiveRoomAsync">Try again</button>
+                        <button type="button" class="btn" @onclick="RetryRoom">Try again</button>
                     </div>
                 }
                 else

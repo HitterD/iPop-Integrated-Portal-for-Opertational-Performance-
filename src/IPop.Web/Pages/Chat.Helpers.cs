@@ -211,8 +211,10 @@ public partial class Chat
     {
         // The target may live on an older page; pull history in until we find it.
         var guard = 0;
-        while (ChatSvc.ActiveMessages.All(m => m.Id != messageId) && ChatSvc.HasOlderMessages && guard++ < 20)
+        var roomId = ChatSvc.ActiveRoomId;
+        while (ChatSvc.ActiveRoomId == roomId && ChatSvc.ActiveMessages.All(m => m.Id != messageId) && ChatSvc.HasOlderMessages && guard++ < 20)
             await ChatSvc.LoadOlderMessagesAsync();
+        if (ChatSvc.ActiveRoomId != roomId) return true;   // that chat was left: nothing to show and nothing to report here
 
         var idx = -1;
         for (var i = 0; i < ChatSvc.ActiveMessages.Count; i++)

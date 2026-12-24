@@ -111,11 +111,12 @@ public partial class ChatState
         IReadOnlyList<AttachmentDto>? attachmentPreviews = null,
         Guid? idempotencyKey = null,
         IReadOnlyList<string>? localPreviewUrls = null,
-        bool linkPreviewOff = false)
+        bool linkPreviewOff = false,
+        Guid? toRoom = null)   // for a send that finishes after another chat was picked (voice, sticker editor)
     {
         HookOutbox();
         var key = idempotencyKey ?? Guid.NewGuid();
-        var roomId = ActiveRoomId;
+        var roomId = toRoom ?? ActiveRoomId;
         if (roomId is null) return null;
 
         if (PracticeSend?.Invoke(roomId.Value, content) is var (mine, reply))
