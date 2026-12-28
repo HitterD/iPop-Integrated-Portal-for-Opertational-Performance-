@@ -150,7 +150,7 @@ public class DashboardAndSearchTests
         t.Db.MailRecipients.Add(new MailRecipient { Id = Guid.NewGuid(), MailId = mail.Id, UserId = me.Id, RecipientType = "to", Folder = "inbox", CreatedAt = DateTime.UtcNow });
         await t.Db.SaveChangesAsync();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.NotNull(dto);
         Assert.Equal("Rina Wijaya", dto.FirstName);
@@ -169,7 +169,7 @@ public class DashboardAndSearchTests
         Assert.Contains(dto.Status, s => s.Label == "HRIS sync");
 
         // Presence changes re-read only this list; it must match the full dashboard's card.
-        var online = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).OnlineAsync(me.Id);
+        var online = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).OnlineAsync(me.Id);
         Assert.Equal(dto.OnlineCount, online.OnlineCount);
         Assert.Equal(dto.Online.Select(p => p.UserId), online.Online.Select(p => p.UserId));
         Assert.DoesNotContain(online.Online, p => p.UserId == me.Id);
@@ -198,7 +198,7 @@ public class DashboardAndSearchTests
         t.Db.ProjectTaskAssignees.Add(new ProjectTaskAssignee { TaskId = task.Id, UserId = me.Id, AssignedAt = DateTime.UtcNow });
         await t.Db.SaveChangesAsync();
 
-        var dto = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id))!;
+        var dto = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id))!;
 
         var ticket = Assert.Single(dto.Attention, a => a.Kind == "ticket");
         Assert.Equal(("Printer fixed", "Confirm", $"/tickets/{mine.Id}", mine.Id), (ticket.Title, ticket.Cta, ticket.Url, ticket.RefId!.Value));
@@ -232,9 +232,9 @@ public class DashboardAndSearchTests
         }
         await t.Db.SaveChangesAsync();
 
-        var forEmployee = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(employee.Id))!;
-        var forAdmin = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(admin.Id))!;
-        var employeeOnline = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).OnlineAsync(employee.Id);
+        var forEmployee = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(employee.Id))!;
+        var forAdmin = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(admin.Id))!;
+        var employeeOnline = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).OnlineAsync(employee.Id);
 
         // Everyone gets the user id for avatars, profile links, presence and "Call back".
         foreach (var dto in new[] { forEmployee, forAdmin })
@@ -295,7 +295,7 @@ public class DashboardAndSearchTests
         });
         await t.Db.SaveChangesAsync();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.NotNull(dto);
         Assert.Contains(dto.Agenda, a => a.Kind == "event" && a.Title == "Dentist");
@@ -415,7 +415,7 @@ public class DashboardAndSearchTests
             { UserId = me.Id, RoomId = read.Id, LastReadMessageAt = now.AddMinutes(-20) });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal(3, dto.Kpis.ChatUnread);   // 1 after the read mark + 2 in the never-read room
     }
@@ -431,7 +431,7 @@ public class DashboardAndSearchTests
         t.AddMessage(room.Id, b.Id, "[poll]{\"Question\":\"Where   do we\\nlunch?\",\"Options\":[\"A\",\"B\"],\"AllowMultiple\":false,\"Votes\":{\"0\":[\"1234567\",\"7654321\"]}}");
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         var text = Assert.Single(dto.Chats).LastMessage;
         Assert.Equal("Poll: Where do we lunch?", text);
@@ -449,7 +449,7 @@ public class DashboardAndSearchTests
         t.AddMessage(plain.Id, b.Id, "see you at [poll] time");
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         var cut = dto.Chats.Single(c => c.Id == poll.Id).LastMessage!;
         Assert.StartsWith("Poll: qqq", cut); Assert.EndsWith("…", cut); Assert.True(cut.Length <= 81); Assert.DoesNotContain("9999999", cut);
@@ -470,7 +470,7 @@ public class DashboardAndSearchTests
         }
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal(4, dto.Chats.Count);
         Assert.All(dto.Chats, c => Assert.Equal("Poll", c.LastMessage));
@@ -487,7 +487,7 @@ public class DashboardAndSearchTests
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
         Assert.Equal("Poll: Friday?", row.Sub);
@@ -506,7 +506,7 @@ public class DashboardAndSearchTests
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         const string expected = "@Ann Lee @all see @Site Alpha and @Fix door";
         Assert.Equal(expected, Assert.Single(dto.Chats).LastMessage);
@@ -530,7 +530,7 @@ public class DashboardAndSearchTests
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal(expected, Assert.Single(dto.Chats).LastMessage);
         Assert.Equal(expected, Assert.Single(dto.Attention, a => a.Kind == "mention").Sub);
@@ -549,7 +549,7 @@ public class DashboardAndSearchTests
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = msg.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         var chat = Assert.Single(dto.Chats);
         var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
@@ -568,11 +568,13 @@ public class DashboardAndSearchTests
         var me = t.AddUser("NT_ME");
         var client = new NotificationGatewayClient { Id = Guid.NewGuid(), ClientId = "ipop", SecretHash = "x" };
         t.Db.NotificationGatewayClients.Add(client);
+        var page = new NotePage { Id = Guid.NewGuid(), OwnerId = me.Id, Title = "Page", Accent = "default", Font = "default", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+        t.Db.NotePages.Add(page);
         foreach (var (type, title) in new[] { ("note.mention", "Budi mentioned you in Wifi password: Santos2026"),
             ("note.comment", "Budi replied to a comment in PIN 4821"), ("note.mention", "Budi mentioned you in Rapat 14.00") })
         {
             var req = new NotificationRequest { Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = title, Priority = "normal",
-                EventType = type, Title = title, Body = "body", Status = "delivered", AcceptedAt = DateTime.UtcNow,
+                EventType = type, Title = title, TargetUrl = $"/notes/{page.Id}", Body = "body", Status = "delivered", AcceptedAt = DateTime.UtcNow,
                 CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
             t.Db.NotificationRequests.Add(req);
             t.Db.NotificationDeliveries.Add(new NotificationDelivery { Id = Guid.NewGuid(), RequestId = req.Id, UserId = me.Id,
@@ -583,7 +585,7 @@ public class DashboardAndSearchTests
             CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, ResolvedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal(new[] { "Budi mentioned you in Rapat 14.00", "Budi mentioned you in Wifi password hidden", "Budi replied to a comment in PIN hidden" },
             dto.Attention.Where(a => a.Kind == "note").Select(a => a.Title).Order(StringComparer.Ordinal));
@@ -618,7 +620,7 @@ public class DashboardAndSearchTests
         t.AddMessage(room.Id, b.Id, new string('a', 70) + $" @[Ann Lee](u:{me.Id:D}) " + new string('z', 60));
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal(new string('a', 70) + " @Ann Lee…", Assert.Single(dto.Chats).LastMessage);
     }
@@ -634,7 +636,7 @@ public class DashboardAndSearchTests
         t.AddMessage(note.Id, b.Id, "[note]{\"title\":\"Plan\",\"excerpt\":\"secret\"}");
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         Assert.Equal("Poll: Ask @Ann Lee?", dto.Chats.Single(c => c.Id == poll.Id).LastMessage);
         Assert.Equal("📄 Note", dto.Chats.Single(c => c.Id == note.Id).LastMessage);
@@ -653,7 +655,7 @@ public class DashboardAndSearchTests
         t.Db.ChatMentions.Add(new ChatMention { Id = Guid.NewGuid(), MessageId = waiting.Id, UserId = me.Id, CreatedAt = DateTime.UtcNow });
         t.Db.SaveChanges();
 
-        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id);
+        var dto = await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id);
 
         var row = Assert.Single(dto.Attention, a => a.Kind == "mention");
         Assert.Equal(waiting.Id, row.RefId);
@@ -677,7 +679,7 @@ public class DashboardAndSearchTests
         }
         await t.Db.SaveChangesAsync();
 
-        var dto = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify()).GetAsync(me.Id))!;
+        var dto = (await new IPop.Infrastructure.Dashboard.DashboardService(t.Verify(), permissions: new FeedPermissions()).GetAsync(me.Id))!;
 
         Assert.Equal(4, dto.Kpis.MissedCalls);
         Assert.Equal(["Missed call from Caller 0", "Missed call from Caller 1", "Missed call from Caller 2"],
