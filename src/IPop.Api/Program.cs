@@ -153,6 +153,7 @@ builder.Services.AddSingleton(sp => new SynologySessionCache(maxLoginJitter: Tim
 builder.Services.AddScoped<IFileAccessService, FileAccessService>();
 builder.Services.AddScoped<FilePlacement>(); // conflict-safe move/copy/restore/upload (audit item 62, B-4/B-5/B-9)
 builder.Services.AddSingleton<IPop.Infrastructure.Files.AttachmentFileCache>();
+builder.Services.AddSingleton<ChatFileCache>();
 builder.Services.AddSingleton<IPop.Infrastructure.Files.PreviewCache>();
 builder.Services.AddScoped<ISettings, DbSettings>();
 

@@ -15,7 +15,7 @@ namespace IPop.Infrastructure.Chat;
 /// Files on the NAS go through the service account; local files (dev / pre-NAS) are deleted from disk. A row is only
 /// removed once its file is gone (or was never there), so a NAS outage just postpones the clean-up.
 /// </summary>
-public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<ChatAttachmentGcWorker> log) : BackgroundService
+public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<ChatAttachmentGcWorker> log, ChatFileCache? cache = null) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
     public static readonly TimeSpan OrphanAge = TimeSpan.FromHours(24);
@@ -36,7 +36,8 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
                     var removed = await RunOnceAsync(scope.ServiceProvider.GetRequiredService<IPopDbContext>(),
                         scope.ServiceProvider.GetService<IFileAccessService>(),
                         scope.ServiceProvider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.ContentRootPath,
-                        DateTime.UtcNow, log, stoppingToken);
+                        DateTime.UtcNow, log, stoppingToken, cache);
+                    if (cache is not null) await cache.RemoveDeletedSinceAsync(scope.ServiceProvider.GetRequiredService<IPopDbContext>(), DateTime.UtcNow - 2 * Interval, stoppingToken);
                     if (removed > 0) log.LogInformation("ChatAttachment GC: removed {Count} unreachable attachments", removed);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
@@ -48,7 +49,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
 
     /// One pass; returns how many attachment rows were removed.
     public static async Task<int> RunOnceAsync(IPopDbContext db, IFileAccessService? files, string? contentRoot, DateTime now,
-        ILogger log, CancellationToken ct)
+        ILogger log, CancellationToken ct, ChatFileCache? cache = null)
     {
         var orphanCutoff = now - OrphanAge;
         var deletedCutoff = now - DeletedMessageRetention;
@@ -79,6 +80,7 @@ public sealed class ChatAttachmentGcWorker(IServiceScopeFactory scopes, ILogger<
                 }
             }
             if (!goneOrShared) continue;
+            cache?.Remove(a);
             db.ChatAttachments.Remove(a);
             // Persist each removal so the last expired reference in this pass can actually collect the file.
             await db.SaveChangesAsync(ct);

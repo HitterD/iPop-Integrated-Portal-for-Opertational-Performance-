@@ -84,7 +84,7 @@ data:
   MeetingRooms__CacheDir: "/data/recordings-cache"
   MeetingRooms__ServerRecorders: "1"   # server recordings at once (load test 2026-12-22: Egress refused the 2nd); more = "full" message. Restart the API to apply
   # Copies of NAS files on the 30 Gi ipop-data volume (they used to sit in /tmp and vanish with every deploy).
-  # Together at most 15 GB: attachments 3 + previews 1 + media 8 + 3 kept for the chat cache. No cache writes while the
+  # Together at most 15 GB: attachments 3 + previews 1 + media 8 + chat 3. No cache writes while the
   # volume has less than Cache__MinFreeMb free: uploads waiting for the NAS, recordings, videos and releases live there too.
   Attachments__CacheDir: "/data/attachment-cache"
   Attachments__CacheMaxMb: "3072"
@@ -92,6 +92,8 @@ data:
   Preview__CacheMaxMb: "1024"
   Media__CacheDir: "/data/media-cache"
   Media__CacheMaxMb: "8192"
+  Chat__CacheDir: "/data/chat-cache"
+  Chat__CacheMaxMb: "3072"
   Cache__MinFreeMb: "5120"
   Fcm__ProjectId: "ipop-santos"
   Fcm__ServiceAccountPath: "/secrets/firebase/service-account.json"
