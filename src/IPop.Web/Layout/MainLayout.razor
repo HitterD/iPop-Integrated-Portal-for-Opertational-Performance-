@@ -394,8 +394,8 @@
     /// SearchQuery/SearchChanged contract the pages already listen to.
     public void SetSearch(string? q) { SearchQuery = q; SearchChanged?.Invoke(); }
 
-    private void OnPresenceChanged(Guid userId, string status)
-        => _ = InvokeAsync(StateHasChanged);
+    // The shell shows only my own dot; a layout render also re-renders the open page, so nobody else's status gets here.
+    private void OnPresenceChanged(Guid userId, string status) { if (userId == Auth.Me?.UserId) _ = InvokeAsync(StateHasChanged); }
 
     private void OnConnectionStateChanged() => _ = InvokeAsync(StateHasChanged);
 
