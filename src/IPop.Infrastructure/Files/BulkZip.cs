@@ -72,7 +72,9 @@ public static class BulkZip
         return folders;
     }
 
-    private static string Reason(SynoException ex) => ex.Failure == NasFailure.Unreachable ? "the NAS did not answer." : ex.Code switch
+    private static string Reason(SynoException ex) => ex.Failure == NasFailure.Unreachable ? "the NAS did not answer."
+        : ex.Failure == NasFailure.AccountChanged ? "the NAS account was changed meanwhile. Try again."
+        : ex.Code switch
     {
         408 => "it is no longer there.",
         105 or 407 => "you don't have permission to read it.",

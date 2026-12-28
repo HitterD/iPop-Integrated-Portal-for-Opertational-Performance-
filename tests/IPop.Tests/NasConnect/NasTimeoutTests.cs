@@ -40,6 +40,8 @@ internal sealed class LoopbackNas : IDisposable
     public TimeSpan AnswerDelay { get; init; }
     /// What a download answers; without it every call answers an empty listing.
     public byte[]? File { get; init; }
+    /// The JSON answer to one request (its raw text); null answers the usual one. Runs before the answer is sent.
+    public Func<string, Task<string?>>? Answer { get; set; }
     private int _downloads;
     public int Downloads => Volatile.Read(ref _downloads);
     public int Connects => Volatile.Read(ref _connects);
@@ -94,8 +96,8 @@ internal sealed class LoopbackNas : IDisposable
             await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = _cert }, _stop.Token);
             var buffer = new byte[16384];
             var request = "";
-            // The sign-in form ends with its last field, not with the empty line after the headers.
-            while (!request.Contains("\r\n\r\n") || (request.StartsWith("POST") && request.EndsWith("\r\n\r\n")))
+            // The whole body too: a sign-in form or an uploaded file (test files are plain ASCII).
+            while (!IsComplete(request))
             {
                 var n = await ssl.ReadAsync(buffer, _stop.Token);
                 if (n == 0) return;
@@ -111,12 +113,21 @@ internal sealed class LoopbackNas : IDisposable
                 await ssl.WriteAsync(File, _stop.Token);
                 return;
             }
-            var body = request.StartsWith("POST") ? """{"success":true,"data":{"sid":"sid"}}"""
+            var body = Answer is not null && await Answer(request) is { } own ? own
+                : request.StartsWith("POST") ? """{"success":true,"data":{"sid":"sid"}}"""
                 : """{"success":true,"data":{"total":0,"offset":0,"shares":[],"files":[]}}""";
             await ssl.WriteAsync(Encoding.UTF8.GetBytes(
                 $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"), _stop.Token);
         }
         catch (Exception) { /* the client hung up, or the test ended */ }
+    }
+
+    private static bool IsComplete(string request)
+    {
+        var headers = request.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (headers < 0) return false;
+        var length = System.Text.RegularExpressions.Regex.Match(request[..headers], @"\r\nContent-Length: (\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return !length.Success || request.Length - headers - 4 >= int.Parse(length.Groups[1].Value);
     }
 
     public void Dispose()

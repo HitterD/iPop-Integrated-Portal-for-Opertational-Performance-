@@ -59,7 +59,7 @@ public partial class Files
         }
         else
         {
-            Toasts.Show("Failed to create folder.", ToastKind.Error);
+            Toasts.Show(await StoppedTextAsync(res) ?? "Failed to create folder.", ToastKind.Error);
         }
     }
 
@@ -82,7 +82,7 @@ public partial class Files
         }
         else
         {
-            Toasts.Show("Failed to rename item.", ToastKind.Error);
+            Toasts.Show(await StoppedTextAsync(res) ?? "Failed to rename item.", ToastKind.Error);
         }
     }
 
@@ -220,6 +220,7 @@ public partial class Files
             Toasts.ShowDetailed("Deleted", $"\"{it.Name}\" moved to Recycle Bin.", ToastKind.Success, "trash-2");
             await Reload();
         }
+        else await ShowStoppedDeleteAsync(res);
     }
 
     private async Task DeleteSelected()
@@ -236,6 +237,7 @@ public partial class Files
             selectedPaths.Clear();
             await Reload();
         }
+        else await ShowStoppedDeleteAsync(res);
     }
 
     private async Task DeleteSinglePermanently(SynoItemDto it)
@@ -250,6 +252,7 @@ public partial class Files
             Toasts.ShowDetailed("Deleted", $"\"{it.Name}\" permanently deleted.", ToastKind.Success, "trash-2");
             await Reload();
         }
+        else await ShowStoppedDeleteAsync(res);
     }
 
     private async Task DeleteSelectedPermanently()
@@ -266,6 +269,25 @@ public partial class Files
             selectedPaths.Clear();
             await Reload();
         }
+        else await ShowStoppedDeleteAsync(res);
+    }
+
+    /// <summary>The API's text when it stopped because the NAS account was changed meanwhile, else null.</summary>
+    private static async Task<string?> StoppedTextAsync(HttpResponseMessage res)
+    {
+        try
+        {
+            var json = await res.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            return json.TryGetProperty("reason", out var r) && r.GetString() == NasFailure.AccountChanged.Code() ? json.GetProperty("message").GetString() : null;
+        }
+        catch { return null; }
+    }
+
+    private async Task ShowStoppedDeleteAsync(HttpResponseMessage res)
+    {
+        if (await StoppedTextAsync(res) is not { } text) return;
+        Toasts.Show(text, ToastKind.Error);
+        await Reload(bypassCache: true);   // some items may be gone already
     }
 
     private static async Task<string> ErrorTextAsync(HttpResponseMessage res, string fallback)

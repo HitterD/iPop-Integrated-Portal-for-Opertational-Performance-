@@ -33,7 +33,7 @@ public partial class FileAccessService
             if (_sessions.TryGet(userId, server, out _))
                 await BrowseAsync(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
             else
-                await GetSidAsync(userId, server, ct);
+                await GetSessionAsync(userId, server, ct);
         }
         catch (SynoException) { /* recorded as the outcome */ }
         catch (Exception ex) when ((ex is not OperationCanceledException || !ct.IsCancellationRequested) && !IsDatabaseError(ex))

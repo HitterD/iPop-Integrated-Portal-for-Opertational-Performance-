@@ -25,6 +25,9 @@ public enum NasFailure
     Held,
     /// Nothing stored (or it can no longer be decrypted): the user has to sign in.
     NoCredential,
+    /// The user moved to another NAS account while an operation was running: iPop stops it, because "/home" is
+    /// another folder for the new account.
+    AccountChanged,
     /// Any other DSM error.
     Other,
 }
@@ -63,6 +66,7 @@ public static class NasFailures
         NasFailure.Unreachable => "unreachable",
         NasFailure.Held => "held",
         NasFailure.NoCredential => "no_credential",
+        NasFailure.AccountChanged => "account_changed",
         _ => "nas_error",
     };
 
@@ -77,6 +81,7 @@ public static class NasFailures
         "unreachable" => "The NAS didn't answer. It may be busy, slow or offline.",
         "held" => "Too many failed sign-ins to this NAS. iPop paused sign-ins for a few minutes.",
         "no_credential" => "Sign in to this NAS first.",
+        "account_changed" => "The NAS account was changed while this was running, so iPop stopped. Some items may already be done: check them, then start again.",
         "ok" => "",
         _ => "The NAS returned an error. Try again later.",
     };
