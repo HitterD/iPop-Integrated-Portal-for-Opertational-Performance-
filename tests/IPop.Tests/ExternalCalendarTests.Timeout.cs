@@ -126,7 +126,7 @@ public partial class ExternalCalendarTests
         }
     }
 
-    private sealed class FakeServer : IAsyncDisposable
+    internal sealed class FakeServer : IAsyncDisposable
     {
         private readonly WebApplication _app;
         private readonly X509Certificate2 _cert;

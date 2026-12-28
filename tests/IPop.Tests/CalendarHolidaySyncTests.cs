@@ -12,7 +12,7 @@ namespace IPop.Tests;
 
 /// BIGIS #196: Google's public "Hari libur di Indonesia" calendar → CompanyHolidays (parse, merge with manual rows, keep hidden rows hidden,
 /// never lose the cached days when Google fails).
-public class CalendarHolidaySyncTests
+public partial class CalendarHolidaySyncTests
 {
     public static string Ics(params (string Uid, string Date, string Title, string Desc)[] events)
     {
