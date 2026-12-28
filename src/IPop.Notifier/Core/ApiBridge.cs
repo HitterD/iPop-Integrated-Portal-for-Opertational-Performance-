@@ -35,7 +35,11 @@ public static partial class ApiBridge
         ("GET", R("^api/chat/rooms\\?tab=(direct|groups)&page=1&pageSize=\\d+$")),
         ("POST", R($"^api/chat/rooms/{G}/read$")),
         ("POST", R($"^api/chat/rooms/{G}/mute$")), // Snooze on a chat popup: mute the room for 1 hour
-        ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&]*$")),
+        ("GET", R("^api/notifications/v1/inbox\\?[a-zA-Z0-9=&,]*$")), // "," = tag=urgent,sign
+        // Stage 3 Inbox: Done / Undo on a whole group, and the account's tag filter.
+        ("POST", R("^api/notifications/v1/groups/actions$")),
+        ("GET", R("^api/notifications/v1/preferences/focus$")),
+        ("PUT", R("^api/notifications/v1/preferences/focus$")),
         ("GET", R("^api/notifications/v1/unread-count$")),
         ("GET", R("^api/notifier/devices(\\?q=[^&]{0,80})?$")),
         ("GET", R("^api/notifier/me$")),

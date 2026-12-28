@@ -24,19 +24,38 @@ public class NotifierInboxThreadsTests
     [Fact]
     public void Three_messages_from_a_leader_in_one_chat_count_once()
     {
-        var unread = new (Guid, string?, bool)[]
+        var unread = new (Guid, string?, string?, bool)[]
         {
-            (Guid.NewGuid(), "/chat/" + Room, true),
-            (Guid.NewGuid(), "/chat/" + Room, true),
-            (Guid.NewGuid(), "/chat/" + Room, false),
-            (Guid.NewGuid(), "/spp/1", true),
-            (Guid.NewGuid(), "/spp/2", true),
-            (Guid.NewGuid(), "/news/x", false),
+            (Guid.NewGuid(), null, "/chat/" + Room, true),
+            (Guid.NewGuid(), null, "/chat/" + Room, true),
+            (Guid.NewGuid(), null, "/chat/" + Room, false),
+            (Guid.NewGuid(), null, "/spp/1", true),
+            (Guid.NewGuid(), null, "/spp/2", true),
+            (Guid.NewGuid(), null, "/news/x", false),
         };
         Assert.Equal(3, InboxThreads.CountNeedsAction(unread));
     }
 
     [Fact]
     public void Nothing_unread_in_the_act_tier_counts_zero() =>
-        Assert.Equal(0, InboxThreads.CountNeedsAction([(Guid.NewGuid(), "/chat/" + Room, false)]));
+        Assert.Equal(0, InboxThreads.CountNeedsAction([(Guid.NewGuid(), null, "/chat/" + Room, false)]));
+
+    [Fact]
+    public void The_servers_target_key_groups_like_the_inbox() =>
+        Assert.Equal(1, InboxThreads.CountNeedsAction(
+        [
+            (Guid.NewGuid(), "project:" + Project, "/projects/" + Project, true),
+            (Guid.NewGuid(), "project:" + Project, "/projects/" + Project + "?tab=files", true),
+        ]));
+
+    [Fact]
+    public void Owed_until_it_is_done_or_expired()
+    {
+        var now = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        Assert.True(InboxThreads.Owes("sign", null, null, now));
+        Assert.True(InboxThreads.Owes("rsvp", null, now.AddHours(1), now));
+        Assert.False(InboxThreads.Owes("rsvp", null, now.AddHours(-1), now));
+        Assert.False(InboxThreads.Owes("reply", now, null, now));
+        Assert.False(InboxThreads.Owes(null, null, null, now)); // an older server
+    }
 }

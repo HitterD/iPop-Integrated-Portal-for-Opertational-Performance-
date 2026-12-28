@@ -46,6 +46,17 @@ html.max #small,html:not(.max) #wide{display:none}
 .chip.mod{background:var(--fill-2);color:var(--ink-3);font-weight:600}
 .chip.miss{background:color-mix(in srgb,var(--cal) 14%,transparent);color:var(--cal)}
 /* iDesk ticket status (1.5.1, mockup .tchip): New / Replied / Resolved */
+/* Official mail tags (mockup ipop-notifications screen 5): the chip in rows and the filter bar, same colours as Mail. */
+.ntag{--c:#6f8290;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:11.5px;font-weight:750;letter-spacing:.04em;line-height:1;white-space:nowrap;border:0;background:color-mix(in srgb,var(--c) 14%,transparent);color:color-mix(in srgb,var(--c) 60%,var(--ink));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--c) 34%,transparent)}
+.ntag.urgent{--c:#e5372b}.ntag.sign{--c:#2e9e5b}.ntag.kpi{--c:#3a86c8}
+.ntags{display:flex;gap:7px;padding:2px 18px 8px;flex:none;flex-wrap:wrap}.ntags[hidden]{display:none}
+.ntags .ntag{height:28px;padding:0 10px;border-radius:8px;cursor:pointer;transition:background .15s}
+.ntags .ntag:hover{background:color-mix(in srgb,var(--c) 24%,transparent)}.ntags .ntag.on{background:color-mix(in srgb,var(--c) 78%,#000);color:#fff}
+.ntags .ntag:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ntags svg.lucide{width:12px;height:12px;stroke-width:3}
+.nv[hidden],.mk[hidden]{display:none}
+.stale{display:flex;align-items:center;gap:8px;margin:4px 4px 6px;padding:8px 10px;border-radius:10px;background:var(--fill-2);color:var(--ink-3);font-size:12.5px}
+.stale svg.lucide{width:15px;height:15px;flex:none}.stale button{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-weight:600;color:var(--accent-ink);padding:4px 8px;border-radius:7px}
+.btn.done{background:var(--accent-soft);color:var(--accent-ink)}.btn.done:hover{background:color-mix(in srgb,var(--accent) 24%,transparent)}
 .tchip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap}
 .tchip i{width:6px;height:6px;border-radius:50%;display:block;background:currentColor}
 .tchip.new{background:color-mix(in srgb,var(--tix) 14%,transparent);color:var(--tix)}
@@ -252,6 +263,7 @@ html.large .fseg button{height:40px;font-size:15.5px}
 .seg button.on{color:var(--ink)}
 .seg svg.lucide{width:15px;height:15px}
 .lpane .strip{margin:0 14px 8px}
+.lpane>.ntags{padding:4px 18px 8px}.tpane>.ntags{padding:0 18px 8px}
 .lhead{display:flex;align-items:center;padding:4px 18px 4px;gap:8px}
 .lhead h4{font-size:19px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
 .lhead .c{font-size:13px;color:var(--ink-3);white-space:nowrap}
@@ -395,13 +407,13 @@ html.large .tfacts small{font-size:13.5px}
 #ntable{table-layout:fixed}
 #ntable th:nth-child(1){width:28px}#ntable th:nth-child(2){width:128px}#ntable th:nth-child(3){width:190px}
 #ntable th:nth-child(4){width:auto}#ntable th:nth-child(5){width:120px}#ntable th:nth-child(6){width:96px}
-#ntable th:nth-child(7){width:84px}#ntable th:nth-child(8){width:72px}
+#ntable th:nth-child(7){width:84px}#ntable th:nth-child(8){width:104px}
 #ntable td{overflow:hidden;text-overflow:ellipsis}
 #ntable td.subj{max-width:none}
 #ntable td.qa2{text-overflow:clip}
 @media (max-width:1000px){
   #ntable th:nth-child(5),#ntable th:nth-child(7),#ntable tr.r td:nth-child(5),#ntable tr.r td:nth-child(7){display:none}
-  #ntable th:nth-child(2){width:116px}#ntable th:nth-child(3){width:150px}#ntable th:nth-child(6){width:86px}#ntable th:nth-child(8){width:66px}
+  #ntable th:nth-child(2){width:116px}#ntable th:nth-child(3){width:130px}#ntable th:nth-child(6){width:86px}#ntable th:nth-child(8){width:100px}
 }
 .tpane .strip{margin:0 18px 8px}
 /* flyout at 150 % (480×461): same parts, tighter spacing so 2–3 rows show instead of 1½ */

@@ -15,8 +15,9 @@ public sealed class LocalState
     public string? SettingsJson { get; set; }
     /// The person's per-module sound picks (iPop ui-prefs "sounds"), cached for an offline start.
     public string? SoundsJson { get; set; }
-    /// The account's "Hide content" (GET preferences/focus), cached for a catch-up and an offline start.
-    public bool HideContent { get; set; }
+    /// The account's "Hide content" (GET preferences/focus), cached for a catch-up and an offline start. null = never
+    /// learned (the read failed): a catch-up then shows no content.
+    public bool? HideContent { get; set; }
 
     /// "Start with Windows" for THIS PC (review M1): null = never chosen here (on, the installer default). Not part of
     /// the roaming settings, so turning it off on one PC never removes it on another, and a server load can't undo
