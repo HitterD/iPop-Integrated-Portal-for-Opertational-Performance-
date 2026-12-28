@@ -458,8 +458,12 @@ else
     private const string CacheKey = "dashboard";
 
     /// What may outlive the tab on a shared PC: counts, titles and names, but no chat text.
-    private static DashboardDto ForStorage(DashboardDto d)
-        => d with { Chats = d.Chats.Select(c => c with { LastMessage = null }).ToList() };
+    internal static DashboardDto ForStorage(DashboardDto d)
+        => d with
+        {
+            Chats = d.Chats.Select(c => c with { LastMessage = null }).ToList(),
+            Attention = d.Attention.Select(a => a.Kind == "mention" ? a with { Sub = "" } : a).ToList(),
+        };
 
     // ── Team online, live ──
     // A listed person changing between on/away/busy is patched in place. Anyone arriving

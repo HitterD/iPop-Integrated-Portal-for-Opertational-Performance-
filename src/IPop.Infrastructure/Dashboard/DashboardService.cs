@@ -53,6 +53,10 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var roles = await db.UserRoles.AsNoTracking().Where(ur => ur.UserId == userId).Select(ur => ur.Role.Name).ToListAsync(ct);
         var isAdmin = roles.Contains("Admin");
 
+        // Module read grants, the same ones the modules' own endpoints ask for: a module this person may not read shows nothing here.
+        var perms = permissions ?? new PermissionEvaluator(db);
+        var access = await CalendarFeedAccess.ForAsync(perms, userId, ct);
+
         var now = DateTime.UtcNow;
         var tz = ResolveTimeZone(me.TimeZoneId);
         var localToday = TimeZoneInfo.ConvertTimeFromUtc(now, tz).Date;
@@ -69,7 +73,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var mailInbox = mailCounts?.Inbox ?? 0;
 
         // ── Chat ── (same unread rule as ChatBadgeProvider)
-        var myRooms = db.ChatRoomMembers.AsNoTracking().Where(m => m.UserId == userId && m.LeftAt == null).Select(m => m.RoomId);
+        // Everything from Chat below goes through myRooms: rooms I am in now, the rule of every Chat read.
+        var myRooms = db.ChatRoomMembers.AsNoTracking().Where(m => access.Chat && m.UserId == userId && m.LeftAt == null).Select(m => m.RoomId);
         var settings = await db.ChatRoomUserSettings.AsNoTracking().Where(s => s.UserId == userId).ToListAsync(ct);
         var settingsByRoom = settings.ToDictionary(s => s.RoomId);
         var rooms = await db.ChatRooms.AsNoTracking()
@@ -123,7 +128,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
         // ── Tasks ──
         var openTasks = await db.ProjectTasks.AsNoTracking()
-            .Where(t => t.Status != "done" && !t.IsTemplate && t.Project.IsActive
+            .Where(t => access.Projects && t.Status != "done" && !t.IsTemplate && t.Project.IsActive
                 && t.Assignees.Any(a => a.UserId == userId))
             .Select(t => new { t.Id, t.ProjectId, t.Title, ProjectName = t.Project.Name, t.DueDate, t.Status, t.StatusOptionId })
             .ToListAsync(ct);
@@ -142,7 +147,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
         // ── Projects ──
         var projects = await db.Projects.AsNoTracking()
-            .Where(p => p.IsActive && p.Status != "completed" && (isAdmin || p.OwnerId == userId || memberOfIds.Contains(p.Id)))
+            .Where(p => access.Projects && p.IsActive && p.Status != "completed" && (isAdmin || p.OwnerId == userId || memberOfIds.Contains(p.Id)))
             .OrderByDescending(p => p.UpdatedAt)
             .Take(4)
             .Select(p => new DashboardProjectItem(p.Id, p.Name, p.Status,
@@ -154,10 +159,8 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         // ── Meetings ──
         var myMeetings = db.Meetings.AsNoTracking()
             .Where(m => m.Status != IPop.Core.Entities.MeetingStatus.Cancelled && (m.OrganizerId == userId || m.Attendees.Any(a => a.UserId == userId && a.RsvpStatus != "decline")));
-        var next = await myMeetings.Where(m => m.EndAt >= now).OrderBy(m => m.StartAt)
+        var next = await myMeetings.Where(m => m.EndAt >= now && (access.Chat || m.RoomId == null)).OrderBy(m => m.StartAt)
             .Select(m => new { m.Id, m.Title, m.StartAt }).FirstOrDefaultAsync(ct);
-        var perms = permissions ?? new PermissionEvaluator(db);
-        var access = await CalendarFeedAccess.ForAsync(perms, userId, ct);
         var canPostNews = isAdmin
             || await perms.IsAllowedAsync(userId, "news.publish", null, ct)
             || await perms.IsAllowedAsync(userId, "news.approve", null, ct);
@@ -237,7 +240,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
 
         // Tickets iDesk marked resolved wait for the requester (same rule as TicketsBadgeProvider).
         var confirmTickets = await db.Tickets.AsNoTracking()
-            .Where(x => x.UserId == userId && x.RemovedAt == null && x.Status == IPop.Application.Tickets.TicketStatus.Resolved)
+            .Where(x => access.Tickets && x.UserId == userId && x.RemovedAt == null && x.Status == IPop.Application.Tickets.TicketStatus.Resolved)
             .OrderByDescending(x => x.ResolvedAt ?? x.UpdatedAt)
             .Take(5)
             .Select(x => new { x.Id, x.Title, x.Url, At = x.ResolvedAt ?? x.UpdatedAt })
@@ -246,8 +249,9 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
             $"ICT marked it fixed · {LocalLabel(x.At, tz, localToday)}", "Confirm", $"/tickets/{x.Id}", RefId: x.Id,
             ActionUrl: IPop.Infrastructure.Tickets.HttpIdeskClient.PublicLink(x.Url))));
 
+        // Only rooms I am still in: the text of a group I left or was removed from is not mine to read any more.
         var mentions = await db.ChatMentions.AsNoTracking()
-            .Where(x => x.UserId == userId && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7) && x.ReadAt == null)
+            .Where(x => x.UserId == userId && myRooms.Contains(x.Message.RoomId) && x.Message.SenderId != userId && !x.Message.IsDeleted && x.CreatedAt >= now.AddDays(-7) && x.ReadAt == null)
             .OrderByDescending(x => x.CreatedAt)
             .Take(10)
             .Select(x => new { x.MessageId, x.Message.RoomId, x.Message.CreatedAt, x.Message.Content, Sender = x.Message.Sender.Name, Room = x.Message.Room.Name, x.Message.Room.Type })
@@ -260,23 +264,27 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
                 ChatSnip(x.Content, 90) ?? "", "Reply", $"/chat/{x.RoomId}", RefId: x.MessageId)));
 
         // Notes mentions / comment replies arrive as gateway notifications; unread ones still need a look.
-        var noteNotes = await db.NotificationDeliveries.AsNoTracking()
-            .Where(d => d.UserId == userId && d.ReadAt == null && d.DoneAt == null && d.CreatedAt >= now.AddDays(-7)
+        // The title names the page, so only pages I can open now (Notes removes the rest itself, but as a best effort after the fact).
+        var noteCandidates = await db.NotificationDeliveries.AsNoTracking()
+            .Where(d => access.Notes && d.UserId == userId && d.ReadAt == null && d.DoneAt == null && d.CreatedAt >= now.AddDays(-7)
                 && (d.Request.EventType == "note.mention" || d.Request.EventType == "note.comment"))
             .OrderByDescending(d => d.CreatedAt)
-            .Take(3)
-            .Select(d => new { d.Id, d.Request.Title, d.Request.Body, d.Request.TargetUrl, d.CreatedAt })
+            .Take(24)
+            .Select(d => new { d.Id, d.Request.Title, d.Request.TargetUrl, d.CreatedAt })
             .ToListAsync(ct);
+        var openableNoted = await IPop.Infrastructure.Notes.NoteVisibility.OpenableAsync(db, userId,
+            noteCandidates.Select(n => NotePageId(n.TargetUrl)).OfType<Guid>().Distinct().ToList(), ct);
+        var noteNotes = noteCandidates.Where(n => NotePageId(n.TargetUrl) is { } page && openableNoted.Contains(page)).Take(3).ToList();
         // The title carries the page name, typed by people: hidden like the Notifications page's row title.
         attention.AddRange(noteNotes.Select(n => new DashboardAttentionItem("note", PasscodeMask.Title(n.Title),
-            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl ?? "/notes", RefId: n.Id)));
+            $"Notes · {LocalLabel(n.CreatedAt, tz, localToday)}", "Open", n.TargetUrl!, RefId: n.Id)));
 
         attention.AddRange(sortedTasks.Where(t => IsOverdue(t.DueDate)).Take(3).Select(t => new DashboardAttentionItem("overdue",
             $"“{t.Title}” is overdue", $"{t.ProjectName} · due {t.DueDate:dd MMM}", "Open", $"/projects/{t.ProjectId}?task={t.Id}", RefId: t.Id)));
 
         // ── Notes ── pages I visited lately, topped up with ones I own (filtered to live openable access).
         var visitedCandidates = await db.NoteVisits.AsNoTracking()
-            .Where(v => v.UserId == userId && db.NotePages.Any(p => p.Id == v.PageId && p.DeletedAt == null))
+            .Where(v => access.Notes && v.UserId == userId && db.NotePages.Any(p => p.Id == v.PageId && p.DeletedAt == null))
             .OrderByDescending(v => v.VisitedAt)
             .Take(24)
             .Select(v => v.PageId)
@@ -284,7 +292,7 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var openableVisited = await IPop.Infrastructure.Notes.NoteVisibility.OpenableAsync(db, userId, visitedCandidates, ct);
         var visited = visitedCandidates.Where(openableVisited.Contains).Take(4).ToList();
         var ownedCandidates = await db.NotePages.AsNoTracking()
-            .Where(p => p.OwnerId == userId && p.DeletedAt == null && !p.IsGuide && !visited.Contains(p.Id))
+            .Where(p => access.Notes && p.OwnerId == userId && p.DeletedAt == null && !p.IsGuide && !visited.Contains(p.Id))
             .OrderByDescending(p => p.UpdatedAt)
             .Take(12)
             .Select(p => p.Id)
@@ -394,6 +402,10 @@ public sealed class DashboardService(IPopDbContext db, ILiveKitTokenService? liv
         var part = end < 0 ? id.AsSpan(start) : id.AsSpan(start, end - start);
         return Guid.TryParse(part, out var parsed) ? parsed : Guid.Empty;
     }
+
+    /// The page of a Notes notification's link, "/notes/{id}"; null when it names none.
+    private static Guid? NotePageId(string? url) =>
+        url is not null && url.StartsWith("/notes/", StringComparison.Ordinal) && Guid.TryParse(url.AsSpan(7), out var id) ? id : null;
 
     private static string FirstName(string? name) =>
         IPop.Application.PersonName.Short(name) is { Length: > 0 } s ? s : "there";
