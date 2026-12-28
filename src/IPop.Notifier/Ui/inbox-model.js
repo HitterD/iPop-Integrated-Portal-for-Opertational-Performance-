@@ -22,8 +22,10 @@
     return { mail: 'mail', chat: 'chat', news: 'news', project: 'projects' }[i.type] || 'system';
   }
 
-  // One row per conversation: the same chat room, ticket or project task. Everything else stands alone.
+  // One row per thing. A stage-3 server names it (targetKey, contract notif §3: chat room, ticket, task, project, mail,
+  // meeting…), the same grouping as the web. Without it: the same chat room, ticket or project task; else alone.
   function threadKey(i) {
+    if (i.targetKey) return i.targetKey;
     const u = String(i.targetUrl || '');
     let m = new RegExp('^/chat/(' + G + ')').exec(u); if (m) return 'chat:' + m[1].toLowerCase();
     m = new RegExp('^/(?:idesk/)?tickets/(' + G + ')').exec(u); if (m) return 'ticket:' + m[1].toLowerCase();
@@ -69,6 +71,12 @@
     return /^\/idesk\/tickets\/.*#update$/i.test(u) && /^Assigned to you\b/.test(ticketParts(i.body).text || '');
   }
 
+  // The official mail tags (contract §2), strongest first. Their "[URGENT]" at the start of the text is the chip instead.
+  const TAGS = ['urgent', 'sign', 'kpi', 'info'];
+  const tagsOf = i => TAGS.filter(t => (i.tags || []).includes(t));
+  const stripTags = (text, tags) => tags.length ? text.replace(new RegExp('^(\\[(' + tags.join('|') + ')\\]\\s*)+', 'i'), '') : text;
+  const sameName = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
   // What a row shows under its title: the person (if known) and one line of text; plus the ticket number chip.
   function lineOf(i) {
     const mod = moduleOf(i);
@@ -79,8 +87,9 @@
     // A chat body is normally server-made ("📊 Poll"); a raw "[poll]{json}" must never reach the list.
     const plain = mod === 'chat' && root.app && root.app.plainChat;
     const text = String(plain ? plain(i.body) : i.body || '').replace(/\s+/g, ' ').trim();
-    // A chat notification is titled with the sender already.
-    return { who: mod === 'chat' ? null : i.actorName || null, text, tag: null };
+    // A chat notification is titled with the sender already, and so is a mail from a stage-3 server.
+    const named = mod === 'chat' || (mod === 'mail' && sameName(i.actorName, i.title));
+    return { who: named ? null : i.actorName || null, text: stripTags(text, tagsOf(i)), tag: null };
   }
 
   // Rows (newest first) → threads: { key, head, items (newest first), ids, unread, tier, kind, leader, mod }.
@@ -109,6 +118,10 @@
       t.id = head.id;
       t.ids = t.items.map(x => x.id);
       t.unread = unread.length > 0;
+      // Something is still owed here (the server's Needs action, inbox-data.js): reading does not take it away.
+      t.open = t.items.some(x => x.openNeeds);
+      t.tags = TAGS.filter(tag => t.items.some(x => (x.tags || []).includes(tag)));
+      t.done = t.items.every(x => !!x.doneAt); // the Done view: nothing there waits for anything
       t.tier = top.tier;
       t.kind = top.tier === head.tier ? head.kind : top.kind;
       t.leader = (t.items.find(x => x.leader) || {}).leader || null;
@@ -124,18 +137,21 @@
     return out;
   }
 
-  // Needs action = an act-tier thread that is still unread. Once read it is an ordinary row of its day (still in
-  // All / its module, shown as read). The summary card, the Act chip, the section and the tray all use this rule.
-  const needsAction = t => t.tier === 'act' && !!t.unread;
-  // Which list group a thread is drawn in: 'act' (unread Needs action), 'msg' or 'info'. A read act thread is a Message.
+  // Needs action = something is still owed (the server says so until it is done, contract §4), or an act-tier thread that
+  // is still unread. Once an act-tier thread is read and nothing is owed it is an ordinary row of its day. The summary
+  // card, the Act chip and the section all use this rule.
+  const needsAction = t => !t.done && (!!t.open || (t.tier === 'act' && !!t.unread));
+  // Which list group a thread is drawn in: 'act' (Needs action), 'msg' or 'info'. A read act thread is a Message.
   const groupOf = t => needsAction(t) ? 'act' : t.tier === 'info' ? 'info' : 'msg';
 
   // Unread threads per tier, leaders, approvals, iDesk tickets waiting on me (Needs action) and module.
   function counts(threads) {
     const c = { all: 0, act: 0, msg: 0, info: 0, lead: 0, appr: 0, tix: 0, mod: {} };
     for (const t of threads) {
+      if (needsAction(t)) c.act++;
       if (!t.unread) continue;
-      c.all++; c[t.tier]++;
+      c.all++;
+      if (!needsAction(t)) c[t.tier]++;
       if (t.leader) c.lead++;
       if (t.approval) c.appr++;
       if (t.tier === 'act' && t.mod === 'tickets' && t.kind === 'ticketassigned') c.tix++;
@@ -144,11 +160,12 @@
     return c;
   }
 
-  // Sidebar / chip filter: all | act | msg | info | lead | appr | <module key>.
+  // Sidebar / chip filter: all | act | msg | info | lead | appr | done | <module key>.
   function inView(t, f) {
-    if (!f || f === 'all') return true;
+    // Done is its own list from the server: everything in it belongs.
+    if (!f || f === 'all' || f === 'done') return true;
     if (f === 'act') return needsAction(t);
-    if (f === 'msg' || f === 'info') return t.tier === f;
+    if (f === 'msg' || f === 'info') return t.tier === f && !t.open;
     if (f === 'lead') return !!t.leader;
     if (f === 'appr') return t.approval;
     return t.mod === f;
@@ -202,7 +219,7 @@
     ].filter(p => p[1] > 0);
   }
 
-  const api = { needsAction, groupOf, moduleOf, threadKey, ticketParts, ticketStatus, assignedToMe, lineOf, group, counts, inView, matches, dayLabel, clock, relTime, summaryParts };
+  const api = { TAGS, stripTags, needsAction, groupOf, moduleOf, threadKey, ticketParts, ticketStatus, assignedToMe, lineOf, group, counts, inView, matches, dayLabel, clock, relTime, summaryParts };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.inboxModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);

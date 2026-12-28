@@ -17,7 +17,8 @@ public sealed record InboxItem(Guid Id, string Type, string Title, string Body, 
     string Priority, string? TargetUrl = null, DateTime? SnoozedUntil = null,
     Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? Sound = null,
     IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null, string? Needs = null,
-    DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null, string? QuietReason = null, bool HideContent = false);
+    DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null, string? QuietReason = null, bool HideContent = false,
+    DateTime? NeedsUntil = null);
 
 public sealed record InboxPage(List<InboxItem> Items, int TotalCount, int UnreadCount, int Page, int PageSize);
 

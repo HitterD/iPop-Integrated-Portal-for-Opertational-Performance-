@@ -170,6 +170,7 @@ public sealed partial class NotifierApp : ApplicationContext
         feed.ChatRead += room => Post(() => { if (generation != api.Generation || ct.IsCancellationRequested) return; popups.ChatRead(room); Toasts.RemoveChat(room); state.Toasts.RemoveAll(t => t.Room == room); RefreshUnreadSoon(); SyncSoon(); });
         feed.ReadElsewhere += () => Post(() => { RefreshUnreadSoon(); SyncSoon(); });
         feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
+        feed.FocusChanged += () => Post(() => { if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); });
         feed.ChatToast += t => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnChatToast(t); });
         feed.Remote += (ev, n) => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnRemote(ev, n); });
         feed.ReleasePublished += OnReleasePublished;
@@ -247,7 +248,9 @@ public sealed partial class NotifierApp : ApplicationContext
             else
             {
                 var s = settings.Effective(DateTime.UtcNow);
-                act = InboxThreads.CountNeedsAction(page.Items.Select(i => (i.Id, i.TargetUrl, Notice.From(i).Classified(s, leaders).NeedsAction)));
+                // Unread only: in the act tier, or the server says something is owed (an URGENT from a colleague).
+                act = InboxThreads.CountNeedsAction(page.Items.Select(i => (i.Id, i.TargetKey, i.TargetUrl,
+                    Notice.From(i).Classified(s, leaders).NeedsAction || InboxThreads.Owes(i.Needs, i.NeedsResolvedAt, i.NeedsUntil, DateTime.UtcNow))));
             }
         }
         Post(() => { actUnread = act; popups.ActCount = act; UpdateTray(); });
@@ -315,7 +318,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null; state.HideContent = false;
+                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null; state.HideContent = null;
                 soundPrefs.Reset();
                 state.Save();
                 UpdateTray();

@@ -20,6 +20,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     public event Action<string>? ChatRead;
     /// The bell changed (read/unread/deleted): the unread count is stale.
     public event Action? ReadElsewhere;
+    /// The account's focus settings changed (web or here): an open Inbox reads its tag filter again.
+    public event Action? FocusChanged;
     /// The person picked other notification sounds in iPop (any PC or browser): read them again.
     public event Action? SoundsChanged;
     /// Remote help: "remoteRequest" (this PC is asked), "remoteAnswer" (to the helper), "remoteEnded" (either side).
@@ -55,7 +57,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         // Read, unread, deleted or "mark all read" anywhere (iPop tab, phone, this Inbox): only the count changes.
         hub.On("notificationsChanged", () => ReadElsewhere?.Invoke());
         hub.On("soundsChanged", () => { Log.Info("hub", "soundsChanged"); SoundsChanged?.Invoke(); });
-        hub.On("focusChanged", () => { Log.Info("hub", "focusChanged"); _ = LoadFocusAsync(CancellationToken.None); });
+        hub.On("focusChanged", async () => { Log.Info("hub", "focusChanged"); await LoadFocusAsync(CancellationToken.None); FocusChanged?.Invoke(); });
         hub.On<System.Text.Json.JsonElement>("notifierUpdate", _ => { Log.Info("hub", "notifierUpdate"); ReleasePublished?.Invoke(); });
         foreach (var ev in new[] { "remoteRequest", "remoteAnswer", "remoteEnded" })
             hub.On<System.Text.Json.JsonElement>(ev, e => { Log.Info("hub", ev); if (System.Text.Json.Nodes.JsonNode.Parse(e.GetRawText()) is { } n) Remote?.Invoke(ev, n); });
@@ -124,7 +126,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     private sealed record Focus(bool HideContent);
 
     /// Hide content is an account setting and inbox rows don't carry it, so it is read before a catch-up. An older
-    /// server (404) hides nothing; offline or on an error the last known value stays.
+    /// server (404) hides nothing; offline or on an error the last known value stays, and one never known stays unknown
+    /// (the catch-up then shows no content).
     private async Task LoadFocusAsync(CancellationToken ct)
     {
         try

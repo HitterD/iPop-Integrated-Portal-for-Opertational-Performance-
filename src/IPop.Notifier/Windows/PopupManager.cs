@@ -64,7 +64,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         var s = settings.Effective(DateTime.UtcNow);
         // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
         var fresh = items.Where(n => !n.NoCatchUp && !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id))
-            .Select(n => Classify(n).Shielded(state.HideContent)).ToList();
+            .Select(n => Classify(n).Shielded(state.HideContent != false)).ToList(); // unknown = show no content
         foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) state.Shown.Add(n.Id);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
@@ -140,7 +140,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         state.Shown.Add(n.Id);
 
         var s = settings.Effective(DateTime.UtcNow);
-        n = n.Classified(s, leaders).Shielded(state.HideContent);
+        n = n.Classified(s, leaders).Shielded(state.HideContent == true);
         var popupsOff = s.Popups != "on";
         // The same chat message already shown as a chat toast (or the same emergency as its chat window): not twice.
         if (n.Module == "chat" && n.EventType is "chat.mention" or "chat.emergency"

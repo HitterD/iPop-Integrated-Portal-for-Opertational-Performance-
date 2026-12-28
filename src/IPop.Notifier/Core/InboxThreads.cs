@@ -18,9 +18,13 @@ public static partial class InboxThreads
     }
 
     /// Needs action threads among unread notifications: a thread counts once when any of its unread updates is
-    /// in the act tier (the thread takes the highest tier of its unread updates).
-    public static int CountNeedsAction(IEnumerable<(Guid Id, string? TargetUrl, bool Act)> unread) =>
-        unread.Where(n => n.Act).Select(n => ThreadKey(n.TargetUrl) ?? "n:" + n.Id).Distinct().Count();
+    /// in the act tier or has something owed. The server's targetKey groups like the Inbox; else the link does.
+    public static int CountNeedsAction(IEnumerable<(Guid Id, string? TargetKey, string? TargetUrl, bool Act)> unread) =>
+        unread.Where(n => n.Act).Select(n => n.TargetKey ?? ThreadKey(n.TargetUrl) ?? "n:" + n.Id).Distinct().Count();
+
+    /// The server's Needs action is still open (contract §2): not done by the action itself and not expired.
+    public static bool Owes(string? needs, DateTime? resolvedAt, DateTime? until, DateTime now) =>
+        needs is not null && resolvedAt is null && (until is null || until.Value.ToUniversalTime() > now);
 
     [GeneratedRegex("^/chat/([0-9a-fA-F-]{36})")]
     private static partial Regex ChatUrl();

@@ -36,6 +36,7 @@
     <button data-f="msg">Messages <em data-count="msg"></em></button>
     <button data-f="info">Info <em data-count="info"></em></button>
   </div>
+  <div class="ntags" data-tags role="group" aria-label="Filter by tag" hidden></div>
   <div class="ilist" id="smallList"></div>
   <div class="ifoot"><span class="sw" data-pt title="Popups" aria-label="Popups"></span><span class="lbl" data-pt-label>Popups on</span><button class="btn g s" data-open><i data-lucide="arrow-up-right"></i>Open iPop</button></div>
 </div>
@@ -57,6 +58,7 @@
         <div class="seg slider" data-seg><span class="thumb"></span><button class="on" data-v="list"><i data-lucide="rows-3"></i>List</button><button data-v="table"><i data-lucide="table-2"></i>Table</button></div></div>
       <div class="strip" data-conn><i></i><span>Reconnecting to iPop… your notifications are safe</span></div>
       <div class="lhead"><h4 id="lTitle">Needs action</h4><span class="c" id="lCount"></span><button class="mk" data-all><i data-lucide="check-check"></i>Mark all read</button></div>
+      <div class="ntags" data-tags role="group" aria-label="Filter by tag" hidden></div>
       <div class="ilist" id="wideList"></div>
     </div>
     <div class="rpane" id="rpane"></div>
@@ -65,6 +67,7 @@
         <button class="mk" data-all><i data-lucide="check-check"></i>Mark all read</button>
         <div class="seg slider" data-seg><span class="thumb"></span><button data-v="list"><i data-lucide="rows-3"></i>List</button><button class="on" data-v="table"><i data-lucide="table-2"></i>Table</button></div></div>
       <div class="strip" data-conn><i></i><span>Reconnecting to iPop… your notifications are safe</span></div>
+      <div class="ntags" data-tags role="group" aria-label="Filter by tag" hidden></div>
       <div class="tscroll"><table id="ntable"></table></div>
     </div>
   </div>
@@ -75,8 +78,10 @@
 <script src="kbd.js"></script>
 <script src="tiers.js"></script>
 <script src="inbox-model.js"></script>
+<script src="inbox-data.js"></script>
 <script src="files.js"></script>
 <script src="inbox-ticket.js"></script>
+<script src="inbox-mail.js"></script>
 <script src="inbox.js"></script>
 </body>
 </html>

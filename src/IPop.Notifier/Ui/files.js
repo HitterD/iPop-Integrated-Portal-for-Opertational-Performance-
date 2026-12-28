@@ -123,7 +123,7 @@
 
   // Snackbar with optional actions: [[label, fn], …]. Stays 6 s (longer while hovered).
   let snackTimer;
-  function snack(html, actions) {
+  function snack(html, actions, ms) {
     document.querySelectorAll('.wsnack').forEach(s => s.remove());
     const s = document.createElement('div'); s.className = 'wsnack'; s.setAttribute('role', 'status');
     s.innerHTML = html + (actions || []).map((a, i) => `<button data-sa="${i}">${esc(a[0])}</button>`).join('');
@@ -133,7 +133,7 @@
     const hide = () => { s.classList.remove('on'); setTimeout(() => s.remove(), 400); };
     s.onclick = e => { const b = e.target.closest('[data-sa]'); if (b) { actions[+b.dataset.sa][1](); hide(); } };
     clearTimeout(snackTimer);
-    const arm = () => { clearTimeout(snackTimer); snackTimer = setTimeout(hide, 6000); };
+    const arm = () => { clearTimeout(snackTimer); snackTimer = setTimeout(hide, ms || 6000); };
     s.onmouseenter = () => clearTimeout(snackTimer); s.onmouseleave = arm;
     arm();
   }
