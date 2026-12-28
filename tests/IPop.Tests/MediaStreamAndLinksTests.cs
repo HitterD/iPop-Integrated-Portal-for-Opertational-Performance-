@@ -314,4 +314,24 @@ public sealed class MediaStreamAndLinksTests
     [InlineData("old.mpg", "video/mpeg")]
     [InlineData("a.mp4", "video/mp4")]
     public void Every_video_kind_Files_offers_has_a_media_type(string name, string mime) => Assert.Equal(mime, MediaStreamEndpoints.MediaMime(name));
+
+    [Fact]
+    public async Task Media_cache_holds_its_cap_after_every_copy_and_uses_the_spare_folder_when_the_volume_is_nearly_full()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ipop-media-cap-" + Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(root, "main"), spare = Path.Combine(root, "spare");
+        try
+        {
+            var cache = new MediaFileCache(dir, maxBytes: 1000, spareDir: spare);
+            for (var i = 0; i < 6; i++) await cache.GetAsync($"v{i}", _ => Task.FromResult<Stream>(new MemoryStream(new byte[400])), default);
+            Assert.InRange(new DirectoryInfo(dir).GetFiles().Sum(f => f.Length), 1, 1000);
+            Assert.False(Directory.Exists(spare));
+
+            var full = new MediaFileCache(dir, maxBytes: 1000, minFree: long.MaxValue / 2, spareDir: spare);
+            var path = await full.GetAsync("new", _ => Task.FromResult<Stream>(new MemoryStream(new byte[7])), default);
+            Assert.StartsWith(spare, path);
+            Assert.IsType<CacheState.Ready>(full.State("new"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }

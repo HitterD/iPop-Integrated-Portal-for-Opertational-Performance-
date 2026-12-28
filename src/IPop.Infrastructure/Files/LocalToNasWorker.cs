@@ -32,7 +32,18 @@ public sealed class LocalToNasWorker(IServiceScopeFactory scopes, IConfiguration
             try { await RunOnceAsync(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex) { LogFailedPass(ex); }
+            try { await DropDeletedCopiesAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { log.LogWarning("Removing cached copies of deleted attachments failed; will retry: {Error}", ChatLogText.Failure(ex)); }
         } while (await timer.WaitForNextTickAsync(ct));
+    }
+
+    /// Attachments are deleted in several modules, some straight in the database; their local copies follow here.
+    internal async Task<int> DropDeletedCopiesAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        return scope.ServiceProvider.GetService<AttachmentFileCache>() is { } cache
+            ? await cache.RemoveDeletedAsync(scope.ServiceProvider.GetRequiredService<IPopDbContext>(), ct) : 0;
     }
 
     // These files are chat and mail attachments: an exception can quote the sender's file name, so only its kind is logged.

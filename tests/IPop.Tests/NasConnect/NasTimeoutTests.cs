@@ -26,6 +26,10 @@ internal sealed class LoopbackNas : IDisposable
     public volatile bool Dead;
     public TimeSpan HandshakeDelay { get; init; }
     public TimeSpan AnswerDelay { get; init; }
+    /// What a download answers; without it every call answers an empty listing.
+    public byte[]? File { get; init; }
+    private int _downloads;
+    public int Downloads => Volatile.Read(ref _downloads);
     public int Connects => Volatile.Read(ref _connects);
     public IConfiguration Cfg { get; }
     public HttpSynologyGateway Gateway { get; }
@@ -85,6 +89,14 @@ internal sealed class LoopbackNas : IDisposable
                 request += Encoding.UTF8.GetString(buffer, 0, n);
             }
             await Task.Delay(AnswerDelay, _stop.Token);
+            if (File is not null && request.Contains("SYNO.FileStation.Download"))
+            {
+                Interlocked.Increment(ref _downloads);
+                await ssl.WriteAsync(Encoding.UTF8.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {File.Length}\r\nConnection: close\r\n\r\n"), _stop.Token);
+                await ssl.WriteAsync(File, _stop.Token);
+                return;
+            }
             var body = request.StartsWith("POST") ? """{"success":true,"data":{"sid":"sid"}}"""
                 : """{"success":true,"data":{"total":0,"offset":0,"shares":[],"files":[]}}""";
             await ssl.WriteAsync(Encoding.UTF8.GetBytes(
