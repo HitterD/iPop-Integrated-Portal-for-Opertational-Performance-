@@ -355,7 +355,10 @@ public class NasReviewFixTests
         {
             for (var i = 0; i < segments; i++)
             {
-                Thread.Sleep(limiter.ReplenishmentPeriod * 2);   // the limiter ignores a step sooner than one segment
+                // The limiter ignores a step sooner than one segment, measured with Stopwatch. A sleep can be shorter
+                // than that on the same clock (CI runs the evening tests under libfaketime).
+                var last = System.Diagnostics.Stopwatch.GetTimestamp();
+                SpinWait.SpinUntil(() => System.Diagnostics.Stopwatch.GetElapsedTime(last) >= limiter.ReplenishmentPeriod);
                 Assert.True(limiter.TryReplenish());
             }
         }

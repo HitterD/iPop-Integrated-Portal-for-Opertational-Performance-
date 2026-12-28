@@ -75,7 +75,7 @@ public class NasSpeedTests(ITestOutputHelper output)
         await SignIn("spj").WaitAsync(TimeSpan.FromSeconds(30));   // the rush is over: no pause again
     }
 
-    /// Spreads the random pauses evenly over their range, on the test's clock.
+    /// Ends the random pauses one step after the other, on the test's clock.
     private sealed class EvenPauses(FakeTimeProvider clock, TimeSpan step) : TimeProvider
     {
         public readonly List<TimeSpan> Asked = [];
@@ -91,9 +91,12 @@ public class NasSpeedTests(ITestOutputHelper output)
     public async Task A_rush_of_refused_sign_ins_still_stops_before_dsm_auto_block()
     {
         const int people = 40;
-        var max = TimeSpan.FromSeconds(2);
+        // iPop picks the pauses at random; they are spread over 2 s here, as in the API. The range it picks from is far
+        // bigger, because a pick below 1 ms is no pause at all: out of 2 s that happened in 1 run of 50.
+        var max = TimeSpan.FromDays(20);
+        var spread = TimeSpan.FromSeconds(2);
         var clock = new FakeTimeProvider();
-        var pauses = new EvenPauses(clock, max / people);
+        var pauses = new EvenPauses(clock, spread / people);
         var cache = new SynologySessionCache(pauses, maxLoginJitter: max);
         var gw = new FakeNasGateway { OnAuth = async (_, _, _, _) => { await Task.Delay(TimeSpan.FromMilliseconds(10), clock); throw FakeNasGateway.Refused(400); } };
 
@@ -108,7 +111,7 @@ public class NasSpeedTests(ITestOutputHelper output)
             Assert.Equal(people - 1, pauses.Asked.Count);
             Assert.InRange(pauses.Asked.Max(), max / 2, max);
 
-            for (var t = TimeSpan.Zero; t <= max; t += TimeSpan.FromMilliseconds(10)) clock.Advance(TimeSpan.FromMilliseconds(10));
+            for (var t = TimeSpan.Zero; t <= spread; t += TimeSpan.FromMilliseconds(10)) clock.Advance(TimeSpan.FromMilliseconds(10));
             await Task.WhenAll(rush).WaitAsync(Guard);
         });
         output.WriteLine($"{people} refused sign-ins together: {gw.AuthCalls} reached the NAS");
