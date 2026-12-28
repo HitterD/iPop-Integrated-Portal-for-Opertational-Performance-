@@ -146,7 +146,7 @@ public partial class CallState : IAsyncDisposable
         var hubUrl = new Uri(new Uri(_http.BaseAddress!, "/"), "hubs/calls");
         _hub = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = _auth.HubAccessTokenAsync)
-            .WithAutomaticReconnect()
+            .WithAutomaticReconnect(HubRetry.Policy(atOnce: true))   // a ring must not wait
             .Build();
 
         _selfRef ??= DotNetObjectReference.Create(this);

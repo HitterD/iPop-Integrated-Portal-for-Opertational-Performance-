@@ -78,10 +78,64 @@ public class LivePresenceTests
     [Fact]
     public void Hub_retry_backoff_widens_then_holds_at_a_minute()
     {
-        Assert.Equal(TimeSpan.FromSeconds(5), HubRetry.Delay(0));
-        Assert.Equal(TimeSpan.FromSeconds(15), HubRetry.Delay(1));
-        Assert.Equal(TimeSpan.FromSeconds(30), HubRetry.Delay(2));
-        Assert.Equal(TimeSpan.FromSeconds(60), HubRetry.Delay(3));
-        Assert.Equal(TimeSpan.FromSeconds(60), HubRetry.Delay(50));
+        foreach (var (attempt, seconds) in new[] { (0, 5), (1, 15), (2, 30), (3, 60), (50, 60) })
+        {
+            Assert.Equal(seconds, HubRetry.Delay(attempt, 0.5).TotalSeconds, 3);
+            Assert.Equal(seconds * 0.7, HubRetry.Delay(attempt, 0).TotalSeconds, 3);
+            Assert.Equal(seconds * 1.3, HubRetry.Delay(attempt, 1).TotalSeconds, 3);
+        }
+    }
+
+    /// Item 765: a deploy drops 300 tabs at once; no second may bring back more than a fraction of them.
+    [Fact]
+    public void Tabs_dropped_together_do_not_come_back_together()
+    {
+        var tabs = Enumerable.Range(0, 300).Select(i => i / 299.0).ToList();
+        int Busiest(Func<double, double> at) => tabs.GroupBy(t => Math.Floor(at(t))).Max(g => g.Count());
+        double Auto(double tab, int attempts) => Enumerable.Range(0, attempts).Sum(a => HubRetry.AutoDelay(a, tab)!.Value.TotalSeconds);
+        Assert.InRange(Busiest(t => Auto(t, 1)), 1, 45);    // the API is still up (or already back): 1..8 s
+        Assert.InRange(Busiest(t => Auto(t, 4)), 1, 15);    // back after about 40 s of downtime
+        Assert.All(tabs, t => Assert.InRange(Auto(t, 1), 1, 8));
+        Assert.Null(HubRetry.AutoDelay(4, 0.5));
+    }
+
+    [Fact]
+    public void The_calls_hub_still_tries_at_once()
+    {
+        Assert.Equal(TimeSpan.Zero, HubRetry.AutoDelay(0, 0.9, atOnce: true));
+        Assert.Equal(TimeSpan.Zero, HubRetry.Policy(atOnce: true).NextRetryDelay(new() { PreviousRetryCount = 0 }));
+    }
+
+    private sealed class Counting : HttpMessageHandler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Asked = new();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            Asked.Enqueue(req.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        }
+    }
+
+    /// Both hubs drop together. The chat hub reads the room list when it is back, so the app hub coming back first leaves
+    /// it alone (it used to read the same two lists a moment earlier); the open room's members are still re-read.
+    [Fact]
+    public async Task App_hub_back_before_the_chat_hub_leaves_the_room_list_to_it()
+    {
+        using var ctx = new Bunit.BunitContext();
+        ctx.JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
+        var asked = new Counting();
+        using var http = new HttpClient(asked) { BaseAddress = new Uri("http://localhost/") };
+        const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
+        typeof(AuthState).GetField("_accessToken", Priv)!.SetValue(auth, "test");
+        var chat = new ChatState(auth, http);
+        var room = Guid.NewGuid();
+        typeof(ChatState).GetProperty(nameof(ChatState.ActiveRoomId))!.SetValue(chat, room);
+
+        typeof(ChatState).GetMethod("OnAppHubReconnected", Priv)!.Invoke(chat, null);
+        await Task.Delay(700);   // past the 300 ms debounce
+
+        Assert.DoesNotContain(asked.Asked, u => u.Contains("/api/chat/rooms?tab="));
+        Assert.Contains(asked.Asked, u => u.Contains($"/api/chat/rooms/{room}"));
     }
 }

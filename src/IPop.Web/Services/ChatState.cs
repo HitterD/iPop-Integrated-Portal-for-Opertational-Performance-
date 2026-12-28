@@ -263,7 +263,7 @@ public partial class ChatState : IAsyncDisposable
 
         _hub = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = _auth.HubAccessTokenAsync)
-            .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)])
+            .WithAutomaticReconnect(HubRetry.Policy(behind: HubRetry.BehindAppHub))
             .Build();
 
         // Subscribe to server-to-client events
@@ -298,7 +298,7 @@ public partial class ChatState : IAsyncDisposable
             ConnectionChanged?.Invoke();
             // Auto-reconnect gave up: keep retrying so chat never dies until a page refresh.
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended,
-                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); });
+                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); }, HubRetry.BehindAppHub);
             return Task.CompletedTask;
         };
 
@@ -318,7 +318,7 @@ public partial class ChatState : IAsyncDisposable
         {
             // Automatic reconnect does not cover an initial StartAsync failure.
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended,
-                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); });
+                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); }, HubRetry.BehindAppHub);
         }
         finally { _connecting = false; }
     }
@@ -1194,33 +1194,6 @@ public partial class ChatState : IAsyncDisposable
         }, TaskScheduler.Default);
     }
 
-    /// presenceChanged/chatRoomsChanged pushes sent while the app hub was down are lost:
-    /// re-read the room list and the open room's members (not its messages).
-    private void OnAppHubReconnected()
-    {
-        ScheduleRoomsReload();
-        if (ActiveRoomId is not null) _ = SafeAsync(() => LoadActiveRoomAsync());
-    }
-
-    /// chatRoomsChanged: reload only the room lists (debounced 300ms so a burst of mark-reads is
-    /// one fetch). Never touches ActiveMessages or scroll.
-    private void ScheduleRoomsReload()
-    {
-        _roomsReloadCts?.Cancel();
-        var cts = _roomsReloadCts = new CancellationTokenSource();
-        _ = Task.Delay(300, cts.Token).ContinueWith(t =>
-        {
-            if (t.IsCanceled || !_auth.IsAuthenticated) return Task.CompletedTask;
-            return SafeAsync(async () =>
-            {
-                await LoadRoomsAsync();
-                // An active sidebar search stays applied (its unread counts / previews refresh too).
-                if (RoomSearchResults is not null && _roomSearch.Length > 0) await SearchRoomsAsync(_roomSearch);
-                if (ArchivedRooms.Count > 0 || ArchivedTotal > 0) await LoadArchivedRoomsAsync();
-            });
-        }, TaskScheduler.Default);
-    }
-
     /// Single-flight: reconnect, initial-connect retry and tab-return can fire together; they
     /// share one resync instead of stacking duplicate room/history fetches.
     private Task? _resync;
@@ -1244,6 +1217,7 @@ public partial class ChatState : IAsyncDisposable
         }
         // Drain offline queue (Task 17.2)
         await DrainOfflineQueueAsync();
+        await LoadSearchAndArchiveAsync();
     }
 
     private async Task OnRemovedFromRoomAsync(Guid roomId)

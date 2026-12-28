@@ -124,7 +124,7 @@ public partial class NotificationState : IDisposable
 
         _hub = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = _auth.HubAccessTokenAsync)
-            .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)])
+            .WithAutomaticReconnect(HubRetry.Policy())
             .Build();
 
         _hub.On<NotificationDeliveryState>("notificationReceived", OnNotificationReceived);
