@@ -31,8 +31,8 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         if (kind != Kind.Interactive && sessions.TryGetSignInUnderWay(userId, key, username, password, out var running))
             return await running.WaitAsync(ct);
         // The NAS refused exactly this password when nobody was waiting any more: say so now instead of sending it again.
-        if (kind == Kind.Stored && userId is { } known && sessions.WasRefused(known, server, username, password))
-            throw new SynoException(NasFailure.BadCredentials.Message(), 400, failure: NasFailure.BadCredentials);
+        if (kind == Kind.Stored && userId is { } known && sessions.WasRefused(known, server, username, password, out var refusal))
+            throw new SynoException(NasFailures.FromAuthCode(refusal).Message(), refusal, authFailure: true);
         if (kind == Kind.Stored && userId is { } again && sessions.QueueWasFull(again, server))
             throw Unreachable(server, NasCause.Timeout);
         if (pause) await sessions.LoginJitterAsync(ct);
@@ -106,11 +106,12 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             log.LogWarning("NAS sign-in refused: server {Server}, DSM code {DsmCode}, cause {Failure}, detail {Cause}, user {UserId}, kind {Kind}",
                 server, ex.Code, failure, ex.Cause, userId, kind);
             // A typo in the sign-in dialog says nothing about the stored password or the live session, so it
-            // does not change the site's status; server-wide facts (blocked, an HTTP error) still do.
-            if (userId is { } u && (kind != Kind.Interactive || failure == NasFailure.IpBlocked || httpAnswer))
+            // does not change the site's status; server-wide facts (blocked, an HTTP error) still do. The same goes for
+            // a stored password that was replaced meanwhile: a live session now means a newer sign-in was accepted.
+            if (userId is { } u && (kind == Kind.Stored && !sessions.TryGet(u, server, out var _) || failure == NasFailure.IpBlocked || httpAnswer))
                 sessions.RecordOutcome(u, server, failure, ex.Cause);
-            if (kind == Kind.Stored && failure == NasFailure.BadCredentials && userId is { } owner)
-                sessions.RememberRefused(owner, server, username, password);
+            if (kind == Kind.Stored && failure.InvalidatesCredential() && ex.Code is { } code && userId is { } owner)
+                sessions.RememberRefused(owner, server, username, password, code);
             if (httpAnswer) sessions.MarkUnreachable(server, DateTime.UtcNow, ex.Cause);
             else sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service");
             throw new SynoException(httpAnswer ? NasCause.Describe(ex.Cause)! : failure.Message(), ex.Code, failure: failure) { Cause = ex.Cause };
