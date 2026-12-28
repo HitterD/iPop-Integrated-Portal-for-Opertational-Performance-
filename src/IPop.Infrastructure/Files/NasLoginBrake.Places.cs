@@ -13,6 +13,8 @@ public sealed partial class NasLoginBrake
     /// </summary>
     public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(30);
 
+    /// Every refusal in the window. Unlike _failures, one user's are not taken out when only that user is paused: DSM still counts them.
+    private readonly Dictionary<string, List<DateTimeOffset>> _refused = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _underWay = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, LinkedList<TaskCompletionSource>> _waiting = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,8 +33,8 @@ public sealed partial class NasLoginBrake
     }
 
     /// <summary>
-    /// Waits for a place; null when there was none within <see cref="MaxWait"/>. While the NAS is held nobody waits:
-    /// the caller checks the hold and answers from it.
+    /// Waits for a place; null when there was none within <see cref="MaxWait"/>. While the NAS is held or
+    /// <see cref="IsFull"/> nobody waits: the caller checks both and answers from them.
     /// </summary>
     public async Task<Place?> WaitForPlaceAsync(string key, CancellationToken ct)
     {
@@ -64,7 +66,29 @@ public sealed partial class NasLoginBrake
     }
 
     private bool HasRoom(string key) =>
-        IsHeld(key, out _, out _) || _underWay.GetValueOrDefault(key) + RecentFailures(key) < Options.CeilingFor(ServerOf(key));
+        IsHeld(key, out _, out _) || IsFull(key) || _underWay.GetValueOrDefault(key) + Refused(key) < Options.CeilingFor(ServerOf(key));
+
+    /// <summary>
+    /// The refusals alone have reached the ceiling without tripping the brake (one user's 6 plus a few others'): a
+    /// stored sign-in can't be sent until they leave the window, so waiting for a place is pointless.
+    /// </summary>
+    public bool IsFull(string key)
+    {
+        lock (_gate) return Refused(key) >= Options.CeilingFor(ServerOf(key));
+    }
+
+    private void CountRefusal(string key, DateTimeOffset now)
+    {
+        if (!_refused.TryGetValue(key, out var list)) _refused[key] = list = [];
+        list.RemoveAll(at => now - at > Window);
+        list.Add(now);
+    }
+
+    private int Refused(string key)
+    {
+        var now = _time.GetUtcNow();
+        return _refused.TryGetValue(key, out var list) ? list.Count(at => now - at <= Window) : 0;
+    }
 
     private void Leave(string key)
     {

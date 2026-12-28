@@ -27,11 +27,16 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         // own brake key, so user failures never stop chat attachments.
         var key = NasLoginBrake.KeyFor(server, kind == Kind.Service);
         ThrowIfHeld(key, server, userId);
+        // The same sign-in may still be on its way for someone who stopped waiting: wait for that answer, don't ask twice.
+        if (kind != Kind.Interactive && sessions.TryGetSignInUnderWay(userId, key, username, password, out var running))
+            return await running.WaitAsync(ct);
+        if (kind == Kind.Stored && userId is { } again && sessions.QueueWasFull(again, server))
+            throw Unreachable(server, NasCause.Timeout);
         if (pause) await sessions.LoginJitterAsync(ct);
 
         // Sign-ins the NAS has not answered yet may all be refused, so they count too: a stored sign-in waits for
         // room, a typed-in one takes its place at once. The place is given back however the sign-in ends.
-        using var place = kind switch
+        var place = kind switch
         {
             Kind.Stored => await sessions.Brake.WaitForPlaceAsync(key, ct),
             Kind.Interactive => sessions.Brake.TakePlace(key),
@@ -41,18 +46,46 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         {
             log.LogWarning("NAS sign-in not sent: server {Server}, no room within {Seconds} s, user {UserId}",
                 server, NasLoginBrake.MaxWait.TotalSeconds, userId);
-            if (userId is { } waited) sessions.RecordOutcome(waited, server, NasFailure.Unreachable, NasCause.Timeout);
+            if (userId is { } waited)
+            {
+                sessions.RecordOutcome(waited, server, NasFailure.Unreachable, NasCause.Timeout);
+                sessions.RecordQueueFull(waited, server);
+            }
             throw Unreachable(server, NasCause.Timeout);
         }
-        if (pause || place is { Waited: true })
-        {
-            ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile
-            if (sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _)) throw Unreachable(server, markCause);
-        }
 
+        Task<string> sending;
         try
         {
-            var sid = await gateway.AuthAsync(server, username, password, ct);
+            if (pause || place is { Waited: true })
+            {
+                ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile
+                if (sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _)) throw Unreachable(server, markCause);
+            }
+            if (kind == Kind.Stored && sessions.Brake.IsFull(key)) throw Held(server, userId, NasFailure.Held);
+            ct.ThrowIfCancellationRequested();
+            sending = SendAsync(place, key, server, username, password, userId, kind);
+        }
+        catch { place?.Dispose(); throw; }
+
+        if (kind != Kind.Interactive) sessions.RememberSignInUnderWay(userId, key, username, password, sending);
+        // Nobody may be left to see a late refusal; it is logged and counted all the same.
+        _ = sending.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return await sending.WaitAsync(ct);
+    }
+
+    /// <summary>
+    /// Asks the NAS and takes in its answer. Once sent, DSM counts the password whether or not anyone still waits, so
+    /// this never stops for a caller who left: it ends with the answer or the gateway's own 20 s limit, and keeps its
+    /// place until then.
+    /// </summary>
+    private async Task<string> SendAsync(NasLoginBrake.Place? place, string key, string server, string username, string password, Guid? userId, Kind kind)
+    {
+        using var _ = place;
+        try
+        {
+            var sid = await gateway.AuthAsync(server, username, password, CancellationToken.None);
             sessions.MarkReachable(server);
             if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.None);
             return sid;
@@ -73,7 +106,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             else sessions.Brake.RecordFailure(key, failure, userId?.ToString() ?? "service");
             throw new SynoException(httpAnswer ? NasCause.Describe(ex.Cause)! : failure.Message(), ex.Code, failure: failure) { Cause = ex.Cause };
         }
-        catch (Exception ex) when (IsTransport(ex, ct))
+        catch (Exception ex) when (IsTransport(ex, CancellationToken.None))
         {
             // The NAS did not answer at all (not a refused password): remember it briefly so the next
             // requests fail at once, and report a NAS error (502) rather than a 500.
@@ -101,8 +134,13 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             if (!sessions.Brake.IsActorHeld(key, userId?.ToString() ?? "service")) return;
             reason = NasFailure.Held;   // only this user is paused on this NAS
         }
+        throw Held(server, userId, reason);
+    }
+
+    private SynoException Held(string server, Guid? userId, NasFailure reason)
+    {
         if (userId is { } u) sessions.RecordOutcome(u, server, reason);
-        throw new SynoException(reason.Message(), failure: reason);
+        return new SynoException(reason.Message(), failure: reason);
     }
 
     public static SynoException Unreachable(string server, string? cause = null, bool noConnection = false) =>

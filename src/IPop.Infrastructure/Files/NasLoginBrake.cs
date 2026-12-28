@@ -19,8 +19,7 @@ public sealed class NasBrakeOptions
 
     /// <summary>
     /// Refused sign-ins of the last <see cref="NasLoginBrake.Window"/> plus sign-ins the NAS has not answered yet stay
-    /// at or below this: 9 by default, one below DSM's 10. Always above <see cref="MaxFor"/>, so there is room for
-    /// new sign-ins until the brake holds.
+    /// at or below this: 9 by default, one below DSM's 10.
     /// </summary>
     public int CeilingFor(string server) => MaxFor(server) + 3;
 
@@ -120,6 +119,7 @@ public sealed partial class NasLoginBrake(TimeProvider? clock = null, NasBrakeOp
             }
             if (!_failures.TryGetValue(key, out var list)) _failures[key] = list = [];
             list.RemoveAll(f => now - f.At > Window);
+            CountRefusal(key, now);
             list.Add((now, actor));
             var max = Options.MaxFor(ServerOf(key));
             // One user alone reaching the ceiling (typos across a rate-limit window boundary plus stored
