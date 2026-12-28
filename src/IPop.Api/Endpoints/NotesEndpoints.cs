@@ -491,7 +491,7 @@ public static class NotesEndpoints
             var task = created.Task!;
             var assigned = req.AssigneeId is { } who && (await projects.AssignUserAsync(me.Id, task.Id, who, null, ct)).Success;
             var projectName = await db.Projects.AsNoTracking().Where(p => p.Id == req.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "";
-            try { await rt.ToAllAsync(RealtimeEvents.ProjectChanged, req.ProjectId); } catch (Exception) { /* advisory */ }
+            await ProjectEndpoints.PushProjectChangedAsync(db, rt, req.ProjectId);
             return Results.Ok(new NoteTodoTaskDto(task.Id, req.ProjectId, task.Title, projectName, assigned));
         })).RequirePermission("notes.write").RequirePermission("projects.write");
 

@@ -59,7 +59,7 @@ public class NoteNotificationCleanupTests
         public Guid Line2 => chat.Group.Id;
         public NoteService Notes => new(T.Verify());
 
-        public static async Task<World> StartAsync()
+        public static async Task<World> StartAsync(Action<WebApplicationBuilder>? more = null)
         {
             var w = new World();
             (w.app, w.http) = await w.chat.StartAsync(a => a.MapNotes(), b =>
@@ -72,6 +72,7 @@ public class NoteNotificationCleanupTests
                 b.Services.AddSingleton(DispatchProxy.Create<IAttachmentStore, NotesHubRevocationTests.Rec>());
                 b.Services.AddScoped<SafeHttpFetcher>(_ => throw new NotSupportedException());
                 b.Services.AddScoped<NoteFilePreviewService>(_ => throw new NotSupportedException());
+                more?.Invoke(b);
             });
             return w;
         }
