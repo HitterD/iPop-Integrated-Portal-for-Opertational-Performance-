@@ -51,6 +51,8 @@ public static class OnlyOfficeEndpoints
                 return Results.BadRequest(new { code = "unsupported_office_format", message = "Document format is not supported by ONLYOFFICE." });
 
             var cleanPath = path.Trim();
+            var account = HomeAccount(cleanPath, cred.Credential.Username);
+            if (account is not null) fileSvc.ExpectAccount(user.Id, server, account);
             SynoFileInfo info;
             bool canWrite;
             try
@@ -64,10 +66,11 @@ public static class OnlyOfficeEndpoints
 
             var internalApiUrl = cfg["OnlyOffice:InternalApiUrl"] ?? "http://host.docker.internal:5083";
             var exp = DateTimeOffset.UtcNow.Add(FileLinkLifetime).ToUnixTimeSeconds();
-            var token = CreateFileToken(LinkKey(cfg), user.Id, server, cleanPath, exp);
-            var query = $"server={Uri.EscapeDataString(server)}&path={Uri.EscapeDataString(cleanPath)}&userId={user.Id}&exp={exp}&token={token}";
+            var token = CreateFileToken(LinkKey(cfg), user.Id, server, cleanPath, exp, account);
+            var query = $"server={Uri.EscapeDataString(server)}&path={Uri.EscapeDataString(cleanPath)}&userId={user.Id}&exp={exp}&token={token}"
+                + (account is null ? "" : $"&account={Uri.EscapeDataString(account)}");
             var key = OnlyOfficeDocKey.Resolve(cache,
-                OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, info.Mtime, info.Size, canWrite));
+                OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, info.Mtime, info.Size, canWrite, account));
 
             var config = BuildConfig(docType, ext, cleanPath, key, canWrite,
                 downloadUrl: $"{internalApiUrl}/api/onlyoffice/file?{query}",
@@ -79,10 +82,11 @@ public static class OnlyOfficeEndpoints
         }).RequireAuthorization().RequirePermission("files.read");
 
         // 2. Endpoint file: Diunduh oleh ONLYOFFICE server (tanpa cookie, validasi token)
-        g.MapGet("/file", async (string server, string path, Guid userId, long? exp, string token, IConfiguration cfg, IFileAccessService svc, CancellationToken ct) =>
+        g.MapGet("/file", async (string server, string path, Guid userId, long? exp, string token, string? account, IConfiguration cfg, IFileAccessService svc, CancellationToken ct) =>
         {
-            if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token))
+            if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token, account))
                 return Results.Unauthorized();
+            if (account is not null) svc.ExpectAccount(userId, server, account);
 
             try
             {
@@ -98,11 +102,11 @@ public static class OnlyOfficeEndpoints
 
         // 3. Save callback from the Document Server. Only accepted with the docserver's JWT (B-2); the file is
         //    written with the credential of a session member the NAS lets write it, never blindly the opener (B-3).
-        g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, HttpContext http, IConfiguration cfg,
+        g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, string? account, HttpContext http, IConfiguration cfg,
             IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, IRealtime realtime, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("OnlyOfficeEndpoints");
-            if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token))
+            if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token, account))
                 return Results.Unauthorized();
             var jwtSecret = JwtSecret(cfg);
             if (jwtSecret is null) return Results.Json(new { error = 1 }, statusCode: 503);
@@ -146,7 +150,13 @@ public static class OnlyOfficeEndpoints
                 }
 
                 var cleanPath = path.Trim();
-                var saver = await PickSaverAsync(svc, SaverCandidates(userId, payload.Users), server, cleanPath, logger, ct);
+                var candidates = SaverCandidates(userId, payload.Users).ToList();
+                // Someone who uses another NAS account by now would overwrite another file: they can't save this one. When
+                // nobody is left the save is refused, and the Document Server keeps the edits: they are back when the
+                // document is opened again with the same account.
+                if (account is not null)
+                    foreach (var id in candidates) svc.ExpectAccount(id, server, account);
+                var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct);
                 if (saver is null)
                 {
                     logger.LogWarning("OnlyOffice save of a .{Extension} document (key {Key}) on {Server} (link of user {UserId}) refused: no editor in the session may write it on the NAS",
@@ -191,7 +201,7 @@ public static class OnlyOfficeEndpoints
                     {
                         var after = await svc.GetFileInfoAsync(saver.Value, server, cleanPath, ct);
                         OnlyOfficeDocKey.RememberForcesave(cache,
-                            OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, after.Mtime, after.Size, edit: true),
+                            OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, after.Mtime, after.Size, edit: true, account),
                             payload.Key);
                     }
                 }
@@ -335,17 +345,25 @@ public static class OnlyOfficeEndpoints
         Encoding.UTF8.GetBytes(cfg["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required")),
         Encoding.UTF8.GetBytes("ipop-onlyoffice-file-link-v2"));
 
-    internal static string CreateFileToken(byte[] key, Guid userId, string server, string path, long exp)
+    /// <summary>
+    /// The NAS account an ONLYOFFICE link belongs to, or null when it makes no difference: "/home" is another folder for
+    /// every account, any other path is the same file for all of them.
+    /// </summary>
+    internal static string? HomeAccount(string path, string? account)
+        => FilePaths.IsSameOrUnder(path, "/home") && !string.IsNullOrWhiteSpace(account) ? account.Trim() : null;
+
+    /// Without an account the text is the one of older links, so an editor that was open during an update can still save.
+    internal static string CreateFileToken(byte[] key, Guid userId, string server, string path, long exp, string? account = null)
     {
-        var raw = $"{userId:N}\n{server}\n{path}\n{exp}";
+        var raw = $"{userId:N}\n{server}\n{path}\n{exp}" + (account is null ? "" : $"\naccount:{account}");
         return Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(raw)));
     }
 
-    private static bool ValidateFileToken(byte[] key, Guid userId, string server, string path, long? exp, string token)
+    private static bool ValidateFileToken(byte[] key, Guid userId, string server, string path, long? exp, string token, string? account = null)
     {
         if (string.IsNullOrWhiteSpace(token) || exp is null) return false;
         if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() > exp.Value) return false;
-        var expected = CreateFileToken(key, userId, server, path, exp.Value);
+        var expected = CreateFileToken(key, userId, server, path, exp.Value, account);
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(token));
     }
 
