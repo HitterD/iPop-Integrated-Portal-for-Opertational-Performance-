@@ -233,12 +233,12 @@ public sealed partial class ChatService
 
         var roomIds = rooms.Select(x => x.Room.Id).ToList();
 
-        // Batch: latest message per room
-        var lastMessages = await db.ChatMessages.AsNoTracking()
-            .Where(m => roomIds.Contains(m.RoomId) && m.ThreadParentId == null)
-            .GroupBy(m => m.RoomId)
-            .Select(g => g.OrderByDescending(m => m.CreatedAt).First())
-            .ToListAsync(ct);
+        // Batch: latest message per room. One index look-up (RoomId, CreatedAt) per room: a GroupBy(...).First() here became
+        // ROW_NUMBER() over every message these rooms ever had.
+        var lastIds = db.ChatRooms.Where(r => roomIds.Contains(r.Id))
+            .Select(r => db.ChatMessages.Where(m => m.RoomId == r.Id && m.ThreadParentId == null)
+                .OrderByDescending(m => m.CreatedAt).Select(m => (Guid?)m.Id).FirstOrDefault());
+        var lastMessages = await db.ChatMessages.AsNoTracking().Where(m => lastIds.Contains(m.Id)).ToListAsync(ct);
 
         var lastByRoom = lastMessages.ToDictionary(m => m.RoomId);
         var lastSenderIds = lastMessages.Select(m => m.SenderId).Distinct().ToList();
