@@ -44,8 +44,8 @@ public class NasBrakePlacesTests
             return answer!;
         }
 
-        public Task<string> SignIn(SynologyAuth.Kind kind = SynologyAuth.Kind.Stored, CancellationToken ct = default) =>
-            new SynologyAuth(Gw, Cache, NullLogger.Instance).LoginAsync("spj", "u", "p", Guid.NewGuid(), kind, ct);
+        public Task<string> SignIn(SynologyAuth.Kind kind = SynologyAuth.Kind.Stored, CancellationToken ct = default, Guid? user = null, string password = "p") =>
+            new SynologyAuth(Gw, Cache, NullLogger.Instance).LoginAsync("spj", "u", password, user ?? Guid.NewGuid(), kind, ct);
 
         public List<Task<string>> Rush(int people = People) => Enumerable.Range(0, people).Select(_ => SignIn()).ToList();
         public int UnderWay => Cache.Brake.UnderWay("spj");
@@ -140,7 +140,7 @@ public class NasBrakePlacesTests
         Assert.Equal(0, nas.UnderWay);
     }
 
-    public static TheoryData<string> Endings => new() { "ok", "refused", "blocked", "http", "timeout", "network", "bug", "cancelled" };
+    public static TheoryData<string> Endings => new() { "ok", "refused", "blocked", "http", "timeout", "network", "bug" };
 
     [Theory, MemberData(nameof(Endings))]
     public async Task Every_way_a_sign_in_ends_gives_its_place_back(string ending)
@@ -148,8 +148,7 @@ public class NasBrakePlacesTests
         foreach (var kind in new[] { SynologyAuth.Kind.Stored, SynologyAuth.Kind.Interactive })
         {
             var nas = new SlowNas();
-            using var cts = new CancellationTokenSource();
-            var signIn = nas.SignIn(kind, cts.Token);
+            var signIn = nas.SignIn(kind);
             Assert.Equal(1, nas.UnderWay);
 
             var answer = await nas.Next();
@@ -162,7 +161,6 @@ public class NasBrakePlacesTests
                 case "timeout": answer.SetException(new TaskCanceledException()); break;
                 case "network": answer.SetException(new HttpRequestException("reset")); break;
                 case "bug": answer.SetException(new InvalidOperationException()); break;
-                case "cancelled": cts.Cancel(); break;
             }
             var error = await Record.ExceptionAsync(() => signIn.WaitAsync(Guard));
 
@@ -170,6 +168,120 @@ public class NasBrakePlacesTests
             Assert.Equal(0, nas.UnderWay);
         }
     }
+
+    // ── The caller leaves (Ctrl+K gives up after 4 s) while the NAS still has the password ──
+
+    [Theory]
+    [InlineData(SynologyAuth.Kind.Stored)]
+    [InlineData(SynologyAuth.Kind.Interactive)]
+    public Task A_sign_in_whose_caller_left_keeps_its_place_and_its_refusal_counts(SynologyAuth.Kind kind) => Task.Run(async () =>
+    {
+        var nas = new SlowNas();
+        using var cts = new CancellationTokenSource();
+        var signIn = nas.SignIn(kind, cts.Token);
+
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => signIn.WaitAsync(Guard));
+        Assert.Equal(1, nas.UnderWay);
+
+        (await nas.Next()).SetException(FakeNasGateway.Refused(400));
+        Assert.Equal(0, nas.UnderWay);
+        Assert.Equal(1, nas.Cache.Brake.RecentFailures("spj"));
+    });
+
+    [Fact]
+    public Task Searches_that_give_up_do_not_let_more_sign_ins_through() => Task.Run(async () =>
+    {
+        var nas = new SlowNas();
+        using var cts = new CancellationTokenSource();
+        var gaveUp = Enumerable.Range(0, Ceiling).Select(_ => nas.SignIn(ct: cts.Token)).ToList();
+        cts.Cancel();
+        foreach (var t in gaveUp) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => t.WaitAsync(Guard));
+
+        var rush = nas.Rush();
+        Assert.Equal(Ceiling, nas.Gw.AuthCalls);
+
+        for (var i = 0; i < Ceiling; i++) (await nas.Next()).SetException(FakeNasGateway.Refused(400));
+        Assert.All(await Task.WhenAll(rush.Select(Failure)), f => Assert.Equal(NasFailure.Held, f));
+        Assert.Equal(Ceiling, nas.Gw.AuthCalls);
+    });
+
+    [Fact]
+    public async Task The_next_request_joins_the_sign_in_that_is_still_under_way()
+    {
+        var nas = new SlowNas();
+        var me = Guid.NewGuid();
+        using var cts = new CancellationTokenSource();
+        var gaveUp = nas.SignIn(ct: cts.Token, user: me);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gaveUp.WaitAsync(Guard));
+
+        var again = nas.SignIn(user: me);
+        Assert.Equal(1, nas.Gw.AuthCalls);
+        var newPassword = nas.SignIn(user: me, password: "changed");   // not the same sign-in
+        Assert.Equal(2, nas.Gw.AuthCalls);
+
+        (await nas.Next()).SetResult("first");
+        (await nas.Next()).SetResult("second");
+        Assert.Equal("first", await again.WaitAsync(Guard));
+        Assert.Equal("second", await newPassword.WaitAsync(Guard));
+    }
+
+    // ── One user's six refusals pause only that user, but DSM counts them ──
+
+    [Fact]
+    public Task Refusals_of_a_user_who_is_paused_alone_still_take_room() => Task.Run(async () =>
+    {
+        var nas = new SlowNas();
+        for (var i = 0; i < 6; i++) nas.Cache.Brake.RecordFailure("spj", NasFailure.BadCredentials, "one user");
+        Assert.False(nas.Cache.Brake.IsHeld("spj", out _, out _));   // the others are not paused for it
+
+        var rush = nas.Rush();
+        Assert.Equal(Ceiling - 6, nas.Gw.AuthCalls);
+        for (var i = 0; i < Ceiling - 6; i++) (await nas.Next()).SetException(FakeNasGateway.Refused(400));
+
+        // Nine refusals: the rest is told so at once instead of waiting for room that can't come.
+        var failures = await Task.WhenAll(rush.Select(Failure));
+        Assert.Equal(People - (Ceiling - 6), failures.Count(f => f == NasFailure.Held));
+        Assert.Equal(Ceiling - 6, nas.Gw.AuthCalls);
+        Assert.Equal(0, nas.UnderWay);
+
+        _ = nas.SignIn(SynologyAuth.Kind.Interactive);               // a typed-in password goes as before
+        Assert.Equal(Ceiling - 6 + 1, nas.Gw.AuthCalls);
+        (await nas.Next()).SetResult("sid");
+
+        nas.Clock.Advance(NasLoginBrake.Window + TimeSpan.FromSeconds(1));
+        _ = nas.SignIn();                                            // the refusals are out of the window
+        Assert.Equal(Ceiling - 6 + 2, nas.Gw.AuthCalls);
+    });
+
+    // ── No place within the limit: the same user's next requests don't wait again ──
+
+    [Fact]
+    public Task After_waiting_in_vain_the_next_requests_of_that_user_are_answered_at_once() => Task.Run(async () =>
+    {
+        var nas = new SlowNas();
+        var me = Guid.NewGuid();
+        _ = nas.Rush(Ceiling);
+        var first = nas.SignIn(user: me);
+        nas.Clock.Advance(NasLoginBrake.MaxWait);
+        Assert.Equal(NasFailure.Unreachable, await Failure(first));
+
+        var second = nas.SignIn(user: me);
+        var colleague = nas.SignIn();
+        Assert.True(second.IsCompleted);                             // the clock has not moved
+        Assert.Equal(NasFailure.Unreachable, await Failure(second));
+        Assert.False(colleague.IsCompleted);                         // only this user is answered from memory
+        Assert.False(nas.Cache.IsUnreachable("spj", DateTime.UtcNow));
+        Assert.Equal(0, nas.Cache.Brake.RecentFailures("spj"));
+
+        nas.Clock.Advance(TimeSpan.FromSeconds(6));
+        var later = nas.SignIn(user: me);
+        Assert.False(later.IsCompleted);                             // forgotten again: this one waits its turn
+        for (var i = 0; i < Ceiling + 2; i++) (await nas.Next()).SetResult("sid");
+        Assert.Equal("sid", await later.WaitAsync(Guard));
+        Assert.Equal("sid", await colleague.WaitAsync(Guard));
+    });
 
     [Fact]
     public async Task Someone_who_leaves_the_queue_takes_no_place()
@@ -222,11 +334,4 @@ public class NasBrakePlacesTests
         for (var i = 0; i < Ceiling + 1; i++) (await nas.Next()).SetResult("sid");
         Assert.Equal("sid", await typed.WaitAsync(Guard));
     }
-
-    [Theory]
-    [InlineData(2)]
-    [InlineData(6)]
-    [InlineData(20)]
-    public void There_is_always_room_until_the_brake_holds(int max) =>
-        Assert.True(new NasBrakeOptions { MaxFailures = max }.CeilingFor("spj") > max);
 }
