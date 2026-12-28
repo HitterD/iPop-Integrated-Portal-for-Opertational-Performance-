@@ -76,7 +76,8 @@ public static partial class ChatEndpoints
 
         // POST /api/chat/attachments/upload — multipart: roomId, file(s), optional poster_{i}, width_{i}, height_{i}, duration_{i}
         g.MapPost("/attachments/upload", async (HttpContext http,
-            IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, IConfiguration cfg, CancellationToken ct) =>
+            IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, IConfiguration cfg, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] ChatFileCache? cache = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -173,6 +174,9 @@ public static partial class ChatEndpoints
 
                 var storage = await StoreAttachmentBytesAsync(http, fileSvc, env, roomId, chatPath, uniqueName, attachmentId, file, thumbName, thumbBytes, isImage, ct);
                 if (storage.Error is not null) return storage.Error;
+                // The people in the room open it within seconds: their first look no longer waits for the NAS either.
+                if (cache is not null && thumbBytes is not null && storage.Server != "local" && storage.ThumbnailPath is { } kept && kept != storage.StoredPath)
+                    await cache.KeepAsync(storage.Server, kept, thumbBytes, ct);
 
                 var attachment = new ChatAttachment
                 {
@@ -205,7 +209,8 @@ public static partial class ChatEndpoints
 
         // GET /api/chat/attachments/{id}/download?inline=true
         g.MapGet("/attachments/{id:guid}/download", async (Guid id, bool? inline,
-            HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] ChatFileCache? cache = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -222,7 +227,7 @@ public static partial class ChatEndpoints
 
             try
             {
-                var stream = await DownloadAttachmentAsync(fileSvc, attachment.SynologyPath, ct);
+                var stream = await OpenStoredAsync(IsVideoMime(mime) ? null : cache, fileSvc, attachment, attachment.SynologyPath, ct);
                 return CachedFile(http, Results.File(stream, mime, name));
             }
             catch (SynoException ex) when (ex.IsAuthFailure)
@@ -237,7 +242,8 @@ public static partial class ChatEndpoints
 
         // GET /api/chat/attachments/{id}/thumbnail
         g.MapGet("/attachments/{id:guid}/thumbnail", async (Guid id,
-            HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct) =>
+            HttpContext http, IPopDbContext db, IFileAccessService fileSvc, IWebHostEnvironment env, CancellationToken ct,
+            [Microsoft.AspNetCore.Mvc.FromServices] ChatFileCache? cache = null) =>
         {
             var userId = await GetUserIdAsync(http, db);
             if (userId is null) return Results.Unauthorized();
@@ -272,7 +278,7 @@ public static partial class ChatEndpoints
 
             try
             {
-                var stream = await DownloadAttachmentAsync(fileSvc, attachment.ThumbnailPath, ct);
+                var stream = await OpenStoredAsync(cache, fileSvc, attachment, attachment.ThumbnailPath, ct);
                 return CachedFile(http, Results.File(stream, thumbMime));
             }
             catch (SynoException ex) when (ex.IsAuthFailure)
@@ -715,6 +721,11 @@ public static partial class ChatEndpoints
             throw new SynoException("No Synology service account is configured on the server.", failure: NasFailure.NoCredential);
         return fileSvc.DownloadAsServiceAsync(path, ct);
     }
+
+    /// A NAS file of an attachment the caller was just allowed to read, from the local copy when there is one.
+    private static Task<Stream> OpenStoredAsync(ChatFileCache? cache, IFileAccessService fileSvc, ChatAttachment a, string path, CancellationToken ct) =>
+        cache is null ? DownloadAttachmentAsync(fileSvc, path, ct)
+            : cache.OpenAsync(a.SynologyServer, path, path == a.SynologyPath ? a.FileSize : null, c => DownloadAttachmentAsync(fileSvc, path, c), ct);
 
     private static IResult CachedFile(HttpContext http, IResult file)
     {

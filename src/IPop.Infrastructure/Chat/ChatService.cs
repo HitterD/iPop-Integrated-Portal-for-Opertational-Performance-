@@ -15,14 +15,16 @@ public sealed partial class ChatService : IChatService
     private readonly INotificationGatewayService? notificationGateway;
     private readonly ICalendarLeaveService? leave;
     private readonly ILogger<ChatService>? log;
+    private readonly ChatFileCache? files;
 
     public ChatService(IPopDbContext db, INotificationGatewayService? notificationGateway = null, ICalendarLeaveService? leave = null,
-        ILogger<ChatService>? log = null)
+        ILogger<ChatService>? log = null, ChatFileCache? files = null)
     {
         this.db = db;
         this.notificationGateway = notificationGateway;
         this.leave = leave;
         this.log = log;
+        this.files = files;
     }
 
     // ──────────────────────────────────────────────────────────────────────────

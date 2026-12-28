@@ -111,6 +111,9 @@ patches:
         path: /data/Media__CacheMaxMb
         value: "1024"
       - op: replace
+        path: /data/Chat__CacheMaxMb
+        value: "512"
+      - op: replace
         path: /data/Cache__MinFreeMb
         value: "1024"
 images:

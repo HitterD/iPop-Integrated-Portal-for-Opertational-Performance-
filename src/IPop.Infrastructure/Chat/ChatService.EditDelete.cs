@@ -109,6 +109,7 @@ public sealed partial class ChatService
 
         await IPop.Infrastructure.Notifications.ChatNotificationCleanup.StageMessageDeletedAsync(db, message, ct);
         await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
+        foreach (var a in message.Attachments) files?.Remove(a);
 
         return new MessageResultDto(true, await MapOneAsync(message, userId, ct), null);
     }
