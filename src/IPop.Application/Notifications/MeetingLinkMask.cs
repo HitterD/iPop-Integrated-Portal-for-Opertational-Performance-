@@ -9,15 +9,16 @@ public static partial class MeetingLinkMask
 {
     public const string Label = "Meeting link";
 
-    // Optional origin, the path, then everything up to the next blank, so a fragment some caller already cut short is hidden too.
+    // Optional origin, the path, then everything up to the next blank or the end of its tag, so a fragment some caller already cut short is hidden too.
     // Punctuation that closes the sentence stays. Three characters at least after the path: the label never makes a text longer.
+    private const string InnerTag = @"</?(?:b|i|u|em|strong|span|mark|wbr)\b[^<>]*>(?=[^\s""<>])";   // bold and the like inside the address
     private static Regex? link;
-    private static Regex Link() => link ??= new(@"(?:https?://[^\s/]+|(?<![\w.-])[\w-]+(?:\.[\w-]+)+(?::\d+)?)?/calls/j/\S{3,}?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
+    private static Regex Link() => link ??= new(@"(?:https?://[^\s/]+|(?<![\w.-])[\w-]+(?:\.[\w-]+)+(?::\d+)?)?/calls/j/(?:[^\s""<>]|" + InnerTag + @"){3,}?(?=[.,;:!?…)\]}'*_~]*(?:[\s"">]|$|(?!" + InnerTag + ")<))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // The same link encoded inside another address (/login?returnUrl=%2Fcalls%2Fj%2F…%23p%3D…, once or more): that whole address.
     private static Regex? encodedLink;
-    private static Regex EncodedLink() => encodedLink ??= new(@"(?<![^\s(\[<""'])[^\s(\[<""']*?%(?:25)*2Fcalls%(?:25)*2Fj%(?:25)*2F\S+?(?=[.,;:!?…)\]}>""'*_~]*(?:\s|$))",
+    private static Regex EncodedLink() => encodedLink ??= new(@"(?<![^\s(\[<""'])[^\s(\[<""']*?%(?:25)*2Fcalls%(?:25)*2Fj%(?:25)*2F[^\s""<>]+?(?=[.,;:!?…)\]}'*_~]*(?:[\s""<>]|$))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     /// Call it before cutting a text to length.

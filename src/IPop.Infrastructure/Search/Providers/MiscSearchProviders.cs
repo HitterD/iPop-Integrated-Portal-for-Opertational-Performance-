@@ -1,4 +1,5 @@
 using IPop.Application.Calls;
+using IPop.Application.Notifications;
 using IPop.Application.Rbac;
 using IPop.Application.Search;
 using IPop.Infrastructure.Persistence;
@@ -73,8 +74,8 @@ public sealed class NotificationsSearchProvider(IPopDbContext db) : ISearchModul
         var hits = rows.Select(r =>
         {
             var match = SearchMatch.Classify(r.Title, s);
-            return new SearchHit(r.RequestId.ToString(), Info.Key, r.Title, $"{(r.Read ? "Read" : "Unread")} · {r.At.ToLocalTime():dd MMM HH:mm}",
-                match == SearchMatch.Body ? SearchText.Snippet(r.Body, s) : null,
+            return new SearchHit(r.RequestId.ToString(), Info.Key, NotificationPlainText.Of(r.EventType, r.Title), $"{(r.Read ? "Read" : "Unread")} · {r.At.ToLocalTime():dd MMM HH:mm}",
+                match == SearchMatch.Body ? SearchText.Snippet(NotificationPlainText.Of(r.EventType, r.Body), s) : null,
                 string.IsNullOrWhiteSpace(r.TargetUrl) || !r.TargetUrl.StartsWith('/') ? "/notifications" : r.TargetUrl, "bell", r.At, match);
         }).ToList();
         return SearchPage.Ready(Info.Key, hits, total, q.Page, q.PageSize);

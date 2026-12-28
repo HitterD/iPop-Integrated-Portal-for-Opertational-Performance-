@@ -587,11 +587,11 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         var recipients = users.ToHashSet();
         var previewOff = emergency ? [] : await NotificationQuiet.HidesContentAsync(db, recipients, isChat, opts, ct);
         var tag = roomId is { } r ? $"chat:{r}" : $"notif:{req.Id:N}";
-        var title = job.Title ?? req.Title;
-        var hidden = NotificationHiddenText.Of(eventType, req.TargetUrl, title, req.Body);
+        var (title, body) = (NotificationPlainText.Of(eventType, job.Title ?? req.Title), NotificationPlainText.Of(eventType, req.Body));
+        var hidden = NotificationHiddenText.Of(eventType, req.TargetUrl, title, body);
         return new Audience(isChat ? "chat" : "notif", recipients.ToList(),
             uid => recipients.Contains(uid)
-                ? new PushPayload(isChat ? "chat" : "notif", previewOff.Contains(uid) ? hidden.Title : title, previewOff.Contains(uid) ? hidden.Body : req.Body,
+                ? new PushPayload(isChat ? "chat" : "notif", previewOff.Contains(uid) ? hidden.Title : title, previewOff.Contains(uid) ? hidden.Body : body,
                     req.TargetUrl ?? "/notifications", tag, RequireInteraction: emergency, MessageId: isChat ? JumpOf(req.TargetUrl) : null,
                     Sound: NotificationEffects.SoundOf(req.TagMask, levels.GetValueOrDefault(uid)))
                 : null,

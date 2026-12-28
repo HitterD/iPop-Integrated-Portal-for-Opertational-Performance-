@@ -21,7 +21,7 @@ public static class OutsideNewsFilter
     internal static NewsDetailDto Hide(NewsDetailDto n) => n with
     {
         Title = OutsideText.Line(n.Title),
-        Body = n.BodyFormat == "html" ? PasscodeMask.Html(n.Body) : OutsideText.Text(n.Body)!,
+        Body = n.BodyFormat == "html" ? PasscodeMask.Html(n.Body) : OutsideText.Text(NotificationPlainText.Of(n.Body))!,   // the Notifier prints it as text
         RejectionReason = OutsideText.Text(n.RejectionReason),
         Audits = OutsideText.All(n.Audits, a => a with { Detail = OutsideText.Text(a.Detail) }),
     };

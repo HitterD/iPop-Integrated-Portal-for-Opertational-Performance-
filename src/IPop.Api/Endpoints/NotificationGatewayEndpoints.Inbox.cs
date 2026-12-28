@@ -182,8 +182,8 @@ public static partial class NotificationGatewayEndpoints
             return new InboxItemRow(
                 r.RequestId,
                 ClassifyEventType(r.EventType),
-                MeetingLinkMask.Hide(r.Title),   // rows stored before links were hidden; the Notifier shows this list
-                MeetingLinkMask.Hide(r.Body),
+                MeetingLinkMask.Hide(NotificationPlainText.Of(r.EventType, r.Title)),   // rows stored before links were hidden; the Notifier shows this list
+                MeetingLinkMask.Hide(NotificationPlainText.Of(r.EventType, r.Body)),
                 r.Source,
                 atUtc,
                 r.Status == NotificationStatus.Read || r.Status == NotificationStatus.Acknowledged,

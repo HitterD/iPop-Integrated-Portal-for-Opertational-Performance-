@@ -169,10 +169,11 @@ public partial class NotificationQuickAction : ComponentBase
 
         var html = memo.BodyFormat == "html";
         // Never cut here: what the person confirms must stand above the button.
-        (shownText, originalText) = html ? MailPreviewText.Both(memo.Body, int.MaxValue) : (PasscodeMask.Body(memo.Body), memo.Body);
+        var plain = html ? "" : NotificationPlainText.Of(memo.Body);   // a memo made through the API may carry markup
+        (shownText, originalText) = html ? MailPreviewText.Both(memo.Body, int.MaxValue) : (PasscodeMask.Body(plain), plain);
         // News lets nobody confirm a memo they did not see: offered here only when the text above is all of it.
         memoWhole = memo.Video is null && memo.Attachments is not { Count: > 0 }
-            && !(html && (memo.Body.Length > MailPreviewText.MaxHtml || MoreThanText().IsMatch(memo.Body)));
+            && !(html && memo.Body.Length > MailPreviewText.MaxHtml) && !((html || plain != memo.Body) && MoreThanText().IsMatch(memo.Body));
 
         Facts = ("Memo", Rows(
             ("From", IPop.Application.PersonName.Display(memo.AuthorName)),

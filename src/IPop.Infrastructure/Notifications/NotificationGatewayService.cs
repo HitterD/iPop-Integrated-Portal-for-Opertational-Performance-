@@ -589,10 +589,12 @@ public sealed class NotificationGatewayService(
 
     private static int BackoffSeconds(int attempt) => (int)Math.Pow(2, attempt - 1); // 1,2,4
 
+    private static string? Text(NotificationRequest? r, Func<NotificationRequest, string> of) => r is null ? null : NotificationPlainText.Of(r.EventType, of(r));
+
     private static NotificationDeliveryState ToState(NotificationDelivery d, NotificationRequest? req = null) =>
         new NotificationDeliveryState(d.RequestId, d.UserId, d.Status, d.Channel, d.AttemptCount, d.DeliveredAt, d.ReadAt, d.AcknowledgedAt,
-            req?.Title ?? d.Request?.Title,
-            req?.Body ?? d.Request?.Body,
+            Text(req ?? d.Request, r => r.Title),
+            Text(req ?? d.Request, r => r.Body),
             req?.EventType ?? d.Request?.EventType,
             req?.Priority ?? d.Request?.Priority,
             req?.TargetUrl ?? d.Request?.TargetUrl,
