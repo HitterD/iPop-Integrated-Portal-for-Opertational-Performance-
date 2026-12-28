@@ -61,6 +61,14 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
       if (/^\/api\/(notifications|badges|calls|mail|calendar|directory|news|tickets|hub|search|projects|notes)/.test(p)) return json(p.includes('badge') || p.endsWith('/unread') ? { count: 0 } : []);
       return r.fulfill({ status: 404, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' });
     });
+    // s.holdRead: the hub's "MarkRead" waits, as on a slow network.
+    await page.routeWebSocket(/\/hubs\/chat/, ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(async m => { if (s.holdRead && String(m).includes('"target":"MarkRead"')) await s.holdRead; server.send(m); });
+      server.onMessage(m => ws.send(m));
+      ws.onClose((code, reason) => server.close({ code, reason }));
+      server.onClose((code, reason) => ws.close({ code, reason }));
+    });
     sessions.push(s);
     return s;
   };
@@ -81,8 +89,11 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await s.page.waitForSelector('.room-item', { state: 'attached', timeout: 60000 });
     await dismissTour(s);
   };
-  const openRoom = async (s, id) => { await openChat(s, `/chat/${id}`); await s.page.waitForSelector('.messages > .msg', { timeout: 30000 }); await s.page.waitForSelector('.offline-banner', { state: 'detached', timeout: 30000 }); };
+  const openRoom = async (s, id) => { await openChat(s, `/chat/${id}`); await s.page.waitForSelector('.messages > .msg', { timeout: 30000 }); await s.page.waitForSelector('.offline-banner', { state: 'detached', timeout: 30000 }); await opened(s, id); };
   const box = s => s.page.locator('.composer textarea.input-wrap').first();
+  // The room's draft is in the composer. History can be on screen long before that (from the cache), and until then
+  // typing is replaced by the draft and Edit is refused.
+  const opened = (s, id) => s.page.locator(`.composer-wrap[data-draft-room="${id}"]`).waitFor({ state: 'attached', timeout: 30000 });
   const value = s => box(s).inputValue();
   const bar = s => s.page.locator('.edit-bar');
   const ask = s => s.page.locator('.ask-card');
@@ -187,6 +198,7 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     // Unchanged text: switching just cancels.
     await s.page.click('.room-item:has-text("Ratna Wulandari")');
     await row(s, tag).waitFor();
+    await opened(s, seed.dmRoomId);                              // the cached history shows before the room is open
     await box(s).click(); await s.page.keyboard.press('ArrowUp'); await bar(s).waitFor();
     await s.page.click('.room-item:has-text("Line 2 Daily")');
     await s.page.waitForSelector('.conv-header .header-name:has-text("Line 2 Daily")');
@@ -220,6 +232,32 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await eventually(async () => (await value(s)) === tag, 'editing works once the room has loaded');
     await s.page.locator('.edit-bar .close-reply').click();
     await eventually(async () => (await value(s)) === 'draft to keep', 'and the draft is still there');
+    await box(s).fill('');
+  });
+
+  await run('Edit is offered as soon as the draft is back, not only after the read was answered', async () => {
+    const s = await open(ME); await openRoom(s, seed.dmRoomId);
+    const tag = 'read-' + unique();
+    await send(s, tag);
+    await type(s, 'draft waiting');
+    await s.page.click('.room-item:has-text("Line 2 Daily")');
+    await s.page.waitForSelector('.conv-header .header-name:has-text("Line 2 Daily")');
+    await post(RATNA, seed.dmRoomId, 'news-' + unique(), 'text');   // something to mark read on the way back
+    await s.page.locator('.room-item:has-text("Ratna Wulandari") .room-unread-pill').waitFor();
+    let release;
+    s.holdRead = new Promise(r => release = r);
+    await s.page.click('.room-item:has-text("Ratna Wulandari")');
+    await eventually(async () => (await value(s)) === 'draft waiting', 'the draft is in the box');
+    await openMenu(s, row(s, tag));
+    assert.ok((await menuItems(s)).includes('Edit'), 'the menu offers Edit');
+    await s.page.locator('.ctx-menu button:has-text("Edit")').click();
+    await bar(s).waitFor();
+    await eventually(async () => (await value(s)) === tag, 'the message is in the box');
+    release(); s.holdRead = null;
+    await s.page.waitForTimeout(500);
+    assert.equal(await value(s), tag, 'the answer does not disturb the edit');
+    await s.page.locator('.edit-bar .close-reply').click();
+    await eventually(async () => (await value(s)) === 'draft waiting', 'and the draft comes back');
     await box(s).fill('');
   });
 
@@ -386,6 +424,7 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await openChat(s);                                          // from the list, so Back has somewhere to go
     await s.page.locator('.room-item:has-text("Ratna Wulandari")').tap();
     await s.page.waitForSelector('.messages > .msg', { timeout: 30000 });
+    await opened(s, seed.dmRoomId);
     // The tour card covers the composer.
     await s.page.locator('.tut-x').click({ timeout: 6000 }).catch(() => {});   // the tour card arrives a moment later
     const tag = 'ph-' + unique();
@@ -421,6 +460,31 @@ const IMG = name => path.join(__dirname, '../src/IPop.Web/wwwroot/img/brand', na
     await eventually(() => s.page.url().endsWith('/chat'), 'left for the list');
     await s.page.locator('.room-item').first().waitFor();
     assert.equal(await s.page.locator('.edit-bar').count(), 0);
+  });
+
+  await run('Phone 390: Back asks about a changed edit even while the read is not answered yet', async () => {
+    const s = await open(ME, { width: 390, height: 844, phone: true });
+    await openChat(s);                                          // from the list, so Back has somewhere to go
+    const openDm = async () => { await s.page.locator('.room-item:has-text("Ratna Wulandari")').tap(); await opened(s, seed.dmRoomId); };
+    await openDm();
+    await s.page.locator('.tut-x').click({ timeout: 6000 }).catch(() => {});
+    const tag = 'phread-' + unique();
+    await type(s, tag); await s.page.keyboard.press('Enter');
+    await row(s, tag).locator('.bmeta:not(.ghost) .msg-status:not(.pending)').waitFor();
+    await s.page.locator('.conv-header .m-back').tap();
+    await post(RATNA, seed.dmRoomId, 'news-' + unique(), 'text');
+    await s.page.locator('.room-item:has-text("Ratna Wulandari") .room-unread-pill').waitFor();
+    let release;
+    s.holdRead = new Promise(r => release = r);
+    await openDm();
+    await box(s).click(); await s.page.keyboard.press('ArrowUp'); await bar(s).waitFor();
+    await s.page.keyboard.type(' changed');
+    await s.page.goBack();
+    await ask(s).waitFor();
+    assert.ok(s.page.url().endsWith(`/chat/${seed.dmRoomId}`), 'still in the room');
+    release(); s.holdRead = null;
+    await s.page.locator('.ask-card button:has-text("Keep editing")').tap();
+    assert.equal(await value(s), `${tag} changed`);
   });
 
   await browser.close();

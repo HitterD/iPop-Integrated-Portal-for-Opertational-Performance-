@@ -35,10 +35,10 @@ public partial class Chat : IChatThreadEditHost
     private bool CanEditMsg(Guid msgId)
         => ChatSvc.ActiveMessages.FirstOrDefault(x => x.Id == msgId) is { } m && CanEdit(m);
 
-    /// Not while the room is still opening: cached history paints before the draft is loaded, and an edit
-    /// begun then would store an empty draft over it and be overwritten by the load.
+    /// Not before the room's draft is in the composer: cached history paints first, and an edit begun then would
+    /// take the still empty composer for the draft. The rest of the open (mark read) does not hold it back.
     public bool CanEdit(MessageDto m)
-        => !openingRoom && openedRoomId == m.RoomId
+        => openedRoomId == m.RoomId && draftPendingRoom != m.RoomId
            && ChatIdentity.IsOwn(m, GetCurrentUserId()) && !m.IsDeleted && !isRecordingVoice
            && !ChatSvc.IsPending(m.Id) && !ChatSvc.IsFailed(m.Id)
            && DateTime.UtcNow - m.CreatedAt < ChatEditRules.Window
@@ -132,7 +132,7 @@ public partial class Chat : IChatThreadEditHost
     {
         if (openedRoomId is not { } room || RoomId == room) { holdingRoute = false; return false; }
         if (holdingRoute) return true;   // the way back is already under way
-        if (!Phone.IsPhone || !EditDirty || openingRoom) return false;
+        if (!Phone.IsPhone || !EditDirty) return false;
         holdingRoute = true;
         var target = Nav.Uri;
         afterDiscard = () => { Nav.NavigateTo(target, replace: true); return Task.CompletedTask; };
