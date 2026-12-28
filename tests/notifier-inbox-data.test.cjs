@@ -124,6 +124,44 @@ const asked = (s, re) => s.calls.filter(c => re.test(c.url));
   await d.load("done");
   assert.deepEqual([d.loaded("done"), d.failed("done")], [false, true]);
 
+  // ── an answer asked for before Done must not bring the row back ──
+  let release; const held = new Promise(r => release = r);
+  s = server({ live: [row("a", 2, { targetKey: "mail:a" }), row("b", 1)] });
+  const plainApi = s.api; let hold = false;
+  d = D.create(async (m, u, b) => { const answer = await plainApi(m, u, b); if (hold && /inbox\?/.test(u)) await held; return answer; });
+  await d.load("live");
+  hold = true;
+  const slow = d.load("live");             // asked before Done, answered after it
+  await new Promise(r => setImmediate(r));
+  const items = d.rows().filter(x => x.id === "a");
+  d.remove(["a"]);
+  const acted = d.act("done", items, items[0].at);
+  await acted; release(); hold = false; await slow;
+  assert.deepEqual(d.rows().map(x => x.id), ["b"], "the old answer does not bring the done row back");
+  s.live = [row("a", 2, { targetKey: "mail:a" }), row("b", 1)]; // news on it later: a fresh answer shows it
+  await d.load("live");
+  assert.deepEqual(d.rows().map(x => x.id), ["a", "b"]);
+
+  // ── why something needs action, in the web's words; a chat without a mention is a Message ──
+  const owe = (o) => Object.assign({ openNeeds: true }, o);
+  const chatRow = (id, o) => row(id, 1, { eventType: "chat.message", type: "chat", targetUrl: "/chat/1", targetKey: "chat:1", ...o });
+  const BOSS = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", leaderCtx = { tiers: {}, leaders: [{ id: BOSS, reason: "Manager" }], vips: [] };
+  let [t] = M.group([chatRow("h"), owe(chatRow("mn", { eventType: "chat.mention", needs: "reply" }))], leaderCtx);
+  assert.deepEqual(t.reason, ["Mentioned you", "at-sign"]);
+  assert.equal(M.needsAction(t), true);
+  [t] = M.group([chatRow("lead", { actorId: BOSS })], leaderCtx);
+  assert.equal(M.needsAction(t), false, "a leader's chat with nothing owed is a Message");
+  assert.equal(M.groupOf(t), "msg");
+  assert.equal(M.inView(t, "msg"), true);
+  assert.equal(t.leader, "Manager", "the leader chip stays");
+  [t] = M.group([row("old", 1, { eventType: "chat.message", type: "chat", targetUrl: "/chat/1", actorId: BOSS })], leaderCtx);
+  assert.equal(M.needsAction(t), true, "an older server: as before");
+  [t] = M.group([chatRow("em", { eventType: "chat.emergency" })], leaderCtx);
+  assert.equal(M.needsAction(t), true);
+  const reasonOf = needs => M.group([owe(row("x", 1, { needs, targetKey: "k:" + needs, eventType: "mail.new" }))], {})[0].reason[0];
+  assert.deepEqual(["urgent", "sign", "rsvp", "ack", "task", "call", "reply", "later"].map(reasonOf),
+    ["Needs action", "Signature needed", "Response needed", "Confirm reading", "Task due", "Missed call", "Reply needed", "Needs action"]);
+
   // ── rows: tags instead of "[URGENT]", the sender once ──
   const mail = M.lineOf(row("m", 1, { type: "mail", eventType: "mail.new", title: "Rina Leader", actorName: "RINA LEADER", body: "[URGENT] [SIGN] Boiler alarm — please check", tags: ["urgent", "sign"] }));
   assert.deepEqual(mail, { who: null, text: "Boiler alarm — please check", tag: null });
@@ -137,7 +175,18 @@ const asked = (s, re) => s.calls.filter(c => re.test(c.url));
   assert.ok(html.indexOf("inbox-data.js") > 0 && html.indexOf("inbox-data.js") < html.indexOf('inbox.js"'));
   assert.ok(html.indexOf("inbox-mail.js") > 0 && html.indexOf("inbox-mail.js") < html.indexOf('inbox.js"'));
   assert.equal(html.split("data-tags").length - 1, 3, "tag chips: flyout, list pane, table");
+  assert.ok(html.indexOf("inbox-tags.js") > 0 && html.indexOf("inbox-tags.js") < html.indexOf('inbox.js"'));
+  const bridgeWin = { addEventListener() {} }; bridgeWin.window = bridgeWin;
+  require("node:vm").runInNewContext(read("bridge.js"), { window: bridgeWin, document: { addEventListener() {}, documentElement: {} }, MutationObserver: class { observe() {} }, IC: () => "" });
+  const A = bridgeWin.app;
+  assert.equal(A.mailSubject("[URGENT] Boiler 2 alarm — went off at 10:24", ["urgent"]), "Boiler 2 alarm");
+  assert.equal(A.mailPreview("[URGENT] Boiler 2 alarm — went off at 10:24", ["urgent"]), "went off at 10:24");
+  assert.equal(A.mailSubject("Only a subject", null), "Only a subject");
+  assert.equal(A.stripTags("[URGENT] typed by hand", []), "[URGENT] typed by hand");
+  assert.match(A.tagChips(["urgent"]), /class="ntag urgent"[^>]*>URGENT</);
   assert.match(page, /\}\]\], 5000\);/, "Undo of Done is offered for 5 s");
+  assert.match(page, /esc\(t\.mod === 'mail' && app\.mailSubject\(h\.body, h\.tags\) \|\| h\.title\)/, "a mail is read under its subject, not its sender");
+  assert.match(page, /owed \+ \(owed === 1 \? ' needs' : ' need'\) \+ ' action'/, "read but not done is never \"All caught up\"");
   assert.ok(page.split("\n").length <= 800, "inbox.js stays under 800 lines");
 
   // The app only forwards allow-listed routes (Core/ApiBridge.cs): every call the data layer makes must be on it.

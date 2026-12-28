@@ -46,7 +46,7 @@
       const r = await api('GET', `api/mail/${mid}`);
       if (!r.ok) return false;
       const d = r.json; view.mail = d;
-      view.title = d.subject || '(no subject)';
+      view.title = app.stripTags(d.subject || '(no subject)', N.tags);
       const to = (d.recipients || []).filter(x => x.recipientType === 'to').map(x => x.name);
       const cc = (d.recipients || []).filter(x => x.recipientType === 'cc').map(x => x.name);
       const more = Math.max(0, (d.recipientTotal || 0) - to.length - cc.length);

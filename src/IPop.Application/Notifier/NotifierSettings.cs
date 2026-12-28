@@ -61,6 +61,10 @@ public sealed record NotifierSettings
     /// news and system notices carry "info" too, for the tag filter only.
     public static bool IsMailInfo(string? level, IReadOnlyList<string>? tags) => level == "info" && tags?.Contains("info") == true;
 
+    /// A mail tagged URGENT that counts as urgent for me: always a pop-up window (stronger than the High flag). The
+    /// level alone is not enough: an emergency chat is "urgent" too, without tags.
+    public static bool IsMailUrgent(string? level, IReadOnlyList<string>? tags) => level == "urgent" && tags?.Contains("urgent") == true;
+
     public const int MaxVips = 50;
     public const string Act = "act", Msg = "msg", Info = "info";
     private static readonly string[] TierValues = [Act, Msg, Info];
@@ -212,13 +216,14 @@ public sealed record NotifierSettings
     public static readonly TimeSpan AssignedActFor = TimeSpan.FromHours(24);
 
     /// "act" | "msg" | "info" for a notification of <paramref name="kind"/> with these settings (<paramref name="mailInfo"/>:
-    /// <see cref="IsMailInfo"/>). <paramref name="at"/>
+    /// <see cref="IsMailInfo"/>; <paramref name="mailUrgent"/>: <see cref="IsMailUrgent"/>). <paramref name="at"/>
     /// (when it arrived), <paramref name="read"/> and <paramref name="now"/> (default: the clock) only matter for
     /// "ticketassigned": Needs action only while unread and younger than <see cref="AssignedActFor"/>.
     public string TierFor(string kind, string? eventType, string? priority, bool fromLeaderOrVip,
-        DateTime? at = null, bool read = false, DateTime? now = null, bool mailInfo = false)
+        DateTime? at = null, bool read = false, DateTime? now = null, bool mailInfo = false, bool mailUrgent = false)
     {
         if (mailInfo) return Info;
+        if (mailUrgent) return Act;
         if (AlwaysAct(eventType, priority, fromLeaderOrVip)) return Act;
         var tier = Tiers.TryGetValue(kind, out var t) && TierValues.Contains(t) ? t : DefaultTier(kind);
         if (tier == Act && kind == "ticketassigned" && (read || (at is { } a && (now ?? DateTime.UtcNow) - a.ToUniversalTime() >= AssignedActFor)))

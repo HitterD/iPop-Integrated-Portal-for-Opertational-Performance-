@@ -24,12 +24,13 @@ for (const from of ["public static Notice From(Delivery d)", "public static Noti
 
 const sounds = read("src/IPop.Notifier/Core/Sounds.cs");
 assert.match(block(sounds, "public static string? For(Notice n)"), /if \(n\.Silent\) return null;/, "a silent notice has no sound file");
+assert.match(sounds, /public static void Play\(Notice n, NotifierSettings s\) => Play\(For\(n\), s,/, "Play(notice) goes through For, so silent stays silent");
 
 // Every notification sound goes through Sounds.For (chat toasts through ForModule: chat is never sent with a sound).
 const windows = path.join(root, "src/IPop.Notifier/Windows");
 for (const file of fs.readdirSync(windows).filter(f => f.startsWith("PopupManager"))) {
   const plays = read(`src/IPop.Notifier/Windows/${file}`).match(/Sounds\.Play\([^\n]*/g) ?? [];
-  for (const play of plays) assert.ok(play.startsWith("Sounds.Play(Sounds.For("), `${file}: ${play}`);
+  for (const play of plays) assert.ok(play.startsWith("Sounds.Play(n, s)"), `${file}: ${play}`);
 }
 // The Windows toast itself has no sound of its own, so nothing else can ring.
 assert.match(read("src/IPop.Notifier/Windows/Toasts.cs"), /new ToastAudio \{ Silent = true \}/);

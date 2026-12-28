@@ -83,9 +83,10 @@ public static class Toasts
         var b = new ToastContentBuilder()
             .AddArgument("url", n.TargetUrl ?? "/notifications")
             .AddAppLogoOverride(Logo, ToastGenericAppLogoCrop.Default)
-            .AddAttributionText("iPop · " + ModuleName(n.Module))
-            .AddText(n.Title, hintMaxLines: 1)
-            .AddText(n.Body.Length > 200 ? n.Body[..200] + "…" : n.Body);
+            .AddAttributionText("iPop · " + ModuleName(n.Module) + (QuietRules.TagLabel(n.Tags) is { } label ? " · " + label : ""))
+            .AddText(n.Title, hintMaxLines: 1);
+        var body = QuietRules.StripTags(n.Body, n.Tags);
+        b.AddText(body.Length > 200 ? body[..200] + "…" : body);
         var tag = "n" + n.Id.ToString("N")[..16];
         Show(b, tag);
         return (tag, "ipop");

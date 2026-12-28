@@ -14,6 +14,8 @@ public sealed class NoticeWindow : BridgedWindow
     public event Action<NoticeWindow, string, DateTime?>? Done;
     private readonly Func<object>? context;
     public event Action<NoticeWindow>? HeightChanged;
+    /// "Open inbox" on the summary pop-up.
+    public event Action? OpenInbox;
     public int WantedHeight { get; private set; }
 
     /// 1.4.0: every popup window opens at this one size, for every module (docs/mockups/notifier/aligned.html §1).
@@ -128,6 +130,9 @@ public sealed class NoticeWindow : BridgedWindow
                 break;
             case "focus":
                 Activate();
+                break;
+            case "openInbox":
+                OpenInbox?.Invoke();
                 break;
             case "replying":
                 Replying = msg?["on"]?.GetValue<bool>() ?? false;

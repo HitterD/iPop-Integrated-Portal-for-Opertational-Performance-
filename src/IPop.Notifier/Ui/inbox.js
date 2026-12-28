@@ -76,8 +76,8 @@
   }
   // "All caught up" only when the Inbox was really read: a failure never looks like an empty one.
   function headText() {
-    const who = ctx.name ? firstName(ctx.name) + ' · ' : '';
-    const text = ctx.unread ? ctx.unread + ' unread' : D.failed('live') ? "Couldn't load" : D.loaded('live') ? 'All caught up' : '…';
+    const who = ctx.name ? firstName(ctx.name) + ' · ' : '', owed = live.filter(M.needsAction).length; // read, not done
+    const text = ctx.unread ? ctx.unread + ' unread' : D.failed('live') ? "Couldn't load" : !D.loaded('live') ? '…' : owed ? owed + (owed === 1 ? ' needs' : ' need') + ' action' : 'All caught up';
     $$('[data-unread-text]').forEach(el => el.textContent = who + text);
   }
 
@@ -142,6 +142,7 @@
 
   function regroup(o) {
     live = M.group(D.rows(), ctx);
+    headText();
     threads = view() === 'live' && !D.tags().length ? live : M.group(D.shown(view()), ctx);
     drawAll(o || { still: true });
   }
@@ -153,30 +154,17 @@
     popupsUi(!!ctx.popups);
     headText();
   }
-  function drawTags() {
-    const on = D.tags();
-    $$('[data-tags]').forEach(el => {
-      el.hidden = !D.supported();
-      el.innerHTML = window.inboxData.TAGS.map(t => `<button type="button" class="ntag ${t} ${on.includes(t) ? 'on' : ''}" data-tag="${t}" aria-pressed="${on.includes(t)}">${on.includes(t) ? IC('check') : ''}${t.toUpperCase()}</button>`).join('');
-    });
-    window.icons();
-  }
-  $$('[data-tags]').forEach(el => el.onclick = async e => {
-    const b = e.target.closest('[data-tag]'); if (!b) return;
-    const tag = b.dataset.tag, on = D.tags();
-    const saved = D.setTags(on.includes(tag) ? on.filter(x => x !== tag) : [...on, tag]);
-    drawTags(); skeleton();
-    if (!await saved) cantReach();
-    drawTags(); load(false);
-  });
   const cantReach = () => F.snack(`${IC('circle-alert')}<span>Couldn't reach iPop — try again</span>`);
+  const drawTags = window.inboxTags(D, { redraw: skeleton, load: () => load(false), failed: cantReach });
   const byKey = k => threads.find(t => t.key === k);
 
   // ── shared rows ────────────────────────────────────────────────────────────
-  const tagChips = t => t.tags.map(x => `<span class="ntag ${x}" title="Official tag">${x.toUpperCase()}</span>`).join('');
+  const tagChips = t => app.tagChips(t.tags);
+  // What it waits for, from the server (inbox-model.js); nothing in the Done view.
+  const reasonChip = t => t.reason && !t.done ? `<span class="chip act">${IC(t.reason[1])}${t.reason[0]}</span>` : '';
   const wrapChips = s => s ? `<div class="chipsr">${s}</div>` : '';
   function chipsFor(t) {
-    let s = tagChips(t);
+    let s = tagChips(t) + reasonChip(t);
     if (t.approval) s += `<span class="chip appr">${IC('stamp')}Approval</span>`;
     if (t.leader) s += t.leader === 'VIP' ? `<span class="chip lead">${IC('star')}VIP</span>` : `<span class="chip lead">${IC('crown')}Your leader</span>`;
     if (t.assigned) s += `<span class="chip act">${IC('user-check')}Assigned to you</span>`;
@@ -530,8 +518,8 @@
       : t.approval ? `<span class="chip appr rel">${IC('stamp')}Waiting for you</span>` : '';
     let html = `<div class="rscroll m-${t.mod}"><div class="rin">`
       + `<div class="rmeta" ${I()}><div class="ico sm">${modIcon(t.mod)}</div><span class="mn">${esc(modName(t.mod))}</span>${line.tag ? `<span class="chip mod">${esc(line.tag)}</span>` : ''}`
-      + `${tagChips(t)}<span class="chip" style="background:color-mix(in srgb,${TIER[level][1]} 14%,transparent);color:${TIER[level][1]}">${TIER[level][0]}</span><span class="when">${esc(M.dayLabel(h.at))} · ${esc(M.clock(h.at))}</span></div>`
-      + `<div class="rtitle sel" ${I()}>${esc(h.title)}</div>`
+      + `${tagChips(t)}<span class="chip" style="background:color-mix(in srgb,${TIER[level][1]} 14%,transparent);color:${TIER[level][1]}">${t.reason ? t.reason[0] : TIER[level][0]}</span><span class="when">${esc(M.dayLabel(h.at))} · ${esc(M.clock(h.at))}</span></div>`
+      + `<div class="rtitle sel" ${I()}>${esc(t.mod === 'mail' && app.mailSubject(h.body, h.tags) || h.title)}</div>`
       + (t.approval ? `<div class="duebar" ${I()}>${IC('alarm-clock')}Waiting for your approval<span>Open it to approve or reject</span></div>` : '')
       + (who ? `<div class="person" id="rperson" ${I()}>${avatar(who)}<div><div class="nm">${esc(who)}</div><div class="rl">${esc(p && p.department || line.whoSub || modName(t.mod))}</div></div>${rel}</div>` : '')
       + `<div id="rdetail" ${I()}><div class="rbody"><span class="skel" style="display:block;height:14px;width:80%;margin:6px 0 12px"></span><span class="skel" style="display:block;height:14px;width:65%"></span></div></div>`
@@ -720,7 +708,7 @@
         const bySender = t.mod === 'mail' && !t.line.who && !!t.head.actorName;
         // No person behind it (reminders, system, news): the module stands in, never made-up initials.
         const from = person ? `${avatar(person)}${esc(person)}` : `<span class="mc m-${t.mod}"><span class="sq">${modIcon(t.mod)}</span>${esc(modName(t.mod))}</span>`;
-        const pr = t.approval ? 'Approval' : t.leader ? (t.leader === 'VIP' ? 'VIP' : 'Leader') : TIER[tr][2];
+        const pr = t.approval ? 'Approval' : t.reason ? t.reason[0] : t.leader ? (t.leader === 'VIP' ? 'VIP' : 'Leader') : TIER[tr][2];
         const fresh = o.fresh && t.ids.some(id => o.fresh.includes(id));
         return `<tr class="r ${t.unread ? 'unread' : ''} ${fresh ? 'new' : ''}" data-k="${esc(t.key)}" tabindex="0" aria-label="${esc(t.head.title)}"><td>${t.unread ? '<span class="dot"></span>' : ''}</td>
           <td><span class="pr" style="color:${TIER[tr][1]}"><i style="background:${TIER[tr][1]}"></i>${pr}</span></td>

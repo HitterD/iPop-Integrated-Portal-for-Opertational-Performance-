@@ -15,7 +15,8 @@ const bridgeWin = { addEventListener() {} };
 bridgeWin.window = bridgeWin;
 vm.runInNewContext(fs.readFileSync(path.join(ui, "bridge.js"), "utf8"), { window: bridgeWin, document: { addEventListener() {}, documentElement: {} }, MutationObserver: class { observe() {} }, IC: () => "" });
 win.firstName = bridgeWin.firstName;
-vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-full.js"), "utf8"), { window: win, URL, IC: n => `<i data-lucide="${n}"></i>`, initials: n => String(n || "?").slice(0, 2).toUpperCase(), avatarColor: () => "#555" });
+win.app = bridgeWin.app; // popup-full.js uses its tag helpers
+vm.runInNewContext(fs.readFileSync(path.join(ui, "popup-full.js"), "utf8"), { window: win, app: bridgeWin.app, URL, IC: n => `<i data-lucide="${n}"></i>`, initials: n => String(n || "?").slice(0, 2).toUpperCase(), avatarColor: () => "#555" });
 const F = win.popupFull;
 const plain = x => JSON.parse(JSON.stringify(x));
 

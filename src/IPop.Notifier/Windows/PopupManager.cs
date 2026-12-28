@@ -31,6 +31,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     private Rectangle? area;
     private Rectangle Area() => area ?? Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720);
     public event Action? CountChanged;
+    public event Action? OpenInbox;
     public int OpenCount => open.Count + waiting.Count;
 
     /// Unread "Needs action" in the Inbox (counted by the app): the number on the taskbar badge.
@@ -51,7 +52,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// Needs action breaks through when "Let Needs action break through" is on.
     public bool Held(Notice n, NotifierSettings s)
     {
-        if (n.NeedsAction && s.UrgentBreaksThrough) return false;
+        if (n.BreaksBusy(s.UrgentBreaksThrough)) return false;
         return s.DuringMeetings == "hold" && (Native.UserIsBusy() || device.IPopBusy);
     }
 
@@ -76,7 +77,8 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             var title = count > 1 ? $"{count} unread · " + newest.Title : newest.Title;
             Remember(Toasts.ShowNotice(newest with { Title = title }, api.Server), group);
         }
-        foreach (var n in fresh.Where(n => n.NeedsAction)) backlog.Enqueue(n);
+        // Emergencies first, so nothing that waits can stand in front of them.
+        foreach (var n in fresh.Where(n => n.NeedsAction).OrderByDescending(n => PopupPolicy.Emergency(n.EventType))) backlog.Enqueue(n);
         backlogTotal = backlogShown + backlog.Count + (backlogWindow is null ? 0 : 1);
         state.Save();
         NextBacklog();
@@ -89,28 +91,60 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// Chat and iDesk ticket chat: one toast per conversation even when many messages piled up.
     private static bool IsConversation(Notice n) => n.Module == "chat" || (n.Module == "tickets" && n.EventType == "ticket.message_created");
 
-    /// Opens the next pending notification when none is on screen (and the person isn't in a meeting / paused).
+    /// Opens the next pending notification when none is on screen. One that has to wait (paused, busy screen) does not
+    /// block the ones behind it (<see cref="PopupPolicy.Pick"/>).
     public void NextBacklog()
     {
         if (backlogWindow is { IsDisposed: false } || backlog.Count == 0) return;
         var s = settings.Effective(DateTime.UtcNow);
-        var peek = Classify(backlog.Peek());
-        if ((s.Popups != "on" && !(peek.NeedsAction && s.UrgentBreaksThrough)) || Held(peek, s)) return;
-        while (backlog.Count > 0)
+        var queued = new List<Notice>();
+        foreach (var item in backlog.Select(Classify))
         {
-            var n = Classify(backlog.Dequeue());
-            if (state.Shown.Contains(n.Id)) continue;
+            if (state.Shown.Contains(item.Id)) continue;
+            if (item.NeedsAction) queued.Add(item);
+            else state.Shown.Add(item.Id); // its category changed while it waited: it stays in the Inbox
+        }
+        var (next, toInbox, left) = PopupPolicy.Pick(queued, n => FateOf(n, s), n => PopupPolicy.Emergency(n.EventType));
+        backlog.Clear();
+        foreach (var item in left) backlog.Enqueue(item);
+        foreach (var item in toInbox)
+        {
+            state.Shown.Add(item.Id);
+            Hold(item);
+            backlogTotal--;
+        }
+        if (next is { } n)
+        {
             state.Shown.Add(n.Id);
-            if (!n.NeedsAction) continue; // its category changed while it waited: it stays in the Inbox
             backlogShown++;
             var w = Open(n, s, minimized: false, pending: (backlogShown, Math.Max(backlogTotal, backlogShown)));
             backlogWindow = w;
             w.FormClosed += (_, _) => { if (backlogWindow == w) backlogWindow = null; NextBacklog(); CountChanged?.Invoke(); };
-            Sounds.Play(Sounds.For(n), s);
-            break;
+            Sounds.Play(n, s);
         }
         if (backlog.Count == 0 && backlogWindow is null) { backlogTotal = 0; backlogShown = 0; }
         state.Save();
+    }
+
+    /// Paused, unless it breaks through a pause; and not held for a busy screen.
+    private bool MayShow(Notice n, NotifierSettings s) =>
+        PopupPolicy.MayShow(s.Popups != "on", n.BreaksPause(s.UrgentBreaksThrough), Held(n, s));
+
+    private Fate FateOf(Notice n, NotifierSettings s) =>
+        PopupPolicy.FateOf(s.Popups != "on", n.BreaksPause(s.UrgentBreaksThrough), n.StraightToInbox, Held(n, s));
+
+    /// v1 stack: waiting cards take the free places; one that has to wait does not block the ones behind it.
+    private void OpenWaitingCards(NotifierSettings s)
+    {
+        while (waiting.Count > 0 && StackHasRoom())
+        {
+            // A card that was waiting for room only stays queued through a pause; nothing is moved to the Inbox here.
+            var (next, _, left) = PopupPolicy.Pick(waiting.ToList(), n => MayShow(n, s) ? Fate.Show : Fate.Wait, n => PopupPolicy.Emergency(n.EventType));
+            if (next is null) return;
+            waiting.Clear();
+            foreach (var n in left) waiting.Enqueue(n);
+            OpenWaiting(next, s);
+        }
     }
 
     /// Tray "Skip pending": the queue is dropped from the screen; everything stays unread in the Inbox.
@@ -123,7 +157,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     }
 
     /// Entry point for every notification (live or caught up). By tier: Needs action → its own window with sound
-    /// (breaks through Busy/full screen/paused popups when "Let Needs action break through" is on); Messages → a toast
+    /// (breaks through Busy/full screen/paused popups as <see cref="PopupPolicy"/> says); Messages → a toast
     /// with a soft sound (none at all with "Hide Messages toasts"; held while Busy or paused); For your info → nothing
     /// but the count.
     public void Show(Notice n)
@@ -154,13 +188,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             if (!s.HideMessageToasts)
             {
                 if (popupsOff || held) Hold(n);
-                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(Sounds.For(n), s); }
+                else { Remember(Toasts.ShowNotice(n, api.Server), [n]); Sounds.Play(n, s); }
             }
             state.Save();
             CountChanged?.Invoke();
             return;
         }
-        if (popupsOff && !s.UrgentBreaksThrough) { Hold(n); state.Save(); return; }
+        if (popupsOff && !n.BreaksPause(s.UrgentBreaksThrough)) { Hold(n); state.Save(); return; }
         if (held) Hold(n);
         state.Save();
         ShowWindow(n, s, held);
@@ -172,7 +206,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             && open.FirstOrDefault(w => !w.IsDisposed && w.Notice.Module == "chat" && w.Notice.TargetUrl == url) is { } same)
         {
             same.Update(n);
-            if (!held) Sounds.Play(Sounds.For(n), s);
+            if (!held) Sounds.Play(n, s);
             return;
         }
         if (s.Style == "stack")
@@ -184,7 +218,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         {
             Open(n, s, minimized: held, chat: chat);
         }
-        if (!held) Sounds.Play(Sounds.For(n), s);
+        if (!held) Sounds.Play(n, s);
     }
 
     /// Snooze (5 min on a meeting reminder; 15 min / 1 h / tomorrow 08:00 from the Snooze menu): the server only hides
@@ -263,6 +297,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             catch { area = null; }
         }
         var w = new NoticeWindow(n, s.Style, api, pending, PageContext);
+        w.OpenInbox += () => OpenInbox?.Invoke();
         w.FormClosed += (_, _) => Closed(w);
         w.Done += (_, action, until) => { if (action == "snooze") SnoozeAgain(w.Notice, until); ChatCardActed(w, action); };
         if (manual) w.MakeManual();
@@ -291,8 +326,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
         var s = settings.Effective(DateTime.UtcNow);
         ChatCardClosed(w, s);
         // A card closed: the next waiting one takes its place (v1). Held ones wait for the user to be back.
-        while (waiting.Count > 0 && StackHasRoom() && !Held(waiting.Peek(), s))
-            OpenWaiting(s);
+        OpenWaitingCards(s);
         Layout();
         Badge();
         UpdateMore();
@@ -303,14 +337,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public void Release()
     {
         var s = settings.Effective(DateTime.UtcNow);
-        if (Native.UserIsBusy() || device.IPopBusy) return;
-        foreach (var w in open.Where(w => w.Style != "stack" && w.WindowState == FormWindowState.Minimized && state.Held.Contains(w.Notice.Id)).ToList())
+        // One by one: what may come out does, while URGENT stays put as long as pop-ups are paused.
+        foreach (var w in open.Where(w => w.Style != "stack" && w.WindowState == FormWindowState.Minimized && state.Held.Contains(w.Notice.Id) && MayShow(w.Notice, s)).ToList())
         {
             state.Held.Remove(w.Notice.Id);
             w.WindowState = FormWindowState.Normal;
         }
-        while (waiting.Count > 0 && StackHasRoom())
-            OpenWaiting(s);
+        OpenWaitingCards(s);
         NextBacklog();
     }
 

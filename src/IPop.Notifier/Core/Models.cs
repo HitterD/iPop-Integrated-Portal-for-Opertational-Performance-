@@ -39,6 +39,16 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
 
     /// The server sent sound "none": popup and toast as usual, no sound (also when it comes back after a snooze).
     public bool Silent { get; init; }
+    /// The server sent sound "long" (URGENT mail): the sound plays twice.
+    public bool Long { get; init; }
+    /// The summary pop-up only: the quiet rows it stands for, so "Mark as read" marks exactly those.
+    public IReadOnlyList<Guid>? DigestIds { get; init; }
+
+    public bool UrgentMail => NotifierSettings.IsMailUrgent(Level, Tags);
+    private bool IsMail => Module == "mail";
+    public bool BreaksPause(bool breakThrough) => PopupPolicy.BreaksPause(EventType, NeedsAction, breakThrough, UrgentMail, IsMail, Leader is not null);
+    public bool BreaksBusy(bool breakThrough) => PopupPolicy.BreaksBusy(EventType, NeedsAction, breakThrough, UrgentMail);
+    public bool StraightToInbox => PopupPolicy.StraightToInbox(UrgentMail, IsMail, Leader is not null);
 
     // The server's focus fields (2026-12). All empty from an older server: everything as before.
     public IReadOnlyList<string>? Tags { get; init; }
@@ -69,12 +79,12 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
     /// even when its link opens Mail.
     public static Notice From(Delivery d) => new(d.RequestId, NotifierSettings.ModuleOf(d.EventType), d.EventType ?? "system",
         d.Title ?? "iPop", d.Body ?? "", d.Priority ?? "normal", d.TargetUrl, (d.DeliveredAt ?? DateTime.UtcNow).ToUniversalTime(), d.ActorId)
-        { Silent = NotifierSettings.IsSilent(d.Sound), Tags = d.Tags, Level = d.Level, TargetKey = d.TargetKey, Needs = d.Needs,
+        { Silent = NotifierSettings.IsSilent(d.Sound), Long = d.Sound == "long", Tags = d.Tags, Level = d.Level, TargetKey = d.TargetKey, Needs = d.Needs,
           NeedsResolvedAt = d.NeedsResolvedAt, DoneAt = d.DoneAt, QuietReason = d.QuietReason, HideContent = d.HideContent };
 
     public static Notice From(InboxItem i, string? eventType = null) => new(i.Id, ModuleOfInbox(i), eventType ?? EventTypeOfInbox(i), i.Title, i.Body,
         i.Priority, i.TargetUrl, i.At.ToUniversalTime(), i.ActorId, i.ActorName)
-        { Silent = NotifierSettings.IsSilent(i.Sound), Tags = i.Tags, Level = i.Level, TargetKey = i.TargetKey, Needs = i.Needs,
+        { Silent = NotifierSettings.IsSilent(i.Sound), Long = i.Sound == "long", Tags = i.Tags, Level = i.Level, TargetKey = i.TargetKey, Needs = i.Needs,
           NeedsResolvedAt = i.NeedsResolvedAt, DoneAt = i.DoneAt, QuietReason = i.QuietReason, HideContent = i.HideContent };
 
     /// Kind and tier with these settings: a leader or VIP, an emergency, a mandatory memo or priority high always
@@ -85,7 +95,7 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
         var kind = NotifierSettings.KindOf(EventType, Priority, TargetUrl);
         var leader = leaders?.ReasonFor(ActorId, s);
         var tier = s.TierFor(kind, EventType, Priority, leader is not null, At, now: now ?? DateTime.UtcNow,
-            mailInfo: !Again && NotifierSettings.IsMailInfo(Level, Tags));
+            mailInfo: !Again && NotifierSettings.IsMailInfo(Level, Tags), mailUrgent: UrgentMail);
         return this with { Kind = kind, Tier = tier, Leader = leader };
     }
 
