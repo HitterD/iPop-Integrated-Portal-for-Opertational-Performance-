@@ -149,7 +149,8 @@ public sealed partial class PushDispatcher(IPopDbContext db, IWebPushTransport t
         {
             if (!Deliverable(s.Endpoint)) continue;
             // The app shows this on the user's Windows PC already; a browser toast on that same PC would be the same thing twice.
-            if (desktopPcs.TryGetValue(s.UserId, out var pcs) && NotifierPresence.CoversBrowser(s.Label, s.ClientIp, pcs)) continue;
+            if (desktopPcs.TryGetValue(s.UserId, out var pcs) && (job.Kind == DigestKind ? NotifierPresence.CoversDigest(s.Label, s.ClientIp, pcs)
+                    : NotifierPresence.CoversBrowser(s.Label, s.ClientIp, pcs))) continue;
             // The native Android app owns this user's phone notifications; the phone browser would duplicate them
             // and open the browser on tap.
             if (nativeUsers.Contains(s.UserId) && IsAndroidBrowser(s.Endpoint, s.Label)) continue;

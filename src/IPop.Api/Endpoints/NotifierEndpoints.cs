@@ -71,7 +71,7 @@ public static class NotifierEndpoints
             var (label, address) = (PushEndpoints.DeviceLabel(http.Request.Headers.UserAgent.ToString()), IPop.Api.Notifier.ClientAddress.Of(http, cfg));
             var thisPcOnline = NotifierPresence.CoversBrowser(label, address, online.Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)));
             // And is it new enough to show the 08:00/13:00 summary? Then an open iPop tab leaves that to it.
-            var thisPcShowsSummary = NotifierPresence.CoversBrowser(label, address,
+            var thisPcShowsSummary = NotifierPresence.CoversDigest(label, address,
                 online.Where(d => NotifierPresence.ShowsDigest(d.AppVersion)).Select(d => new NotifierPc(d.RemoteIp, d.LocalIps)));
             // Where "Open in iPop" goes: the public web address (prod: https://ipop.santos.co.id), not the API host.
             var webBase = cfg["Notifier:WebBase"] ?? cfg["Oidc:WebBase"];

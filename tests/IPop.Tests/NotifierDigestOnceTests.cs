@@ -45,7 +45,7 @@ public class NotifierDigestOnceTests
         }
     }
 
-    private static void Pc(TestDb t, Guid user, string? version, string ip = Here, double minutesAgo = 0.5)
+    private static void Pc(TestDb t, Guid user, string? version, string? ip = Here, double minutesAgo = 0.5)
     {
         var at = DateTime.UtcNow.AddMinutes(-minutesAgo);
         t.Db.NotifierDevices.Add(new NotifierDevice { Id = Guid.NewGuid(), UserId = user, DeviceKey = Guid.NewGuid().ToString("N"), MachineName = "PC", RemoteIp = ip, AppVersion = version, FirstSeenAt = at, LastSeenAt = at });
@@ -99,6 +99,18 @@ public class NotifierDigestOnceTests
         Assert.Equal(["Chrome · Android", "Edge · Windows"], await Push(t, user));
     }
 
+    [Fact]
+    public async Task Push_StillComes_WhenItIsNotKnownToBeTheSamePc()
+    {
+        using var t = new TestDb();
+        var user = t.AddUser("A");
+        Pc(t, user.Id, New, ip: null);   // chat treats this as the same PC; a summary would be lost
+        Assert.Equal(Everywhere, await Push(t, user));
+        Assert.True(NotifierPresence.CoversBrowser("Edge · Windows", null, [new NotifierPc(Here, null)]));
+        Assert.False(NotifierPresence.CoversDigest("Edge · Windows", null, [new NotifierPc(Here, null)]));
+        Assert.True(NotifierPresence.CoversDigest("Edge · Windows", Elsewhere, [new NotifierPc(Here, $"192.168.1.5, {Elsewhere}")]));
+    }
+
     [Theory]
     [InlineData("1.10.0", Here, true, true)]
     [InlineData("1.9.6", Here, true, false)]
@@ -123,12 +135,19 @@ public class NotifierDigestOnceTests
     {
         public int Calls { get; private set; }
         public bool Summary { get; set; } = summary;
+        public HttpStatusCode Status { get; set; } = status;
+        public bool Offline { get; set; }
+        /// The answer to the next question waits for this; what it says is decided when it is asked.
+        public TaskCompletionSource? Gate { get; set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             if (req.RequestUri!.AbsolutePath != "/api/notifier/me") return new(HttpStatusCode.NotFound);
             Calls++;
             if (hangs) await Task.Delay(Timeout.Infinite, ct);
-            return new(status) { Content = JsonContent.Create(new { thisPcOnline = true, thisPcShowsSummary = Summary }) };
+            if (Offline) throw new HttpRequestException("network down");
+            var answer = new HttpResponseMessage(Status) { Content = JsonContent.Create(new { thisPcOnline = true, thisPcShowsSummary = Summary }) };
+            if (Gate is { } gate) { Gate = null; await gate.Task; }
+            return answer;
         }
     }
 
@@ -167,6 +186,70 @@ public class NotifierDigestOnceTests
         time.Advance(TimeSpan.FromHours(5));
         await tab.OnDigestAsync(Morning);
         Assert.Single(tab.ActiveBanners);
+        Assert.Equal(2, api.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]   // 503
+    [InlineData(true)]    // no network
+    public async Task Tab_DoesNotTrustAnOldYes_WhenTheServerCannotBeAsked(bool offline)
+    {
+        var api = new Api(HttpStatusCode.OK, summary: true);
+        var (ctx, tab, time) = Tab(api);
+        using var _ctx = ctx;
+        await tab.OnDigestAsync(Morning);
+        Assert.Empty(tab.ActiveBanners);
+        time.Advance(TimeSpan.FromHours(5));
+        if (offline) api.Offline = true; else api.Status = HttpStatusCode.ServiceUnavailable;
+        // The client's own retries may wait on a clock too: keep it moving until the banner is there.
+        var shown = tab.OnDigestAsync(Morning);
+        for (var i = 0; i < 200 && !shown.IsCompleted; i++) { time.Advance(TimeSpan.FromMilliseconds(100)); await Task.Delay(5); }
+        await shown.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(tab.ActiveBanners);
+    }
+
+    private static (NotifierHereProbe Probe, FakeTimeProvider Time, BunitContext Ctx) Probe(Api api)
+    {
+        var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var (http, time) = (new HttpClient(api) { BaseAddress = new Uri("http://localhost/") }, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        return (new NotifierHereProbe(new AuthState(http, ctx.JSInterop.JSRuntime), time), time, ctx);
+    }
+
+    [Fact]
+    public async Task Probe_WaitsForTheQuestionThatIsAlreadyOnItsWay()
+    {
+        var api = new Api(HttpStatusCode.OK, summary: true);
+        var (probe, time, ctx) = Probe(api);
+        using var _ctx = ctx;
+        Assert.True(await probe.ShowsSummaryAsync(TimeSpan.FromSeconds(3)));
+        time.Advance(TimeSpan.FromHours(5));
+        var gate = api.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        api.Summary = false;
+        probe.RefreshIfStale();                                            // a notification just before the summary
+        var answer = probe.ShowsSummaryAsync(TimeSpan.FromSeconds(3));
+        Assert.False(answer.IsCompleted);                                  // not the old yes
+        gate.SetResult();
+        Assert.False(await answer.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(2, api.Calls);
+    }
+
+    [Fact]
+    public async Task Probe_ForgetsAnAnswerForTheAccountBefore()
+    {
+        var api = new Api(HttpStatusCode.OK, summary: true);
+        var (probe, _, ctx) = Probe(api);
+        using var _ctx = ctx;
+        var gate = api.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var old = probe.RefreshAsync();
+        probe.Reset();                                                     // signed out, somebody else signs in
+        api.Summary = false;
+        gate.SetResult();
+        await old.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(probe.IsHere);
+        Assert.False(probe.Settled);                                       // the new account has not been asked yet
+        Assert.False(await probe.ShowsSummaryAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(probe.IsHere); Assert.True(probe.Settled);
         Assert.Equal(2, api.Calls);
     }
 

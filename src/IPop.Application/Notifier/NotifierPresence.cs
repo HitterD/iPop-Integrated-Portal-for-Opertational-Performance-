@@ -22,19 +22,24 @@ public static class NotifierPresence
     public static bool IsWindowsBrowser(string? label) => label is not null && label.EndsWith("· Windows", StringComparison.Ordinal);
 
     /// The browser's address is the PC's address (as the server saw it) or one of the PC's own LAN IPs. A missing
-    /// address on either side can't tell the PCs apart, so it matches.
-    public static bool IsSamePc(string? browserIp, NotifierPc pc)
+    /// address on either side can't tell the PCs apart, so it matches, except with <paramref name="unknownIsSame"/> false.
+    public static bool IsSamePc(string? browserIp, NotifierPc pc, bool unknownIsSame = true)
     {
-        if (Normalize(browserIp) is not { } b) return true;
+        if (Normalize(browserIp) is not { } b) return unknownIsSame;
         var remote = Normalize(pc.RemoteIp);
         var locals = (pc.LocalIps ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries).Select(Normalize).OfType<string>().ToList();
-        if (remote is null && locals.Count == 0) return true;
+        if (remote is null && locals.Count == 0) return unknownIsSame;
         return b == remote || locals.Contains(b);
     }
 
     /// True when this Windows browser's toast is already shown by a Notifier on the same PC.
-    public static bool CoversBrowser(string? label, string? browserIp, IEnumerable<NotifierPc> onlinePcs) =>
-        IsWindowsBrowser(label) && onlinePcs.Any(pc => IsSamePc(browserIp, pc));
+    public static bool CoversBrowser(string? label, string? browserIp, IEnumerable<NotifierPc> onlinePcs, bool unknownIsSame = true) =>
+        IsWindowsBrowser(label) && onlinePcs.Any(pc => IsSamePc(browserIp, pc, unknownIsSame));
+
+    /// The same for the 08:00/13:00 summary, given only the PCs whose app shows it. An unknown address is not the same PC here:
+    /// the summary comes twice a day, so missing it is worse than seeing it twice.
+    public static bool CoversDigest(string? label, string? browserIp, IEnumerable<NotifierPc> showingPcs) =>
+        CoversBrowser(label, browserIp, showingPcs, unknownIsSame: false);
 
     private static string? Normalize(string? ip)
     {

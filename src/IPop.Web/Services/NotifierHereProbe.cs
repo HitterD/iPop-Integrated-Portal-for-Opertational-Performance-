@@ -15,7 +15,10 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
     public bool Settled => firstAnswer.Task.IsCompleted;
     private TaskCompletionSource firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DateTimeOffset checkedAt = DateTimeOffset.MinValue;
-    private int running;
+    private readonly Lock gate = new();
+    private Task? asking;
+    /// Goes up with every <see cref="Reset"/>: an answer for the account before it is not written any more.
+    private int session;
 
     /// Waits for the first answer, at most <paramref name="max"/> (the first sound after a page load must not play
     /// while the Notifier — which plays it too — has not been asked yet).
@@ -35,7 +38,7 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
     {
         if (clock.GetUtcNow() - checkedAt > MaxAge)
         {
-            var asked = Task.WhenAll(RefreshAsync(), firstAnswer.Task);
+            var asked = RefreshAsync();   // also one that is already on its way
             if (await Task.WhenAny(asked, Task.Delay(max, clock)) != asked) return false;
         }
         return showsSummary;
@@ -47,25 +50,42 @@ public sealed class NotifierHereProbe(AuthState auth, TimeProvider? time = null)
         if (clock.GetUtcNow() - checkedAt > MaxAge) _ = RefreshAsync();
     }
 
-    public async Task RefreshAsync()
+    /// Asks the server; while a question is on its way, callers wait for that one.
+    public Task RefreshAsync()
     {
-        if (Interlocked.Exchange(ref running, 1) == 1) return;
+        lock (gate) return asking is { IsCompleted: false } ? asking : asking = AskAsync(session, firstAnswer);
+    }
+
+    private async Task AskAsync(int mine, TaskCompletionSource answered)
+    {
+        NotifierMeDto? me = null;
         try
         {
-            var me = await auth.GetAsync<NotifierMeDto>("/api/notifier/me");
-            IsHere = me?.ThisPcOnline == true;
-            showsSummary = me?.ThisPcShowsSummary == true;
-            checkedAt = clock.GetUtcNow();
+            // Not GetAsync: without a connection that repeats its last good answer, which may be hours old.
+            var res = await auth.GetResultAsync<NotifierMeDto>("/api/notifier/me");
+            if (res.Status == GetStatus.Ok) me = res.Value;
         }
-        catch { IsHere = showsSummary = false; }
-        finally { Interlocked.Exchange(ref running, 0); firstAnswer.TrySetResult(); }
+        catch { }
+        lock (gate)
+            if (mine == session)
+            {
+                IsHere = me?.ThisPcOnline == true;
+                showsSummary = me?.ThisPcShowsSummary == true;
+                if (me is not null) checkedAt = clock.GetUtcNow();   // no answer: ask again next time
+            }
+        answered.TrySetResult();
     }
 
     public void Reset()
     {
-        IsHere = showsSummary = false;
-        checkedAt = DateTimeOffset.MinValue;
-        if (firstAnswer.Task.IsCompleted) firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate)
+        {
+            session++;
+            IsHere = showsSummary = false;
+            checkedAt = DateTimeOffset.MinValue;
+            if (asking is not null) firstAnswer = new(TaskCreationOptions.RunContinuationsAsynchronously);   // the old question still answers its own
+            asking = null;
+        }
     }
 
     private sealed record NotifierMeDto(bool ThisPcOnline = false, bool ThisPcShowsSummary = false);
