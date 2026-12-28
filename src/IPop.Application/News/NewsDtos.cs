@@ -60,7 +60,8 @@ public record NewsSummaryDto(
     string BodyFormat = "plain",
     int ContentVersion = 0,
     Guid? CoverMediaId = null,
-    string CoverMode = "auto");
+    string CoverMode = "auto",
+    string? CoverUrl = null);        // short-lived ticket address, minted by the API layer
 
 public record NewsDetailDto(
     Guid Id,

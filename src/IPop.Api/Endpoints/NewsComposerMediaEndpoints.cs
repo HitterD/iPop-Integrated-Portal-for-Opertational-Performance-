@@ -121,10 +121,15 @@ public static class NewsComposerMediaEndpoints
         // ── Delivery (ticket-authenticated) ─────────────────────────────
         var media = app.MapGroup("/api/news/composer/media").AllowAnonymous();
 
-        media.MapGet("/{id:guid}", async (Guid id, string? t, bool? poster, HttpContext http,
-            INewsComposerMediaService svc, IDataProtectionProvider dp, CancellationToken ct) =>
+        media.MapGet("/{id:guid}", async (Guid id, string? t, bool? poster, bool? thumb, HttpContext http,
+            INewsComposerMediaService svc, IDataProtectionProvider dp, IPop.Infrastructure.Files.AttachmentFileCache cache, CancellationToken ct) =>
         {
             if (ReadTicket(dp, t, id) is not { } ticket) return Results.Unauthorized();
+            if (thumb == true)
+            {
+                NoStore(http);
+                return await NewsCoverThumbnail.ServeAsync(id, ticket, svc, cache, ct);
+            }
 
             var f = await svc.OpenAsync(id, ticket.UserId, ticket.ContextKind, ticket.ContextId, poster == true, ct);
             if (f is null) return Results.NotFound();
@@ -155,6 +160,20 @@ public static class NewsComposerMediaEndpoints
             StreamUrl = $"{basePath}?t={token}",
             PosterUrl = media.HasPoster ? $"{basePath}?t={token}&poster=true" : null,
         });
+    }
+
+    /// The list carries each cover's address, so a card needs one request instead of a manifest plus the picture. Only an
+    /// address: the picture request still checks access. The reply now holds tickets, so it is never stored.
+    internal static PagedResult<NewsSummaryDto> WithCoverUrls(PagedResult<NewsSummaryDto> page, HttpContext http, Guid viewerId)
+    {
+        NoStore(http);
+        var dp = http.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        return page with
+        {
+            Items = page.Items.Select(p => p.CoverMediaId is { } cover && p.CoverMode != "none"
+                ? p with { CoverUrl = $"/api/news/composer/media/{cover}?t={Uri.EscapeDataString(MintTicket(dp, cover, viewerId, "post", p.Id))}" }
+                : p).ToList(),
+        };
     }
 
     internal static (Guid UserId, string ContextKind, Guid ContextId)? ReadTicket(IDataProtectionProvider dp, string? ticket, Guid mediaId)

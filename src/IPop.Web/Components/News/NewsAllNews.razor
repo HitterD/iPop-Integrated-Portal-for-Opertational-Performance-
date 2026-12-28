@@ -44,7 +44,7 @@
                 <button type="button" class="nh-card @NewsHome.Kind(p.Type) @(unread ? "unread" : "")" @onclick="() => Open(p)">
                     <span class="nh-th">
                         @if (p.Video is { } gv) { <NewsVideoThumb Video="@gv" CssClass="nh-media" /> }
-                        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+                        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" CoverUrl="@p.CoverUrl" Small="true" /> }
                         else { <span class="nh-ill"><i data-lucide="@NewsHome.Icon(p.Type)"></i></span> }
                     </span>
                     <span class="nh-bd">

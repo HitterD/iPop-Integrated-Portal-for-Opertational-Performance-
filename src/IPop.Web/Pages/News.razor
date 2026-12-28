@@ -157,7 +157,7 @@ else
                         <button type="button" class="nm-row @NewsHome.Kind(post.Type) @(openDetailId == post.Id ? "sel" : "") @(unread ? "unread" : "")" @onclick="() => OpenDetail(post.Id)">
                             <span class="nh-th">
                                 @if (post.Video is { } video) { <NewsVideoThumb Video="@video" CssClass="nh-media sm" /> }
-                                else if (post.CoverMediaId is { } cover && post.CoverMode != "none") { <NewsCoverThumb PostId="@post.Id" MediaId="@cover" /> }
+                                else if (post.CoverMediaId is { } cover && post.CoverMode != "none") { <NewsCoverThumb PostId="@post.Id" MediaId="@cover" CoverUrl="@post.CoverUrl" Small="true" /> }
                                 else { <span class="nh-ill"><i data-lucide="@NewsHome.Icon(post.Type)"></i></span> }
                             </span>
                             <span class="nm-rtxt">

@@ -36,7 +36,7 @@ public static class NewsEndpoints
                 Search: q, Page: Math.Max(1, page ?? 1), PageSize: Math.Clamp(pageSize ?? 20, 1, 100),
                 IncludeScheduled: includeScheduled ?? false, View: view, Sort: sort);
             var result = await svc.ListAsync(userId.Value, filter, ct);
-            return Results.Ok(result);
+            return Results.Ok(NewsComposerMediaEndpoints.WithCoverUrls(result, http, userId.Value));
         });
 
         // ── Get detail ──────────────────────────────────────────────────
