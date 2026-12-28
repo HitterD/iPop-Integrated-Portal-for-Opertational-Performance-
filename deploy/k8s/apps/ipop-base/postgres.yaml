@@ -11,6 +11,9 @@ spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   primaryUpdateStrategy: unsupervised
+  # A restart first refuses new connections and waits for open sessions to leave. The API's pool never
+  # leaves, so the default (180 s) is only downtime; after 15 s PostgreSQL ends them (fast shutdown).
+  smartShutdownTimeout: 15
   enableSuperuserAccess: true          # restore + manual psql; password in secret ipop-db-superuser
   postgresql:
     parameters:

@@ -81,6 +81,15 @@ SQL
 Nilai dalam query tampil sebagai `$1`, tetapi komentar SQL dan isi blok `DO` tetap tersimpan apa adanya: jangan
 menaruh data rahasia di sana, dan jangan menyalin hasilnya ke luar tim ICT. Angka primary dan replika terpisah.
 
+**Staging, sekali saja:** `pg_stat_statements` sudah lama aktif di sana dengan `track_utility` menyala, jadi teks
+`ALTER ROLE ... PASSWORD` mungkin sudah tersimpan. Setelah perubahan ini masuk branch `staging`, pastikan baris pertama
+menampilkan `off`, baru jalankan reset:
+
+```bash
+kubectl -n ipop-staging exec ipop-db-1 -c postgres -- psql -XAtc 'SHOW pg_stat_statements.track_utility'
+kubectl -n ipop-staging exec ipop-db-1 -c postgres -- psql -Xc 'SELECT pg_stat_statements_reset()'
+```
+
 ## 4. Email peringatan
 
 Dikirim ke **bagastyo.indrastoto@kapalapi.co.id** (FIRING saat mulai, RESOLVED saat pulih; diulang tiap 12 jam kalau belum beres).
