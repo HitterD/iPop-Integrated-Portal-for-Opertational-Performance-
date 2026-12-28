@@ -11,6 +11,9 @@ spec:
   instances: 2
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   primaryUpdateStrategy: unsupervised
+  # A restart first refuses new connections and waits for open sessions to leave. The API's pool never
+  # leaves, so the default (180 s) is only downtime; after 15 s PostgreSQL ends them (fast shutdown).
+  smartShutdownTimeout: 15
   enableSuperuserAccess: true          # restore + manual psql; password in secret ipop-db-superuser
   postgresql:
     parameters:
@@ -21,6 +24,13 @@ spec:
       maintenance_work_mem: "256MB"
       timezone: "UTC"
       archive_timeout: "60s"
+      # Time and calls per query (read it: docs/deploy/k3s/04-monitoring.md). Any pg_stat_statements.*
+      # key makes CNPG preload the library and create the extension; adding the first key, removing
+      # the last one or changing max restarts PostgreSQL. track_utility stays off: the text of
+      # ALTER ROLE ... PASSWORD would be kept.
+      pg_stat_statements.max: "5000"
+      pg_stat_statements.track: "top"
+      pg_stat_statements.track_utility: "off"
   bootstrap:
     initdb:
       database: ipop

@@ -46,6 +46,49 @@ kubectl -n ipop rollout restart deploy/onlyoffice
 ```
 Atau di Argo CD: klik deployment → titik tiga → **Restart**.
 
+## Sync yang me-restart database
+
+Berlaku untuk perubahan setting PostgreSQL yang butuh restart, misalnya menambah atau menghapus `pg_stat_statements`.
+Diff Argo CD **tidak menampilkan** perubahan `postgresql.parameters`, dan Sync `ipop` apa pun ikut menerapkannya.
+
+**Jangan** pakai `ship.ps1` atau Sync penuh. Selama restart, Argo menilai cluster `Degraded` sehingga Sync gagal
+tanpa mencoba lagi, atau job `ipop-migrate` jalan saat database menolak koneksi.
+
+Kerjakan di luar jam kerja, jauh dari jadwal backup (00:30-01:30), tanpa rilis atau migrasi lain:
+
+1. Pastikan `ipop` Synced + Healthy pada `main` terbaru dan cluster 2/2 sehat. Jangan merge PR lain sampai selesai.
+2. Backup manual, tunggu `Complete`:
+   ```bash
+   J=manual-$(date +%Y%m%d%H%M); kubectl -n ipop create job --from=cronjob/ipop-db-backup $J
+   kubectl -n ipop wait --for=condition=complete job/$J --timeout=15m
+   ```
+3. Merge PR-nya, lalu matikan API. iPop tidak bisa dipakai sampai langkah 6. `ipop` tidak memakai auto-sync,
+   jadi Argo tidak menyalakannya kembali sendiri; hanya Sync penuh yang mengembalikan `replicas: 1`.
+   ```bash
+   kubectl -n ipop scale deploy/ipop-api --replicas=0
+   kubectl -n ipop wait --for=delete pod -l app.kubernetes.io/name=ipop-api --timeout=120s
+   ```
+4. Argo CD › **ipop** › **Refresh**, lalu **SYNC** › pilih **none**, centang hanya **Cluster `ipop-db`** › Synchronize.
+   Sync sebagian tidak menjalankan job migrasi. Hasil `Failed`/`Degraded` di sini wajar: restart tetap berjalan.
+5. Tunggu kedua pod selesai restart dan status `2/2`, `Cluster in healthy state`:
+   ```bash
+   kubectl -n ipop get cluster ipop-db -w
+   ```
+   Lalu pastikan setting barunya aktif di **kedua** pod (contoh untuk `pg_stat_statements`):
+   ```bash
+   for p in $(kubectl -n ipop get pods -l cnpg.io/cluster=ipop-db -o name); do
+     kubectl -n ipop exec $p -c postgres -- psql -XAtc 'SHOW shared_preload_libraries'; done
+   ```
+   Belum sehat? Jangan Sync penuh dan jangan menyalakan API; lihat log pod dan operator di `cnpg-system`.
+6. Nyalakan API: `kubectl -n ipop scale deploy/ipop-api --replicas=1`, lalu coba login dan Chat.
+7. Setelah image dari merge itu selesai dibangun, Sync penuh seperti biasa. Database tidak restart lagi.
+   Kalau Sync penuh telanjur dijalankan lebih dulu dan gagal: tunggu 2/2 sehat, lalu Sync penuh sekali lagi.
+
+**Membatalkan `pg_stat_statements`:** hapus hanya tiga baris `pg_stat_statements.*` di `ipop-base/postgres.yaml`, lalu
+ulangi langkah di atas (database restart sekali lagi). Jangan revert seluruh PR: biarkan `smartShutdownTimeout`, dan
+biarkan `--exclude-extension` di `ops/nas-backup.yaml`. App `ops` auto-sync sedangkan `ipop` manual, jadi flag itu
+akan hilang selagi ekstensinya masih ada, dan dump malam tidak bisa di-restore.
+
 ## Mengubah setting iPop
 
 Setting non-rahasia ada di `deploy/k8s/apps/ipop/config.yaml` (git). Ubah → commit → push → Argo menerapkan.
@@ -86,6 +129,8 @@ Backup manual sebelum perubahan besar:
 ```bash
 kubectl -n ipop create job --from=cronjob/ipop-db-backup manual-$(date +%Y%m%d%H%M)
 ```
+Kalau menjalankan `pg_dump` sendiri, selalu tambahkan `--exclude-extension=pg_stat_statements`. Tanpa itu
+`restore-db.sh` berhenti dengan `must be owner of extension pg_stat_statements`.
 
 Restore (mengganti seluruh DB):
 ```bash
