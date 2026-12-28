@@ -44,11 +44,11 @@ public class OnlyOfficeEndpointsTests
         var userId = Guid.NewGuid();
         var path = "/home/chat/doc1.docx";
         var exp = In(TimeSpan.FromHours(1));
-        var token = (string)Create.Invoke(null, [Key("server-secret"), userId, "spj", path, exp])!;
+        var token = (string)Create.Invoke(null, [Key("server-secret"), userId, "spj", path, exp, null])!;
 
-        Assert.True((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", path, (long?)exp, token])!);
-        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "other-server", path, (long?)exp, token])!);
-        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", "/home/other.docx", (long?)exp, token])!);
+        Assert.True((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", path, (long?)exp, token, null])!);
+        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "other-server", path, (long?)exp, token, null])!);
+        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", "/home/other.docx", (long?)exp, token, null])!);
     }
 
     [Fact]
@@ -57,8 +57,8 @@ public class OnlyOfficeEndpointsTests
         var userId = Guid.NewGuid();
         var exp = In(TimeSpan.FromHours(1));
         // Anyone can compute a token with a key they choose; it must not pass on a server with a different secret.
-        var forged = (string)Create.Invoke(null, [Key("attacker-guess"), userId, "spj", "/home/a.docx", exp])!;
-        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", "/home/a.docx", (long?)exp, forged])!);
+        var forged = (string)Create.Invoke(null, [Key("attacker-guess"), userId, "spj", "/home/a.docx", exp, null])!;
+        Assert.False((bool)Validate.Invoke(null, [Key("server-secret"), userId, "spj", "/home/a.docx", (long?)exp, forged, null])!);
     }
 
     [Fact]
@@ -66,11 +66,11 @@ public class OnlyOfficeEndpointsTests
     {
         var userId = Guid.NewGuid();
         var past = In(TimeSpan.FromMinutes(-1));
-        var token = (string)Create.Invoke(null, [Key("s"), userId, "spj", "/a.docx", past])!;
-        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)past, token])!);
+        var token = (string)Create.Invoke(null, [Key("s"), userId, "spj", "/a.docx", past, null])!;
+        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)past, token, null])!);
         // Moving exp forward breaks the signature.
-        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)In(TimeSpan.FromDays(1)), token])!);
-        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)null, token])!);
+        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)In(TimeSpan.FromDays(1)), token, null])!);
+        Assert.False((bool)Validate.Invoke(null, [Key("s"), userId, "spj", "/a.docx", (long?)null, token, null])!);
     }
 
     [Theory]

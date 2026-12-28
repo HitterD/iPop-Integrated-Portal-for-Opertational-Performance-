@@ -21,9 +21,11 @@ public static class OnlyOfficeDocKey
         Encoding.UTF8.GetBytes(cfg["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required")),
         Encoding.UTF8.GetBytes("ipop-onlyoffice-doc-key-v1"));
 
-    public static string Compute(byte[] secret, string server, string path, long mtime, long size, bool edit)
+    /// <param name="account">For a file in "/home": the NAS account, because the same path is another file for another account.</param>
+    public static string Compute(byte[] secret, string server, string path, long mtime, long size, bool edit, string? account = null)
     {
-        var raw = $"{server.Trim().ToLowerInvariant()}|{path.Trim()}|{mtime}|{size}|{(edit ? "edit" : "view")}";
+        var raw = $"{server.Trim().ToLowerInvariant()}|{path.Trim()}|{mtime}|{size}|{(edit ? "edit" : "view")}"
+            + (account is null ? "" : "|" + account.ToLowerInvariant());
         return Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes(raw)))[..32].ToLowerInvariant();
     }
 

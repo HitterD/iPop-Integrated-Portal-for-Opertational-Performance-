@@ -21,7 +21,7 @@ public class NasAccountSwitchTests
 {
     private const string Changed = "account_changed";
 
-    private sealed class Scene : IDisposable
+    internal sealed class Scene : IDisposable
     {
         public readonly NasHarness H = new();
         public readonly LoopbackNas Nas = new();
@@ -32,6 +32,8 @@ public class NasAccountSwitchTests
         /// Runs once, when this call arrives and before it is answered.
         public (string Call, Func<Task> Do)? When;
         public Func<string, string?>? Listing;
+        /// The answer to one call ("Api.method"); null answers the usual one.
+        public Func<string, string?>? Reply;
         private int _signIns;
 
         public Scene()
@@ -50,7 +52,7 @@ public class NasAccountSwitchTests
             if (When is { } w && w.Call == call) { When = null; await w.Do(); }
             if (Expired.Contains(sid)) return """{"success":false,"error":{"code":119}}""";
             if (call == "List.list" && Listing?.Invoke(Uri.UnescapeDataString(Regex.Match(raw, @"folder_path=([^&]+)").Groups[1].Value)) is { } files) return files;
-            return null;
+            return Reply?.Invoke(call);
         }
 
         /// A new one per request, like in production.
