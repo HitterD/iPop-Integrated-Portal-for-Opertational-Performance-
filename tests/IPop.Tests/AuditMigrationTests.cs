@@ -81,26 +81,35 @@ public class AuditMigrationTests
         Assert.Equal(["Action", "EntityId"], index.Columns);
     }
 
-    /// It runs while the previous API serves everyone: nothing in it may lock AuthSessions, a failed run must be repeatable,
+    /// They run while the previous API serves everyone: nothing in them may lock AuthSessions, a failed run must be repeatable,
     /// and the session check must keep an index throughout.
     [Fact]
-    public void Live_session_index_migration_never_blocks_readers_and_can_be_repeated()
+    public void Live_session_index_migrations_never_block_readers_and_can_be_repeated()
     {
         using var db = Db();
         var migrations = db.GetService<IMigrationsAssembly>();
-        var entry = Assert.Single(migrations.Migrations.Where(x => x.Key.EndsWith("_LiveSessionAndQuietDeliveryIndexes")));
-        var migration = migrations.CreateMigration(entry.Value, db.Database.ProviderName!);
-        foreach (var ops in new[] { migration.UpOperations, migration.DownOperations })
-            Assert.All(ops, op =>
-            {
-                var sql = Assert.IsType<SqlOperation>(op);
-                Assert.True(sql.SuppressTransaction);
-                Assert.Matches("^(CREATE INDEX CONCURRENTLY|DROP INDEX CONCURRENTLY IF EXISTS) ", sql.Sql);
-            });
-        var up = migration.UpOperations.Cast<SqlOperation>().Select(o => o.Sql).ToList();
-        Assert.Equal("DROP INDEX CONCURRENTLY IF EXISTS \"IX_AuthSessions_FamilyId\";", up[^1]);
+        List<string> Sql(string name)
+        {
+            var migration = migrations.CreateMigration(Assert.Single(migrations.Migrations.Where(x => x.Key.EndsWith(name))).Value, db.Database.ProviderName!);
+            foreach (var ops in new[] { migration.UpOperations, migration.DownOperations })
+                Assert.All(ops, op =>
+                {
+                    var sql = Assert.IsType<SqlOperation>(op);
+                    Assert.True(sql.SuppressTransaction);
+                    Assert.Matches("^(CREATE INDEX CONCURRENTLY|DROP INDEX CONCURRENTLY IF EXISTS) ", sql.Sql);
+                });
+            return migration.UpOperations.Cast<SqlOperation>().Select(o => o.Sql).ToList();
+        }
+        // A repeat starts at the first step, which drops the new index. So the old one goes in a migration of its own, later:
+        // repeating that one leaves the new index alone.
+        const string dropOld = "DROP INDEX CONCURRENTLY IF EXISTS \"IX_AuthSessions_FamilyId\";";
+        var add = Sql("_LiveSessionAndQuietDeliveryIndexes");
+        Assert.DoesNotContain(dropOld, add);
+        Assert.Equal([dropOld], Sql("_DropOldSessionFamilyIndex"));
+        var order = migrations.Migrations.Keys.ToList();
+        Assert.True(order.FindIndex(k => k.EndsWith("_LiveSessionAndQuietDeliveryIndexes")) < order.FindIndex(k => k.EndsWith("_DropOldSessionFamilyIndex")));
         // Written by hand, so compare with what the model says.
-        var made = up.Where(s => s.StartsWith("CREATE")).ToList();
+        var made = add.Where(s => s.StartsWith("CREATE")).ToList();
         Assert.Equal(2, made.Count);
         foreach (var (entity, column) in new[] { (typeof(AuthSession), "FamilyId"), (typeof(NotificationDelivery), "DeliveredAt") })
         {
