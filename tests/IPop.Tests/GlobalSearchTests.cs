@@ -422,6 +422,38 @@ public class GlobalSearchTests
         Assert.Equal(SearchMatch.Body, r.Items[1].Match);
     }
 
+    /// Smoke test 2026-12-28: Ctrl+K showed "Wi-Fi password: 483920", which the list on /notifications hides.
+    [Theory]
+    [InlineData("system.notice", "Guest network", "Wi-Fi password: 483920 for guests", "guests", "Guest network", "Wi-Fi password hidden for guests")]
+    [InlineData("system.notice", "Guest network", "Wi-Fi password: 483920 for guests", "483920", "Guest network", "Wi-Fi password hidden for guests")]
+    [InlineData("memo.published", "[Memo] Guests", "<p>pass<b>word</b>: 483920</p><p>for visitors</p>", "visitors", "[Memo] Guests", "password hidden for visitors")]
+    [InlineData("system.notice", "Wifi password: 483920", "x", "wifi", "Wifi password hidden", null)]
+    public async Task Notifications_search_hides_passcodes_like_the_list(string type, string title, string body, string query, string shownTitle, string? shownBody)
+    {
+        using var t = new TestDb();
+        var (me, client, now) = (t.AddUser("NF_PC"), t.AddNotificationClient("ict", "hash"), DateTime.UtcNow);
+        var req = new NotificationRequest { Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = "pc", Priority = "normal", EventType = type, Title = title, Body = body, Status = "delivered", AcceptedAt = now, CreatedAt = now, UpdatedAt = now };
+        t.Db.AddRange(req, new NotificationDelivery { Id = Guid.NewGuid(), RequestId = req.Id, UserId = me.Id, Status = "delivered", DeliveredAt = now, CreatedAt = now, UpdatedAt = now });
+        t.Db.SaveChanges();
+        var hit = Assert.Single((await new NotificationsSearchProvider(t.Verify()).SearchAsync(Q(me.Id, query), Ct)).Items);
+        Assert.Equal((shownTitle, shownBody), (hit.Title, hit.Snippet));
+    }
+
+    /// The window around the match starts after the name: hidden first, so the value has no way out.
+    [Fact]
+    public async Task Notifications_search_hides_a_passcode_whose_name_is_cut_off()
+    {
+        using var t = new TestDb();
+        var (me, client, now) = (t.AddUser("NF_CUT"), t.AddNotificationClient("ict", "hash"), DateTime.UtcNow);
+        var req = new NotificationRequest { Id = Guid.NewGuid(), ClientId = client.Id, IdempotencyKey = "cut", Priority = "normal", EventType = "system.notice", Title = "Network",
+            Body = "Password: 483920 " + new string('x', 48) + " visitors", Status = "delivered", AcceptedAt = now, CreatedAt = now, UpdatedAt = now };
+        t.Db.AddRange(req, new NotificationDelivery { Id = Guid.NewGuid(), RequestId = req.Id, UserId = me.Id, Status = "delivered", DeliveredAt = now, CreatedAt = now, UpdatedAt = now });
+        t.Db.SaveChanges();
+        var hit = Assert.Single((await new NotificationsSearchProvider(t.Verify()).SearchAsync(Q(me.Id, "visitors"), Ct)).Items);
+        Assert.DoesNotContain("920", hit.Snippet);
+        Assert.Contains("visitors", hit.Snippet);
+    }
+
     [Fact]
     public async Task Navigation_offers_Administration_to_admins_only()
     {
