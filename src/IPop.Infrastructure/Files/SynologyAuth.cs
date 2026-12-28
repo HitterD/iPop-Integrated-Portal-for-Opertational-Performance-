@@ -15,11 +15,19 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
 
     public async Task<string> LoginAsync(string server, string username, string password, Guid? userId, Kind kind, CancellationToken ct)
     {
+        if (kind != Kind.Stored) return await LoginAsync(server, username, password, userId, kind, pause: false, ct);
+        var rush = sessions.BeginStoredSignIn(server);
+        try { return await LoginAsync(server, username, password, userId, kind, pause: rush, ct); }
+        finally { sessions.EndStoredSignIn(server); }
+    }
+
+    private async Task<string> LoginAsync(string server, string username, string password, Guid? userId, Kind kind, bool pause, CancellationToken ct)
+    {
         // The brake answers for a paused NAS without touching it (BIGIS #55 C). The service account has its
         // own brake key, so user failures never stop chat attachments.
         var key = NasLoginBrake.KeyFor(server, kind == Kind.Service);
         ThrowIfHeld(key, server, userId);
-        if (kind == Kind.Stored)
+        if (pause)
         {
             await sessions.LoginJitterAsync(ct);
             ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile

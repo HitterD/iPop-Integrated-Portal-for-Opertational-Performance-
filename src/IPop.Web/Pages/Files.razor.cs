@@ -268,8 +268,8 @@ public partial class Files
 
         expandedSites.Add(server);
         _filesReady = true;
-        await Task.WhenAll(Reload(), LoadSiteCredentials(), LoadPrefs());
-        _ = CheckUnknownSitesAsync();   // signed-in sites nobody checked yet: ask each NAS once (BIGIS #55)
+        await Task.WhenAll(Reload(), LoadSitesAsync(), LoadPrefs());
+        _ = CheckUnknownSitesAsync();   // the open site, when its listing did not already tell
         await MigrateLocalStars();
 
         _filesSub = Auth.On<string>(IPop.Application.Realtime.RealtimeEvents.FilesChanged, OnFilesChanged);
@@ -277,6 +277,14 @@ public partial class Files
         Auth.HubReconnected += OnHubReconnected;
     }
 
+
+    /// Signed-in sites nobody checked yet: ask each NAS once (BIGIS #55), without waiting for the open site's
+    /// listing. That listing already asks the open site.
+    private async Task LoadSitesAsync()
+    {
+        await LoadSiteCredentials();
+        _ = CheckUnknownSitesAsync(except: server);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

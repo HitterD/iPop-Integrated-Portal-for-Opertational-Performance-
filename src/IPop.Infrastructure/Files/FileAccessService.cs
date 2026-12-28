@@ -60,10 +60,12 @@ public partial class FileAccessService(
             return targets.Select(s => new SiteConnectResult(s, "rejected", "Username and password are required.", "missing_fields")).ToList();
 
         // One attempt per NAS, in parallel (one slow plant link must not hold up the others);
-        // the DbContext writes afterwards stay sequential.
+        // the DbContext writes afterwards stay sequential. A NAS that just failed to connect is not tried again:
+        // the answer would be the same, and the sites that work would wait for it.
         var user = username.Trim();
         var attempts = await Task.WhenAll(targets.Select(async server =>
         {
+            if (_sessions.HasNoConnection(server, DateTime.UtcNow, out _)) return (server, sid: (string?)null, failure: NasFailure.Unreachable);
             try { return (server, sid: (string?)await Auth.LoginAsync(server, user, password, userId, SynologyAuth.Kind.Interactive, ct), failure: NasFailure.None); }
             catch (SynoException ex) when (ex.Failure != NasFailure.None) { return (server, sid: (string?)null, failure: ex.Failure); }
         }));
