@@ -6,9 +6,11 @@ namespace IPop.Application.Notifications;
 /// Three shapes: a name, at most two words, ":" or "=" and any value; a name followed by bare digits; a value in a URL.
 public static partial class PasscodeMask
 {
+    // "pass word": notifications stored before #332 have a blank where a tag stood inside the word. "pass code" only before ":"
+    // ("pass code review" is work).
     // Names nobody uses for anything else, short ones that are also a verb or a score, and "sandi", also a first name: chat history
     // starts with "Sandi Pratama: ...", so only a few known words may stand between it and the value.
-    private const string Clear = @"pass(?:code|word|wd)|pwd|kata sandi|kode (?:sandi|akses|masuk|otp|verifikasi|keamanan|rahasia|pin)|(?:access|security|verification|one[- ]time) code";
+    private const string Clear = @"pass(?:code|word|wd)|pass (?:word|code(?=[ \t]*[:=]))|pwd|kata sandi|kode (?:sandi|akses|masuk|otp|verifikasi|keamanan|rahasia|pin)|(?:access|security|verification|one[- ]time) code";
     private const string Short = @"otp|pin|pass";
     private const string Named = Before + "(?:(?<n>" + Clear + "|" + Short + ")" + After + Words + "|(?<n>sandi)" + After + Known + ")";
     private const string Known = KnownWord + "{0,2}(?:" + Mentions + KnownWord + "{0,2})?";
@@ -43,6 +45,10 @@ public static partial class PasscodeMask
     private static Regex TypedBare() => typedBare ??= new(Before + @"(?:(?<n>" + Clear + ")" + After + Plain + @"[0-9]{3}[ \t-]{0,3}[0-9]{3}|(?<n>" + Clear + ")" + After + Plain + @"(?=[^\s<>]*\p{L})(?=[^\s<>]{6})" + Mixed + @"|(?<n>sandi|" + Short + "|kode (?:sandi|akses|otp|verifikasi|pin))" + After + Plain + @"[0-9]{4,8})(?![0-9]|[.,:/][0-9])" + Close, Opt | Built);
     private const string Plain = "(?:" + Known + @"[ \t*_~`(]{1,4}|" + KnownWord + "{0,2}" + Mentions + KnownWord + @"{0,2}[\s,*_~`(-]{1,4})";
 
+    /// Digits stuck to the name: "PIN4821", "Passcode483920". Not a product or ticket code, a file name or part of a longer code.
+    private static Regex? glued;
+    private static Regex Glued() => glued ??= new(Before + @"(?<!\b(?:tiket|ticket|produk|product|barang|item|part|sku|model|tipe|type|seri|file|dokumen|invoice|po)[ \t:#]{1,3})(?<n>passcode|password|pin|otp)(?:nya)?(?:[0-9]{3}[ -][0-9]{3}|[0-9]{4,8})(?![\p{L}\p{N}]|[.,:/_-][\p{L}\p{N}])" + Close, Opt | Built);
+
     /// Letters only ("Password: rahasia"). Alone on its line, or in the quote of a ticket toast (“…”), any word but a few is a value.
     /// With more text behind it, or on the next line, it is one too unless it starts an ordinary sentence (Sentence).
     private static Regex? typedWord;
@@ -64,6 +70,7 @@ public static partial class PasscodeMask
     {
         text = Typed().Replace(text, "${n} hidden");
         text = TypedBare().Replace(text, "${n} hidden");
+        text = Glued().Replace(text, "${n} hidden");
         if (!meetingName) text = TypedWord().Replace(text, "${n} hidden");
         return wholeText ? TypedCut().Replace(text, "${n} hidden") : text;
     }
