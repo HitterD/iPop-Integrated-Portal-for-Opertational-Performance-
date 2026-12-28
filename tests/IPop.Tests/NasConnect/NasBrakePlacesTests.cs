@@ -227,6 +227,76 @@ public class NasBrakePlacesTests
         Assert.Equal("second", await newPassword.WaitAsync(Guard));
     }
 
+    /// The search gave up, then the NAS refused the stored password: the next request marks it, without sending it again.
+    [Fact]
+    public Task A_password_refused_after_the_caller_left_is_not_sent_again() => Task.Run(async () =>
+    {
+        var clock = new FakeTimeProvider();
+        using var h = new NasHarness(new SynologySessionCache(clock));
+        var me = h.Tdb.AddUser("99640").Id;
+        await h.Svc().SetCredentialAsync(me, "spj", "u", "old", default);
+        h.Cache.Remove(me, "spj");
+        h.Gw.Logins.Clear();
+        async Task<bool> Invalid()
+        {
+            await using var db = h.Tdb.Verify();
+            return db.SynologyCredentials.Single(c => c.UserId == me).IsInvalid;
+        }
+
+        await LeaveThenRefuse();
+        Assert.False(await Invalid());                            // nobody was left to mark it
+
+        var next = await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(me, "spj", default).WaitAsync(Guard));
+        Assert.Equal(NasFailure.BadCredentials, next.Failure);
+        Assert.Equal(1, h.Gw.AuthCalls);
+        Assert.Equal(1, h.Cache.Brake.RecentFailures("spj"));
+        Assert.True(await Invalid());
+
+        // The same password typed in again is sent; once accepted, the old refusal says nothing any more.
+        h.Gw.OnAuth = null;
+        Assert.True((await h.Svc().SetCredentialAsync(me, "spj", "u", "old", default)).Ok);
+        h.Cache.Remove(me, "spj");
+        Assert.NotEmpty(await h.Svc().ListSharesAsync(me, "spj", default));
+        Assert.Equal(3, h.Gw.AuthCalls);
+
+        async Task LeaveThenRefuse()
+        {
+            var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<string>();
+            h.Gw.OnAuth = (_, _, _, _) => { asked.TrySetResult(); return answer.Task; };
+            using var cts = new CancellationTokenSource();
+            var search = h.Svc().ListSharesAsync(me, "spj", cts.Token);
+            await asked.Task.WaitAsync(Guard);
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => search.WaitAsync(Guard));
+            answer.SetException(FakeNasGateway.Refused(400));
+        }
+    });
+
+    [Fact]
+    public Task A_changed_password_is_sent_and_a_refusal_is_forgotten_after_a_while() => Task.Run(async () =>
+    {
+        var nas = new SlowNas();
+        var me = Guid.NewGuid();
+        var refused = nas.SignIn(user: me);
+        (await nas.Next()).SetException(FakeNasGateway.Refused(400));
+        Assert.Equal(NasFailure.BadCredentials, await Failure(refused));
+
+        Assert.Equal(NasFailure.BadCredentials, await Failure(nas.SignIn(user: me)));
+        Assert.Equal(1, nas.Gw.AuthCalls);
+
+        var changed = nas.SignIn(user: me, password: "changed");
+        Assert.Equal(2, nas.Gw.AuthCalls);
+        (await nas.Next()).SetException(FakeNasGateway.Refused(400));
+        Assert.Equal(NasFailure.BadCredentials, await Failure(changed));
+
+        nas.Clock.Advance(TimeSpan.FromMinutes(6));
+        var later = nas.SignIn(user: me, password: "changed");
+        Assert.Equal(3, nas.Gw.AuthCalls);
+        (await nas.Next()).SetResult("sid");
+        Assert.Equal("sid", await later.WaitAsync(Guard));
+    });
+
     // ── One user's six refusals pause only that user, but DSM counts them ──
 
     [Fact]
