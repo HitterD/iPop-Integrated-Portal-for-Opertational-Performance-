@@ -46,6 +46,18 @@ public class NasLoginPostTests
     }
 
     [Fact]
+    public async Task Logout_ends_only_the_given_session_and_keeps_it_out_of_the_url()
+    {
+        var h = new Capture("""{"success":true}""");
+
+        await Gateway(h).LogoutAsync("spj", "a-b_c", default);
+
+        Assert.Equal(HttpMethod.Post, h.Request!.Method);
+        Assert.Equal("https://nas.test:30001/webapi/auth.cgi", h.Request.RequestUri!.ToString());
+        Assert.Equal("api=SYNO.API.Auth&version=3&method=logout&session=FileStation&_sid=a-b_c", h.Body);
+    }
+
+    [Fact]
     public async Task Refusal_code_from_the_post_is_mapped()
     {
         var h = new Capture("""{"success":false,"error":{"code":407}}""");

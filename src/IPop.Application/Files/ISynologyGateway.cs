@@ -45,6 +45,8 @@ public class SynoException : Exception
 public interface ISynologyGateway
 {
     Task<string> AuthAsync(string server, string username, string password, CancellationToken ct);
+    /// <summary>Ends this one session on the NAS.</summary>
+    Task LogoutAsync(string server, string sid, CancellationToken ct) => Task.CompletedTask;
     Task<IReadOnlyList<string>> ListSharesAsync(string server, string sid, CancellationToken ct);
     Task<IReadOnlyList<SynoItem>> ListFolderAsync(string server, string sid, string path, CancellationToken ct);
     Task<Stream> DownloadAsync(string server, string sid, string path, CancellationToken ct);

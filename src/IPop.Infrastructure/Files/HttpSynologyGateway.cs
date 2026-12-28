@@ -61,6 +61,14 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         return body.Data!.Sid;
     }
 
+    public async Task LogoutAsync(string server, string sid, CancellationToken ct)
+    {
+        using var form = SynologyAuthForm.Logout(sid);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(LoginTimeout);
+        using var res = await http.PostAsync($"{BaseFor(server)}/webapi/auth.cgi", form, cts.Token);
+    }
+
     private static readonly System.Text.Json.JsonSerializerOptions _jsonOpts = new() { PropertyNameCaseInsensitive = true };
 
     public async Task<IReadOnlyList<string>> ListSharesAsync(string server, string sid, CancellationToken ct)

@@ -4,6 +4,7 @@ using IPop.Infrastructure.Files;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Xunit;
 
 namespace IPop.Tests.NasConnect;
 
@@ -22,6 +23,20 @@ internal sealed class FakeNasGateway : ISynologyGateway
     {
         lock (Logins) Logins.Add((server, u));
         return OnAuth is not null ? OnAuth(server, u, p, ct) : Task.FromResult("sid-" + server);
+    }
+    public readonly List<string> Closed = [];
+    private readonly SemaphoreSlim _closed = new(0);
+    public Task LogoutAsync(string server, string sid, CancellationToken ct)
+    {
+        lock (Closed) Closed.Add(sid);
+        _closed.Release();
+        return Task.CompletedTask;
+    }
+    /// The next session closed on the NAS (iPop closes it without anyone waiting for that).
+    public async Task<string> NextClosed(TimeSpan limit)
+    {
+        Assert.True(await _closed.WaitAsync(limit), "no session was closed on the NAS");
+        lock (Closed) return Closed[^1];
     }
     public Task<IReadOnlyList<string>> ListSharesAsync(string server, string sid, CancellationToken ct)
         => OnShares is not null ? OnShares(server, sid, ct) : Task.FromResult<IReadOnlyList<string>>(["/home"]);
