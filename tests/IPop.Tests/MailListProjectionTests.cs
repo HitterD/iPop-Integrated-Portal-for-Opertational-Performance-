@@ -79,7 +79,7 @@ public class MailListProjectionTests
 
         var row = Assert.Single((await new MailService(t.Verify()).GetFolderAsync(reader, MailFolder.Inbox, 1, 20, null, default)).Items);
 
-        Assert.Equal("Hello team , the&report is ready . Thanks", row.Snippet);
+        Assert.Equal("Hello team, the&report is ready. Thanks", row.Snippet);
     }
 
     [Fact]
