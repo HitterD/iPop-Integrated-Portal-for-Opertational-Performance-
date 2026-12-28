@@ -133,7 +133,7 @@ public partial class FileAccessService(
     public void DropAllSessions(Guid userId) => _sessions.RemoveAll(userId);
 
     public Task<IReadOnlyList<string>> ListSharesAsync(Guid userId, string server, CancellationToken ct)
-        => WithSid(server, userId, (sid, c) => gateway.ListSharesAsync(server, sid, c), ct);
+        => BrowseAsync(server, userId, (sid, c) => gateway.ListSharesAsync(server, sid, c), ct);
 
     public Task<IReadOnlyList<SynoItem>> ListFolderAsync(Guid userId, string server, string path, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.ListFolderAsync(server, sid, path, c), ct);
@@ -142,7 +142,7 @@ public partial class FileAccessService(
         => WithSid(server, userId, (sid, c) => gateway.DownloadAsync(server, sid, path, c), ct);
 
     public Task<SynoThumb?> ThumbAsync(Guid userId, string server, string path, CancellationToken ct)
-        => WithSid(server, userId, (sid, c) => gateway.GetThumbAsync(server, sid, path, c), ct);
+        => BrowseAsync(server, userId, (sid, c) => gateway.GetThumbAsync(server, sid, path, c), ct);
 
     public Task RenameAsync(Guid userId, string server, string path, string name, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.RenameAsync(server, sid, path, name, c), ct);
@@ -184,7 +184,7 @@ public partial class FileAccessService(
         => WithSid(server, userId, (sid, c) => gateway.DeleteSharingLinkAsync(server, sid, id, c), ct);
 
     public Task<SynoStorageInfo> GetStorageInfoAsync(Guid userId, string server, CancellationToken ct)
-        => WithSid(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
+        => BrowseAsync(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
 
     public Task<SynoFileInfo> GetFileInfoAsync(Guid userId, string server, string path, CancellationToken ct)
         => WithSid(server, userId, (sid, c) => gateway.GetFileInfoAsync(server, sid, path, c), ct);
@@ -201,10 +201,10 @@ public partial class FileAccessService(
         }, ct);
 
     public Task<string> SearchStartAsync(Guid userId, string server, IReadOnlyList<string> folderPaths, string pattern, CancellationToken ct)
-        => WithSid(server, userId, (sid, c) => gateway.SearchStartAsync(server, sid, folderPaths, pattern, c), ct);
+        => BrowseAsync(server, userId, (sid, c) => gateway.SearchStartAsync(server, sid, folderPaths, pattern, c), ct);
 
     public Task<SynoSearchPage> SearchListAsync(Guid userId, string server, string taskId, int offset, int limit, CancellationToken ct)
-        => WithSid(server, userId, (sid, c) => gateway.SearchListAsync(server, sid, taskId, offset, limit, c), ct);
+        => BrowseAsync(server, userId, (sid, c) => gateway.SearchListAsync(server, sid, taskId, offset, limit, c), ct);
 
     public async Task SearchStopAsync(Guid userId, string server, string taskId, CancellationToken ct)
     {
@@ -250,6 +250,18 @@ public partial class FileAccessService(
         }
     }
 
+    /// <summary>
+    /// A call a page is waiting for. While the NAS is marked "no connection" it fails at once, also with a live
+    /// session. Transfers, zips and moves use <see cref="WithSid{T}"/> and keep trying on their live session:
+    /// one failed connect must not fail every remaining file of a running job.
+    /// </summary>
+    private async Task<T> BrowseAsync<T>(string server, Guid userId, Func<string, CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        if (_sessions.HasNoConnection(NormalizeServer(server), DateTime.UtcNow, out var cause))
+            throw SynologyAuth.Unreachable(server, cause);
+        return await WithSid(server, userId, action, ct);
+    }
+
     private async Task<T> WithSid<T>(string server, Guid userId, Func<string, CancellationToken, Task<T>> action, CancellationToken ct)
     {
         server = NormalizeServer(server);
@@ -272,11 +284,13 @@ public partial class FileAccessService(
         try
         {
             var result = await SynologyAuth.GuardAsync(server, call, ct);
+            _sessions.MarkConnected(server);
             _sessions.RecordOutcome(userId, server, NasFailure.None);
             return result;
         }
         catch (SynoException ex) when (ex.Failure == NasFailure.Unreachable)
         {
+            if (ex.NoConnection) _sessions.MarkUnreachable(server, DateTime.UtcNow, ex.Cause, noConnection: true);
             _sessions.RecordOutcome(userId, server, NasFailure.Unreachable, ex.Cause);
             throw;
         }
@@ -297,6 +311,9 @@ public partial class FileAccessService(
         try
         {
             if (_sessions.TryGet(userId, server, out var raced)) return raced;
+            // Whoever held the lock may just have found the NAS down: don't wait for the same connect again.
+            if (_sessions.TryGetUnreachable(server, DateTime.UtcNow, out markCause, out _))
+                throw SynologyAuth.Unreachable(server, markCause);
             // One refused stored login is not replayed on every request (BIGIS #55 review).
             if (_sessions.TryGetStoredFailure(userId, server, out var known))
                 throw new SynoException(known.Message(), failure: known);

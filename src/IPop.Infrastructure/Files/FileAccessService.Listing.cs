@@ -6,7 +6,7 @@ namespace IPop.Infrastructure.Files;
 public partial class FileAccessService
 {
     public Task<SynoListPage> ListFolderPageAsync(Guid userId, string server, string path, int offset, int limit, CancellationToken ct)
-        => WithSid(server, userId, async (sid, c) =>
+        => BrowseAsync(server, userId, async (sid, c) =>
             gateway is IPagedSynologyGateway paged
                 ? await paged.ListFolderPageAsync(server, sid, path, offset, limit, c)
                 : SynoListPage.Slice(await gateway.ListFolderAsync(server, sid, path, c), offset, limit), ct);

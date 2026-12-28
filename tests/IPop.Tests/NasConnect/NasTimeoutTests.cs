@@ -1,0 +1,285 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using IPop.Application.Files;
+using IPop.Infrastructure.Files;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace IPop.Tests.NasConnect;
+
+/// A fake DSM on 127.0.0.1 behind the real NAS transport (HttpSynologyGateway.CreateHandler): pinned TLS, one
+/// connection per request. Dead = the connection is never completed, like a plant whose link is down.
+internal sealed class LoopbackNas : IDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly X509Certificate2 _cert;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly HttpClient _http;
+    private int _connects;
+
+    public volatile bool Dead;
+    public TimeSpan HandshakeDelay { get; init; }
+    public TimeSpan AnswerDelay { get; init; }
+    public int Connects => Volatile.Read(ref _connects);
+    public IConfiguration Cfg { get; }
+    public HttpSynologyGateway Gateway { get; }
+
+    public LoopbackNas()
+    {
+        using var key = RSA.Create(2048);
+        using var cert = new CertificateRequest("CN=synology", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        _cert = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
+        _listener.Start();
+        var url = $"https://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+        Cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Synology:Servers:spj"] = url, ["Synology:Servers:krw"] = url, ["Synology:Servers:jtb"] = url,
+            ["Synology:Servers:smg"] = url, ["Synology:Servers:ict"] = url,
+            ["Synology:CertificatePins:127_0_0_1"] = NasCertificatePins.PinOf(_cert),
+        }).Build();
+        _http = new HttpClient(HttpSynologyGateway.CreateHandler(new NasCertificatePins(Cfg))) { Timeout = Timeout.InfiniteTimeSpan };
+        Gateway = new HttpSynologyGateway(_http, Cfg);
+        _ = AcceptAsync();
+    }
+
+    private async Task AcceptAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                Interlocked.Increment(ref _connects);
+                _ = ServeAsync(client);
+            }
+        }
+        catch (Exception) when (_stop.IsCancellationRequested) { }
+    }
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        using var _ = client;
+        try
+        {
+            if (Dead) await Task.Delay(Timeout.Infinite, _stop.Token);
+            await Task.Delay(HandshakeDelay, _stop.Token);
+            await using var ssl = new SslStream(client.GetStream());
+            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = _cert }, _stop.Token);
+            var buffer = new byte[16384];
+            var request = "";
+            // The sign-in form ends with its last field, not with the empty line after the headers.
+            while (!request.Contains("\r\n\r\n") || (request.StartsWith("POST") && request.EndsWith("\r\n\r\n")))
+            {
+                var n = await ssl.ReadAsync(buffer, _stop.Token);
+                if (n == 0) return;
+                request += Encoding.UTF8.GetString(buffer, 0, n);
+            }
+            await Task.Delay(AnswerDelay, _stop.Token);
+            var body = request.StartsWith("POST") ? """{"success":true,"data":{"sid":"sid"}}"""
+                : """{"success":true,"data":{"total":0,"offset":0,"shares":[],"files":[]}}""";
+            await ssl.WriteAsync(Encoding.UTF8.GetBytes(
+                $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"), _stop.Token);
+        }
+        catch (Exception) { /* the client hung up, or the test ended */ }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        _http.Dispose();
+        _cert.Dispose();
+    }
+}
+
+/// Files while a NAS does not answer (performance findings A1, A2, A3): how long people wait, and how often the NAS is tried.
+public class NasTimeoutTests(ITestOutputHelper output)
+{
+    private static readonly TimeSpan Slack = TimeSpan.FromSeconds(1.5);
+
+    private static FileAccessService Svc(NasHarness h, LoopbackNas nas) =>
+        new(new IPop.Infrastructure.Persistence.IPopDbContext(h.Tdb.Options), nas.Gateway, h.Protector, h.Cfg, h.Log, h.Cache);
+
+    /// Signed in with the fake gateway; live = the NAS session is still remembered.
+    private static async Task<Guid> User(NasHarness h, string nik, bool live, string server = "krw")
+    {
+        var user = h.Tdb.AddUser(nik);
+        await h.Svc().SetCredentialAsync(user.Id, server, "u" + nik, "pw", default);
+        if (!live) h.Cache.Remove(user.Id, server);
+        h.Cache.ForgetOutcome(user.Id, server);
+        return user.Id;
+    }
+
+    private async Task<TimeSpan> FailsAfter(string what, Func<Task> call)
+    {
+        var sw = Stopwatch.StartNew();
+        var ex = await Assert.ThrowsAsync<SynoException>(call);
+        output.WriteLine($"{what}: {sw.Elapsed.TotalSeconds:0.0} s");
+        Assert.Equal(NasFailure.Unreachable, ex.Failure);
+        return sw.Elapsed;
+    }
+
+    [Fact]
+    public async Task Opening_a_folder_on_a_dead_nas_waits_for_one_connect_not_one_per_request()
+    {
+        using var h = new NasHarness();
+        using var nas = new LoopbackNas { Dead = true };
+        var me = await User(h, "99501", live: false);
+
+        var waits = await Task.WhenAll(   // what the Files page sends together
+            FailsAfter("page", () => Svc(h, nas).ListFolderPageAsync(me, "krw", "/a", 0, 500, default)),
+            FailsAfter("shares", () => Svc(h, nas).ListSharesAsync(me, "krw", default)),
+            FailsAfter("storage", () => Svc(h, nas).GetStorageInfoAsync(me, "krw", default)));
+        output.WriteLine($"connects: {nas.Connects}");
+
+        Assert.All(waits, w => Assert.InRange(w, TimeSpan.Zero, HttpSynologyGateway.ConnectTimeout + Slack));
+        Assert.Equal(1, nas.Connects);
+        Assert.InRange(HttpSynologyGateway.ConnectTimeout, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    public async Task People_with_a_live_session_share_one_failed_connect()
+    {
+        using var h = new NasHarness();
+        using var nas = new LoopbackNas { Dead = true };
+        var a = await User(h, "99502", live: true);
+        var b = await User(h, "99503", live: true);
+
+        await FailsAfter("A, first click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/a", 0, 500, default));
+        var again = await FailsAfter("A, second click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/b", 0, 500, default));
+        var other = await FailsAfter("B, first click", () => Svc(h, nas).ListFolderPageAsync(b, "krw", "/a", 0, 500, default));
+        output.WriteLine($"connects: {nas.Connects}");
+
+        Assert.InRange(again, TimeSpan.Zero, Slack);
+        Assert.InRange(other, TimeSpan.Zero, Slack);
+        Assert.Equal(1, nas.Connects);
+        Assert.Equal(SiteStates.Slow, (await Svc(h, nas).GetSiteStatusesAsync(b, default)).Single(s => s.Server == "krw").State);
+    }
+
+    [Fact]
+    public async Task A_far_plant_with_a_slow_connection_still_works()
+    {
+        using var h = new NasHarness();
+        using var nas = new LoopbackNas { HandshakeDelay = TimeSpan.FromSeconds(1.5) };
+        var me = await User(h, "99504", live: false, server: "smg");
+
+        await Svc(h, nas).ListSharesAsync(me, "smg", default);   // sign-in and listing, each on a slow connection
+
+        Assert.Equal(2, nas.Connects);
+        Assert.False(h.Cache.IsUnreachable("smg", DateTime.UtcNow));
+    }
+
+    // What the real transport throws decides who is "down": only a connection that could not be opened.
+
+    [Fact]
+    public async Task A_nas_that_accepts_but_answers_slowly_is_not_a_failed_connect()
+    {
+        using var nas = new LoopbackNas { AnswerDelay = TimeSpan.FromSeconds(30) };
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));   // like the gateway's own 80 s limit
+
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nas.Gateway.ListFolderAsync("krw", "sid", "/big", limit.Token));
+
+        Assert.Equal(1, nas.Connects);
+        Assert.False(NasCause.IsNoConnection(ex));
+    }
+
+    [Fact]
+    public async Task A_wrong_certificate_and_a_refused_port_are_failed_connects()
+    {
+        using var nas = new LoopbackNas();
+        using var other = new HttpClient(HttpSynologyGateway.CreateHandler(new NasCertificatePins(new ConfigurationBuilder().Build())));
+        var tls = await Assert.ThrowsAsync<HttpRequestException>(() => new HttpSynologyGateway(other, nas.Cfg).ListSharesAsync("krw", "sid", default));
+        Assert.True(NasCause.IsNoConnection(tls));
+
+        nas.Dispose();   // nobody listens on the port any more
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => new HttpSynologyGateway(other, nas.Cfg).ListSharesAsync("krw", "sid", default));
+        Assert.True(NasCause.IsNoConnection(refused));
+    }
+
+    [Fact]
+    public async Task A_big_folder_that_times_out_does_not_mark_the_nas_for_others()
+    {
+        using var h = new NasHarness();
+        var a = await User(h, "99505", live: true);
+        var b = await User(h, "99506", live: true);
+        h.Gw.OnShares = (_, _, _) => throw new TaskCanceledException("our own 80 s limit");
+        await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(a, "krw", default));
+
+        h.Gw.OnShares = null;
+        Assert.NotEmpty(await h.Svc().ListSharesAsync(b, "krw", default));
+        Assert.False(h.Cache.IsUnreachable("krw", DateTime.UtcNow));
+    }
+
+    [Fact]
+    public async Task A_running_transfer_keeps_trying_and_its_success_ends_the_mark()
+    {
+        using var h = new NasHarness();
+        var me = await User(h, "99507", live: true);
+        h.Cache.MarkUnreachable("krw", DateTime.UtcNow, "timeout", noConnection: true);
+        await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(me, "krw", default));
+
+        await using (await h.Svc().DownloadAsync(me, "krw", "/a/b.txt", default)) { }
+
+        Assert.NotEmpty(await h.Svc().ListSharesAsync(me, "krw", default));
+    }
+
+    [Theory]
+    [InlineData("http_403")]   // the sign-in page is blocked by a proxy
+    [InlineData("timeout")]    // DSM took the connection but the sign-in did not answer
+    public async Task A_sign_in_problem_does_not_stop_people_with_a_live_session(string cause)
+    {
+        using var h = new NasHarness();
+        var me = await User(h, "99508", live: true);
+        h.Cache.MarkUnreachable("krw", DateTime.UtcNow, cause);
+
+        Assert.NotEmpty(await h.Svc().ListSharesAsync(me, "krw", default));
+        Assert.True(h.Cache.IsUnreachable("krw", DateTime.UtcNow));   // new sign-ins still wait it out
+    }
+
+    /// Runs OnPause when the random pause starts, and ends the pause at once.
+    private sealed class PauseClock : TimeProvider
+    {
+        public Action? OnPause;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            OnPause?.Invoke();
+            return base.CreateTimer(callback, state, TimeSpan.FromMilliseconds(1), period);
+        }
+    }
+
+    [Fact]
+    public async Task A_sign_in_waiting_its_random_pause_sees_the_nas_go_down_and_the_brake_is_not_fed()
+    {
+        var clock = new PauseClock();
+        using var h = new NasHarness(new SynologySessionCache(clock, maxLoginJitter: TimeSpan.FromDays(10)));
+        var me = await User(h, "99509", live: false);
+        h.Gw.Logins.Clear();
+        clock.OnPause = () => h.Cache.MarkUnreachable("krw", DateTime.UtcNow, "timeout", noConnection: true);   // someone else's attempt
+
+        var ex = await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(me, "krw", default));
+
+        Assert.Equal(NasFailure.Unreachable, ex.Failure);
+        Assert.Empty(h.Gw.Logins);
+        Assert.Equal(0, h.Cache.Brake.RecentFailures("krw"));
+    }
+
+    [Fact]
+    public async Task The_attachment_nas_uses_the_same_connect_limit()
+    {
+        using var nas = new LoopbackNas { Dead = true };
+        var opt = new IPop.Infrastructure.Attachments.AttachmentOptions { Server = "ict", Username = "svc", Password = "pw" };
+
+        var wait = await FailsAfter("attachment sign-in", () =>
+            new IPop.Infrastructure.Attachments.AttachmentSession().GetAsync(nas.Gateway, opt, refresh: false, default));
+
+        Assert.InRange(wait, TimeSpan.Zero, HttpSynologyGateway.ConnectTimeout + Slack);
+        Assert.Equal(1, nas.Connects);
+    }
+}

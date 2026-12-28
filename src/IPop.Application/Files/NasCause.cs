@@ -50,6 +50,19 @@ public static class NasCause
         return ex is IOException ? Network : Other;
     }
 
+    /// <summary>
+    /// True when no connection could be opened (connect timeout, refused, no route, DNS, TLS), as opposed to a NAS that
+    /// accepted the request and answers slowly or drops it. SocketsHttpHandler reports its ConnectTimeout as a
+    /// cancellation around a <see cref="TimeoutException"/>; a request cancelled by our own time limit has none.
+    /// </summary>
+    public static bool IsNoConnection(Exception ex) => ex switch
+    {
+        HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError
+            or HttpRequestError.NameResolutionError } => true,
+        OperationCanceledException { InnerException: TimeoutException } => true,
+        _ => false,
+    };
+
     /// <summary>Short English wording of a cause for status lines and the ICT ticket; null when unknown.</summary>
     public static string? Describe(string? cause) => cause switch
     {

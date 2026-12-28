@@ -23,6 +23,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         {
             await sessions.LoginJitterAsync(ct);
             ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile
+            if (sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _)) throw Unreachable(server, markCause);
         }
 
         try
@@ -55,7 +56,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             var cause = NasCause.From(ex);
             log.LogWarning("NAS sign-in got no answer: server {Server}, error {Error}, cause {Cause}, user {UserId}, kind {Kind}",
                 server, ex.GetType().Name, cause, userId, kind);
-            sessions.MarkUnreachable(server, DateTime.UtcNow, cause);
+            sessions.MarkUnreachable(server, DateTime.UtcNow, cause, NasCause.IsNoConnection(ex));
             if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.Unreachable, cause);
             throw Unreachable(server, cause);
         }
@@ -66,7 +67,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
     public static async Task<T> GuardAsync<T>(string server, Func<Task<T>> call, CancellationToken ct)
     {
         try { return await call(); }
-        catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server, NasCause.From(ex)); }
+        catch (Exception ex) when (IsTransport(ex, ct)) { throw Unreachable(server, NasCause.From(ex), NasCause.IsNoConnection(ex)); }
     }
 
     private void ThrowIfHeld(string key, string server, Guid? userId)
@@ -80,8 +81,8 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         throw new SynoException(reason.Message(), failure: reason);
     }
 
-    public static SynoException Unreachable(string server, string? cause = null) =>
-        new($"The file server '{server}' is not reachable right now.", failure: NasFailure.Unreachable) { Cause = cause };
+    public static SynoException Unreachable(string server, string? cause = null, bool noConnection = false) =>
+        new($"The file server '{server}' is not reachable right now.", failure: NasFailure.Unreachable) { Cause = cause, NoConnection = noConnection };
 
     /// <summary>A transport failure (timeout, refused, TLS, HTTP), not the caller cancelling.</summary>
     public static bool IsTransport(Exception ex, CancellationToken ct) =>
