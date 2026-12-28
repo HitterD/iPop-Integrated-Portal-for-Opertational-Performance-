@@ -108,8 +108,7 @@ data:
   Oidc__Enabled: "true"
   Oidc__AllowHttp: "true"
   Logging__LogLevel__Default: "Information"
-  Logging__LogLevel__Microsoft.AspNetCore: "Warning"
-  Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: "Warning"
+  # No names with a dot or dash here: the API starts through sh, which drops them. Levels per category: src/IPop.Api/appsettings.json.
   Logging__Console__FormatterName: "simple"
   TZ: "Asia/Jakarta"
 ---
