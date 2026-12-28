@@ -119,7 +119,10 @@ public record NoteTodoDueDto(string Key, Guid? AssigneeId, string Due, string Te
 
 public record NoteSnapshotRequest(string State, long BaseVersion, IReadOnlyList<long> MergedUpdateIds,
     string? PlainText, int TodoDone, int TodoTotal, IReadOnlyList<NoteTodoDueDto>? TodoDue = null, IReadOnlyList<Guid>? LinksTo = null,
-    IReadOnlyList<NoteTodoTaskLinkDto>? TodoTasks = null);
+    IReadOnlyList<NoteTodoTaskLinkDto>? TodoTasks = null,
+    // true = the page right before or right after a restore: always kept as its own version. false = an ordinary save.
+    // null = an older editor that cannot tell the two apart, so its versions are not thinned to one per hour.
+    bool? Restore = null);
 
 public record NoteSnapshotResultDto(long Version);
 

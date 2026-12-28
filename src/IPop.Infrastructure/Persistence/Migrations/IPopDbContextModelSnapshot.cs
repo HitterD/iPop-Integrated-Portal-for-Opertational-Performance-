@@ -4496,6 +4496,10 @@ namespace IPop.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("NamedById")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Origin")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<Guid>("PageId")
                         .HasColumnType("uuid");
 

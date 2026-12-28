@@ -1525,6 +1525,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Title).HasMaxLength(200);
             e.Property(x => x.Name).HasMaxLength(100);
             e.Property(x => x.Contributors).HasMaxLength(2000);
+            e.Property(x => x.Origin).HasMaxLength(16);
             e.HasIndex(x => new { x.PageId, x.CreatedAt });
             e.HasOne<NotePage>().WithMany().HasForeignKey(x => x.PageId).OnDelete(DeleteBehavior.Cascade);
         });
