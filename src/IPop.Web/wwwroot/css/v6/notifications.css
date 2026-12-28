@@ -455,6 +455,8 @@
   visibility: hidden;
 }
 .topbar-right .notif-pop.on { visibility: visible; }
+/* Hidden is not stopped: the loading placeholders kept the main thread busy on every idle page until the bell was opened. */
+.topbar-right .notif-pop:not(.on) .skel { animation-play-state: paused; }
 
 .topbar-right .apple-notif-pop-card {
   width: 100% !important;
