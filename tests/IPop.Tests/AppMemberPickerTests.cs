@@ -4,6 +4,7 @@ using Bunit;
 using IPop.Web.Components;
 using IPop.Web.Components.Mail;
 using IPop.Web.Services;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -90,7 +91,9 @@ public class AppMemberPickerTests
         }
 
         public void Type(string text) => Cut.Find("input").Input(text);
-        public void Enter() => Cut.Find("input").KeyDown("Enter");
+        /// Awaited: KeyDown alone returns while the key is still queued if the dispatcher is busy, as it can be just
+        /// after <see cref="Release"/>.
+        public Task Enter() => Cut.Find("input").KeyDownAsync(new KeyboardEventArgs { Key = "Enter" });
         public string[] Options() => [.. Cut.FindAll(".member-picker-opt .n").Select(n => n.TextContent.Trim())];
 
         /// Ends the debounce on the renderer's dispatcher, so the search starts (and, unless held, renders) inline.
@@ -120,16 +123,16 @@ public class AppMemberPickerTests
         // neither during the debounce nor while the "bud" search is in flight.
         t.Type("bud");
         Assert.Empty(t.Options());
-        t.Enter();
+        await t.Enter();
         await t.Debounce();
         Assert.Equal(2, t.Handler.Calls);
-        t.Enter();
+        await t.Enter();
         Assert.Empty(t.Options());
         Assert.Empty(t.Picked);
 
         await t.Release();
         Assert.Equal(["Person bud"], t.Options());
-        t.Enter();
+        await t.Enter();
         Assert.Equal("NIK-bud", Assert.Single(t.Picked)!.Nik);
     }
 
@@ -147,7 +150,7 @@ public class AppMemberPickerTests
 
         await t.Release();
         Assert.Equal(["Person budi"], t.Options());
-        t.Enter();
+        await t.Enter();
         Assert.Equal("NIK-budi", Assert.Single(t.Picked)!.Nik);
     }
 
