@@ -472,8 +472,9 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
         // Office rule: another person's NIK goes to Admin only; the author still gets their own.
         var authorNik = isAuthor || await Search.PeopleViewer.CanSeeNikAsync(db, viewerId, ct) ? p.Author.Nik : "";
         var targetDtos = await NewsUserTargets.ToDtosAsync(db, p.Targets.Select(t => (t.Kind, t.Value)), ct);
+        var (body, bodyFormat) = NewsHtml.Normalize(p.Body, p.BodyFormat);
         return new NewsDetailDto(
-            p.Id, p.Type, p.Title, p.BodyFormat == "html" ? NewsHtml.Sanitize(p.Body) : p.Body, NormalizeStatus(p.Status), p.AuthorId, p.Author.Name, authorNik,
+            p.Id, p.Type, p.Title, bodyFormat == "html" ? NewsHtml.Sanitize(body) : body, NormalizeStatus(p.Status), p.AuthorId, p.Author.Name, authorNik,
             p.ApproverId, p.Approver?.Name, p.RejectionReason,
             p.PublishAt, p.PublishedAt, p.IsPinned, p.PinnedAt, p.RequiresAcknowledgement,
             targetDtos,
@@ -489,7 +490,7 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             CanDelete: canManage || isAuthor,
             CanPublish: canManage,
             Video: (await VideoBriefsAsync([newsId], ct)).GetValueOrDefault(newsId),
-            BodyFormat: p.BodyFormat,
+            BodyFormat: bodyFormat,
             ContentVersion: p.ContentVersion,
             CoverMediaId: p.CoverMediaId,
             CoverMode: p.CoverMode);
@@ -699,8 +700,10 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
             var titlePrefix = isCondolence ? "[Condolence] " : (isMandatory ? "[Required Reading] " : (isMemo ? "[Memo] " : "[News] "));
             var priority = (isMandatory || isCondolence) ? "high" : "normal";
             var preview = post.Title.Trim();
-            var body = post.BodyFormat == "html" ? Mail.MailHtml.ToPlainText(post.Body) : post.Body;
-            var snippet = body?.Length > 120 ? body[..120] + "..." : body;
+            // Text first, then the cut: half a tag is not markup to anyone who reads this later.
+            var (body, format) = NewsHtml.Normalize(post.Body, post.BodyFormat);
+            if (format == "html") body = NewsHtml.ToPlainText(body, format);
+            var snippet = body.Length > 120 ? body[..120] + "..." : body;
             var recipients = await GetTargetedUserIdsAsync(post.Id, ct);
             if (recipients.Count == 0) return;
 

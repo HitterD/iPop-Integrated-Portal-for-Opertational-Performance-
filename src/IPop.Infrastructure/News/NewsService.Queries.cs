@@ -102,12 +102,13 @@ public sealed partial class NewsService
         var videos = await VideoBriefsAsync(postIds, ct);
         var people = await NewsUserTargets.LookupAsync(db, items.SelectMany(p => p.Targets).Select(t => (t.Kind, t.Value)), ct);
 
+        var bodies = items.ToDictionary(p => p.Id, p => NewsHtml.Normalize(p.Body, p.BodyFormat));
         var summaries = items.Select(p => new NewsSummaryDto(
             p.Id, p.Type, p.Title, NormalizeStatus(p.Status), p.Author.Name, AuthorNik: "", // unused by the list; detail carries it for the avatar
             p.PublishAt, p.PublishedAt, p.IsPinned, p.PinnedAt, p.RequiresAcknowledgement,
             p.Targets.Select(t => NewsUserTargets.ToDto(t.Kind, t.Value, people)).ToList(),
             ackedIds.Contains(p.Id), p.CreatedAt, p.UpdatedAt,
-            Summary: Excerpt(p.BodyFormat == "html" ? Mail.MailHtml.ToPlainText(p.Body) : p.Body, 160),
+            Summary: Excerpt(bodies[p.Id] is (var html, "html") ? NewsHtml.ToPlainText(html, "html") : p.Body, 160),
             IsRead: readIds.Contains(p.Id),
             IsSaved: savedIds.Contains(p.Id),
             ViewCount: views.GetValueOrDefault(p.Id),
@@ -115,7 +116,7 @@ public sealed partial class NewsService
             AckDueAt: p.AckDueAt,
             EditedAt: p.EditedAt,
             Video: videos.GetValueOrDefault(p.Id),
-            BodyFormat: p.BodyFormat,
+            BodyFormat: bodies[p.Id].Format,
             ContentVersion: p.ContentVersion,
             CoverMediaId: p.CoverMediaId,
             CoverMode: p.CoverMode)).ToList();
