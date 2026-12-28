@@ -217,7 +217,8 @@ public sealed partial class ChatService : IChatService
         var segs = MentionParser.Parse(content);
         var roomType = await db.ChatRooms.AsNoTracking().Where(r => r.Id == roomId).Select(r => r.Type).FirstOrDefaultAsync(ct) ?? "group";
         var members = await db.ChatRoomMembers.AsNoTracking().Where(m => m.RoomId == roomId).ToListAsync(ct);
-        var dict = members.ToDictionary(m => m.UserId, m => m.LeftAt == null);
+        // Someone who left and came back has a row per stay: one entry per person, active when any row is.
+        var dict = members.GroupBy(m => m.UserId).ToDictionary(g => g.Key, g => g.Any(m => m.LeftAt == null));
         // @all: active members, unless switched off for members, and capped per person per group (see ChatService.MentionAll.cs).
         // Only asked when the text actually has one: no extra queries for ordinary messages.
         var mayAll = segs.Any(s => s is MentionSegment.All) && await MayMentionAllAsync(roomId, senderId, roomType, excludeMessageId, ct);

@@ -106,6 +106,39 @@ public class ChatHubSendResultTests
         Assert.Contains("messageAck", sent); // older clients still get the ack event
     }
 
+    /// Someone who left, or was removed, and came back has two membership rows: that stopped the whole group from sending.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Everyone_can_send_in_a_group_somebody_came_back_to(bool removed)
+    {
+        using var t = new TestDb();
+        var (owner, back, third) = (t.AddUser("RJ1"), t.AddUser("RJ2"), t.AddUser("RJ3"));
+        var room = t.AddRoom("group", "Line 2");
+        t.AddMember(room.Id, owner.Id, "owner"); t.AddMember(room.Id, back.Id); t.AddMember(room.Id, third.Id);
+        var gone = removed
+            ? await t.NewChatService().RemoveMemberAsync(owner.Id, room.Id, back.Id, default)
+            : await t.NewChatService().LeaveGroupAsync(back.Id, room.Id, default);
+        Assert.True(gone.Success, gone.Error);
+        Assert.True((await t.NewChatService().AddMemberAsync(owner.Id, room.Id, back.Id, default)).Success);
+
+        foreach (var sender in new[] { owner, back, third })
+        {
+            var (hub, _) = Hub(t, Principal(sender.Id, sender.Nik));
+            foreach (var text in new[] { "plain", $"@[Back](u:{back.Id:D}) hi", "@[all](all) hi" })
+            {
+                var r = await hub.SendMessage(new SendMessageHubRequest(room.Id, text, Guid.NewGuid(), null, "text"));
+                Assert.True(r.Success, $"{sender.Nik}: {r.Error}");
+            }
+            var file = new IPop.Core.Entities.ChatAttachment { Id = Guid.NewGuid(), FileName = "a.png", MimeType = "image/png", SynologyServer = "local", SynologyPath = $"chat-files/{room.Id:N}/a.png", CreatedAt = DateTime.UtcNow };
+            t.Db.ChatAttachments.Add(file);
+            t.Db.SaveChanges();
+            var withFile = await hub.SendMessage(new SendMessageHubRequest(room.Id, "", Guid.NewGuid(), null, "text", [file.Id]));
+            Assert.True(withFile.Success, $"{sender.Nik}: {withFile.Error}");
+        }
+        Assert.Equal(12, t.Verify().ChatMessages.Count(m => m.RoomId == room.Id && m.Type == "text"));
+    }
+
     [Fact]
     public async Task Same_key_retry_returns_the_same_message_instead_of_a_duplicate()
     {
