@@ -147,7 +147,7 @@ public sealed partial class FilePlacement(IFileAccessService files, BinProbeCach
         }
         catch (FilePlacementException) { throw; }
         catch (OperationCanceledException) { throw; } // whatever is in scratch stays there
-        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure == NasFailure.None)
+        catch (SynoException ex) when (!ex.IsAuthFailure && ex.Failure is NasFailure.None or NasFailure.AccountChanged)
         {
             var where = stage switch
             {

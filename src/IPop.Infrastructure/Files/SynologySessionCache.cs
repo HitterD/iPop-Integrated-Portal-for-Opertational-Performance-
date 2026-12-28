@@ -6,6 +6,9 @@ using IPop.Application.Files;
 
 namespace IPop.Infrastructure.Files;
 
+/// <summary>A FileStation session and the NAS account it belongs to.</summary>
+public readonly record struct NasSession(string Sid, string Account);
+
 /// <summary>
 /// Process-wide store of FileStation session ids. <see cref="FileAccessService"/> is scoped (it
 /// holds a DbContext), so a cache on the service itself died with every request and each
@@ -155,7 +158,7 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
 
     public void ClearStoredFailure(Guid userId, string server) => _storedFailures.TryRemove((userId, server), out _);
 
-    private readonly ConcurrentDictionary<(Guid, string), string> _sids = new();
+    private readonly ConcurrentDictionary<(Guid, string), NasSession> _sids = new();
     private readonly ConcurrentDictionary<(Guid, string), SemaphoreSlim> _locks = new();
 
     public string? ServiceSid { get; set; }
@@ -163,12 +166,14 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
 
     public bool TryGet(Guid userId, string server, out string sid)
     {
-        var found = _sids.TryGetValue((userId, server), out var s);
-        sid = s ?? "";
+        var found = TryGetSession(userId, server, out var s);
+        sid = found ? s.Sid : "";
         return found;
     }
 
-    public void Set(Guid userId, string server, string sid) => _sids[(userId, server)] = sid;
+    public bool TryGetSession(Guid userId, string server, out NasSession session) => _sids.TryGetValue((userId, server), out session);
+
+    public void Set(Guid userId, string server, NasSession session) => _sids[(userId, server)] = session;
 
     public void Remove(Guid userId, string server) => _sids.TryRemove((userId, server), out _);
 

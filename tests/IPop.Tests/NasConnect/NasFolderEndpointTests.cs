@@ -27,10 +27,10 @@ public class NasFolderEndpointTests(ITestOutputHelper output)
         public Task<bool> IsAllowedAsync(Guid userId, string permissionCode, string? departmentCode, CancellationToken ct = default) => Task.FromResult(true);
     }
 
-    private static FileAccessService Svc(NasHarness h, LoopbackNas nas) =>
+    internal static FileAccessService Svc(NasHarness h, LoopbackNas nas) =>
         new(new IPopDbContext(h.Tdb.Options), nas.Gateway, h.Protector, h.Cfg, h.Log, h.Cache);
 
-    private static async Task<(WebApplication App, HttpClient Http)> StartAsync(NasHarness h, LoopbackNas nas, Guid me)
+    internal static async Task<(WebApplication App, HttpClient Http)> StartAsync(NasHarness h, LoopbackNas nas, Guid me)
     {
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseUrls("http://127.0.0.1:0");

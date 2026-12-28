@@ -93,6 +93,11 @@ public interface IFileAccessService
     /// <summary>Ensures a live session for one site (may sign in), then returns its status.</summary>
     Task<SiteStatus> CheckSiteAsync(Guid userId, string server, CancellationToken ct)
         => Task.FromResult(new SiteStatus(server, SiteStates.Unchecked, null, null, null));
+    /// <summary>
+    /// Everything this instance does from now on for the user on this site must run with this NAS account; with another one it
+    /// fails (<see cref="NasFailure.AccountChanged"/>). For work that was asked for earlier, like a queued transfer.
+    /// </summary>
+    void ExpectAccount(Guid userId, string server, string account) { }
     void DropSession(Guid userId, string server);
     void DropAllSessions(Guid userId);
 

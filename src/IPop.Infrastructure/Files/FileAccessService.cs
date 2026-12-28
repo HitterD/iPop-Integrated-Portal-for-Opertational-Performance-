@@ -208,12 +208,12 @@ public partial class FileAccessService(
         try
         {
             var start = content.Position;
-            var sid = await GetSidAsync(userId, server, ct);
+            var sid = await GetOperationSidAsync(userId, server, ct);
             try { await Guard(userId, server, async () => { await gateway.UploadAsync(server, sid, dir, filename, content, overwrite, ct); return true; }, ct); }
             catch (SynoException ex) when (ex.IsSessionExpired)
             {
                 _sessions.Remove(userId, server);
-                var fresh = await GetSidAsync(userId, server, ct);
+                var fresh = await GetOperationSidAsync(userId, server, ct);
                 content.Position = start;
                 await Guard(userId, server, async () => { await gateway.UploadAsync(server, fresh, dir, filename, content, overwrite, ct); return true; }, ct);
             }
@@ -233,18 +233,24 @@ public partial class FileAccessService(
     {
         if (_sessions.HasNoConnection(NormalizeServer(server), DateTime.UtcNow, out var cause))
             throw SynologyAuth.Unreachable(server, cause);
-        return await WithSid(server, userId, action, ct);
+        // After a change of account the page simply shows the new account's files.
+        return await WithSessionAsync(server, userId, async (u, s, c) => (await GetSessionAsync(u, s, c)).Sid, action, ct);
     }
 
-    private async Task<T> WithSid<T>(string server, Guid userId, Func<string, CancellationToken, Task<T>> action, CancellationToken ct)
+    /// <summary>A step of an operation: never with another NAS account than the steps before (<see cref="GetOperationSidAsync"/>).</summary>
+    private Task<T> WithSid<T>(string server, Guid userId, Func<string, CancellationToken, Task<T>> action, CancellationToken ct)
+        => WithSessionAsync(server, userId, GetOperationSidAsync, action, ct);
+
+    private async Task<T> WithSessionAsync<T>(string server, Guid userId, Func<Guid, string, CancellationToken, Task<string>> getSid,
+        Func<string, CancellationToken, Task<T>> action, CancellationToken ct)
     {
         server = NormalizeServer(server);
-        var sid = await GetSidAsync(userId, server, ct);
+        var sid = await getSid(userId, server, ct);
         try { return await Guard(userId, server, () => action(sid, ct), ct); }
         catch (SynoException ex) when (ex.IsSessionExpired)
         {
             _sessions.Remove(userId, server);
-            var fresh = await GetSidAsync(userId, server, ct);
+            var fresh = await getSid(userId, server, ct);
             return await Guard(userId, server, () => action(fresh, ct), ct);
         }
     }
@@ -273,10 +279,10 @@ public partial class FileAccessService(
     private Task WithSid(string server, Guid userId, Func<string, CancellationToken, Task> action, CancellationToken ct)
         => WithSid<bool>(server, userId, async (sid, c) => { await action(sid, c); return true; }, ct);
 
-    private async Task<string> GetSidAsync(Guid userId, string server, CancellationToken ct)
+    private async Task<NasSession> GetSessionAsync(Guid userId, string server, CancellationToken ct)
     {
         server = NormalizeServer(server);
-        if (_sessions.TryGet(userId, server, out var cached)) return cached;
+        if (_sessions.TryGetSession(userId, server, out var cached)) return cached;
         if (_sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _))
             throw SynologyAuth.Unreachable(server, markCause);
 
@@ -284,7 +290,7 @@ public partial class FileAccessService(
         await gate.WaitAsync(ct);
         try
         {
-            if (_sessions.TryGet(userId, server, out var raced)) return raced;
+            if (_sessions.TryGetSession(userId, server, out var raced)) return raced;
             // Whoever held the lock may just have found the NAS down: don't wait for the same connect again.
             if (_sessions.TryGetUnreachable(server, DateTime.UtcNow, out markCause, out _))
                 throw SynologyAuth.Unreachable(server, markCause);
@@ -296,7 +302,7 @@ public partial class FileAccessService(
         finally { gate.Release(); }
     }
 
-    private async Task<string> LoginAsync(Guid userId, string server, CancellationToken ct)
+    private async Task<NasSession> LoginAsync(Guid userId, string server, CancellationToken ct)
     {
         var row = await db.SynologyCredentials.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct)
             ?? throw new SynoException("No Synology credential stored", failure: NasFailure.NoCredential);
@@ -311,7 +317,7 @@ public partial class FileAccessService(
         try { sid = await Auth.LoginAsync(server, row.Username, password, userId, SynologyAuth.Kind.Stored, ct); }
         // There was no session when this sign-in was sent: the user has signed in with a new password meanwhile,
         // and the answer is about the old one.
-        catch (SynoException) when (_sessions.TryGet(userId, server, out var newer))
+        catch (SynoException) when (_sessions.TryGetSession(userId, server, out var newer))
         {
             return newer;
         }

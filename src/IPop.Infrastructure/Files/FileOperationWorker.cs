@@ -12,7 +12,8 @@ using Microsoft.Extensions.Logging;
 
 namespace IPop.Infrastructure.Files;
 
-public record FileTransferItem(string Path, string Name, long Size);
+/// <summary>One file of a transfer. The accounts are the NAS accounts the user had when asking for it (null: not known).</summary>
+public record FileTransferItem(string Path, string Name, long Size, string? SourceAccount = null, string? DestAccount = null);
 
 public class FileOperationWorker(
     IServiceScopeFactory scopes,
@@ -122,11 +123,17 @@ public class FileOperationWorker(
         var destDir = string.IsNullOrWhiteSpace(op.DestDir) ? "/" : op.DestDir.Trim();
         // Nothing is overwritten (audit item 62, B-4): a name that is already in the destination fails that
         // file with a clear message and leaves the existing one alone.
-        var taken = await DestinationNamesAsync(fileSvc, op, destDir, ct);
+        HashSet<string> taken = [];
+        // Another NAS account since the user asked for this: its "/home" is another folder, so the rest is not done.
+        var accountChanged = false;
+        if (items.FirstOrDefault()?.SourceAccount is { } from) fileSvc.ExpectAccount(op.UserId, op.SourceServer, from);
+        if (items.FirstOrDefault()?.DestAccount is { } to) fileSvc.ExpectAccount(op.UserId, op.DestServer, to);
+        try { taken = await DestinationNamesAsync(fileSvc, op, destDir, ct); }
+        catch (SynoException ex) when (ex.Failure == NasFailure.AccountChanged) { accountChanged = true; }
 
         foreach (var item in items)
         {
-            if (ct.IsCancellationRequested) break;
+            if (accountChanged || ct.IsCancellationRequested) break;
 
             var nameTaken = false;
             try
@@ -176,7 +183,7 @@ public class FileOperationWorker(
                     if (op.Kind.Equals("move", StringComparison.OrdinalIgnoreCase))
                     {
                         try { await fileSvc.DeleteAsync(op.UserId, op.SourceServer, item.Path, ct); }
-                        catch { /* non-fatal source removal failure */ }
+                        catch (Exception ex) when (ex is not SynoException { Failure: NasFailure.AccountChanged }) { /* non-fatal source removal failure */ }
                     }
                 }
 
@@ -186,6 +193,7 @@ public class FileOperationWorker(
             catch (Exception ex)
             {
                 failed++;
+                accountChanged = ex is SynoException { Failure: NasFailure.AccountChanged };
                 op.Error = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
                 // no exception object or message: both can quote the file name. op.Error (database) keeps the message.
                 logger.LogWarning("Failed to transfer file {Number} of {Total} (.{Extension}) in op {Id}: {Error}\n{Stack}",
@@ -205,6 +213,11 @@ public class FileOperationWorker(
             }
         }
 
+        if (accountChanged)
+        {
+            op.FailedFiles = failed = items.Count - completed;
+            op.Error = NasFailure.AccountChanged.Message();
+        }
         op.FinishedAt = DateTime.UtcNow;
         op.Status = failed > 0 ? (completed > 0 ? "CompletedWithErrors" : "Failed") : "Completed";
         if (ct.IsCancellationRequested && completed + failed < items.Count)
@@ -234,7 +247,7 @@ public class FileOperationWorker(
             {
                 var title = failed > 0 ? "Transfer Finished with Errors" : "File Transfer Complete";
                 var body = failed > 0
-                    ? $"{completed} file(s) transferred, {failed} failed."
+                    ? $"{completed} file(s) transferred, {failed} failed.{(accountChanged ? " " + op.Error : "")}"
                     : $"{completed} file(s) transferred to {op.DestServer}.";
                 // Awaited: the gateway uses this scope's DbContext, which is disposed as soon as
                 // we return — a fire-and-forget publish raced (or outlived) it and was lost.

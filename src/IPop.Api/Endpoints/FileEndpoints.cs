@@ -258,7 +258,11 @@ public static class FileEndpoints
                 return Results.Json(new { code = "synology_credential_required", message = $"Connect to {req.DestServer} first." }, statusCode: 401);
             }
 
-            var transferItems = req.Paths.Select(p => new FileTransferItem(p, Path.GetFileName(p), 0)).ToList();
+            // The transfer runs later: it must still be the same NAS accounts then.
+            var accounts = await svc.ListCredentialsAsync(userId.Value, ct);
+            string? AccountOn(string server) => accounts.FirstOrDefault(c => c.Server.Equals(server.Trim(), StringComparison.OrdinalIgnoreCase))?.Username;
+            var (from, to) = (AccountOn(req.SourceServer), AccountOn(req.DestServer));
+            var transferItems = req.Paths.Select(p => new FileTransferItem(p, Path.GetFileName(p), 0, from, to)).ToList();
             var op = new FileOperation
             {
                 Id = Guid.NewGuid(),
