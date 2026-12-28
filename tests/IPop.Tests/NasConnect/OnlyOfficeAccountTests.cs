@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,18 +22,41 @@ namespace IPop.Tests.NasConnect;
 /// a fake Document Server, all on 127.0.0.1.
 public class OnlyOfficeAccountTests
 {
-    private const string Secret = "unit-test-onlyoffice-secret-0123456789abcdef";
-    private const string Edited = "the-edited-document";
-    private const string HomeDoc = "/home/a.docx";
-    private const string SharedDoc = "/ict/KPI/a.docx";
+    internal const string Secret = "unit-test-onlyoffice-secret-0123456789abcdef";
+    internal const string Edited = "the-edited-document";
+    internal const string HomeDoc = "/home/a.docx";
+    internal const string SharedDoc = "/ict/KPI/a.docx";
 
     private sealed class AllowAll : IPermissionEvaluator
     {
         public Task<bool> IsAllowedAsync(Guid userId, string permissionCode, string? departmentCode, CancellationToken ct = default) => Task.FromResult(true);
     }
 
-    private sealed class Office : IAsyncDisposable
+    internal sealed class Pushes : IRealtime
     {
+        public readonly List<(string Nik, string Event, object? Payload)> Sent = [];
+        public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => ToUsersAsync([nik], evt, payload, ct);
+        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default)
+        {
+            Sent.AddRange(niks.Select(n => (n, evt, payload)));
+            return Task.CompletedTask;
+        }
+    }
+
+    internal sealed class Office : IAsyncDisposable
+    {
+        public readonly Pushes Pushes = new();
+        /// The Document Server's kept copies ("forgotten" files) and the documents someone has open, by document key.
+        public readonly Dictionary<string, string> Copies = [];
+        public readonly HashSet<string> Open = [];
+        public readonly List<string> Commands = [];
+        public bool Down;
+        public IServiceProvider Services => _app.Services;
+        public HttpClient Http => _http;
+        public void Be(Guid user) => _nik = user == Colleague ? "99702" : user == S.Me ? "99701" : "99703";
+        public readonly Guid Stranger;
         public readonly NasAccountSwitchTests.Scene S = new();
         public readonly Guid Colleague;
         private WebApplication _app = null!;
@@ -44,6 +66,7 @@ public class OnlyOfficeAccountTests
         private Office()
         {
             Colleague = S.H.Tdb.AddUser("99702").Id;
+            Stranger = S.H.Tdb.AddUser("99703").Id;
             S.Reply = call => call == "List.getinfo"
                 ? """{"success":true,"data":{"files":[{"path":"/x","additional":{"size":7,"time":{"mtime":1765000000}}}]}}""" : null;
         }
@@ -62,21 +85,42 @@ public class OnlyOfficeAccountTests
             b.Services.AddScoped(_ => new IPopDbContext(o.S.H.Tdb.Options));
             b.Services.AddScoped<IFileAccessService>(_ => o.S.Svc());
             b.Services.AddSingleton<IPermissionEvaluator, AllowAll>();
-            b.Services.AddSingleton(DispatchProxy.Create<IRealtime, MailNikPrivacyTests.NullProxy>());
+            b.Services.AddSingleton<IRealtime>(o.Pushes);
+            b.Services.AddScoped<KeptEdits>();
+            b.Services.AddHttpClient<OnlyOfficeCommands>();
             var app = o._app = b.Build();
             app.Use((http, next) =>
             {
-                var id = o._nik == "99701" ? o.S.Me : o.Colleague;
+                var id = o._nik == "99701" ? o.S.Me : o._nik == "99702" ? o.Colleague : o.Stranger;
                 http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, id.ToString()), new Claim("nik", o._nik)], "test"));
                 return next(http);
             });
             app.UseAuthorization();
             app.MapOnlyOffice();
+            app.MapKeptEdits();
+            app.MapPost("/command", o.Command);
+            app.MapGet("/cache/files/forgotten/{key}/output.docx/output.docx", (string key) => Results.Text(o.Copies[key]));
             app.MapGet("/cache/files/{**rest}", () => Results.Text(Edited));   // the Document Server
             await app.StartAsync();
             app.Configuration["OnlyOffice:ServerUrl"] = app.Urls.First();
             o._http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
             return o;
+        }
+
+        /// Behaves like the real one (9.4.0): error 1 = no such document or copy.
+        private IResult Command(JsonElement body)
+        {
+            if (Down) return Results.StatusCode(502);
+            var c = OnlyOfficeJwt.Validate(body.GetProperty("token").GetString(), Secret, DateTimeOffset.UtcNow, requireExp: true)!.Value;
+            var (name, key) = (c.GetProperty("c").GetString()!, c.GetProperty("key").GetString()!);
+            lock (Commands) Commands.Add(name + " " + key);
+            return name switch
+            {
+                "info" => Open.Contains(key) ? Results.Json(new { error = 0, users = new[] { "someone" } }) : Results.Json(new { error = 1 }),
+                "getForgotten" => Copies.ContainsKey(key) ? Results.Json(new { error = 0, url = $"https://public/onlyoffice/cache/files/forgotten/{key}/output.docx/output.docx?md5=x" }) : Results.Json(new { error = 1 }),
+                "deleteForgotten" => Results.Json(new { error = Copies.Remove(key) ? 0 : 1 }),
+                _ => Results.Json(new { error = 5 }),
+            };
         }
 
         public async Task<JsonElement> OpenAsync(string path, bool asColleague = false)
@@ -98,7 +142,10 @@ public class OnlyOfficeAccountTests
         {
             var res = await PostAsync(CallbackUrl(config), Key(config), status, editors);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);   // anything else makes the Document Server retry instead
-            return (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetInt32() == 0;
+            var saved = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetInt32() == 0;
+            if (status == 2 && saved) Copies.Remove(Key(config));
+            if (status == 2 && !saved) Copies[Key(config)] = Edited;
+            return saved;
         }
 
         public Task<HttpResponseMessage> PostAsync(string url, string key, int status, params Guid[] editors)
@@ -106,7 +153,9 @@ public class OnlyOfficeAccountTests
             var body = new JsonObject
             {
                 ["status"] = status, ["key"] = key, ["url"] = "http://docs/cache/files/data/output.docx",
-                ["users"] = new JsonArray(editors.Select(e => (JsonNode)e.ToString()).ToArray()),
+                // The real one names only the last editor in "users", and all of them in the history.
+                ["users"] = new JsonArray(editors.TakeLast(1).Select(e => (JsonNode)e.ToString()).ToArray()),
+                ["history"] = new JsonObject { ["changes"] = new JsonArray(editors.Select(e => (JsonNode)new JsonObject { ["user"] = new JsonObject { ["id"] = e.ToString() } }).ToArray()) },
             };
             return _http.PostAsJsonAsync(url, new { token = OnlyOfficeJwt.Sign(body, Secret, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5)) });
         }

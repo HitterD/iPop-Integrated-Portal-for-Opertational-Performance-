@@ -1,3 +1,4 @@
+using IPop.Api.Endpoints;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace IPop.Api;
@@ -10,6 +11,8 @@ public static class CoreServices
     public static IServiceCollection AddIPopCoreServices(this IServiceCollection services)
     {
         services.AddMemoryCache();   // OnlyOffice doc keys / SSO pending requests
+        services.AddScoped<KeptEdits>();
+        services.AddHttpClient<OnlyOfficeCommands>();
         return services;
     }
 }

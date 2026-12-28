@@ -32,6 +32,7 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<SynologyCredential> SynologyCredentials => Set<SynologyCredential>();
     public DbSet<FileOperation> FileOperations => Set<FileOperation>();
+    public DbSet<KeptEdit> KeptEdits => Set<KeptEdit>();
     public DbSet<UserPermissionOverride> UserPermissionOverrides => Set<UserPermissionOverride>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
     public DbSet<UserFavoriteContact> UserFavoriteContacts => Set<UserFavoriteContact>();
@@ -443,6 +444,22 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.Property(x => x.Error).HasMaxLength(1000);
             e.HasIndex(x => new { x.UserId, x.CreatedAt });
             e.HasIndex(x => x.Status);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<KeptEdit>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DocKey).HasMaxLength(128);
+            e.Property(x => x.Server).HasMaxLength(16);
+            e.Property(x => x.Reason).HasMaxLength(24);
+            e.Property(x => x.State).HasMaxLength(16);
+            e.HasIndex(x => x.DocKey).IsUnique();
+            e.HasMany(x => x.Authors).WithOne().HasForeignKey(x => x.KeptEditId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<KeptEditAuthor>(e =>
+        {
+            e.HasKey(x => new { x.KeptEditId, x.UserId });
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 

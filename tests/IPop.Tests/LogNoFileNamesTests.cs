@@ -252,13 +252,14 @@ public class LogNoFileNamesTests : IDisposable
             b.Services.AddSingleton(proxy);
             b.Services.AddSingleton(new HttpClient(new DocServer()));
             b.Services.AddSingleton(typeof(IRealtime), MailStub<IRealtime>());
+            b.Services.AddScoped<KeptEdits>();
         }, app => app.MapOnlyOffice());
 
         var exp = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
         var cfg = host.App.Services.GetRequiredService<IConfiguration>();
         var token = OnlyOfficeEndpoints.CreateFileToken(OnlyOfficeEndpoints.LinkKey(cfg), user.Id, "spj", path, exp);
         var url = $"/api/onlyoffice/callback?server=spj&path={Uri.EscapeDataString(path)}&userId={user.Id}&exp={exp}&token={token}";
-        var body = new JsonObject { ["status"] = 2, ["key"] = "doc-key-1", ["url"] = "http://localhost:8088/cache/files/x" };
+        var body = new JsonObject { ["status"] = 2, ["key"] = "doc-key-1", ["users"] = new JsonArray(user.Id.ToString()), ["url"] = "http://localhost:8088/cache/files/x" };
         var signed = OnlyOfficeJwt.Sign(body, DocSecret, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5));
         var res = await host.Client.PostAsJsonAsync(url, new JsonObject { ["token"] = outcome == "unsigned" ? "nope" : signed });
 

@@ -24,7 +24,7 @@ public static class OnlyOfficeEndpoints
         // 1. Editor config for the signed-in browser. mode=view opens read-only ("Open full view");
         //    otherwise the editor opens in edit mode only when the user's NAS account may write the file.
         g.MapGet("/config", async (string server, string path, string? mode, HttpContext http, IConfiguration cfg, IPopDbContext db,
-            IFileAccessService fileSvc, IMemoryCache cache, CancellationToken ct) =>
+            IFileAccessService fileSvc, IMemoryCache cache, KeptEdits kept, CancellationToken ct) =>
         {
             var nik = http.User.FindFirst("nik")?.Value;
             if (string.IsNullOrWhiteSpace(nik)) return Results.Unauthorized();
@@ -71,6 +71,7 @@ public static class OnlyOfficeEndpoints
                 + (account is null ? "" : $"&account={Uri.EscapeDataString(account)}");
             var key = OnlyOfficeDocKey.Resolve(cache,
                 OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, info.Mtime, info.Size, canWrite, account));
+            if (canWrite) await kept.OpenedAsync(key, ct);
 
             var config = BuildConfig(docType, ext, cleanPath, key, canWrite,
                 downloadUrl: $"{internalApiUrl}/api/onlyoffice/file?{query}",
@@ -103,7 +104,7 @@ public static class OnlyOfficeEndpoints
         // 3. Save callback from the Document Server. Only accepted with the docserver's JWT (B-2); the file is
         //    written with the credential of a session member the NAS lets write it, never blindly the opener (B-3).
         g.MapPost("/callback", async (string server, string path, Guid userId, long? exp, string token, string? account, HttpContext http, IConfiguration cfg,
-            IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, IRealtime realtime, ILoggerFactory loggerFactory, CancellationToken ct) =>
+            IFileAccessService svc, HttpClient httpClient, IPopDbContext db, IMemoryCache cache, IRealtime realtime, IServiceScopeFactory scopes, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             var logger = loggerFactory.CreateLogger("OnlyOfficeEndpoints");
             if (!ValidateFileToken(LinkKey(cfg), userId, server, path, exp, token, account))
@@ -156,12 +157,14 @@ public static class OnlyOfficeEndpoints
                 // document is opened again with the same account.
                 if (account is not null)
                     foreach (var id in candidates) svc.ExpectAccount(id, server, account);
-                var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct);
+                var closed = payload.Status == 2;
+                NasFailure? why = null;
+                var saver = await PickSaverAsync(svc, candidates, server, cleanPath, logger, ct, (id, failure) => { if (id == userId) why = failure; });
                 if (saver is null)
                 {
                     logger.LogWarning("OnlyOffice save of a .{Extension} document (key {Key}) on {Server} (link of user {UserId}) refused: no editor in the session may write it on the NAS",
                         ChatLogText.Extension(cleanPath), payload.Key, server, userId);
-                    return Results.Json(new { error = 1 });
+                    return await NotSavedAsync(KeptEdits.ReasonOf(why));
                 }
 
                 try
@@ -171,7 +174,7 @@ public static class OnlyOfficeEndpoints
                     if (!response.IsSuccessStatusCode)
                     {
                         logger.LogError("Gagal mengunduh dokumen dari OnlyOffice URL: {StatusCode}", response.StatusCode);
-                        return Results.Json(new { error = 1 });
+                        return await NotSavedAsync(KeptEditReasons.NasError);
                     }
 
                     await using var fileStream = await response.Content.ReadAsStreamAsync(ct);
@@ -204,13 +207,35 @@ public static class OnlyOfficeEndpoints
                             OnlyOfficeDocKey.Compute(OnlyOfficeDocKey.Secret(cfg), server, cleanPath, after.Mtime, after.Size, edit: true, account),
                             payload.Key);
                     }
+                    await TrackAsync(k => k.SavedAsync(payload.Key ?? "", closed));
                 }
                 catch (Exception ex)
                 {
                     // no exception object or message: a NAS or I/O error may quote the path
                     logger.LogError("Gagal mengunggah dokumen editan OnlyOffice .{Extension} (key {Key}) di {Server} oleh user {UserId}: {Error}\n{Stack}",
                         ChatLogText.Extension(cleanPath), payload.Key, server, saver.Value, ChatLogText.Failure(ex), ex.StackTrace);
+                    return await NotSavedAsync((ex as SynoException)?.Failure == NasFailure.AccountChanged ? KeptEditReasons.AccountChanged : KeptEditReasons.NasError);
+                }
+
+                async Task<IResult> NotSavedAsync(string reason)
+                {
+                    if (!string.IsNullOrWhiteSpace(payload.Key))
+                        await TrackAsync(k => k.RefusedAsync(payload.Key, server, cleanPath, reason, KeptEdits.EditorsOf(signed.Value), closed));
                     return Results.Json(new { error = 1 });
+                }
+
+                // Its own scope and never the caller's token: the answer to the Document Server must not depend on it.
+                async Task TrackAsync(Func<KeptEdits, Task> action)
+                {
+                    try
+                    {
+                        await using var scope = scopes.CreateAsyncScope();
+                        await action(scope.ServiceProvider.GetRequiredService<KeptEdits>());
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError("Remembering the kept edits of document {Key} failed: {Error}", payload.Key, ChatLogText.Failure(ex));
+                    }
                 }
             }
 
@@ -297,21 +322,29 @@ public static class OnlyOfficeEndpoints
             .Where(id => id != Guid.Empty).Distinct();
 
     /// <summary>The first candidate whose own NAS account may overwrite the file, or null.</summary>
-    internal static async Task<Guid?> PickSaverAsync(IFileAccessService svc, IEnumerable<Guid> candidates, string server, string path, ILogger logger, CancellationToken ct)
+    internal static async Task<Guid?> PickSaverAsync(IFileAccessService svc, IEnumerable<Guid> candidates, string server, string path, ILogger logger, CancellationToken ct,
+        Action<Guid, NasFailure?>? refused = null)
     {
         foreach (var id in candidates)
-            if (await CanWriteSafeAsync(svc, id, server, path, logger, ct)) return id;
+            if (await CanWriteSafeAsync(svc, id, server, path, logger, ct, refused)) return id;
         return null;
     }
 
     /// Fails closed: a NAS error while checking (signed out, unreachable) skips that account.
-    private static async Task<bool> CanWriteSafeAsync(IFileAccessService svc, Guid userId, string server, string path, ILogger logger, CancellationToken ct)
+    private static async Task<bool> CanWriteSafeAsync(IFileAccessService svc, Guid userId, string server, string path, ILogger logger, CancellationToken ct,
+        Action<Guid, NasFailure?>? refused)
     {
-        try { return await svc.CanWriteAsync(userId, server, path, null, ct); }
+        try
+        {
+            if (await svc.CanWriteAsync(userId, server, path, null, ct)) return true;
+            refused?.Invoke(userId, null);   // the NAS says no
+            return false;
+        }
         catch (SynoException ex)
         {
             logger.LogInformation("OnlyOffice write check for user {UserId} on a .{Extension} document on {Server} failed: {Error}",
                 userId, ChatLogText.Extension(path), server, ChatLogText.Failure(ex));
+            refused?.Invoke(userId, ex.Failure);
             return false;
         }
     }
@@ -369,7 +402,7 @@ public static class OnlyOfficeEndpoints
 
     /// The Document Server names the edited file by a URL under /cache/files/ (possibly behind the
     /// public proxy prefix). Keep only that path + query and point it at the internal server.
-    private static Uri? ResolveEditedFileUrl(string serverUrl, string url)
+    internal static Uri? ResolveEditedFileUrl(string serverUrl, string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var given) || given.Scheme is not ("http" or "https")) return null;
         if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var server)) return null;
