@@ -66,6 +66,17 @@ public class NotificationPlainTextTests
     [InlineData("<table><tr><td>Password</td><td>4839<b>20</b></td></tr></table>")]
     [InlineData("<p>Join <a href=\"https://ipop.example/calls/j/482193706#p=483920\">here</a></p>")]
     [InlineData("<p>https://ipop.example/calls/j/48219<b>3706#p=483920</b></p>")]
+    [InlineData("https://ipop.example/calls/j/482193706<b><i>#p=483920</i></b>")]
+    [InlineData("<p><span>https://ipop.example/calls/j/482193706</span><span style=\"color: red\">#p=483920</span></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<b>#p=</b><i>483</i><u>920</u> now</p>")]
+    [InlineData("https://ipop.example/login?returnUrl=%2Fcalls%2Fj%2F482193706<b><i>%23p%3D483920</i></b>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<font color=\"red\">#p=483920</font></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<a href=\"#\">#p=483920</a></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<code>#p=483920</code></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<small>#p=483920</small></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<s>#p=483920</s></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<sub>#p=483920</sub></p>")]
+    [InlineData("<p>https://ipop.example/calls/j/482193706<sup>#p=483920</sup></p>")]
     public void Markup_never_hides_a_passcode_from_the_mask(string stored)
     {
         // As stored (links hidden first) and as rows from before that.
@@ -89,12 +100,16 @@ public class NotificationPlainTextTests
     [InlineData("<style>")]
     [InlineData("<p a=b ")]
     [InlineData("<a href=\"Meeting link")]
+    [InlineData("<b>")]
+    [InlineData("/calls/j/<b><i>")]
+    [InlineData("/calls/j/123<b><i>")]
+    [InlineData("%2Fcalls%2Fj%2F1<b><i>")]
     public void Broken_markup_costs_no_more_than_its_length(string part)
     {
         var text = "<p>" + string.Concat(Enumerable.Repeat(part, 100_000 / part.Length));
         var watch = Stopwatch.StartNew();
-        NotificationPlainText.Of("memo.published", text);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"{watch.Elapsed}");
+        NotificationPlainText.Of("memo.published", MeetingLinkMask.Hide(text));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"{watch.Elapsed}");
     }
 
     private sealed class Outlets : IWebPushTransport, INativePushTransport, IDesktopToastSink
