@@ -238,7 +238,7 @@ public sealed class NotificationFocusTests
     public async Task OutsideClient_CannotSendTagsOrNeeds()
     {
         using var t = new TestDb();
-        var me = t.AddUser("1");
+        var me = t.AddUser("1"); t.SignIn(me.Id);
         var erp = t.AddNotificationClient("erp", "x");
         // Exactly what the endpoint does with the body: bind it to NotificationEnqueueRequest.
         var req = JsonSerializer.Deserialize<NotificationEnqueueRequest>("""
@@ -316,6 +316,7 @@ public sealed class NotificationFocusTests
     {
         using var t = new TestDb();
         var me = t.AddUser("1"); var other = t.AddUser("2");
+        t.SignIn(me.Id); t.SignIn(other.Id);
         var key = await AskAsync(t, "memo.mandatory", $"/news/{Id}", me, other);
         await AskAsync(t, "memo.mandatory", $"/news/{Other}", me);
         var rt = new Realtime();
@@ -393,7 +394,7 @@ public sealed class NotificationFocusTests
     public async Task Needs_NeverFailTheCaller()
     {
         using var t = new TestDb();
-        var me = t.AddUser("1");
+        var me = t.AddUser("1"); t.SignIn(me.Id);
         var key = await AskAsync(t, "memo.mandatory", $"/news/{Id}", me);
         await Needs(t).ResolveAsync([me.Id], key, "nonsense", default);
         await Needs(t).ResolveAsync([], key, NotificationNeed.Ack, default);

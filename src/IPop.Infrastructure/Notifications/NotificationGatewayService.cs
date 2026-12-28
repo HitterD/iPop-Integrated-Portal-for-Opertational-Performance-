@@ -81,6 +81,9 @@ public sealed class NotificationGatewayService(
             return new NotificationEnqueueResult(true, null, null, existing.Id, existing.Status, count, existing.AcceptedAt);
         }
 
+        if (req.Target.All || ClassifyEventType(req.EventType) == "news")
+            recipients = await EverSignedInAsync(recipients, ct);
+
         // An invitation is no longer open once the meeting is over.
         if (req.EventType == "meeting.invited" && meta?.NeedsUntil is null && await MeetingEndAsync(meta?.TargetKey ?? NotificationTargetKey.Of(req.TargetUrl), ct) is { } end)
             meta = (meta ?? new NotificationMeta()) with { NeedsUntil = end };
@@ -554,6 +557,12 @@ public sealed class NotificationGatewayService(
 
         return [];
     }
+
+    /// Announcements get no row for an account that has never signed in (owner decision 2026-12-28, B104): that was most of
+    /// the table. Every sign-in writes an AuthSession and the clean-up always leaves the newest one per user
+    /// (NotificationRetentionWorker), so having any row, however old or revoked, means "has signed in once".
+    private Task<List<Guid>> EverSignedInAsync(List<Guid> userIds, CancellationToken ct) =>
+        db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id) && u.Sessions.Any()).Select(u => u.Id).ToListAsync(ct);
 
     private static bool IsIpAllowed(string? allowedIps, string? remoteIp)
     {
