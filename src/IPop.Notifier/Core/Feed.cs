@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
+using IPop.Application.Notifier;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace IPop.Notifier.Core;
@@ -12,6 +14,11 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     private bool stopped;
     private readonly long generation = api.Generation;
     private bool Current => !stopped && generation == api.Generation;
+    /// Where the next catch-up starts, kept from the moment the connection drops: a live notification that arrives
+    /// while the catch-up still waits moves LastShownAt past the ones that were missed.
+    private DateTime? missedSince;
+    /// Chat rooms that alerted live since then: their inbox row has another id, so it would pop up a second time.
+    private readonly ConcurrentDictionary<string, bool> liveRooms = new();
     public event Action<Notice>? Received;
     public event Action<ToastPayload>? ChatToast;
     /// A ticket's chat was read or answered (in iPop, iDesk or here): hide its toast. Refs = ticket ids.
@@ -47,7 +54,12 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
             QaLog("notificationReceived " + d.EventType + " " + d.TargetUrl);
             Received?.Invoke(Notice.From(d));
         });
-        hub.On<ToastPayload>("desktopToast", t => { QaLog("desktopToast " + t.Kind + " " + t.Url); ChatToast?.Invoke(t); });
+        hub.On<ToastPayload>("desktopToast", t =>
+        {
+            QaLog("desktopToast " + t.Kind + " " + t.Url);
+            if (ChatAlertGate.RoomOf(t.Url) is { } room) liveRooms[room] = true;
+            ChatToast?.Invoke(t);
+        });
         hub.On<List<string>>("ticketChatRead", refs => { QaLog("ticketChatRead " + string.Join(',', refs)); TicketChatRead?.Invoke(refs); });
         // "chatRead" { roomId }: sent by the server when a room is read on the web / phone. Until the server sends it nothing happens.
         hub.On<System.Text.Json.JsonElement>(ChatReadEvent.Name, e =>
@@ -61,16 +73,24 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         hub.On<System.Text.Json.JsonElement>("notifierUpdate", _ => { Log.Info("hub", "notifierUpdate"); ReleasePublished?.Invoke(); });
         foreach (var ev in new[] { "remoteRequest", "remoteAnswer", "remoteEnded" })
             hub.On<System.Text.Json.JsonElement>(ev, e => { Log.Info("hub", ev); if (System.Text.Json.Nodes.JsonNode.Parse(e.GetRawText()) is { } n) Remote?.Invoke(ev, n); });
-        hub.Reconnected += async _ => { Log.Info("hub", "reconnected"); ConnectionChanged?.Invoke(true); await CatchUpAsync(CancellationToken.None); };
-        hub.Reconnecting += ex => { Log.Warn("hub", "connection lost" + (ex is null ? "" : ": " + ex.GetType().Name) + "; retrying"); ConnectionChanged?.Invoke(false); return Task.CompletedTask; };
         var mine = hub;
+        hub.Reconnected += async _ =>
+        {
+            Log.Info("hub", "reconnected");
+            ConnectionChanged?.Invoke(true);
+            await Task.Delay(ReconnectDelay.CatchUp(Random.Shared));
+            // Dropped again or replaced while waiting: the next connection catches up, from the same point.
+            if (Current && ReferenceEquals(hub, mine) && mine.State == HubConnectionState.Connected) await CatchUpAsync(CancellationToken.None);
+        };
+        hub.Reconnecting += ex => { MarkGap(); Log.Warn("hub", "connection lost" + (ex is null ? "" : ": " + ex.GetType().Name) + "; retrying"); ConnectionChanged?.Invoke(false); return Task.CompletedTask; };
         hub.Closed += async _ =>
         {
             if (!Current || !ReferenceEquals(hub, mine)) return; // an old connection we replaced
-            Log.Warn("hub", "connection closed; trying again in 30 s");
+            MarkGap();
+            Log.Warn("hub", "connection closed; trying again within 30 s");
             ConnectionChanged?.Invoke(false);
             // Closed only after the retry policy gives up or the server refuses; try again quietly.
-            await Task.Delay(TimeSpan.FromSeconds(30));
+            await Task.Delay(ReconnectDelay.Spread(30, Random.Shared));
             if (Current && api.IsSignedIn) { try { await StartAsync(CancellationToken.None); } catch { } }
         };
 
@@ -83,7 +103,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
             }
             catch when (Current && !ct.IsCancellationRequested && api.IsSignedIn)
             {
-                await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 5 * (attempt + 1))), ct);
+                await Task.Delay(ReconnectDelay.Spread(5 * (attempt + 1), Random.Shared), ct);
             }
         }
         ConnectionChanged?.Invoke(true);
@@ -96,6 +116,13 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     /// it is all in the Inbox). Read elsewhere = not unread any more = not shown.
     public event Action<IReadOnlyList<Notice>>? Backlog;
 
+    private void MarkGap()
+    {
+        if (missedSince is not null) return; // still not caught up from an earlier drop
+        missedSince = state.LastShownAt;
+        liveRooms.Clear();
+    }
+
     public async Task CatchUpAsync(CancellationToken ct)
     {
         await LoadFocusAsync(ct);
@@ -105,22 +132,30 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
             state.Save();
             return;
         }
-        var since = state.LastShownAt.Value;
+        var since = missedSince ?? state.LastShownAt.Value;
+        missedSince = null;
         var items = new List<InboxItem>();
         // Newest first from the server: page until the items are older than the last one this PC saw.
         for (var page = 1; page <= 20; page++)
         {
             var p = await InboxAsync("unread", page, 100, ct);
-            if (p is null) return;
+            if (p is null)
+            {
+                if (hub?.State != HubConnectionState.Connected) missedSince = since; // dropped again: keep the point
+                return;
+            }
             items.AddRange(p.Items);
             if (p.Items.Count < 100 || p.Items.Min(i => i.At.ToUniversalTime()) <= since) break;
         }
         var pending = items.Where(i => i.At.ToUniversalTime() > since && !state.Shown.Contains(i.Id))
+            // Mentions and emergencies keep their row: it can be the one that was missed, not the live message.
+            .Where(i => !(i.EventType == "chat.message" && ChatAlertGate.RoomOf(i.TargetUrl) is { } room && liveRooms.ContainsKey(room)))
             .OrderBy(i => i.At).Select(i => Notice.From(i)).ToList();
         if (pending.Count > 0) Backlog?.Invoke(pending);
         // Caught up to now: the next gap starts here (live ones move it forward too, in PopupManager.Show).
         var newest = items.Count > 0 ? items.Max(i => i.At.ToUniversalTime()) : since;
-        if (newest > since) { state.LastShownAt = newest; state.Save(); }
+        // A live notification may already have moved it further.
+        if (newest > since && !(state.LastShownAt >= newest)) { state.LastShownAt = newest; state.Save(); }
     }
 
     private sealed record Focus(bool HideContent);
@@ -173,6 +208,6 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
 
     private sealed class ForeverRetry : IRetryPolicy
     {
-        public TimeSpan? NextRetryDelay(RetryContext ctx) => TimeSpan.FromSeconds(Math.Min(60, 2 + ctx.PreviousRetryCount * 5));
+        public TimeSpan? NextRetryDelay(RetryContext ctx) => ReconnectDelay.Retry(ctx.PreviousRetryCount, Random.Shared);
     }
 }
