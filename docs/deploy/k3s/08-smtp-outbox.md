@@ -1,6 +1,6 @@
 # Outbox email (SMTP): urutan migrasi dan rollback
 
-Berlaku untuk perubahan "SMTP outbox recovery" (migrasi `20261202140410_SmtpOutboxRecovery`). Tabel `EmailOutbox` dipakai
+Berlaku untuk perubahan "SMTP outbox recovery" (migrasi `20261228075209_SmtpOutboxRecovery`). Tabel `EmailOutbox` dipakai
 reset password; email lain tidak lewat outbox.
 
 ## Apa yang berubah
@@ -67,10 +67,34 @@ atau memperbarui baris setelah skrip selesai. Urutannya wajib:
    ditandai ambigu dan dipagari dengan `Attempts = 8`. Email dengan batas waktu yang belum dikirim juga dipagari:
    worker lama tidak membaca `ExpiresAt`, jadi pengguna perlu meminta tautan baru. Klaim yang belum mulai, tanpa batas
    waktu, dilepas. `old_worker_reachable_but_unsafe` harus **0** (cek kandidat saat ini maupun yang baru jatuh tempo nanti).
-3. Dengan consumer masih berhenti, terapkan `Down` EF dari `20261202140410_SmtpOutboxRecovery` ke
-   `20261127021549_ChatAllowMemberMentionAll`, menggunakan image/assembly versi baru dan SQL yang telah ditinjau.
-   Job `--migrate-only` biasa hanya maju. `Down` memagari baris yang berbahaya sebelum menghapus indeks dan 5 kolom
-   sebagai pertahanan tambahan, **bukan** pengganti langkah 1. Verifikasi versi skema sebelum lanjut.
+3. Dengan consumer masih berhenti, terapkan `Down` EF dari `20261228075209_SmtpOutboxRecovery` ke
+   `20261228045016_DropOldSessionFamilyIndex` (migrasi tepat sebelumnya; **jangan** memakai target yang lebih lama, itu
+   ikut membatalkan migrasi modul lain). Job `--migrate-only` hanya maju, jadi SQL-nya dibuat dari kode versi **baru**:
+
+   ```bash
+   # a. Di PC dengan repo, .NET SDK 10 dan feed DevExpress. TAG = 12 karakter tag image API yang sedang/terakhir jalan (main-<TAG>).
+   #    Tidak ada koneksi ke database: alamatnya sengaja palsu, EF hanya membaca assembly.
+   git fetch origin && git worktree add ../ipop-rollback <TAG> && cd ../ipop-rollback
+   dotnet tool install dotnet-ef --version 10.0.12 --tool-path ./.ef
+   dotnet restore src/IPop.Api/IPop.Api.csproj
+   ASPNETCORE_ENVIRONMENT=Production MeetingRooms__DeploymentMode=Production Oidc__Enabled=false Workers__Outbound=false \
+   Jwt__Key=design-time-only-0123456789-0123456789-0123456789 \
+   ConnectionStrings__IPopDb='Host=127.0.0.1;Port=1;Database=none;Username=x;Password=x' \
+     ./.ef/dotnet-ef migrations script 20261228075209_SmtpOutboxRecovery 20261228045016_DropOldSessionFamilyIndex \
+     -p src/IPop.Infrastructure -s src/IPop.Api --configuration Release -o smtp-down.sql
+   cat smtp-down.sql   # harus: 1 UPDATE pagar, 1 DROP INDEX, 5 DROP COLUMN, 1 DELETE riwayat; satu transaksi
+
+   # b. Di mesin dengan kubectl. Baris terakhir riwayat harus 20261228075209_SmtpOutboxRecovery. Kalau ada migrasi yang
+   #    lebih baru, BERHENTI: versi lama yang dituju belum tentu cocok dan urutannya harus ditinjau dulu.
+   P=$(kubectl -n ipop get pods -l cnpg.io/cluster=ipop-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
+   Q='SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 1'
+   kubectl -n ipop exec $P -c postgres -- psql -X -d ipop -Atc "$Q"
+   kubectl -n ipop exec -i $P -c postgres -- psql -X -v ON_ERROR_STOP=1 -d ipop < smtp-down.sql
+   kubectl -n ipop exec $P -c postgres -- psql -X -d ipop -Atc "$Q"   # harus 20261228045016_DropOldSessionFamilyIndex
+   ```
+
+   `Down` memagari baris yang berbahaya sebelum menghapus indeks dan 5 kolom sebagai pertahanan tambahan, **bukan**
+   pengganti langkah 1. Kalau dijalankan dua kali, yang kedua ditolak dan tidak mengubah apa pun.
 4. Sinkronkan revisi lama dengan tag API dan job migrasi versi lama; jangan sync lagi dengan image baru yang akan
    menerapkan ulang migrasi. Pulihkan satu replika `Recreate` dan verifikasi hanya consumer versi lama yang berjalan.
 
@@ -83,9 +107,10 @@ permintaan reset baru bila perlu; jangan lepas pagar baris yang telah difinalisa
 ## Bukti dan batas
 
 Diuji di lab terisolasi (PostgreSQL 17, SMTP loopback palsu, data sintetis). Migrasi `Up` menjaga baris format lama.
-Pada 14 baris uji, ada empat baris berbahaya yang sudah bisa dipilih worker lama sebelum rollback, serta satu in-flight
-yang baru jatuh tempo nanti. Setelah skrip finalisasi (dijalankan dua kali) dan `Down`, tidak ada kandidat berbahaya;
-worker lama hanya melihat tiga baris yang aman. Jalur `Down` langsung juga memagari kandidat pada lab tanpa consumer.
+Pada 28 Desember 2026 (`dotnet-ef` 10.0.12, main 628c09d7): dari skema main, `Up` tidak mengubah isi 200 baris lama dan aman diulang.
+Dari 11 keadaan baris, lima yang berbahaya bisa dipilih worker lama sebelum rollback. Setelah skrip finalisasi (dua kali)
+dan SQL `Down` di atas, worker lama hanya melihat tiga baris yang aman (juga bila `Down` dijalankan tanpa skrip),
+skemanya identik dengan main (`pg_dump`), migrasi lain tetap terpasang, dan `Up` bisa dipasang lagi.
 Tes SMTP menahan balasan setelah DATA, menyuntikkan kegagalan DB sebelum/sesudah pencatatan, dan menahan koneksi
 sampai tautan kedaluwarsa. Belum diuji: SMTP/TLS nyata, antrean produksi, push/realtime, dan rollback di cluster.
 Skrip tidak dijalankan pada data produksi.
