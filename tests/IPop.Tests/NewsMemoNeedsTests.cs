@@ -47,6 +47,7 @@ public sealed class NewsMemoNeedsTests
 
     private static async Task<Guid> PublishMemoAsync(TestDb t, User hr, params User[] readers)
     {
+        foreach (var r in readers) t.SignIn(r.Id);   // an account that never signed in gets no announcement
         var created = await News(t).CreateAsync(hr.Id, new CreateNewsRequest(Type: "memo", Title: "Aturan", Body: "Isi",
             RequiresAcknowledgement: true, Targets: [.. readers.Select(r => new NewsTargetInput("user", r.Id.ToString()))]), default);
         Assert.True(created.Success, created.Error);

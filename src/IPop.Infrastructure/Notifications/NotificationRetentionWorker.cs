@@ -81,7 +81,7 @@ public class NotificationRetentionWorker(
 
             // Sign-in sessions: every refresh rotates into a new row and nothing removed the old ones (64,749 rows on
             // prod, 63,248 revoked), yet the access-token guard queries this table on every request. Rows revoked or
-            // expired more than 30 days ago are no longer needed (Admin "last sign-in" uses the newest row per user).
+            // expired more than 30 days ago are no longer needed (the newest row per user stays: Admin "last sign-in", and announcements skip accounts without any).
             var sessionCutoff = DateTime.UtcNow.AddDays(-SessionRetentionDays);
             var deletedSessions = await db.AuthSessions
                 .Where(s => (s.RevokedAt != null && s.RevokedAt < sessionCutoff) || s.ExpiresAt < sessionCutoff)
