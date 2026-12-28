@@ -23,10 +23,6 @@ public static partial class PasscodeMask
     private static Regex Below() => below ??= new("^ ?(?:(?:your|my|the|new|kode|ini|berikut) ){0,2}[*_~`]{0,3}(?:(?<n>" + Clear + ")" + UnderName + "(?:" + Digits + "|" + Mixed + ")|(?<n>" + Short + ")" + UnderName + Digits + ")" + Close + " ?$", Opt | RegexOptions.Multiline | Built);
     private const string UnderName = After + KnownWord + @"{0,2}[*_~`]{0,3} ?\n ?[*_~`]{0,3}";
 
-    /// The attributes people read: a tooltip, and the text in place of a picture.
-    private static Regex? shownAttribute;
-    private static Regex ShownAttribute() => shownAttribute ??= new(@"(?<=[\s""'/](?:title|alt)\s*=\s*)(?:""(?<v>[^""]*)""|'(?<v>[^']*)'|(?<v>[^\s""'>]+))", Opt | Built);
-
     /// Tags, comments and whole style/script blocks. One pass: a search that reached the end without finding its close is never
     /// started again, so broken markup costs no more than its length (ticket text comes from outside, unchecked). What is never
     /// closed counts as text, so a passcode in it is still hidden.
@@ -175,20 +171,54 @@ public static partial class PasscodeMask
         var at = 0;
         foreach (var (start, end) in Markup(html))
         {
-            result.Append(html, at, start - at).Append(ShownAttribute().Replace(MeetingFragment().Replace(UrlValue().Replace(html[start..end], "hidden"), ""), Shown));
+            result.Append(html, at, start - at).Append(Shown(MeetingFragment().Replace(UrlValue().Replace(html[start..end], "hidden"), "")));
             at = end;
         }
         return result.Append(html, at, html.Length - at).ToString();
     }
 
-    private static string Shown(Match attribute)
+    /// Title and alt, the attributes people read. The tag is read from its start as whole name=value pairs, the way a browser does,
+    /// so "title=" inside another value ("class='a title=PIN:4821 onclick=...'") is never taken for an attribute of its own.
+    private static string Shown(string tag)
     {
-        var value = attribute.Groups["v"].Value;
-        var hidden = Html(value);
-        if (hidden == value) return attribute.Value;
-        var quote = attribute.Value[0] is '"' or '\'' ? attribute.Value[0] : '"';   // without quotes "hidden" would be an attribute of its own
-        return quote + hidden + quote;
+        if (tag.Length < 2 || !char.IsAsciiLetter(tag[1])) return tag;   // a closing tag or a comment
+        StringBuilder? result = null;
+        var copied = 0;
+        var i = 1;
+        int Until(Func<char, bool> stop) { while (i < tag.Length && !stop(tag[i])) i++; return i; }
+        Until(c => IsBlank(c) || c is '/' or '>');
+        while (Until(c => !IsBlank(c) && c != '/') < tag.Length && tag[i] != '>')
+        {
+            var name = i++;   // a "=" that comes first belongs to the name
+            var nameEnd = Until(c => IsBlank(c) || c is '/' or '>' or '=');
+            Until(c => !IsBlank(c));
+            if (i >= tag.Length || tag[i] != '=') continue;
+            i++;
+            if (Until(c => !IsBlank(c)) >= tag.Length || tag[i] == '>') break;
+            var start = i;
+            string value;
+            if (tag[i] is '"' or '\'')
+            {
+                var close = tag.IndexOf(tag[i], i + 1);
+                if (close < 0) break;
+                value = tag[(i + 1)..close];
+                i = close + 1;
+            }
+            else value = tag[start..Until(c => IsBlank(c) || c == '>')];
+            if (tag.AsSpan(name, nameEnd - name) is var n && !n.Equals("title", StringComparison.OrdinalIgnoreCase) && !n.Equals("alt", StringComparison.OrdinalIgnoreCase)) continue;
+            var hidden = Html(value);
+            if (hidden == value) continue;
+            // Always in quotes (bare, "hidden" would be an attribute of its own), and never with that quote inside: masking a tag
+            // written in the value may have added one.
+            var quote = tag[start] == '\'' ? '\'' : '"';
+            (result ??= new StringBuilder(tag.Length)).Append(tag, copied, start - copied).Append(quote)
+                .Append(hidden.Replace(quote.ToString(), quote == '"' ? "&quot;" : "&#39;")).Append(quote);
+            copied = i;
+        }
+        return result is null ? tag : result.Append(tag, copied, tag.Length - copied).ToString();
     }
+
+    private static bool IsBlank(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
 
     /// Text from outside systems that may carry simple markup.
     public static string TextOrHtml(string? text) => text is not null && text.Contains("</", StringComparison.Ordinal) ? Html(text) : Body(text);

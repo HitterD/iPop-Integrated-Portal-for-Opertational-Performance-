@@ -41,6 +41,34 @@ public class PasscodeMaskHtmlTests
     [InlineData("<a title=\"https://z.us/j/1?pwd=aB3\">y</a>", "<a title=\"https://z.us/j/1?pwd=hidden\">y</a>")]
     public void Title_and_alt_are_text_too(string html, string expected) => Assert.Equal(expected, PasscodeMask.Html(html));
 
+    /// Review of #340: "title=" inside another value got quotes of its own, and what followed became a live attribute.
+    [Theory]
+    [InlineData("<a class=\"a title=PIN:4821 onmouseover=alert(1) b\">x</a>")]
+    [InlineData("<a href=\"https://x.test/ title=PIN:4821 onmouseover=alert(1) b\">x</a>")]
+    [InlineData("<a style=\"color:red; title=PIN:4821 onmouseover=alert(1) b\">x</a>")]
+    [InlineData("<img src=\"a.png alt=PIN:4821 onerror=alert(1) b\">")]
+    [InlineData("<a class='a title=\"PIN: 4821\" b'>x</a>")]
+    [InlineData("<a class=a/title=PIN:4821 b>x</a>")]
+    [InlineData("<a class = \"a title=PIN:4821 onmouseover=alert(1)\">x</a>")]
+    [InlineData("<a x=1 =title=PIN:4821>x</a>")]
+    [InlineData("<style>a[title=PIN:4821 b]{}</style>")]
+    public void Title_inside_another_attribute_is_left_alone(string html) => Assert.Equal(html, PasscodeMask.Html(html));
+
+    /// The new text never holds the quote it stands in.
+    [Theory]
+    [InlineData("<p title=\"<b title=PIN:4821 onmouseover=alert(1) x>\">y</p>", "<p title=\"<b title=&quot;PIN hidden&quot; onmouseover=alert(1) x>\">y</p>")]
+    [InlineData("<a title=PIN:4821;a\"b\" onclick=x>y</a>", "<a title=\"PIN hidden;a&quot;b&quot;\" onclick=x>y</a>")]
+    [InlineData("<a class=\"b\"title='PIN: 4821'alt=\"OTP: 771204\"/>", "<a class=\"b\"title='PIN hidden'alt=\"OTP hidden\"/>")]
+    public void A_masked_title_stays_inside_its_quotes(string html, string expected) => Assert.Equal(expected, PasscodeMask.Html(html));
+
+    /// Known cost of the rule: a word with digits alone under "Password" looks just like a value.
+    [Theory]
+    [InlineData("Office365")]
+    [InlineData("Windows11")]
+    [InlineData("ISO27001")]
+    public void A_product_name_alone_under_Password_is_hidden_too(string word) =>
+        Assert.Equal("<p>Password</p><p> hidden</p>", PasscodeMask.Html($"<p>Password</p><p>{word}</p>"));
+
     [Theory]
     [InlineData("<p>Kopi\u00ADsusu 4821 \U0001F468\u200D\U0001F469\u200D\U0001F467</p>")]
     [InlineData("<dl><dt>Password policy</dt><dd>Minimal 8 karakter</dd><dt>Lantai</dt><dd>4821</dd></dl>")]
@@ -78,6 +106,7 @@ public class PasscodeMaskHtmlTests
     [Theory]
     [InlineData("Tiket PIN4821 selesai")]
     [InlineData("Kode produk PIN4821 dan part OTP2026")]
+    [InlineData("SKU PIN4821, PIN4822 dan PIN4823")]
     [InlineData("PIN4821-A, PIN4821B, SPIN4821, PIN-4821A")]
     [InlineData("password2026.xlsx")]
     [InlineData("OTP20261228001, PIN12, pin4x4")]
@@ -111,6 +140,9 @@ public class PasscodeMaskHtmlTests
     [InlineData("<p title=\"<a title='<b title=")]
     [InlineData(" title=")]
     [InlineData("<a title ")]
+    [InlineData("x=\"title=PIN:4821 \" ")]
+    [InlineData("title=PIN:4821 ")]
+    [InlineData("SKU PIN4821, PIN4822, ")]
     public void Hostile_markup_is_quick(string piece)
     {
         foreach (var size in new[] { 4_000, 20_000, 100_000 })
