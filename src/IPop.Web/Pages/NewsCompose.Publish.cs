@@ -64,10 +64,18 @@ public partial class NewsCompose
             if (rte is not null)
             {
                 var html = await rte.GetHtmlAsync();
-                if (!string.IsNullOrEmpty(html) && html != body) body = html;
+                if (!string.IsNullOrEmpty(html) && html != body)
+                {
+                    // Typed just now: the editor has not reported it yet, so it still has to be saved.
+                    body = html;
+                    plainBody = null;
+                    dirty = true;
+                    editSeq++;
+                    saveState = NewsSaveState.Dirty;
+                }
             }
         }
-        catch { }
+        catch { return false; }
         if (conflict) return false;
         if (draftId is null) return true;
         if (!dirty && saveState is NewsSaveState.Saved or NewsSaveState.Idle) return true;
@@ -83,7 +91,7 @@ public partial class NewsCompose
 
     private async Task PublishAsync()
     {
-        if (draftId is not { } id || PublishBusy || conflict) return;
+        if (draftId is not { } id || PublishBusy || conflict || !BodyReady) return;
 
         // Take the lock BEFORE any await: the form freezes now, so the snapshot the promote call
         // reads cannot drift and a double-click cannot start a second publish.

@@ -1,0 +1,195 @@
+// Editing a published News post with REAL input in Chromium, desktop and phone, against a real local API (nothing is stubbed):
+// the stored body opens complete (formatting, image, videos, attachment), Update without an edit stores exactly the same body,
+// typing and the toolbar add to it instead of replacing it, and Update stays disabled when the post or the editor cannot load.
+// Needs a throw-away stack (own Postgres + Redis, every external address on 127.0.0.1) and an Admin without MustChangePassword.
+// Run: BASE=http://127.0.0.1:5932 API=http://127.0.0.1:5931 NIK=... PASSWORD=... node tests/news-edit.browser.cjs
+// OUT=<dir> saves screenshots. ONLY=<regexp> picks steps, e.g. ONLY=phone or ONLY='desktop typing'.
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+
+const { BASE, API, NIK, PASSWORD, OUT, ONLY } = process.env;
+for (const u of [BASE, API]) if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(u || '')) { console.error('BASE and API must be local addresses'); process.exit(2); }
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
+const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.from([0, 0, 2, 0]), Buffer.from('isomiso2'), Buffer.from([0, 0, 0, 8]), Buffer.from('mdat')]);
+const PLAIN = 'First line\nSecond line\n\nDear <nama> & team, "quoted"  twice.';
+
+let token, passed = 0, failed = 0;
+async function api(method, path, body) {
+  const form = body instanceof FormData;
+  const res = await fetch(API + path, { method, headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(!form && body && { 'Content-Type': 'application/json' }) }, body: form ? body : body && JSON.stringify(body) });
+  const text = await res.text();
+  assert.ok(res.ok, `${method} ${path} -> ${res.status} ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : null;
+}
+const file = (bytes, name, type) => { const f = new FormData(); f.append('file', new Blob([bytes], { type }), name); return f; };
+
+async function richPost(title) {
+  const { draft } = await api('POST', '/api/news/composer/drafts', { postId: null });
+  const img = await api('POST', `/api/news/composer/drafts/${draft.id}/media?kind=image`, file(PNG, 'office.png', 'image/png'));
+  const vid = await api('POST', `/api/news/composer/drafts/${draft.id}/media?kind=video`, file(MP4, 'tour.mp4', 'video/mp4'));
+  const att = await api('POST', '/api/news/attachments', file(Buffer.from('%PDF-1.4\n%%EOF'), 'agenda.pdf', 'application/pdf'));
+  const body = '<h2>Office move</h2><p>We move on <strong>Monday</strong>, <em>not</em> <u>Tuesday</u>. <a href="https://example.test/map">Map</a></p>'
+    + '<p style="text-align: center"><span style="color: rgb(200, 0, 0)">Red and centred</span></p>'
+    + '<ul><li>Boxes</li><li>Labels</li></ul><ol><li>Pack</li><li>Leave</li></ol><blockquote>Thank you</blockquote>'
+    + '<table><tbody><tr><td>Floor</td><td>3</td></tr></tbody></table>'
+    + `<figure data-news-media="${img.mediaId}"><figcaption>The new office</figcaption></figure>`
+    + `<figure data-news-media="${vid.mediaId}"><figcaption>A tour</figcaption></figure>`
+    + '<figure data-news-youtube="dQw4w9WgXcQ"><figcaption>On YouTube</figcaption></figure>'
+    + '<figure data-news-video-url="https://example.test/a.mp4"><figcaption>Direct</figcaption></figure><p>Last words</p>';
+  const saved = await api('PUT', `/api/news/composer/drafts/${draft.id}`, { baseVersion: draft.version, baseContentVersion: null,
+    snapshot: { type: 'news', title, body, bodyFormat: 'html', coverMode: 'auto', targets: [], attachmentIds: [att.id],
+      media: [img, vid].map((m, i) => ({ mediaId: m.mediaId, role: 'inline', sortOrder: i })) } });
+  const { news } = await api('POST', `/api/news/composer/drafts/${draft.id}/publish`, { baseVersion: saved.draft.version, baseContentVersion: null, resetAcknowledgements: false, mode: 'publish' });
+  return news.id;
+}
+async function plainPost(title) {
+  const made = await api('POST', '/api/news', { type: 'news', title, body: PLAIN, requiresAcknowledgement: false, mode: 'publish' });
+  return (made.news || made).id;
+}
+const stored = async id => {
+  const p = await api('GET', '/api/news/' + id);
+  return { title: p.title, body: p.body, bodyFormat: p.bodyFormat, cover: p.coverMediaId, coverMode: p.coverMode, files: (p.attachments || []).map(a => a.fileName), version: p.contentVersion };
+};
+const content = ({ version, ...rest }) => rest;
+
+const EDITOR = '.nce-host .jodit-wysiwyg', UPDATE = '.nc-top-actions .nc-btn2.primary';
+
+async function main() {
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * 127.0.0.1'] });
+  const login = await api('POST', '/api/auth/login', { nik: NIK, password: PASSWORD, deviceFingerprint: 'news-edit' });
+  token = login.accessToken;
+
+  for (const phone of [false, true]) {
+    const name = phone ? 'phone' : 'desktop';
+    const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce',
+      ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1400, height: 950 } }) });
+    await ctx.route('**/appsettings*.json', r => r.fulfill({ json: { ApiBase: API } }));
+    ctx.setDefaultTimeout(10000);
+    const session = await api('POST', '/api/auth/login', { nik: NIK, password: PASSWORD, deviceFingerprint: 'news-edit-' + name });
+    await ctx.addInitScript(t => { if (!localStorage.seeded) { localStorage.seeded = 1; localStorage.setItem('ipop.refresh', t); } }, session.refreshToken);
+
+    if (phone) {   // first visit: the welcome sheet (the card about notifications is already answered)
+      await api('PUT', '/api/me/ui-prefs/notif-card', 'dismissed');
+      const page = await ctx.newPage();
+      await page.goto(BASE + '/news');
+      await page.locator('.m-onboarding button', { hasText: /skip/i }).first().tap({ timeout: 40000 });
+      await page.locator('.m-onboarding').waitFor({ state: 'detached' });
+      await page.waitForTimeout(500);
+      await page.close();
+    }
+
+    const step = async (label, run) => {
+      if (ONLY && !new RegExp(ONLY).test(name + ' ' + label)) return;
+      const page = await ctx.newPage();
+      const press = sel => phone ? page.locator(sel).first().tap() : page.locator(sel).first().click();
+      const open = async id => {
+        await page.goto(`${BASE}/news/${id}/edit`);
+        await page.locator('.nc-title').waitFor({ timeout: 60000 });
+        await page.waitForFunction(() => document.querySelector('.nc-title')?.value, null, { timeout: 20000 });
+        await page.waitForTimeout(1500);
+      };
+      const update = async id => {
+        await press(UPDATE);
+        await page.waitForURL(`**/news/${id}`, { timeout: 15000 });
+      };
+      const visits = [];
+      page.on('framenavigated', f => visits.push(f.url()));
+      try { await run({ page, press, open, update }); passed++; console.log(`ok   ${name}: ${label}`); }
+      catch (e) { failed++; console.log(`FAIL ${name}: ${label}\n     ${String(e.message).split('\n').slice(0, 12).join('\n     ')}\n     visited ${visits.join(' ')}`); }
+      if (OUT) await page.screenshot({ path: `${OUT}/${name}-${label.replace(/\W+/g, '-')}.png` }).catch(() => { });
+      await page.close({ runBeforeUnload: false });
+    };
+    // The caret goes to the end of the last paragraph by a real click/tap on it.
+    const typeAtEnd = async (page, press, text) => {
+      await press(await page.locator(`${EDITOR} > *`).count() ? `${EDITOR} > :last-child` : EDITOR);
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(text, { delay: 15 });
+    };
+
+    await step('rich post opens complete, Update without an edit changes nothing', async ({ page, open, update }) => {
+      const id = await richPost('Rich ' + name), before = await stored(id);
+      await open(id);
+      const text = await page.locator(EDITOR).innerText();
+      for (const w of ['Office move', 'Monday', 'Boxes', 'Leave', 'Thank you', 'Floor', 'The new office', 'A tour', 'On YouTube', 'Direct', 'Last words']) assert.ok(text.includes(w), `"${w}" is missing from the editor: ${JSON.stringify(text.slice(0, 200))}`);
+      for (const s of ['h2', 'strong', 'em', 'u', 'a[href]', 'ul li', 'ol li', 'blockquote', 'table td', 'span[style*=color]', 'p[style*=center]']) assert.ok(await page.locator(`${EDITOR} ${s}`).count(), s + ' is missing');
+      const look = await page.locator(EDITOR).evaluate(e => { const css = s => getComputedStyle(e.querySelector(s)); return [parseFloat(css('h2').fontSize) > parseFloat(css('p').fontSize), css('ul').listStyleType, css('ol').listStyleType]; });
+      assert.deepEqual(look, [true, 'disc', 'decimal'], 'headings and lists look like the reader');
+      await page.waitForFunction(s => document.querySelector(s + ' figure img')?.naturalWidth > 0, EDITOR, { timeout: 5000 });
+      assert.equal(await page.locator(`${EDITOR} figure img`).count(), 1, 'one image');
+      assert.equal(await page.locator(`${EDITOR} figure .nce-vp`).count(), 3, 'three videos');
+      assert.ok((await page.locator('.nc-att-list').innerText()).includes('agenda.pdf'), 'attachment name');
+      if (OUT) await page.locator('.nce').screenshot({ path: `${OUT}/${name}-editor.png` });
+      await update(id);
+      const after = await stored(id);
+      assert.deepEqual(content(after), content(before));
+      assert.equal(after.version, before.version + 1, 'the update really ran');
+    });
+
+    await step('typing adds to the body', async ({ page, press, open, update }) => {
+      const id = await richPost('Typing ' + name), before = await stored(id);
+      await open(id);
+      await typeAtEnd(page, press, ' and more');
+      await page.waitForTimeout(3500);   // the autosave has run
+      await update(id);
+      const saved = await stored(id);
+      assert.equal(saved.body, before.body.replace('Last words', 'Last words and more'));
+      assert.deepEqual(saved.files, before.files);
+      await open(id);
+      await typeAtEnd(page, press, ' again');
+      await update(id);   // straight away, before the editor has reported the change
+      assert.equal((await stored(id)).body, before.body.replace('Last words', 'Last words and more again'));
+    });
+
+    await step('the toolbar works', async ({ page, press, open, update }) => {
+      const id = await richPost('Toolbar ' + name), before = await stored(id);
+      await open(id);
+      await press(`${EDITOR} > :last-child`);
+      await page.keyboard.press('End');
+      await page.keyboard.press('Shift+Home');
+      await press('.nce-bar [aria-label^="Bold"]');
+      await page.waitForTimeout(500);
+      await update(id);
+      const after = await stored(id);
+      assert.equal(after.body, before.body.replace('Last words', '<strong>Last words</strong>'));
+    });
+
+    await step('plain post keeps its lines', async ({ page, press, open, update }) => {
+      const id = await plainPost('Plain ' + name), before = await stored(id);
+      await open(id);
+      const lines = (await page.locator(EDITOR).innerText()).replace(/\u00a0/g, ' ').trimEnd();
+      assert.equal(lines.replace(/  /g, ' '), PLAIN.replace(/  /g, ' '));
+      await page.locator('.nc-title').fill('Plain renamed ' + name);
+      await update(id);
+      const renamed = await stored(id);
+      assert.deepEqual(content(renamed), { ...content(before), title: 'Plain renamed ' + name });
+      await open(id);
+      await typeAtEnd(page, press, ' More.');
+      await update(id);
+      const edited = await stored(id);
+      assert.equal(edited.bodyFormat, 'html');
+      assert.ok(/First line<br\/?>Second line<br\/?><br\/?>Dear &lt;nama&gt; &amp; team/.test(edited.body) && edited.body.includes('twice. More.'), edited.body);
+    });
+
+    await step('Update is disabled when the post cannot load', async ({ page }) => {
+      const id = await richPost('No post ' + name);
+      await page.route('**/api/news/composer/drafts', r => r.request().method() === 'POST' ? r.fulfill({ status: 500, body: '' }) : r.continue());
+      await page.goto(`${BASE}/news/${id}/edit`);
+      await page.locator('.nc-conflict').waitFor({ timeout: 60000 });
+      assert.ok(await page.locator(UPDATE).isDisabled());
+    });
+
+    await step('Update is disabled when the editor cannot load', async ({ page, open }) => {
+      const id = await richPost('No editor ' + name);
+      await page.route('**/jodit.fat.min.js*', r => r.abort());
+      await open(id);
+      assert.ok(await page.locator(UPDATE).isDisabled());
+      assert.ok(await page.locator('.nc-conflict').count(), 'the author is told why');
+    });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(`${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch(e => { console.error(e); process.exit(1); });

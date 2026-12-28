@@ -119,8 +119,8 @@ public partial class NewsCompose
         return new AppDtos.NewsDraftSnapshotDto(
             Type: string.IsNullOrEmpty(formType) ? "news" : formType,
             Title: title,
-            Body: body,
-            BodyFormat: "html",
+            Body: plainBody ?? body,
+            BodyFormat: plainBody is null ? "html" : "plain",
             RequiresAcknowledgement: formRequiresAck,
             AckDueAt: formRequiresAck ? formAckDueAt?.ToUniversalTime() : null,
             IsPinned: pinOn,

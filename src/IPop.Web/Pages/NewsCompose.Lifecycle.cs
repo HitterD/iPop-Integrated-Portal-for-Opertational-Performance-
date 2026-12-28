@@ -140,6 +140,11 @@ public partial class NewsCompose
     {
         var d = await Auth.GetAsync<NewsDetailDto>($"/api/news/{postId}");
         postStatus = d?.Status;
+        foreach (var file in d?.Attachments ?? [])
+        {
+            var i = attachments.FindIndex(a => a.Id == file.Id);
+            if (i >= 0) attachments[i] = new NewsComposerAttachment(file.Id, file.FileName, file.ContentType, file.Size);
+        }
         if (d?.AckCount is > 0)
             ackAgainHint = $"Clears the {(d.AckCount == 1 ? "existing acknowledgement" : $"{d.AckCount} existing acknowledgements")} and asks everyone to confirm the updated post.";
     }
@@ -152,7 +157,9 @@ public partial class NewsCompose
 
         var s = d.Snapshot;
         title = s.Title ?? "";
-        body = s.Body ?? "";
+        var plain = !string.Equals(s.BodyFormat, "html", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(s.Body);
+        plainBody = plain ? s.Body : null;
+        body = plain ? PlainToHtml(s.Body!) : s.Body ?? "";
         if (!string.IsNullOrEmpty(s.Type)) formType = s.Type!;
         formRequiresAck = s.RequiresAcknowledgement;
         formAckDueAt = s.AckDueAt?.ToLocalTime();
@@ -162,11 +169,15 @@ public partial class NewsCompose
         coverMode = string.IsNullOrEmpty(s.CoverMode) ? "auto" : s.CoverMode;
         coverMediaId = s.CoverMediaId;
         attachments.Clear();
-        // Only ids survive a reload: names/sizes are not part of the snapshot.
+        // The snapshot has ids only: LoadPostContextAsync adds the names of the files the post already has.
         foreach (var a in s.AttachmentIds ?? []) attachments.Add(new NewsComposerAttachment(a, "Attachment", "application/octet-stream", 0));
         formTargets.Clear();
         formTargets.AddRange(s.Targets ?? []);
     }
+
+    /// The editor edits html: escape the text and keep the lines and spaces the reader shows.
+    private static string PlainToHtml(string text) => "<p>" + System.Net.WebUtility.HtmlEncode(text)
+        .Replace("\r\n", "\n").Replace("\n", "<br>").Replace("  ", " &nbsp;") + "</p>";
 
     private void SetClean()
     {
@@ -235,6 +246,7 @@ public partial class NewsCompose
     private void OnBodyChanged(string html)
     {
         body = html ?? "";
+        plainBody = null;
         SyncMediaFromBody();
         RefreshPreviewIfOpen();
         _ = MarkDirty();

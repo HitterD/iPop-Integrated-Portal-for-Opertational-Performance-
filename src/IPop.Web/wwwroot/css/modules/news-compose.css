@@ -220,6 +220,8 @@
 .nc-body h4 { font-size: 16px; font-weight: 640; }
 .nc-body p { margin: 0 0 15px; }
 .nc-body ul, .nc-body ol { margin: 0 0 16px; padding-left: 24px; }
+.nc-body ul { list-style: disc; }
+.nc-body ol { list-style: decimal; }
 .nc-body li { margin-bottom: 6px; }
 .nc-body blockquote { margin: 20px 0; padding: 6px 0 6px 18px; border-left: 3px solid var(--accent); font-style: italic; color: var(--ink-2); }
 .nc-body a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }

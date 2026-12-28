@@ -100,23 +100,6 @@ const entryFor = (media, raw) => media[String(raw || "").trim().toLowerCase()] |
 
 function isYouTubeId(v) { return /^[A-Za-z0-9_-]{11}$/.test(String(v || "")); }
 
-/** Strict YouTube URL → 11-char video id, or null. Anything else is rejected. */
-function youtubeIdFromUrl(u) {
-  let url;
-  try { url = new URL(String(u || "").trim()); } catch { return null; }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
-  let id = "";
-  if (host === "youtu.be") id = url.pathname.slice(1);
-  else if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (url.pathname === "/watch") id = url.searchParams.get("v") || "";
-    else if (url.pathname.startsWith("/embed/") || url.pathname.startsWith("/shorts/") || url.pathname.startsWith("/live/"))
-      id = url.pathname.split("/")[2] || "";
-  }
-  id = String(id).split(/[?&#/]/)[0];
-  return isYouTubeId(id) ? id : null;
-}
-
 /** Direct HTTPS MP4/WebM only — browser playback, never fetched server-side. */
 function directVideoUrl(u) {
   const s = String(u || "").trim();
@@ -178,7 +161,8 @@ function clean(html) {
     }
     if (n.classList && n.classList.length === 0) n.removeAttribute("class");
   });
-  t.content.querySelectorAll("[data-nce-chrome]").forEach(n => n.remove());
+  // Jodit's saved caret (an invisible span with U+FEFF) can still be in the document when it is read.
+  t.content.querySelectorAll("[data-nce-chrome],[data-jodit-selection_marker]").forEach(n => n.remove());
   t.content.querySelectorAll(MEDIA_SEL).forEach(el => {
     const fig = el.closest("figure") || el;
     const canon = canonicalMedia(fig);
@@ -191,11 +175,42 @@ function clean(html) {
     }
   });
   // Jodit's cleanHTML fillEmptyParagraph leaves <br> inside empty blocks; that is the stored shape.
-  return fragHtml(t.content);
+  return fragHtml(t.content).replaceAll("\ufeff", "");
 }
 
 function serialize(st) {
-  return clean(st.ed.editor.cloneNode(true).innerHTML);
+  return clean(st.ed.editor.innerHTML);
+}
+
+/** What the host stores: until the author changes something, exactly the html that was loaded. */
+function valueOf(st) {
+  const v = serialize(st);
+  return !st.touched || v === st.loaded ? st.html : v;
+}
+
+/** The author is about to edit: whatever Jodit tidied up by itself until now is not an edit. */
+function touch(st) {
+  if (st.touched) return;
+  st.loaded = serialize(st);
+  st.touched = true;
+}
+
+/** Text and media of a document, to see whether anything got lost on the way into the editor. */
+function gist(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  return t.content.querySelectorAll(MEDIA_SEL).length + "|" + t.content.textContent.replace(/[\s\u200b\ufeff]+/g, "");
+}
+
+/** Shows a stored document. False when the editor holds less than it was given. */
+function load(st, html, media) {
+  clearTimeout(st.changeT);
+  st.media = normalizeMedia(media, st.base);
+  st.html = st.lastValue = String(html || "");
+  st.touched = false;
+  st.ed.value = hydrate(st.html, st.media, st.base);
+  try { st.ed.history.clear(); } catch { }
+  return gist(st.html) === gist(serialize(st));
 }
 
 function videoChrome(extra) {
@@ -227,7 +242,7 @@ function hydrate(html, media, base) {
       const kind = entry && entry.kind ? String(entry.kind).toLowerCase() : (hint === "video" ? "video" : "image");
       const url = entry ? entry.url : null;
       chrome = kind === "video"
-        ? videoChrome({ title: "Video", sub: url ? "Video attachment · plays in the reader" : "Video not available" })
+        ? videoChrome({ title: "Video", sub: "Video attachment · plays in the reader" })
         : `<img data-nce-chrome contenteditable="false" alt=""${url ? ` src="${esc(url)}"` : ""}>`;
     }
     const holder = document.createElement("div");
@@ -343,8 +358,8 @@ function unmountBody(root) {
 // Blazor calls through window.ipop (the established convention in this app) rather than through
 // the module reference, so the JS is reached the same way Mail's ipop.rte is.
 //
-// ipop.newsEditor.* is id-addressed: mount(host, dotNet, opts) → id (0 when the bundling
-// unavailable), then every later call uses that id. ipop.newsBody.* is element-addressed and is
+// ipop.newsEditor.* is id-addressed: mount(host, dotNet, opts) → { id, complete } (null when Jodit is
+// unavailable), then every later call uses that numeric id. ipop.newsBody.* is element-addressed and is
 // what NewsBody.razor calls.
 
 function register() {
@@ -357,7 +372,6 @@ function register() {
     insertMedia,
     insertYouTube,
     insertVideoUrl,
-    insertHtml,
     setHtml,
     setMedia,
     setReadOnly,
@@ -366,15 +380,9 @@ function register() {
     exec,
     link,
     linkInfo,
-    clean,
-    resolveBody,
-    isYouTubeId,
-    youtubeIdFromUrl,
-    directVideoUrl,
   };
   api.newsBody = {
     render: renderBody,
-    resolve: resolveBody,
     unmount: unmountBody,
   };
   return true;
@@ -406,6 +414,7 @@ function saveRange(st) {
 
 function focusWithRange(st) {
   const ed = st.ed;
+  touch(st);
   if (!ed.s.isFocused()) ed.s.focus();
   if (st.range) {
     // A range saved before a re-render can point at a detached node; restoring it silently
@@ -639,9 +648,9 @@ function id_of(st) {
 // ── public API ──────────────────────────────────────────────────────────────────────────────
 
 async function mount(host, dotNet, opts) {
-  if (!host) return 0;
+  if (!host) return null;
   // index.html loads this script and the module stylesheet directly; nothing to inject here.
-  if (!await loadJodit() || !window.Jodit) return 0;
+  if (!await loadJodit() || !window.Jodit) return null;
 
   const id = nextId++;
   host.innerHTML = "";
@@ -674,7 +683,7 @@ async function mount(host, dotNet, opts) {
         FIGURE: { class: true, contenteditable: true, "data-news-media": true, "data-news-kind": true, "data-news-youtube": true, "data-news-video-url": true },
         FIGCAPTION: { style: true },
         IMG: { src: true, alt: true, width: true, height: true, "data-nce-chrome": true, contenteditable: true },
-        TABLE: { style: true }, THEAD: true, TBODY: true, TFOOT: true, TR: true,
+        STRIKE: true, COLGROUP: true, COL: { style: true }, TABLE: { style: true }, THEAD: true, TBODY: true, TFOOT: true, TR: true,
         TD: { colspan: true, rowspan: true, style: true }, TH: { colspan: true, rowspan: true, style: true }, CAPTION: true,
       },
       denyTags: { SCRIPT: true, IFRAME: true, OBJECT: true, EMBED: true, SVG: true, MATH: true, STYLE: true, FORM: true, INPUT: true, BUTTON: true, TEXTAREA: true, SELECT: true, LINK: true, META: true, VIDEO: true, AUDIO: true, SOURCE: true },
@@ -684,12 +693,12 @@ async function mount(host, dotNet, opts) {
     },
   });
 
-  const st = { ed, dotNet, opts: opts || {}, base: opts?.apiBase || document.baseURI, media: normalizeMedia(opts && opts.media, opts && opts.apiBase), range: null, lastValue: "", lastState: "", changeT: 0, stateT: 0, uploads: 0, lastXhr: null };
+  const st = { ed, dotNet, opts: opts || {}, base: opts?.apiBase || document.baseURI, media: {}, html: "", loaded: "", touched: false, range: null, lastValue: "", lastState: "", changeT: 0, stateT: 0, uploads: 0, lastXhr: null };
   editors.set(id, st);
+  ed.editor.classList.add("nc-body");   // headings, lists and tables look as they do for the reader
 
-  ed.value = hydrate(opts && opts.html, st.media, st.base);
-  try { ed.history.clear(); } catch { }
-  st.lastValue = serialize(st);
+  const complete = load(st, opts?.html, opts?.media);
+  for (const type of ["keydown", "beforeinput", "pointerdown", "paste", "cut", "drop"]) ed.editor.addEventListener(type, () => touch(st), true);
 
   ed.e.on("beforePaste", ev => {
     const dt = ev && ev.clipboardData;
@@ -736,8 +745,9 @@ async function mount(host, dotNet, opts) {
   ed.e.on("change", () => {
     clearTimeout(st.changeT);
     st.changeT = setTimeout(() => {
+      if (!st.touched) return;
       dropDataImages(st);
-      const v = serialize(st);
+      const v = valueOf(st);
       if (v === st.lastValue) return;
       st.lastValue = v;
       dotNet.invokeMethodAsync("OnChange", v).catch(() => { });
@@ -759,7 +769,7 @@ async function mount(host, dotNet, opts) {
 
   if (opts && opts.readOnly) { try { ed.setReadOnly(true); } catch { } }
   queueState(id);
-  return id;
+  return { id, complete };
 }
 
 /** Default foundation: opens the OS picker and hands the blob to the host. */
@@ -798,13 +808,6 @@ function cancelUpload(id) {
   try { st?.lastXhr?.abort(); } catch { }
 }
 
-/** The editor overrides serialization so `st.ed.value` is never the store shape. Every entry
- *  point that reads HTML out of an editor must come through here. */
-function readHtml(id) {
-  const st = editors.get(id);
-  return st ? serialize(st) : "";
-}
-
 function exec(id, cmd, arg) {
   const st = editors.get(id);
   if (!st) return;
@@ -813,8 +816,6 @@ function exec(id, cmd, arg) {
   ed.execCommand(cmd, false, arg ?? null);
   flush(id);
 }
-
-function insertDivider(id) { exec(id, "insertHorizontalRule"); }
 
 function link(id, url, text) {
   const st = editors.get(id);
@@ -897,25 +898,13 @@ function insertVideoUrl(id, payload) {
   flush(id);
 }
 
-function insertHtml(id, html) {
-  const st = editors.get(id);
-  if (!st || !html) return;
-  focusWithRange(st);
-  st.ed.s.insertHTML(html);
-  flush(id);
-}
-
-/** Replaces the document. `media` re-resolves every media placeholder. */
+/** Replaces the document; see load() for the answer. `media` re-resolves every media placeholder. */
 function setHtml(id, html, media) {
   const st = editors.get(id);
-  if (!st) return;
-  st.media = normalizeMedia(media, st.base);
-  const next = hydrate(html, st.media, st.base);
-  if (st.ed.value === next) return;
-  st.ed.value = next;
-  st.lastValue = serialize(st);
-  try { st.ed.history.clear(); } catch { }
+  if (!st) return false;
+  const complete = load(st, html, media);
   queueState(id);
+  return complete;
 }
 
 /** Re-resolves media URLs in place. Never touches the caret and never fires a change. */
@@ -932,14 +921,16 @@ function setMedia(id, media) {
       const img = fig.querySelector("img[data-nce-chrome]");
       if (img && img.getAttribute("src") !== url) img.src = url;
     } else if (kind === "video") {
-      const v = fig.querySelector("video[data-nce-chrome-media]");
-      if (v && v.getAttribute("src") !== url) v.src = url;
+      // Loaded before the media list said that this id is a video.
+      const img = fig.querySelector("img[data-nce-chrome]");
+      if (img) img.outerHTML = videoChrome({ title: "Video", sub: "Video attachment · plays in the reader" });
     }
   });
 }
 
 function getHtml(id) {
-  return readHtml(id);
+  const st = editors.get(id);
+  return st ? valueOf(st) : "";
 }
 
 function focus(id) {

@@ -225,12 +225,16 @@
     [Parameter] public Func<Task<string?>>? RefreshUploadTokenAsync { get; set; }
     /// GUID → ephemeral display URL. Re-resolved by the host after every load/upload.
     [Parameter] public IReadOnlyDictionary<Guid, string>? MediaUrls { get; set; }
+    /// "image" | "video" for a media id. The stored body does not carry it.
+    [Parameter] public Func<Guid, string?>? MediaKind { get; set; }
     [Parameter] public long MaxImageBytes { get; set; } = 5 * 1024 * 1024;
     [Parameter] public long MaxVideoBytes { get; set; } = 100 * 1024 * 1024;
     [Parameter] public bool Disabled { get; set; }
 
     /// Fires with the canonical HTML on every user edit (the host's autosave hook).
     [Parameter] public EventCallback<string> OnChanged { get; set; }
+    /// The editor finished loading a document, or could not (see `Holds` and `LoadFailed`).
+    [Parameter] public EventCallback Loaded { get; set; }
     /// Non-fatal message for the author (oversized file, unsupported type, upload failure).
     [Parameter] public EventCallback<string> OnNotice { get; set; }
     /// Upload lifecycle for the host: `State` is uploading | done | failed, `Percent` 0-100.
@@ -281,7 +285,7 @@
     public sealed record NewsUploadProgress(string Kind, string Name, string State, int Percent, string? Message = null, int Sequence = 0);
 
     private readonly string id = "nce-" + Guid.NewGuid().ToString("N")[..10];
-    private const string ModuleUrl = "./js/news-editor.js?v=20261002-compose";
+    private const string ModuleUrl = "./js/news-editor.js?v=20261228-edit";
     private static Task? moduleReady;
     private ElementReference hostRef;
     private ElementReference linkUrlRef;
@@ -289,13 +293,21 @@
     private NewsEditorState st = new();
     private readonly Dictionary<string, int> uploading = new();
     private string lastSynced = "";
-    private bool created, pendingSet, mediaDirty, lastDisabled;
+    /// The number `mount` registered the editor under: every later call is addressed with it.
+    private int editorId;
+    private bool created, pendingSet, mediaDirty, lastReadOnly, loaded;
     private string? pop;
     private string? popError;
     private string? notice;
     private string linkUrl = "", ytUrl = "", vidUrl = "";
 
     private string Current => Html ?? Value;
+
+    /// The editor could not start, or shows less than the document it was given. It is read-only then.
+    public bool LoadFailed { get; private set; }
+
+    /// True when the editor really shows `html`: only then may the host publish what is on screen.
+    public bool Holds(string? html) => loaded && (html ?? "") == lastSynced;
 
     /// index.html loads js/news-editor.js directly, so `ipop.newsEditor` is normally already
     /// registered. The import is only a fallback for a host that does not carry the tag yet; the
@@ -331,26 +343,36 @@
                 maxVideoBytes = MaxVideoBytes,
                 readOnly = Disabled,
             };
-            await EnsureApi();
-            selfRef ??= DotNetObjectReference.Create(this);
-            created = await JS.InvokeAsync<int>("ipop.newsEditor.mount", hostRef, selfRef, opts) != 0;
-            lastDisabled = Disabled;   // mount already applied it; don't re-send on the next render
+            lastReadOnly = Disabled;   // mount applies it; don't re-send on the next render
+            try
+            {
+                await EnsureApi();
+                selfRef ??= DotNetObjectReference.Create(this);
+                var mounted = await JS.InvokeAsync<MountResult?>("ipop.newsEditor.mount", hostRef, selfRef, opts);
+                editorId = mounted?.Id ?? 0;
+                created = editorId != 0;
+                // The host may have received the document while Jodit was still loading.
+                pendingSet = created && (Current ?? "") != lastSynced;
+                if (!pendingSet) await FinishLoadAsync(mounted?.Complete == true);
+            }
+            catch (JSException) { await FinishLoadAsync(false); }
         }
-        else if (pendingSet)
+        if (pendingSet)
         {
-            pendingSet = false;
+            pendingSet = loaded = false;
             lastSynced = Current ?? "";
-            await JS.InvokeVoidAsync("ipop.newsEditor.setHtml", id, lastSynced, MediaMap());
+            try { await FinishLoadAsync(await JS.InvokeAsync<bool>("ipop.newsEditor.setHtml", editorId, lastSynced, MediaMap())); }
+            catch (JSException) { await FinishLoadAsync(false); }
         }
-        else if (mediaDirty)
+        if (mediaDirty && created)
         {
             mediaDirty = false;
-            await JS.InvokeVoidAsync("ipop.newsEditor.setMedia", id, MediaMap());
+            await JS.InvokeVoidAsync("ipop.newsEditor.setMedia", editorId, MediaMap());
         }
-        else if (lastDisabled != Disabled)
+        if (created && lastReadOnly != (Disabled || LoadFailed))
         {
-            lastDisabled = Disabled;
-            await JS.InvokeVoidAsync("ipop.newsEditor.setReadOnly", id, Disabled);
+            lastReadOnly = !lastReadOnly;
+            await JS.InvokeVoidAsync("ipop.newsEditor.setReadOnly", editorId, lastReadOnly);
         }
         if (pop is not null && popJustOpened)
         {
@@ -360,6 +382,16 @@
         await JS.InvokeVoidAsync("ipop.icons");
     }
 
+    /// Mirrors the module's `mount` answer. `Complete`: nothing of the document was lost on the way in.
+    internal sealed record MountResult(int Id, bool Complete);
+
+    private async Task FinishLoadAsync(bool complete)
+    {
+        loaded = complete;
+        LoadFailed = !complete;
+        if (Loaded.HasDelegate) await Loaded.InvokeAsync();
+    }
+
     /// The host re-resolves media URLs (e.g. after a refresh) without touching the caret or Value.
     public async Task SetMediaAsync(IReadOnlyDictionary<Guid, string> urls)
     {
@@ -367,8 +399,8 @@
         mediaDirty = true;
     }
 
-    private Dictionary<string, string> MediaMap() =>
-        (MediaUrls ?? new Dictionary<Guid, string>()).ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
+    private Dictionary<string, object> MediaMap() =>
+        (MediaUrls ?? new Dictionary<Guid, string>()).ToDictionary(kv => kv.Key.ToString(), kv => (object)new { kind = MediaKind?.Invoke(kv.Key), url = kv.Value });
 
     [JSInvokable]
     public async Task OnChange(string html)
@@ -464,7 +496,7 @@
             MediaUrls = merged;
         }
         if (!created) return;
-        await JS.InvokeVoidAsync("ipop.newsEditor.insertMedia", id, new
+        await JS.InvokeVoidAsync("ipop.newsEditor.insertMedia", editorId, new
         {
             mediaId = media.MediaId.ToString(),
             // Preserve the server's kind; anything not explicitly video is treated as an image.
@@ -484,20 +516,24 @@
     }
 
     /// Aborts the upload in flight, if any.
-    public Task CancelUploadAsync() => created ? JS.InvokeVoidAsync("ipop.newsEditor.cancelUpload", id).AsTask() : Task.CompletedTask;
+    public Task CancelUploadAsync() => created ? JS.InvokeVoidAsync("ipop.newsEditor.cancelUpload", editorId).AsTask() : Task.CompletedTask;
 
     /// Current canonical HTML. The host flushes this before publish/schedule.
     public async Task<string> GetHtmlAsync()
-        => created ? await JS.InvokeAsync<string>("ipop.newsEditor.getHtml", id) : (Current ?? "");
+    {
+        if (!Holds(Current)) return Current ?? "";
+        // The host adopts the answer, so it must not come back as a new document to load.
+        return lastSynced = await JS.InvokeAsync<string>("ipop.newsEditor.getHtml", editorId) ?? "";
+    }
 
     public async Task FocusAsync()
     {
-        if (created) await JS.InvokeVoidAsync("ipop.newsEditor.focus", id);
+        if (created) await JS.InvokeVoidAsync("ipop.newsEditor.focus", editorId);
     }
 
-    private Task Exec(string cmd) => JS.InvokeVoidAsync("ipop.newsEditor.exec", id, cmd).AsTask();
+    private Task Exec(string cmd) => JS.InvokeVoidAsync("ipop.newsEditor.exec", editorId, cmd).AsTask();
     private Task Cmd(string cmd) { pop = null; return Exec(cmd); }
-    private async Task Block(string tag) { pop = null; await JS.InvokeVoidAsync("ipop.newsEditor.exec", id, "formatBlock", tag); }
+    private async Task Block(string tag) { pop = null; await JS.InvokeVoidAsync("ipop.newsEditor.exec", editorId, "formatBlock", tag); }
     private static string On(bool on) => on ? "on" : "";
     private static string P(bool on) => on ? "true" : "false";
 
@@ -521,7 +557,7 @@
     private async Task OpenLink()
     {
         if (pop == "link") { pop = null; return; }
-        var info = await JS.InvokeAsync<LinkInfo?>("ipop.newsEditor.linkInfo", id);
+        var info = await JS.InvokeAsync<LinkInfo?>("ipop.newsEditor.linkInfo", editorId);
         linkUrl = info?.Href ?? "";
         pop = "link";
         popError = null;
@@ -546,7 +582,7 @@
         var url = NormalizeUrl(linkUrl);
         if (url is null) { popError = "That address can't be used."; return; }
         pop = null;
-        await JS.InvokeVoidAsync("ipop.newsEditor.link", id, url, null);
+        await JS.InvokeVoidAsync("ipop.newsEditor.link", editorId, url, null);
     }
 
     /// Reuses MailRteEditor's rules: bare hosts get https://, bare addresses get mailto:,
@@ -566,14 +602,14 @@
     {
         pop = null;
         if (OnPickImage.HasDelegate) { await OnPickImage.InvokeAsync(); return; }
-        await JS.InvokeVoidAsync("ipop.newsEditor.chooseFile", id, "image");
+        await JS.InvokeVoidAsync("ipop.newsEditor.chooseFile", editorId, "image");
     }
 
     private async Task PickVideo()
     {
         pop = null;
         if (OnPickVideo.HasDelegate) { await OnPickVideo.InvokeAsync(); return; }
-        await JS.InvokeVoidAsync("ipop.newsEditor.chooseFile", id, "video");
+        await JS.InvokeVoidAsync("ipop.newsEditor.chooseFile", editorId, "video");
     }
 
     /// The toolbar's own picker (always rendered, see the markup). The popover closes and the file
@@ -665,7 +701,7 @@
         var vid = YouTubeId(ytUrl);
         if (vid is null) { popError = "That doesn't look like a YouTube video link."; return; }
         pop = null;
-        await JS.InvokeVoidAsync("ipop.newsEditor.insertYouTube", id, new { videoId = vid, title = "YouTube video" });
+        await JS.InvokeVoidAsync("ipop.newsEditor.insertYouTube", editorId, new { videoId = vid, title = "YouTube video" });
     }
 
     /// Strict, mirrored in the module: only watch/short/live/embed/youtu.be produce an id.
@@ -714,7 +750,7 @@
             return;
         }
         pop = null;
-        await JS.InvokeVoidAsync("ipop.newsEditor.insertVideoUrl", id, new { url });
+        await JS.InvokeVoidAsync("ipop.newsEditor.insertVideoUrl", editorId, new { url });
     }
 
     /// Direct HTTPS + .mp4/.webm — matches the sanitizer's allow-list and JS `directVideoUrl`.
@@ -726,7 +762,7 @@
     {
         try
         {
-            if (created) await JS.InvokeVoidAsync("ipop.newsEditor.unmount", id);
+            if (created) await JS.InvokeVoidAsync("ipop.newsEditor.unmount", editorId);
         }
         catch (JSDisconnectedException) { }
         catch (ObjectDisposedException) { }

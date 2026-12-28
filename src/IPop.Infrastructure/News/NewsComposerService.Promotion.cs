@@ -338,7 +338,7 @@ public sealed partial class NewsComposerService
     {
         if (string.IsNullOrWhiteSpace(draft.Title)) return "title_required";
         if (draft.Title.Trim().Length > MaxTitleChars) return "title_too_long";
-        if (string.IsNullOrWhiteSpace(draft.Body)) return "body_required";
+        if (NewsHtml.IsBlank(draft.Body, draft.BodyFormat)) return "body_required";
         if (draft.Body.Length > MaxBodyChars) return "body_too_long";
         if (draft.Type is null || !ValidTypes.Contains(draft.Type)) return "invalid_type";
         if (draft.BodyFormat is not (NewsHtml.BodyFormatPlain or NewsHtml.BodyFormatHtml)) return "invalid_body_format";
