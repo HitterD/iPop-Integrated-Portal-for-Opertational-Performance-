@@ -100,15 +100,31 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
             _sids.TryRemove(k, out _);
     }
 
-    private readonly ConcurrentDictionary<string, (DateTime Until, string? Cause)> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (DateTime Until, string? Cause, bool NoConnection)> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
     public static readonly TimeSpan UnreachableFor = TimeSpan.FromSeconds(30);
 
     /// A NAS that just failed to answer (timeout, connection refused): requests in the next 30 s fail at once
     /// instead of each waiting for the connect timeout again behind the login lock (a Files page fires three).
-    public void MarkUnreachable(string server, DateTime nowUtc, string? cause = null) =>
-        _unreachableUntil[server] = (nowUtc + UnreachableFor, cause);
+    /// <paramref name="noConnection"/>: the connection itself failed, so the NAS is down for people with a live session too.
+    /// A slow answer or an HTTP error is not that: it only holds back new sign-ins.
+    public void MarkUnreachable(string server, DateTime nowUtc, string? cause = null, bool noConnection = false) =>
+        _unreachableUntil[server] = (nowUtc + UnreachableFor, cause, noConnection);
     public void MarkReachable(string server) => _unreachableUntil.TryRemove(server, out _);
     public bool IsUnreachable(string server, DateTime nowUtc) => TryGetUnreachable(server, nowUtc, out _, out _);
+
+    public bool HasNoConnection(string server, DateTime nowUtc, out string? cause)
+    {
+        var found = _unreachableUntil.TryGetValue(server, out var m) && m.NoConnection && m.Until > nowUtc;
+        cause = found ? m.Cause : null;
+        return found;
+    }
+
+    /// A call on a live session got an answer: a "no connection" mark is out of date. Other marks stay (they are about signing in).
+    public void MarkConnected(string server)
+    {
+        if (_unreachableUntil.TryGetValue(server, out var m) && m.NoConnection)
+            _unreachableUntil.TryRemove(KeyValuePair.Create(server, m));
+    }
 
     /// The mark's cause and when it was set (one user's failure, shown honestly to everyone else as "checked hh:mm by iPop").
     public bool TryGetUnreachable(string server, DateTime nowUtc, out string? cause, out DateTime markedAtUtc)

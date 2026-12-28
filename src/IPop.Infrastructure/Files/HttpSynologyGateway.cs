@@ -104,6 +104,24 @@ public partial class HttpSynologyGateway(HttpClient http, IConfiguration cfg) : 
         return body?.Data?.Files?.Select(f => f.ToItem()).ToList() ?? [];
     }
 
+    /// Opening a connection (TCP and TLS), for every NAS including the attachment one. 3 s leaves room for a
+    /// lost first packet (resent after 1 s) and still ends before the 4 s search budget.
+    internal static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(3);
+
+    /// The transport of every NAS call. TLS: a pinned public key per host (Synology:CertificatePins), else a normal
+    /// chain check - never "accept any".
+    public static SocketsHttpHandler CreateHandler(NasCertificatePins pins) => new()
+    {
+        ConnectTimeout = ConnectTimeout,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+        SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+        {
+            RemoteCertificateValidationCallback = (sender, cert, _, errors) =>
+                pins.Accept(sender is System.Net.Security.SslStream ssl ? ssl.TargetHostName : "", cert as System.Security.Cryptography.X509Certificates.X509Certificate2
+                    ?? (cert is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(cert)), errors),
+        },
+    };
+
     /// A DSM sign-in answers in well under a second on a healthy link; one that has not answered in 20 s is
     /// treated as "not answering" (BIGIS #55: a stalled NAS used to hold the page on "Checking…" for 100 s).
     internal static readonly TimeSpan LoginTimeout = TimeSpan.FromSeconds(20);

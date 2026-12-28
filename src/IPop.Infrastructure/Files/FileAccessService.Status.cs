@@ -31,7 +31,7 @@ public partial class FileAccessService
             // With a live session, one light real call proves it still works and replaces a stale outcome
             // (e.g. "blocked" from before ICT unblocked iPop). Without one, sign in with the stored credential.
             if (_sessions.TryGet(userId, server, out _))
-                await WithSid(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
+                await BrowseAsync(server, userId, (sid, c) => gateway.GetStorageInfoAsync(server, sid, c), ct);
             else
                 await GetSidAsync(userId, server, ct);
         }
