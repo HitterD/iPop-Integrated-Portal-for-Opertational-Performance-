@@ -171,7 +171,8 @@ public sealed partial class HubResolutionService(IPopDbContext db, HubCore core,
             var assigned = await projects.AssignUserAsync(me, created.Task.Id, pic, null, ct);
             if (!assigned.Success) note = $"The task was created, but {await core.NameAsync(pic, ct)} isn't in that project, so it has no assignee yet.";
         }
-        try { await core.Realtime.ToAllAsync(IPop.Application.Realtime.RealtimeEvents.ProjectChanged, projectId, ct); } catch { /* advisory */ }
+        // Only the project's own people (and those who see every project) hear it, with the project id alone: nothing says it came from the Hub.
+        try { await IPop.Infrastructure.Projects.ProjectAudience.PushChangedAsync(db, core.Realtime, projectId, ct: ct); } catch { /* advisory */ }
         return (true, note);
     }
 

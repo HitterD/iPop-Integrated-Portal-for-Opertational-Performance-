@@ -37,6 +37,43 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
     public bool BeginStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 1, (_, n) => n + 1) > 1;
     public void EndStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 0, (_, n) => n - 1);
 
+    private readonly ConcurrentDictionary<(Guid, string), (string Username, string Password, Task<string> Sid)> _signInsUnderWay = new();
+
+    /// <summary>A stored or service sign-in that was sent: it goes on when its caller leaves, so the next request can join it.</summary>
+    public void RememberSignInUnderWay(Guid? userId, string key, string username, string password, Task<string> sid)
+    {
+        var entry = KeyValuePair.Create((userId ?? Guid.Empty, key), (username, password, sid));
+        _signInsUnderWay[entry.Key] = entry.Value;
+        _ = sid.ContinueWith(_ => _signInsUnderWay.TryRemove(entry), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>The same user's sign-in with the same name and password that the NAS has not answered yet.</summary>
+    public bool TryGetSignInUnderWay(Guid? userId, string key, string username, string password, out Task<string> sid)
+    {
+        var found = _signInsUnderWay.TryGetValue((userId ?? Guid.Empty, key), out var s)
+            && s.Username == username && s.Password == password && !s.Sid.IsCompleted;
+        sid = found ? s.Sid : Task.FromResult("");
+        return found;
+    }
+
+    /// <summary>
+    /// How long a user who found no place in the sign-in queue is answered from memory. A page sends several requests
+    /// that sign in one after another; without this each would wait the full <see cref="NasLoginBrake.MaxWait"/>.
+    /// </summary>
+    public static readonly TimeSpan QueueFullFor = TimeSpan.FromSeconds(5);
+    private readonly ConcurrentDictionary<(Guid, string), DateTimeOffset> _queueFullUntil = new();
+
+    public void RecordQueueFull(Guid userId, string server) => _queueFullUntil[(userId, server)] = _time.GetUtcNow() + QueueFullFor;
+
+    public bool QueueWasFull(Guid userId, string server)
+    {
+        if (!_queueFullUntil.TryGetValue((userId, server), out var until)) return false;
+        if (until > _time.GetUtcNow()) return true;
+        _queueFullUntil.TryRemove(KeyValuePair.Create((userId, server), until));
+        return false;
+    }
+
     // ── Service account negative cache (BIGIS #55 C) ──
     /// <summary>How long a refused service-account sign-in is remembered before iPop tries again.</summary>
     public static readonly TimeSpan ServiceFailureFor = TimeSpan.FromMinutes(10);

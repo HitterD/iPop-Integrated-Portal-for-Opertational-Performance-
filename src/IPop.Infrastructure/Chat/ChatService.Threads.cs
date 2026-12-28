@@ -160,14 +160,7 @@ public sealed partial class ChatService
             .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Include(m => m.Sender)
-            .Include(m => m.Attachments)
-            .Include(m => m.Reactions)
-            .Include(m => m.ReadReceipts)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Sender)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Attachments)
+            .WithRowData(userId)
             .ToListAsync(ct);
 
         var dtos = await MapWithMentionsAsync(replies, userId, ct);

@@ -231,18 +231,7 @@ public sealed partial class ChatService
             .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((page - 1) * pageSize + boundarySkip)
             .Take(pageSize)
-            .Include(m => m.Sender)
-            .Include(m => m.Attachments)
-            .Include(m => m.Reactions)
-            .Include(m => m.ReadReceipts)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Sender)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Attachments)
-            // One query per collection instead of one JOIN of all of them: the single query returned
-            // messages x attachments x reactions x receipts rows (and used to join every room member into each
-            // message too), growing with the square of the group size.
-            .AsSplitQuery()
+            .WithRowData(userId)
             .ToListAsync(ct);
 
         // The room and its members are the same for the whole page: load them once (group "read by N of M").
@@ -575,17 +564,10 @@ public sealed partial class ChatService
         var totalCount = await messagesQuery.CountAsync(ct);
 
         var messages = await messagesQuery
-            .OrderByDescending(m => m.CreatedAt)
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Include(m => m.Sender)
-            .Include(m => m.Attachments)
-            .Include(m => m.Reactions)
-            .Include(m => m.ReadReceipts)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Sender)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Attachments)
+            .WithRowData(userId)
             .ToListAsync(ct);
 
         var dtos = await MapWithMentionsAsync(messages, userId, ct);
@@ -613,17 +595,10 @@ public sealed partial class ChatService
         var totalCount = await messagesQuery.CountAsync(ct);
 
         var messages = await messagesQuery
-            .OrderByDescending(m => m.CreatedAt)
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Include(m => m.Sender)
-            .Include(m => m.Attachments)
-            .Include(m => m.Reactions)
-            .Include(m => m.ReadReceipts)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Sender)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Attachments)
+            .WithRowData(userId)
             .ToListAsync(ct);
 
         var dtos = await MapWithMentionsAsync(messages, userId, ct);
@@ -650,18 +625,10 @@ public sealed partial class ChatService
 
         var messages = await mentionsQuery
             .Distinct()
-            .OrderByDescending(m => m.CreatedAt)
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Include(m => m.Sender)
-            .Include(m => m.Attachments)
-            .Include(m => m.Reactions)
-            .Include(m => m.ReadReceipts)
-            .Include(m => m.Mentions)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Sender)
-            .Include(m => m.ReplyTo)
-                .ThenInclude(r => r!.Attachments)
+            .WithRowData(userId)
             .ToListAsync(ct);
 
         var dtos = await MapWithMentionsAsync(messages, userId, ct);
