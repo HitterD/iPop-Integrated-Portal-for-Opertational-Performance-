@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using IPop.Application.Files;
@@ -39,24 +40,26 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
     public bool BeginStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 1, (_, n) => n + 1) > 1;
     public void EndStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 0, (_, n) => n - 1);
 
-    private readonly ConcurrentDictionary<(Guid, string), (string Username, string Password, Task<string> Sid)> _signInsUnderWay = new();
+    private readonly ConcurrentDictionary<(Guid, string), (string Username, string Password, NasSignIn SignIn)> _signInsUnderWay = new();
 
     /// <summary>A stored or service sign-in that was sent: it goes on when its caller leaves, so the next request can join it.</summary>
-    public void RememberSignInUnderWay(Guid? userId, string key, string username, string password, Task<string> sid)
+    public void RememberSignInUnderWay(Guid? userId, string key, string username, string password, NasSignIn signIn)
     {
-        var entry = KeyValuePair.Create((userId ?? Guid.Empty, key), (username, password, sid));
+        var entry = KeyValuePair.Create((userId ?? Guid.Empty, key), (username, password, signIn));
         _signInsUnderWay[entry.Key] = entry.Value;
-        _ = sid.ContinueWith(_ => _signInsUnderWay.TryRemove(entry), CancellationToken.None,
+        _ = signIn.Sid.ContinueWith(_ => _signInsUnderWay.TryRemove(entry), CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    /// <summary>The same user's sign-in with the same name and password that the NAS has not answered yet.</summary>
-    public bool TryGetSignInUnderWay(Guid? userId, string key, string username, string password, out Task<string> sid)
+    /// <summary>
+    /// Joins the same user's sign-in with the same name and password that the NAS has not answered yet; the caller must
+    /// then wait with <see cref="NasSignIn.WaitAsync"/>.
+    /// </summary>
+    public bool TryJoinSignInUnderWay(Guid? userId, string key, string username, string password, [NotNullWhen(true)] out NasSignIn? signIn)
     {
-        var found = _signInsUnderWay.TryGetValue((userId ?? Guid.Empty, key), out var s)
-            && s.Username == username && s.Password == password && !s.Sid.IsCompleted;
-        sid = found ? s.Sid : Task.FromResult("");
-        return found;
+        signIn = _signInsUnderWay.TryGetValue((userId ?? Guid.Empty, key), out var s)
+            && s.Username == username && s.Password == password && s.SignIn.TryJoin() ? s.SignIn : null;
+        return signIn is not null;
     }
 
     /// <summary>
@@ -174,6 +177,24 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
         foreach (var k in _sids.Keys.Where(k => k.Item1 == userId).ToList())
             _sids.TryRemove(k, out _);
     }
+
+    // ── What the user did last on a site (typed a sign-in, disconnected), for answers that come late ──
+    private long _changes;
+    private readonly ConcurrentDictionary<(Guid, string), long> _lastChange = new();
+    private readonly ConcurrentDictionary<(Guid, string), SemaphoreSlim> _changeLocks = new();
+
+    /// <summary>A number for something the user starts now; a later action has a higher one.</summary>
+    public long NextChange() => Interlocked.Increment(ref _changes);
+    public void RecordChange(Guid userId, string server, long ticket) =>
+        _lastChange.AddOrUpdate((userId, server), ticket, (_, last) => Math.Max(last, ticket));
+    /// <summary>Has something the user started after <paramref name="ticket"/> already been carried out?</summary>
+    public bool IsSuperseded(Guid userId, string server, long ticket) => _lastChange.GetValueOrDefault((userId, server)) > ticket;
+
+    /// <summary>
+    /// Held while the stored row and the session change together. Unlike <see cref="LockFor"/> never while the NAS is
+    /// asked, so disconnecting does not wait for a slow NAS. Taken inside LockFor, never the other way round.
+    /// </summary>
+    public SemaphoreSlim ChangeLockFor(Guid userId, string server) => _changeLocks.GetOrAdd((userId, server), _ => new SemaphoreSlim(1, 1));
 
     private readonly ConcurrentDictionary<string, (DateTime Until, string? Cause, bool NoConnection)> _unreachableUntil = new(StringComparer.OrdinalIgnoreCase);
     public static readonly TimeSpan UnreachableFor = TimeSpan.FromSeconds(30);

@@ -34,6 +34,7 @@ public partial class FileAccessService(
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             return new CredentialCheck(false, "Username and password are required.", "missing_fields");
 
+        var ticket = _sessions.NextChange();
         string sid;
         try { sid = await Auth.LoginAsync(server, username.Trim(), password, userId, SynologyAuth.Kind.Interactive, ct); }
         catch (SynoException ex) when (ex.Failure != NasFailure.None)
@@ -42,8 +43,8 @@ public partial class FileAccessService(
             return new CredentialCheck(false, ex.Failure.Message(), ex.Failure.Code());
         }
 
-        await StoreAsync(userId, server, username, password, sid, ct);
-        return CredentialCheck.Success;
+        var stored = await StoreAsync(userId, server, username, password, sid, ticket, ct);
+        return stored == NasFailure.None ? CredentialCheck.Success : new CredentialCheck(false, stored.Message(), stored.Code());
     }
 
     public static readonly string[] PlantServers = ["spj", "krw", "jtb", "smg"];
@@ -63,6 +64,7 @@ public partial class FileAccessService(
         // the DbContext writes afterwards stay sequential. A NAS that just failed to connect is not tried again:
         // the answer would be the same, and the sites that work would wait for it.
         var user = username.Trim();
+        var ticket = _sessions.NextChange();
         var attempts = await Task.WhenAll(targets.Select(async server =>
         {
             if (_sessions.HasNoConnection(server, DateTime.UtcNow, out _)) return (server, sid: (string?)null, failure: NasFailure.Unreachable);
@@ -70,8 +72,9 @@ public partial class FileAccessService(
             catch (SynoException ex) when (ex.Failure != NasFailure.None) { return (server, sid: (string?)null, failure: ex.Failure); }
         }));
 
-        foreach (var a in attempts.Where(a => a.sid is not null))
-            await StoreAsync(userId, a.server, user, password, a.sid!, ct);
+        for (var i = 0; i < attempts.Length; i++)
+            if (attempts[i].sid is { } sid)
+                attempts[i].failure = await StoreAsync(userId, attempts[i].server, user, password, sid, ticket, ct);
 
         return attempts.Select(a => a.failure == NasFailure.None
             ? new SiteConnectResult(a.server, "connected", null)
@@ -86,32 +89,6 @@ public partial class FileAccessService(
         _ => "rejected",
     };
 
-    private async Task StoreAsync(Guid userId, string server, string username, string password, string sid, CancellationToken ct)
-    {
-        var row = await db.SynologyCredentials.FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
-        if (row is null)
-        {
-            row = new SynologyCredential { UserId = userId, Server = server, Username = username.Trim(), ProtectedPassword = _protector.Protect(password), IsInvalid = false, UpdatedAt = DateTime.UtcNow };
-            db.SynologyCredentials.Add(row);
-        }
-        else
-        {
-            row.Username = username.Trim();
-            row.ProtectedPassword = _protector.Protect(password);
-            row.IsInvalid = false;
-            row.InvalidatedAt = null;
-            row.UpdatedAt = DateTime.UtcNow;
-            // Written even when they look unchanged: a refusal of the old password may mark the row after it was read here.
-            db.Entry(row).Property(x => x.IsInvalid).IsModified = true;
-            db.Entry(row).Property(x => x.InvalidatedAt).IsModified = true;
-        }
-        await db.SaveChangesAsync(ct);
-        // After the row, so a live session always belongs to a password that is already stored.
-        _sessions.Set(userId, server, sid);
-        _sessions.ClearStoredFailure(userId, server);
-        _sessions.RecordOutcome(userId, server, NasFailure.None);
-    }
-
     public async Task<(bool Found, CredentialDto? Credential)> GetCredentialAsync(Guid userId, string server, CancellationToken ct)
     {
         server = NormalizeServer(server);
@@ -124,16 +101,6 @@ public partial class FileAccessService(
     {
         var rows = await db.SynologyCredentials.AsNoTracking().Where(x => x.UserId == userId).ToListAsync(ct);
         return rows.Select(r => new CredentialDto(r.Server, true, r.IsInvalid, r.Username)).ToList();
-    }
-
-    public async Task ClearCredentialAsync(Guid userId, string server, CancellationToken ct)
-    {
-        server = NormalizeServer(server);
-        var row = await db.SynologyCredentials.FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
-        if (row is not null) db.SynologyCredentials.Remove(row);
-        _sessions.Remove(userId, server);
-        _sessions.ClearStoredFailure(userId, server);
-        await db.SaveChangesAsync(ct);
     }
 
     public void DropSession(Guid userId, string server) => _sessions.Remove(userId, NormalizeServer(server));
@@ -340,12 +307,8 @@ public partial class FileAccessService(
         try { password = _protector.Unprotect(row.ProtectedPassword); }
         catch { throw new SynoException("Could not decrypt stored credential", failure: NasFailure.NoCredential); }
 
-        try
-        {
-            var sid = await Auth.LoginAsync(server, row.Username, password, userId, SynologyAuth.Kind.Stored, ct);
-            _sessions.Set(userId, server, sid);
-            return sid;
-        }
+        string sid;
+        try { sid = await Auth.LoginAsync(server, row.Username, password, userId, SynologyAuth.Kind.Stored, ct); }
         // There was no session when this sign-in was sent: the user has signed in with a new password meanwhile,
         // and the answer is about the old one.
         catch (SynoException) when (_sessions.TryGet(userId, server, out var newer))
@@ -367,6 +330,8 @@ public partial class FileAccessService(
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsInvalid, true).SetProperty(x => x.InvalidatedAt, now), ct);
             throw new SynoException("Stored credential rejected — re-enter it", ex.Code, failure: ex.Failure);
         }
+        // Null: the user stored another sign-in meanwhile, so sign in with that one.
+        return await PublishStoredAsync(row, sid, ct) ?? await LoginAsync(userId, server, ct);
     }
 
     private static string NormalizeServer(string s) => s.Trim().ToLowerInvariant() switch

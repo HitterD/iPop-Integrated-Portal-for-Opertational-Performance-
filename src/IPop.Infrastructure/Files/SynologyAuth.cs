@@ -28,7 +28,7 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         var key = NasLoginBrake.KeyFor(server, kind == Kind.Service);
         ThrowIfHeld(key, server, userId);
         // The same sign-in may still be on its way for someone who stopped waiting: wait for that answer, don't ask twice.
-        if (kind != Kind.Interactive && sessions.TryGetSignInUnderWay(userId, key, username, password, out var running))
+        if (kind != Kind.Interactive && sessions.TryJoinSignInUnderWay(userId, key, username, password, out var running))
             return await running.WaitAsync(ct);
         // The NAS refused exactly this password when nobody was waiting any more: say so now instead of sending it again.
         if (kind == Kind.Stored && userId is { } known && sessions.WasRefused(known, server, username, password, out var refusal))
@@ -71,11 +71,12 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         }
         catch { place?.Dispose(); throw; }
 
-        if (kind != Kind.Interactive) sessions.RememberSignInUnderWay(userId, key, username, password, sending);
+        var signIn = new NasSignIn(sending, sid => { if (kind != Kind.Service) Close(server, sid, userId); });
+        if (kind != Kind.Interactive) sessions.RememberSignInUnderWay(userId, key, username, password, signIn);
         // Nobody may be left to see a late refusal; it is logged and counted all the same.
         _ = sending.ContinueWith(t => _ = t.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        return await sending.WaitAsync(ct);
+        return await signIn.WaitAsync(ct);
     }
 
     /// <summary>
@@ -126,6 +127,22 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
             sessions.MarkUnreachable(server, DateTime.UtcNow, cause, NasCause.IsNoConnection(ex));
             if (userId is { } u) sessions.RecordOutcome(u, server, NasFailure.Unreachable, cause);
             throw Unreachable(server, cause);
+        }
+    }
+
+    /// <summary>
+    /// Signs out a personal session iPop does not use, so it does not stay open on the NAS. Nobody waits for it; when the
+    /// NAS does not answer, DSM ends the session itself in time.
+    /// </summary>
+    public void Close(string server, string sid, Guid? userId) => _ = CloseAsync(server, sid, userId);
+
+    private async Task CloseAsync(string server, string sid, Guid? userId)
+    {
+        if (userId is { } u && sessions.TryGet(u, server, out var live) && live == sid) return;
+        try { await gateway.LogoutAsync(server, sid, CancellationToken.None); }
+        catch (Exception ex)
+        {
+            log.LogInformation("NAS session not closed: server {Server}, error {Error}, user {UserId}", server, ex.GetType().Name, userId);
         }
     }
 

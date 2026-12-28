@@ -13,4 +13,13 @@ public static class SynologyAuthForm
         new("session", "FileStation"),
         new("format", "sid"),
     ]);
+
+    public static FormUrlEncodedContent Logout(string sid) => new(
+    [
+        new("api", "SYNO.API.Auth"),
+        new("version", "3"),
+        new("method", "logout"),
+        new("session", "FileStation"),
+        new("_sid", sid),
+    ]);
 }
