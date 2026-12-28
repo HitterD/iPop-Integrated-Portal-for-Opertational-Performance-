@@ -17,7 +17,8 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
     public NasLoginBrake Brake { get; } = new(clock, brake);
 
     /// <summary>
-    /// Upper bound of the random pause before a stored-credential sign-in (BIGIS #55 D). After a pod restart
+    /// Upper bound of the random pause before a stored-credential sign-in that arrives while another one to the
+    /// same NAS is under way (BIGIS #55 D). After a pod restart
     /// every session is gone; the pause spreads the re-logins instead of firing them at the NAS together.
     /// Zero by default (tests); the API sets it.
     /// </summary>
@@ -26,6 +27,15 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
     public Task LoginJitterAsync(CancellationToken ct) => MaxLoginJitter <= TimeSpan.Zero
         ? Task.CompletedTask
         : Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * MaxLoginJitter.TotalMilliseconds), _time, ct);
+
+    private readonly ConcurrentDictionary<string, int> _storedSignIns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Counts stored-credential sign-ins under way per NAS. True when another one is already under way: only then
+    /// does this one pause, so a rush after a restart is spread and a single sign-in is not slowed down.
+    /// </summary>
+    public bool BeginStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 1, (_, n) => n + 1) > 1;
+    public void EndStoredSignIn(string server) => _storedSignIns.AddOrUpdate(server, 0, (_, n) => n - 1);
 
     // ── Service account negative cache (BIGIS #55 C) ──
     /// <summary>How long a refused service-account sign-in is remembered before iPop tries again.</summary>

@@ -158,8 +158,9 @@ public class NasBrakeTests
         var checkedOk = await h.Svc().CheckCredentialAsync(userId, "spj", "a", "b", default).WaitAsync(guard);
         Assert.Equal("ok", checkedOk.Code);
 
-        // A stored sign-in goes through the pause: it reaches the NAS only after the clock moves.
+        // A stored sign-in goes through the pause while another one is under way: it reaches the NAS only after the clock moves.
         h.Cache.Remove(userId, "spj");
+        h.Cache.BeginStoredSignIn("spj");
         h.Gw.Logins.Clear();
         var before = h.Gw.AuthCalls;
         var listing = h.Svc().ListSharesAsync(userId, "spj", default);

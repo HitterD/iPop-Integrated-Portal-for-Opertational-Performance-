@@ -29,6 +29,8 @@ internal sealed class LoopbackNas : IDisposable
     public int Connects => Volatile.Read(ref _connects);
     public IConfiguration Cfg { get; }
     public HttpSynologyGateway Gateway { get; }
+    public string Url { get; }
+    public string Pin { get; }
 
     public LoopbackNas()
     {
@@ -37,12 +39,13 @@ internal sealed class LoopbackNas : IDisposable
             .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         _cert = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null);
         _listener.Start();
-        var url = $"https://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+        var url = Url = $"https://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+        Pin = NasCertificatePins.PinOf(_cert);
         Cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Synology:Servers:spj"] = url, ["Synology:Servers:krw"] = url, ["Synology:Servers:jtb"] = url,
             ["Synology:Servers:smg"] = url, ["Synology:Servers:ict"] = url,
-            ["Synology:CertificatePins:127_0_0_1"] = NasCertificatePins.PinOf(_cert),
+            ["Synology:CertificatePins:127_0_0_1"] = Pin,
         }).Build();
         _http = new HttpClient(HttpSynologyGateway.CreateHandler(new NasCertificatePins(Cfg))) { Timeout = Timeout.InfiniteTimeSpan };
         Gateway = new HttpSynologyGateway(_http, Cfg);
@@ -261,6 +264,7 @@ public class NasTimeoutTests(ITestOutputHelper output)
         using var h = new NasHarness(new SynologySessionCache(clock, maxLoginJitter: TimeSpan.FromDays(10)));
         var me = await User(h, "99509", live: false);
         h.Gw.Logins.Clear();
+        h.Cache.BeginStoredSignIn("krw");   // someone else is signing in, so this one pauses
         clock.OnPause = () => h.Cache.MarkUnreachable("krw", DateTime.UtcNow, "timeout", noConnection: true);   // someone else's attempt
 
         var ex = await Assert.ThrowsAsync<SynoException>(() => h.Svc().ListSharesAsync(me, "krw", default));

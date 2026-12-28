@@ -40,8 +40,8 @@ public partial class Files
 
     /// Sign-in-able sites whose status nobody checked yet in this API process: check them now (the user opened
     /// Files). Each check may sign in once, subject to the per-NAS brake and the random pause.
-    private Task CheckUnknownSitesAsync() =>
-        Task.WhenAll(Servers.Where(s => SiteView(s.Id).IsChecking && !siteChecking.Contains(s.Id)).Select(s => CheckSiteAsync(s.Id)));
+    private Task CheckUnknownSitesAsync(string? except = null) =>
+        Task.WhenAll(Servers.Where(s => s.Id != except && SiteView(s.Id).IsChecking && !siteChecking.Contains(s.Id)).Select(s => CheckSiteAsync(s.Id)));
 
     private async Task CheckSiteAsync(string id)
     {
