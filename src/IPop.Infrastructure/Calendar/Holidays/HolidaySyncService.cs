@@ -56,7 +56,9 @@ public sealed class HolidaySyncService(HttpClient http, IPopDbContext db, Extern
         List<FetchedHoliday> fetched;
         try
         {
-            using var res = await http.GetAsync(options.HolidayIcsUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            // The whole answer is read here: HttpClient.Timeout and MaxResponseContentBufferSize stop at the headers with
+            // ResponseHeadersRead, and a feed that stalls mid-body would hold the gate for every sync after it.
+            using var res = await http.GetAsync(options.HolidayIcsUrl, ct);
             if (!res.IsSuccessStatusCode) return await FailAsync(before, now, $"Google answered {(int)res.StatusCode}.", ct);
             var text = await res.Content.ReadAsStringAsync(ct);
             if (!HolidayIcs.LooksLikeIcs(text)) return await FailAsync(before, now, "Google did not send a calendar file.", ct);
