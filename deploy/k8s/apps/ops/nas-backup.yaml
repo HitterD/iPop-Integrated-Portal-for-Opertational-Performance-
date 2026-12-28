@@ -58,7 +58,9 @@ data:
     mkdir -p "$DIR"
     # Dump from the replica when there is one, so the primary is not slowed down.
     HOST=ipop-db-ro; pg_isready -h "$HOST" -U ipop -d ipop -t 5 >/dev/null 2>&1 || HOST=ipop-db-rw
-    pg_dump -h "$HOST" -U ipop -d ipop -Fc -f "/tmp/$NAME" || fail "pg_dump failed"
+    # Without pg_stat_statements: CNPG creates it as superuser, so restoring it as role ipop
+    # (restore-db.sh, --exit-on-error) would stop the whole restore.
+    pg_dump -h "$HOST" -U ipop -d ipop -Fc --exclude-extension=pg_stat_statements -f "/tmp/$NAME" || fail "pg_dump failed"
     TABLES=$(pg_restore -l "/tmp/$NAME" | grep -c 'TABLE DATA' || true)
     [ "$TABLES" -ge 50 ] || fail "pg_restore could not read the dump ($TABLES tables)"
     cp "/tmp/$NAME" "$DIR/$NAME.part" && mv "$DIR/$NAME.part" "$DIR/$NAME" || fail "copy to the NAS failed"

@@ -63,6 +63,24 @@ Klik **Run query**. Atur waktu di kanan atas. Log disimpan **14 hari**.
 
 Tips: cari NIK / nama user / ID pesan langsung dengan `|= "teks"`.
 
+### Query database yang paling berat
+
+`pg_stat_statements` mencatat jumlah dan waktu tiap query sejak statistik terakhir direset. Baca saja, dari salah satu node:
+
+```bash
+P=$(kubectl -n ipop get pods -l cnpg.io/cluster=ipop-db,cnpg.io/instanceRole=primary -o jsonpath='{.items[0].metadata.name}')
+kubectl -n ipop exec -i $P -c postgres -- env PGOPTIONS='-c default_transaction_read_only=on' psql -X -d ipop <<'SQL'
+SELECT calls, round(total_exec_time::numeric) AS total_ms, round(mean_exec_time::numeric, 2) AS rata_ms,
+       round(max_exec_time::numeric) AS maks_ms, rows, left(regexp_replace(query, '\s+', ' ', 'g'), 120) AS query
+FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
+WHERE d.datname = 'ipop' ORDER BY total_exec_time DESC LIMIT 20;
+SELECT dealloc, stats_reset FROM pg_stat_statements_info;
+SQL
+```
+
+Nilai dalam query tampil sebagai `$1`, tetapi komentar SQL dan isi blok `DO` tetap tersimpan apa adanya: jangan
+menaruh data rahasia di sana, dan jangan menyalin hasilnya ke luar tim ICT. Angka primary dan replika terpisah.
+
 ## 4. Email peringatan
 
 Dikirim ke **bagastyo.indrastoto@kapalapi.co.id** (FIRING saat mulai, RESOLVED saat pulih; diulang tiap 12 jam kalau belum beres).
