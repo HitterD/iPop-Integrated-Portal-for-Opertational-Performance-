@@ -25,7 +25,10 @@ public static class Sounds
     /// The sound file for a module key ("dm", "group", "mail", …), e.g. for a chat toast or the Settings preview.
     public static string? ForModule(string module) => Prefs.FileFor(module, urgent: false);
 
-    public static void Play(string? name, NotifierSettings s)
+    /// A notification's sound; twice for a "long" one (URGENT mail).
+    public static void Play(Notice n, NotifierSettings s) => Play(For(n), s, n.Long ? 2 : 1);
+
+    public static void Play(string? name, NotifierSettings s, int times = 1)
     {
         if (name is null || !s.Sound || s.Volume <= 0) return;
         var file = Path.Combine(AppInfo.AssetsDir, name + ".mp3");
@@ -38,10 +41,16 @@ public static class Sounds
                 Volume = s.Volume / 100.0,
                 AudioCategory = MediaPlayerAudioCategory.Alerts,
             };
-            player.MediaEnded += (p, _) => p.Dispose();
+            var left = times;
+            player.MediaEnded += (p, _) =>
+            {
+                if (--left <= 0) { p.Dispose(); return; }
+                p.PlaybackSession.Position = TimeSpan.Zero;
+                p.Play();
+            };
             player.MediaFailed += (p, _) => p.Dispose();
             player.Play();
-            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 }) Log.Info("sound", "play " + name);
+            if (Environment.GetEnvironmentVariable("IPOP_NOTIFIER_QA_DIR") is { Length: > 0 }) Log.Info("sound", $"play {name} x{times}");
         }
         catch (Exception ex) { Log.Warn("sound", $"not played: {ex.GetType().Name}"); }
     }

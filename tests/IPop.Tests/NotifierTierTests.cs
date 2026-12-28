@@ -35,7 +35,7 @@ public class NotifierTierTests
         Assert.Equal(c.Kind, kind);
         DateTime? at = c.AgeHours is { } h ? Now.AddHours(-h) : null;
         Assert.Equal(c.Tier, NotifierSettings.Parse(null).TierFor(kind, c.EventType, c.Priority, c.Leader, at, c.Read, Now,
-            NotifierSettings.IsMailInfo(c.Level, c.Tags)));
+            NotifierSettings.IsMailInfo(c.Level, c.Tags), NotifierSettings.IsMailUrgent(c.Level, c.Tags)));
     }
 
     [Fact]

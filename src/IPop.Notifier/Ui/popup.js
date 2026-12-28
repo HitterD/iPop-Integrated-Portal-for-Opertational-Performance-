@@ -47,7 +47,10 @@
     root.style.removeProperty('--m'); // module colour comes from body.m-* (popup.css), light and dark
     // body = normal view; more = "Read full message" link when cut (maximises). src = what the maximised layout
     // shows (popup-full.js; none = the info card); extras = more of it, fetched only once maximised.
-    view = { tools: [], chips: [], title: N.title, who: null, body: `<p class="txt sel">${esc(N.module === 'chat' ? app.plainChat(N.body) : N.body)}</p>`, more: true, done: 'Done', files: null,
+    // A mail is titled with its sender; the popup's heading is the subject (Hide content: nothing of it).
+    const subject = N.module === 'mail' && !N.hideContent ? app.mailSubject(N.body, N.tags) : '';
+    const text = subject ? app.mailPreview(N.body, N.tags) : N.module === 'chat' ? app.plainChat(N.body) : N.body;
+    view = { tools: [], chips: [], title: subject || N.title, who: null, body: `<p class="txt sel">${esc(text)}</p>`, more: true, done: 'Done', files: null,
       src: null, extras: null, fa: {}, sentLocal: [] };
     drawn = false; loaded = false; rang = false; extrasRun = false;
     shell();
@@ -70,8 +73,8 @@
   // 1.5.0 priority: approvals get the orange "Waiting for you" strip (mockup priority.html screen 3).
   const waitStrip = () => N.kind === 'approval' ? `<div class="prio-strip">${IC('alarm-clock')}<b>Waiting for you</b><span>· your approval is needed</span></div>` : '';
   // Header chip: "Approval", else "Your leader" (or "VIP") when a leader / VIP caused it.
-  const tierChip = () => N.kind === 'approval' ? `<span class="chip appr hc">${IC('stamp')}Approval</span>`
-    : N.leader ? `<span class="chip lead hc" title="${esc(N.leader)}">${IC('crown')}${N.leader === 'VIP' ? 'VIP' : 'Your leader'}</span>` : '';
+  const tierChip = () => app.tagChips(N.tags) + (N.kind === 'approval' ? `<span class="chip appr hc">${IC('stamp')}Approval</span>`
+    : N.leader ? `<span class="chip lead hc" title="${esc(N.leader)}">${IC('crown')}${N.leader === 'VIP' ? 'VIP' : 'Your leader'}</span>` : '');
 
   // Chat (BIGIS #162): "5 unread" next to the Chat label, the "+N other chats" host under the buttons, the auto-hide countdown.
   const unreadChip = () => N.module === 'chat' && view.unread ? `<span class="chip unr hc">${view.unread} unread</span>` : '';
@@ -625,6 +628,13 @@
 
   // ── per module ────────────────────────────────────────────────────────────
   async function load() {
+    // The 08:00 / 13:00 summary: not a notification of its own, so no snooze; "Mark as read" = the quiet rows it counts.
+    if (N.eventType === 'system.digest') {
+      view.more = false;
+      view.tools = [{ label: IC('arrow-up-right') + 'Open inbox', cls: 'p', run: async () => { post({ type: 'openInbox' }); closeOut('open'); } },
+        ...(N.digestIds?.length ? [{ label: IC('check') + 'Mark as read', run: async b => saveRead(b, () => api('POST', 'api/notifications/v1/notifications/bulk-read', { requestIds: N.digestIds })) }] : [])];
+      return;
+    }
     // Hide content: who or which app, nothing more, so no detail is read. A window the person opened shows it all.
     if (N.hideContent && !MANUAL) {
       const label = N.module === 'tickets' ? 'Open in iDesk' : N.module === 'chat' ? 'Open chat' : 'Open in iPop';

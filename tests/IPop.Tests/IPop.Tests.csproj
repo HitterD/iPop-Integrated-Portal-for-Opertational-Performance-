@@ -38,6 +38,8 @@
     <Compile Include="..\..\src\IPop.Notifier\Core\PopupSync.cs" Link="Notifier\PopupSync.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\QuietRules.cs" Link="Notifier\QuietRules.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\ReconnectDelay.cs" Link="Notifier\ReconnectDelay.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\PopupPolicy.cs" Link="Notifier\PopupPolicy.cs" />
+    <Compile Include="..\..\src\IPop.Notifier\Core\DigestText.cs" Link="Notifier\DigestText.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Core\TokenUser.cs" Link="Notifier\TokenUser.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\RemotePermissions.cs" Link="Notifier\RemotePermissions.cs" />
     <Compile Include="..\..\src\IPop.Notifier\Remote\IncomingFiles.cs" Link="Notifier\IncomingFiles.cs" />

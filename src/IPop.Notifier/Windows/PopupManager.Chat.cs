@@ -26,17 +26,17 @@ public sealed partial class PopupManager
         n = n.Shielded(state.HideContent != false);
         var s = settings.Effective(DateTime.UtcNow);
         var held = Held(n, s);
-        if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway
+        if (s.Popups != "on" && !n.BreaksPause(s.UrgentBreaksThrough)) return; // the toast path holds it; the Inbox has it anyway
         if (OtherWindowOfRoom(n) is { } own)
         {
             own.Update(n);
-            if (!held) Sounds.Play(Sounds.For(n), s);
+            if (!held) Sounds.Play(n, s);
             return;
         }
         if (chatCard is { IsDisposed: false } card)
         {
             ApplyToCard(card, n);
-            if (!held) Sounds.Play(Sounds.For(n), s);
+            if (!held) Sounds.Play(n, s);
             return;
         }
         ShowWindow(n, s, held, chat: true);

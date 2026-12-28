@@ -74,5 +74,9 @@
   { "eventType": "mail.new", "priority": "low", "leader": false, "level": "info", "tags": ["urgent", "info"], "kind": "mailmass", "tier": "info" },
   { "eventType": "mail.new", "priority": "normal", "leader": true, "level": "kpi", "tags": ["kpi", "info"], "kind": "mail", "tier": "act" },
   { "eventType": "news.published", "priority": "normal", "leader": true, "level": "info", "kind": "news", "tier": "act" },
-  { "eventType": "memo.published", "priority": "high", "leader": false, "level": "info", "kind": "news", "tier": "act" }
+  { "eventType": "memo.published", "priority": "high", "leader": false, "level": "info", "kind": "news", "tier": "act" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "urgent", "tags": ["urgent"], "kind": "mail", "tier": "act" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "sign", "tags": ["urgent", "sign"], "kind": "mail", "tier": "msg" },
+  { "eventType": "mail.new", "priority": "normal", "leader": false, "level": "sign", "tags": ["sign"], "kind": "mail", "tier": "msg" },
+  { "eventType": "chat.message", "priority": "normal", "leader": false, "level": "urgent", "kind": "chat", "tier": "msg" }
 ]

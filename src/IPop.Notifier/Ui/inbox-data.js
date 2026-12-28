@@ -17,6 +17,12 @@
   function create(api) {
     let supported = null, tags = [], importantOnly = false, generation = 0, saving = 0, needs = [], needsIds = new Set();
     const lists = { live: fresh(), tagged: fresh(), done: fresh() };
+    // Rows taken out of a list must not come back with an answer asked for before the server knew: "busy" while the
+    // action is on its way, "gone" = the change number at which it was taken or confirmed.
+    let changes = 0;
+    const busy = new Map(), gone = new Map();
+    const key = (name, id) => name + ':' + id;
+    const stillThere = (name, since) => x => !busy.has(key(name, x.id)) && !(gone.get(key(name, x.id)) > since);
     const nameOf = view => view === 'done' ? 'done' : tags.length ? 'tagged' : 'live';
     const queryOf = name => (name === 'done' ? '&status=done' : '') + (name !== 'live' && tags.length ? '&tag=' + tags.join(',') : '');
     const resetFiltered = () => { generation++; lists.tagged = fresh(); lists.done = fresh(); };
@@ -34,24 +40,25 @@
 
     // One list: page 1 again on every refresh (older pages already loaded stay), or the next page.
     async function page(name, more) {
-      const l = lists[name], p = more ? l.page + 1 : 1, gen = generation;
+      const l = lists[name], p = more ? l.page + 1 : 1, gen = generation, since = changes;
       const r = await api('GET', `${V1}/inbox?page=${p}&pageSize=${PAGE}&summary=false${queryOf(name)}`);
       if (gen !== generation && name !== 'live') return true; // the filter changed meanwhile: the next load asks again
       if (!r.ok || !r.json) { l.failed = true; return false; }
-      const got = r.json.items || [];
+      const all = r.json.items || [], got = all.filter(stillThere(name, since));
       if (more) { const ids = new Set(l.rows.map(x => x.id)); l.rows = l.rows.concat(got.filter(x => !ids.has(x.id))); l.page = p; }
       else {
         const ids = new Set(got.map(x => x.id)), oldest = got.length ? got[got.length - 1].at : null;
         l.rows = got.concat(l.rows.filter(x => l.page > 1 && oldest && !ids.has(x.id) && x.at < oldest));
-        if (l.page > 1 && got.length < PAGE) l.page = 1;
+        if (l.page > 1 && all.length < PAGE) l.page = 1;
       }
-      l.total = r.json.totalCount || 0; l.loaded = true; l.failed = false;
+      l.total = Math.max(0, (r.json.totalCount || 0) - (all.length - got.length)); l.loaded = true; l.failed = false;
       return true;
     }
 
     // Every open Needs action row, however old: it stays until it is done, not until it scrolls out of the first page.
     async function loadNeeds() {
       let all = [];
+      const since = changes;
       for (let p = 1; p <= NEEDS_PAGES; p++) {
         const r = await api('GET', `${V1}/inbox?page=${p}&pageSize=${PAGE}&summary=false&status=needs`);
         if (!r.ok || !r.json) return false;
@@ -59,7 +66,7 @@
         all = all.concat(got);
         if (got.length < PAGE) break;
       }
-      needs = all; needsIds = new Set(all.map(x => x.id));
+      needs = all.filter(stillThere('needs', since)); needsIds = new Set(needs.map(x => x.id));
       return true;
     }
 
@@ -93,17 +100,20 @@
     // Optimistic change: the rows leave every list at once; the returned function puts them back.
     function remove(ids) {
       const set = new Set(ids), before = [], keptNeeds = needs;
-      for (const l of Object.values(lists)) {
-        const gone = l.rows.filter(x => set.has(x.id));
-        if (!gone.length) continue;
-        before.push([l, gone]);
-        l.rows = l.rows.filter(x => !set.has(x.id)); l.total = Math.max(0, l.total - gone.length);
+      for (const [name, l] of Object.entries(lists)) {
+        const out = l.rows.filter(x => set.has(x.id));
+        if (!out.length) continue;
+        before.push([l, out]);
+        l.rows = l.rows.filter(x => !set.has(x.id)); l.total = Math.max(0, l.total - out.length);
+        out.forEach(x => gone.set(key(name, x.id), ++changes));
       }
       const goneNeeds = keptNeeds.filter(x => set.has(x.id));
       needs = needs.filter(x => !set.has(x.id));
+      goneNeeds.forEach(x => gone.set(key('needs', x.id), ++changes));
       return () => {
-        for (const [l, gone] of before) {
-          const have = new Set(l.rows.map(x => x.id)), back = gone.filter(x => !have.has(x.id));
+        for (const id of ids) for (const name of ['live', 'tagged', 'done', 'needs']) gone.delete(key(name, id));
+        for (const [l, out] of before) {
+          const have = new Set(l.rows.map(x => x.id)), back = out.filter(x => !have.has(x.id));
           l.rows = l.rows.concat(back).sort(newestFirst); l.total += back.length;
         }
         const have = new Set(needs.map(x => x.id));
@@ -117,7 +127,15 @@
 
     // done | undone on a whole group. upTo = the newest one the person saw: later news stays as it is.
     async function act(action, items, upTo) {
+      // Where the rows must not show up again until the server has done it (and in older answers afterwards).
+      const hidden = (action === 'done' ? ['live', 'tagged', 'needs'] : ['done']).flatMap(name => items.map(x => key(name, x.id)));
+      hidden.forEach(k => busy.set(k, (busy.get(k) || 0) + 1));
       const r = await api('POST', `${V1}/groups/actions`, { action, keys: keysOf(items), upTo });
+      hidden.forEach(k => {
+        const n = busy.get(k) - 1;
+        if (n) busy.set(k, n); else busy.delete(k);
+        if (r.ok) gone.set(k, ++changes);
+      });
       return !!r.ok;
     }
 

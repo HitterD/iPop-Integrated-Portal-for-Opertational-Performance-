@@ -51,9 +51,27 @@ internal static partial class Native
     /// True while the user shouldn't be interrupted: full-screen app/game, presenting, or Windows Focus/quiet time.
     public static bool UserIsBusy()
     {
-        try { return SHQueryUserNotificationState(out var s) == 0 && s is 2 or 3 or 4 or 6 or 7; }
+        try { if (SHQueryUserNotificationState(out var s) == 0 && s is 2 or 3 or 4 or 6 or 7) return true; }
+        catch { }
+        return DoNotDisturb();
+    }
+
+    /// Windows "Do not disturb" / Focus assist, which SHQueryUserNotificationState does not report on Windows 11.
+    /// WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED (not documented, the same since Windows 10 1803): 0 off, 1 priority
+    /// only, 2 alarms only. Unreadable = off, as before.
+    public static bool DoNotDisturb()
+    {
+        try
+        {
+            var name = 0x0D83063EA3BF1C75UL;
+            var size = sizeof(uint);
+            return NtQueryWnfStateData(in name, 0, 0, out _, out var profile, ref size) == 0 && profile is 1 or 2;
+        }
         catch { return false; }
     }
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int NtQueryWnfStateData(in ulong stateName, nint typeId, nint explicitScope, out uint changeStamp, out uint buffer, ref int bufferSize);
 
     public static void RoundCorners(nint hwnd)
     {

@@ -77,6 +77,13 @@
   const stripTags = (text, tags) => tags.length ? text.replace(new RegExp('^(\\[(' + tags.join('|') + ')\\]\\s*)+', 'i'), '') : text;
   const sameName = (a, b) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+  // What a Needs action thread waits for, from the server's "needs", in the web's words (Notifications.razor NeedOf).
+  const REASON = { urgent: ['Needs action', 'circle-alert'], sign: ['Signature needed', 'pen-line'], rsvp: ['Response needed', 'calendar-check'],
+    ack: ['Confirm reading', 'book-open-check'], task: ['Task due', 'calendar-clock'], call: ['Missed call', 'phone-missed'] };
+  const reasonOf = (owed, items) => owed[0].needs === 'reply'
+    ? (items.some(x => String(x.eventType || '').includes('mention')) ? ['Mentioned you', 'at-sign'] : ['Reply needed', 'reply'])
+    : REASON[owed[0].needs] || ['Needs action', 'circle-alert'];
+
   // What a row shows under its title: the person (if known) and one line of text; plus the ticket number chip.
   function lineOf(i) {
     const mod = moduleOf(i);
@@ -119,7 +126,9 @@
       t.ids = t.items.map(x => x.id);
       t.unread = unread.length > 0;
       // Something is still owed here (the server's Needs action, inbox-data.js): reading does not take it away.
-      t.open = t.items.some(x => x.openNeeds);
+      const owed = t.items.filter(x => x.openNeeds);
+      t.open = owed.length > 0;
+      t.reason = t.open ? reasonOf(owed, t.items) : null;
       t.tags = TAGS.filter(tag => t.items.some(x => (x.tags || []).includes(tag)));
       t.done = t.items.every(x => !!x.doneAt); // the Done view: nothing there waits for anything
       t.tier = top.tier;
@@ -133,6 +142,9 @@
       t.status = t.mod === 'tickets' ? ticketStatus(head) : null;
       // "Assigned to you" while that assignment is what still counts (Needs action, < 24 h, unread).
       t.assigned = t.mod === 'tickets' && t.tier === 'act' && t.items.some(x => x.kind === 'ticketassigned' && assignedToMe(x));
+      // A stage-3 server (targetKey) says what waits for me: a chat with nothing owed (no mention) is a Message,
+      // whoever wrote it. An emergency still needs action.
+      if (t.mod === 'chat' && !t.open && t.tier === 'act' && t.items.some(x => x.targetKey) && !t.items.some(x => x.eventType === 'chat.emergency')) t.tier = 'msg';
     }
     return out;
   }

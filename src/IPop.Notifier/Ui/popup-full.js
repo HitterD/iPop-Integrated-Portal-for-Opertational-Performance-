@@ -164,7 +164,7 @@
       atts.length > 1 ? `<button class="lnk" data-dlall>${ic('download')}Download all</button>` : '')}${env.files.grid(view.files)}</div>` : '';
     const chips = [leaderChip(N), d.importance === 'high' ? chip('act', 'circle-alert', 'High importance') : '', d.isMass ? chip('mod', 'users', 'Mass mail') : ''].filter(Boolean).join('');
     return `<div class="fbody"><div class="fcol pane">
-      <div class="msubj sel" ${I(0)}>${esc(d.subject || '(no subject)')}</div>
+      <div class="msubj sel" ${I(0)}>${esc(window.app.stripTags(d.subject || '(no subject)', N.tags))}</div>
       <div class="mmeta" ${I(1)}>${av(d.senderName, 'lg')}<div class="who2"><b>${esc(d.senderName)}</b>${s.dept ? `<span class="dept"> · ${esc(s.dept)}</span>` : ''}${rcpt}</div>
         <div class="mwhen">${esc(when(d.sentAt || N.at))}${chips ? `<div class="mchips">${chips}</div>` : ''}</div></div>
       <div class="mailbody" ${I(2)}><iframe data-mail sandbox="allow-same-origin" title="Message"></iframe>${pics.map(a => `<img class="img" data-img data-src="api/mail/attachments/${a.id}/download?inline=true" alt="${esc(a.fileName)}">`).join('')}</div>
@@ -405,7 +405,8 @@
   }
 
   // Header chip in the full title bar: Approval / Your leader / Needs action / Message / For your info.
-  function tierChip(N) {
+  const tierChip = N => (window.app?.tagChips(N.tags) || '') + leadChip(N);
+  function leadChip(N) {
     if (N.kind === 'approval') return `<span class="fchip appr hc">${ic('stamp')}Approval</span>`;
     if (N.leader) return `<span class="fchip lead hc" title="${esc(N.leader)}">${ic('crown')}${N.leader === 'VIP' ? 'VIP' : 'Your leader'}</span>`;
     if (N.tier === 'act') return `<span class="fchip act hc">Needs action</span>`;

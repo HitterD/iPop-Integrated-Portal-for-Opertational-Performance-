@@ -71,8 +71,15 @@
     return res;
   }
 
+  // Official mail tags (server, strongest first). The "[URGENT] " a subject starts with is the chip instead.
+  const stripTags = (s, tags) => (tags || []).length ? String(s ?? '').replace(new RegExp('^\\s*(\\[(' + tags.filter(t => /^[a-z]+$/.test(t)).join('|') + ')\\]\\s*)+', 'i'), '') : String(s ?? '');
+  const tagChips = tags => (tags || []).map(t => `<span class="ntag ${esc(t)}" title="Official tag">${esc(String(t).toUpperCase())}</span>`).join('');
+  // A mail notification's title is its sender; its body is "subject — preview".
+  const mailSubject = (body, tags) => stripTags(body, tags).split(' — ')[0].trim();
+  const mailPreview = (body, tags) => { const s = stripTags(body, tags), at = s.indexOf(' — '); return at < 0 ? s : s.slice(at + 3); };
+
   window.app = {
-    post, api, image, snack, esc, plainChat, ticketReply,
+    post, api, image, snack, esc, plainChat, ticketReply, stripTags, tagChips, mailSubject, mailPreview,
     on: (type, h) => (handlers[type] = handlers[type] || []).push(h),
     syncMax: () => syncMax(),
     ready: () => post({ type: 'ready' }),

@@ -27,6 +27,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     public event Action? ReadElsewhere;
     /// The account's focus settings changed (web or here): an open Inbox reads its tag filter again.
     public event Action? FocusChanged;
+    /// The 08:00 / 13:00 summary of what stayed quiet.
+    public event Action<DigestEvent>? Digest;
     /// The person picked other notification sounds in iPop (any PC or browser): read them again.
     public event Action? SoundsChanged;
     /// Remote help: "remoteRequest" (this PC is asked), "remoteAnswer" (to the helper), "remoteEnded" (either side).
@@ -66,6 +68,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         });
         // Read, unread, deleted or "mark all read" anywhere (iPop tab, phone, this Inbox): only the count changes.
         hub.On("notificationsChanged", () => ReadElsewhere?.Invoke());
+        hub.On<DigestEvent>("notificationDigest", d => { Log.Info("hub", "notificationDigest " + d.Total); Digest?.Invoke(d); });
         hub.On("soundsChanged", () => { Log.Info("hub", "soundsChanged"); SoundsChanged?.Invoke(); });
         hub.On("focusChanged", async () => { Log.Info("hub", "focusChanged"); await LoadFocusAsync(CancellationToken.None); FocusChanged?.Invoke(); });
         hub.On<System.Text.Json.JsonElement>("notifierUpdate", _ => { Log.Info("hub", "notifierUpdate"); ReleasePublished?.Invoke(); });
