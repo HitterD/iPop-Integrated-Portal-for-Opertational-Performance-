@@ -667,14 +667,10 @@ public static class MailEndpoints
                 Task<Stream> Download(CancellationToken c) => asService
                     ? fileSvc.DownloadAsServiceAsync(attachment.SynologyPath, c)
                     : fileSvc.DownloadAsync(userId.Value, attachment.SynologyServer, attachment.SynologyPath, c);
-                // Big files are served from one local copy, so a viewer's range requests do not each pull the whole
-                // file from the NAS again. Access is checked above on every request; the copy is keyed by attachment.
-                if (attachment.FileSize > IPop.Infrastructure.Files.HttpSynologyGateway.InMemoryDownloadBytes)
-                {
-                    var local = await cache.GetAsync($"mail-{attachment.Id:N}", Download, ct);
-                    return ServeAttachment(http, File.OpenRead(local), attachment, inline);
-                }
-                var stream = await Download(ct);
+                // Served from one local copy, so opening the mail again or a viewer's range requests do not each pull
+                // the file from the NAS. Access is checked above on every request. A file read with the person's own
+                // NAS login is never shared: the NAS decides each time whether they may read it.
+                var stream = asService ? await cache.OpenAsync($"mail-{attachment.Id:N}", attachment.FileSize, Download, ct) : await Download(ct);
                 return ServeAttachment(http, stream, attachment, inline);
             }
             catch (SynoException ex) when (ex.IsAuthFailure)
@@ -708,7 +704,9 @@ public static class MailEndpoints
             // it showed in a list). A 640 px JPEG is now made once and kept in the local cache.
             try
             {
-                var thumb = await cache.GetAsync($"mail-thumb-{attachment.Id:N}", async c =>
+                var asService = IsSharedMailPath(attachment.ThumbnailPath!) && fileSvc.HasServiceAccount
+                    && attachment.SynologyServer == fileSvc.ServiceServer;
+                async Task<Stream> Make(CancellationToken c)
                 {
                     Stream original;
                     if (attachment.SynologyServer == "local")
@@ -720,8 +718,7 @@ public static class MailEndpoints
                         original = File.OpenRead(combined);
                     }
                     else
-                        original = IsSharedMailPath(attachment.ThumbnailPath!) && fileSvc.HasServiceAccount
-                            && attachment.SynologyServer == fileSvc.ServiceServer
+                        original = asService
                             ? await fileSvc.DownloadAsServiceAsync(attachment.ThumbnailPath!, c)
                             : await fileSvc.DownloadAsync(userId.Value, attachment.SynologyServer, attachment.ThumbnailPath!, c);
                     await using (original)
@@ -731,9 +728,12 @@ public static class MailEndpoints
                             throw new InvalidDataException("not a decodable picture");
                         return new MemoryStream(jpg);
                     }
-                }, ct);
+                }
+                // As with the download: nothing read with a personal NAS login goes into the shared cache.
+                var thumb = asService || attachment.SynologyServer == "local"
+                    ? await cache.OpenAsync($"mail-thumb-{attachment.Id:N}", null, Make, ct) : await Make(ct);
                 HardenFileResponse(http);
-                return Results.File(File.OpenRead(thumb), "image/jpeg");
+                return Results.File(thumb, "image/jpeg");
             }
             catch (FileNotFoundException) { return Results.NotFound(); }
             catch (InvalidDataException) { return Results.NotFound(); }

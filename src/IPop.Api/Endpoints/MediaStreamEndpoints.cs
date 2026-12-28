@@ -5,6 +5,7 @@ using IPop.Api.Chat;
 using IPop.Application.Attachments;
 using IPop.Application.Files;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Files;
 using IPop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -80,16 +81,17 @@ public static class MediaStreamEndpoints
 
             // NAS: serve the cached copy, or start the copy and ask the player to come back shortly.
             var cache = Cache(cfg);
-            switch (cache.State(media.Key))
+            var key = await CacheKeyAsync(media, db, http.RequestServices, ct);
+            switch (cache.State(key))
             {
                 case CacheState.Ready(var p):
                     http.Response.Headers.CacheControl = "private, max-age=600";
                     return Results.File(p, media.Mime, enableRangeProcessing: true);
                 case CacheState.Failed(var error):
-                    cache.Forget(media.Key);
+                    cache.Forget(key);
                     return error;
                 default:
-                    cache.Start(media.Key, c => OpenNasAsync(media, scopes, c));
+                    cache.Start(key, c => OpenNasAsync(media, scopes, c));
                     http.Response.Headers.RetryAfter = "2";
                     http.Response.Headers.CacheControl = "no-store";
                     return Results.Json(new { code = "preparing", message = "Preparing the video…" }, statusCode: 202);
@@ -117,8 +119,6 @@ public static class MediaStreamEndpoints
             };
             if (media is null) return Results.Json(new { code = "not_found", message = "File not found." }, statusCode: 404);
             media = media with { Mime = ViewMime(media.FileName, media.Mime) };
-            // A NAS copy is made with this person's own credential: keep it theirs (the cache is keyed by Key).
-            if (media.Source == "files") media = media with { Key = media.Key + "|" + userId.Value.ToString("N") };
             if (!IsViewable(media.Mime)) return Results.Json(new { code = "not_viewable" }, statusCode: 415);
             var t = ViewProtector(dp).Protect(Pack(media), ViewLifetime);
             return Results.Ok(new TicketResponse($"/api/media/view/{t}/{Uri.EscapeDataString(SafeName(media.FileName))}",
@@ -149,9 +149,10 @@ public static class MediaStreamEndpoints
             // would break mid-document, so documents and pictures are sent whole while the ticket is valid.
             var ranges = IsStreamable(media.Mime);
             if (local is { Path: { } path }) { Named(); return new LocalFileResult(Results.File(path, media.Mime, enableRangeProcessing: ranges), path); }
+            var key = await CacheKeyAsync(media, db, http.RequestServices, ct);
             try
             {
-                var cached = await Cache(cfg).GetAsync(media.Key, c => OpenNasAsync(media, scopes, c), ct);
+                var cached = await Cache(cfg).GetAsync(key, c => OpenNasAsync(media, scopes, c), ct);
                 if (cached is null) return Results.NotFound();
                 Named();
                 return Results.File(cached, media.Mime, enableRangeProcessing: ranges);
@@ -159,7 +160,7 @@ public static class MediaStreamEndpoints
             catch (IOException)
             {
                 var cache = Cache(cfg);
-                if (cache.State(media.Key) is CacheState.Failed(var error)) { cache.Forget(media.Key); return error; }
+                if (cache.State(key) is CacheState.Failed(var error)) { cache.Forget(key); return error; }
                 return Results.Json(new { code = "synology_error", message = "The file could not be read from the NAS." }, statusCode: 502);
             }
         }).AllowAnonymous();
@@ -324,6 +325,21 @@ public static class MediaStreamEndpoints
         return null; // shared + files: always through the cache
     }
 
+    /// A copy made with someone's own NAS login stays theirs: the cache cannot tell who else the NAS would let in.
+    internal static async Task<string> CacheKeyAsync(MediaRef m, IPopDbContext db, IServiceProvider sp, CancellationToken ct)
+    {
+        var personal = m.Source == "files";
+        if (m.Source == "mail")
+        {
+            var a = await db.MailAttachments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == Guid.ParseExact(m.Key, "N"), ct);
+            personal = a is null || !ReadAsService(a, sp.GetRequiredService<IFileAccessService>());
+        }
+        return personal ? $"{m.Key}|{m.UserId:N}" : m.Key;
+    }
+
+    private static bool ReadAsService(MailAttachment a, IFileAccessService files) =>
+        MailEndpoints.IsSharedMailPath(a.SynologyPath) && files.HasServiceAccount && a.SynologyServer == files.ServiceServer;
+
     /// Opens the NAS file in a fresh scope (the copy outlives the request that started it).
     private static async Task<Stream> OpenNasAsync(MediaRef m, IServiceScopeFactory scopes, CancellationToken ct)
     {
@@ -341,7 +357,7 @@ public static class MediaStreamEndpoints
             case "mail":
             {
                 var a = await db.MailAttachments.AsNoTracking().FirstAsync(x => x.Id == Guid.ParseExact(m.Key, "N"), ct);
-                return MailEndpoints.IsSharedMailPath(a.SynologyPath) && files.HasServiceAccount && a.SynologyServer == files.ServiceServer
+                return ReadAsService(a, files)
                     ? await files.DownloadAsServiceAsync(a.SynologyPath, ct)
                     : await files.DownloadAsync(m.UserId, a.SynologyServer, a.SynologyPath, ct);
             }
@@ -364,7 +380,8 @@ public static class MediaStreamEndpoints
     internal static MediaFileCache Cache(IConfiguration cfg)
     {
         lock (CacheLock)
-            return _cache ??= new MediaFileCache(cfg["Media:CacheDir"] ?? DefaultCacheDir(cfg));
+            return _cache ??= new MediaFileCache(cfg["Media:CacheDir"] ?? DefaultCacheDir(cfg),
+                (cfg.GetValue<long?>("Media:CacheMaxMb") ?? MediaFileCache.DefaultMaxMb) * 1024 * 1024, CacheVolume.MinFreeBytes(cfg));
     }
 
     /// Next to the meeting recordings cache on the data drive (F:) in production, never on C:.
@@ -386,22 +403,26 @@ public abstract record CacheState
 }
 
 /// Local copies of NAS media so Range requests are served from disk. One background copy per file; unused copies are
-/// removed after a day and the folder is kept under a size cap (oldest access first).
-public sealed class MediaFileCache(string dir, long maxBytes = 30L * 1024 * 1024 * 1024)
+/// removed after a day and the folder is kept under a size cap (oldest access first). While the volume is nearly full, or
+/// refuses the write, new copies go to the machine's temp folder instead: seeking needs a file, so there is always one.
+public sealed class MediaFileCache(string dir, long maxBytes = MediaFileCache.DefaultMaxMb * 1024 * 1024, long minFree = 0, string? spareDir = null)
 {
+    public const long DefaultMaxMb = 8192;
+    private readonly string _spare = spareDir ?? Path.Combine(Path.GetTempPath(), "ipop-media-spare");
     private readonly ConcurrentDictionary<string, Task> _copies = new();
     private readonly object _copyGate = new();
     private readonly ConcurrentDictionary<string, IResult> _failures = new();
     private DateTime _lastSweep = DateTime.MinValue;
     private static readonly TimeSpan CopyTimeout = TimeSpan.FromMinutes(30);
 
-    public string PathFor(string key) =>
-        Path.Combine(dir, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..40] + ".bin");
+    public string PathFor(string key) => PathIn(dir, key);
+
+    private static string PathIn(string folder, string key) =>
+        Path.Combine(folder, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..40] + ".bin");
 
     public CacheState State(string key)
     {
-        var path = PathFor(key);
-        if (File.Exists(path))
+        if (Existing(key) is { } path)
         {
             try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch (IOException) { }
             Sweep(path);
@@ -410,6 +431,8 @@ public sealed class MediaFileCache(string dir, long maxBytes = 30L * 1024 * 1024
         if (_failures.TryGetValue(key, out var error)) return new CacheState.Failed(error);
         return _copies.ContainsKey(key) ? new CacheState.Copying() : new CacheState.Missing();
     }
+
+    private string? Existing(string key) => new[] { PathFor(key), PathIn(_spare, key) }.FirstOrDefault(File.Exists);
 
     public void Forget(string key) => _failures.TryRemove(key, out _);
 
@@ -421,27 +444,24 @@ public sealed class MediaFileCache(string dir, long maxBytes = 30L * 1024 * 1024
         TaskCompletionSource completion;
         lock (_copyGate)
         {
-            if (File.Exists(PathFor(key)) || _copies.ContainsKey(key)) return;
+            if (Existing(key) is not null || _copies.ContainsKey(key)) return;
             completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _copies[key] = completion.Task;
         }
         var k = key;
         _ = Task.Run(async () =>
         {
-            var path = PathFor(k);
-            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
             try
             {
-                Directory.CreateDirectory(dir);
                 using var cts = new CancellationTokenSource(CopyTimeout);
-                await using (var src = await fetch(cts.Token))
-                await using (var dst = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.Asynchronous))
-                    await src.CopyToAsync(dst, 1 << 20, cts.Token);
-                File.Move(tmp, path, overwrite: true);
+                string path;
+                try { path = await CopyAsync(dir, k, fetch, minFree, cts.Token); }
+                catch (Exception ex) when (ex is IOException and not FileNotFoundException or UnauthorizedAccessException)
+                { path = await CopyAsync(_spare, k, fetch, 0, cts.Token); }
+                Sweep(path, force: true);
             }
             catch (Exception ex)
             {
-                TryDelete(tmp);
                 _failures[k] = ex switch
                 {
                     SynoException { IsAuthFailure: true } s => Results.Json(new { code = "synology_credential_required", message = s.Message }, statusCode: 401),
@@ -464,6 +484,26 @@ public sealed class MediaFileCache(string dir, long maxBytes = 30L * 1024 * 1024
         });
     }
 
+    private static async Task<string> CopyAsync(string folder, string key, Func<CancellationToken, Task<Stream>> fetch, long minFree, CancellationToken ct)
+    {
+        Directory.CreateDirectory(folder);
+        if (!CacheVolume.HasRoom(folder, 0, minFree)) throw new IOException("The cache volume is nearly full");
+        var path = PathIn(folder, key);
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            await using (var src = await fetch(ct))
+            {
+                if (src.CanSeek && !CacheVolume.HasRoom(folder, src.Length, minFree)) throw new IOException("The cache volume is nearly full");
+                await using var dst = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.Asynchronous);
+                await src.CopyToAsync(dst, 1 << 20, ct);
+            }
+            File.Move(tmp, path, overwrite: true);
+            return path;
+        }
+        catch { TryDelete(tmp); throw; }
+    }
+
     /// For tests and callers that need the file now: starts (or joins) the copy and waits for it.
     public async Task<string?> GetAsync(string key, Func<CancellationToken, Task<Stream>> fetch, CancellationToken ct)
     {
@@ -477,10 +517,17 @@ public sealed class MediaFileCache(string dir, long maxBytes = 30L * 1024 * 1024
         };
     }
 
-    private void Sweep(string keep)
+    /// After every new copy (a busy day must not pass the cap between two sweeps) and otherwise every 10 minutes.
+    private void Sweep(string keep, bool force = false)
     {
-        if (DateTime.UtcNow - _lastSweep < TimeSpan.FromMinutes(10)) return;
+        if (!force && DateTime.UtcNow - _lastSweep < TimeSpan.FromMinutes(10)) return;
         _lastSweep = DateTime.UtcNow;
+        SweepFolder(dir, keep);
+        if (Directory.Exists(_spare)) SweepFolder(_spare, keep);
+    }
+
+    private void SweepFolder(string dir, string keep)
+    {
         try
         {
             var all = new DirectoryInfo(dir).GetFiles("*.bin").OrderBy(f => f.LastAccessTimeUtc).ToList();
