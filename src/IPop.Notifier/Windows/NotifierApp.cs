@@ -85,7 +85,7 @@ public sealed partial class NotifierApp : ApplicationContext
 
         Toasts.Init();
         Toasts.Open += path => Post(() => OpenIPop(path));
-        Toasts.ChatReply += (room, text) => _ = SendChatAsync(room, text);
+        Toasts.ChatReply += (room, text, quote) => _ = SendChatAsync(room, text, quote);
         Toasts.TicketReply += (ticket, text) => _ = SendTicketReplyAsync(ticket, text);
 
         var menu = new ContextMenuStrip { ShowImageMargin = false, Font = new Font("Segoe UI", 9.5f) };
@@ -214,12 +214,11 @@ public sealed partial class NotifierApp : ApplicationContext
     private static Guid ChatNoticeId(ToastPayload t) =>
         new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("chat|" + t.Tag + "|" + t.Url)));
 
-    private async Task SendChatAsync(string room, string text)
+    private async Task SendChatAsync(string room, string text, Guid? quote)
     {
         try
         {
-            using var res = await api.SendAsync(HttpMethod.Post, $"api/chat/rooms/{room}/messages",
-                new { content = text, idempotencyKey = Guid.NewGuid() });
+            using var res = await QuotedReply.SendAsync(text, quote, body => api.SendAsync(HttpMethod.Post, $"api/chat/rooms/{room}/messages", body));
             if (!res.IsSuccessStatusCode) Post(() => tray.ShowBalloonTip(4000, "iPop", "Your reply wasn't sent. Open the chat to try again.", ToolTipIcon.Warning));
         }
         catch { Post(() => tray.ShowBalloonTip(4000, "iPop", "Your reply wasn't sent (no connection).", ToolTipIcon.Warning)); }

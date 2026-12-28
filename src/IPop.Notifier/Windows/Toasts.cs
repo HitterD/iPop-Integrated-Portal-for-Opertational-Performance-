@@ -16,7 +16,7 @@ public static class Toasts
         try { ToastNotificationManagerCompat.History.Clear(); } catch { }
         try { ToastNotificationManager.History.Clear(IdeskAumid); } catch { }
     }
-    public static event Action<string, string>? ChatReply;    // roomId, text
+    public static event Action<string, string, Guid?>? ChatReply; // roomId, text, the message it answers
     public static event Action<string, string>? TicketReply;  // ticket ref (my ticket id or iDesk ticket id), text
     public static event Action<string>? Open;                 // iPop path
 
@@ -34,7 +34,11 @@ public static class Toasts
             if (args.TryGetValue("action", out var action) && e.UserInput.TryGetValue("reply", out var text)
                 && text is string t && t.Trim().Length > 0)
             {
-                if (action == "reply" && args.TryGetValue("room", out var room)) { ChatReply?.Invoke(room, t.Trim()); return; }
+                if (action == "reply" && args.TryGetValue("room", out var room))
+                {
+                    ChatReply?.Invoke(room, t.Trim(), args.TryGetValue("message", out var m) && Guid.TryParse(m, out var id) ? id : null);
+                    return;
+                }
                 if (action == "ticket-reply" && args.TryGetValue("ticket", out var ticket)) { TicketReply?.Invoke(ticket, t.Trim()); return; }
             }
             // A ticket (body or "Open in iDesk") opens on the iDesk site: Integration.OpenTargetAsync decides.
@@ -57,9 +61,10 @@ public static class Toasts
             .AddText(t.Body.Length > 200 ? t.Body[..200] + "…" : t.Body);
         if (room is not null)
         {
-            b.AddInputTextBox("reply", placeHolderContent: "Type a reply…")
-             .AddButton(new ToastButton().SetContent("Send").AddArgument("action", "reply").AddArgument("room", room)
-                 .AddArgument("url", t.Url ?? "/chat").SetTextBoxId("reply"));
+            var send = new ToastButton().SetContent("Send").AddArgument("action", "reply").AddArgument("room", room)
+                .AddArgument("url", t.Url ?? "/chat").SetTextBoxId("reply");
+            if (t.MessageId is { } message) send.AddArgument("message", message.ToString());
+            b.AddInputTextBox("reply", placeHolderContent: "Type a reply…").AddButton(send);
         }
         if (t.RequireInteraction) b.SetToastScenario(ToastScenario.Reminder);
         Show(b, t.Tag);

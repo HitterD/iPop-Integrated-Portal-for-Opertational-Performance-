@@ -13,8 +13,11 @@ const read = p => fs.readFileSync(p, "utf8");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const win = { app: { esc } };
 vm.runInNewContext(read(path.join(ui, "who.js")), { window: win }); // popup.html loads it right after bridge.js
+// The real reply sender (bridge.js, with just enough browser around it).
+const bridgeJs = {};
+vm.runInNewContext(read(path.join(ui, "bridge.js")), { window: bridgeJs, document: { addEventListener() {}, documentElement: {} }, MutationObserver: class { observe() {} }, IC: () => "", crypto: { randomUUID: () => "u" } });
 vm.runInNewContext(read(path.join(ui, "popup-chat.js")), {
-  window: win, IC: n => `[${n}]`, timeShort: iso => String(iso).slice(11, 16), app: { plainChat: s => String(s ?? "") }, crypto: { randomUUID: () => "u" },
+  window: win, IC: n => `[${n}]`, timeShort: iso => String(iso).slice(11, 16), app: { plainChat: s => String(s ?? ""), chatReply: bridgeJs.app.chatReply }, crypto: { randomUUID: () => "u" },
   document: { body: { contains: () => true } }, Date, Math, Number, Promise, setInterval, clearInterval,
 });
 const C = win.popupChat;
@@ -233,6 +236,17 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   await C.make(t.ctx)();
   await t.view.send("again");
   assert.ok(!("replyToId" in sentBody(t.calls)), "nothing from others: a plain message");
+  // The quoted message was deleted while the window was open (404): the words go without the quote, not lost.
+  for (const [status, posts] of [[404, 2], [403, 1], [429, 1]]) {
+    t = ctxFor({ items, unread: 5 });
+    await C.make(t.ctx)();
+    const sent = [];
+    const answer = async (method, p, body) => { sent.push(body); return "replyToId" in body ? { ok: false, status, json: { message: "no" } } : { ok: true, status: 200, json: {} }; };
+    const res = await bridgeJs.app.chatReply(answer, ROOM, "still there?", newest.id);
+    assert.equal(sent.length, posts, `status ${status}`);
+    assert.equal(res.ok, posts === 2);
+    if (posts === 2) { assert.ok(!("replyToId" in sent[1])); assert.equal(sent[1].content, "still there?"); assert.equal(sent[1].idempotencyKey, sent[0].idempotencyKey); }
+  }
   t = ctxFor({ items, unread: 5 });
   await C.make(t.ctx)();
   await t.view.send("siap");
@@ -402,6 +416,10 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   for (const f of ["popup-chat.js", "popup.js", "popup-loaders.js", "inbox.js"]) assert.ok(read(path.join(ui, f)).split("\n").length <= 800, f + " stays under 800 lines");
   const inbox = read(path.join(ui, "inbox.js"));
   assert.match(inbox, /api\/chat\/rooms\/\$\{room\}\/read/);
+  // The Inbox pane's reply quotes too: the newest message from someone else, the one it names in "to".
+  assert.match(inbox, /const quoted = items\.filter\(x => !window\.who\.isMe\([^)]*\)\)\.slice\(-1\)\[0\];/);
+  assert.match(inbox, /to: quoted\?\.senderName/);
+  assert.match(inbox, /app\.chatReply\(api, room, text, quoted\?\.id\)/);
 
   console.log("notifier popup chat: ok");
 })().catch(e => { console.error(e); process.exit(1); });

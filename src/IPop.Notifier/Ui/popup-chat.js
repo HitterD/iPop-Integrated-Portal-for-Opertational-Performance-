@@ -159,7 +159,7 @@
       };
       view.reply = { rich: false, placeholder: 'Reply…', hint: 'Sent to the chat' };
       view.send = async text => {
-        const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID(), ...(quote ? { replyToId: quote } : {}) });
+        const res = await app.chatReply(api, room, text, quote);
         if (res.ok) { await markChat(true); return null; }
         return res.json?.message || "Couldn't send the reply. Open the chat to try again.";
       };

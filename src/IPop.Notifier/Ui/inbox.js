@@ -554,10 +554,11 @@
         d.conv = items.map(x => ({ name: x.senderName, me: window.who.isMe(x.senderId, x.senderNik, ctx), text: app.plainChat(x.content, x.type), at: x.createdAt, atts: (x.attachments || []).map(a => a.fileName) }));
         d.files = items.flatMap(x => (x.attachments || []).map(a => ({ name: a.fileName, path: `api/chat/attachments/${a.id}/download`, size: a.fileSize, from: 'Chat · ' + (x.senderName || ''),
           thumb: (a.mimeType || a.contentType || '').startsWith('image/') ? `api/chat/attachments/${a.id}/thumbnail` : null }))).reverse();
+        const quoted = items.filter(x => !window.who.isMe(x.senderId, x.senderNik, ctx)).slice(-1)[0]; // the reply quotes it, as in the popup
         d.reply = {
-          to: (items.filter(x => !window.who.isMe(x.senderId, x.senderNik, ctx)).slice(-1)[0] || {}).senderName || h.title,
+          to: quoted?.senderName || h.title,
           send: async text => {
-            const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
+            const res = await app.chatReply(api, room, text, quoted?.id);
             if (res.ok) { api('POST', 'api/notifications/v1/read-by-target', { kind: 'chat', id: room }); api('POST', `api/chat/rooms/${room}/read`); }
             return res.ok ? null : (res.json?.message || "Couldn't send — try again");
           },
