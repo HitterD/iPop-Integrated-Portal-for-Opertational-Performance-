@@ -78,6 +78,8 @@
     [Parameter] public IEnumerable<MemberSearchRow>? Existing { get; set; }
     [Parameter] public MemberSearchRow? Value { get; set; }
     [Parameter] public EventCallback<MemberSearchRow?> ValueChanged { get; set; }
+    /// Clock for the typing debounce. Tests pass a fake one, so they never wait on a real timer.
+    [Parameter] public TimeProvider Clock { get; set; } = TimeProvider.System;
 
     private string query = "";
     private List<MemberSearchRow> results = [];
@@ -140,7 +142,7 @@
         }
         loading = true; Error = null; searched = true;
         StateHasChanged();
-        try { await Task.Delay(180, token.Token); } catch (TaskCanceledException) { return; }
+        try { await Task.Delay(TimeSpan.FromMilliseconds(180), Clock, token.Token); } catch (TaskCanceledException) { return; }
         if (token.IsCancellationRequested) return;
         var res = await Auth.GetAsync<MemberSearchRow[]>($"/api/directory/member-search?q={Uri.EscapeDataString(q)}{(AdminMode ? "&full=true" : "")}");
         if (token.IsCancellationRequested) return;
