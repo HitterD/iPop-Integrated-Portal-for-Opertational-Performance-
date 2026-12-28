@@ -28,26 +28,17 @@ public static class TicketEndpoints
         g.MapGet("", (string? state, HttpContext http, ITicketService svc, CancellationToken ct) =>
             Run(http, async me => Results.Ok(await svc.ListAsync(me, OpenOnly(state), ct))));
 
-        g.MapPost("/sync", (string? state, HttpContext http, ITicketService svc, CancellationToken ct) =>
-            Run(http, async me => Results.Ok(await svc.SyncAsync(me, OpenOnly(state), ct))));
+        g.MapPost("/sync", (string? state, HttpContext http, ITicketService svc, IServiceScopeFactory scopes, CancellationToken ct) =>
+            Run(http, async me => Results.Ok(await svc.SyncAsync(me, OpenOnly(state), ct, ids => RefreshLater(scopes, ids)))));
 
         g.MapGet("/{id:guid}", (Guid id, HttpContext http, ITicketService svc, IServiceScopeFactory scopes, CancellationToken ct) =>
             Run(http, async me =>
             {
                 var detail = await svc.GetAsync(me, id, ct);
                 if (detail is null) return NotFound();
-                // Answer from the mirror now; a refresh that finds changes reaches the page as tickets.changed.
+                // Answer from the mirror now.
                 if (detail.TicketNumber is not null && detail.Status is not (TicketStatus.Sending or TicketStatus.Failed))
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await using var scope = scopes.CreateAsyncScope();
-                            if (scope.ServiceProvider.GetRequiredService<ITicketService>() is TicketService s)
-                                await s.RefreshAsync(id, TimeSpan.FromMinutes(1), CancellationToken.None);
-                        }
-                        catch { /* best effort: reconcile catches up */ }
-                    });
+                    RefreshLater(scopes, [id]);
                 return Results.Ok(detail);
             }));
 
@@ -198,6 +189,21 @@ public static class TicketEndpoints
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    /// Re-reads tickets from iDesk off the request, each in its own scope (the request's DbContext is gone by then);
+    /// one that finds changes reaches the page as tickets.changed.
+    private static void RefreshLater(IServiceScopeFactory scopes, IReadOnlyList<Guid> ids) =>
+        _ = Task.Run(async () =>
+        {
+            foreach (var id in ids)
+                try
+                {
+                    await using var scope = scopes.CreateAsyncScope();
+                    if (scope.ServiceProvider.GetRequiredService<ITicketService>() is TicketService s)
+                        await s.RefreshAsync(id, TimeSpan.FromMinutes(1), CancellationToken.None);
+                }
+                catch { /* best effort: reconcile catches up */ }
+        });
 
     private static bool OpenOnly(string? state) => !string.Equals(state, "all", StringComparison.OrdinalIgnoreCase);
 

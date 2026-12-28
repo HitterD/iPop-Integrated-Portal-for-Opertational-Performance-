@@ -104,7 +104,8 @@ public sealed partial class TicketService(
 
     // ── Sync / reconcile (silent: realtime only, no notifications) ──────
 
-    public async Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default)
+    public async Task<TicketListDto> SyncAsync(Guid userId, bool openOnly, CancellationToken ct = default,
+        Action<IReadOnlyList<Guid>>? refreshLater = null)
     {
         var nik = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.Nik).FirstOrDefaultAsync(ct);
         if (nik is null) return await ListAsync(userId, openOnly, ct);
@@ -137,8 +138,11 @@ public sealed partial class TicketService(
         foreach (var (row, was) in moved) await SettleNeedsAsync(row, was);
         if (changed) await ChangedAsync(userId, nik, null, ct);
         // Only "no such ticket" removes one of these; an error leaves it as it is.
-        foreach (var id in unlisted) await RefreshAsync(id, ct);
-        return await ListAsync(userId, openOnly, ct);
+        if (refreshLater is null)
+            foreach (var id in unlisted) await RefreshAsync(id, ct);
+        var result = await ListAsync(userId, openOnly, ct);
+        if (unlisted.Count > 0) refreshLater?.Invoke(unlisted);   // last: this context is done with the database
+        return result;
     }
 
     /// Upserts the full ?state=all answer and soft-deletes what iDesk no longer has. iDesk caps the
@@ -184,8 +188,8 @@ public sealed partial class TicketService(
                      && !seen.Contains(t.Id) && t.CreatedAt >= windowStart))
         {
             // iDesk's list leaves out installation tickets, also the ones filed here, whatever their category is by
-            // now: ask for the ticket itself.
-            if (gone.Origin == OriginIpop) { unlisted.Add(gone.Id); continue; }
+            // now: ask for the ticket itself. A finished one is history and is not read again.
+            if (gone.Origin == OriginIpop) { if (TicketStatus.IsOpen(gone.Status)) unlisted.Add(gone.Id); continue; }
             gone.RemovedAt = DateTime.UtcNow; changed = true;
             moved.Add((gone, gone.Status));
             if (calendar is not null) await calendar.SyncVisitAsync(gone, ct);
