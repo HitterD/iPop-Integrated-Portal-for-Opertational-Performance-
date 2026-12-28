@@ -267,14 +267,18 @@ if (OUT) fs.mkdirSync(OUT, { recursive: true });
   });
 
   // ── 8. Presence ──
+  // The colleague is somebody who has not signed in yet, so her dot is off from the first read. Ratna, signed in above, only turned off
+  // 45 s (PresenceConnections.Grace) after one of those pages closed: when that fell while this page was loading, the dot stayed on.
   await run('Presence: a colleague signing in turns the dot green live, by user id (the server sends no NIK)', async () => {
     const a = await open(ME, { ordinary: true });
     await openChat(a); await dismissTour(a);
-    await a.page.waitForSelector('.room-item:has-text("Ratna Wulandari") .presence-dot.off', { timeout: 20000 });
-    const b = await open(RATNA, { ordinary: true });
+    await a.page.waitForSelector('.room-item:has-text("Lani Newcomer") .presence-dot.off', { timeout: 20000 });
+    for (let i = 0; i < 100 && !a.wire.frames.some(f => f.hub === '/hubs/app'); i++) await a.page.waitForTimeout(100);
+    assert.ok(a.wire.frames.some(f => f.hub === '/hubs/app'), 'my own page listens before she signs in');
+    const b = await open(LANI, { ordinary: true });
     await openChat(b);                                              // the app beats on start: off → on
-    await a.page.waitForSelector('.room-item:has-text("Ratna Wulandari") .presence-dot.on', { timeout: 30000 });
-    await a.page.click('.room-item:has-text("Ratna Wulandari")');
+    await a.page.waitForSelector('.room-item:has-text("Lani Newcomer") .presence-dot.on', { timeout: 30000 });
+    await a.page.click('.room-item:has-text("Lani Newcomer")');
     await a.page.waitForSelector('.conv-header .status-badge.on, .conv-header .status-dot.on', { timeout: 15000 });
     // The legacy NIK-keyed photo map is never asked for (only /api/photos?by=id), and the NIK presence event is not what moved the dot.
     assert.deepEqual(a.wire.rest.filter(r => r.path === '/api/photos' && !/by=id/.test(r.search)).map(r => r.search), [], 'no NIK-keyed photo map request');
