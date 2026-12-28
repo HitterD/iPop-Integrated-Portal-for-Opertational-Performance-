@@ -17,6 +17,13 @@ public sealed class NasBrakeOptions
 
     public const int Floor = 2;
 
+    /// <summary>
+    /// Refused sign-ins of the last <see cref="NasLoginBrake.Window"/> plus sign-ins the NAS has not answered yet stay
+    /// at or below this: 9 by default, one below DSM's 10. Always above <see cref="MaxFor"/>, so there is room for
+    /// new sign-ins until the brake holds.
+    /// </summary>
+    public int CeilingFor(string server) => MaxFor(server) + 3;
+
     public int MaxFor(string server) =>
         Math.Max(Floor, Sites.TryGetValue(server, out var site) ? site : MaxFailures);
 
@@ -50,7 +57,7 @@ public sealed class NasBrakeOptions
 /// Keys are per NAS and per kind: the service account uses its own key, so user failures on "ict" never stop
 /// chat attachments.
 /// </summary>
-public sealed class NasLoginBrake(TimeProvider? clock = null, NasBrakeOptions? options = null)
+public sealed partial class NasLoginBrake(TimeProvider? clock = null, NasBrakeOptions? options = null)
 {
     public const int MinActors = 2;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
