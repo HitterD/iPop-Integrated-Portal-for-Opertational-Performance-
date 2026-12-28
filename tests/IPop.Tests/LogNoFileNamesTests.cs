@@ -281,7 +281,8 @@ public class LogNoFileNamesTests : IDisposable
         var msg = new EmailMessage([Address], $"Reset password {Name}", "<p>x</p>");
         var store = new SmtpSettingsStore(_t.Db, new SmtpOptions(), new EphemeralDataProtectionProvider());
 
-        await new SmtpEmailSender(store, Logger<SmtpEmailSender>()).SendAsync(msg);
+        // Not configured is an error to the caller: the outbox must keep the mail, not record it as sent.
+        await Assert.ThrowsAsync<NotConfiguredException>(() => new SmtpEmailSender(store, Logger<SmtpEmailSender>()).SendAsync(msg));
         await new LogEmailSender(Logger<LogEmailSender>()).SendAsync(msg);
 
         Assert.Equal(2, _log.Lines.Count);
@@ -305,7 +306,7 @@ public class LogNoFileNamesTests : IDisposable
         await processor.ProcessDueAsync(DateTime.UtcNow.AddMinutes(1));
 
         var row = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(_t.Verify().EmailOutbox);
-        Assert.Contains(Address, row.LastError);   // the database keeps the server's answer
+        Assert.Equal("smtp-550", row.LastError);   // the status code only: the server's answer quotes the address
         var line = Assert.Single(_log.Lines).Text;
         Assert.Contains(row.Id.ToString(), line);
         Assert.Contains("MailboxUnavailable", line);

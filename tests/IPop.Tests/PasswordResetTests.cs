@@ -13,7 +13,8 @@ public class PasswordResetTests
     private sealed class CapturingQueue : IEmailQueue
     {
         public List<EmailMessage> Sent { get; } = [];
-        public Task EnqueueAsync(EmailMessage msg, CancellationToken ct = default) { Sent.Add(msg); return Task.CompletedTask; }
+        public List<EmailDelivery?> Deliveries { get; } = [];
+        public Task EnqueueAsync(EmailMessage msg, CancellationToken ct = default, EmailDelivery? delivery = null) { Sent.Add(msg); Deliveries.Add(delivery); return Task.CompletedTask; }
     }
 
     private static readonly Argon2PasswordHasher Hasher = new();

@@ -15,7 +15,9 @@ spec:
     server: https://kubernetes.default.svc
     namespace: ipop
   # PROD: no automatic sync. A merge to main builds the images and writes the new tag; Argo CD then
-  # shows "OutOfSync" with the diff, and an admin clicks SYNC to release it (one click to roll back too).
+  # shows "OutOfSync" with the diff, and an admin clicks SYNC to release it.
+  # Do not use an image-only rollback across the SMTP outbox migration. Follow docs/deploy/k3s/08-smtp-outbox.md:
+  # stop all outbox consumers, finalize in-flight rows, and apply EF Down before starting the old version.
   syncPolicy:
     syncOptions: [CreateNamespace=true, ServerSideApply=true]
     retry:

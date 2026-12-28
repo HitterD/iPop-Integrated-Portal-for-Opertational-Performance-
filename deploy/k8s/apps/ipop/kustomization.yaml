@@ -8,7 +8,8 @@ resources:
   - ingress.yaml
   - media.yaml
 # Image tags: written by .github/workflows/deploy.yml on every merge to main (first 12 chars of the commit).
-# Roll back = Argo CD › ipop › History and rollback, or set both tags to an older commit and push.
+# Before changing tags or using Argo rollback, check docs/deploy/k3s/05-operasional.md.
+# Crossing SMTP outbox recovery requires stopping consumers and finalizing rows before starting the old API.
 images:
   - name: ipop-api
     newName: ghcr.io/hitterd/ipop-api

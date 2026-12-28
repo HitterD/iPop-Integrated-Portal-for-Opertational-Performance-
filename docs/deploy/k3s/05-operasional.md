@@ -25,16 +25,24 @@ Di balik layar: GitHub Actions **Build and deploy** (tes .NET + JS → image `ip
 **job migrasi** → API diganti (± 30–60 detik iPop "menyambung ulang") → Web diganti bergilir (tanpa putus).
 
 Kalau migrasi gagal, Argo berhenti dan API lama tetap jalan — lihat log job `ipop-migrate` di Argo CD.
+Untuk rilis yang memperkenalkan SMTP outbox recovery, ikuti [urutan rilis SMTP](08-smtp-outbox.md#urutan-rilis-maju):
+API satu replika dengan `Recreate`, tanpa worker lama dan baru berjalan bersamaan.
 
 ## Rollback
+
+**Khusus kembali ke versi sebelum SMTP outbox recovery:** jangan gunakan rollback cepat atau langsung ganti tag.
+Ikuti [rollback outbox](08-smtp-outbox.md#rollback-kembali-ke-versi-lama): hentikan semua consumer, finalisasi baris,
+terapkan EF `Down`, baru nyalakan versi lama. Ini wajib walaupun migrasinya hanya menambah kolom; worker lama tidak membaca lease atau status baru.
+
+Untuk rilis lain yang tidak membutuhkan prosedur migrasi khusus:
 
 **Cara 1 (cepat, dari Argo CD):** ipop → **History and rollback** → pilih versi sebelumnya → **Rollback**.
 Argo menonaktifkan auto-sync selama rollback; aktifkan lagi (**Enable auto-sync**) setelah perbaikan di-merge.
 
 **Cara 2 (git):** revert commit `deploy: iPop <tag>` di GitHub (atau ubah kedua `newTag` ke tag lama) → push.
 
-> Rollback image tidak membatalkan migrasi database. Migrasi iPop selama ini hanya menambah kolom/tabel, jadi
-> versi lama tetap jalan. Kalau sebuah rilis menghapus/mengubah kolom, rollback-nya pakai restore backup.
+> Rollback image tidak membatalkan migrasi database. Periksa prosedur tiap rilis: perubahan status atau cara membaca
+> data bisa membuat rollback image saja tidak aman, bahkan jika skemanya aditif.
 
 ## Restart
 
