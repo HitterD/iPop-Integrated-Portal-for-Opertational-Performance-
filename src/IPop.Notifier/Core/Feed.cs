@@ -55,6 +55,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         // Read, unread, deleted or "mark all read" anywhere (iPop tab, phone, this Inbox): only the count changes.
         hub.On("notificationsChanged", () => ReadElsewhere?.Invoke());
         hub.On("soundsChanged", () => { Log.Info("hub", "soundsChanged"); SoundsChanged?.Invoke(); });
+        hub.On("focusChanged", () => { Log.Info("hub", "focusChanged"); _ = LoadFocusAsync(CancellationToken.None); });
         hub.On<System.Text.Json.JsonElement>("notifierUpdate", _ => { Log.Info("hub", "notifierUpdate"); ReleasePublished?.Invoke(); });
         foreach (var ev in new[] { "remoteRequest", "remoteAnswer", "remoteEnded" })
             hub.On<System.Text.Json.JsonElement>(ev, e => { Log.Info("hub", ev); if (System.Text.Json.Nodes.JsonNode.Parse(e.GetRawText()) is { } n) Remote?.Invoke(ev, n); });
@@ -95,6 +96,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
 
     public async Task CatchUpAsync(CancellationToken ct)
     {
+        await LoadFocusAsync(ct);
         if (state.LastShownAt is null)
         {
             state.LastShownAt = DateTime.UtcNow;
@@ -117,6 +119,24 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         // Caught up to now: the next gap starts here (live ones move it forward too, in PopupManager.Show).
         var newest = items.Count > 0 ? items.Max(i => i.At.ToUniversalTime()) : since;
         if (newest > since) { state.LastShownAt = newest; state.Save(); }
+    }
+
+    private sealed record Focus(bool HideContent);
+
+    /// Hide content is an account setting and inbox rows don't carry it, so it is read before a catch-up. An older
+    /// server (404) hides nothing; offline or on an error the last known value stays.
+    private async Task LoadFocusAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var res = await api.SendAsync(HttpMethod.Get, "api/notifications/v1/preferences/focus", null, ct);
+            if (!res.IsSuccessStatusCode && res.StatusCode != System.Net.HttpStatusCode.NotFound) return;
+            var hide = res.IsSuccessStatusCode && (await res.Content.ReadFromJsonAsync<Focus>(IPopClient.Json, ct))?.HideContent == true;
+            if (!Current || state.HideContent == hide) return;
+            state.HideContent = hide;
+            state.Save();
+        }
+        catch { }
     }
 
     public async Task<InboxPage?> InboxAsync(string? status, int page, int size, CancellationToken ct = default)

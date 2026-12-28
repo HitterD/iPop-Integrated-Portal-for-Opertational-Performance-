@@ -65,6 +65,10 @@
     return tier;
   }
 
+  // A mail tagged INFO stays "For your info" even from a leader or VIP (NotifierSettings.IsMailInfo). The level alone is
+  // not enough: news and system notices carry "info" too.
+  const isMailInfo = (level, tags) => level === 'info' && Array.isArray(tags) && tags.includes('info');
+
   // Why someone counts: leader reason ("Manager", "BOD / GM level"…), "VIP", or null. ctx = the app's context.
   function leaderReason(actorId, ctx) {
     if (!actorId || !ctx) return null;
@@ -80,10 +84,11 @@
     const eventType = item.eventType || item.type;
     const kind = kindOf(eventType, item.priority, item.targetUrl);
     const leader = leaderReason(item.actorId, ctx);
-    return { kind, tier: tierFor(kind, eventType, item.priority, !!leader, ctx && ctx.tiers, item.at, !!item.isRead, now), leader };
+    const tier = isMailInfo(item.level, item.tags) ? INFO : tierFor(kind, eventType, item.priority, !!leader, ctx && ctx.tiers, item.at, !!item.isRead, now);
+    return { kind, tier, leader };
   }
 
-  const api = { ACT, MSG, INFO, KINDS, ASSIGNED_ACT_MS, kindOf, defaultTier, alwaysAct, tierFor, leaderReason, classify };
+  const api = { ACT, MSG, INFO, KINDS, ASSIGNED_ACT_MS, kindOf, defaultTier, alwaysAct, tierFor, isMailInfo, leaderReason, classify };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.tiers = api;
 })(typeof window !== 'undefined' ? window : globalThis);

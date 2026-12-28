@@ -3,7 +3,9 @@ namespace IPop.Notifier.Core;
 /// What the server pushes on /hubs/notification "notificationReceived" (NotificationDeliveryState).
 public sealed record Delivery(Guid RequestId, Guid UserId, string Status, string? Channel, int AttemptCount,
     DateTime? DeliveredAt, DateTime? ReadAt, DateTime? AcknowledgedAt,
-    string? Title, string? Body, string? EventType, string? Priority, string? TargetUrl, Guid? ActorId = null, string? Sound = null);
+    string? Title, string? Body, string? EventType, string? Priority, string? TargetUrl, Guid? ActorId = null, string? Sound = null,
+    IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null, string? Needs = null,
+    DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null, string? QuietReason = null, bool HideContent = false);
 
 /// Chat toast ("desktopToast"): same shape as the browser's Web Push payload.
 /// SenderId (1.5.0): who wrote it, so a leader's or VIP's chat opens a window instead of a toast.
@@ -13,7 +15,9 @@ public sealed record ToastPayload(string Kind, string Title, string Body, string
 /// One row of /api/notifications/v1/inbox.
 public sealed record InboxItem(Guid Id, string Type, string Title, string Body, string Source, DateTime At, bool IsRead,
     string Priority, string? TargetUrl = null, DateTime? SnoozedUntil = null,
-    Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? Sound = null);
+    Guid? ActorId = null, string? ActorName = null, string? EventType = null, string? Sound = null,
+    IReadOnlyList<string>? Tags = null, string? Level = null, string? TargetKey = null, string? Needs = null,
+    DateTime? NeedsResolvedAt = null, DateTime? DoneAt = null, string? QuietReason = null, bool HideContent = false);
 
 public sealed record InboxPage(List<InboxItem> Items, int TotalCount, int UnreadCount, int Page, int PageSize);
 
@@ -35,15 +39,42 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
     /// The server sent sound "none": popup and toast as usual, no sound (also when it comes back after a snooze).
     public bool Silent { get; init; }
 
+    // The server's focus fields (2026-12). All empty from an older server: everything as before.
+    public IReadOnlyList<string>? Tags { get; init; }
+    /// The tag that counts for me: "urgent" | "sign" | "kpi" | "info" (news and system notices say "info" too).
+    public string? Level { get; init; }
+    /// Rows with the same key are about the same thing (chat room, ticket, task…).
+    public string? TargetKey { get; init; }
+    public string? Needs { get; init; }
+    public DateTime? NeedsResolvedAt { get; init; }
+    public DateTime? DoneAt { get; init; }
+    /// Why the server says "no pop-up".
+    public string? QuietReason { get; init; }
+    /// An automatic pop-up or toast says who or which app, not what; the popup page then reads no details.
+    public bool HideContent { get; init; }
+
+    /// Not for one the person snoozed: they asked for it to come back.
+    public bool NoPopup => !Again && QuietRules.NoPopup(QuietReason, Level, Tags);
+    public bool NoCatchUp => QuietRules.NoCatchUp(QuietReason, Level, Tags, EventType, Priority);
+
+    /// As an automatic pop-up or toast may show it (<paramref name="hideAll"/> = the account's Hide content).
+    public Notice Shielded(bool hideAll)
+    {
+        var (title, body, hidden) = QuietRules.Shown(EventType, TargetUrl, Title, Body, hideAll || HideContent);
+        return this with { Title = title, Body = body, HideContent = hidden };
+    }
+
     /// Module (icon + label) comes from the event type first: a system notice ("system.epop_import") stays "iPop"
     /// even when its link opens Mail.
     public static Notice From(Delivery d) => new(d.RequestId, NotifierSettings.ModuleOf(d.EventType), d.EventType ?? "system",
         d.Title ?? "iPop", d.Body ?? "", d.Priority ?? "normal", d.TargetUrl, (d.DeliveredAt ?? DateTime.UtcNow).ToUniversalTime(), d.ActorId)
-        { Silent = NotifierSettings.IsSilent(d.Sound) };
+        { Silent = NotifierSettings.IsSilent(d.Sound), Tags = d.Tags, Level = d.Level, TargetKey = d.TargetKey, Needs = d.Needs,
+          NeedsResolvedAt = d.NeedsResolvedAt, DoneAt = d.DoneAt, QuietReason = d.QuietReason, HideContent = d.HideContent };
 
     public static Notice From(InboxItem i, string? eventType = null) => new(i.Id, ModuleOfInbox(i), eventType ?? EventTypeOfInbox(i), i.Title, i.Body,
         i.Priority, i.TargetUrl, i.At.ToUniversalTime(), i.ActorId, i.ActorName)
-        { Silent = NotifierSettings.IsSilent(i.Sound) };
+        { Silent = NotifierSettings.IsSilent(i.Sound), Tags = i.Tags, Level = i.Level, TargetKey = i.TargetKey, Needs = i.Needs,
+          NeedsResolvedAt = i.NeedsResolvedAt, DoneAt = i.DoneAt, QuietReason = i.QuietReason, HideContent = i.HideContent };
 
     /// Kind and tier with these settings: a leader or VIP, an emergency, a mandatory memo or priority high always
     /// needs action (NotifierSettings.AlwaysAct); otherwise the kind's tier from Settings › Categories.
@@ -52,7 +83,9 @@ public sealed record Notice(Guid Id, string Module, string EventType, string Tit
     {
         var kind = NotifierSettings.KindOf(EventType, Priority, TargetUrl);
         var leader = leaders?.ReasonFor(ActorId, s);
-        return this with { Kind = kind, Tier = s.TierFor(kind, EventType, Priority, leader is not null, At, now: now ?? DateTime.UtcNow), Leader = leader };
+        var tier = s.TierFor(kind, EventType, Priority, leader is not null, At, now: now ?? DateTime.UtcNow,
+            mailInfo: !Again && NotifierSettings.IsMailInfo(Level, Tags));
+        return this with { Kind = kind, Tier = tier, Leader = leader };
     }
 
     /// The inbox only has a coarse type; a ticket chat message is recognisable by its link, and must stay one (iDesk

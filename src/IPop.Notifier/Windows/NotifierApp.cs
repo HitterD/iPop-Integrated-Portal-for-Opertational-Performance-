@@ -315,7 +315,7 @@ public sealed partial class NotifierApp : ApplicationContext
                 devicesItem.Visible = false;
                 device.Reset();
                 unread = 0; connected = false;
-                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null;
+                state.Shown.Clear(); state.Held.Clear(); state.Toasts.Clear(); state.LastShownAt = null; state.SettingsJson = null; state.HideContent = false;
                 soundPrefs.Reset();
                 state.Save();
                 UpdateTray();

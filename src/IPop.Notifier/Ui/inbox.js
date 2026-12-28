@@ -286,7 +286,8 @@
     });
   });
   const plain = i => ({ id: i.id, type: i.type, title: i.title, body: i.body, source: i.source, at: i.at, isRead: i.isRead, priority: i.priority,
-    targetUrl: i.targetUrl, snoozedUntil: i.snoozedUntil, actorId: i.actorId, actorName: i.actorName, eventType: i.eventType });
+    targetUrl: i.targetUrl, snoozedUntil: i.snoozedUntil, actorId: i.actorId, actorName: i.actorName, eventType: i.eventType,
+    level: i.level, tags: i.tags, hideContent: i.hideContent });
 
   // ── read / unread / snooze (with Undo) ─────────────────────────────────────
   // Optimistic: the dot shrinks at once; a failed call puts it back.
