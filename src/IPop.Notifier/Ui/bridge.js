@@ -71,6 +71,14 @@
     return res;
   }
 
+  // A chat reply quotes the message it answers. When that message was deleted meanwhile the server answers 404: the same
+  // words go without the quote rather than being lost. (The Windows toast's twin: Core/QuotedReply.cs.)
+  async function chatReply(api, room, text, quote) {
+    const path = `api/chat/rooms/${room}/messages`, body = { content: text, idempotencyKey: crypto.randomUUID() };
+    const res = await api('POST', path, quote ? { ...body, replyToId: quote } : body);
+    return quote && res.status === 404 ? api('POST', path, body) : res;
+  }
+
   // Official mail tags (server, strongest first). The "[URGENT] " a subject starts with is the chip instead.
   const stripTags = (s, tags) => (tags || []).length ? String(s ?? '').replace(new RegExp('^\\s*(\\[(' + tags.filter(t => /^[a-z]+$/.test(t)).join('|') + ')\\]\\s*)+', 'i'), '') : String(s ?? '');
   const tagChips = tags => (tags || []).map(t => `<span class="ntag ${esc(t)}" title="Official tag">${esc(String(t).toUpperCase())}</span>`).join('');
@@ -79,7 +87,7 @@
   const mailPreview = (body, tags) => { const s = stripTags(body, tags), at = s.indexOf(' — '); return at < 0 ? s : s.slice(at + 3); };
 
   window.app = {
-    post, api, image, snack, esc, plainChat, ticketReply, stripTags, tagChips, mailSubject, mailPreview,
+    post, api, image, snack, esc, plainChat, ticketReply, chatReply, stripTags, tagChips, mailSubject, mailPreview,
     on: (type, h) => (handlers[type] = handlers[type] || []).push(h),
     syncMax: () => syncMax(),
     ready: () => post({ type: 'ready' }),

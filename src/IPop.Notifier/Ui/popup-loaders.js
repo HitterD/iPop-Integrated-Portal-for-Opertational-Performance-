@@ -34,6 +34,24 @@
     return `<details class="mail-quote"><summary class="mail-quote-toggle" title="Show quoted message">⋯</summary><div class="mail-quote-inner"><div class="mail-quote-attr">On ${esc(stamp)}, ${esc(d.senderName)} wrote:</div><blockquote>${d.body}</blockquote></div></details>`;
   }
 
+  // A meeting notification's meeting / calendar event (by its link) and how to join it: the iPop room key, else the
+  // link as the organiser gave it, passcode included.
+  async function meetingOf(api, url) {
+    const u = url || '', G = '([0-9a-fA-F-]{36})';
+    const one = async path => { const r = await api('GET', path); return r.ok ? r.json : null; };
+    const meetingId = (u.match(new RegExp('meeting=' + G)) || [])[1], eventId = (u.match(new RegExp('event=' + G)) || [])[1];
+    let mt = meetingId ? await one(`api/meetings/${meetingId}`) : null, ev = null;
+    if (!mt && eventId) {
+      ev = await one(`api/calendar/events/${eventId}`);
+      if (ev?.meetingId) mt = await one(`api/meetings/${ev.meetingId}`);
+    }
+    return { mt, ev, key: (u.match(/join=([A-Za-z0-9_-]+)/) || [])[1] || mt?.roomKey || ev?.roomKey, link: mt?.link || ev?.link };
+  }
+  const joinNow = ({ key, link, openIPop, post, markRead, finish }) => async () => {
+    if (key) openIPop(`/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link });
+    await markRead(); finish('Joining…', 'join');
+  };
+
   function make(ctx) {
     const { N, view, NIK, UID, ME, api, image, post, snack, id, G, openIPop, markRead, openTool, readTool, snoozeTool,
       closeOut, finish, okSnack, failSnack, departmentOf, saveRead } = ctx;
@@ -183,16 +201,7 @@
     }
 
     async function calendar() {
-      const url = N.targetUrl || '';
-      const meetingId = id(new RegExp('meeting=' + G));
-      const eventId = id(new RegExp('event=' + G));
-      const joinKey = (url.match(/join=([A-Za-z0-9_-]+)/) || [])[1];
-      let mt = null, ev = null;
-      if (meetingId) { const r = await api('GET', `api/meetings/${meetingId}`); if (r.ok) mt = r.json; }
-      if (!mt && eventId) {
-        const r = await api('GET', `api/calendar/events/${eventId}`);
-        if (r.ok) { ev = r.json; if (ev.meetingId) { const r2 = await api('GET', `api/meetings/${ev.meetingId}`); if (r2.ok) mt = r2.json; } }
-      }
+      const { mt, ev, key, link } = await meetingOf(api, N.targetUrl);
       const src = mt || ev;
       if (src) {
         view.title = src.title;
@@ -206,15 +215,14 @@
         view.body = `<p class="txt sel">${esc(about || N.body)}</p>`;
         view.who = src.ownerName || mt?.organizerName ? { name: src.ownerName || mt.organizerName, sub: 'Organizer' } : null;
       }
-      const key = joinKey || mt?.roomKey || ev?.roomKey;
-      const link = mt?.link || ev?.link;
       const canJoin = key || link;
       const invited = mt && mt.myResponse !== undefined && mt.myResponse !== 'organizer'
         && (mt.attendees || []).some(a => window.who.isMe(a.userId, a.nik, me)) && !window.who.isMe(mt.organizerId, mt.organizerNik, me);
       if (src) view.src = { kind: 'meeting', mt, ev, key, link, canJoin: !!canJoin, invited };
-      view.fa = { join: async () => { if (key) openIPop(`/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link }); await markRead(); finish('Joining…', 'join'); } };
+      const join = joinNow({ key, link, openIPop, post, markRead, finish });
+      view.fa = { join };
       view.tools = [
-        ...(canJoin ? [{ label: IC('video') + 'Join now', cls: 'p', run: async () => { if (key) openIPop(`/calls?tab=rooms&join=${key}`); else post({ type: 'openUrl', url: link }); await markRead(); finish('Joining…', 'join'); } }] : []),
+        ...(canJoin ? [{ label: IC('video') + 'Join now', cls: 'p', run: join }] : []),
         ...(mt && invited && mt.myResponse !== 'accept' && !canJoin ? [{ label: IC('check') + 'Accept', cls: 'p', run: () => rsvp(mt.id, 'accept', 'Accepted') }] : []),
         snoozeTool(true),
         openTool(!canJoin && !(mt && invited && mt.myResponse !== 'accept') ? 'Open in iPop' : 'Open', N.targetUrl, !canJoin && !(mt && invited && mt.myResponse !== 'accept')),
@@ -369,5 +377,5 @@
 
     return { mail, tickets, calendar, news, projects, notes, calls, chat };
   }
-  window.popupLoaders = { make, replyPlan };
+  window.popupLoaders = { make, replyPlan, meetingOf, joinNow };
 })();

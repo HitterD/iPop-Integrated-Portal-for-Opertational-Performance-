@@ -13,7 +13,7 @@ public sealed partial class PopupManager
         if (s.Popups != "on") { Log.Info("popup", "summary skipped: pop-ups paused"); return; }
         var held = Held(n, s);
         if (held) Hold(n);
-        ShowWindow(n, s, held);
+        ShowWindow(n, s with { Style = PopupPolicy.StyleFor(n.EventType, s.Style) }, held);
         state.Save();
     }
 }

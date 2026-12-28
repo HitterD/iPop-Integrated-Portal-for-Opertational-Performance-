@@ -249,6 +249,10 @@
     ${composer(group ? `Message ${name}…` : `Message ${first(name)}…`, btn('open', 'arrow-up-right', 'Open chat') + `<button class="btn ib2" data-fa="read" title="Mark as read">${ic('check')}</button>`)}`;
   };
 
+  // The link as text never carries a passcode: the query and fragment (?pwd=…, #p=…) are left out. "Join now" opens
+  // the whole link (owner, Q45).
+  const shownLink = link => String(link ?? '').replace(/[?#]\S*/g, '');
+
   R.meeting = env => {
     const { N, view } = env, s = view.src, src = s.mt || s.ev, me = meOf(env);
     if (!src) return R.system(env);
@@ -257,7 +261,7 @@
     const rows = [`${ic('clock')}${esc(hm(st))} – ${esc(hm(en))}${duration(st, en) ? ' · ' + esc(duration(st, en)) : ''}`,
       room && `${ic('map-pin')}${esc(room)}`,
       s.key && `${ic('video')}On an iPop meeting room`,
-      !s.key && s.link && `${ic('link')}<span class="sel lk">${esc(s.link)}</span>`,
+      !s.key && s.link && `${ic('link')}<span class="sel lk">${esc(shownLink(s.link))}</span>`,
       (s.mt?.organizerName || s.ev?.ownerName) && `${ic('user')}Organised by ${esc(s.mt?.organizerName || s.ev?.ownerName)}`].filter(Boolean);
     const mins = (st - Date.now()) / 60000;
     const live = Date.now() >= +st && Date.now() < +en;
@@ -414,7 +418,7 @@
     return `<span class="fchip thr hc">Message</span>`;
   }
 
-  window.popupFull = { render, kindOf, tierChip, bubbles, fmtCd, when,
+  window.popupFull = { render, kindOf, tierChip, bubbles, fmtCd, when, shownLink,
     // exposed for tests
     keyValues, sourceLabel, openLabel, ticketStep, ticketStepOfEvent, slaText, dayLabel, agendaItems, duration, dueText, human };
 })();
