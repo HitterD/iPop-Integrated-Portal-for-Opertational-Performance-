@@ -111,7 +111,9 @@ public sealed class HttpCalDavClient(HttpClient http, ExternalCalendarOptions op
             using var req = new HttpRequestMessage(new HttpMethod(method), url) { Content = new StringContent(body, Encoding.UTF8, "application/xml") };
             req.Headers.Add("Depth", depth.ToString(CultureInfo.InvariantCulture));
             req.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{email}:{password}")));
-            using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            // The whole answer is read here: HttpClient.Timeout and MaxResponseContentBufferSize stop at the headers with
+            // ResponseHeadersRead, and a server that stalls mid-body would hold the account lock and every account after it.
+            using var res = await http.SendAsync(req, ct);
             if (res.StatusCode == HttpStatusCode.Unauthorized) throw new ExternalAuthException("App Password rejected (401)");
             if ((int)res.StatusCode is 301 or 302 or 307 or 308 && res.Headers.Location is { } loc && hop < MaxRedirects)
             {
