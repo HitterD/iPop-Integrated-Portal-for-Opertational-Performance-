@@ -66,13 +66,13 @@
     private static readonly (string, string)[] Filters = [("all", "For you"), ("unread", "Unread"), ("ack", "To acknowledge")];
     private RenderFragment HeroPic(NewsSummaryDto p) => @<text>
         @if (p.Video is { } video) { <NewsVideoThumb Video="@video" /> }
-        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+        else if (NewsHome.HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" CoverUrl="@p.CoverUrl" /> }
         else { <i data-lucide="@NewsHome.Icon(p.Type)"></i> }
     </text>;
     private RenderFragment Thumbnail(NewsSummaryDto p) => @<span class="m-news-thumb">
         @if (p.Type is "condolence" or "duka") { <i data-lucide="flower-2"></i> }
         else if (p.Video is { } video) { <NewsVideoThumb Video="@video" /> }
-        else if (p.CoverMediaId is { } cover && p.CoverMode != "none") { <NewsCoverThumb PostId="@p.Id" MediaId="@cover" /> }
+        else if (p.CoverMediaId is { } cover && p.CoverMode != "none") { <NewsCoverThumb PostId="@p.Id" MediaId="@cover" CoverUrl="@p.CoverUrl" Small="true" /> }
         else { <i data-lucide="@NewsHome.Icon(p.Type)"></i> }
     </span>;
 }

@@ -53,6 +53,10 @@ public interface INewsComposerMediaService
     Task<NewsComposerMediaFile?> OpenAsync(
         Guid mediaId, Guid userId, string contextKind, Guid contextId, bool poster, CancellationToken ct);
 
+    /// The same authorization as <see cref="OpenAsync"/> without opening the file: the content type when the asset is an
+    /// image this user may read right now, else null. Ask it before serving any derived copy of the picture.
+    Task<string?> ReadableImageTypeAsync(Guid mediaId, Guid userId, string contextKind, Guid contextId, CancellationToken ct);
+
     /// Best-effort NAS archive of an uploaded video's local streaming copy. Runs after the upload
     /// response so a large transfer never blocks the editor; a failure leaves NasPath null and the
     /// local copy keeps serving it. True when the archive copy exists afterwards.

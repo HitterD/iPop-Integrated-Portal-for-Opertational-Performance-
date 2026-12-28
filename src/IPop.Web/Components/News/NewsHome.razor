@@ -10,7 +10,7 @@
         <button type="button" class="nh-feature v2 @Kind(f.Type)" @onclick="() => OnOpen.InvokeAsync(f.Id)">
             <span class="nh-pic">
                 @if (f.Video is { } fv) { <NewsVideoThumb Video="@fv" CssClass="nh-media" /> }
-                else if (HasCover(f)) { <NewsCoverThumb PostId="@f.Id" MediaId="@f.CoverMediaId!.Value" /> }
+                else if (HasCover(f)) { <NewsCoverThumb PostId="@f.Id" MediaId="@f.CoverMediaId!.Value" CoverUrl="@f.CoverUrl" /> }
                 else { <span class="nh-ill big"><i data-lucide="@Icon(f.Type)"></i></span> }
             </span>
             <span class="nh-ftxt2">
@@ -34,7 +34,7 @@
                     <button type="button" class="nh-mini @Kind(p.Type) @(pUnread ? "unread" : "")" @onclick="() => OnOpen.InvokeAsync(p.Id)">
                         <span class="nh-th">
                             @if (p.Video is { } sv) { <NewsVideoThumb Video="@sv" CssClass="nh-media sm" /> }
-                            else if (HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" /> }
+                            else if (HasCover(p)) { <NewsCoverThumb PostId="@p.Id" MediaId="@p.CoverMediaId!.Value" CoverUrl="@p.CoverUrl" Small="true" /> }
                             else { <span class="nh-ill"><i data-lucide="@Icon(p.Type)"></i></span> }
                         </span>
                         <span class="nh-mtxt">
