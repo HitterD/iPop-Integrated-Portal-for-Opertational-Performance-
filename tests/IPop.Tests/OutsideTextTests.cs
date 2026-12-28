@@ -215,6 +215,15 @@ public class OutsideTextTests
         Assert.True(watch.Elapsed < LoadTest.Limit, $"{piece}: {watch.Elapsed}");
     }
 
+    /// A value cut short with neither a digit nor ":" near it: the quick check before the cut-off rule must let these through.
+    [Theory]
+    [InlineData("Password is kop…", "Password hidden…")]
+    [InlineData("password IS kop...", "password hidden...")]
+    [InlineData("Password adalah kopi", "Password hidden")]
+    [InlineData("Kata sandi ialah kop…", "Kata sandi hidden…")]
+    [InlineData("Password yaitu kop…", "Password hidden…")]
+    public void A_cut_value_after_a_word_is_hidden(string text, string expected) => Assert.Equal(expected, PasscodeMask.Body(text));
+
     [Fact]
     public async Task Chat_room_names_and_descriptions()
     {
