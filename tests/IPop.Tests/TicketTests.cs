@@ -54,20 +54,21 @@ public partial class TicketTests
         }
 
         public Task<IdeskResult<IdeskTicket>> GetTicketAsync(string ticketNumber, CancellationToken ct = default) =>
-            Task.FromResult(ByNumber.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskTicket>(IdeskOutcome.NotFound));
+            Task.FromResult(IdeskContract.Read(ByNumber, ticketNumber));
 
         public Task<IdeskResult<IReadOnlyList<IdeskTicket>>> ListByNikAsync(string nik, string state, CancellationToken ct = default) =>
             Task.FromResult(ListResult);
 
         public IdeskResult<IdeskMessages> MessagesResult { get; set; } = new(IdeskOutcome.Ok, new IdeskMessages(null, []));
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
-            Task.FromResult(MessagesResult);
+            Task.FromResult(IdeskContract.IsId(ticketNumber) ? new(IdeskOutcome.NotFound) : MessagesResult);
 
         public List<(string Id, string Nik)> Confirms { get; } = [];
         public Func<string, IdeskResult<IdeskTicket>> Confirm { get; set; } = _ => new(IdeskOutcome.Unreachable);
         public Task<IdeskResult<IdeskTicket>> ConfirmResolutionAsync(string ideskTicketId, string nik, CancellationToken ct = default)
         {
             Confirms.Add((ideskTicketId, nik));
+            if (!IdeskContract.IsId(ideskTicketId)) return Task.FromResult(new IdeskResult<IdeskTicket>(IdeskOutcome.Rejected));
             return Task.FromResult(Confirm(ideskTicketId));
         }
 
