@@ -179,7 +179,8 @@ const NAME = 'Ratna Wulandari';
   const header = (s, name) => s.page.locator(`.conv-header .header-name:has-text("${name}")`);
   const roomShown = async (s, id, name, what) => {
     await eventually(async () => path(s) === `/chat/${id}` && await header(s, name).isVisible() && await box(s).isVisible()
-      && await s.page.locator('.messages > .msg').count() > 0, `${what}: ${name} did not open (at ${path(s)})`);
+      && await s.page.locator('.messages > .msg').count() > 0, `${what}: ${name} did not open (at ${path(s)})`)
+      .catch(async e => { e.message += `; on screen: ${await s.page.locator('.conv-header .header-name').allInnerTexts()}`; throw e; });
     await look(s);
   };
   const stillList = async (s, what) => { await isList(s, what); await s.page.waitForTimeout(500); await isList(s, `${what}, a moment later`); };
@@ -341,6 +342,9 @@ const NAME = 'Ratna Wulandari';
     await box(s).fill(tag); await box(s).press('Enter');
     await eventually(async () => (await history(seed.groupRoomId)).includes(tag), 'the message is in the chat on screen');
     assert.ok(!(await history(seed.dmRoomId)).includes(tag), 'and not in the one picked first');
+    // The sidebar moves this chat up when the message arrives over the hub, which can be after the server has it: a click
+    // aimed while the rows are about to move lands on a neighbour.
+    await eventually(async () => (await row(s, GROUP).innerText()).includes(tag), 'the list shows the message');
     await click(s, NAME); await settled(s, seed.dmRoomId, NAME, 'draft for Ratna', 'the first chat');
   });
 

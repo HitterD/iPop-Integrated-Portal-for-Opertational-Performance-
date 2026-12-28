@@ -211,6 +211,7 @@ public partial class ChatState
     private void HandleRoomGone(Guid roomId, bool definitive)
     {
         ForgetRoom(roomId);
+        _failedVoices.RemoveAll(v => v.RoomId == roomId);
         if (definitive && _drafts is not null) _ = _drafts.RemoveAsync(roomId); // swallows its own failures
         var listChanged = DirectRooms.RemoveAll(r => r.Id == roomId) > 0;
         listChanged |= GroupRooms.RemoveAll(r => r.Id == roomId) > 0;

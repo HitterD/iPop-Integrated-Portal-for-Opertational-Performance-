@@ -1,7 +1,5 @@
 // The chat on screen is the one picked last: a room still loading is left (phone Back or "‹", Escape, another page) or
 // replaced, and nothing that belongs to the previous chat is carried into the next one.
-using Microsoft.JSInterop;
-
 namespace IPop.Web.Pages;
 
 public partial class Chat
@@ -60,15 +58,6 @@ public partial class Chat
         threadPage = 1;
         anchorFromBottom = null;
         DropRecording();
-    }
-
-    /// A recording not sent yet goes with its chat, as picked but unsent files do.
-    private void DropRecording()
-    {
-        if (!isRecordingVoice) return;
-        isRecordingVoice = false;
-        MicroVoiceStopped();
-        _ = JS.InvokeVoidAsync("ipop.cancelAudioRecord");
     }
 
     /// "Try again" on a chat that failed to load: the bell is read once it has really been shown.

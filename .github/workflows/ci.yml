@@ -234,6 +234,9 @@ jobs:
       - name: Nothing answering late lands on the chat picked next (Ctrl+K, links, notifications, dialogs, voice; slow answers released out of order; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-stale-load.browser.cjs
+      - name: The microphone stops with its chat or page, a refused voice message says so, info-panel confirms answer on one click (fake microphone; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-recording-dialogs.browser.cjs
       - name: Presence without NIK for an ordinary user (/hubs/app?idOnly=1, dots live by user id, no NIK frame; admin keeps the legacy event; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/presence-idonly.browser.cjs

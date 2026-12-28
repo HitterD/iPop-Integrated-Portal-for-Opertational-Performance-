@@ -2122,10 +2122,14 @@ window.ipop = {
   _audioLimitTimer: null,
 
   async startAudioRecord(dotNet) {
+    // A later start or a cancel makes this one stale: its microphone is closed as soon as the browser hands it over.
+    const mine = this._audioStart = (this._audioStart || 0) + 1;
     try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (mine !== this._audioStart) { stream.getTracks().forEach(t => t.stop()); return false; }
       this._audioDotNet = dotNet;
       this._audioChunks = [];
-      this._audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this._audioStream = stream;
       this._mediaRecorder = new MediaRecorder(this._audioStream);
       this._mediaRecorder.ondataavailable = e => {
         if (e.data && e.data.size > 0) this._audioChunks.push(e.data);
@@ -2136,6 +2140,9 @@ window.ipop = {
       return true;
     } catch (e) {
       console.warn("Audio record permission error:", e);
+      // The microphone may already have been handed over (the recorder failed after it): switch it off. A stale start has
+      // nothing of its own to close, and cancelling for it would drop the newer one.
+      if (mine === this._audioStart) this.cancelAudioRecord();
       return false;
     }
   },
@@ -2174,6 +2181,7 @@ window.ipop = {
   },
 
   cancelAudioRecord() {
+    this._audioStart = (this._audioStart || 0) + 1;
     clearTimeout(this._audioLimitTimer);
     this._audioLimitTimer = null;
     if (this._mediaRecorder && this._mediaRecorder.state !== "inactive") {
@@ -2708,6 +2716,9 @@ if ("serviceWorker" in navigator) {
 
 // Installed app (manifest launch_handler "focus-existing"): a web+ipop: link or Notifier click focuses
 // this window and hands the target here instead of opening a second app window.
+// Closing or reloading the tab: a microphone still recording is released before the page goes.
+window.addEventListener("pagehide", () => window.ipop.cancelAudioRecord());
+
 if ("launchQueue" in window && ipop.isStandalone()) {
   window.launchQueue.setConsumer(p => {
     const to = p?.targetURL && window.ipopTargetFromLaunch ? ipopTargetFromLaunch(p.targetURL) : null;

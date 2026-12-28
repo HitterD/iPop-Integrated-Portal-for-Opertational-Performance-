@@ -356,10 +356,10 @@ public partial class Chat
     {
         stickerOpen = false;
         pickerOpen = false;
+        var roomId = ChatSvc.ActiveRoomId;
         await ChatSvc.SendMessageAsync(key, null, "sticker");
         ChatSvc.NoteStickerUsed(key);
-        scrollToBottom = true;
-        focusComposerPending = true;
+        if (ChatSvc.ActiveRoomId == roomId) scrollToBottom = focusComposerPending = true;
     }
 
     /// "+ Create" tile: the picker closes and the editor opens empty (file or paste).
