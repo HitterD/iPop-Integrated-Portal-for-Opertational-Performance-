@@ -215,7 +215,7 @@
   "js/mobile.js": ["20261018-fix2","d418ff6174ce5a24"],
   "js/native-app.js": ["20261216-audioroute","b6b908d242e570da"],
   "js/news-compose.js": ["20261004-micro","7104ecd26cdbc40e"],
-  "js/news-editor.js": ["20261228-edit","76f6d8bfa6d42e5d"],
+  "js/news-editor.js": ["20261228-edit2","b70f3fc59b0bb76e"],
   "js/news-video.js": ["20261002-sounds","7538251802282e6f"],
   "js/notes-kb.js": ["20261120-a1","4003768342d99a10"],
   "js/notes/notes-editor.js": ["20261222-a2","10e5259e5039b7c1"],

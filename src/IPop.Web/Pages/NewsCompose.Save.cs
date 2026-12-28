@@ -270,7 +270,8 @@ public partial class NewsCompose
 
     private async Task CopyConflictAsync()
     {
-        var text = title + "\n\n" + (rte is null ? body : await rte.GetHtmlAsync());
+        await PullBodyAsync();
+        var text = title + "\n\n" + body;
         try
         {
             await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);

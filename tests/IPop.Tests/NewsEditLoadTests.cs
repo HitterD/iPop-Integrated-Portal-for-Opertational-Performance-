@@ -81,6 +81,60 @@ public class NewsEditLoadTests
         Assert.True(Update(cut).HasAttribute("disabled"));
     }
 
+    [Fact]
+    public async Task Reload_after_a_conflict_shows_the_newer_body_over_what_was_typed()
+    {
+        var handler = new Handler(new(Type: "news", Title: "Move", Body: "<p>Old</p>", BodyFormat: "html")) { Newer = "<p>Newer</p>" };
+        using var ctx = ContextFor(handler);
+        var setHtml = Ready(ctx, complete: true);
+        ctx.JSInterop.Setup<string>("ipop.newsEditor.getHtml", _ => true).SetResult("<p>Mine</p>");
+        var cut = Render(ctx);
+        cut.WaitForAssertion(() => Assert.False(Update(cut).HasAttribute("disabled")));
+
+        await cut.InvokeAsync(() => cut.FindComponent<NewsRichEditor>().Instance.OnChange("<p>Mine</p>"));   // the autosave answers 409
+        cut.WaitForAssertion(() => Assert.Contains("changed", cut.Find(".nc-conflict").TextContent), TimeSpan.FromSeconds(10));
+        cut.FindAll(".nc-conflict button").Single(b => b.TextContent.Contains("Reload")).Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("<p>Newer</p>", setHtml.Invocations.Last().Arguments[1]);
+            Assert.False(Update(cut).HasAttribute("disabled"));
+        }, TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Preview_right_after_typing_does_not_put_older_text_back_into_the_editor()
+    {
+        var handler = new Handler(new(Type: "news", Title: "Move", Body: "<p>Old</p>", BodyFormat: "html"));
+        using var ctx = ContextFor(handler);
+        var setHtml = Ready(ctx, complete: true);
+        ctx.JSInterop.Setup<string>("ipop.newsEditor.getHtml", _ => true).SetResult("<p>one two</p>");
+        var cut = Render(ctx);
+        cut.WaitForAssertion(() => Assert.False(Update(cut).HasAttribute("disabled")));
+
+        await cut.InvokeAsync(() => cut.FindComponent<NewsRichEditor>().Instance.OnChange("<p>one</p>"));
+        cut.FindAll(".nc-top-actions button").Single(b => b.TextContent.Contains("Preview")).Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("one two", handler.Saved), TimeSpan.FromSeconds(5));
+        cut.Render();
+        Assert.Single(setHtml.Invocations);
+        Assert.False(Update(cut).HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task Update_goes_off_when_the_editor_drops_something_after_loading()
+    {
+        using var ctx = Context(new(Type: "news", Title: "Move", Body: "<p>Old</p>", BodyFormat: "html"));
+        Ready(ctx, complete: true);
+        var cut = Render(ctx);
+        cut.WaitForAssertion(() => Assert.False(Update(cut).HasAttribute("disabled")));
+
+        await cut.InvokeAsync(() => cut.FindComponent<NewsRichEditor>().Instance.OnIncomplete());
+
+        cut.WaitForAssertion(() => Assert.Contains("did not load", cut.Find("[role=alert]").TextContent));
+        Assert.True(Update(cut).HasAttribute("disabled"));
+    }
+
     [Theory]
     [InlineData("<p><br></p>", true)]
     [InlineData("<p>&nbsp;</p><p> </p>", true)]
@@ -102,11 +156,12 @@ public class NewsEditLoadTests
         return setHtml;
     }
 
-    private static BunitContext Context(NewsDraftSnapshotDto? snapshot)
+    private static BunitContext Context(NewsDraftSnapshotDto? snapshot) => ContextFor(new Handler(snapshot));
+    private static BunitContext ContextFor(Handler handler)
     {
         var ctx = new BunitContext();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
-        var http = new HttpClient(new Handler(snapshot)) { BaseAddress = new Uri("http://localhost/") };
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
         ctx.Services.AddSingleton(http);
         ctx.Services.AddSingleton(new AuthState(http, ctx.JSInterop.JSRuntime));
         ctx.Services.AddSingleton<OverlayStack>();
@@ -119,16 +174,25 @@ public class NewsEditLoadTests
 
     private sealed class Handler(NewsDraftSnapshotDto? snapshot) : HttpMessageHandler
     {
+        private readonly Guid draftId = Guid.NewGuid();
+        /// Someone saved this meanwhile: every autosave answers 409, a reload answers it.
+        public string? Newer { get; init; }
+        public string Saved { get; private set; } = "";
+        private NewsDraftResultDto Draft(string? body, int version) => new(true, new(draftId, Guid.NewGuid(), "Jane Smith", PostId, "Move", 1, version, "active",
+            snapshot! with { Body = body }, DateTime.UtcNow, DateTime.UtcNow), null);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             await Task.Yield();
-            var now = DateTime.UtcNow;
+            if (req.Method == HttpMethod.Put && Newer is not null)
+                return new(HttpStatusCode.Conflict) { Content = JsonContent.Create(new NewsDraftResultDto(false, null, "version_conflict")) };
+            if (req.Method == HttpMethod.Put) Saved = System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct)).RootElement.GetProperty("snapshot").GetProperty("body").GetString()!;
             object? body = req.RequestUri!.AbsolutePath switch
             {
                 "/api/news/counts" => new { canManage = true },
                 "/api/news/composer/drafts" when req.Method == HttpMethod.Get => new NewsDraftListDto([]),
-                "/api/news/composer/drafts" when snapshot is not null =>
-                    new NewsDraftResultDto(true, new(Guid.NewGuid(), Guid.NewGuid(), "Jane Smith", PostId, "Move", 1, 0, "active", snapshot, now, now), null),
+                "/api/news/composer/drafts" when snapshot is not null => Draft(snapshot.Body, 0),
+                var path when path == $"/api/news/composer/drafts/{draftId}" => Draft(Newer ?? Saved, 1),
                 _ => null,
             };
             return body is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) };

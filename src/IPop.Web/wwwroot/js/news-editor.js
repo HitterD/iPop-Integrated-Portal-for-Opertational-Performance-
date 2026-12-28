@@ -192,6 +192,12 @@ function valueOf(st) {
 function touch(st) {
   if (st.touched) return;
   st.loaded = serialize(st);
+  // Jodit cleans up a moment after load(): if that cost text or media, the stored html stays the answer.
+  if (gist(st.html) !== gist(st.loaded)) {
+    st.ed.setReadOnly(true);
+    st.dotNet?.invokeMethodAsync("OnIncomplete").catch(() => { });
+    return;
+  }
   st.touched = true;
 }
 
@@ -673,18 +679,18 @@ async function mount(host, dotNet, opts) {
     cleanHTML: {
       // Object form: getHash() uppercases the tag keys and leaves the attribute keys alone.
       allowTags: {
-        P: { style: true }, DIV: { style: true, class: true, "data-nce-chrome": true, contenteditable: true },
+        P: { style: true, class: true }, DIV: { style: true, class: true, "data-nce-chrome": true, contenteditable: true },
         SPAN: { style: true, class: true }, BR: true, HR: true,
-        H1: { style: true }, H2: { style: true }, H3: { style: true }, H4: { style: true }, H5: { style: true }, H6: { style: true },
+        H1: { style: true, class: true }, H2: { style: true, class: true }, H3: { style: true, class: true }, H4: { style: true, class: true }, H5: { style: true, class: true }, H6: { style: true, class: true },
         STRONG: true, B: true, EM: true, I: true, U: true, S: true, DEL: true, INS: true, SUB: true, SUP: true, MARK: true, SMALL: true,
         A: { href: true, title: true, target: true, rel: true },
         UL: true, OL: { start: true }, LI: true, BLOCKQUOTE: true, PRE: true, CODE: true,
         DL: true, DT: true, DD: true, CITE: true, Q: true, ABBR: true, TIME: true,
         FIGURE: { class: true, contenteditable: true, "data-news-media": true, "data-news-kind": true, "data-news-youtube": true, "data-news-video-url": true },
-        FIGCAPTION: { style: true },
+        FIGCAPTION: { style: true, class: true },
         IMG: { src: true, alt: true, width: true, height: true, "data-nce-chrome": true, contenteditable: true },
-        STRIKE: true, COLGROUP: true, COL: { style: true }, TABLE: { style: true }, THEAD: true, TBODY: true, TFOOT: true, TR: true,
-        TD: { colspan: true, rowspan: true, style: true }, TH: { colspan: true, rowspan: true, style: true }, CAPTION: true,
+        STRIKE: true, COLGROUP: true, COL: { style: true, class: true }, TABLE: { style: true, class: true }, THEAD: true, TBODY: true, TFOOT: true, TR: true,
+        TD: { colspan: true, rowspan: true, style: true, class: true }, TH: { colspan: true, rowspan: true, style: true, class: true }, CAPTION: true,
       },
       denyTags: { SCRIPT: true, IFRAME: true, OBJECT: true, EMBED: true, SVG: true, MATH: true, STYLE: true, FORM: true, INPUT: true, BUTTON: true, TEXTAREA: true, SELECT: true, LINK: true, META: true, VIDEO: true, AUDIO: true, SOURCE: true },
       replaceOldTags: { i: "em", b: "strong" },

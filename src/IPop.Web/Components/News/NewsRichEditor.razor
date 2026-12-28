@@ -7,8 +7,7 @@
 @* Full-page News composer body editor.
 
    Own contract (see the summary in the task): `Value` / `ValueChanged` mirror MailRteEditor.razor
-   so a host page can `@bind-Value`; `Html` / `HtmlChanged` are accepted aliases for the same state
-   when a page prefers the news-specific name.
+   so a host page can `@bind-Value`.
 
    The editor never stores base64, and never stores a media URL or ticket: uploaded media is
    inserted as `<figure data-news-media="GUID" data-news-kind="image|video">`, YouTube as
@@ -202,9 +201,6 @@
     /// Canonical body HTML (media as GUID placeholders). Bind with `@bind-Value`.
     [Parameter] public string Value { get; set; } = "";
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
-    /// Alias for `Value` so a page can also `@bind-Html`. Both describe the same state.
-    [Parameter] public string? Html { get; set; }
-    [Parameter] public EventCallback<string> HtmlChanged { get; set; }
 
     [Parameter] public string Placeholder { get; set; } = "Write the post… Use the toolbar for headings, lists and media.";
     /// Media endpoint that accepts one multipart `file` field, e.g.
@@ -285,7 +281,7 @@
     public sealed record NewsUploadProgress(string Kind, string Name, string State, int Percent, string? Message = null, int Sequence = 0);
 
     private readonly string id = "nce-" + Guid.NewGuid().ToString("N")[..10];
-    private const string ModuleUrl = "./js/news-editor.js?v=20261228-edit";
+    private const string ModuleUrl = "./js/news-editor.js?v=20261228-edit2";
     private static Task? moduleReady;
     private ElementReference hostRef;
     private ElementReference linkUrlRef;
@@ -300,8 +296,6 @@
     private string? popError;
     private string? notice;
     private string linkUrl = "", ytUrl = "", vidUrl = "";
-
-    private string Current => Html ?? Value;
 
     /// The editor could not start, or shows less than the document it was given. It is read-only then.
     public bool LoadFailed { get; private set; }
@@ -322,14 +316,14 @@
 
     protected override void OnParametersSet()
     {
-        if (created && (Current ?? "") != lastSynced) pendingSet = true;
+        if (created && (Value ?? "") != lastSynced) pendingSet = true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
         {
-            lastSynced = Current ?? "";
+            lastSynced = Value ?? "";
             var opts = new
             {
                 html = lastSynced,
@@ -352,7 +346,7 @@
                 editorId = mounted?.Id ?? 0;
                 created = editorId != 0;
                 // The host may have received the document while Jodit was still loading.
-                pendingSet = created && (Current ?? "") != lastSynced;
+                pendingSet = created && (Value ?? "") != lastSynced;
                 if (!pendingSet) await FinishLoadAsync(mounted?.Complete == true);
             }
             catch (JSException) { await FinishLoadAsync(false); }
@@ -360,7 +354,7 @@
         if (pendingSet)
         {
             pendingSet = loaded = false;
-            lastSynced = Current ?? "";
+            lastSynced = Value ?? "";
             try { await FinishLoadAsync(await JS.InvokeAsync<bool>("ipop.newsEditor.setHtml", editorId, lastSynced, MediaMap())); }
             catch (JSException) { await FinishLoadAsync(false); }
         }
@@ -407,10 +401,16 @@
     {
         lastSynced = html ?? "";
         Value = lastSynced;
-        Html = lastSynced;
         if (ValueChanged.HasDelegate) await ValueChanged.InvokeAsync(lastSynced);
-        if (HtmlChanged.HasDelegate) await HtmlChanged.InvokeAsync(lastSynced);
         if (OnChanged.HasDelegate) await OnChanged.InvokeAsync(lastSynced);
+    }
+
+    /// Jodit dropped text or media after `load` had answered. The script lets nothing of it out.
+    [JSInvokable]
+    public async Task OnIncomplete()
+    {
+        await FinishLoadAsync(false);
+        StateHasChanged();
     }
 
     [JSInvokable]
@@ -521,7 +521,7 @@
     /// Current canonical HTML. The host flushes this before publish/schedule.
     public async Task<string> GetHtmlAsync()
     {
-        if (!Holds(Current)) return Current ?? "";
+        if (!Holds(Value)) return Value ?? "";
         // The host adopts the answer, so it must not come back as a new document to load.
         return lastSynced = await JS.InvokeAsync<string>("ipop.newsEditor.getHtml", editorId) ?? "";
     }

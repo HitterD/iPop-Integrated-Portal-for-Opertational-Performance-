@@ -171,6 +171,24 @@ async function main() {
       assert.ok(/First line<br\/?>Second line<br\/?><br\/?>Dear &lt;nama&gt; &amp; team/.test(edited.body) && edited.body.includes('twice. More.'), edited.body);
     });
 
+    await step('Update goes off when Jodit drops media after loading', async ({ page, press, open }) => {
+      const id = await richPost('Late loss ' + name), before = await stored(id);
+      // Jodit removes the id from a <div>; the composer itself always writes <figure>.
+      await page.route('**/api/news/composer/drafts', async r => {
+        if (r.request().method() !== 'POST') return r.continue();
+        const res = await r.fetch(), json = await res.json();
+        json.draft.snapshot.body = json.draft.snapshot.body.replace(/<figure (data-news-media[^>]*)>(.*?)<\/figure>/, '<div $1>$2</div>');
+        await r.fulfill({ response: res, json });
+      });
+      await open(id);
+      await press(`${EDITOR} > h2`);
+      await page.keyboard.type('lost');
+      await page.locator('.nc-conflict').waitFor();
+      assert.ok(await page.locator(UPDATE).isDisabled());
+      await page.waitForTimeout(2500);
+      assert.deepEqual(await stored(id), before);
+    });
+
     await step('Update is disabled when the post cannot load', async ({ page }) => {
       const id = await richPost('No post ' + name);
       await page.route('**/api/news/composer/drafts', r => r.request().method() === 'POST' ? r.fulfill({ status: 500, body: '' }) : r.continue());
