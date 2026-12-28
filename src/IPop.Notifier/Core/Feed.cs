@@ -14,9 +14,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
     private bool stopped;
     private readonly long generation = api.Generation;
     private bool Current => !stopped && generation == api.Generation;
-    /// Where the next catch-up starts, kept from the moment the connection drops: a live notification that arrives
-    /// while the catch-up still waits moves LastShownAt past the ones that were missed.
-    private DateTime? missedSince;
+    private readonly CatchUpPoint gap = new();
     /// Chat rooms that alerted live since then: their inbox row has another id, so it would pop up a second time.
     private readonly ConcurrentDictionary<string, bool> liveRooms = new();
     public event Action<Notice>? Received;
@@ -118,9 +116,7 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
 
     private void MarkGap()
     {
-        if (missedSince is not null) return; // still not caught up from an earlier drop
-        missedSince = state.LastShownAt;
-        liveRooms.Clear();
+        if (gap.Drop(state.LastShownAt)) liveRooms.Clear();
     }
 
     public async Task CatchUpAsync(CancellationToken ct)
@@ -132,21 +128,8 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
             state.Save();
             return;
         }
-        var since = missedSince ?? state.LastShownAt.Value;
-        missedSince = null;
-        var items = new List<InboxItem>();
-        // Newest first from the server: page until the items are older than the last one this PC saw.
-        for (var page = 1; page <= 20; page++)
-        {
-            var p = await InboxAsync("unread", page, 100, ct);
-            if (p is null)
-            {
-                if (hub?.State != HubConnectionState.Connected) missedSince = since; // dropped again: keep the point
-                return;
-            }
-            items.AddRange(p.Items);
-            if (p.Items.Count < 100 || p.Items.Min(i => i.At.ToUniversalTime()) <= since) break;
-        }
+        var (since, items) = await gap.ReadAsync(state.LastShownAt.Value, from => UnreadSinceAsync(from, ct));
+        if (items is null) return;
         var pending = items.Where(i => i.At.ToUniversalTime() > since && !state.Shown.Contains(i.Id))
             // Mentions and emergencies keep their row: it can be the one that was missed, not the live message.
             .Where(i => !(i.EventType == "chat.message" && ChatAlertGate.RoomOf(i.TargetUrl) is { } room && liveRooms.ContainsKey(room)))
@@ -156,6 +139,20 @@ public sealed class Feed(IPopClient api, LocalState state) : IAsyncDisposable
         var newest = items.Count > 0 ? items.Max(i => i.At.ToUniversalTime()) : since;
         // A live notification may already have moved it further.
         if (newest > since && !(state.LastShownAt >= newest)) { state.LastShownAt = newest; state.Save(); }
+    }
+
+    /// Newest first from the server: page until the items are older than the last one this PC saw. null = a read failed.
+    private async Task<List<InboxItem>?> UnreadSinceAsync(DateTime since, CancellationToken ct)
+    {
+        var items = new List<InboxItem>();
+        for (var page = 1; page <= 20; page++)
+        {
+            var p = await InboxAsync("unread", page, 100, ct);
+            if (p is null) return null;
+            items.AddRange(p.Items);
+            if (p.Items.Count < 100 || p.Items.Min(i => i.At.ToUniversalTime()) <= since) break;
+        }
+        return items;
     }
 
     private sealed record Focus(bool HideContent);
