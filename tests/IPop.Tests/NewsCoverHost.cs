@@ -41,6 +41,10 @@ internal sealed class NewsCoverHost : IAsyncDisposable
     public ConcurrentQueue<string> NasDownloads { get; } = [];
     public ConcurrentDictionary<string, byte[]> NasFiles { get; } = [];
     public bool NasDown { get; set; }
+    public int NasRefused { get; private set; }
+    public string[] Cached => Directory.Exists(Path.Combine(dir, "cache")) ? [.. Directory.GetFiles(Path.Combine(dir, "cache")).Select(f => Path.GetFileName(f))] : [];
+    public T Service<T>(IServiceScope scope) where T : notnull => scope.ServiceProvider.GetRequiredService<T>();
+    public IServiceScope Scope() => app.Services.CreateScope();
 
     private NewsCoverHost(TestDb db, WebApplication app, WebApplication nas, string dir)
     { Db = db; this.app = app; this.nas = nas; this.dir = dir; Url = app.Urls.First(); }
@@ -60,14 +64,14 @@ internal sealed class NewsCoverHost : IAsyncDisposable
         return b;
     }
 
-    public static async Task<NewsCoverHost> StartAsync(TestDb t)
+    public static async Task<NewsCoverHost> StartAsync(TestDb t, long minFreeMb = 0)
     {
         NewsCoverHost? self = null;
         var nas = Loopback().Build();
         nas.MapPost("/webapi/auth.cgi", () => Results.Json(new { success = true, data = new { sid = "sid" } }));
         nas.MapGet("/webapi/entry.cgi", (string path) =>
         {
-            if (self!.NasDown) return Results.StatusCode(503);
+            if (self!.NasDown) { self.NasRefused++; return Results.StatusCode(503); }
             self.NasDownloads.Enqueue(path);
             return self.NasFiles.TryGetValue(path, out var bytes) ? Results.Bytes(bytes, "application/octet-stream") : Results.NotFound();
         });
@@ -77,7 +81,7 @@ internal sealed class NewsCoverHost : IAsyncDisposable
         var counter = new Counter();
         var b = Loopback();
         b.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        { ["Synology:spj"] = nas.Urls.First(), ["Attachments:CacheDir"] = Path.Combine(dir, "cache") });
+        { ["Synology:spj"] = nas.Urls.First(), ["Attachments:CacheDir"] = Path.Combine(dir, "cache"), ["Cache:MinFreeMb"] = minFreeMb.ToString() });
         b.Services.AddScoped(_ => new IPopDbContext(new DbContextOptionsBuilder<IPopDbContext>(t.Options).AddInterceptors(counter).Options));
         b.Services.AddSingleton<ISynologyGateway>(s => new HttpSynologyGateway(new HttpClient(), s.GetRequiredService<IConfiguration>()));
         b.Services.AddSingleton(new AttachmentOptions { Username = "svc", Password = "pw" });

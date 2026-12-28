@@ -4,6 +4,7 @@ using IPop.Application.Files;
 using IPop.Application.News;
 using IPop.Core.Entities;
 using IPop.Infrastructure.Attachments;
+using IPop.Infrastructure.Files;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -31,7 +32,8 @@ public sealed partial class NewsComposerMediaService(
     ISynologyGateway? gw = null,
     AttachmentOptions? nas = null,
     AttachmentSession? nasSession = null,
-    ILogger<NewsComposerMediaService>? log = null) : INewsComposerMediaService
+    ILogger<NewsComposerMediaService>? log = null,
+    AttachmentFileCache? cache = null) : INewsComposerMediaService
 {
     public const string KindImage = "image";
     public const string KindVideo = "video";
@@ -39,6 +41,9 @@ public sealed partial class NewsComposerMediaService(
 
     public const string ContextDraft = "draft";
     public const string ContextPost = "post";
+
+    /// Where the card-size copy of a cover sits in the attachment cache; it goes together with the media.
+    public static string CoverCopyKey(Guid mediaId) => $"news-cover-{mediaId:N}";
 
     private const string ActiveDraft = "active";
     private const string StateDiscarded = "discarded";
@@ -486,6 +491,7 @@ public sealed partial class NewsComposerMediaService(
     {
         // The FK cascade does not fire for a soft delete, so clear the media join rows explicitly.
         await db.NewsComposerDraftMedia.Where(r => r.MediaId == media.Id).ExecuteDeleteAsync(ct);
+        cache?.Remove(CoverCopyKey(media.Id));
 
         if (media.Kind == KindVideo)
         {

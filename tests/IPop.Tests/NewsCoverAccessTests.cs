@@ -89,8 +89,48 @@ public class NewsCoverAccessTests
 
         host.NasDown = true;
         Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync(url)).StatusCode);
+        Assert.Equal(1, host.NasRefused);   // asked once, not again behind the cache
         host.NasDown = false;
         Assert.Equal(HttpStatusCode.OK, (await browser.GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_nearly_full_cache_volume_still_shows_the_small_cover()
+    {
+        using var t = new TestDb();
+        await using var host = await NewsCoverHost.StartAsync(t, minFreeMb: 1L << 40);
+        var (author, reader) = (t.AddAdmin("AUTH"), t.AddUser("READER"));
+        var photo = NewsCoverHost.Photo(1200, 700);
+        var post = host.AddPost(author.Id, 1, photo);
+        using var browser = new HttpClient();
+
+        using var res = await browser.GetAsync(await CoverUrl(host, reader, post.Id) + "&thumb=true");
+
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("image/webp", res.Content.Headers.ContentType!.MediaType);
+        Assert.True((await res.Content.ReadAsByteArrayAsync()).Length < photo.Length);
+        Assert.Empty(host.Cached);
+    }
+
+    [Fact]
+    public async Task Deleting_the_media_removes_its_small_copy()
+    {
+        using var t = new TestDb();
+        await using var host = await NewsCoverHost.StartAsync(t);
+        var (author, reader) = (t.AddAdmin("AUTH"), t.AddUser("READER"));
+        var post = host.AddPost(author.Id, 1, NewsCoverHost.Photo(900, 500));
+        using var browser = new HttpClient();
+        (await browser.GetAsync(await CoverUrl(host, reader, post.Id) + "&thumb=true")).EnsureSuccessStatusCode();
+        Assert.Contains(host.Cached, f => f.StartsWith("news-cover-"));
+
+        t.Db.NewsPostMedia.RemoveRange(t.Db.NewsPostMedia);
+        post.CoverMediaId = null;
+        t.Db.NewsComposerMedia.Single().CreatedAt = DateTime.UtcNow.AddDays(-2);
+        t.Db.SaveChanges();
+        using (var scope = host.Scope())
+            Assert.Equal(1, (await host.Service<IPop.Application.News.INewsComposerMediaService>(scope).CleanupAsync(IPop.Application.News.NewsComposerMediaCleanupRequest.Default, default)).Deleted);
+
+        Assert.Empty(host.Cached);   // the original's copy goes with the attachment
     }
 
     [Fact]

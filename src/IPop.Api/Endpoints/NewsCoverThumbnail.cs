@@ -1,5 +1,6 @@
 using IPop.Application.News;
 using IPop.Infrastructure.Files;
+using IPop.Infrastructure.News;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Processing;
@@ -23,20 +24,20 @@ internal static class NewsCoverThumbnail
         if (await svc.ReadableImageTypeAsync(id, who.UserId, who.ContextKind, who.ContextId, ct) is not { } type) return Results.NotFound();
         try
         {
-            var path = await cache.GetAsync($"news-cover-{id:N}-{Width}", async c =>
+            // OpenAsync: with the cache volume nearly full the copy is still made, only not kept.
+            var copy = await cache.OpenAsync(NewsComposerMediaService.CoverCopyKey(id), null, async c =>
             {
                 var file = await svc.OpenAsync(id, who.UserId, who.ContextKind, who.ContextId, poster: false, c);
-                if (file?.Content is not { } content) throw new FileNotFoundException();
+                if (file?.Content is not { } content) throw new InvalidDataException("no original");   // not an IOException: the cache would try the NAS again
                 using var original = new MemoryStream();
                 await using (content) await content.CopyToAsync(original, c);
                 await Decoding.WaitAsync(c);
                 try { return new MemoryStream(Shrink(original.ToArray())); }
                 finally { Decoding.Release(); }
             }, ct);
-            var copy = File.OpenRead(path);
             return Results.File(copy, IsWebp(copy) ? "image/webp" : type);
         }
-        catch (IOException) { return Results.NotFound(); }   // missing, or the NAS did not answer: the card stays without a picture
+        catch (InvalidDataException) { return Results.NotFound(); }   // missing, or the NAS did not answer: the card stays without a picture
     }
 
     /// WebP because it keeps transparency. The original comes back unchanged when a copy would lose something

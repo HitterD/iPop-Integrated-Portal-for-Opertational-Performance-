@@ -47,7 +47,7 @@ public class NewsCoverPerfTests(ITestOutputHelper output)
             Assert.Equal(0, covers.Sum(h => h.Details));
             Assert.True(host.Hits.First().Queries <= 14, "the list itself must not get more expensive");
             Assert.True(covers.Sum(h => h.Queries) <= (visit == 1 ? 260 : 145), $"{covers.Sum(h => h.Queries)} cover queries");
-            Assert.Equal(visit == 1 ? 20 : 1, host.NasDownloads.Count);   // the featured banner keeps its original
+            Assert.Equal(visit == 1 ? 20 : 0, host.NasDownloads.Count);
             Assert.True(bytes < photo.Length * 20 / 2, $"{bytes} bytes");
         }
     }
