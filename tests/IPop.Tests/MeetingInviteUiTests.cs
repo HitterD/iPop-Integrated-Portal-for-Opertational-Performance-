@@ -252,7 +252,17 @@ public class MeetingInviteUiTests
         await Until(() => state.RoomPassword is null && state.MeetingCode is null);
         var cut = ctx.Render<MeetingRoomOverlay>();
         Assert.Empty(cut.FindAll(".mr-invite"));
-        Assert.DoesNotContain("555", cut.Markup);
+        Assert.DoesNotContain("555", WithoutIds(cut.Markup));
+    }
+
+    /// Markup without Guids and bUnit's event numbers: three digits also turn up in those by chance.
+    internal static string WithoutIds(string markup) => System.Text.RegularExpressions.Regex.Replace(markup,
+        "blazor:[\\w:.-]+=\"[^\"]*\"|[0-9a-fA-F]{8}-?(?:[0-9a-fA-F]{4}-?){3}[0-9a-fA-F]{12}", "");
+
+    [Fact]
+    public void Digits_in_an_id_are_not_a_shown_passcode()
+    {
+        Assert.Equal("<b  id=\"x-\">555 111</b>", WithoutIds("<b blazor:onclick=\"555\" id=\"x-55500000-0000-4555-8000-000000000555\">555 111</b>"));
     }
 
     [Theory]
