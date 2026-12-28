@@ -1,3 +1,4 @@
+using IPop.Api.Diagnostics;
 using IPop.Api.Presence;
 using IPop.Api.Rbac;
 using IPop.Application;
@@ -152,7 +153,7 @@ public static class DirectoryEndpoints
                 picker == true, scopeFirst == true, dataFix == true,
                 picker == true ? null : await HiddenAccounts.IdsAsync(db, ct, cache));
             return Results.Ok(admin ? result : result with { Items = result.Items.Select(e => DirectoryPeople.ForViewer(e, false)).ToArray() });
-        }).RequireAuthorization().RequirePermission("directory.read");
+        }).RequireAuthorization().RequirePermission("directory.read").CompressList();
 
         // Structure tree: Site ▸ Department ▸ Division with live member counts, for the
         // Directory master-detail nav. A (Site, Department) pairing only appears if an active
@@ -165,7 +166,7 @@ public static class DirectoryEndpoints
             return Results.Ok(await DirectoryPeople.CanSeeNikAsync(http, db, ct)
                 ? structure with { DataFix = hidden.Count }
                 : structure);
-        }).RequireAuthorization().RequirePermission("directory.read");
+        }).RequireAuthorization().RequirePermission("directory.read").CompressList();
 
         // Just the online/busy/away totals. Presence changes refresh these, not the whole org tree: every sign-in used
         // to make every open Directory tab re-read all sites, departments, divisions and per-division counts.
@@ -189,7 +190,7 @@ public static class DirectoryEndpoints
         app.MapGet("/api/directory/member-search", async (string? q, bool? full, HttpContext http, IPopDbContext db,
             IPop.Application.Rbac.IPermissionEvaluator perms, CancellationToken ct) =>
             Results.Ok(await DirectoryPeople.MemberSearchCore(q, full, http, db, perms, ct))
-        ).RequireAuthorization().RequirePermission("directory.read");
+        ).RequireAuthorization().RequirePermission("directory.read").CompressList();
 
         // Custom directory groups — read-only for everyone, admin edits via /api/admin/dir-groups.
         app.MapGet("/api/directory/dir-groups", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
@@ -209,7 +210,7 @@ public static class DirectoryEndpoints
                         onLeave.For(m.UserId).OnLeave)
                 )).ToArray()
             )).ToArray();
-        }).RequireAuthorization().RequirePermission("directory.read");
+        }).RequireAuthorization().RequirePermission("directory.read").CompressList();
 
         // Org chart — read-only for everyone, admin edits via /api/admin/org-nodes.
         app.MapGet("/api/directory/org-tree", async (IPopDbContext db, ICalendarLeaveService leave, CancellationToken ct) =>
@@ -229,7 +230,7 @@ public static class DirectoryEndpoints
                         onLeave.For(m.UserId).OnLeave)
                 )).ToArray()
             )).ToArray();
-        }).RequireAuthorization().RequirePermission("directory.read");
+        }).RequireAuthorization().RequirePermission("directory.read").CompressList();
 
         return app;
     }

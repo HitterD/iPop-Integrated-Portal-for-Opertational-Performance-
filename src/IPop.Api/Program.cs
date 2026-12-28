@@ -520,6 +520,8 @@ builder.Services.AddSingleton(new IPop.Infrastructure.Links.LinkPreviewImageSign
 builder.Services.AddScoped<IPop.Infrastructure.Links.InternalLinkResolver>();
 builder.Services.AddScoped<IPop.Infrastructure.Links.LinkPreviewService>();
 
+IPop.Api.Diagnostics.ListCompression.AddListCompression(builder.Services);
+
 var app = builder.Build();
 
 // Unhandled errors answer a bare 500 — never a stack trace, even when an API runs in Development
@@ -614,6 +616,7 @@ app.Use((http, next) =>
     return next(http);
 });
 app.UseCors("web-dev");
+IPop.Api.Diagnostics.ListCompression.UseListCompression(app);   // only endpoints marked CompressList()
 // Dev serves http and https side by side (http for LAN browsing, https for calls' microphone);
 // redirecting would push http pages onto the self-signed port and break their CORS preflights.
 // Behind the cluster ingress TLS ends at the reverse proxy, so Https:Redirect=false there.
