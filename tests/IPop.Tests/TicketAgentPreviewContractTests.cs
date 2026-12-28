@@ -27,6 +27,7 @@ public partial class TicketTests
         var tech = t.AddUser(Agent);
         var id = Guid.NewGuid();
         var (svc, idesk) = Preview(t);
+        idesk.ReadsById = false;
         idesk.Tickets.Add(new(id.ToString("D"), "051026-SEC-0003", Requester, tech.Nik));
 
         Assert.Equal(IdeskPreviewKind.NotFound, (await svc.GetIdeskPreviewAsync(tech.Id, id)).Kind);
@@ -41,7 +42,6 @@ public partial class TicketTests
         var tech = t.AddUser(Agent);
         var id = Guid.NewGuid();
         var (svc, idesk) = Preview(t);
-        idesk.ReadsById = true;
         idesk.Tickets.Add(new(id.ToString("D"), "051026-SEC-0003", Requester, tech.Nik));
 
         var preview = await svc.GetIdeskPreviewAsync(tech.Id, id);

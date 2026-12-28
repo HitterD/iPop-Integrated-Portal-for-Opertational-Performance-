@@ -9,10 +9,12 @@ namespace IPop.Tests;
 
 /// Which ticket references iDesk's "ipop" API accepts, so a fake iDesk refuses what the real one refuses
 /// (iDesk ipop-ticket.service.ts, main 624cb123):
-///   GET  tickets/{x}                    ticket number only (getByNumber)
+///   GET  tickets/{x}                    ticket number or ticket id (ASSUMED: item 809, see below)
 ///   GET  tickets/{x}/messages           ticket number only (getMessages)
 ///   POST tickets/{x}/messages           ticket number or ticket id (reply)
 ///   POST tickets/{x}/confirm-resolution ticket id only (ParseUUIDPipe, 400 otherwise)
+/// Assumption: iDesk main still looks GET tickets/{x} up by number only. The owner approved accepting a
+/// hyphenated UUID too (item 809, no iDesk PR yet); set readsById/ReadsById false for today's iDesk.
 internal static partial class IdeskContract
 {
     [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase)]
@@ -23,10 +25,9 @@ internal static partial class IdeskContract
     /// A stable ticket id for a fake that only knows numbers.
     public static string IdFor(string number) => new Guid(MD5.HashData(Encoding.UTF8.GetBytes(number))).ToString("D");
 
-    /// GET tickets/{x} against tickets a test keyed by ticket number. A ticket id finds nothing unless
-    /// <paramref name="readsById"/>: the iDesk change the owner approved (item 809), not on iDesk main yet.
+    /// GET tickets/{x} against tickets a test keyed by ticket number: by number, or by ticket id.
     public static IdeskResult<IdeskTicket> Read(IReadOnlyDictionary<string, IdeskResult<IdeskTicket>> byNumber,
-        string reference, bool readsById = false)
+        string reference, bool readsById = true)
     {
         if (!IsId(reference))
             return byNumber.TryGetValue(reference, out var found) ? found : new(IdeskOutcome.NotFound);
@@ -51,7 +52,7 @@ internal static partial class IdeskContract
         public sealed record Ticket(string Id, string Number, string RequesterNik, string AssigneeNik);
 
         public List<Ticket> Tickets { get; } = [];
-        public bool ReadsById { get; set; }
+        public bool ReadsById { get; set; } = true;
         public List<string> Asked { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)

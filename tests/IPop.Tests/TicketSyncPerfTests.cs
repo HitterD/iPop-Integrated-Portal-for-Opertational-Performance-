@@ -216,6 +216,7 @@ public class TicketSyncPerfTests
             {
                 fake.Read.Enqueue(number);
                 var missing = Results.Json(IdeskContract.NotFoundBody(number, "/tickets/" + number), statusCode: 404);
+                // Sync and reconcile read by number: an id here would be a change of behaviour.
                 if (IdeskContract.IsId(number)) return missing;
                 if (fake._gate is { } gate) await gate.Task;
                 if (fake.Gone) return missing;

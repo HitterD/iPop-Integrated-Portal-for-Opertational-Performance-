@@ -354,10 +354,8 @@ public class NotificationsHighAuditTests
 
         public Task<IdeskResult<IReadOnlyList<TicketModuleDto>>> GetModulesAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskTicket>> CreateTicketAsync(string jsonBody, CancellationToken ct = default) => throw new NotImplementedException();
-        /// iDesk with item 809 (GET tickets/{id}); what today's iDesk answers is in TicketAgentPreviewContractTests.
-        public bool ReadsById { get; set; }
         public Task<IdeskResult<IdeskTicket>> GetTicketAsync(string ticketNumber, CancellationToken ct = default) =>
-            Task.FromResult(IdeskContract.Read(Tickets, ticketNumber, ReadsById));
+            Task.FromResult(IdeskContract.Read(Tickets, ticketNumber));
         public Task<IdeskResult<IReadOnlyList<IdeskTicket>>> ListByNikAsync(string nik, string state, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(Messages.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskMessages>(IdeskOutcome.NotFound));
@@ -394,7 +392,7 @@ public class NotificationsHighAuditTests
         var agent = t.AddUser("00061058");
         var outsider = t.AddUser("00099999");
         var ideskId = Guid.NewGuid();
-        var idesk = new StubIdeskClient { ReadsById = true };
+        var idesk = new StubIdeskClient();
         idesk.Tickets["051026-SEC-0003"] = new(IdeskOutcome.Ok, new IdeskTicket(
             ideskId.ToString("D"), "051026-SEC-0003", null, "IDESK",
             "00000024", "Christhin", "IN_PROGRESS", "HIGH", "it-support", "NETWORK",
