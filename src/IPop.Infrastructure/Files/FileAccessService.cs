@@ -88,8 +88,6 @@ public partial class FileAccessService(
 
     private async Task StoreAsync(Guid userId, string server, string username, string password, string sid, CancellationToken ct)
     {
-        _sessions.Set(userId, server, sid);
-        _sessions.ClearStoredFailure(userId, server);
         var row = await db.SynologyCredentials.FirstOrDefaultAsync(x => x.UserId == userId && x.Server == server, ct);
         if (row is null)
         {
@@ -103,8 +101,15 @@ public partial class FileAccessService(
             row.IsInvalid = false;
             row.InvalidatedAt = null;
             row.UpdatedAt = DateTime.UtcNow;
+            // Written even when they look unchanged: a refusal of the old password may mark the row after it was read here.
+            db.Entry(row).Property(x => x.IsInvalid).IsModified = true;
+            db.Entry(row).Property(x => x.InvalidatedAt).IsModified = true;
         }
         await db.SaveChangesAsync(ct);
+        // After the row, so a live session always belongs to a password that is already stored.
+        _sessions.Set(userId, server, sid);
+        _sessions.ClearStoredFailure(userId, server);
+        _sessions.RecordOutcome(userId, server, NasFailure.None);
     }
 
     public async Task<(bool Found, CredentialDto? Credential)> GetCredentialAsync(Guid userId, string server, CancellationToken ct)
@@ -341,6 +346,12 @@ public partial class FileAccessService(
             _sessions.Set(userId, server, sid);
             return sid;
         }
+        // There was no session when this sign-in was sent: the user has signed in with a new password meanwhile,
+        // and the answer is about the old one.
+        catch (SynoException) when (_sessions.TryGet(userId, server, out var newer))
+        {
+            return newer;
+        }
         catch (SynoException ex) when (!ex.Failure.InvalidatesCredential())
         {
             _sessions.RecordStoredFailure(userId, server, ex.Failure);
@@ -349,11 +360,11 @@ public partial class FileAccessService(
         catch (SynoException ex) when (ex.Failure.InvalidatesCredential())
         {
             // Only a refused password (or disabled account) invalidates the stored row. An IP block, OTP
-            // prompt, expired password or outage leaves it alone (B1).
+            // prompt, expired password or outage leaves it alone (B1). Only the row that still holds the refused
+            // password: the user may have stored a new one while the NAS was thinking.
             var now = DateTime.UtcNow;
-            await db.SynologyCredentials.Where(x => x.UserId == userId && x.Server == server)
+            await db.SynologyCredentials.Where(x => x.UserId == userId && x.Server == server && x.ProtectedPassword == row.ProtectedPassword)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsInvalid, true).SetProperty(x => x.InvalidatedAt, now), ct);
-            _sessions.Remove(userId, server);
             throw new SynoException("Stored credential rejected — re-enter it", ex.Code, failure: ex.Failure);
         }
     }

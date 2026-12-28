@@ -64,20 +64,24 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
     /// can't: the next request gets the refusal from here and marks it, without DSM counting the password once more.
     /// </summary>
     public static readonly TimeSpan RefusedFor = TimeSpan.FromMinutes(5);
-    private readonly ConcurrentDictionary<(Guid, string), (byte[] Login, DateTimeOffset Until)> _refused = new();
+    private readonly ConcurrentDictionary<(Guid, string), (byte[] Login, int Code, DateTimeOffset Until)> _refused = new();
     private readonly byte[] _refusedKey = RandomNumberGenerator.GetBytes(32);
 
     /// Only a hash with a key of this process, never the password itself.
     private byte[] HashLogin(string username, string password) =>
         HMACSHA256.HashData(_refusedKey, Encoding.UTF8.GetBytes(username + "\0" + password));
 
-    public void RememberRefused(Guid userId, string server, string username, string password) =>
-        _refused[(userId, server)] = (HashLogin(username, password), _time.GetUtcNow() + RefusedFor);
+    public void RememberRefused(Guid userId, string server, string username, string password, int dsmCode) =>
+        _refused[(userId, server)] = (HashLogin(username, password), dsmCode, _time.GetUtcNow() + RefusedFor);
 
-    /// <summary>Did the NAS refuse exactly this name and password lately? A changed password is a new one.</summary>
-    public bool WasRefused(Guid userId, string server, string username, string password) =>
-        _refused.TryGetValue((userId, server), out var r) && r.Until > _time.GetUtcNow()
+    /// <summary>Did the NAS refuse exactly this name and password lately, and with which DSM code? A changed password is a new one.</summary>
+    public bool WasRefused(Guid userId, string server, string username, string password, out int dsmCode)
+    {
+        var found = _refused.TryGetValue((userId, server), out var r) && r.Until > _time.GetUtcNow()
             && CryptographicOperations.FixedTimeEquals(r.Login, HashLogin(username, password));
+        dsmCode = found ? r.Code : 0;
+        return found;
+    }
 
     public void ForgetRefused(Guid userId, string server) => _refused.TryRemove((userId, server), out _);
 
