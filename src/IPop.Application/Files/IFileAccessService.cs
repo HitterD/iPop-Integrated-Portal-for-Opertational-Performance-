@@ -39,6 +39,10 @@ public interface IFileAccessService
     Task ClearCredentialAsync(Guid userId, string server, CancellationToken ct);
     Task<IReadOnlyList<string>> ListSharesAsync(Guid userId, string server, CancellationToken ct);
     Task<IReadOnlyList<SynoItem>> ListFolderAsync(Guid userId, string server, string path, CancellationToken ct);
+    /// <summary>The same listing for a screen someone is waiting at: while the NAS is known to be down it fails at once.
+    /// Running jobs use <see cref="ListFolderAsync"/>, which keeps trying.</summary>
+    Task<IReadOnlyList<SynoItem>> BrowseFolderAsync(Guid userId, string server, string path, CancellationToken ct)
+        => ListFolderAsync(userId, server, path, ct);
     /// <summary>One page of a folder (DSM offset/limit). The default lists in full and slices; the real service pages on the NAS.</summary>
     async Task<SynoListPage> ListFolderPageAsync(Guid userId, string server, string path, int offset, int limit, CancellationToken ct)
         => SynoListPage.Slice(await ListFolderAsync(userId, server, path, ct), offset, limit);
