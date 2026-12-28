@@ -189,7 +189,8 @@ public sealed partial class ChatService
 
         var currentRole = await db.ChatRoomMembers.AsNoTracking().Where(m => m.RoomId == roomId && m.UserId == userId && m.LeftAt == null).Select(m => m.Role).FirstOrDefaultAsync(ct);
         var allMembers = await db.ChatRoomMembers.AsNoTracking().Where(m => m.RoomId == roomId).Include(m => m.User).ToListAsync(ct);
-        var mentionDir = allMembers.Select(m => new MentionUserDto(m.UserId, m.User.Nik, m.User.Name, m.LeftAt == null)).ToList();
+        var mentionDir = allMembers.GroupBy(m => m.UserId)   // a row per stay, one entry per person
+            .Select(g => new MentionUserDto(g.Key, g.First().User.Nik, g.First().User.Name, g.Any(m => m.LeftAt == null))).ToList();
         var s = await db.ChatRoomUserSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.RoomId == roomId, ct);
         var readReceiptsEnabled = s?.ReadReceiptsEnabled ?? true;
         return new ChatRoomDto(room.Id, room.Type, room.Name, room.Description, members.Count, onlineCount, members, currentRole, mentionDir, readReceiptsEnabled, room.AvatarColor, room.AvatarUrl, room.AllowMemberMentionAll);
