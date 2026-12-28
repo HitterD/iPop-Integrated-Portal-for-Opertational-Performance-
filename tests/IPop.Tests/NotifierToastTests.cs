@@ -31,6 +31,59 @@ public sealed class NotifierToastTests
         Assert.False(PopupPolicy.StraightToInbox(urgentMail: false, mail: false, fromLeaderOrVip: true)); // waits for the pause to end
     }
 
+    private sealed record Waiting(string Name, bool Breaks = false, bool Held = false, bool Inbox = false);
+
+    private static (string? Next, string ToInbox, string Left) Pick(bool paused, params Waiting[] queue)
+    {
+        var (next, toInbox, left) = PopupPolicy.Pick(queue, w => PopupPolicy.FateOf(paused, w.Breaks, w.Inbox, w.Held), w => w.Name.StartsWith("emergency"));
+        return (next?.Name, string.Join(",", toInbox.Select(w => w.Name)), string.Join(",", left.Select(w => w.Name)));
+    }
+
+    [Fact]
+    public void A_held_one_at_the_front_does_not_block_the_ones_behind_it()
+    {
+        // Busy screen: URGENT waits, the High mail behind it shows.
+        Assert.Equal(("high", "", "urgent,colleague"), Pick(false, new Waiting("urgent", Held: true), new Waiting("high", Breaks: true), new Waiting("colleague", Held: true)));
+        // An emergency of a later batch comes out first, over an earlier one that may show too.
+        Assert.Equal(("emergency", "", "urgent,high"), Pick(false, new Waiting("urgent", Held: true), new Waiting("high", Breaks: true), new Waiting("emergency", Breaks: true)));
+        // Nothing may show: everything stays, in order.
+        Assert.Equal((null, "", "urgent,colleague"), Pick(false, new Waiting("urgent", Held: true), new Waiting("colleague", Held: true)));
+        Assert.Equal((null, "", ""), Pick(false));
+    }
+
+    [Fact]
+    public void While_paused_urgent_leaves_for_the_inbox_and_the_emergency_behind_it_shows() =>
+        Assert.Equal(("emergency", "urgent", "approval"), Pick(true,
+            new Waiting("urgent", Inbox: true), new Waiting("approval"), new Waiting("emergency", Breaks: true)));
+
+    [Fact]
+    public void A_held_pop_up_is_not_released_while_pop_ups_are_paused()
+    {
+        Assert.False(PopupPolicy.MayShow(paused: true, breaksPause: false, held: false));   // URGENT held by Busy, now paused
+        Assert.True(PopupPolicy.MayShow(paused: false, breaksPause: false, held: false));   // the pause ended
+        Assert.False(PopupPolicy.MayShow(paused: false, breaksPause: true, held: true));    // still busy
+        Assert.True(PopupPolicy.MayShow(paused: true, breaksPause: true, held: false));     // an emergency
+    }
+
+    [Fact]
+    public void The_summary_leaves_out_kinds_muted_since()
+    {
+        Assert.True(DigestText.Counted("important_only", null, "mail.new", "/mail?mailId=1", "mail"));
+        Assert.False(DigestText.Counted("important_only", "mail", "mail.new", "/mail?mailId=1", "mail"));
+        Assert.False(DigestText.Counted("busy", "news, chat", "chat.message", "/chat/1", "chat"));
+        Assert.True(DigestText.Counted("busy", "news", "chat.message", "/chat/1", "chat"));
+        Assert.False(DigestText.Counted("muted", null, "mail.new", "/mail", "mail"));
+    }
+
+    [Fact]
+    public void Each_pc_waits_a_few_seconds_of_its_own_before_reading_for_the_summary()
+    {
+        var random = new Random(1);
+        var waits = Enumerable.Range(0, 200).Select(_ => DigestText.ReadDelayMs(random)).ToList();
+        Assert.All(waits, ms => Assert.InRange(ms, 1000, 7999));
+        Assert.True(waits.Distinct().Count() > 100);
+    }
+
     [Fact]
     public void Toasts_name_the_tags_and_drop_the_typed_prefix()
     {

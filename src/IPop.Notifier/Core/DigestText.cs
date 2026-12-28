@@ -1,4 +1,5 @@
 using System.Globalization;
+using IPop.Application.Notifications;
 
 namespace IPop.Notifier.Core;
 
@@ -11,6 +12,15 @@ public static class DigestText
 {
     /// Why the server kept a notification quiet, for the ones the summary counts.
     public static bool Counted(string? quietReason) => quietReason is "important_only" or "quiet_hours" or "busy";
+
+    /// The same, and not of a kind muted since: the server leaves those out of the summary too. <paramref name="mutedTypes"/>
+    /// = the preference's comma list; <paramref name="coarse"/> = the inbox row's "type".
+    public static bool Counted(string? quietReason, string? mutedTypes, string? eventType, string? targetUrl, string coarse) =>
+        Counted(quietReason) && !NotificationCategory.IsMuted(
+            (mutedTypes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), eventType ?? "", targetUrl, coarse);
+
+    /// The summary reaches every PC in the same minute: each waits a few seconds of its own before it reads the inbox.
+    public static int ReadDelayMs(Random random) => random.Next(1000, 8000);
 
     public static string Title(int total) => total == 1 ? "1 quiet update" : $"{total} quiet updates";
 

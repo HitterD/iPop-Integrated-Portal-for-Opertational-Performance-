@@ -62,9 +62,8 @@ public sealed partial class PopupManager
     /// The next queued notification takes a free stack place. A queued chat is treated like a live one: it becomes the
     /// tracked chat card (auto-hide, "+N other chats") or, when a card is already up, follows the same priority rules
     /// (an emergency still takes an ordinary card; otherwise it folds into the summary).
-    private void OpenWaiting(NotifierSettings s)
+    private void OpenWaiting(Notice n, NotifierSettings s)
     {
-        var n = waiting.Dequeue();
         if (n.Module != "chat") { Open(n, s with { Style = "stack" }, minimized: false); return; }
         if (OtherWindowOfRoom(n) is { } own) { own.Update(n); return; }
         if (chatCard is { IsDisposed: false } card) { ApplyToCard(card, n); return; }
