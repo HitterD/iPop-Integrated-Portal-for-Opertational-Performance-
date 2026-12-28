@@ -69,12 +69,20 @@ public static partial class PasscodeMask
     /// wholeText: a preview cut short may end in half a value. meetingName: ours, a word in it is no value ("New passcode: Password: Workshop").
     private static string TypedValues(string text, bool wholeText, bool meetingName = false)
     {
-        text = Typed().Replace(text, "${n} hidden");
-        text = TypedBare().Replace(text, "${n} hidden");
-        text = Glued().Replace(text, "${n} hidden");
-        if (!meetingName) text = TypedWord().Replace(text, "${n} hidden");
-        return wholeText ? TypedCut().Replace(text, "${n} hidden") : text;
+        // Each rule is only tried on a text with a character it cannot match without. A link field is masked piece by piece, and
+        // trying them all on every ",Passcode hidden " was nearly all of its time.
+        if (HasDigit(text)) text = Typed().Replace(text, "${n} hidden");
+        if (HasDigit(text)) text = TypedBare().Replace(text, "${n} hidden");
+        if (HasDigit(text)) text = Glued().Replace(text, "${n} hidden");
+        if (!meetingName && text.AsSpan().ContainsAny(':', '=')) text = TypedWord().Replace(text, "${n} hidden");
+        return wholeText && CutNeeds().IsMatch(text) ? TypedCut().Replace(text, "${n} hidden") : text;
     }
+
+    private static bool HasDigit(string text) => text.AsSpan().ContainsAnyInRange('0', '9');
+
+    /// What every match of TypedCut holds: a digit, or what Colon accepts. Keep it in step with those two.
+    private static Regex? cutNeeds;
+    private static Regex CutNeeds() => cutNeeds ??= new(@"[0-9:=]|\s(?:is|adalah|ialah|yaitu)\s", Opt | Built);
 
     /// A chat message as the Notifier may show it. Poll and note cards are JSON, not text, and stay as they are.
     public static string Message(string? content) =>
