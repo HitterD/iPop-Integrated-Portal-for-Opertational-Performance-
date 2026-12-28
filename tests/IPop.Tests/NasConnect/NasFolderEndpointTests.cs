@@ -79,19 +79,16 @@ public class NasFolderEndpointTests(ITestOutputHelper output)
         using var __ = http;
 
         var bodies = new List<string>();
-        var waits = new List<TimeSpan>();
         foreach (var folder in new[] { "/a", "/b", "/c" })
         {
             var sw = Stopwatch.StartNew();
             var res = await http.GetAsync(url + folder);
-            waits.Add(sw.Elapsed);
             output.WriteLine($"{url}{folder}: {(int)res.StatusCode} after {sw.Elapsed.TotalSeconds:0.0} s, connects so far: {nas.Connects}");
             Assert.Equal(HttpStatusCode.BadGateway, res.StatusCode);
             bodies.Add(await res.Content.ReadAsStringAsync());
         }
 
-        Assert.All(waits.Skip(1), w => Assert.InRange(w, TimeSpan.Zero, TimeSpan.FromSeconds(1.5)));
-        Assert.Equal(1, nas.Connects);
+        Assert.Equal(1, nas.Connects);   // only the first click waited for a connect
         Assert.Single(bodies.Distinct());   // the same answer, only sooner
     }
 

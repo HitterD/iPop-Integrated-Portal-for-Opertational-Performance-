@@ -134,7 +134,7 @@ public class NasBrakeTests
     [Fact]
     public async Task Stored_sign_ins_wait_a_random_pause_interactive_ones_do_not()
     {
-        var max = TimeSpan.FromMilliseconds(400);
+        var max = TimeSpan.FromDays(20);          // a random pick below 1 ms is no pause; out of 400 ms that was 1 in 400
         var clock = new FakeTimeProvider();
         using var h = new NasHarness(new SynologySessionCache(clock, maxLoginJitter: max));
         var userId = await StoredUser(h, "96301");
