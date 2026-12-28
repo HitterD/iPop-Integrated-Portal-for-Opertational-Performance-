@@ -135,6 +135,9 @@
           view.unread = p.total;
         }
       }
+      // A reply quotes the newest message from someone else: the one this window is about (web: Reply on that message).
+      const quote = items.filter(x => !x.isDeleted && x.type !== 'system' && !ownMsg(x, me))
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).slice(-1)[0]?.id;
       // Full layout: the conversation (more of it), the room's name/members/presence, the other person's department.
       view.src = { kind: 'chat', items, room: null, dept: null };
       const allFiles = list => list.filter(x => !x.isDeleted && x.type !== 'system').sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
@@ -156,7 +159,7 @@
       };
       view.reply = { rich: false, placeholder: 'Reply…', hint: 'Sent to the chat' };
       view.send = async text => {
-        const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID() });
+        const res = await api('POST', `api/chat/rooms/${room}/messages`, { content: text, idempotencyKey: crypto.randomUUID(), ...(quote ? { replyToId: quote } : {}) });
         if (res.ok) { await markChat(true); return null; }
         return res.json?.message || "Couldn't send the reply. Open the chat to try again.";
       };

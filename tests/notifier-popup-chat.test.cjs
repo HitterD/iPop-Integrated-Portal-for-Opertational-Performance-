@@ -221,7 +221,22 @@ function ctxFor({ items, unread, listOk = true, targetUrl = `/chat/${ROOM}`, eve
   const b3 = t.calls.length;
   assert.equal(await t.view.send("siap"), null);
   assert.ok(t.calls.slice(b3).some(c => c.path === `api/chat/rooms/${ROOM}/messages` && c.body.content === "siap"));
-  r = reads(t.calls.slice(b3));
+  // The reply quotes the newest message from someone else, never one of my own (spec stage 3: replyToId).
+  const sentBody = calls => calls.find(c => c.method === "POST" && c.path === `api/chat/rooms/${ROOM}/messages`).body;
+  const newest = [...items].reverse().find(x => x.senderNik !== ME);
+  assert.equal(sentBody(t.calls.slice(b3)).replyToId, newest.id);
+  t = ctxFor({ items: [msg("0003", "Rina", "question"), msg(ME, "Me", "my later note")], unread: 1 });
+  await C.make(t.ctx)();
+  await t.view.send("ok");
+  assert.equal(sentBody(t.calls).replyToId, `m${n - 1}`, "Rina's question, not my own note");
+  t = ctxFor({ items: [msg(ME, "Me", "only mine")], unread: 0, manual: true });
+  await C.make(t.ctx)();
+  await t.view.send("again");
+  assert.ok(!("replyToId" in sentBody(t.calls)), "nothing from others: a plain message");
+  t = ctxFor({ items, unread: 5 });
+  await C.make(t.ctx)();
+  await t.view.send("siap");
+  r = reads(t.calls);
   assert.equal(r.target.length, 1); assert.equal(r.room.length, 1);
 
   // A room I'm no longer in (403) is not a failure of Mark as read.

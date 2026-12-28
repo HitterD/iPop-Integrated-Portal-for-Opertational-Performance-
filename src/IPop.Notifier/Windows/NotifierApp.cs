@@ -172,7 +172,11 @@ public sealed partial class NotifierApp : ApplicationContext
         feed.ReadElsewhere += () => Post(() => { RefreshUnreadSoon(); SyncSoon(); });
         feed.SoundsChanged += () => _ = soundPrefs.LoadAsync(ct);
         feed.Digest += d => _ = ShowDigestAsync(d, generation, ct);
-        feed.FocusChanged += () => Post(() => { if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh(); });
+        feed.FocusChanged += () => Post(() =>
+        {
+            if (inbox is { IsDisposed: false, Visible: true }) inbox.Refresh();
+            if (settingsWindow is { IsDisposed: false }) settingsWindow.FocusChanged();
+        });
         feed.ChatToast += t => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnChatToast(t); });
         feed.Remote += (ev, n) => Post(() => { if (generation == api.Generation && !ct.IsCancellationRequested) OnRemote(ev, n); });
         feed.ReleasePublished += OnReleasePublished;

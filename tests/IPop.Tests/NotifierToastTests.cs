@@ -23,6 +23,14 @@ public sealed class NotifierToastTests
         Assert.Equal(busy, PopupPolicy.BreaksBusy(type, needsAction, breakThrough, urgent));
     }
 
+    [Theory]
+    [InlineData("system.digest", "windows", "stack")]
+    [InlineData("system.digest", "stack", "stack")]
+    [InlineData("mail.new", "windows", "windows")]
+    [InlineData("chat.message", "stack", "stack")]
+    public void The_summary_is_a_small_card_in_every_popup_style(string type, string style, string shown) =>
+        Assert.Equal(shown, PopupPolicy.StyleFor(type, style));
+
     [Fact]
     public void Urgent_and_leader_mail_go_straight_to_the_inbox_when_paused()
     {

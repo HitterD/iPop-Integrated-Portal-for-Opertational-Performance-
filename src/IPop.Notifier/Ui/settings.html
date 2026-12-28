@@ -25,8 +25,10 @@ h3{font-size:22px;margin-bottom:16px}
 .grp2{border-radius:12px;background:var(--surface);margin-bottom:20px;overflow:hidden;box-shadow:0 0 0 1px var(--sep)}
 .row{display:flex;align-items:center;gap:14px;min-height:56px;padding:10px 16px}
 .row+.row{border-top:1px solid var(--sep)}
+.row[hidden]{display:none}#important:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .row{flex-wrap:wrap}
 .row .t{flex:1;min-width:180px;font-size:15px;font-weight:600}.row .t small{display:block;color:var(--ink-3);font-size:13px;font-weight:400}
+.row .t small.err{color:var(--red)}.row .t small[hidden]{display:none}
 .row .ic2{width:26px;height:26px;border-radius:7px}
 .lbl{font-size:12px;font-weight:700;color:var(--ink-3);text-transform:uppercase;letter-spacing:.04em;margin:0 4px 8px}
 input[type=range]{accent-color:var(--accent);width:150px}
@@ -95,6 +97,7 @@ select{height:28px;border-radius:7px;border:.5px solid var(--sep);background:var
       </div></div>
       <div class="grp2">
         <div class="row"><span class="t">Show popups<small>One window per notification, until you close it</small></span><div class="pill3" id="popups"><button data-v="on">On</button><button data-v="1h">1 hour off</button><button data-v="tomorrow">Until tomorrow</button><button data-v="off">Off</button></div></div>
+        <div class="row" id="importantRow" hidden><span class="t">Important only<small>Pop-ups for URGENT, SIGN, mentions, meeting invitations and calls · the rest waits in the Inbox, with a summary at 08:00 and 13:00</small><small class="err" id="importantFail" role="alert" hidden>Couldn’t save it. Check the connection and try again.</small></span><span class="sw" id="important" role="switch" tabindex="0" aria-checked="false" aria-label="Important only"></span></div>
         <div class="row"><span class="t">During meetings &amp; presentations<small>Full-screen apps, Windows Focus or iPop status Busy</small></span><div class="pill3" id="meet"><button data-v="hold">Hold</button><button data-v="show">Show</button></div></div>
         <div class="row"><span class="t">Needs action still shows<small>Approvals, leaders, meetings starting, high priority — also in Settings › Categories</small></span><span class="sw" id="urgent"></span></div>
         <div class="row"><span class="t">Position</span><div class="pill3" id="pos"><button data-v="bottom-right">Bottom right</button><button data-v="top-right">Top right</button></div></div>
@@ -169,6 +172,7 @@ select{height:28px;border-radius:7px;border:.5px solid var(--sep);background:var
 <script src="kbd.js"></script>
 <script src="tiers.js"></script>
 <script src="settings.js"></script>
+<script src="settings-focus.js"></script>
 <script src="settings-remote.js"></script>
 </body>
 </html>

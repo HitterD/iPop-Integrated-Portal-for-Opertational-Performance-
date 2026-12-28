@@ -640,6 +640,11 @@
       const label = N.module === 'tickets' ? 'Open in iDesk' : N.module === 'chat' ? 'Open chat' : 'Open in iPop';
       view.more = false;
       view.tools = [openTool(label, null, true), ...(N.kind === 'approval' ? [] : [readTool]), ...(N.tier === 'act' ? [snoozeTool(false)] : [])];
+      // A meeting can still be joined in one click: the meeting is read for how to join it, nothing of it is shown.
+      if (N.module === 'calendar') {
+        const to = await window.popupLoaders.meetingOf(api, N.targetUrl);
+        if (to.key || to.link) view.tools = [{ label: IC('video') + 'Join now', cls: 'p', run: window.popupLoaders.joinNow({ ...to, openIPop, post, markRead, finish }) }, openTool('Open', null, false), ...view.tools.slice(1)];
+      }
       return;
     }
     // A detail read that failed (not "not found / not yours") is said on screen with Retry instead of a silent short version.

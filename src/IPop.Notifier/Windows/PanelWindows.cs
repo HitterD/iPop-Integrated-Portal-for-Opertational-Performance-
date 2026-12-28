@@ -83,6 +83,9 @@ public sealed class SettingsWindow : BridgedWindow
 
     protected override void OnReady() => Send(new { type = "settings", settings = settings.Current, account = account(), pc = Pc() });
 
+    /// A focus setting changed on the server (web, another PC): the page reads it again.
+    public void FocusChanged() => Send(new { type = "focus" });
+
     /// Settings that belong to this PC, not the account (review M1).
     private object Pc() => new { startWithWindows = settings.StartWithWindows, openIPopAtLogin = settings.OpenIPopAtLogin };
 

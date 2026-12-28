@@ -9,6 +9,9 @@ public static class PopupPolicy
 {
     public static bool Emergency(string? eventType) => eventType == "chat.emergency";
 
+    /// The summary is always a small card as tall as its few lines (mockup "Toast rangkuman"), whatever the popup style.
+    public static string StyleFor(string? eventType, string style) => eventType == "system.digest" ? "stack" : style;
+
     /// Pop-ups paused or off. A leader's or VIP's mail waits too.
     public static bool BreaksPause(string? eventType, bool needsAction, bool breakThrough, bool urgentMail, bool mail, bool fromLeaderOrVip) =>
         Emergency(eventType) || (needsAction && breakThrough && !urgentMail && !(mail && fromLeaderOrVip));

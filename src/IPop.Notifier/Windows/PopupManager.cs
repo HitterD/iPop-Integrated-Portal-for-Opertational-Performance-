@@ -97,12 +97,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     {
         if (backlogWindow is { IsDisposed: false } || backlog.Count == 0) return;
         var s = settings.Effective(DateTime.UtcNow);
+        var changed = false; // this runs every few seconds: write the state file only when something happened
         var queued = new List<Notice>();
         foreach (var item in backlog.Select(Classify))
         {
             if (state.Shown.Contains(item.Id)) continue;
             if (item.NeedsAction) queued.Add(item);
-            else state.Shown.Add(item.Id); // its category changed while it waited: it stays in the Inbox
+            else { state.Shown.Add(item.Id); changed = true; } // its category changed while it waited: it stays in the Inbox
         }
         var (next, toInbox, left) = PopupPolicy.Pick(queued, n => FateOf(n, s), n => PopupPolicy.Emergency(n.EventType));
         backlog.Clear();
@@ -112,10 +113,12 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             state.Shown.Add(item.Id);
             Hold(item);
             backlogTotal--;
+            changed = true;
         }
         if (next is { } n)
         {
             state.Shown.Add(n.Id);
+            changed = true;
             backlogShown++;
             var w = Open(n, s, minimized: false, pending: (backlogShown, Math.Max(backlogTotal, backlogShown)));
             backlogWindow = w;
@@ -123,7 +126,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             Sounds.Play(n, s);
         }
         if (backlog.Count == 0 && backlogWindow is null) { backlogTotal = 0; backlogShown = 0; }
-        state.Save();
+        if (changed) state.Save();
     }
 
     /// Paused, unless it breaks through a pause; and not held for a busy screen.
@@ -296,6 +299,7 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
             try { area = Screen.FromPoint(Cursor.Position).WorkingArea; }
             catch { area = null; }
         }
+        s = s with { Style = PopupPolicy.StyleFor(n.EventType, s.Style) };
         var w = new NoticeWindow(n, s.Style, api, pending, PageContext);
         w.OpenInbox += () => OpenInbox?.Invoke();
         w.FormClosed += (_, _) => Closed(w);
