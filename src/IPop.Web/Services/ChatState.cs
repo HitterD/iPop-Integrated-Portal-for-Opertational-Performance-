@@ -1194,32 +1194,6 @@ public partial class ChatState : IAsyncDisposable
         }, TaskScheduler.Default);
     }
 
-    /// Single-flight: reconnect, initial-connect retry and tab-return can fire together; they
-    /// share one resync instead of stacking duplicate room/history fetches.
-    private Task? _resync;
-    private Task RefreshOnReconnectAsync()
-    {
-        if (_resync is { IsCompleted: false }) return _resync;
-        return _resync = RefreshCoreAsync();
-    }
-
-    private async Task RefreshCoreAsync()
-    {
-        await LoadRoomsAsync();
-        await RestoreOutboxAsync();
-        if (ActiveRoomId is not null)
-        {
-            await LoadMessagesAsync(1);
-            await _hub!.InvokeAsync("JoinRoom", ActiveRoomId.Value);
-            // Messages that landed while the hub was down arrived via the page-1 reload, not
-            // newMessage, so nothing marked them read.
-            await MarkActiveRoomReadAsync();
-        }
-        // Drain offline queue (Task 17.2)
-        await DrainOfflineQueueAsync();
-        await LoadSearchAndArchiveAsync();
-    }
-
     private async Task OnRemovedFromRoomAsync(Guid roomId)
     {
         if (_drafts != null) try { await _drafts.RemoveAsync(roomId); } catch { }

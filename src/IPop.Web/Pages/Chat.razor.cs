@@ -668,7 +668,7 @@ public partial class Chat
         InitializeDraftLifecycle();
         WatchForRecording();
         InitializeMediaGallery();
-        SubscribePhotos();
+        SubscribePhotos(); _ = KeepLastSeenFreshAsync();
         Layout.SetHeader("Messages");
         UpdateSubtitle();
         Layout.EscapePressed += OnEscapePressed;
@@ -976,7 +976,7 @@ public partial class Chat
         DisposeDraftLifecycle();
         AbandonOpen();   // a room still loading stops here: not marked read, no draft put into a gone page
         DisposeMediaGallery();
-        UnsubscribePhotos();
+        UnsubscribePhotos(); lastSeenTimer.Dispose();
         CancelComposerUpload();
         // ChatState outlives the page: a search left in the box must not stay applied.
         LeaveRoomSearch();

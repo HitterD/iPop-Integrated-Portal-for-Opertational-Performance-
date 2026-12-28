@@ -106,4 +106,21 @@ public class PresenceRestartTests
         Fire(member, "on");
         Assert.Equal((2, 1), (renders, chat.ActiveRoom!.OnlineCount));
     }
+
+    /// The page renders once a minute only while a "Last seen ..." of somebody else can be on screen.
+    [Fact]
+    public void Last_seen_ticks_only_while_it_shows()
+    {
+        Guid me = Guid.NewGuid(), other = Guid.NewGuid();
+        ChatRoomDto Room(string type, string status, DateTime? seen) => new(Guid.NewGuid(), type, "R", null, 2, 0,
+            [new MemberDto(me, "", "Me", "member", "off", DateTime.UtcNow), new MemberDto(other, "", "O", "member", status, seen)], "member", []);
+        bool Shows(ChatRoomDto? room, bool panel = false) => IPop.Web.Models.LastSeen.OnScreen(room, me, panel);
+        var now = DateTime.UtcNow;
+        Assert.True(Shows(Room("dm", "off", now)));
+        Assert.False(Shows(Room("dm", "on", now)));
+        Assert.False(Shows(Room("dm", "off", null)));      // plain "Offline"
+        Assert.False(Shows(Room("group", "off", now)));    // the header only counts who is online
+        Assert.True(Shows(Room("group", "off", now), panel: true));
+        Assert.False(Shows(null));
+    }
 }

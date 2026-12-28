@@ -19,25 +19,27 @@ public static class HubRetry
 
     private static TimeSpan Spread(double seconds, double tab) => TimeSpan.FromSeconds(seconds * (0.7 + 0.6 * tab));
 
-    /// Automatic reconnect: 1 to 8 s, then 2, 10 and 30 s give or take 30%, then null (Closed, RunAsync takes over).
-    /// atOnce (the calls hub: a ring must not wait) tries immediately first.
-    public static TimeSpan? AutoDelay(long attempt, double tab, bool atOnce = false) => attempt switch
+    /// Automatic reconnect: at once (one person's network blinked), then 1 to 8 s (a deploy: that first try fails for
+    /// everybody), then 2, 10 and 30 s give or take 30%, then null (Closed, RunAsync takes over).
+    /// urgent (the calls hub: a ring must not wait) leaves the 1 to 8 s out.
+    public static TimeSpan? AutoDelay(long attempt, double tab, bool urgent = false) => (urgent && attempt > 0 ? attempt + 1 : attempt) switch
     {
-        0 => atOnce ? TimeSpan.Zero : TimeSpan.FromSeconds(1 + 7 * tab),
-        1 => Spread(2, tab),
-        2 => Spread(10, tab),
-        3 => Spread(30, tab),
+        0 => TimeSpan.Zero,
+        1 => TimeSpan.FromSeconds(1 + 7 * tab),
+        2 => Spread(2, tab),
+        3 => Spread(10, tab),
+        4 => Spread(30, tab),
         _ => null,
     };
 
     /// 5s, 15s, 30s, then every 60s, give or take 30%.
     public static TimeSpan Delay(int attempt, double tab) => Spread(attempt switch { 0 => 5, 1 => 15, 2 => 30, _ => 60 }, tab);
 
-    public static IRetryPolicy Policy(bool atOnce = false, TimeSpan behind = default) => new TabPolicy(atOnce, behind);
+    public static IRetryPolicy Policy(bool urgent = false, TimeSpan behind = default) => new TabPolicy(urgent, behind);
 
-    private sealed class TabPolicy(bool atOnce, TimeSpan behind) : IRetryPolicy
+    private sealed class TabPolicy(bool urgent, TimeSpan behind) : IRetryPolicy
     {
-        public TimeSpan? NextRetryDelay(RetryContext retry) => AutoDelay(retry.PreviousRetryCount, Tab, atOnce) + behind;
+        public TimeSpan? NextRetryDelay(RetryContext retry) => AutoDelay(retry.PreviousRetryCount, Tab, urgent) + behind;
     }
 
     public static async Task RunAsync(HubConnection conn, Func<bool> stillWanted, Action onStarted, TimeSpan behind = default)

@@ -93,17 +93,28 @@ public class LivePresenceTests
         var tabs = Enumerable.Range(0, 300).Select(i => i / 299.0).ToList();
         int Busiest(Func<double, double> at) => tabs.GroupBy(t => Math.Floor(at(t))).Max(g => g.Count());
         double Auto(double tab, int attempts) => Enumerable.Range(0, attempts).Sum(a => HubRetry.AutoDelay(a, tab)!.Value.TotalSeconds);
-        Assert.InRange(Busiest(t => Auto(t, 1)), 1, 45);    // the API is still up (or already back): 1..8 s
-        Assert.InRange(Busiest(t => Auto(t, 4)), 1, 15);    // back after about 40 s of downtime
-        Assert.All(tabs, t => Assert.InRange(Auto(t, 1), 1, 8));
-        Assert.Null(HubRetry.AutoDelay(4, 0.5));
+        Assert.All(tabs, t => Assert.Equal(0, Auto(t, 1)));  // one person's blink: back at once
+        Assert.InRange(Busiest(t => Auto(t, 2)), 1, 45);    // that try failed for everybody: 1..8 s
+        Assert.InRange(Busiest(t => Auto(t, 5)), 1, 15);    // back after about 40 s of downtime
+        Assert.Null(HubRetry.AutoDelay(5, 0.5));
     }
 
     [Fact]
-    public void The_calls_hub_still_tries_at_once()
+    public void The_calls_hub_never_waits_the_long_first_spread()
     {
-        Assert.Equal(TimeSpan.Zero, HubRetry.AutoDelay(0, 0.9, atOnce: true));
-        Assert.Equal(TimeSpan.Zero, HubRetry.Policy(atOnce: true).NextRetryDelay(new() { PreviousRetryCount = 0 }));
+        Assert.Equal([0, 2, 10, 30], Enumerable.Range(0, 4).Select(a => HubRetry.AutoDelay(a, 0.5, urgent: true)!.Value.TotalSeconds));
+        Assert.Null(HubRetry.AutoDelay(4, 0.5, urgent: true));
+    }
+
+    /// The chat hub is behind the app hub on every try, the immediate one too: that is what makes one read of the list enough.
+    [Fact]
+    public void The_chat_hub_tries_half_a_second_after_the_app_hub()
+    {
+        for (var a = 0; a < 5; a++)
+        {
+            Microsoft.AspNetCore.SignalR.Client.RetryContext at = new() { PreviousRetryCount = a };
+            Assert.Equal(HubRetry.Policy().NextRetryDelay(at) + HubRetry.BehindAppHub, HubRetry.Policy(behind: HubRetry.BehindAppHub).NextRetryDelay(at));
+        }
     }
 
     private sealed class Counting : HttpMessageHandler
@@ -117,9 +128,9 @@ public class LivePresenceTests
     }
 
     /// Both hubs drop together. The chat hub reads the room list when it is back, so the app hub coming back first leaves
-    /// it alone (it used to read the same two lists a moment earlier); the open room's members are still re-read.
+    /// it, and the open room's members, alone (it used to read the same a moment earlier).
     [Fact]
-    public async Task App_hub_back_before_the_chat_hub_leaves_the_room_list_to_it()
+    public async Task App_hub_back_before_the_chat_hub_leaves_the_reads_to_it()
     {
         using var ctx = new Bunit.BunitContext();
         ctx.JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
@@ -135,7 +146,6 @@ public class LivePresenceTests
         typeof(ChatState).GetMethod("OnAppHubReconnected", Priv)!.Invoke(chat, null);
         await Task.Delay(700);   // past the 300 ms debounce
 
-        Assert.DoesNotContain(asked.Asked, u => u.Contains("/api/chat/rooms?tab="));
-        Assert.Contains(asked.Asked, u => u.Contains($"/api/chat/rooms/{room}"));
+        Assert.DoesNotContain(asked.Asked, u => u.Contains("/api/chat/rooms"));
     }
 }
