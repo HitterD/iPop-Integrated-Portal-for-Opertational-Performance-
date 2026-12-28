@@ -73,7 +73,7 @@ public sealed class TimerAutoStopWorker(IServiceScopeFactory scopeFactory, ILogg
         if (realtime is not null)
             foreach (var projectId in stopped.Select(s => s.ProjectId).Distinct())
             {
-                try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, projectId, ct); }
+                try { await ProjectAudience.PushChangedAsync(db, realtime, projectId, ct: ct); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogDebug(ex, "project push failed"); }
             }
     }

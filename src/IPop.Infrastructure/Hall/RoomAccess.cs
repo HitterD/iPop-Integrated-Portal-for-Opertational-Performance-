@@ -93,9 +93,7 @@ public static class RoomAccess
         // Cancelled bookings that started before this one's end (a slot freed and rebooked) do not count.
         if (current is null && latest is not null && Overruns(latest, nowUtc, occupancy))
         {
-            var (id, end) = (latest.MeetingId, latest.EndAt);
-            if (!await db.Meetings.AsNoTracking().AnyAsync(m => m.Location == loc && m.Id != id && m.StartAt >= end && m.StartAt <= windowOpen, ct))
-                current = latest;
+            if (!await TakenSinceAsync(db, loc, latest, windowOpen, ct)) current = latest;
         }
         // Immutable claims survive cancellation, relocation and rescheduling. An earlier booking that already
         // lost this physical room can never claim it again, even while its scheduled EndAt is still in the future.
@@ -128,6 +126,46 @@ public static class RoomAccess
         var next = await bookings.Where(m => m.StartAt > windowOpen).OrderBy(m => m.StartAt)
             .Select(m => new Booking(m.Id, m.Title, m.StartAt, m.EndAt, m.OrganizerId, m.RoomPassword)).FirstOrDefaultAsync(ct);
         return (current, next);
+    }
+
+    private static Task<bool> TakenSinceAsync(IPopDbContext db, string loc, Booking b, DateTime windowOpen, CancellationToken ct) =>
+        db.Meetings.AsNoTracking().AnyAsync(m => m.Location == loc && m.Id != b.MeetingId && m.StartAt >= b.EndAt && m.StartAt <= windowOpen, ct);
+
+    /// <see cref="BookingsAsync"/> of every open room for the room LIST only, in three queries and without the rooms' locks: a
+    /// lock is taken only for a room whose current booking still has to claim it (or lost it). Never use it to let someone in.
+    /// The bookings carry no password.
+    public static async Task<Dictionary<string, (Booking? Current, Booking? Next)>> ListBookingsAsync(IPopDbContext db, DateTime nowUtc,
+        Func<string, RoomOccupancy> occupancy, CancellationToken ct)
+    {
+        var rooms = HallBooking.Rooms.Select(r => (r.Key, Location: HallBooking.Location(r.Name))).ToList();
+        var locations = rooms.Select(r => r.Location).ToList();
+        var windowOpen = nowUtc + Early;
+        var dayStart = DayStartUtc(nowUtc);
+        var bookings = db.Meetings.AsNoTracking().Where(m => m.Status != MeetingStatus.Cancelled && locations.Contains(m.Location!));
+
+        var started = await bookings.Where(m => m.StartAt <= windowOpen && m.EndAt > dayStart).OrderByDescending(m => m.StartAt)
+            .Select(m => new { m.Location, Booking = new Booking(m.Id, m.Title, m.StartAt, m.EndAt, m.OrganizerId, null) }).ToListAsync(ct);
+        var ahead = await bookings.Where(m => m.StartAt > windowOpen).GroupBy(m => m.Location)
+            .Select(g => g.OrderBy(m => m.StartAt).Select(m => new { m.Location, m.Id, m.Title, m.StartAt, m.EndAt, m.OrganizerId }).First())
+            .ToListAsync(ct);
+        // An older claim cannot belong to a booking of today; if it still does, the room takes the locked path below.
+        var recent = dayStart.AddDays(-1);
+        var claims = await db.MeetingRoomOwnerships.AsNoTracking().Where(x => x.WindowStartAt >= recent)
+            .OrderByDescending(x => x.WindowStartAt).ThenByDescending(x => x.ClaimedAt).ThenByDescending(x => x.Id)
+            .Select(x => new { x.RoomKey, x.MeetingId }).ToListAsync(ct);
+
+        var result = new Dictionary<string, (Booking? Current, Booking? Next)>();
+        foreach (var (key, loc) in rooms)
+        {
+            var latest = started.FirstOrDefault(x => x.Location == loc)?.Booking;
+            var next = ahead.FirstOrDefault(x => x.Location == loc) is { } n ? new Booking(n.Id, n.Title, n.StartAt, n.EndAt, n.OrganizerId, null) : null;
+            var current = latest is not null && (nowUtc < latest.EndAt
+                || (Overruns(latest, nowUtc, occupancy(key)) && !await TakenSinceAsync(db, loc, latest, windowOpen, ct))) ? latest : null;
+            result[key] = current is null || claims.FirstOrDefault(x => x.RoomKey == key)?.MeetingId == current.MeetingId
+                ? (current, next)
+                : await BookingsAsync(db, key, nowUtc, occupancy(key), ct);
+        }
+        return result;
     }
 
     /// After its EndAt a booking keeps the room only while people have stayed in it without a break, for at most
@@ -165,6 +203,26 @@ public static class RoomAccess
         if (await db.MeetingRoomGuests.AsNoTracking().AnyAsync(g => g.MeetingId == b.MeetingId && g.UserId == userId, ct))
             return "guest";
         return "outsider";
+    }
+
+    /// <see cref="RoleAsync"/> of one person in several bookings, by meeting id, in at most three queries.
+    public static async Task<Dictionary<Guid, string>> RolesAsync(IPopDbContext db, IEnumerable<Booking> bookings, Guid userId, CancellationToken ct)
+    {
+        var roles = new Dictionary<Guid, string>();
+        foreach (var b in bookings) roles[b.MeetingId] = b.OrganizerId == userId ? "organizer" : "outsider";
+        List<Guid> Open() => [.. roles.Where(r => r.Value == "outsider").Select(r => r.Key)];
+        async Task SetAsync(IQueryable<Guid> meetings, string role) { foreach (var id in await meetings.ToListAsync(ct)) roles[id] = role; }
+
+        if (Open() is { Count: > 0 } asked)
+            await SetAsync(db.MeetingAttendees.AsNoTracking()
+                .Where(a => asked.Contains(a.MeetingId) && a.UserId == userId && a.RsvpStatus != "decline").Select(a => a.MeetingId), "invited");
+        if (Open() is { Count: > 0 } notInvited)
+            await SetAsync(db.MeetingRemovedAttendees.AsNoTracking()
+                .Where(x => notInvited.Contains(x.MeetingId) && x.UserId == userId).Select(x => x.MeetingId), "removed");
+        if (Open() is { Count: > 0 } rest)
+            await SetAsync(db.MeetingRoomGuests.AsNoTracking()
+                .Where(g => rest.Contains(g.MeetingId) && g.UserId == userId).Select(g => g.MeetingId), "guest");
+        return roles;
     }
 
     public static bool MayEnter(string role) => role is "organizer" or "invited" or "guest";

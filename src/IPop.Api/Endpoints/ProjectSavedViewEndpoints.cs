@@ -28,7 +28,7 @@ internal static class ProjectSavedViewEndpoints
             var result = await svc.CreateSavedViewAsync(userId.Value, id, req, ct);
             if (!result.Success) return Error(result.Error);
             await ProjectEndpoints.Audit(http, db, "projects.view.create", result.View!.Id.ToString(), ct);
-            if (result.View.IsShared) await ProjectEndpoints.PushProjectChangedAsync(realtime, id);
+            if (result.View.IsShared) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.View);
         }).RequirePermission("projects.write");
 
@@ -40,7 +40,7 @@ internal static class ProjectSavedViewEndpoints
             var result = await svc.UpdateSavedViewAsync(userId.Value, viewId, req, ct);
             if (!result.Success) return Error(result.Error);
             await ProjectEndpoints.Audit(http, db, "projects.view.update", viewId.ToString(), ct);
-            await ProjectEndpoints.PushProjectChangedAsync(realtime, result.View!.ProjectId);
+            await ProjectEndpoints.PushProjectChangedAsync(db, realtime, result.View!.ProjectId);
             return Results.Ok(result.View);
         }).RequirePermission("projects.write");
 
@@ -53,7 +53,7 @@ internal static class ProjectSavedViewEndpoints
             var result = await svc.DeleteSavedViewAsync(userId.Value, viewId, ct);
             if (!result.Success) return Error(result.Error);
             await ProjectEndpoints.Audit(http, db, "projects.view.delete", viewId.ToString(), ct);
-            await ProjectEndpoints.PushProjectChangedAsync(realtime, projectId);
+            await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 

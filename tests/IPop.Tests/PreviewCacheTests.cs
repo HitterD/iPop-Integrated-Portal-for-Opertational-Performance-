@@ -183,4 +183,13 @@ public sealed class PreviewCacheTests : IDisposable
         await held.CopyToAsync(ms);
         Assert.Equal(big.Length, ms.Length);
     }
+
+    [Fact]
+    public async Task A_nearly_full_volume_is_not_written_but_the_preview_still_opens()
+    {
+        var cache = new PreviewCache(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["Preview:CacheDir"] = _dir, ["Cache:MinFreeMb"] = "999999999" }).Build());
+        Assert.Equal([1, 2, 3], (await Read(cache.OpenAsync("k", ".pdf", _ => Task.FromResult(new byte[] { 1, 2, 3 }), default))).Bytes);
+        Assert.Empty(Directory.GetFiles(_dir));
+    }
 }

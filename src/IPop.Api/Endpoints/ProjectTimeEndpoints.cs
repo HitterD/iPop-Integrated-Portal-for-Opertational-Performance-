@@ -30,7 +30,7 @@ public static class ProjectTimeEndpoints
             var result = await svc.StartAsync(actor.Value.Id, taskId, ct);
             if (result.Success)
             {
-                await PushAsync(realtime, actor.Value.Nik, result.Data!.ProjectId, previous?.ProjectId);
+                await PushAsync(db, realtime, actor.Value.Nik, result.Data!.ProjectId, previous?.ProjectId);
             }
             return Response(result);
         }).RequirePermission("projects.write");
@@ -41,7 +41,7 @@ public static class ProjectTimeEndpoints
             var previous = await svc.GetRunningAsync(actor.Value.Id, ct);
             var result = await svc.StopAsync(actor.Value.Id, ct);
             if (!result.Success) return Response(result);
-            if (previous is not null) await PushAsync(realtime, actor.Value.Nik, previous.ProjectId);
+            if (previous is not null) await PushAsync(db, realtime, actor.Value.Nik, previous.ProjectId);
             return result.Data is null ? Results.NoContent() : Results.Ok(result.Data);
         }).RequirePermission("projects.write");
 
@@ -55,7 +55,7 @@ public static class ProjectTimeEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await svc.AddManualAsync(actor.Value.Id, taskId, req, ct);
-            if (result.Success && await svc.ProjectOfTaskAsync(taskId, ct) is { } pid) await PushAsync(realtime, null, pid);
+            if (result.Success && await svc.ProjectOfTaskAsync(taskId, ct) is { } pid) await PushAsync(db, realtime, null, pid);
             return Response(result);
         }).RequirePermission("projects.write");
         g.MapPut("/time/{entryId:guid}", async (Guid entryId, UpdateTimeEntryRequest req, HttpContext http, IPopDbContext db, IProjectTimeService svc, IRealtime realtime, CancellationToken ct) =>
@@ -63,7 +63,7 @@ public static class ProjectTimeEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await svc.UpdateEntryAsync(actor.Value.Id, entryId, req, ct);
-            if (result.Success && await svc.ProjectOfTaskAsync(result.Data!.TaskId, ct) is { } pid) await PushAsync(realtime, null, pid);
+            if (result.Success && await svc.ProjectOfTaskAsync(result.Data!.TaskId, ct) is { } pid) await PushAsync(db, realtime, null, pid);
             return Response(result);
         }).RequirePermission("projects.write");
         g.MapDelete("/time/{entryId:guid}", async (Guid entryId, HttpContext http, IPopDbContext db, IProjectTimeService svc, IRealtime realtime, CancellationToken ct) =>
@@ -72,7 +72,7 @@ public static class ProjectTimeEndpoints
             if (actor is null) return Results.Unauthorized();
             var result = await svc.DeleteEntryAsync(actor.Value.Id, entryId, ct);
             if (!result.Success) return Response(result);
-            await PushAsync(realtime, null, result.Data);
+            await PushAsync(db, realtime, null, result.Data);
             return Results.NoContent();
         }).RequirePermission("projects.write");
 
@@ -110,13 +110,13 @@ public static class ProjectTimeEndpoints
         });
 
     /// Tells the actor's other tabs (topbar indicator) and every viewer of the affected projects.
-    private static async Task PushAsync(IRealtime realtime, string? nik, params Guid?[] projectIds)
+    private static async Task PushAsync(IPopDbContext db, IRealtime realtime, string? nik, params Guid?[] projectIds)
     {
         try
         {
             if (nik is not null) await realtime.ToUserAsync(nik, RealtimeEvents.TimerChanged);
             foreach (var pid in projectIds.OfType<Guid>().Distinct())
-                await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, pid);
+                await ProjectEndpoints.PushProjectChangedAsync(db, realtime, pid);
         }
         catch (Exception) { /* Committed mutations must not fail on advisory push. */ }
     }

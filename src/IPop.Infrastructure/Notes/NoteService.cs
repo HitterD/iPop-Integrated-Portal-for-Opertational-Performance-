@@ -71,6 +71,16 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
         return (page, access);
     }
 
+    /// <see cref="LoadAsync"/> for edits that only need to know whether the page is locked. It never loads the row itself:
+    /// that holds the whole document (up to 16 MB) and its text, and the title is saved at every pause in typing.
+    private async Task<(bool Found, DateTime? LockedAt, NoteAccess Access)> LoadLockAsync(Guid userId, Guid pageId, NoteAccess need, CancellationToken ct)
+    {
+        var access = await GetAccessAsync(userId, pageId, ct);
+        if (access < need) return (false, null, access);
+        var page = await db.NotePages.Where(p => p.Id == pageId).Select(p => new { p.LockedAt }).FirstOrDefaultAsync(ct);
+        return (page is not null, page?.LockedAt, access);
+    }
+
     private static NoteResult<T> Fail<T>(string code) => new(default, code);
     private static NoteResult<T> Ok<T>(T value) => new(value, null);
     private static string Denied(NoteAccess have) => have == NoteAccess.None ? "not_found" : "forbidden";
@@ -465,50 +475,44 @@ public sealed partial class NoteService(IPopDbContext db, ILogger<NoteService>? 
 
     public async Task<NoteResult<NotePageDto>> UpdateMetaAsync(Guid userId, Guid pageId, UpdateNoteMetaRequest req, CancellationToken ct)
     {
-        var (page, access) = await LoadAsync(userId, pageId, NoteAccess.Edit, ct);
-        if (page is null) return Fail<NotePageDto>(Denied(access));
+        var (found, lockedAt, access) = await LoadLockAsync(userId, pageId, NoteAccess.Edit, ct);
+        if (!found) return Fail<NotePageDto>(Denied(access));
         // Unlocking goes through SetLockedAsync; every other change waits until the page is unlocked.
-        if (page.LockedAt is not null) return Fail<NotePageDto>("locked");
+        if (lockedAt is not null) return Fail<NotePageDto>("locked");
         if (req.Cover is { } c && c != "" && !NoteStyle.Covers.Contains(c)) return Fail<NotePageDto>("invalid_style");
         if (req.Accent is { } a && !NoteStyle.Accents.Contains(a)) return Fail<NotePageDto>("invalid_style");
         if (req.Font is { } f && !NoteStyle.Fonts.Contains(f)) return Fail<NotePageDto>("invalid_style");
+        if (req.CoverImageId is { } imgId && !await IsPageImageAsync(pageId, imgId, ct)) return Fail<NotePageDto>("invalid_style");
 
-        if (req.Title is not null) page.Title = Clean(req.Title, 200) ?? "";
-        if (req.Emoji is not null) page.Emoji = Clean(req.Emoji, 16);
-        if (req.Cover is not null)
+        // A cover choice (a photo, a gradient, or "" = none) replaces whatever cover was there and centres it.
+        var newCover = req.Cover is not null || req.CoverImageId is not null;
+        var cover = req.CoverImageId is null && req.Cover != "" ? req.Cover : null;
+        int? posY = req.CoverPosY is { } y ? Math.Clamp(y, 0, 100) : newCover ? 50 : null;
+        await db.NotePages.Where(p => p.Id == pageId).ExecuteUpdateAsync(s =>
         {
-            // Any explicit cover choice (a gradient, or "" = none) replaces a photo.
-            page.Cover = req.Cover == "" ? null : req.Cover;
-            page.CoverImageId = null;
-            page.CoverPosY = 50;
-        }
-        if (req.CoverImageId is { } imgId)
-        {
-            if (!await IsPageImageAsync(pageId, imgId, ct)) return Fail<NotePageDto>("invalid_style");
-            page.CoverImageId = imgId; page.Cover = null; page.CoverPosY = 50;
-        }
-        if (req.CoverPosY is { } posY) page.CoverPosY = Math.Clamp(posY, 0, 100);
-        if (req.Accent is not null) page.Accent = req.Accent;
-        if (req.Font is not null) page.Font = req.Font;
-        if (req.FullWidth is { } w) page.FullWidth = w;
-        if (req.SmallText is { } s) page.SmallText = s;
-        page.UpdatedAt = DateTime.UtcNow;
-        page.UpdatedById = userId;
-        await db.SaveChangesAsync(ct);
+            s.SetProperty(p => p.UpdatedAt, DateTime.UtcNow).SetProperty(p => p.UpdatedById, userId);
+            if (req.Title is not null) s.SetProperty(p => p.Title, Clean(req.Title, 200) ?? "");
+            if (req.Emoji is not null) s.SetProperty(p => p.Emoji, Clean(req.Emoji, 16));
+            if (newCover) s.SetProperty(p => p.Cover, cover).SetProperty(p => p.CoverImageId, req.CoverImageId);
+            if (posY is { } pos) s.SetProperty(p => p.CoverPosY, pos);
+            if (req.Accent is not null) s.SetProperty(p => p.Accent, req.Accent);
+            if (req.Font is not null) s.SetProperty(p => p.Font, req.Font);
+            if (req.FullWidth is { } w) s.SetProperty(p => p.FullWidth, w);
+            if (req.SmallText is { } small) s.SetProperty(p => p.SmallText, small);
+        }, ct);
         return Ok(await BuildPageAsync(userId, pageId, await ChainAsync(pageId, ct), access, ct));
     }
 
     public async Task<NoteResult<NotePageDto>> SetLockedAsync(Guid userId, Guid pageId, bool locked, CancellationToken ct)
     {
-        var (page, access) = await LoadAsync(userId, pageId, NoteAccess.Edit, ct);
-        if (page is null) return Fail<NotePageDto>(Denied(access));
-        if (locked != (page.LockedAt is not null))
+        var (found, lockedAt, access) = await LoadLockAsync(userId, pageId, NoteAccess.Edit, ct);
+        if (!found) return Fail<NotePageDto>(Denied(access));
+        if (locked != (lockedAt is not null))
         {
-            page.LockedAt = locked ? DateTime.UtcNow : null;
-            page.LockedById = locked ? userId : null;
-            page.UpdatedAt = DateTime.UtcNow;
-            page.UpdatedById = userId;
-            await db.SaveChangesAsync(ct);
+            DateTime? at = locked ? DateTime.UtcNow : null;
+            Guid? by = locked ? userId : null;
+            await db.NotePages.Where(p => p.Id == pageId).ExecuteUpdateAsync(s => s.SetProperty(p => p.LockedAt, at)
+                .SetProperty(p => p.LockedById, by).SetProperty(p => p.UpdatedAt, DateTime.UtcNow).SetProperty(p => p.UpdatedById, userId), ct);
         }
         return Ok(await BuildPageAsync(userId, pageId, await ChainAsync(pageId, ct), access, ct));
     }

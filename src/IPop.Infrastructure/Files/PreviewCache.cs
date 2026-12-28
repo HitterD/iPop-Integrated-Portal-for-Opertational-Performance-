@@ -18,7 +18,8 @@ public sealed class PreviewBusyException() : Exception("Preview conversions are 
 /// Limits: at most <c>Preview:MaxConcurrent</c> (2) conversions at a time, each stopped waiting after
 /// <c>Preview:TimeoutSeconds</c> (60), a request waits <c>Preview:QueueWaitSeconds</c> (30) for a free slot, sources above <c>Preview:MaxMb</c> (50) are refused by the caller.
 /// When the total passes <c>Preview:CacheMaxMb</c> (1024) the least recently opened entries go first; entries
-/// unopened for 14 days go too.
+/// unopened for 14 days go too. A result that cannot be stored (<see cref="CacheVolume"/>, a full disk) is served once
+/// from a temp file.
 /// </summary>
 public sealed class PreviewCache
 {
@@ -66,7 +67,7 @@ public sealed class PreviewCache
     /// <exception cref="TimeoutException">The conversion ran past <c>Preview:TimeoutSeconds</c>.</exception>
     public async Task<FileStream> OpenAsync(string key, string extension, Func<CancellationToken, Task<byte[]>> produce, CancellationToken ct)
     {
-        Directory.CreateDirectory(Dir);
+        try { Directory.CreateDirectory(Dir); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         var path = Path.Combine(Dir, key + extension);
         var gate = _gates.GetOrAdd(key, _ => new Gate());
         Interlocked.Increment(ref gate.Users);
@@ -79,18 +80,9 @@ public sealed class PreviewCache
             {
                 if (!File.Exists(path))
                 {
-                    var tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
-                    try
-                    {
-                        await File.WriteAllBytesAsync(tmp, await ProduceLimitedAsync(produce, ct), ct);
-                        File.Move(tmp, path, overwrite: true);
-                        produced = true;
-                    }
-                    catch
-                    {
-                        try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                        throw;
-                    }
+                    var bytes = await ProduceLimitedAsync(produce, ct);
+                    if (!await TryStoreAsync(path, bytes, ct)) return await SpoolAsync(bytes, ct);
+                    produced = true;
                 }
                 try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 stream = Open(path);
@@ -104,6 +96,32 @@ public sealed class PreviewCache
         }
         Sweep(path, force: produced);
         return stream;
+    }
+
+    private async Task<bool> TryStoreAsync(string path, byte[] bytes, CancellationToken ct)
+    {
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".part";
+        try
+        {
+            if (!CacheVolume.HasRoom(Dir, bytes.Length, CacheVolume.MinFreeBytes(_config))) return false;
+            await File.WriteAllBytesAsync(tmp, bytes, ct);
+            File.Move(tmp, path, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            try { File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (ex is IOException or UnauthorizedAccessException) return false;
+            throw;
+        }
+    }
+
+    /// A temp file that is gone once the answer is sent.
+    private static async Task<FileStream> SpoolAsync(byte[] bytes, CancellationToken ct)
+    {
+        var file = new FileStream(Path.GetTempFileName(), FileMode.Open, FileAccess.ReadWrite, FileShare.None, 81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+        try { await file.WriteAsync(bytes, ct); file.Position = 0; return file; }
+        catch { await file.DisposeAsync(); throw; }
     }
 
     private static FileStream Open(string path)

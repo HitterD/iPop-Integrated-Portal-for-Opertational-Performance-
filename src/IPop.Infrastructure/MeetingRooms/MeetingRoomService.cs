@@ -15,7 +15,8 @@ namespace IPop.Infrastructure.MeetingRooms;
 /// Rooms are booking-only (v2 §1): who may enter is decided by <see cref="RoomAccess"/>.
 public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveKit, ILiveKitTokenService tokens, ISettings settings,
     RoomPasswordLimiter passwordLimiter, IRoomBookingWriter bookings, RoomOccupancyTracker? occupancyTracker = null,
-    ILogger<MeetingRoomService>? log = null, MeetingRoomMedia? mediaRooms = null, ILiveKitEgress? egress = null)
+    ILogger<MeetingRoomService>? log = null, MeetingRoomMedia? mediaRooms = null, ILiveKitEgress? egress = null,
+    RoomPeopleCache? peopleCache = null)
     : IMeetingRoomService
 {
     /// Singleton in the app (DI); a private one when a test does not pass it.
@@ -30,35 +31,44 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
     public async Task<IReadOnlyList<MeetingRoomDto>> ListAsync(Guid viewerId, CancellationToken ct)
     {
         var rooms = await db.HallRooms.AsNoTracking().OrderBy(r => r.SortOrder).ToListAsync(ct);
-        // LiveKit first and in parallel (each call may take its 5 s timeout); one unreachable room only marks that room.
-        var sessions = new Dictionary<string, Booking?>();
-        foreach (var r in rooms)
-            sessions[r.Key] = (await RoomAccess.BookingsAsync(db, r.Key, DateTime.UtcNow, occupancy.Snapshot(r.Key, DateTime.UtcNow), ct)).Current;
-        var inside = await Task.WhenAll(rooms.Select(r => ListPeopleAsync(r.Key, sessions[r.Key], ct)));
-        var names = await NamesAsync(inside.Where(x => x is not null).SelectMany(x => x!), ct);
-        var video = await VideoAsync(ct);
+        // All rooms at once and without their locks (RoomAccess.ListBookingsAsync); the number of queries does not grow with the rooms.
+        var asked = DateTime.UtcNow;
+        var bookings = await RoomAccess.ListBookingsAsync(db, asked, key => occupancy.Snapshot(key, asked), ct);
+        Booking? Session(string key) => bookings.GetValueOrDefault(key).Current;
+        // LiveKit in parallel (each call may take its 5 s timeout); one unreachable room only marks that room.
+        var inside = await Task.WhenAll(rooms.Select(r => ListPeopleAsync(r.Key, Session(r.Key), ct)));
         var now = DateTime.UtcNow;
+        var occupied = new Dictionary<string, RoomOccupancy>();
+        for (var i = 0; i < rooms.Count; i++)
+        {
+            // A room with a booking was observed when LiveKit answered (ListPeopleAsync); the answer may be a shared one.
+            var key = rooms[i].Key;
+            occupied[key] = inside[i] is not { } people ? RoomOccupancy.Empty
+                : Session(key) is null ? occupancy.Observe(key, false, now)
+                : people.Count > 0 ? new RoomOccupancy(true, occupancy.LastEmptyAt(key)) : RoomOccupancy.Empty;
+        }
+        // Same rules as join (RoomAccess): the 10-minute early window and an overrunning occupied booking count.
+        bookings = await RoomAccess.ListBookingsAsync(db, now, key => occupied.GetValueOrDefault(key, RoomOccupancy.Empty), ct);
+        var shown = bookings.Values.SelectMany(b => new[] { b.Current, b.Next }).OfType<Booking>().ToList();
+        var roles = await RoomAccess.RolesAsync(db, shown, viewerId, ct);
+        var names = await NamesAsync(inside.OfType<IReadOnlyList<LiveKitParticipant>>().SelectMany(x => x).Select(IdOf)
+            .Concat(shown.Where(b => IsOwn(roles[b.MeetingId])).Select(b => b.OrganizerId)), ct);
+        var video = await VideoAsync(ct);
         var recordings = await db.MeetingRecordings.AsNoTracking()
             .Where(r => r.Status == MeetingRecordingStatus.Recording)
             .Select(r => new { r.RoomKey, r.MeetingId, r.Id, r.StartedAt, Name = db.Users.Where(u => u.Id == r.StartedById).Select(u => u.Name).FirstOrDefault() })
             .ToListAsync(ct);
-        var list = new List<MeetingRoomDto>();
-        for (var i = 0; i < rooms.Count; i++)
+        return rooms.Select((room, i) =>
         {
-            var room = rooms[i];
-            var available = inside[i] is not null;
-            var people = available ? People(inside[i]!, names) : [];
-            // Same rules as join (RoomAccess): the 10-minute early window and an overrunning occupied booking count.
-            var access = await RoomAccess.ForAsync(db, room.Key, viewerId, now,
-                available ? occupancy.Observe(room.Key, people.Count > 0, now) : RoomOccupancy.Empty, ct);
-            var rec = recordings.FirstOrDefault(r => r.RoomKey == room.Key && r.MeetingId == access.Current?.MeetingId);
-            list.Add(new MeetingRoomDto(room.Key, room.Name, room.Capacity, video[room.Key], available, people,
-                access.Current is { } cur ? await BookingDtoAsync(cur, viewerId, ct) : null,
-                access.Next is { } nxt ? await BookingDtoAsync(nxt, viewerId, ct) : null,
+            var (current, next) = bookings.GetValueOrDefault(room.Key);
+            var access = new RoomAccessInfo(current, next, current is null ? "free" : roles[current.MeetingId]);
+            var rec = recordings.FirstOrDefault(r => r.RoomKey == room.Key && r.MeetingId == current?.MeetingId);
+            MeetingRoomBookingDto? Dto(Booking? b) => b is null ? null : BookingDto(b, viewerId, roles[b.MeetingId], names);
+            return new MeetingRoomDto(room.Key, room.Name, room.Capacity, video[room.Key], inside[i] is not null,
+                inside[i] is { } people ? People(people, names) : [], Dto(current), Dto(next),
                 rec is null ? null : new MeetingRoomRecordingState(rec.Id, rec.Name ?? "", rec.StartedAt),
-                CardAccess(access, now), room.Seats is > 0 ? room.Seats : null, RoomFacilities.Parse(room.Facilities)));
-        }
-        return list;
+                CardAccess(access, now), room.Seats is > 0 ? room.Seats : null, RoomFacilities.Parse(room.Facilities));
+        }).ToList();
     }
 
     /// v2 §1.6 card state for the viewer.
@@ -71,14 +81,14 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
     };
 
     /// v1 privacy rule: title and organizer only for the organizer and non-declined attendees (not for guests).
-    private async Task<MeetingRoomBookingDto> BookingDtoAsync(Booking b, Guid viewerId, CancellationToken ct)
+    private static MeetingRoomBookingDto BookingDto(Booking b, Guid viewerId, string role, Dictionary<Guid, string> names)
     {
-        var role = await RoomAccess.RoleAsync(db, b, viewerId, ct);
-        var own = role is "organizer" or "invited";
-        var organizer = own ? await db.Users.AsNoTracking().Where(u => u.Id == b.OrganizerId).Select(u => u.Name).FirstOrDefaultAsync(ct) : null;
-        return new MeetingRoomBookingDto(b.MeetingId, own ? b.Title : PrivateTitle, Utc(b.StartAt), Utc(b.EndAt), organizer,
-            b.OrganizerId == viewerId);
+        var own = IsOwn(role);
+        return new MeetingRoomBookingDto(b.MeetingId, own ? b.Title : PrivateTitle, Utc(b.StartAt), Utc(b.EndAt),
+            own ? names.GetValueOrDefault(b.OrganizerId) : null, b.OrganizerId == viewerId);
     }
+
+    private static bool IsOwn(string role) => role is "organizer" or "invited";
 
     private static DateTime Utc(DateTime t) => t.Kind == DateTimeKind.Utc ? t : DateTime.SpecifyKind(t, DateTimeKind.Utc);
 
@@ -128,26 +138,40 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { occupancy.ObserveFailed(key); return null; }
     }
 
+    /// For the list: the shared answer of the last seconds when there is one (<see cref="RoomPeopleCache"/>).
     private async Task<IReadOnlyList<LiveKitParticipant>?> ListPeopleAsync(string key, Booking? booking, CancellationToken ct)
     {
         if (!liveKit.IsConfigured) return null;
         if (booking is null) return [];
-        try { return (await liveKit.ListAsync(media.Room(key, booking.MeetingId), ct)).Where(p => !p.Identity.StartsWith("EG_", StringComparison.Ordinal)).ToList(); }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { occupancy.ObserveFailed(key); return null; }
+        var room = media.Room(key, booking.MeetingId);
+        return peopleCache is null ? await AskAsync(ct) : await peopleCache.GetAsync(room, () => AskAsync(CancellationToken.None), ct);
+
+        async Task<IReadOnlyList<LiveKitParticipant>?> AskAsync(CancellationToken asking)
+        {
+            try
+            {
+                var people = (await liveKit.ListAsync(room, asking)).Where(p => !p.Identity.StartsWith("EG_", StringComparison.Ordinal)).ToList();
+                occupancy.Observe(key, people.Count > 0, DateTime.UtcNow);
+                return people;
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { occupancy.ObserveFailed(key); return null; }
+        }
     }
 
+    private static Guid IdOf(LiveKitParticipant p) => Guid.TryParse(p.Identity, out var id) ? id : Guid.Empty;
+
     /// Display names come from the Users table by identity, not from the name a LiveKit client claims.
-    private async Task<Dictionary<Guid, string>> NamesAsync(IEnumerable<LiveKitParticipant> participants, CancellationToken ct)
+    private async Task<Dictionary<Guid, string>> NamesAsync(IEnumerable<Guid> people, CancellationToken ct)
     {
-        var ids = participants.Select(p => Guid.TryParse(p.Identity, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
+        var ids = people.Where(id => id != Guid.Empty).Distinct().ToList();
         if (ids.Count == 0) return [];
-        return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
+        return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.Name }).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
     }
 
     private static List<MeetingRoomPerson> People(IReadOnlyList<LiveKitParticipant> ps, Dictionary<Guid, string> names) =>
         ps.Select(p =>
         {
-            var id = Guid.TryParse(p.Identity, out var g) ? g : Guid.Empty;
+            var id = IdOf(p);
             return new MeetingRoomPerson(id, names.GetValueOrDefault(id) ?? p.Name,
                 p.Tracks.Any(t => !t.Muted && t.IsSource("SCREEN_SHARE")),
                 p.Attributes.TryGetValue("rec", out var rec) && rec == "pc");
@@ -294,7 +318,7 @@ public sealed class MeetingRoomService(IPopDbContext db, ILiveKitRoomAdmin liveK
         return new RoomDayDto(room.Key, room.Name, room.Capacity, date, from, to, blocks);
     }
 
-    /// v1 privacy rule (same as <see cref="BookingDtoAsync"/>): title and id only for the organizer and non-declined attendees.
+    /// v1 privacy rule (same as <see cref="BookingDto"/>): title and id only for the organizer and non-declined attendees.
     private static RoomBlockDto Block(Guid id, string title, DateTime start, DateTime end, bool mine, bool visible) =>
         new(visible ? id : null, visible ? title : PrivateTitle, Utc(start), Utc(end), mine, visible);
 

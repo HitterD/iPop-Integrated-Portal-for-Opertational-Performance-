@@ -43,11 +43,7 @@ public static class ProjectChecklistEndpoints
             });
             await db.SaveChangesAsync(ct);
             var projectId = await db.ProjectTasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
-            if (projectId is { } pid)
-            {
-                try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, pid); }
-                catch (Exception) { /* advisory; clients also reload on navigation and reconnect */ }
-            }
+            await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 

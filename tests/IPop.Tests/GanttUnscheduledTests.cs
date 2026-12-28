@@ -196,7 +196,7 @@ public class GanttUnscheduledEndpointTests
         public List<(string Evt, object? Payload)> Events { get; } = [];
         public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) { lock (Events) Events.Add((evt, payload)); return Task.CompletedTask; }
         public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
-        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) => ToAllAsync(evt, payload, ct);
         public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
     }
 

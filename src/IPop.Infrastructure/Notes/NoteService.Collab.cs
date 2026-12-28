@@ -54,17 +54,27 @@ public sealed partial class NoteService
         if (update.Length == 0 || update.Length > MaxUpdateBytes) return Fail<long>("invalid_update");
         var access = await GetAccessAsync(userId, pageId, ct);
         if (access < NoteAccess.Edit) return Fail<long>(Denied(access));
-        var page = await db.NotePages.FirstOrDefaultAsync(p => p.Id == pageId && p.DeletedAt == null, ct);
+        // Runs for every batch of keystrokes: read only what is needed, never the row's document (up to 16 MB) or text.
+        var live = db.NotePages.Where(p => p.Id == pageId && p.DeletedAt == null);
+        var page = await live.Select(p => new { p.LockedAt, p.PendingContributors }).FirstOrDefaultAsync(ct);
         if (page is null) return Fail<long>("not_found");
         if (page.LockedAt is not null) return Fail<long>("locked");
         if (await db.NoteUpdates.CountAsync(u => u.PageId == pageId, ct) >= MaxPendingUpdatesPerPage) return Fail<long>("too_many_updates");
 
         var row = new NoteUpdate { PageId = pageId, UserId = userId, Data = update, CreatedAt = DateTime.UtcNow };
         db.NoteUpdates.Add(row);
-        page.UpdatedAt = row.CreatedAt;
-        page.UpdatedById = userId;
-        page.PendingContributors = AddContributor(page.PendingContributors, userId);
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await db.SaveChangesAsync(ct);
+        var target = db.NotePages.Where(p => p.Id == pageId);
+        await target.ExecuteUpdateAsync(s => s.SetProperty(p => p.UpdatedAt, row.CreatedAt).SetProperty(p => p.UpdatedById, userId), ct);
+        if (AddContributor(page.PendingContributors, userId) != page.PendingContributors)
+        {
+            // Not in the list yet. The update above holds the row, so reading the list again here keeps someone who
+            // started typing at the same moment.
+            var list = await target.Select(p => p.PendingContributors).FirstOrDefaultAsync(ct);
+            await target.ExecuteUpdateAsync(s => s.SetProperty(p => p.PendingContributors, AddContributor(list, userId)), ct);
+        }
+        if (tx is not null) await tx.CommitAsync(ct);
         return Ok(row.Id);
     }
 

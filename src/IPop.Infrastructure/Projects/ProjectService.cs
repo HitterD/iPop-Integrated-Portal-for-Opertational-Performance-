@@ -151,21 +151,15 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
 
         var totalCount = await query.CountAsync(ct);
 
-        var projects = await query
+        // Members and tasks are only counted, so count in SQL: loading both returned members x tasks rows per project.
+        var dtos = await query
             .OrderByDescending(p => p.UpdatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Include(p => p.Owner)
-            .Include(p => p.Members)
-            .Include(p => p.Tasks)
-            .ToListAsync(ct);
-
-        var dtos = projects.Select(p =>
-        {
-            return new ProjectListDto(
+            .Select(p => new ProjectListDto(
                 p.Id, p.Name, p.Year, p.Owner.Name, p.Status, p.Progress, p.Deadline,
-                p.Members.Count, p.Tasks.Count, p.IsActive, p.Color);
-        }).ToList();
+                p.Members.Count, p.Tasks.Count, p.IsActive, p.Color))
+            .ToListAsync(ct);
 
         return new PagedResult<ProjectListDto>(dtos, totalCount, page, pageSize);
     }
@@ -1349,24 +1343,30 @@ public sealed partial class ProjectService(IPopDbContext db, INotificationGatewa
 
     private async Task<ProjectDto?> MapToProjectDtoAsync(Guid projectId, CancellationToken ct)
     {
-        var p = await db.Projects
+        var row = await db.Projects
             .AsNoTracking()
-            .Include(x => x.Owner)
-            .Include(x => x.Members)
-            .Include(x => x.Tasks)
-            .FirstOrDefaultAsync(x => x.Id == projectId, ct);
-        if (p is null) return null;
-
-        var todo = p.Tasks.Count(t => t.Status == "todo");
-        var doing = p.Tasks.Count(t => t.Status == "doing");
-        var review = p.Tasks.Count(t => t.Status == "review");
-        var done = p.Tasks.Count(t => t.Status == "done");
+            .Where(x => x.Id == projectId)
+            .Select(x => new
+            {
+                Project = x,
+                OwnerName = x.Owner.Name,
+                OwnerNik = x.Owner.Nik,
+                Members = x.Members.Count,
+                Tasks = x.Tasks.Count,
+                Todo = x.Tasks.Count(t => t.Status == "todo"),
+                Doing = x.Tasks.Count(t => t.Status == "doing"),
+                Review = x.Tasks.Count(t => t.Status == "review"),
+                Done = x.Tasks.Count(t => t.Status == "done"),
+            })
+            .FirstOrDefaultAsync(ct);
+        if (row is null) return null;
+        var p = row.Project;
 
         return new ProjectDto(
             p.Id, p.Name, p.Description, p.Year, p.OwnerId,
-            p.Owner?.Name ?? "Unknown", p.Owner?.Nik ?? "Unknown",
+            row.OwnerName ?? "Unknown", row.OwnerNik ?? "Unknown",
             p.StartDate, p.Deadline, p.Status, p.Progress, p.Risk, p.Obstacle, p.IsActive,
-            p.Members.Count, p.Tasks.Count, todo, doing, review, done,
+            row.Members, row.Tasks, row.Todo, row.Doing, row.Review, row.Done,
             p.CreatedAt, p.UpdatedAt, p.Color, p.Health, ParseTabs(p.TabsJson), p.Goal);
     }
 

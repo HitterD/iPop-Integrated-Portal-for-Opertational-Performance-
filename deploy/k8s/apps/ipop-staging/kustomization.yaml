@@ -100,6 +100,19 @@ patches:
       - op: add
         path: /data/MeetingRooms__NasFolder
         value: /sja/SJA SPJ/ICT/recordings-staging
+      # The staging volume is 5 Gi (prod 30 Gi): caches together at most 2.25 GB with 512 MB for the chat cache.
+      - op: replace
+        path: /data/Attachments__CacheMaxMb
+        value: "512"
+      - op: replace
+        path: /data/Preview__CacheMaxMb
+        value: "256"
+      - op: replace
+        path: /data/Media__CacheMaxMb
+        value: "1024"
+      - op: replace
+        path: /data/Cache__MinFreeMb
+        value: "1024"
 images:
   - name: ipop-api
     newName: ghcr.io/hitterd/ipop-api

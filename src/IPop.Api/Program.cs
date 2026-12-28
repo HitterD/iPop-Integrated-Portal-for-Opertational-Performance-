@@ -326,6 +326,8 @@ IPop.Infrastructure.MeetingRooms.MeetingRoomMedia.ValidateDeployment(builder.Con
 builder.Services.AddSingleton(meetingMedia);
 // When each hall room was last empty (overrun rule) + last metadata written; in memory, starts "empty at app start".
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomOccupancyTracker>();
+// Who is inside, shared for 2 s between viewers of the room list; nothing else reads it.
+builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RoomPeopleCache>();
 builder.Services.AddSingleton<IPop.Infrastructure.MeetingRooms.RecorderLoad>();
 // Meeting rooms 6–10 stay closed until the load test passes: anything but "true" keeps the five rooms.
 IPop.Application.Hall.HallBooking.TenRoomsOpen =

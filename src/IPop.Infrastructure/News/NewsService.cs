@@ -358,29 +358,20 @@ public sealed partial class NewsService(IPopDbContext db, INotificationGatewaySe
     // Read
     // ──────────────────────────────────────────────────────────────────────
 
-    public async Task<NewsDetailDto?> GetAsync(Guid newsId, Guid viewerId, CancellationToken ct)
-    {
-        var exists = await db.NewsPosts.AsNoTracking().AnyAsync(x => x.Id == newsId, ct);
-        if (!exists) return null;
+    public async Task<NewsDetailDto?> GetAsync(Guid newsId, Guid viewerId, CancellationToken ct) =>
+        await CanViewAsync(viewerId, newsId, ct) ? await MapDetailAsync(newsId, viewerId, ct) : null;
 
-        // Visibility gate
-        if (!await CanManageAsync(viewerId, ct))
-        {
-            // Reader must be in targeting + post must be published and not future-scheduled
-            var post = await db.NewsPosts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == newsId, ct);
-            if (post is null) return null;
-            // Authors always see their own post, whatever its status or audience.
-            if (post.AuthorId == viewerId) return await MapDetailAsync(newsId, viewerId, ct);
-            if (post.Status != "published") return null;
-            if (post.PublishAt is not null && post.PublishAt > DateTime.UtcNow) return null;
-            if (!await IsVisibleToAsync(newsId, viewerId, ct)) return null;
-        }
-
-        return await MapDetailAsync(newsId, viewerId, ct);
-    }
-
+    /// The visibility rule on its own (GetAsync uses it too): every cover picture asks it, so it must not build the detail.
     public async Task<bool> CanViewAsync(Guid userId, Guid newsId, CancellationToken ct)
-        => await GetAsync(newsId, userId, ct) is not null;
+    {
+        var post = await db.NewsPosts.AsNoTracking().Where(x => x.Id == newsId)
+            .Select(x => new { x.AuthorId, x.Status, x.PublishAt }).FirstOrDefaultAsync(ct);
+        if (post is null) return false;
+        // HR/Admin see every post; authors always see their own, whatever its status or audience.
+        if (await CanManageAsync(userId, ct) || post.AuthorId == userId) return true;
+        // Readers: published, not scheduled for later, and in the audience.
+        return post.Status == "published" && !(post.PublishAt > DateTime.UtcNow) && await IsVisibleToAsync(newsId, userId, ct);
+    }
 
     // ──────────────────────────────────────────────────────────────────────
     // Helpers

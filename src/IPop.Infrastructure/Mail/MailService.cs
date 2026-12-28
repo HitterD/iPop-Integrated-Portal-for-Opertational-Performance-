@@ -1748,9 +1748,8 @@ public sealed partial class MailService(IPopDbContext db, INotificationGatewaySe
         DateTime? SentAt, DateTime CreatedAt, bool HasAttachment, int ThreadCount, Guid? ThreadRootId, Guid? InReplyToId,
         string? Importance, DateTime? ScheduledAt);
 
-    /// A cut can land inside a tag ("<p cla"): drop that dangling fragment so it never shows up as snippet text.
-    private static string SnippetOf(string bodyHead)
-        => Truncate(MailHtml.ToPlainText(System.Text.RegularExpressions.Regex.Replace(bodyHead, "<[^>]*$", "")), 120);
+    /// A cut can land inside a tag ("<p cla"): ToPlainText drops that fragment, so it never shows up as snippet text.
+    private static string SnippetOf(string bodyHead) => Truncate(MailHtml.ToPlainText(bodyHead), 120);
 
     private static MailSummaryDto ToSummaryFromRow(MailRow m, bool starred = false, bool read = false, bool pinned = false, bool muted = false) => new(
         m.Id, m.SenderId, m.SenderName ?? "Unknown", m.SenderNik ?? "Unknown",

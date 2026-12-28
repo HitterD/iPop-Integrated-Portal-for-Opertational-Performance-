@@ -28,7 +28,8 @@ public record NewsSummaryDto(
     string BodyFormat = "plain",
     int ContentVersion = 0,
     Guid? CoverMediaId = null,
-    string CoverMode = "auto"
+    string CoverMode = "auto",
+    string? CoverUrl = null
 );
 
 /// A "user" target's Value is the user id (never a NIK); Label is the name, Hint the email or site.

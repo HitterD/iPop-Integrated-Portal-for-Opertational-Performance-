@@ -62,7 +62,7 @@ internal static class ProjectLightChecklistEndpoints
 
         await ProjectEndpoints.Audit(http, db, action, taskId.ToString(), ct);
         var projectId = await db.ProjectTasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
-        await ProjectEndpoints.PushProjectChangedAsync(realtime, projectId);
+        await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
         return Results.Ok(result.Value);
     }
 }

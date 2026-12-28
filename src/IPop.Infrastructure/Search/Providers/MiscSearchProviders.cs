@@ -48,7 +48,8 @@ public sealed class CallsSearchProvider(IPopDbContext db, IPermissionEvaluator? 
     private static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..].Replace('-', ' ');
 }
 
-/// Notifications: what was delivered to this user (title, then body). Follows the request's own deep link.
+/// Notifications: what was delivered to this user (title, then body). Follows the request's own deep link. Passcodes are hidden as
+/// in the list on /notifications, before the snippet is cut: a cut could part a value from its name.
 public sealed class NotificationsSearchProvider(IPopDbContext db) : ISearchModuleProvider
 {
     public SearchModuleInfo Info { get; } = new(SearchModules.Notifications, "Notifications", "bell", 120);
@@ -74,8 +75,8 @@ public sealed class NotificationsSearchProvider(IPopDbContext db) : ISearchModul
         var hits = rows.Select(r =>
         {
             var match = SearchMatch.Classify(r.Title, s);
-            return new SearchHit(r.RequestId.ToString(), Info.Key, NotificationPlainText.Of(r.EventType, r.Title), $"{(r.Read ? "Read" : "Unread")} · {r.At.ToLocalTime():dd MMM HH:mm}",
-                match == SearchMatch.Body ? SearchText.Snippet(NotificationPlainText.Of(r.EventType, r.Body), s) : null,
+            return new SearchHit(r.RequestId.ToString(), Info.Key, PasscodeMask.Title(NotificationPlainText.Of(r.EventType, r.Title)), $"{(r.Read ? "Read" : "Unread")} · {r.At.ToLocalTime():dd MMM HH:mm}",
+                match == SearchMatch.Body ? SearchText.Snippet(PasscodeMask.Body(NotificationPlainText.Of(r.EventType, r.Body)), s) : null,
                 string.IsNullOrWhiteSpace(r.TargetUrl) || !r.TargetUrl.StartsWith('/') ? "/notifications" : r.TargetUrl, "bell", r.At, match);
         }).ToList();
         return SearchPage.Ready(Info.Key, hits, total, q.Page, q.PageSize);

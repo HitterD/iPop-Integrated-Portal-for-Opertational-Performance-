@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using IPop.Application.Attachments;
 using IPop.Application.Files;
 using IPop.Core.Entities;
+using IPop.Infrastructure.Files;
 using IPop.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -94,7 +95,7 @@ public sealed class AttachmentOptions
 /// Singleton: the service-account session id outlives a request scope.
 public sealed class SynologyAttachmentStore(
     IPopDbContext db, ISynologyGateway gw, AttachmentOptions opt, AttachmentSession session,
-    ILogger<SynologyAttachmentStore>? log = null) : IAttachmentStore
+    ILogger<SynologyAttachmentStore>? log = null, AttachmentFileCache? cache = null) : IAttachmentStore
 {
     public const long RemoteMediaMaxBytes = 200L * 1024 * 1024;
 
@@ -154,8 +155,10 @@ public sealed class SynologyAttachmentStore(
             if (full is null || !File.Exists(full)) return null;
             return (ToDto(row), File.OpenRead(full));
         }
-        var stream = await WithSessionAsync(sid => gw.DownloadAsync(opt.Server, sid, row.StoragePath, ct), ct);
-        return (ToDto(row), stream);
+        // The bytes of an id never change, so one local copy serves every later read. Access was checked by the caller.
+        Task<Stream> Download(CancellationToken c) => WithSessionAsync(sid => gw.DownloadAsync(opt.Server, sid, row.StoragePath, c), c);
+        return (ToDto(row), cache is null ? await Download(ct)
+            : await cache.OpenAsync(AttachmentFileCache.AttachmentKey(id), row.Size, Download, ct));
     }
 
     /// Soft-deletes the row and removes the file. The row is marked first so a NAS failure
@@ -168,6 +171,7 @@ public sealed class SynologyAttachmentStore(
             .AnyAsync(a => a.Id != id && a.StoragePath == row.StoragePath && a.DeletedAt == null, ct);
         row.DeletedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
+        cache?.Remove(AttachmentFileCache.AttachmentKey(id));
         if (sharedBytes) return;
         if (IsLocal(row.StoragePath))
         {
