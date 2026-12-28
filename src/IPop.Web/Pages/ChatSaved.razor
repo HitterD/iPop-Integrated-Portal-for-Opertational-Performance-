@@ -167,7 +167,7 @@
     protected override async Task OnInitializedAsync()
     {
         await ChatSvc.ConnectAsync();
-        await ChatSvc.LoadRoomsAsync();
+        await ChatSvc.EnsureRoomsAsync();
         BuildRoomNames();
         await RefreshAsync();
     }

@@ -234,7 +234,7 @@ public partial class ChatState : IAsyncDisposable
     public Task LoadMoreArchivedAsync() => LoadArchivedRoomsAsync(_archivedPage + 1);
 
     private bool _presenceSubscribed;
-    private IDisposable? _roomsChangedSub;
+    private IDisposable? _roomsChangedSub, _roomReadSub;
     private string _roomSearch = "";
     private CancellationTokenSource? _roomsReloadCts;
     private bool _connecting;
@@ -256,8 +256,9 @@ public partial class ChatState : IAsyncDisposable
             _auth.HubReconnected += OnAppHubReconnected;
             _presenceSubscribed = true;
         }
-        // Per-user room state (mute/archive/pin/read) changed in another of this user's tabs.
+        // Per-user room state (mute/archive/pin) changed in another of this user's tabs.
         _roomsChangedSub ??= _auth.On(RealtimeEvents.ChatRoomsChanged, ScheduleRoomsReload);
+        _roomReadSub ??= _auth.On<Guid, DateTime>(RealtimeEvents.ChatRoomRead, OnRoomRead);
 
         var baseUrl = _http.BaseAddress!;
         var hubUrl = new Uri(baseUrl, "hubs/chat");
@@ -330,6 +331,7 @@ public partial class ChatState : IAsyncDisposable
     {
         var gen = ++_roomsGen;
         using var presence = BeginPresenceRead();
+        using var reading = BeginRoomsRead();
         var directTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=direct&pageSize=50");
         var groupTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=groups&pageSize=50");
         await Task.WhenAll(directTask, groupTask);
@@ -373,6 +375,7 @@ public partial class ChatState : IAsyncDisposable
         var gen = _roomsGen;
         var next = _directPage + 1;
         using var presence = BeginPresenceRead();
+        using var reading = BeginRoomsRead();
         var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>($"/api/chat/rooms?tab=direct&page={next}&pageSize=50");
         if (gen != _roomsGen) return; // the list was reloaded/searched meanwhile
         if (res is not { IsOk: true, Value: { } r })
@@ -396,6 +399,7 @@ public partial class ChatState : IAsyncDisposable
         var gen = _roomsGen;
         var next = _groupPage + 1;
         using var presence = BeginPresenceRead();
+        using var reading = BeginRoomsRead();
         var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>($"/api/chat/rooms?tab=groups&page={next}&pageSize=50");
         if (gen != _roomsGen) return; // the list was reloaded/searched meanwhile
         if (res is not { IsOk: true, Value: { } r })
@@ -768,6 +772,7 @@ public partial class ChatState : IAsyncDisposable
         if (_hub?.State != HubConnectionState.Connected) return;
         if (!_markedRead.Add(messageId)) return;
         var roomId = ActiveRoomId;   // the chat this message is on screen in: another may be open by the time the hub answers
+        var readAt = ActiveMessages.FirstOrDefault(m => m.Id == messageId)?.CreatedAt;
         try
         {
             await _hub.InvokeAsync("MarkRead", messageId);
@@ -778,9 +783,14 @@ public partial class ChatState : IAsyncDisposable
             {
                 var idx = list.FindIndex(r => r.Id == roomId);
                 if (idx >= 0 && list[idx].HasUnreadMention)
+                {
                     list[idx] = list[idx] with { HasUnreadMention = false };
+                    ScheduleRoomsReload();   // a mention in a thread may still be unread: only the server knows
+                }
             }
             RoomListChanged?.Invoke();
+            // Also when the server had nothing to move (read elsewhere, and this tab missed it): the count here still goes.
+            if (roomId is { } read && readAt is { } at) OnRoomRead(read, at);
         }
         catch { _markedRead.Remove(messageId); }
     }
@@ -835,6 +845,8 @@ public partial class ChatState : IAsyncDisposable
             }
         }
         BumpRoomPreview(message, isSeen, incrementUnread: !isSeen && !isOwn);
+        // Read on another device before this push got here (two hubs, no order between them): the server has the count.
+        if (!isSeen && !isOwn && IsReadUpTo(message.RoomId, message.CreatedAt)) ScheduleRoomsReload();
         if (!isOwn && !message.IsDeleted) RaiseIncoming(message, isSeen);
         StateChanged?.Invoke();
     }
@@ -1272,6 +1284,7 @@ public partial class ChatState : IAsyncDisposable
         IsLoadingMessages = false;
         RoomsLoaded = false;
         _mentionFlags.Clear();
+        _readUpTo.Clear();
         _fresh.Clear();
         _failedVoices.Clear();
         Stickers = new([], [], [], []);
@@ -1290,6 +1303,7 @@ public partial class ChatState : IAsyncDisposable
             _presenceSubscribed = false;
         }
         _roomsChangedSub?.Dispose(); _roomsChangedSub = null;
+        _roomReadSub?.Dispose(); _roomReadSub = null;
         _roomsReloadCts?.Cancel();
         await DisposeHubAsync();
     }

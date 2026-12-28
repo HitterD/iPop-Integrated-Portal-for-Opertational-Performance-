@@ -81,7 +81,8 @@ public partial class NotificationChatPopupTests
             }
             if (path == "/api/chat/rooms" && request.Method == HttpMethod.Get)
             {
-                var items = query.Contains("tab=groups", StringComparison.OrdinalIgnoreCase) ? GroupRooms : DirectRooms;
+                var items = query.Contains("ids=") ? DirectRooms.Concat(GroupRooms).Where(r => query.Contains(r.Id.ToString())).ToList()
+                    : query.Contains("tab=groups", StringComparison.OrdinalIgnoreCase) ? GroupRooms : DirectRooms;
                 return JsonOk(new PagedResult<RoomListDto>(items, items.Count, 1, 50));
             }
             if (path.StartsWith("/api/chat/rooms/", StringComparison.Ordinal) && path.EndsWith("/messages", StringComparison.Ordinal))

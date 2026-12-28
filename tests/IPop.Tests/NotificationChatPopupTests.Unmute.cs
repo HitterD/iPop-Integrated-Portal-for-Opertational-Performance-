@@ -102,7 +102,7 @@ public partial class NotificationChatPopupTests
 
         Assert.Empty(h.Notifs.ChatPopups);
         Assert.DoesNotContain(h.Ctx.JSInterop.Invocations, i => i.Identifier.StartsWith("ipopSound.", StringComparison.Ordinal));
-        Assert.Single(h.Api.Requests, r => r.Path.StartsWith("/api/chat/rooms?tab=groups", StringComparison.Ordinal));
+        Assert.Single(h.Api.Requests, r => r.Path.StartsWith("/api/chat/rooms?", StringComparison.Ordinal));
     }
 
     [Theory]

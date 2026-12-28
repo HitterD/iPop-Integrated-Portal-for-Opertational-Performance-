@@ -46,8 +46,9 @@ public class ChatReadNotifierTests
 
     private sealed class Realtime : IRealtime
     {
+        public readonly ConcurrentQueue<(string Nik, string Evt, object? Payload)> Sent = new();
         public Task ToAllAsync(string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
-        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ToUserAsync(string nik, string evt, object? payload = null, CancellationToken ct = default) { Sent.Enqueue((nik, evt, payload)); return Task.CompletedTask; }
         public Task ToUsersAsync(IEnumerable<string> niks, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
         public Task ToGroupAsync(string group, string evt, object? payload = null, CancellationToken ct = default) => Task.CompletedTask;
     }
@@ -66,6 +67,7 @@ public class ChatReadNotifierTests
     {
         public readonly TestDb Db = new();
         public readonly Sink Sink = new();
+        public readonly Realtime Rt = new();
         public readonly Guid Room;
         public readonly IPop.Core.Entities.User Reader, Sender;
 
@@ -87,7 +89,7 @@ public class ChatReadNotifierTests
         public Task MarkReadViaHub(IPop.Core.Entities.User who, Guid messageId)
         {
             var hub = new ChatHub(new ChatService(Db.Db), System.Reflection.DispatchProxy.Create<IChatNotifier, SeenNotifier>(),
-                Db.Db, new Perms(), new Realtime(), Sink) { Context = new Ctx(Principal(who)) };
+                Db.Db, new Perms(), Rt, Sink) { Context = new Ctx(Principal(who)) };
             return hub.MarkRead(messageId);
         }
 
@@ -95,7 +97,7 @@ public class ChatReadNotifierTests
         {
             var http = new DefaultHttpContext { User = Principal(who) };
             return await ChatEndpoints.MarkRoomReadAsync(Room, http, new ChatService(Db.Db),
-                notifier ?? System.Reflection.DispatchProxy.Create<IChatNotifier, SeenNotifier>(), Db.Db, new Realtime(), default, Sink);
+                notifier ?? System.Reflection.DispatchProxy.Create<IChatNotifier, SeenNotifier>(), Db.Db, Rt, default, Sink);
         }
 
         public async Task<List<(Guid User, Guid Room)>> Settled(int expected)
@@ -119,6 +121,23 @@ public class ChatReadNotifierTests
         await r.MarkReadViaHub(r.Reader, msg);
 
         Assert.Equal([(r.Reader.Id, r.Room)], await r.Settled(1));
+    }
+
+    /// The reader's tabs: one "read up to here" per real advance; a repeat from the page is silent, one from outside re-reads the list.
+    [Fact]
+    public async Task The_readers_tabs_hear_of_a_read_only_when_it_moved()
+    {
+        using var r = new Rig();
+        var at = Ago(3);
+        var msg = r.FromSender(at);
+
+        await r.MarkReadViaHub(r.Reader, msg);
+        await r.MarkReadViaHub(r.Reader, msg);
+        await r.ReadViaEndpoint(r.Reader);
+
+        var sent = r.Rt.Sent.Where(e => e.Evt.StartsWith("chatRoom")).ToList();
+        Assert.Equal([("R1", RealtimeEvents.ChatRoomRead), ("R1", RealtimeEvents.ChatRoomsChanged)], sent.Select(e => (e.Nik, e.Evt)));
+        Assert.Equal([r.Room, at], Assert.IsType<RealtimeArgs>(sent[0].Payload).Values);
     }
 
     [Fact]
