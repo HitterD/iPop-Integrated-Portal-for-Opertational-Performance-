@@ -8,13 +8,12 @@ using IPop.Application.Tickets;
 namespace IPop.Tests;
 
 /// Which ticket references iDesk's "ipop" API accepts, so a fake iDesk refuses what the real one refuses
-/// (iDesk ipop-ticket.service.ts, main 624cb123):
-///   GET  tickets/{x}                    ticket number or ticket id (ASSUMED: item 809, see below)
+/// (iDesk PR #246, head 98e5229a):
+///   GET  tickets/{x}                    ticket number (case-sensitive) or hyphenated ticket id (any case)
 ///   GET  tickets/{x}/messages           ticket number only (getMessages)
 ///   POST tickets/{x}/messages           ticket number or ticket id (reply)
 ///   POST tickets/{x}/confirm-resolution ticket id only (ParseUUIDPipe, 400 otherwise)
-/// Assumption: iDesk main still looks GET tickets/{x} up by number only. The owner approved accepting a
-/// hyphenated UUID too (item 809, no iDesk PR yet); set readsById/ReadsById false for today's iDesk.
+/// PR #246 is not merged or deployed: iDesk main reads GET tickets/{x} by number only (readsById/ReadsById false).
 internal static partial class IdeskContract
 {
     [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase)]
@@ -38,11 +37,11 @@ internal static partial class IdeskContract
     }
 
     /// iDesk's HttpExceptionFilter body for a ticket it does not show this app.
-    public static object NotFoundBody(string reference, string path) => new
+    public static object NotFoundBody(string reference, bool chat = false) => new
     {
         statusCode = 404,
         timestamp = DateTime.UtcNow.ToString("O"),
-        path,
+        path = $"/v1/integrations/ipop/tickets/{Uri.EscapeDataString(reference)}{(chat ? "/messages" : "")}",
         message = $"No ticket {reference} visible to this app",
     };
 
@@ -64,7 +63,7 @@ internal static partial class IdeskContract
             var t = Tickets.FirstOrDefault(x => IsId(reference)
                 ? !chat && ReadsById && string.Equals(x.Id, reference, StringComparison.OrdinalIgnoreCase)
                 : x.Number == reference);
-            if (t is null) return Answer(HttpStatusCode.NotFound, NotFoundBody(reference, path));
+            if (t is null) return Answer(HttpStatusCode.NotFound, NotFoundBody(reference, chat));
             return Answer(HttpStatusCode.OK, chat
                 ? new { ticketNumber = t.Number, messages = Array.Empty<object>() }
                 : new

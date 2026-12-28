@@ -215,7 +215,7 @@ public class TicketSyncPerfTests
             app.MapGet("/tickets/{number}", async (string number) =>
             {
                 fake.Read.Enqueue(number);
-                var missing = Results.Json(IdeskContract.NotFoundBody(number, "/tickets/" + number), statusCode: 404);
+                var missing = Results.Json(IdeskContract.NotFoundBody(number), statusCode: 404);
                 // Sync and reconcile read by number: an id here would be a change of behaviour.
                 if (IdeskContract.IsId(number)) return missing;
                 if (fake._gate is { } gate) await gate.Task;
