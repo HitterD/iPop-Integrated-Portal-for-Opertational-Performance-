@@ -612,7 +612,8 @@
                         <div class="at-toast" role="status"><i data-lucide="circle-alert"></i><span><b>@man.Lead</b> @man.Text</span></div>
                     }
                     @* ---- Apple-style Composer ---- *@
-                    <div class="composer-wrap @(edit is null ? "" : "is-edit")" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")">
+                    <div class="composer-wrap @(edit is null ? "" : "is-edit")" @ref="composerWrapRef" data-uploading="@(uploading ? "true" : "false")"
+                         data-draft-room="@(draftPendingRoom is null ? openedRoomId : null)">
                         @* v6: emoji popover (smile inside the input) and the "+" menu; stickers live under "+". *@
                         @if (pickerOpen)
                         {
