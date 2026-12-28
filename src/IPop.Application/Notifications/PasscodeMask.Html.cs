@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,9 +13,16 @@ public static partial class PasscodeMask
     private const char Hidden = '\uE000', HiddenInUrl = '\uE001', Dropped = '\uE002';
 
     private static Regex? blockTag;
-    private static Regex BlockTag() => blockTag ??= new(@"^</?(?:p|div|br|hr|tr|li|ul|ol|h[1-6]|table|blockquote|pre|section|article|header|footer|details|summary)\b", Opt | Built);
+    private static Regex BlockTag() => blockTag ??= new(@"^</?(?:p|div|br|hr|tr|li|ul|ol|h[1-6]|table|dl|dt|blockquote|pre|section|article|header|footer|details|summary)\b", Opt | Built);
     private static Regex? cellTag;
-    private static Regex CellTag() => cellTag ??= new(@"^<t[dh]\b", Opt | Built);
+    private static Regex CellTag() => cellTag ??= new(@"^<(?:t[dh]|dd)\b", Opt | Built);
+
+    /// A name alone on its line and a value with digits alone on the next ("<p>PIN</p><p>4821</p>"). Only in markup, where a line is
+    /// a block of its own; any other word on either line and it stays. After PIN and OTP only digits count.
+    private static Regex? below;
+    private static Regex Below() => below ??= new("^ ?(?:(?:your|my|the|new|kode|ini|berikut) ){0,2}[*_~`]{0,3}(?:(?<n>" + Clear + ")" + UnderName + "(?:" + Digits + "|" + Mixed + ")|(?<n>" + Short + ")" + UnderName + Digits + ")" + Close + " ?$", Opt | RegexOptions.Multiline | Built);
+    private const string UnderName = After + KnownWord + @"{0,2}[*_~`]{0,3} ?\n ?[*_~`]{0,3}";
+
     /// Tags, comments and whole style/script blocks. One pass: a search that reached the end without finding its close is never
     /// started again, so broken markup costs no more than its length (ticket text comes from outside, unchecked). What is never
     /// closed counts as text, so a passcode in it is still hidden.
@@ -54,6 +62,8 @@ public static partial class PasscodeMask
     private static bool IsTag(string html, int at, string name) =>
         string.Compare(html, at, name, 0, name.Length, StringComparison.OrdinalIgnoreCase) == 0
         && at + name.Length < html.Length && !char.IsAsciiLetterOrDigit(html[at + name.Length]);
+
+    private static bool IsRow(string tag) => tag[1] == '/' ? IsTag(tag, 2, "tr") || IsTag(tag, 2, "table") : IsTag(tag, 1, "tr") || IsTag(tag, 1, "table");
 
     private const int Never = int.MaxValue;
 
@@ -100,6 +110,7 @@ public static partial class PasscodeMask
                     ? (WebUtility.HtmlDecode(html.Substring(i, n)), n) : (html[i].ToString(), 1);
                 for (var k = 0; k < value.Length; k++)
                 {
+                    if (char.GetUnicodeCategory(value[k]) == UnicodeCategory.Format) continue;   // soft hyphen, zero-width: not seen by the reader
                     var c = char.IsWhiteSpace(value[k]) ? ' ' : value[k];
                     if (c == ' ' && (text.Length == 0 || text[^1] is ' ' or '\n')) continue;   // as a browser draws it
                     Add(c, i, k == 0 ? length : 0);
@@ -114,8 +125,8 @@ public static partial class PasscodeMask
             Text(at, start);
             at = end;
             var tag = html.Substring(start, Math.Min(12, end - start));   // enough for the longest name
-            if (BlockTag().IsMatch(tag)) { cells = 0; if (text.Length > 0 && text[^1] != '\n' && !tag.StartsWith("</p", StringComparison.OrdinalIgnoreCase)) Add('\n', at, 0); }
-            else if (CellTag().IsMatch(tag) && cells++ > 0)
+            if (BlockTag().IsMatch(tag)) { if (IsRow(tag)) cells = 0; if (text.Length > 0 && text[^1] != '\n' && !tag.StartsWith("</p", StringComparison.OrdinalIgnoreCase)) Add('\n', at, 0); }
+            else if (CellTag().IsMatch(tag) && (cells++ > 0 || IsTag(tag, 1, "dd")))
             {
                 // "PIN | 4821" reads as "PIN: 4821".
                 if (text.ToString(Math.Max(0, text.Length - 3), Math.Min(3, text.Length)).TrimEnd() is { Length: > 0 } last && last[^1] is not (':' or '=')) Add(':', at, 0);
@@ -150,21 +161,64 @@ public static partial class PasscodeMask
             else previous = '\0';
         }
         Copy(html.Length);
-        return Addresses(result.ToString());
+        return InTags(result.ToString());
     }
 
-    /// Passcodes in the addresses inside tags (href="...?pwd=...").
-    private static string Addresses(string html)
+    /// Passcodes inside tags: in addresses (href="...?pwd=...") and in the text of title and alt.
+    private static string InTags(string html)
     {
         var result = new StringBuilder(html.Length);
         var at = 0;
         foreach (var (start, end) in Markup(html))
         {
-            result.Append(html, at, start - at).Append(MeetingFragment().Replace(UrlValue().Replace(html[start..end], "hidden"), ""));
+            result.Append(html, at, start - at).Append(Shown(MeetingFragment().Replace(UrlValue().Replace(html[start..end], "hidden"), "")));
             at = end;
         }
         return result.Append(html, at, html.Length - at).ToString();
     }
+
+    /// Title and alt, the attributes people read. The tag is read from its start as whole name=value pairs, the way a browser does,
+    /// so "title=" inside another value ("class='a title=PIN:4821 onclick=...'") is never taken for an attribute of its own.
+    private static string Shown(string tag)
+    {
+        if (tag.Length < 2 || !char.IsAsciiLetter(tag[1])) return tag;   // a closing tag or a comment
+        StringBuilder? result = null;
+        var copied = 0;
+        var i = 1;
+        int Until(Func<char, bool> stop) { while (i < tag.Length && !stop(tag[i])) i++; return i; }
+        Until(c => IsBlank(c) || c is '/' or '>');
+        while (Until(c => !IsBlank(c) && c != '/') < tag.Length && tag[i] != '>')
+        {
+            var name = i++;   // a "=" that comes first belongs to the name
+            var nameEnd = Until(c => IsBlank(c) || c is '/' or '>' or '=');
+            Until(c => !IsBlank(c));
+            if (i >= tag.Length || tag[i] != '=') continue;
+            i++;
+            if (Until(c => !IsBlank(c)) >= tag.Length || tag[i] == '>') break;
+            var start = i;
+            string value;
+            if (tag[i] is '"' or '\'')
+            {
+                var close = tag.IndexOf(tag[i], i + 1);
+                if (close < 0) break;
+                value = tag[(i + 1)..close];
+                i = close + 1;
+            }
+            else value = tag[start..Until(c => IsBlank(c) || c == '>')];
+            if (tag.AsSpan(name, nameEnd - name) is var n && !n.Equals("title", StringComparison.OrdinalIgnoreCase) && !n.Equals("alt", StringComparison.OrdinalIgnoreCase)) continue;
+            var hidden = Html(value);
+            if (hidden == value) continue;
+            // Always in quotes (bare, "hidden" would be an attribute of its own), and never with that quote inside: masking a tag
+            // written in the value may have added one.
+            var quote = tag[start] == '\'' ? '\'' : '"';
+            (result ??= new StringBuilder(tag.Length)).Append(tag, copied, start - copied).Append(quote)
+                .Append(hidden.Replace(quote.ToString(), quote == '"' ? "&quot;" : "&#39;")).Append(quote);
+            copied = i;
+        }
+        return result is null ? tag : result.Append(tag, copied, tag.Length - copied).ToString();
+    }
+
+    private static bool IsBlank(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
 
     /// Text from outside systems that may carry simple markup.
     public static string TextOrHtml(string? text) => text is not null && text.Contains("</", StringComparison.Ordinal) ? Html(text) : Body(text);
@@ -174,7 +228,7 @@ public static partial class PasscodeMask
     {
         text = MeetingFragment().Replace(text, m => new string(Dropped, m.Length));
         text = UrlValue().Replace(text, m => new string(HiddenInUrl, m.Length));
-        foreach (var rule in (Regex[])[Written(), Typed(), TypedBare(), TypedWord()])
+        foreach (var rule in (Regex[])[Written(), Typed(), TypedBare(), TypedWord(), Glued(), Below()])
             text = rule.Replace(text, m =>
             {
                 var name = m.Groups["n"] is { Success: true } n ? n : m.Groups[1];
