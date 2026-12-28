@@ -307,12 +307,13 @@ public sealed partial class NewsComposerService(IPopDbContext db, INewsService n
 
         // Preview always runs the same sanitizer the reader will run, so what the author sees here is
         // what a reader gets. A plain draft keeps its literal text — escaped, line breaks preserved
-        // as <br> — and is never interpreted as markup; an html draft goes through the allow-list.
-        var html = draft.BodyFormat == NewsHtml.BodyFormatHtml
-            ? NewsHtml.Sanitize(draft.Body)
-            : NewsHtml.Sanitize(NewsHtml.RenderPlainForPreview(draft.Body));
+        // as <br> — unless it is HTML the reader will show as such; html goes through the allow-list.
+        var (body, format) = NewsHtml.Normalize(draft.Body, draft.BodyFormat);
+        var html = format == NewsHtml.BodyFormatHtml
+            ? NewsHtml.Sanitize(body)
+            : NewsHtml.Sanitize(NewsHtml.RenderPlainForPreview(body));
         return new NewsPreviewDto(draft.Id, draft.Title ?? "", html,
-            NewsHtml.ToPlainText(draft.Body, draft.BodyFormat), draft.BodyFormat);
+            NewsHtml.ToPlainText(body, format), format);
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -438,8 +439,7 @@ public sealed partial class NewsComposerService(IPopDbContext db, INewsService n
     {
         draft.Type = post.Type;
         draft.Title = post.Title;
-        draft.Body = post.Body;
-        draft.BodyFormat = NormalizeBodyFormat(post.BodyFormat);
+        (draft.Body, draft.BodyFormat) = NewsHtml.Normalize(post.Body, post.BodyFormat);
         draft.RequiresAcknowledgement = post.RequiresAcknowledgement;
         draft.AckDueAt = post.AckDueAt;
         draft.IsPinned = post.IsPinned;

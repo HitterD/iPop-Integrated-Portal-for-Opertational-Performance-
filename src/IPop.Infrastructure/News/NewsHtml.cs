@@ -16,7 +16,7 @@ namespace IPop.Infrastructure.News;
 /// <para>External markup is limited to a strictly parsed YouTube id and a direct HTTPS mp4/webm
 /// URL. Neither is ever emitted by the server as caller-supplied HTML.</para>
 /// </summary>
-public static class NewsHtml
+public static partial class NewsHtml
 {
     public const string BodyFormatPlain = "plain";
     public const string BodyFormatHtml = "html";
@@ -164,11 +164,11 @@ public static class NewsHtml
     public static string ToPlainText(string? body, string? bodyFormat)
     {
         if (string.IsNullOrWhiteSpace(body)) return "";
+        (body, bodyFormat) = Normalize(body, bodyFormat);
         var text = string.Equals(bodyFormat, BodyFormatHtml, StringComparison.OrdinalIgnoreCase)
-            ? Regex.Replace(body, "<[^>]+>", " ")
-            : body;
-        var decoded = System.Net.WebUtility.HtmlDecode(text);
-        return Regex.Replace(decoded, @"\s+", " ").Trim();
+            ? Words(body)
+            : System.Net.WebUtility.HtmlDecode(body);
+        return Regex.Replace(text, @"\s+", " ").Trim();
     }
 
     /// True when the body carries any canonical internal media reference.
