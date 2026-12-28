@@ -175,7 +175,7 @@ public static partial class MeetingEndpoints
         {
             var userId = await GetUserIdAsync(http, db, ct);
             if (userId is null) return Results.Unauthorized();
-            var isMember = await db.ChatRoomMembers.AnyAsync(m => m.RoomId == roomId && m.UserId == userId.Value, ct);
+            var isMember = await db.ChatRoomMembers.AnyAsync(m => m.RoomId == roomId && m.UserId == userId.Value && m.LeftAt == null, ct);
             if (!isMember) return Results.Json(new { code = "forbidden", message = "Not a room member." }, statusCode: 403);
 
             var rows = await db.CalendarEvents.AsNoTracking()
