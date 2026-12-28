@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using IPop.Application.Files;
 
 namespace IPop.Infrastructure.Files;
@@ -56,6 +58,28 @@ public sealed class SynologySessionCache(TimeProvider? clock = null, TimeSpan? m
         sid = found ? s.Sid : Task.FromResult("");
         return found;
     }
+
+    /// <summary>
+    /// How long a stored password the NAS refused is remembered. The caller marks the stored row, but a caller who left
+    /// can't: the next request gets the refusal from here and marks it, without DSM counting the password once more.
+    /// </summary>
+    public static readonly TimeSpan RefusedFor = TimeSpan.FromMinutes(5);
+    private readonly ConcurrentDictionary<(Guid, string), (byte[] Login, DateTimeOffset Until)> _refused = new();
+    private readonly byte[] _refusedKey = RandomNumberGenerator.GetBytes(32);
+
+    /// Only a hash with a key of this process, never the password itself.
+    private byte[] HashLogin(string username, string password) =>
+        HMACSHA256.HashData(_refusedKey, Encoding.UTF8.GetBytes(username + "\0" + password));
+
+    public void RememberRefused(Guid userId, string server, string username, string password) =>
+        _refused[(userId, server)] = (HashLogin(username, password), _time.GetUtcNow() + RefusedFor);
+
+    /// <summary>Did the NAS refuse exactly this name and password lately? A changed password is a new one.</summary>
+    public bool WasRefused(Guid userId, string server, string username, string password) =>
+        _refused.TryGetValue((userId, server), out var r) && r.Until > _time.GetUtcNow()
+            && CryptographicOperations.FixedTimeEquals(r.Login, HashLogin(username, password));
+
+    public void ForgetRefused(Guid userId, string server) => _refused.TryRemove((userId, server), out _);
 
     /// <summary>
     /// How long a user who found no place in the sign-in queue is answered from memory. A page sends several requests
