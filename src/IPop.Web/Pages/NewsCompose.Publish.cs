@@ -58,7 +58,8 @@ public partial class NewsCompose
     /// Takes over what was typed just now and is not reported yet. True when there was something.
     private async Task<bool> PullBodyAsync()
     {
-        if (rte is null) return false;
+        // While the post is still on its way, the empty editor is not an answer.
+        if (rte?.Holds(body) != true) return false;
         var html = await rte.GetHtmlAsync();
         if (html == body) return false;
         body = html;

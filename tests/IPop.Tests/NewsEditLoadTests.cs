@@ -122,6 +122,24 @@ public class NewsEditLoadTests
     }
 
     [Fact]
+    public async Task Preview_while_the_post_is_still_loading_does_not_empty_it()
+    {
+        var context = new TaskCompletionSource();
+        var handler = new Handler(new(Type: "news", Title: "Move", Body: "<p>Old</p>", BodyFormat: "html")) { PostContext = context.Task };
+        using var ctx = ContextFor(handler);
+        var setHtml = Ready(ctx, complete: true);
+        ctx.JSInterop.Setup<string>("ipop.newsEditor.getHtml", _ => true).SetResult("");
+        var cut = Render(ctx);
+        await handler.PostContextAsked.Task.WaitAsync(TimeSpan.FromSeconds(20));   // the draft is here, the editor still shows nothing
+
+        cut.FindAll(".nc-top-actions button").Single(b => b.TextContent.Contains("Preview")).Click();
+        context.SetResult();
+
+        cut.WaitForAssertion(() => Assert.False(Update(cut).HasAttribute("disabled")));
+        Assert.Equal("<p>Old</p>", Assert.Single(setHtml.Invocations).Arguments[1]);
+    }
+
+    [Fact]
     public async Task Update_goes_off_when_the_editor_drops_something_after_loading()
     {
         using var ctx = Context(new(Type: "news", Title: "Move", Body: "<p>Old</p>", BodyFormat: "html"));
@@ -178,6 +196,8 @@ public class NewsEditLoadTests
         /// Someone saved this meanwhile: every autosave answers 409, a reload answers it.
         public string? Newer { get; init; }
         public string Saved { get; private set; } = "";
+        public Task PostContext { get; init; } = Task.CompletedTask;
+        public TaskCompletionSource PostContextAsked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private NewsDraftResultDto Draft(string? body, int version) => new(true, new(draftId, Guid.NewGuid(), "Jane Smith", PostId, "Move", 1, version, "active",
             snapshot! with { Body = body }, DateTime.UtcNow, DateTime.UtcNow), null);
 
@@ -187,6 +207,7 @@ public class NewsEditLoadTests
             if (req.Method == HttpMethod.Put && Newer is not null)
                 return new(HttpStatusCode.Conflict) { Content = JsonContent.Create(new NewsDraftResultDto(false, null, "version_conflict")) };
             if (req.Method == HttpMethod.Put) Saved = System.Text.Json.JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct)).RootElement.GetProperty("snapshot").GetProperty("body").GetString()!;
+            if (req.RequestUri!.AbsolutePath == $"/api/news/{PostId}") { PostContextAsked.TrySetResult(); await PostContext; }
             object? body = req.RequestUri!.AbsolutePath switch
             {
                 "/api/news/counts" => new { canManage = true },
