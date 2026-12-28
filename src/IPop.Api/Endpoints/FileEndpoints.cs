@@ -112,7 +112,7 @@ public static class FileEndpoints
             var p = string.IsNullOrWhiteSpace(path) ? "/" : path.Trim();
             try
             {
-                var r = await svc.ListFolderAsync(userId.Value, server, p, ct);
+                var r = await svc.BrowseFolderAsync(userId.Value, server, p, ct);
                 // Filter out #recycle from regular browse listings
                 if (!p.Contains("#recycle"))
                 {
@@ -331,7 +331,7 @@ public static class FileEndpoints
                 }
                 else
                 {
-                    var items = await svc.ListFolderAsync(userId.Value, server, targetPath, ct);
+                    var items = await svc.BrowseFolderAsync(userId.Value, server, targetPath, ct);
                     return Results.Ok(items);
                 }
             }
