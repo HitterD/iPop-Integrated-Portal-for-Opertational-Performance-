@@ -1,6 +1,7 @@
 // Directory desktop (Pages/Directory.Desktop.cs): endless list, the row menu next to its button, keys, the filter slider.
 let dotnet = null, scroller = null, io = null, listening = false;
 let placed = null, held = null, lastRow = null, hadPanel = false;
+let shimmer = null, shimmerIo = null;
 
 const pop = () => document.querySelector('.dx-pop');
 const anchorOf = el => el && document.querySelector(`[data-dx-anchor="${CSS.escape(el.dataset.dxFor)}"]`);
@@ -17,6 +18,7 @@ export function sync(ref, list, more) {
         io = null;
     }
     watchEnd(more);
+    watchShimmer();
     place();
     thumb();
     const panel = !!document.querySelector('.dx-panel');
@@ -34,6 +36,18 @@ function watchEnd(more) {
     io ??= new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) { io.disconnect(); call('LoadNext'); } },
         { root: scroller, rootMargin: '600px 0px' });
     io.observe(end);
+}
+
+// The "Loading more" placeholders animate only while they are on screen: a shimmer below the fold never stops
+// repainting and keeps an idle page busy.
+function watchShimmer() {
+    const end = scroller?.querySelector('.dx-endless') ?? null;
+    if (end === shimmer) return;
+    shimmerIo?.disconnect();
+    shimmer = end;
+    if (!end) return;
+    shimmerIo ??= new IntersectionObserver(entries => entries.forEach(e => e.target.classList.toggle('seen', e.isIntersecting)));
+    shimmerIo.observe(end);
 }
 
 function place() {
@@ -119,7 +133,8 @@ export function stop() {
     removeEventListener('resize', onResize);
     scroller?.removeEventListener('scroll', onScroll);
     io?.disconnect();
+    shimmerIo?.disconnect();
     held?.classList.remove('held');
-    dotnet = scroller = io = placed = held = lastRow = null;
+    dotnet = scroller = io = shimmerIo = shimmer = placed = held = lastRow = null;
     listening = hadPanel = false;
 }

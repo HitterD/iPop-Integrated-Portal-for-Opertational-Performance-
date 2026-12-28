@@ -198,7 +198,7 @@ public partial class Directory
     {
         try
         {
-            deskModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-desk.js?v=20261222-desk");
+            deskModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/directory-desk.js?v=20261228-idle");
             if (disposed) { await CleanupDesk(); return; }
             deskRef ??= DotNetObjectReference.Create(this);
             // After a failed page the list waits for Retry instead of asking again on every render.

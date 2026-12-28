@@ -320,6 +320,7 @@ mark.dir-hl { background: #ffe58f; color: inherit; border-radius: 3px; padding: 
 .skel.dx-sk-card { height: 172px; border-radius: 14px; }
 .dx-endless-row { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 20px 0 56px; }
 .dx-endless-row .skel:last-child { width: 180px; }
+.dx-endless:not(.seen) .skel { animation: none; }
 .dx-retry { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px; font-size: 13px; color: var(--dx-sub); }
 
 /* select mode: the action bar sits at the foot of the card, so the list does not move */
