@@ -55,7 +55,7 @@ internal static class NewsCoverThumbnail
             image.SaveAsWebp(ms, new WebpEncoder { Quality = 85, FileFormat = WebpFileFormatType.Lossy });
             return ms.Length < original.Length ? ms.ToArray() : original;
         }
-        catch (Exception e) when (e is UnknownImageFormatException or InvalidImageContentException or NotSupportedException) { return original; }
+        catch (Exception e) when (e is ImageFormatException or ImageProcessingException or NotSupportedException) { return original; }
     }
 
     private static bool IsWebp(Stream s)
