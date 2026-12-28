@@ -289,12 +289,13 @@ namespace IPop.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("FamilyId");
-
                     b.HasIndex("RefreshTokenHash")
                         .IsUnique();
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("FamilyId", "ExpiresAt")
+                        .HasFilter("\"RevokedAt\" IS NULL");
 
                     b.ToTable("AuthSessions");
                 });
@@ -4616,6 +4617,9 @@ namespace IPop.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeliveredAt")
+                        .HasFilter("\"QuietReason\" IS NOT NULL AND \"DoneAt\" IS NULL");
 
                     b.HasIndex("RequestId", "UserId")
                         .IsUnique();

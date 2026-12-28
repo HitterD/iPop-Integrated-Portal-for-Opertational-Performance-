@@ -321,7 +321,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
         b.Entity<AuthSession>(e =>
         {
             e.HasIndex(x => x.RefreshTokenHash).IsUnique();
-            e.HasIndex(x => x.FamilyId);
+            // Asked on every request (AccessTokenGuard). About 99% of the rows are revoked by refresh rotation; only live ones are indexed.
+            e.HasIndex(x => new { x.FamilyId, x.ExpiresAt }).HasFilter("\"RevokedAt\" IS NULL");
             e.HasOne(x => x.User).WithMany(u => u.Sessions).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         b.Entity<HrisSyncState>().HasData(new HrisSyncState { Id = 1 });
@@ -1096,6 +1097,8 @@ public class IPopDbContext(DbContextOptions<IPopDbContext> options) : DbContext(
             e.HasIndex(x => new { x.RequestId, x.UserId }).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.HasIndex(x => new { x.UserId, x.SnoozedUntil });
+            // The 08:00 and 13:00 summary (NotificationDigestWorker) asks for a few days of quiet rows, every minute of those hours.
+            e.HasIndex(x => x.DeliveredAt).HasFilter("\"QuietReason\" IS NOT NULL AND \"DoneAt\" IS NULL");
             e.Property(x => x.Status).HasMaxLength(32);
             e.Property(x => x.Channel).HasMaxLength(16);
             e.Property(x => x.LastError).HasMaxLength(500);
