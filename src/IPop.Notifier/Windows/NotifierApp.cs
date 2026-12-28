@@ -580,7 +580,8 @@ public sealed partial class NotifierApp : ApplicationContext
                     }
                 }
                 // A call in iPop (browser or phone) counts as busy too: no restart in the middle of it.
-                if (updater.Pending is not null) inCall = await InCallAsync();
+                if (updater.Pending is not null)
+                    inCall = await IPop.Application.Notifier.NotifierUpdatePolicy.CallStatusIfNeededAsync(updater.NextStep(RemoteBusy()), InCallAsync);
                 Post(StepUpdate);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
