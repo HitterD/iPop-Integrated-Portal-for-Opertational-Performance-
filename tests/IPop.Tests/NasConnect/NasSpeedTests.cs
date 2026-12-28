@@ -120,6 +120,15 @@ public class NasSpeedTests(ITestOutputHelper output)
 
     // ── A5: one site does not hold up the others ──
 
+    /// Each NAS its own transport: only the one that is down has the real 3 s connect limit (see LoopbackNas).
+    private sealed class ByPort(int deadPort, HttpMessageHandler works, HttpMessageHandler down) : HttpMessageHandler
+    {
+        private readonly HttpMessageInvoker _works = new(works), _down = new(down);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct) =>
+            (req.RequestUri!.Port == deadPort ? _down : _works).SendAsync(req, ct);
+        protected override void Dispose(bool disposing) { _works.Dispose(); _down.Dispose(); base.Dispose(disposing); }
+    }
+
     /// SPJ works, KRW is down; both behind the real NAS transport.
     private sealed class TwoSites : IDisposable
     {
@@ -135,7 +144,7 @@ public class NasSpeedTests(ITestOutputHelper output)
                 ["Synology:Servers:spj"] = Spj.Url, ["Synology:Servers:krw"] = Krw.Url,
                 ["Synology:CertificatePins:127_0_0_1"] = $"{Spj.Pin};{Krw.Pin}",
             }).Build();
-            _http = new HttpClient(HttpSynologyGateway.CreateHandler(new NasCertificatePins(cfg))) { Timeout = Timeout.InfiniteTimeSpan };
+            _http = new HttpClient(new ByPort(new Uri(Krw.Url).Port, LoopbackNas.Transport(cfg, dead: false), LoopbackNas.Transport(cfg, dead: true))) { Timeout = Timeout.InfiniteTimeSpan };
             Gateway = new HttpSynologyGateway(_http, cfg);
         }
 

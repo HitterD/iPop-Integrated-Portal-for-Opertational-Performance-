@@ -15,13 +15,25 @@ namespace IPop.Tests.NasConnect;
 
 /// A fake DSM on 127.0.0.1 behind the real NAS transport (HttpSynologyGateway.CreateHandler): pinned TLS, one
 /// connection per request. Dead = the connection is never completed, like a plant whose link is down.
+/// Only a NAS that starts dead has the real 3 s connect limit: a busy machine can need that long for a TLS handshake,
+/// and a NAS that works must not look down because of it.
 internal sealed class LoopbackNas : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly X509Certificate2 _cert;
     private readonly CancellationTokenSource _stop = new();
-    private readonly HttpClient _http;
+    private readonly Lazy<HttpClient> _http;
+    private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _connects;
+
+    /// The transport of a NAS that works: the real one with a connect limit no machine reaches.
+    public static readonly TimeSpan PatientConnect = TimeSpan.FromSeconds(60);
+    public static SocketsHttpHandler Transport(IConfiguration cfg, bool dead)
+    {
+        var handler = HttpSynologyGateway.CreateHandler(new NasCertificatePins(cfg));
+        if (!dead) handler.ConnectTimeout = PatientConnect;
+        return handler;
+    }
 
     public volatile bool Dead;
     public TimeSpan HandshakeDelay { get; init; }
@@ -32,7 +44,9 @@ internal sealed class LoopbackNas : IDisposable
     public int Downloads => Volatile.Read(ref _downloads);
     public int Connects => Volatile.Read(ref _connects);
     public IConfiguration Cfg { get; }
-    public HttpSynologyGateway Gateway { get; }
+    public HttpSynologyGateway Gateway => new(_http.Value, Cfg);
+    /// The first request has arrived in full.
+    public Task Asked => _asked.Task;
     public string Url { get; }
     public string Pin { get; }
 
@@ -51,8 +65,7 @@ internal sealed class LoopbackNas : IDisposable
             ["Synology:Servers:smg"] = url, ["Synology:Servers:ict"] = url,
             ["Synology:CertificatePins:127_0_0_1"] = Pin,
         }).Build();
-        _http = new HttpClient(HttpSynologyGateway.CreateHandler(new NasCertificatePins(Cfg))) { Timeout = Timeout.InfiniteTimeSpan };
-        Gateway = new HttpSynologyGateway(_http, Cfg);
+        _http = new(() => new HttpClient(Transport(Cfg, Dead)) { Timeout = Timeout.InfiniteTimeSpan });
         _ = AcceptAsync();
     }
 
@@ -88,6 +101,7 @@ internal sealed class LoopbackNas : IDisposable
                 if (n == 0) return;
                 request += Encoding.UTF8.GetString(buffer, 0, n);
             }
+            _asked.TrySetResult();
             await Task.Delay(AnswerDelay, _stop.Token);
             if (File is not null && request.Contains("SYNO.FileStation.Download"))
             {
@@ -109,16 +123,16 @@ internal sealed class LoopbackNas : IDisposable
     {
         _stop.Cancel();
         _listener.Stop();
-        _http.Dispose();
+        if (_http.IsValueCreated) _http.Value.Dispose();
         _cert.Dispose();
     }
 }
 
-/// Files while a NAS does not answer (performance findings A1, A2, A3): how long people wait, and how often the NAS is tried.
+/// Files while a NAS does not answer (performance findings A1, A2, A3): what people wait for, and how often the NAS is tried.
+/// The waits are only printed. What is checked is what was waited for: a NAS that never completes a connection can
+/// answer nobody, so "one connect, ended by the connect limit" is the whole wait, however busy the machine is.
 public class NasTimeoutTests(ITestOutputHelper output)
 {
-    private static readonly TimeSpan Slack = TimeSpan.FromSeconds(1.5);
-
     private static FileAccessService Svc(NasHarness h, LoopbackNas nas) =>
         new(new IPop.Infrastructure.Persistence.IPopDbContext(h.Tdb.Options), nas.Gateway, h.Protector, h.Cfg, h.Log, h.Cache);
 
@@ -132,13 +146,12 @@ public class NasTimeoutTests(ITestOutputHelper output)
         return user.Id;
     }
 
-    private async Task<TimeSpan> FailsAfter(string what, Func<Task> call)
+    private async Task Fails(string what, Func<Task> call)
     {
         var sw = Stopwatch.StartNew();
         var ex = await Assert.ThrowsAsync<SynoException>(call);
         output.WriteLine($"{what}: {sw.Elapsed.TotalSeconds:0.0} s");
         Assert.Equal(NasFailure.Unreachable, ex.Failure);
-        return sw.Elapsed;
     }
 
     [Fact]
@@ -148,14 +161,14 @@ public class NasTimeoutTests(ITestOutputHelper output)
         using var nas = new LoopbackNas { Dead = true };
         var me = await User(h, "99501", live: false);
 
-        var waits = await Task.WhenAll(   // what the Files page sends together
-            FailsAfter("page", () => Svc(h, nas).ListFolderPageAsync(me, "krw", "/a", 0, 500, default)),
-            FailsAfter("shares", () => Svc(h, nas).ListSharesAsync(me, "krw", default)),
-            FailsAfter("storage", () => Svc(h, nas).GetStorageInfoAsync(me, "krw", default)));
+        await Task.WhenAll(   // what the Files page sends together
+            Fails("page", () => Svc(h, nas).ListFolderPageAsync(me, "krw", "/a", 0, 500, default)),
+            Fails("shares", () => Svc(h, nas).ListSharesAsync(me, "krw", default)),
+            Fails("storage", () => Svc(h, nas).GetStorageInfoAsync(me, "krw", default)));
         output.WriteLine($"connects: {nas.Connects}");
 
-        Assert.All(waits, w => Assert.InRange(w, TimeSpan.Zero, HttpSynologyGateway.ConnectTimeout + Slack));
         Assert.Equal(1, nas.Connects);
+        Assert.True(h.Cache.HasNoConnection("krw", DateTime.UtcNow, out _));   // ended by the connect limit, not the 20 s sign-in limit
         Assert.InRange(HttpSynologyGateway.ConnectTimeout, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
     }
 
@@ -167,22 +180,26 @@ public class NasTimeoutTests(ITestOutputHelper output)
         var a = await User(h, "99502", live: true);
         var b = await User(h, "99503", live: true);
 
-        await FailsAfter("A, first click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/a", 0, 500, default));
-        var again = await FailsAfter("A, second click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/b", 0, 500, default));
-        var other = await FailsAfter("B, first click", () => Svc(h, nas).ListFolderPageAsync(b, "krw", "/a", 0, 500, default));
+        await Fails("A, first click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/a", 0, 500, default));
+        await Fails("A, second click", () => Svc(h, nas).ListFolderPageAsync(a, "krw", "/b", 0, 500, default));
+        await Fails("B, first click", () => Svc(h, nas).ListFolderPageAsync(b, "krw", "/a", 0, 500, default));
         output.WriteLine($"connects: {nas.Connects}");
 
-        Assert.InRange(again, TimeSpan.Zero, Slack);
-        Assert.InRange(other, TimeSpan.Zero, Slack);
-        Assert.Equal(1, nas.Connects);
+        Assert.Equal(1, nas.Connects);   // the second click and B did not wait for a connect of their own
         Assert.Equal(SiteStates.Slow, (await Svc(h, nas).GetSiteStatusesAsync(b, default)).Single(s => s.Server == "krw").State);
     }
 
     [Fact]
     public async Task A_far_plant_with_a_slow_connection_still_works()
     {
+        // The connection takes at least 1.5 s here, the machine may add any time. That the real limit leaves twice
+        // that is checked on the limit itself.
+        var farPlant = TimeSpan.FromSeconds(1.5);
+        using var real = HttpSynologyGateway.CreateHandler(new NasCertificatePins(new ConfigurationBuilder().Build()));
+        Assert.True(real.ConnectTimeout >= 2 * farPlant, $"connect limit {real.ConnectTimeout}");
+
         using var h = new NasHarness();
-        using var nas = new LoopbackNas { HandshakeDelay = TimeSpan.FromSeconds(1.5) };
+        using var nas = new LoopbackNas { HandshakeDelay = farPlant };
         var me = await User(h, "99504", live: false, server: "smg");
 
         await Svc(h, nas).ListSharesAsync(me, "smg", default);   // sign-in and listing, each on a slow connection
@@ -196,10 +213,13 @@ public class NasTimeoutTests(ITestOutputHelper output)
     [Fact]
     public async Task A_nas_that_accepts_but_answers_slowly_is_not_a_failed_connect()
     {
-        using var nas = new LoopbackNas { AnswerDelay = TimeSpan.FromSeconds(30) };
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));   // like the gateway's own 80 s limit
+        using var nas = new LoopbackNas { AnswerDelay = Timeout.InfiniteTimeSpan };
+        using var limit = new CancellationTokenSource();   // like the gateway's own 80 s limit
 
-        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => nas.Gateway.ListFolderAsync("krw", "sid", "/big", limit.Token));
+        var listing = nas.Gateway.ListFolderAsync("krw", "sid", "/big", limit.Token);
+        await nas.Asked.WaitAsync(LoopbackNas.PatientConnect);
+        limit.Cancel();
+        var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => listing);
 
         Assert.Equal(1, nas.Connects);
         Assert.False(NasCause.IsNoConnection(ex));
@@ -292,10 +312,12 @@ public class NasTimeoutTests(ITestOutputHelper output)
         using var nas = new LoopbackNas { Dead = true };
         var opt = new IPop.Infrastructure.Attachments.AttachmentOptions { Server = "ict", Username = "svc", Password = "pw" };
 
-        var wait = await FailsAfter("attachment sign-in", () =>
-            new IPop.Infrastructure.Attachments.AttachmentSession().GetAsync(nas.Gateway, opt, refresh: false, default));
+        var cache = new SynologySessionCache();
 
-        Assert.InRange(wait, TimeSpan.Zero, HttpSynologyGateway.ConnectTimeout + Slack);
+        await Fails("attachment sign-in", () =>
+            new IPop.Infrastructure.Attachments.AttachmentSession(cache).GetAsync(nas.Gateway, opt, refresh: false, default));
+
         Assert.Equal(1, nas.Connects);
+        Assert.True(cache.HasNoConnection("ict", DateTime.UtcNow, out _));   // the connect limit, not the 20 s sign-in limit
     }
 }

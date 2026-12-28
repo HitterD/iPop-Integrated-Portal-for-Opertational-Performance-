@@ -344,16 +344,30 @@ public class NasReviewFixTests
     }
 
     [Fact]
-    public async Task No_burst_across_a_window_boundary()
+    public void No_burst_across_a_window_boundary()
     {
-        // Same rule on a 2 s window: 5 attempts late in the first window, then one just after the boundary.
+        // Same rule, the test moves the window: 5 attempts late in the first window, then one just after the boundary.
         // A fixed window would allow 5 more there; the sliding window refuses until those 5 slide out.
-        using var limiter = new System.Threading.RateLimiting.SlidingWindowRateLimiter(
-            IPop.Api.Endpoints.FileCredentialLimits.Options(TimeSpan.FromSeconds(2)));
-        await Task.Delay(1700);
+        var options = IPop.Api.Endpoints.FileCredentialLimits.Options(TimeSpan.FromMilliseconds(10));
+        options.AutoReplenishment = false;
+        using var limiter = new System.Threading.RateLimiting.SlidingWindowRateLimiter(options);
+        void Slide(int segments)
+        {
+            for (var i = 0; i < segments; i++)
+            {
+                Thread.Sleep(limiter.ReplenishmentPeriod * 2);   // the limiter ignores a step sooner than one segment
+                Assert.True(limiter.TryReplenish());
+            }
+        }
+
+        Slide(options.SegmentsPerWindow - 1);
         for (var i = 0; i < IPop.Api.Endpoints.FileCredentialLimits.PermitLimit; i++) Assert.True(limiter.AttemptAcquire().IsAcquired);
-        await Task.Delay(500);
+        Slide(2);                                              // over the boundary
         Assert.False(limiter.AttemptAcquire().IsAcquired);
+        Slide(options.SegmentsPerWindow - 3);
+        Assert.False(limiter.AttemptAcquire().IsAcquired);     // one segment before those 5 slide out
+        Slide(1);
+        Assert.True(limiter.AttemptAcquire().IsAcquired);
     }
 
     [Fact]
