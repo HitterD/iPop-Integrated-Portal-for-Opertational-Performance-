@@ -153,7 +153,8 @@ public sealed partial class ChatService
     public async Task<PagedResult<RoomListDto>> GetArchivedRoomsAsyncImpl(Guid userId, int page, int pageSize, CancellationToken ct)
     {
         var archivedIds = db.ChatRoomUserSettings.Where(s => s.UserId == userId && s.IsArchived).Select(s => s.RoomId);
-        var q = db.ChatRooms.AsNoTracking().Where(r => archivedIds.Contains(r.Id) && r.IsActive);
+        var q = db.ChatRooms.AsNoTracking().Where(r => archivedIds.Contains(r.Id) && r.IsActive
+            && db.ChatRoomMembers.Any(m => m.RoomId == r.Id && m.UserId == userId && m.LeftAt == null));   // the archive flag outlives the membership
         var total = await q.CountAsync(ct);
         var rooms = await q.OrderByDescending(r => r.LastMessageAt).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var dtos = rooms.Select(r => new RoomListDto(r.Id, r.Type, r.Name, null, null, null, r.LastMessageAt == default ? null : r.LastMessageAt, 0, false, true, true, null, false, false, null, true, r.AvatarColor, r.AvatarUrl)).ToList();
