@@ -36,7 +36,7 @@ public class NotifierTicketDetailAndApprovalTests
 
         var id = Guid.NewGuid();
         var idesk = new StubIdesk();
-        idesk.Tickets[id.ToString("D")] = new(IdeskOutcome.Ok, Ticket(id, requester.Nik, agent.Nik));
+        idesk.Tickets["161226-ICT-0007"] = new(IdeskOutcome.Ok, Ticket(id, requester.Nik, agent.Nik));
         idesk.Messages["161226-ICT-0007"] = new(IdeskOutcome.Ok, new IdeskMessages(null, [
             new IdeskMessage("m1", "Rina Wulandari", true, "Sudah dicoba restart", [], DateTime.UtcNow.AddMinutes(-30)),
             new IdeskMessage("m2", agent.Name, false, "Saya ke sana 10 menit lagi", [], DateTime.UtcNow.AddMinutes(-5)),
@@ -167,7 +167,7 @@ public class NotifierTicketDetailAndApprovalTests
         public Task<IdeskResult<IReadOnlyList<TicketModuleDto>>> GetModulesAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskTicket>> CreateTicketAsync(string jsonBody, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskTicket>> GetTicketAsync(string ticketNumber, CancellationToken ct = default) =>
-            Task.FromResult(Tickets.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskTicket>(IdeskOutcome.NotFound));
+            Task.FromResult(IdeskContract.Read(Tickets, ticketNumber));
         public Task<IdeskResult<IReadOnlyList<IdeskTicket>>> ListByNikAsync(string nik, string state, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IdeskResult<IdeskMessages>> GetMessagesAsync(string ticketNumber, CancellationToken ct = default) =>
             Task.FromResult(Messages.TryGetValue(ticketNumber, out var r) ? r : new IdeskResult<IdeskMessages>(IdeskOutcome.NotFound));
