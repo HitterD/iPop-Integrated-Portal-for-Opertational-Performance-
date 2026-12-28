@@ -215,8 +215,9 @@ public partial class ChatState : IAsyncDisposable
     public bool HasMoreArchived => ArchivedRooms.Count < ArchivedTotal;
     public async Task LoadArchivedRoomsAsync(int page = 1)
     {
+        using var presence = BeginPresenceRead();
         var r = await _auth.GetAsync<PagedResult<RoomListDto>>($"/api/chat/rooms/archived?page={page}&pageSize=50");
-        var items = r?.Items.ToList() ?? [];
+        var items = presence.Apply(r?.Items.ToList() ?? []);
         ArchivedRooms = page == 1 ? items : MergeArchived(items);
         ArchivedTotal = r?.TotalCount ?? 0;
         _archivedPage = page;
@@ -328,6 +329,7 @@ public partial class ChatState : IAsyncDisposable
     public async Task LoadRoomsAsync()
     {
         var gen = ++_roomsGen;
+        using var presence = BeginPresenceRead();
         var directTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=direct&pageSize=50");
         var groupTask = _auth.GetResultAsync<PagedResult<RoomListDto>>("/api/chat/rooms?tab=groups&pageSize=50");
         await Task.WhenAll(directTask, groupTask);
@@ -338,13 +340,13 @@ public partial class ChatState : IAsyncDisposable
         // "No conversations yet". A real empty list still comes back Ok with Items = [].
         if (direct is { IsOk: true, Value: { } d })
         {
-            DirectRooms = d.Items.ToList();
+            DirectRooms = presence.Apply(d.Items.ToList());
             _directTotal = d.TotalCount;
             _directPage = 1;
         }
         if (group is { IsOk: true, Value: { } g })
         {
-            GroupRooms = g.Items.ToList();
+            GroupRooms = presence.Apply(g.Items.ToList());
             _groupTotal = g.TotalCount;
             _groupPage = 1;
         }
@@ -370,6 +372,7 @@ public partial class ChatState : IAsyncDisposable
     {
         var gen = _roomsGen;
         var next = _directPage + 1;
+        using var presence = BeginPresenceRead();
         var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>($"/api/chat/rooms?tab=direct&page={next}&pageSize=50");
         if (gen != _roomsGen) return; // the list was reloaded/searched meanwhile
         if (res is not { IsOk: true, Value: { } r })
@@ -383,7 +386,7 @@ public partial class ChatState : IAsyncDisposable
         _directTotal = r.TotalCount;
         _directPage = next;
         var fresh = r.Items.Where(i => DirectRooms.All(d => d.Id != i.Id));
-        DirectRooms.AddRange(fresh);
+        DirectRooms.AddRange(presence.Apply(fresh.ToList()));
         RoomListChanged?.Invoke();
         StateChanged?.Invoke();
     }
@@ -392,6 +395,7 @@ public partial class ChatState : IAsyncDisposable
     {
         var gen = _roomsGen;
         var next = _groupPage + 1;
+        using var presence = BeginPresenceRead();
         var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>($"/api/chat/rooms?tab=groups&page={next}&pageSize=50");
         if (gen != _roomsGen) return; // the list was reloaded/searched meanwhile
         if (res is not { IsOk: true, Value: { } r })
@@ -405,7 +409,7 @@ public partial class ChatState : IAsyncDisposable
         _groupTotal = r.TotalCount;
         _groupPage = next;
         var fresh = r.Items.Where(i => GroupRooms.All(d => d.Id != i.Id));
-        GroupRooms.AddRange(fresh);
+        GroupRooms.AddRange(presence.Apply(fresh.ToList()));
         RoomListChanged?.Invoke();
         StateChanged?.Invoke();
     }
@@ -429,6 +433,7 @@ public partial class ChatState : IAsyncDisposable
         }
         _roomSearch = query;
         var gen = ++_searchGen;
+        using var presence = BeginPresenceRead();
         var res = await _auth.GetResultAsync<PagedResult<RoomListDto>>($"/api/chat/rooms/search?q={Uri.EscapeDataString(query.Trim())}");
         if (gen != _searchGen || _roomSearch != query) return; // superseded by a newer query, or cleared
         if (res is not { IsOk: true, Value: { } r })
@@ -439,7 +444,7 @@ public partial class ChatState : IAsyncDisposable
             return;
         }
         RoomsError = ChatLoadError.None;
-        var flat = r.Items.ToList();
+        var flat = presence.Apply(r.Items.ToList());
         RoomSearchResults = flat;
         foreach (var room in flat.Where(room => room.HasUnreadMention)) _mentionFlags[room.Id] = true;
         RoomListChanged?.Invoke();
@@ -557,6 +562,7 @@ public partial class ChatState : IAsyncDisposable
         // may flicker for the wrong room, but both mutations read ActiveRoomId live and
         // the server re-checks role — so no wrong-target write is possible.
         GetResult<ChatRoomDto> res;
+        using var presence = BeginPresenceRead();
         try { res = await _auth.GetResultAsync<ChatRoomDto>($"/api/chat/rooms/{roomId}", ct); }
         catch (OperationCanceledException) { return; }
         if (ct.IsCancellationRequested || !IsCurrent(roomId, gen)) return;
@@ -571,7 +577,7 @@ public partial class ChatState : IAsyncDisposable
             StateChanged?.Invoke();
             return;
         }
-        ActiveRoom = room;
+        ActiveRoom = presence.Apply(room);
         SetPartFailed(details: true, failed: false);
         StateChanged?.Invoke();
     }

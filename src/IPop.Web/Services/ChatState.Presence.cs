@@ -9,6 +9,7 @@ public partial class ChatState
         // Patch the pushed status into the room lists (DM partner) and the open room's
         // members, so dots, header status and "N online" update without a reload.
         // The event is about anybody in the company: render only when it moved something shown here.
+        RememberPushedPresence(userId, status);
         var (direct, groups, archived, open) = (DirectRooms, GroupRooms, ArchivedRooms, ActiveRoom);
         DirectRooms = PatchRoomPresence(direct, userId, status);
         GroupRooms = PatchRoomPresence(groups, userId, status);
