@@ -27,7 +27,7 @@ public class LeavePresenceEndpointTests
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private static DateTime Day(int offset) => DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(offset), DateTimeKind.Utc);
 
-    private static async Task<(WebApplication App, HttpClient Client, FakeRealtime Rt)> StartAsync(TestDb t)
+    internal static async Task<(WebApplication App, HttpClient Client, FakeRealtime Rt)> StartAsync(TestDb t)
     {
         var rt = new FakeRealtime();
         var b = WebApplication.CreateBuilder();
@@ -49,7 +49,7 @@ public class LeavePresenceEndpointTests
         return (app, new HttpClient { BaseAddress = new Uri(app.Urls.First()) }, rt);
     }
 
-    private static async Task<JsonElement> Send(HttpClient c, HttpMethod method, string path, string nik, object? body = null)
+    internal static async Task<JsonElement> Send(HttpClient c, HttpMethod method, string path, string nik, object? body = null)
     {
         var req = new HttpRequestMessage(method, path) { Content = body is null ? null : JsonContent.Create(body) };
         req.Headers.Add("X-Test-Nik", nik);

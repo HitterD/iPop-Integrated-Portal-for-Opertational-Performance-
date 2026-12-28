@@ -78,10 +78,74 @@ public class LivePresenceTests
     [Fact]
     public void Hub_retry_backoff_widens_then_holds_at_a_minute()
     {
-        Assert.Equal(TimeSpan.FromSeconds(5), HubRetry.Delay(0));
-        Assert.Equal(TimeSpan.FromSeconds(15), HubRetry.Delay(1));
-        Assert.Equal(TimeSpan.FromSeconds(30), HubRetry.Delay(2));
-        Assert.Equal(TimeSpan.FromSeconds(60), HubRetry.Delay(3));
-        Assert.Equal(TimeSpan.FromSeconds(60), HubRetry.Delay(50));
+        foreach (var (attempt, seconds) in new[] { (0, 5), (1, 15), (2, 30), (3, 60), (50, 60) })
+        {
+            Assert.Equal(seconds, HubRetry.Delay(attempt, 0.5).TotalSeconds, 3);
+            Assert.Equal(seconds * 0.7, HubRetry.Delay(attempt, 0).TotalSeconds, 3);
+            Assert.Equal(seconds * 1.3, HubRetry.Delay(attempt, 1).TotalSeconds, 3);
+        }
+    }
+
+    /// Item 765: a deploy drops 300 tabs at once; no second may bring back more than a fraction of them.
+    [Fact]
+    public void Tabs_dropped_together_do_not_come_back_together()
+    {
+        var tabs = Enumerable.Range(0, 300).Select(i => i / 299.0).ToList();
+        int Busiest(Func<double, double> at) => tabs.GroupBy(t => Math.Floor(at(t))).Max(g => g.Count());
+        double Auto(double tab, int attempts) => Enumerable.Range(0, attempts).Sum(a => HubRetry.AutoDelay(a, tab)!.Value.TotalSeconds);
+        Assert.All(tabs, t => Assert.Equal(0, Auto(t, 1)));  // one person's blink: back at once
+        Assert.InRange(Busiest(t => Auto(t, 2)), 1, 45);    // that try failed for everybody: 1..8 s
+        Assert.InRange(Busiest(t => Auto(t, 5)), 1, 15);    // back after about 40 s of downtime
+        Assert.Null(HubRetry.AutoDelay(5, 0.5));
+    }
+
+    [Fact]
+    public void The_calls_hub_never_waits_the_long_first_spread()
+    {
+        Assert.Equal([0, 2, 10, 30], Enumerable.Range(0, 4).Select(a => HubRetry.AutoDelay(a, 0.5, urgent: true)!.Value.TotalSeconds));
+        Assert.Null(HubRetry.AutoDelay(4, 0.5, urgent: true));
+    }
+
+    /// The chat hub is behind the app hub on every try, the immediate one too: that is what makes one read of the list enough.
+    [Fact]
+    public void The_chat_hub_tries_half_a_second_after_the_app_hub()
+    {
+        for (var a = 0; a < 5; a++)
+        {
+            Microsoft.AspNetCore.SignalR.Client.RetryContext at = new() { PreviousRetryCount = a };
+            Assert.Equal(HubRetry.Policy().NextRetryDelay(at) + HubRetry.BehindAppHub, HubRetry.Policy(behind: HubRetry.BehindAppHub).NextRetryDelay(at));
+        }
+    }
+
+    private sealed class Counting : HttpMessageHandler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Asked = new();
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            Asked.Enqueue(req.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        }
+    }
+
+    /// Both hubs drop together. The chat hub reads the room list when it is back, so the app hub coming back first leaves
+    /// it, and the open room's members, alone (it used to read the same a moment earlier).
+    [Fact]
+    public async Task App_hub_back_before_the_chat_hub_leaves_the_reads_to_it()
+    {
+        using var ctx = new Bunit.BunitContext();
+        ctx.JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
+        var asked = new Counting();
+        using var http = new HttpClient(asked) { BaseAddress = new Uri("http://localhost/") };
+        const System.Reflection.BindingFlags Priv = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var auth = new AuthState(http, ctx.JSInterop.JSRuntime);
+        typeof(AuthState).GetField("_accessToken", Priv)!.SetValue(auth, "test");
+        var chat = new ChatState(auth, http);
+        var room = Guid.NewGuid();
+        typeof(ChatState).GetProperty(nameof(ChatState.ActiveRoomId))!.SetValue(chat, room);
+
+        typeof(ChatState).GetMethod("OnAppHubReconnected", Priv)!.Invoke(chat, null);
+        await Task.Delay(700);   // past the 300 ms debounce
+
+        Assert.DoesNotContain(asked.Asked, u => u.Contains("/api/chat/rooms"));
     }
 }

@@ -240,6 +240,9 @@ jobs:
       - name: Presence without NIK for an ordinary user (/hubs/app?idOnly=1, dots live by user id, no NIK frame; admin keeps the legacy event; same API)
         run: |
           NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/presence-idonly.browser.cjs
+      - name: Chat after every hub dropped (messages, unread and status missed meanwhile show; list read once; same API)
+        run: |
+          NODE_PATH="$RUNNER_TEMP/shell-browser/node_modules" BASE=http://127.0.0.1:5173 CHAT_API=http://127.0.0.1:5295 node tests/chat-reconnect.browser.cjs
       - name: Web host log
         if: failure()
         run: tail -n 80 "$RUNNER_TEMP/webhost.log" "$RUNNER_TEMP/chatapi.log" || true

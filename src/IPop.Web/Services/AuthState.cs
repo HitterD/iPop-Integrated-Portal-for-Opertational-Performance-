@@ -204,7 +204,7 @@ public class AuthState(HttpClient http, IJSRuntime js)
         var hubUrl = PresenceClient.HubUrl(new Uri(new Uri(http.BaseAddress!, "/"), "hubs/app"), _idOnly);
         _presence = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = HubAccessTokenAsync)
-            .WithAutomaticReconnect()
+            .WithAutomaticReconnect(HubRetry.Policy())
             .Build();
         // Admins (and, with Presence:LegacyForUnmarkedClients, unmarked tabs) still get presenceChanged(nik, ..);
         // every consumer reads the id event, so the legacy one is only acknowledged here (no missing-handler warning).

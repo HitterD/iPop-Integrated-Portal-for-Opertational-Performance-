@@ -25,8 +25,12 @@ public static class PresenceEndpoints
             var idle = devices.Beat(nik, req?.Device, req?.Idle == true, now);
             var row = await db.Users.AsNoTracking()
                 .Where(u => u.Nik == nik)
-                .Select(u => new { u.Id, u.PresenceManualStatus, u.PresenceBusyUntilUtc })
+                .Select(u => new { u.Id, u.PresenceManualStatus, u.PresenceBusyUntilUtc, u.PresenceLastSeenAt, u.PresenceIsIdle })
                 .FirstOrDefaultAsync(ct);
+            // The stored status without leave and with a Busy that may have run out: both can have changed while the API was
+            // down, and then the change is announced. Must come before the write below.
+            if (row is not null)
+                presence.Seed(nik, PresenceStatus.ComputeStatus(row.PresenceLastSeenAt, row.PresenceManualStatus, now, row.PresenceIsIdle));
             var manual = PresenceStatus.EffectiveManual(row?.PresenceManualStatus, row?.PresenceBusyUntilUtc, now);
             await db.Users.Where(u => u.Nik == nik)
                 .ExecuteUpdateAsync(s => s

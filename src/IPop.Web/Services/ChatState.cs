@@ -263,7 +263,7 @@ public partial class ChatState : IAsyncDisposable
 
         _hub = new HubConnectionBuilder()
             .WithUrl(hubUrl, o => o.AccessTokenProvider = _auth.HubAccessTokenAsync)
-            .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30)])
+            .WithAutomaticReconnect(HubRetry.Policy(behind: HubRetry.BehindAppHub))
             .Build();
 
         // Subscribe to server-to-client events
@@ -298,7 +298,7 @@ public partial class ChatState : IAsyncDisposable
             ConnectionChanged?.Invoke();
             // Auto-reconnect gave up: keep retrying so chat never dies until a page refresh.
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended,
-                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); });
+                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); }, HubRetry.BehindAppHub);
             return Task.CompletedTask;
         };
 
@@ -318,7 +318,7 @@ public partial class ChatState : IAsyncDisposable
         {
             // Automatic reconnect does not cover an initial StartAsync failure.
             _ = HubRetry.RunAsync(hub, () => _hub == hub && _auth.IsAuthenticated && !_auth.IsSuspended,
-                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); });
+                () => { ConnectionChanged?.Invoke(); _ = SafeAsync(RefreshOnReconnectAsync); }, HubRetry.BehindAppHub);
         }
         finally { _connecting = false; }
     }
@@ -1192,97 +1192,6 @@ public partial class ChatState : IAsyncDisposable
                 StateChanged?.Invoke();
             }
         }, TaskScheduler.Default);
-    }
-
-    private void OnPresenceChanged(Guid userId, string status)
-    {
-        // Patch the pushed status into the room lists (DM partner) and the open room's
-        // members, so dots, header status and "N online" update without a reload.
-        DirectRooms = PatchRoomPresence(DirectRooms, userId, status);
-        GroupRooms = PatchRoomPresence(GroupRooms, userId, status);
-        ArchivedRooms = PatchRoomPresence(ArchivedRooms, userId, status);
-        if (ActiveRoom is not null) ActiveRoom = PatchMemberPresence(ActiveRoom, userId, status);
-        StateChanged?.Invoke();
-        RefreshBackOn(userId, status);
-    }
-
-    internal static List<RoomListDto> PatchRoomPresence(List<RoomListDto> rooms, Guid userId, string status)
-    {
-        var i = rooms.FindIndex(r => r.Type == "dm" && r.RecipientUserId == userId);
-        if (i < 0) return rooms;
-        var copy = new List<RoomListDto>(rooms);
-        // A person has one DM with the viewer, but patch every match in case of duplicates.
-        for (; i < copy.Count; i++)
-            if (copy[i].Type == "dm" && copy[i].RecipientUserId == userId
-                && copy[i].PresenceStatus != status)
-                copy[i] = copy[i] with { PresenceStatus = status, BackOn = KeepBackOn(status, copy[i].BackOn) };
-        return copy;
-    }
-
-    /// OnlineCount mirrors the server (ChatService.GetRoomAsync): members whose status is "on".
-    internal static ChatRoomDto PatchMemberPresence(ChatRoomDto room, Guid userId, string status)
-    {
-        if (!room.Members.Any(m => m.UserId == userId && m.PresenceStatus != status))
-            return room;
-        var members = room.Members
-            .Select(m => m.UserId == userId
-                // Going offline live: they were here until just now.
-                ? m with { PresenceStatus = status, LastSeenAt = status == "off" ? DateTime.UtcNow : m.LastSeenAt, BackOn = KeepBackOn(status, m.BackOn) }
-                : m)
-            .ToList();
-        return room with { Members = members, OnlineCount = members.Count(m => m.PresenceStatus == "on") };
-    }
-
-    /// presenceChanged/chatRoomsChanged pushes sent while the app hub was down are lost:
-    /// re-read the room list and the open room's members (not its messages).
-    private void OnAppHubReconnected()
-    {
-        ScheduleRoomsReload();
-        if (ActiveRoomId is not null) _ = SafeAsync(() => LoadActiveRoomAsync());
-    }
-
-    /// chatRoomsChanged: reload only the room lists (debounced 300ms so a burst of mark-reads is
-    /// one fetch). Never touches ActiveMessages or scroll.
-    private void ScheduleRoomsReload()
-    {
-        _roomsReloadCts?.Cancel();
-        var cts = _roomsReloadCts = new CancellationTokenSource();
-        _ = Task.Delay(300, cts.Token).ContinueWith(t =>
-        {
-            if (t.IsCanceled || !_auth.IsAuthenticated) return Task.CompletedTask;
-            return SafeAsync(async () =>
-            {
-                await LoadRoomsAsync();
-                // An active sidebar search stays applied (its unread counts / previews refresh too).
-                if (RoomSearchResults is not null && _roomSearch.Length > 0) await SearchRoomsAsync(_roomSearch);
-                if (ArchivedRooms.Count > 0 || ArchivedTotal > 0) await LoadArchivedRoomsAsync();
-            });
-        }, TaskScheduler.Default);
-    }
-
-    /// Single-flight: reconnect, initial-connect retry and tab-return can fire together; they
-    /// share one resync instead of stacking duplicate room/history fetches.
-    private Task? _resync;
-    private Task RefreshOnReconnectAsync()
-    {
-        if (_resync is { IsCompleted: false }) return _resync;
-        return _resync = RefreshCoreAsync();
-    }
-
-    private async Task RefreshCoreAsync()
-    {
-        await LoadRoomsAsync();
-        await RestoreOutboxAsync();
-        if (ActiveRoomId is not null)
-        {
-            await LoadMessagesAsync(1);
-            await _hub!.InvokeAsync("JoinRoom", ActiveRoomId.Value);
-            // Messages that landed while the hub was down arrived via the page-1 reload, not
-            // newMessage, so nothing marked them read.
-            await MarkActiveRoomReadAsync();
-        }
-        // Drain offline queue (Task 17.2)
-        await DrainOfflineQueueAsync();
     }
 
     private async Task OnRemovedFromRoomAsync(Guid roomId)
