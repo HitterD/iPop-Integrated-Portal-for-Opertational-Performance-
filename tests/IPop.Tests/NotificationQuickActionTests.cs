@@ -25,7 +25,7 @@ public class NotificationQuickActionTests
         public List<string> Sent { get; } = [];
         public List<string> Read { get; } = [];
         public string Answer = "pending", MeetingStatus = "aktif", TaskStatus = "todo", MemoBody = "Warehouses close on 30 December.";
-        public bool Acknowledged, MemoHasFile, Gone, MemoHtml;
+        public bool Acknowledged, MemoHasFile, Gone, MemoHtml, MemoPlain;
         public int MemoVersion = 3;
         /// Status and code the next action is refused with; null = it succeeds.
         public (HttpStatusCode Status, string Code)? Refuse;
@@ -59,7 +59,7 @@ public class NotificationQuickActionTests
                 });
                 if (path == $"/api/news/{Memo}") return Ok(new NewsDetailDto(Memo, "memo", "Stock count", MemoBody, "published", Guid.NewGuid(), "Human Capital", "", null, null, null,
                     null, DateTime.UtcNow, false, null, true, [], [], Acknowledged, 0, 1, DateTime.UtcNow, DateTime.UtcNow, DateTime.UtcNow.AddDays(3),
-                    BodyFormat: MemoHtml || MemoBody.StartsWith('<') ? "html" : "plain", Attachments: MemoHasFile ? [new NewsAttachmentDto(Guid.NewGuid(), "plan.pdf", "application/pdf", 10)] : [], ContentVersion: MemoVersion));
+                    BodyFormat: !MemoPlain && (MemoHtml || MemoBody.StartsWith('<')) ? "html" : "plain", Attachments: MemoHasFile ? [new NewsAttachmentDto(Guid.NewGuid(), "plan.pdf", "application/pdf", 10)] : [], ContentVersion: MemoVersion));
                 if (path == $"/api/projects/tasks/{Task_}") return Ok(TaskDto());
                 return new(HttpStatusCode.NotFound);
             }
@@ -191,6 +191,21 @@ public class NotificationQuickActionTests
         var cut = Render(ctx, QuickKind.Memo, Memo);
         Assert.Empty(cut.FindAll("[data-a=confirm]"));
         if (file) Assert.Contains("Open it to read everything", cut.Markup);
+    }
+
+    /// A memo made through the API: markup in a body that is not marked as HTML.
+    [Theory]
+    [InlineData("<p>Dear all,</p><p>a &lt; b, pass<b>code</b>: 482913</p>", "Dear all,\na < b, passcode hidden", true)]
+    [InlineData("<p>Read <a href=\"https://example.invalid/\">this</a></p>", "Read this", false)]
+    [InlineData("Fill in <nama>, a < b", "Fill in <nama>, a < b", true)]
+    public async Task A_plain_memo_with_markup_reads_as_text(string body, string shown, bool confirm)
+    {
+        var api = new Api { MemoPlain = true, MemoBody = body };
+        var (ctx, _) = await Context(api);
+        using var _c = ctx;
+        var cut = Render(ctx, QuickKind.Memo, Memo);
+        Assert.Equal(shown, cut.Find(".notifs-dt-text").TextContent);
+        Assert.Equal(confirm ? 1 : 0, cut.FindAll("[data-a=confirm]").Count);
     }
 
     [Fact]
