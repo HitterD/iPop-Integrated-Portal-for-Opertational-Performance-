@@ -27,9 +27,25 @@ public sealed class SynologyAuth(ISynologyGateway gateway, SynologySessionCache 
         // own brake key, so user failures never stop chat attachments.
         var key = NasLoginBrake.KeyFor(server, kind == Kind.Service);
         ThrowIfHeld(key, server, userId);
-        if (pause)
+        if (pause) await sessions.LoginJitterAsync(ct);
+
+        // Sign-ins the NAS has not answered yet may all be refused, so they count too: a stored sign-in waits for
+        // room, a typed-in one takes its place at once. The place is given back however the sign-in ends.
+        using var place = kind switch
         {
-            await sessions.LoginJitterAsync(ct);
+            Kind.Stored => await sessions.Brake.WaitForPlaceAsync(key, ct),
+            Kind.Interactive => sessions.Brake.TakePlace(key),
+            _ => null,   // the service account signs in one at a time, on its own key
+        };
+        if (kind == Kind.Stored && place is null)
+        {
+            log.LogWarning("NAS sign-in not sent: server {Server}, no room within {Seconds} s, user {UserId}",
+                server, NasLoginBrake.MaxWait.TotalSeconds, userId);
+            if (userId is { } waited) sessions.RecordOutcome(waited, server, NasFailure.Unreachable, NasCause.Timeout);
+            throw Unreachable(server, NasCause.Timeout);
+        }
+        if (pause || place is { Waited: true })
+        {
             ThrowIfHeld(key, server, userId);   // another user's failure may have tripped it meanwhile
             if (sessions.TryGetUnreachable(server, DateTime.UtcNow, out var markCause, out _)) throw Unreachable(server, markCause);
         }
