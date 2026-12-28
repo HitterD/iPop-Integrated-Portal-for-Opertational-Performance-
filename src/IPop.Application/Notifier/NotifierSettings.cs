@@ -57,6 +57,10 @@ public sealed record NotifierSettings
     /// sounds as always, whatever the person picked for that module.
     public static bool IsSilent(string? sound) => sound == "none";
 
+    /// A mail tagged INFO: no pop-up and "For your info", even from a leader or VIP. The level alone is not enough:
+    /// news and system notices carry "info" too, for the tag filter only.
+    public static bool IsMailInfo(string? level, IReadOnlyList<string>? tags) => level == "info" && tags?.Contains("info") == true;
+
     public const int MaxVips = 50;
     public const string Act = "act", Msg = "msg", Info = "info";
     private static readonly string[] TierValues = [Act, Msg, Info];
@@ -207,12 +211,14 @@ public sealed record NotifierSettings
     /// it is a Message — yesterday's assignments must not crowd the box.
     public static readonly TimeSpan AssignedActFor = TimeSpan.FromHours(24);
 
-    /// "act" | "msg" | "info" for a notification of <paramref name="kind"/> with these settings. <paramref name="at"/>
+    /// "act" | "msg" | "info" for a notification of <paramref name="kind"/> with these settings (<paramref name="mailInfo"/>:
+    /// <see cref="IsMailInfo"/>). <paramref name="at"/>
     /// (when it arrived), <paramref name="read"/> and <paramref name="now"/> (default: the clock) only matter for
     /// "ticketassigned": Needs action only while unread and younger than <see cref="AssignedActFor"/>.
     public string TierFor(string kind, string? eventType, string? priority, bool fromLeaderOrVip,
-        DateTime? at = null, bool read = false, DateTime? now = null)
+        DateTime? at = null, bool read = false, DateTime? now = null, bool mailInfo = false)
     {
+        if (mailInfo) return Info;
         if (AlwaysAct(eventType, priority, fromLeaderOrVip)) return Act;
         var tier = Tiers.TryGetValue(kind, out var t) && TierValues.Contains(t) ? t : DefaultTier(kind);
         if (tier == Act && kind == "ticketassigned" && (read || (at is { } a && (now ?? DateTime.UtcNow) - a.ToUniversalTime() >= AssignedActFor)))

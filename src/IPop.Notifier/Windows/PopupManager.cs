@@ -58,11 +58,13 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     /// Everything still unread from while the PC was off. Only Needs action opens windows, one at a time (the next
     /// opens when that one is closed, read or answered). Messages collapse into toasts: one per conversation (chat,
     /// iDesk ticket chat) as before, one per module for the rest ("5 unread · newest title"). For your info stays in
-    /// the Inbox.
+    /// the Inbox, and so do the ones the server keeps quiet and mass mail (<see cref="QuietRules.NoCatchUp"/>).
     public void ShowBacklog(IReadOnlyList<Notice> items)
     {
         var s = settings.Effective(DateTime.UtcNow);
-        var fresh = items.Where(n => !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id)).Select(Classify).ToList();
+        // Quiet ones are not marked as shown: a conversation's row comes back under the same id with a newer message.
+        var fresh = items.Where(n => !n.NoCatchUp && !state.Shown.Contains(n.Id) && backlog.All(b => b.Id != n.Id))
+            .Select(n => Classify(n).Shielded(state.HideContent)).ToList();
         foreach (var n in fresh.Where(n => n.Tier == NotifierSettings.Info)) state.Shown.Add(n.Id);
         foreach (var group in fresh.Where(n => n.Tier == NotifierSettings.Msg).GroupBy(n => IsConversation(n) ? "c" + (n.TargetUrl ?? n.Id.ToString()) : "m" + n.Module))
         {
@@ -127,11 +129,18 @@ public sealed partial class PopupManager(IPopClient api, SettingsService setting
     public void Show(Notice n)
     {
         if (state.Shown.Contains(n.Id)) return;
-        state.Shown.Add(n.Id);
         if (state.LastShownAt is null || n.At > state.LastShownAt) state.LastShownAt = n.At;
+        if (n.NoPopup)
+        {
+            Log.Info("popup", "no pop-up: " + (n.QuietReason ?? "info"));
+            state.Save();
+            CountChanged?.Invoke();
+            return;
+        }
+        state.Shown.Add(n.Id);
 
         var s = settings.Effective(DateTime.UtcNow);
-        n = n.Classified(s, leaders);
+        n = n.Classified(s, leaders).Shielded(state.HideContent);
         var popupsOff = s.Popups != "on";
         // The same chat message already shown as a chat toast (or the same emergency as its chat window): not twice.
         if (n.Module == "chat" && n.EventType is "chat.mention" or "chat.emergency"

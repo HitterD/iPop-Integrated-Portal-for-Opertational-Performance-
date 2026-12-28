@@ -625,6 +625,13 @@
 
   // ── per module ────────────────────────────────────────────────────────────
   async function load() {
+    // Hide content: who or which app, nothing more, so no detail is read. A window the person opened shows it all.
+    if (N.hideContent && !MANUAL) {
+      const label = N.module === 'tickets' ? 'Open in iDesk' : N.module === 'chat' ? 'Open chat' : 'Open in iPop';
+      view.more = false;
+      view.tools = [openTool(label, null, true), ...(N.kind === 'approval' ? [] : [readTool]), ...(N.tier === 'act' ? [snoozeTool(false)] : [])];
+      return;
+    }
     // A detail read that failed (not "not found / not yours") is said on screen with Retry instead of a silent short version.
     const v = view;
     const track = async (method, path, body) => {

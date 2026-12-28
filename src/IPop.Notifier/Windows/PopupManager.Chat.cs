@@ -22,6 +22,7 @@ public sealed partial class PopupManager
     /// (or, when nobody is typing in the card, takes its place and the previous one folds into the summary).
     public void ShowChat(Notice n)
     {
+        n = n.Shielded(state.HideContent);
         var s = settings.Effective(DateTime.UtcNow);
         var held = Held(n, s);
         if (s.Popups != "on" && !s.UrgentBreaksThrough) return; // the toast path holds it; the Inbox has it anyway

@@ -15,6 +15,12 @@ for (const c of cases) {
   const kind = t.kindOf(c.eventType, c.priority, c.targetUrl);
   assert.equal(kind, c.kind, "kind of " + label);
   const at = c.ageHours != null ? new Date(NOW - c.ageHours * 3600e3).toISOString() : undefined;
+  // Cases with a level (the server's tag fields) depend on the row, so they go through classify() like the Inbox does.
+  if (c.level) {
+    const row = { eventType: c.eventType, priority: c.priority, level: c.level, tags: c.tags, actorId: "a" };
+    assert.equal(t.classify(row, c.leader ? { leaders: [{ id: "a" }] } : {}, NOW).tier, c.tier, "classify " + label);
+    continue;
+  }
   assert.equal(t.tierFor(kind, c.eventType, c.priority, c.leader, {}, at, !!c.read, NOW), c.tier, "tier of " + label);
   // classify() reads the row's own at / isRead.
   if (!c.leader) assert.equal(t.classify({ eventType: c.eventType, priority: c.priority, targetUrl: c.targetUrl, at, isRead: !!c.read }, {}, NOW).tier, c.tier, "classify " + label);

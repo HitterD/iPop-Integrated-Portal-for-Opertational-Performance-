@@ -12,7 +12,7 @@ public class NotifierTierTests
     /// AgeHours / Read (optional, 1.5.1): how old the notification is and whether it was opened — an iDesk ticket
     /// assigned to me is Needs action only while unread and under 24 h.
     public sealed record TierCase(string? EventType, string? Priority, bool Leader, string Kind, string Tier, string? TargetUrl = null,
-        double? AgeHours = null, bool Read = false);
+        double? AgeHours = null, bool Read = false, string? Level = null, string[]? Tags = null);
 
     private static readonly DateTime Now = new(2026, 11, 21, 8, 0, 0, DateTimeKind.Utc);
 
@@ -34,7 +34,8 @@ public class NotifierTierTests
         var kind = NotifierSettings.KindOf(c.EventType, c.Priority, c.TargetUrl);
         Assert.Equal(c.Kind, kind);
         DateTime? at = c.AgeHours is { } h ? Now.AddHours(-h) : null;
-        Assert.Equal(c.Tier, NotifierSettings.Parse(null).TierFor(kind, c.EventType, c.Priority, c.Leader, at, c.Read, Now));
+        Assert.Equal(c.Tier, NotifierSettings.Parse(null).TierFor(kind, c.EventType, c.Priority, c.Leader, at, c.Read, Now,
+            NotifierSettings.IsMailInfo(c.Level, c.Tags)));
     }
 
     [Fact]
