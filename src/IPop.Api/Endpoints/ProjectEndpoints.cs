@@ -88,7 +88,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.create", result.Project!.Id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Project!.Id);
+            await PushProjectChangedAsync(db, realtime, result.Project!.Id);
             await SyncProjectRoomLiveAsync(db, chat, result.Project!.Id, added: null, removed: null);
             return Results.Ok(result.Project);
         }); // any signed-in user may create a project (decision 2026-09-23)
@@ -113,7 +113,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.update", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Project);
         }).RequirePermission("projects.write");
 
@@ -137,7 +137,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.delete", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.admin");
 
@@ -162,7 +162,7 @@ public static class ProjectEndpoints
             var result = await svc.CreateGroupAsync(actor.Value, id, req, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.group.create", result.Group!.Id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Group);
         }).RequirePermission("projects.write");
 
@@ -174,7 +174,7 @@ public static class ProjectEndpoints
             var result = await svc.UpdateGroupAsync(actor.Value, groupId, req, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.group.update", groupId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Group!.ProjectId);
+            await PushProjectChangedAsync(db, realtime, result.Group!.ProjectId);
             return Results.Ok(result.Group);
         }).RequirePermission("projects.write");
 
@@ -186,7 +186,7 @@ public static class ProjectEndpoints
             var result = await svc.ReorderGroupsAsync(actor.Value, id, req, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.group.reorder", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -199,7 +199,7 @@ public static class ProjectEndpoints
             var result = await svc.DeleteGroupAsync(actor.Value, groupId, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.group.delete", groupId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
+            await PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -212,7 +212,7 @@ public static class ProjectEndpoints
             var result = await svc.RestoreGroupAsync(actor.Value, id, snapshot, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.group.restore", snapshot.GroupId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Group);
         }).RequirePermission("projects.write");
 
@@ -224,7 +224,7 @@ public static class ProjectEndpoints
             var result = await svc.MoveTaskToGroupAsync(actor.Value, taskId, req, ct);
             if (!result.Success) return GroupError(result.Error);
             await Audit(http, db, "projects.task.group", taskId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Task!.ProjectId);
+            await PushProjectChangedAsync(db, realtime, result.Task!.ProjectId);
             return Results.Ok(result.Task);
         }).RequirePermission("projects.write");
 
@@ -312,7 +312,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.member.add", $"{id}:{req.UserId}", ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             var addedId = req.UserId != Guid.Empty ? req.UserId
                 : await db.Users.AsNoTracking().Where(u => u.Nik == (req.Nik ?? "").Trim()).Select(u => u.Id).FirstOrDefaultAsync(ct);
             await SyncProjectRoomLiveAsync(db, chat, id, added: addedId, removed: null);
@@ -334,7 +334,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.member.role", $"{id}:{userId}:{req.Role}", ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -358,7 +358,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.member.remove", $"{id}:{userId}", ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id, also: userId);
             await SyncProjectRoomLiveAsync(db, chat, id, added: null, removed: userId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
@@ -437,7 +437,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.create", result.Task!.Id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
+            await PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(result.Task);
         }).RequirePermission("projects.write");
 
@@ -461,7 +461,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.update", taskId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Task!.ProjectId);
+            await PushProjectChangedAsync(db, realtime, result.Task!.ProjectId);
             return Results.Ok(result.Task);
         }).RequirePermission("projects.write");
 
@@ -486,7 +486,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.delete", taskId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, task?.ProjectId);
+            await PushProjectChangedAsync(db, realtime, task?.ProjectId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -505,7 +505,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.assign", $"{taskId}:{req.UserId}", ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -523,7 +523,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.unassign", $"{taskId}:{userId}", ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -564,7 +564,7 @@ public static class ProjectEndpoints
             }
 
             await Audit(http, db, "projects.task.move", taskId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Task?.ProjectId ?? await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, result.Task?.ProjectId ?? await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(result.Task);
         }).RequirePermission("projects.write");
 
@@ -761,7 +761,7 @@ public static class ProjectEndpoints
                 };
                 return Results.Json(new { code = result.Error, message = result.Error }, statusCode: statusCode);
             }
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -778,7 +778,7 @@ public static class ProjectEndpoints
                 var statusCode = result.Error == "forbidden" ? 403 : 422;
                 return Results.Json(new { code = result.Error, message = result.Error }, statusCode: statusCode);
             }
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -859,7 +859,7 @@ public static class ProjectEndpoints
             await IPop.Infrastructure.Projects.ProjectNeeds.MentionSeenAsync(needs, taskId, userId.Value);
             var author = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
             await IPop.Infrastructure.Projects.ProjectCommentMentions.NotifyAsync(db, gateway, taskId, comment.Id, userId.Value, comment.Content, ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(new TaskCommentDto(comment.Id, author?.Name ?? "Unknown", author?.Nik ?? "", comment.Content, comment.ParentCommentId, comment.CreatedAt, comment.AuthorId));
         }).RequirePermission("projects.write");
 
@@ -890,7 +890,7 @@ public static class ProjectEndpoints
             });
             await IPop.Infrastructure.Projects.ProjectNotifications.StageCommentDeletedAsync(db, comment.Id, ct);
             await IPop.Infrastructure.Notifications.TargetNotifications.SaveSkippingDeletedAsync(db, ct);
-            await PushProjectChangedAsync(realtime, taskProjectId);
+            await PushProjectChangedAsync(db, realtime, taskProjectId);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -963,7 +963,7 @@ public static class ProjectEndpoints
             await db.SaveChangesAsync(ct);
 
             var uploader = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value, ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(new TaskAttachmentDto(att.Id, att.FileName, att.FileSize, uploader?.Name ?? "Unknown", att.SynologyServer, att.SynologyPath, att.CreatedAt));
         }).RequirePermission("projects.write");
 
@@ -1007,7 +1007,7 @@ public static class ProjectEndpoints
                 Action = "attachment_removed", OldValue = att.FileName, CreatedAt = DateTime.UtcNow
             });
             await db.SaveChangesAsync(ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1027,7 +1027,7 @@ public static class ProjectEndpoints
                 var result = await files.UploadAsync(userId.Value, taskId, kind ?? ProjectTaskFile.KindAttachment,
                     file.FileName, file.ContentType, stream, ct);
                 if (!result.Success) return TaskFileError(result.Error);
-                await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+                await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
                 return Results.Ok(result.Value);
             }
             catch (IPop.Application.Attachments.AttachmentRejectedException ex)
@@ -1062,7 +1062,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var result = await files.DeleteAsync(userId.Value, taskId, fileId, ct);
             if (!result.Success) return TaskFileError(result.Error);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1121,7 +1121,7 @@ public static class ProjectEndpoints
             await db.SaveChangesAsync(ct);
 
             var rows = await db.ProjectTaskReminders.AsNoTracking().Where(r => r.TaskId == taskId).OrderByDescending(r => r.OffsetHours).ToListAsync(ct);
-            await PushProjectChangedAsync(realtime, await TaskProjectIdAsync(db, taskId, ct));
+            await PushProjectChangedAsync(db, realtime, await TaskProjectIdAsync(db, taskId, ct));
             return Results.Ok(rows.Select(r => new TaskReminderDto(r.Id, r.OffsetHours, r.SentAt)));
         }).RequirePermission("projects.write");
 
@@ -1194,7 +1194,7 @@ public static class ProjectEndpoints
                 return r.Error == "not_found"
                     ? Results.Json(new { code = "template_not_found", message = "Template not found." }, statusCode: 404)
                     : Results.Json(new { code = r.Error ?? "create_failed", message = r.Error }, statusCode: 422);
-            await PushProjectChangedAsync(realtime, r.Value.Id);
+            await PushProjectChangedAsync(db, realtime, r.Value.Id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1241,7 +1241,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await ms.CreateAsync(userId.Value, id, req, MilestoneToday(localToday), ct);
             if (!r.Success) return MilestoneError(r.Error);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1256,7 +1256,7 @@ public static class ProjectEndpoints
                 if (userId is null) return Results.Unauthorized();
                 var r = await ms.UpdateAsync(userId.Value, id, milestoneId, req, MilestoneToday(localToday), ct);
                 if (!r.Success) return MilestoneError(r.Error);
-                await PushProjectChangedAsync(realtime, id);
+                await PushProjectChangedAsync(db, realtime, id);
                 return Results.Ok(r.Value);
             }).RequirePermission("projects.write");
         }
@@ -1271,7 +1271,7 @@ public static class ProjectEndpoints
                 if (userId is null) return Results.Unauthorized();
                 var r = await ms.SetAchievedAsync(userId.Value, id, milestoneId, achieved, MilestoneToday(localToday), ct);
                 if (!r.Success) return MilestoneError(r.Error);
-                await PushProjectChangedAsync(realtime, id);
+                await PushProjectChangedAsync(db, realtime, id);
                 return Results.Ok(r.Value);
             }).RequirePermission("projects.write");
         }
@@ -1283,7 +1283,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await ms.DeleteAsync(userId.Value, id, milestoneId, ct);
             if (!r.Success) return MilestoneError(r.Error);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1366,7 +1366,7 @@ public static class ProjectEndpoints
             var result = await svc.SetTaskDependenciesAsync(userId.Value, taskId, req, ct);
             if (!result.Success) return Phase2Error(result.Error);
             await Audit(http, db, "projects.task.dependencies", taskId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, result.Task!.ProjectId);
+            await PushProjectChangedAsync(db, realtime, result.Task!.ProjectId);
             return Results.Ok(result.Task);
         }).RequirePermission("projects.write");
 
@@ -1379,7 +1379,7 @@ public static class ProjectEndpoints
             var result = await svc.RestoreTasksAsync(userId.Value, id, req.BatchId, ct);
             if (!result.Success) return Phase2Error(result.Error);
             await Audit(http, db, "projects.task.restore", req.BatchId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -1392,7 +1392,7 @@ public static class ProjectEndpoints
             var result = await svc.BulkUpdateTasksAsync(userId.Value, projectId, req, ct);
             if (!result.Success) return Phase2Error(result.Error);
             await Audit(http, db, $"projects.task.bulk.{req.Action}", projectId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
+            await PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(result);
         }).RequirePermission("projects.write");
 
@@ -1418,7 +1418,7 @@ public static class ProjectEndpoints
             var result = await statuses.SaveAsync(id, userId.Value, req, ct);
             if (!result.Success) return StatusError(result.Error);
             await Audit(http, db, "projects.statuses.save", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Data);
         }).RequirePermission("projects.write");
 
@@ -1431,7 +1431,7 @@ public static class ProjectEndpoints
             var result = await statuses.SaveTabsAsync(id, userId.Value, req, ct);
             if (!result.Success) return StatusError(result.Error);
             await Audit(http, db, "projects.tabs.save", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Data);
         }).RequirePermission("projects.write");
 
@@ -1476,7 +1476,7 @@ public static class ProjectEndpoints
             var r = await svc.SaveAsync(id, userId.Value, req, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.form.save", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1498,7 +1498,7 @@ public static class ProjectEndpoints
             var r = await svc.SubmitAsync(projectId, userId.Value, req, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.form.submit", projectId.ToString(), ct);
-            await PushProjectChangedAsync(realtime, projectId);
+            await PushProjectChangedAsync(db, realtime, projectId);
             return Results.Ok(r.Value);
         });
 
@@ -1520,7 +1520,7 @@ public static class ProjectEndpoints
             var r = await svc.CloseAsync(id, userId.Value, req, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.close", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1532,7 +1532,7 @@ public static class ProjectEndpoints
             var r = await svc.ReopenAsync(id, userId.Value, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.reopen", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1554,7 +1554,7 @@ public static class ProjectEndpoints
             var r = await svc.SaveAsync(id, userId.Value, kind, req, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.automation.save", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1594,7 +1594,7 @@ public static class ProjectEndpoints
             var r = await svc.ReassignAsync(id, userId.Value, req, ct);
             if (!r.Success) return Stage4Error(r.Error);
             await Audit(http, db, "projects.workload.reassign", id.ToString(), ct);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1627,7 +1627,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await gantts.CreateBaselineAsync(userId.Value, id, req ?? new CreateBaselineRequest(), ct);
             if (!r.Success) return GanttError(r.Error);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1638,7 +1638,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await gantts.ActivateBaselineAsync(userId.Value, id, baselineId, ct);
             if (!r.Success) return GanttError(r.Error);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1649,7 +1649,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await gantts.DeleteBaselineAsync(userId.Value, id, baselineId, ct);
             if (!r.Success) return GanttError(r.Error);
-            await PushProjectChangedAsync(realtime, id);
+            await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(new { success = true });
         }).RequirePermission("projects.write");
 
@@ -1670,7 +1670,7 @@ public static class ProjectEndpoints
             var r = await gantts.ApplyRescheduleAsync(userId.Value, id, req, ct);
             if (!r.Success) return GanttError(r.Error);
             await Audit(http, db, "projects.gantt.reschedule", id.ToString(), ct);
-            if (r.Value!.Changes.Count > 0) await PushProjectChangedAsync(realtime, id);
+            if (r.Value!.Changes.Count > 0) await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1681,7 +1681,7 @@ public static class ProjectEndpoints
             if (userId is null) return Results.Unauthorized();
             var r = await gantts.RevertRescheduleAsync(userId.Value, id, req, ct);
             if (!r.Success) return GanttError(r.Error);
-            if (r.Value!.Reverted > 0) await PushProjectChangedAsync(realtime, id);
+            if (r.Value!.Reverted > 0) await PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(r.Value);
         }).RequirePermission("projects.write");
 
@@ -1726,7 +1726,7 @@ public static class ProjectEndpoints
             if (dryRun != true)
             {
                 await Audit(http, db, "projects.import.msproject", id.ToString(), ct);
-                await PushProjectChangedAsync(realtime, id);
+                await PushProjectChangedAsync(db, realtime, id);
             }
             return Results.Ok(r.Value);
         })
@@ -1874,10 +1874,10 @@ public static class ProjectEndpoints
         catch { /* membership is saved; clients resync on reconnect */ }
     }
 
-    internal static async Task PushProjectChangedAsync(IRealtime realtime, Guid? projectId)
+    internal static async Task PushProjectChangedAsync(IPopDbContext db, IRealtime realtime, Guid? projectId, Guid? also = null)
     {
         if (projectId is not { } id) return;
-        try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, id); }
+        try { await IPop.Infrastructure.Projects.ProjectAudience.PushChangedAsync(db, realtime, id, also); }
         catch (Exception) { /* advisory; clients also reload on navigation and reconnect */ }
     }
 

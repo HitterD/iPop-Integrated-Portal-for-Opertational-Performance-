@@ -24,7 +24,7 @@ public static class ProjectFieldEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await service.CreateAsync(actor.Value, projectId, request, ct);
-            if (result.Success) await PushAsync(realtime, projectId);
+            if (result.Success) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Response(result);
         }).RequirePermission("projects.write");
         group.MapPut("/{fieldId:guid}", async (Guid projectId, Guid fieldId, UpdateProjectFieldRequest request, HttpContext http, IPopDbContext db, IProjectFieldService service, IRealtime realtime, CancellationToken ct) =>
@@ -32,7 +32,7 @@ public static class ProjectFieldEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await service.UpdateAsync(actor.Value, projectId, fieldId, request, ct);
-            if (result.Success) await PushAsync(realtime, projectId);
+            if (result.Success) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Response(result);
         }).RequirePermission("projects.write");
         group.MapDelete("/{fieldId:guid}", async (Guid projectId, Guid fieldId, HttpContext http, IPopDbContext db, IProjectFieldService service, IRealtime realtime, CancellationToken ct) =>
@@ -40,7 +40,7 @@ public static class ProjectFieldEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await service.DeleteAsync(actor.Value, projectId, fieldId, ct);
-            if (result.Success) await PushAsync(realtime, projectId);
+            if (result.Success) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Response(result);
         }).RequirePermission("projects.write");
 
@@ -61,7 +61,7 @@ public static class ProjectFieldEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await service.SetTaskValueAsync(actor.Value, projectId, taskId, fieldId, request.Value, ct);
-            if (result.Success) await PushAsync(realtime, projectId);
+            if (result.Success) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Response(result);
         }).RequirePermission("projects.write");
         values.MapDelete("/{fieldId:guid}", async (Guid projectId, Guid taskId, Guid fieldId, HttpContext http, IPopDbContext db, IProjectFieldService service, IRealtime realtime, CancellationToken ct) =>
@@ -69,7 +69,7 @@ public static class ProjectFieldEndpoints
             var actor = await ActorAsync(http, db, ct);
             if (actor is null) return Results.Unauthorized();
             var result = await service.SetTaskValueAsync(actor.Value, projectId, taskId, fieldId, null, ct);
-            if (result.Success) await PushAsync(realtime, projectId);
+            if (result.Success) await ProjectEndpoints.PushProjectChangedAsync(db, realtime, projectId);
             return Response(result);
         }).RequirePermission("projects.write");
         return app;
@@ -90,10 +90,4 @@ public static class ProjectFieldEndpoints
             "field_not_found" or "task_not_found" => 404,
             _ => 422
         });
-
-    private static async Task PushAsync(IRealtime realtime, Guid projectId)
-    {
-        try { await realtime.ToAllAsync(RealtimeEvents.ProjectChanged, projectId); }
-        catch (Exception) { /* Committed mutations must not fail on advisory push. */ }
-    }
 }

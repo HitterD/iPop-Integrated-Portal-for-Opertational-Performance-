@@ -60,7 +60,7 @@ internal static class ProjectStatusSetEndpoints
             var result = await sets.ApplyAsync(userId.Value, id, req.SetId, ct);
             if (!result.Success) return Error(result.Error);
             await ProjectEndpoints.Audit(http, db, "projects.statuses.apply-set", id.ToString(), ct);
-            await ProjectEndpoints.PushProjectChangedAsync(realtime, id);
+            await ProjectEndpoints.PushProjectChangedAsync(db, realtime, id);
             return Results.Ok(result.Data);
         }).RequirePermission("projects.write");
     }

@@ -18,7 +18,7 @@ public sealed class PortfolioService(IPopDbContext db) : IPortfolioService
     {
         var roles = await db.UserRoles.AsNoTracking().Where(r => r.UserId == userId)
             .Select(r => r.Role.Name).ToListAsync(ct);
-        return (roles.Any(r => r is "Admin" or "HR" or "Super Admin" or "SuperAdmin"),
+        return (roles.Any(ProjectAudience.SeeAllRoles.Contains),
             roles.Any(r => r is "Super Admin" or "SuperAdmin"));
     }
 
