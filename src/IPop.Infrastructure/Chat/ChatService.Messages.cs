@@ -610,6 +610,7 @@ public sealed partial class ChatService
         // Kriteria yang sama dengan penanda HasUnreadMention di daftar ruang:
         // mention milik pengguna, pesan tidak dihapus, bukan kiriman sendiri, dan
         // lebih baru dari tanda baca terakhir ruangnya.
+        // Like that list, only rooms the user is still in and that are not closed: whoever left or was removed reads nothing.
         var mentionsQuery =
             from cm in db.ChatMentions.AsNoTracking()
             join m in db.ChatMessages.AsNoTracking() on cm.MessageId equals m.Id
@@ -617,6 +618,8 @@ public sealed partial class ChatService
             from s in sj.DefaultIfEmpty()
             where cm.UserId == userId
                   && !m.IsDeleted
+                  && m.Room.IsActive
+                  && db.ChatRoomMembers.Any(mm => mm.RoomId == m.RoomId && mm.UserId == userId && mm.LeftAt == null)
                   && m.SenderId != userId
                   && (s == null || s.LastReadMessageAt == null || m.CreatedAt > s.LastReadMessageAt)
             select m;
